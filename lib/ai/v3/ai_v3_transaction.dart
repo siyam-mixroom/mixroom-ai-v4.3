@@ -19,9 +19,26 @@ class AiV3TransactionFailure<O> implements Exception {
   final List<O> observed;
   final bool rollbackIncomplete;
 
+  String get causeCode => aiV3TransactionCauseCode(cause);
+
   @override
   String toString() =>
-      'AiV3TransactionFailure(rollbackIncomplete=$rollbackIncomplete, cause=${cause.runtimeType})';
+      'AiV3TransactionFailure(rollbackIncomplete=$rollbackIncomplete, cause=$causeCode)';
+}
+
+/// Returns a privacy-safe diagnostic for transaction failures.
+///
+/// Internal V3 failures use stable snake-case codes in [StateError.message].
+/// Arbitrary exception text is intentionally not surfaced because it may
+/// contain paths or provider data.
+String aiV3TransactionCauseCode(Object cause) {
+  if (cause is StateError) {
+    final message = cause.message.trim();
+    if (RegExp(r'^v3_[a-z0-9_]+$').hasMatch(message)) {
+      return message;
+    }
+  }
+  return cause.runtimeType.toString();
 }
 
 /// Marks a failure whose inner execution layer could not completely restore

@@ -87,7 +87,7 @@ class V3RequestProfilerTests(unittest.TestCase):
                 profiles[name]["tool_schema_bytes"]
                 for name in ("medium", "product_max", "boundary", "large_project")
             },
-            {79_971},
+            {79_779},
         )
         for profile in profiles.values():
             self.assertEqual(

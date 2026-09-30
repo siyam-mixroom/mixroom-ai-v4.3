@@ -2757,15 +2757,12 @@ private:
                id == "mixroom.drum_trap" ||
                id == "sfz.vsco.mixroom_drum_starter" ||
                id == "sfz.vsco.mixroom_dry_drum_kit" ||
-               id == "sfz.vsco.mixroom_acoustic_drum_kit" ||
                id == "sfz.vsco.mixroom_electro_punch_kit" ||
                id == "sfz.vsco_2_ce_1_1_0_mixroomdrumstarter" ||
                id == "sfz.vsco_2_ce_1_1_0_mixroomdrydrumkit" ||
-               id == "sfz.vsco_2_ce_1_1_0_mixroomacousticdrumkit" ||
                id == "sfz.vsco_2_ce_1_1_0_mixroomelectropunchkit" ||
                id.contains("mixroomdrumstarter.sfz") ||
-               id.contains("mixroomdrydrumkit.sfz") ||
-               id.contains("mixroomacousticdrumkit.sfz");
+               id.contains("mixroomdrydrumkit.sfz");
     }
 
     static int sampledMidiPitchForDrumMap(bool usesDrumMap, int pitch)

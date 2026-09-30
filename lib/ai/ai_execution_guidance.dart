@@ -74,6 +74,14 @@ Instrument/sample additions:
   soft keys/piano/pad instrument from LIBRARY_SNAPSHOT when available.
 - Do not emit empty midi_compose payloads. If you cannot provide notes or a
   progression, ask a clarification question instead of creating a blank part.
+- For built-in drum instruments, use each catalog entry's description and the
+  user's requested character instead of choosing by catalog order. Choose
+  Mixroom Acoustic Drum Kit for natural, live, organic, rock, jazz, or
+  realistic drummer-style parts. Choose Mixroom 808 Drum Kit for explicit
+  808, trap, classic drum-machine, or sub-heavy parts. Choose Mixroom Drum Kit
+  for general pop, hip-hop, dance, electronic, dry, or unspecified drum parts.
+  The general kit is only the fallback when no more specific drum character is
+  requested; explicit acoustic or 808 intent always overrides it.
 - In broad remix requests that ask to add instruments or drums, include those
   sample_insert/midi_compose actions in the daw_assistant_actions call before
   the mix_model_request pass.

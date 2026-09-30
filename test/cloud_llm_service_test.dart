@@ -1094,7 +1094,7 @@ void main() {
         expect(notes.first['pitch'], 50);
         expect(notes.first['start_beat'], 0.0);
         expect(notes.first['length_beats'], 4.0);
-        expect(notes.first['velocity'], closeTo(82 / 127, 1e-6));
+        expect(notes.first['velocity'], 0.8);
         expect(notes.last['start_beat'], 4.0);
       },
     );
@@ -1172,7 +1172,7 @@ void main() {
       expect(notes[0]['start_beat'], 0.0);
       expect(notes[1]['start_beat'], 4.0);
       expect(notes[2]['start_beat'], 10.0);
-      expect(notes[0]['velocity'], closeTo(72 / 127, 1e-6));
+      expect(notes[0]['velocity'], 0.8);
     });
 
     test(
@@ -2915,7 +2915,7 @@ void main() {
 
         expect(
           requestBody['prompt_cache_key'],
-          'mixroom-daw-v20260701a:ai_chat:9f2abc720ff9',
+          'mixroom-daw-v20260701a:ai_chat:44adcddab54b',
         );
         expect(requestBody['prompt_cache_retention'], 'in_memory');
         expect(requestBody['max_output_tokens'], 8192);

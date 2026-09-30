@@ -386,6 +386,9 @@ make unsupported audio.
   Use append_notes for continuation/extension, transpose_notes for octave or
   semitone shifts, and replace_notes when the user clearly wants a rewrite, a
   new progression, or the current notes fundamentally conflict with the goal.
+  Omit velocity when creating or appending MIDI notes; Mixroom assigns every
+  newly inserted note velocity 0.8. Use supplied velocities only in
+  replace_notes.
   For same-clip follow-ups like topline, countermelody, arp, inner movement,
   or a running melody on the same instrument, emit explicit notes in the
   action payload. You may include style/register/density/direction as helper

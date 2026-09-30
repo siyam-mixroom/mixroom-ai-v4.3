@@ -1312,6 +1312,47 @@ void main() {
       expect(midiClips.single.rowIndex, 2);
     });
 
+    test('uses default velocity only for newly inserted notes', () {
+      final initial = TimelineActionState.empty(
+        clips: <TimelineClip>[
+          _midiClip(
+            id: 'm0',
+            row: 0,
+            notes: <MidiNote>[
+              MidiNote(
+                id: 'existing',
+                pitch: 48,
+                startBeat: 0,
+                lengthBeats: 1,
+                velocity: 0.35,
+              ),
+            ],
+          ),
+        ],
+      );
+
+      final next = AssistantActionTimelineReducer.applyActions(
+        initial,
+        <AssistantAction>[
+          _action('midi_compose', <String, dynamic>{
+            'operation': 'append_notes',
+            'target': <String, dynamic>{'clip_index': 0},
+            'notes': <Map<String, dynamic>>[
+              <String, dynamic>{
+                'pitch': 50,
+                'start_beat': 0,
+                'length_beats': 1,
+                'velocity': 0.1,
+              },
+            ],
+          }),
+        ],
+      );
+
+      expect(next.clips.single.midiNotes.first.velocity, 0.35);
+      expect(next.clips.single.midiNotes.last.velocity, 0.8);
+    });
+
     test('create_clip keeps selected row when user targets current row', () {
       final initial = TimelineActionState.empty(
         projectTempoBpm: 120.0,
@@ -1565,7 +1606,7 @@ void main() {
       expect(midiClip.midiNotes[0].startBeat, closeTo(0.0, 1e-6));
       expect(midiClip.midiNotes[1].startBeat, closeTo(4.0, 1e-6));
       expect(midiClip.midiNotes[2].startBeat, closeTo(10.0, 1e-6));
-      expect(midiClip.midiNotes[0].velocity, closeTo(72 / 127, 1e-6));
+      expect(midiClip.midiNotes[0].velocity, 0.8);
     });
 
     test('length-only preserve_existing_notes repeats midi phrase to target',

@@ -68,7 +68,10 @@ def prepare(request, payload, provider_body):
         plan = contract.parse_provider_plan_structure(payload, **validation_args(request))
         violations = []
         contract.validate_plan_capabilities(
-            plan, request["capability_surface"], _pitch_violations=violations)
+            plan,
+            request["capability_surface"],
+            _pitch_violations=violations,
+        )
     except contract.V3ContractError as error:
         raise RepairRejected(error.code) from None
     if not violations:
@@ -195,8 +198,19 @@ def reconstruct(case, payload):
             violation["note_index"]]["pitch"] = violation["original_pitch"]
     if canonical(restored) != canonical(case.plan):
         raise RepairRejected("repair_scope_changed")
+    provider_shaped = copy.deepcopy(repaired)
+    if (
+        contract.MIDI_REPLACE_EXPLICIT_LENGTH_CAPABILITY
+        in case.request["capability_surface"].runtime_capabilities
+    ):
+        for command in provider_shaped.get("commands", []):
+            if command.get("type") != "midi.replace_notes":
+                continue
+            arguments = command.get("arguments")
+            if isinstance(arguments, dict) and "length_beats" not in arguments:
+                arguments["length_beats"] = None
     try:
         return contract.parse_and_validate_provider_plan(
-            plan_payload(repaired), **validation_args(case.request))
+            plan_payload(provider_shaped), **validation_args(case.request))
     except contract.V3ContractError as error:
         raise RepairRejected(error.code) from None

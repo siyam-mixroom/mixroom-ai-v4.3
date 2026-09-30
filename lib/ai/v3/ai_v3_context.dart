@@ -849,6 +849,38 @@ List<String> _sortedUniqueStrings(Object? raw) {
   return values;
 }
 
+Map<String, String> _normalizeInstrumentNoteNames(
+  Object? raw,
+  List<Map<String, int>> playablePitchRanges,
+) {
+  if (raw == null) return const <String, String>{};
+  if (raw is! Map) {
+    throw const AiV3ContextException('prototype_instrument_catalog_invalid');
+  }
+  final entries = <MapEntry<int, String>>[];
+  final seenPitches = <int>{};
+  for (final entry in raw.entries) {
+    final pitch = int.tryParse(entry.key.toString().trim());
+    final label = entry.value?.toString().trim() ?? '';
+    if (pitch == null ||
+        pitch < 0 ||
+        pitch > 127 ||
+        label.isEmpty ||
+        label.length > 80 ||
+        !midiPitchRangesContain(playablePitchRanges, pitch) ||
+        !seenPitches.add(pitch)) {
+      throw const AiV3ContextException(
+        'prototype_instrument_catalog_invalid',
+      );
+    }
+    entries.add(MapEntry<int, String>(pitch, label));
+  }
+  entries.sort((left, right) => left.key.compareTo(right.key));
+  return <String, String>{
+    for (final entry in entries) '${entry.key}': entry.value,
+  };
+}
+
 List<Map<String, dynamic>> _instrumentCatalogFacts(
   Map<String, dynamic> context, {
   required Set<String> existingInstrumentIds,
@@ -865,6 +897,7 @@ List<Map<String, dynamic>> _instrumentCatalogFacts(
   for (final value in raw.whereType<Map>()) {
     final instrumentId = value['instrument_id']?.toString().trim() ?? '';
     final name = value['name']?.toString().trim() ?? '';
+    final description = value['description']?.toString().trim() ?? '';
     if (instrumentId.isEmpty ||
         name.isEmpty ||
         !describableIds.contains(instrumentId) ||
@@ -879,11 +912,17 @@ List<Map<String, dynamic>> _instrumentCatalogFacts(
     } on FormatException {
       throw const AiV3ContextException('prototype_instrument_catalog_invalid');
     }
+    final noteNames = _normalizeInstrumentNoteNames(
+      value['note_names'],
+      playablePitchRanges,
+    );
     byId[instrumentId] = <String, dynamic>{
       'instrument_id': instrumentId,
       'name': name,
+      if (description.isNotEmpty) 'description': description,
       if (playablePitchRanges.isNotEmpty)
         'playable_pitch_ranges': playablePitchRanges,
+      if (noteNames.isNotEmpty) 'note_names': noteNames,
     };
   }
   final result = byId.values.toList(growable: false)

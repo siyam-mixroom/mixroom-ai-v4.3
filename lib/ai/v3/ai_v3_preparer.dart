@@ -8,6 +8,7 @@ import '../../helpers/timeline_tempo_mapping.dart';
 import '../../helpers/midi_pitch_ranges.dart';
 import '../../helpers/effect_parameter_exposure.dart';
 import '../../models/mixing_result.dart';
+import '../../models/models.dart';
 
 import 'package:uuid/uuid.dart';
 
@@ -3585,7 +3586,7 @@ class AiV3CommandPreparer {
           final clipLength = (args['length_beats'] as num).toDouble();
           final timelineStartMs = clipStart * 60000.0 / symbolicBpm;
           final timelineLengthMs = clipLength * 60000.0 / symbolicBpm;
-          final notes = (args['notes'] as List).whereType<Map>();
+          final notes = _normalizedInsertedMidiNotes(args['notes'] as List);
           if (!timelineStartMs.isFinite || !timelineLengthMs.isFinite) {
             throw const AiV3PreparationException('v3_midi_clip_length_invalid');
           }
@@ -3624,7 +3625,7 @@ class AiV3CommandPreparer {
                 if (usesRowRef) 'resource_consumer_type': command.type,
                 'operation': 'create_clip',
                 'target': resolved.target,
-                'notes': args['notes'],
+                'notes': notes,
                 'start_ms': timelineStartMs,
                 'length_beats': args['length_beats'],
                 'exact_notes': true,
@@ -3703,6 +3704,19 @@ class AiV3CommandPreparer {
               ? simulatedMidiLengthByClipId[clipId] ??
                     (clip?['length_beats'] as num?)?.toDouble()
               : symbolic!.durationMs! * symbolicBpm / 60000.0;
+          final explicitReplacementLength =
+              command.type == 'midi.replace_notes' &&
+                  args['length_beats'] is num
+              ? (args['length_beats'] as num).toDouble()
+              : null;
+          if (explicitReplacementLength != null &&
+              !runtimeCapabilities.contains(
+                aiV3MidiReplaceExplicitLengthCapability,
+              )) {
+            throw const AiV3PreparationException(
+              'v3_midi_replace_length_unsupported',
+            );
+          }
           if ((clipLength == null && !runtimeAuthoritativeBounds) ||
               (clipLength != null &&
                   (!clipLength.isFinite || clipLength <= 0))) {
@@ -3717,7 +3731,9 @@ class AiV3CommandPreparer {
           if (command.type == 'midi.replace_notes') {
             nextNotes = _normalizedMidiNotes(args['notes'] as List);
             deferredRuntimeTransform =
-                runtimeAuthoritativeBounds && clipLength == null;
+                runtimeAuthoritativeBounds &&
+                clipLength == null &&
+                explicitReplacementLength == null;
             if (symbolic != null) {
               symbolic
                 ..midiNotesRuntimeAuthoritative = false
@@ -3743,7 +3759,9 @@ class AiV3CommandPreparer {
               }
             }
           } else if (command.type == 'midi.append_notes') {
-            final relativeNotes = _normalizedMidiNotes(args['notes'] as List);
+            final relativeNotes = _normalizedInsertedMidiNotes(
+              args['notes'] as List,
+            );
             final existingNoteEnd = currentNotes.fold<double>(
               0.0,
               (latest, note) => math.max(
@@ -3806,16 +3824,31 @@ class AiV3CommandPreparer {
                   .toDouble(),
             );
           }
-          double? finalClipLength = deferredRuntimeTransform
-              ? null
-              : clipRef == null
-              ? simulatedMidiLengthByClipId[clipId] ?? clipLength
-              : symbolic!.durationMs! * symbolicBpm / 60000.0;
+          double? finalClipLength =
+              explicitReplacementLength ??
+              (deferredRuntimeTransform
+                  ? null
+                  : clipRef == null
+                  ? simulatedMidiLengthByClipId[clipId] ?? clipLength
+                  : symbolic!.durationMs! * symbolicBpm / 60000.0);
+          final explicitLengthChanged =
+              explicitReplacementLength != null &&
+              (clipLength == null ||
+                  (clipLength - explicitReplacementLength).abs() > 0.000001);
+          if (explicitReplacementLength != null) {
+            finalClipLength = explicitReplacementLength;
+            if (clipRef == null) {
+              simulatedMidiLengthByClipId[clipId!] = finalClipLength;
+            } else {
+              symbolic!.durationMs = finalClipLength * 60000.0 / symbolicBpm;
+            }
+          }
           var boundaryExtended = false;
           final beforeBoundaryLength = finalClipLength;
           final originalBoundaryLength = (clip?['length_beats'] as num?)
               ?.toDouble();
           if (command.type == 'midi.replace_notes' &&
+              explicitReplacementLength == null &&
               project['midi_boundary_policy'] == aiV3MidiBoundaryPolicy &&
               !plan.commands.any(
                 (c) =>
@@ -3873,6 +3906,7 @@ class AiV3CommandPreparer {
           final alreadySatisfied =
               !deferredRuntimeTransform &&
               !boundaryExtended &&
+              !explicitLengthChanged &&
               command.type != 'midi.append_notes' &&
               _midiNotesEqual(currentNotes, nextNotes);
           if (alreadySatisfied) {
@@ -3892,7 +3926,10 @@ class AiV3CommandPreparer {
                   if (deferredRuntimeTransform) ...<String, dynamic>{
                     'runtime_authoritative_midi': true,
                     'deferred_midi_command': command.type,
-                    if (args['notes'] != null) 'requested_notes': args['notes'],
+                    if (args['notes'] != null)
+                      'requested_notes': command.type == 'midi.append_notes'
+                          ? _normalizedInsertedMidiNotes(args['notes'] as List)
+                          : args['notes'],
                     if (args['subdivision'] != null)
                       'subdivision': args['subdivision'],
                     if (args['range'] != null) 'range': args['range'],
@@ -3904,6 +3941,7 @@ class AiV3CommandPreparer {
                   'preserve_existing_notes': false,
                   'preserve_clip_state': true,
                   if ((command.type == 'midi.append_notes' ||
+                          explicitReplacementLength != null ||
                           boundaryExtended) &&
                       !deferredRuntimeTransform)
                     'final_length_beats': finalClipLength!,
@@ -4850,6 +4888,17 @@ List<Map<String, dynamic>> _normalizedMidiNotes(List<dynamic> rawNotes) {
   }
   return _sortedMidiNotes(notes);
 }
+
+List<Map<String, dynamic>> _normalizedInsertedMidiNotes(
+  List<dynamic> rawNotes,
+) => _normalizedMidiNotes(rawNotes)
+    .map(
+      (note) => <String, dynamic>{
+        ...note,
+        'velocity': kDefaultAiInsertedMidiVelocity,
+      },
+    )
+    .toList(growable: false);
 
 List<Map<String, dynamic>> _sortedMidiNotes(List<Map<String, dynamic>> notes) =>
     aiV3CanonicalMidiNotes(notes);

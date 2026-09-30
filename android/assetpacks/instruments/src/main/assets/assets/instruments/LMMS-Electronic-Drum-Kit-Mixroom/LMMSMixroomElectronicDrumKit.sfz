@@ -1,0 +1,157 @@
+// Mixroom general-purpose drum preset curated from the LMMS CC0 drum library.
+// Notes 35-70 keep familiar GM percussion roles where practical.
+// Notes 27-34 and 71-96 provide clearly labeled production alternatives.
+
+<control>
+default_path=samples/
+label_key27=Drum & Bass Kick
+label_key28=Future Kick
+label_key29=Hard Kick
+label_key30=Hollow Kick
+label_key31=Alternate Hip-Hop Snare
+label_key32=Trap Snare
+label_key33=Layered Clap
+label_key34=Short Clap
+label_key35=Basic Kick
+label_key36=House Kick
+label_key37=Side Stick
+label_key38=Hip-Hop Snare
+label_key39=Trap Clap
+label_key40=Punch Snare
+label_key41=Synth Floor Tom 1
+label_key42=Closed Hi-Hat
+label_key43=Synth Floor Tom 2
+label_key44=Tight Closed Hi-Hat
+label_key45=Synth Low Tom
+label_key46=Open Hi-Hat
+label_key47=Synth Mid Tom 1
+label_key48=Synth Mid Tom 2
+label_key49=Synth Crash
+label_key50=Synth High Tom
+label_key51=Synth Ride
+label_key52=China Crash
+label_key53=Cymbal Bell
+label_key54=Tambourine
+label_key55=Synth Splash
+label_key56=Synth Cowbell
+label_key57=Alternate Synth Crash
+label_key58=Vibraslap
+label_key59=Alternate Synth Ride
+label_key60=Bongo Hit 3
+label_key61=Bongo Hit 4
+label_key62=Conga Hit 1
+label_key63=Conga Hit 2
+label_key64=Tumba
+label_key65=Quinto Hit
+label_key66=Quinto Slap
+label_key67=High Agogo
+label_key68=Low Agogo
+label_key69=Cabasa
+label_key70=Shaker
+label_key71=Alternate Closed Hi-Hat 1
+label_key72=Alternate Closed Hi-Hat 2
+label_key73=Short Open Hi-Hat
+label_key74=Textured Closed Hi-Hat
+label_key75=Synth Clave
+label_key76=Stick Hit 2
+label_key77=Stick Hit 3
+label_key78=Finger Snap 1
+label_key79=Finger Snap 2
+label_key80=Finger Snap 5
+label_key81=Dry Shaker
+label_key82=Alternate Shaker
+label_key83=Synth Bell
+label_key84=Alternate Synth Cowbell
+label_key85=Layered Clap 2
+label_key86=Percussive Clap
+label_key87=Noise Clap
+label_key88=Rim Shot
+label_key89=Kick Tom
+label_key90=Glitch Hi-Hat
+label_key91=Electronic Percussion 1
+label_key92=Electronic Percussion 2
+label_key93=Snare Buzz
+label_key94=Alternate Open Hi-Hat
+label_key95=Snare Flam
+label_key96=Multi Clap
+
+<global>
+loop_mode=one_shot
+
+// Alternate kicks, snares, and claps.
+<region> key=27 sample=027_dnb_kick.flac
+<region> key=28 sample=028_future_kick.flac
+<region> key=29 sample=029_hard_kick.flac
+<region> key=30 sample=030_hollow_kick.flac
+<region> key=31 sample=031_alternate_hiphop_snare.flac
+<region> key=32 sample=032_trap_snare.flac
+<region> key=33 sample=033_layered_clap.flac
+<region> key=34 sample=034_short_clap.flac
+
+// Core kit: familiar GM positions with a cohesive electronic character.
+<region> key=35 sample=035_basic_kick.flac
+<region> key=36 sample=036_house_kick.flac
+<region> key=37 sample=037_side_stick.flac
+<region> key=38 sample=038_hiphop_snare.flac
+<region> key=39 sample=039_trap_clap.flac
+<region> key=40 sample=040_punch_snare.flac
+<region> key=41 sample=041_synth_floor_tom_1.flac
+<region> key=42 sample=042_closed_hihat.flac
+<region> key=43 sample=043_synth_floor_tom_2.flac
+<region> key=44 sample=044_tight_closed_hihat.flac
+<region> key=45 sample=045_synth_low_tom.flac
+<region> key=46 sample=046_open_hihat.flac
+<region> key=47 sample=047_synth_mid_tom_1.flac
+<region> key=48 sample=048_synth_mid_tom_2.flac
+<region> key=49 sample=049_synth_crash.flac
+<region> key=50 sample=050_synth_high_tom.flac
+<region> key=51 sample=051_synth_ride.flac
+<region> key=52 sample=052_china_crash.flac
+<region> key=53 sample=053_cymbal_bell.flac
+<region> key=54 sample=054_tambourine.flac
+<region> key=55 sample=055_synth_splash.flac
+<region> key=56 sample=056_synth_cowbell.flac
+<region> key=57 sample=057_alternate_synth_crash.flac
+<region> key=58 sample=058_vibraslap.flac
+<region> key=59 sample=059_alternate_synth_ride.flac
+
+// Hand percussion.
+<region> key=60 sample=060_bongo_hit_3.flac
+<region> key=61 sample=061_bongo_hit_4.flac
+<region> key=62 sample=062_conga_hit_1.flac
+<region> key=63 sample=063_conga_hit_2.flac
+<region> key=64 sample=064_tumba.flac
+<region> key=65 sample=065_quinto_hit.flac
+<region> key=66 sample=066_quinto_slap.flac
+<region> key=67 sample=067_high_agogo.flac
+<region> key=68 sample=068_low_agogo.flac
+<region> key=69 sample=069_cabasa.flac
+<region> key=70 sample=070_shaker.flac
+
+// Production extensions: hats, sticks, snaps, bells, and electronic textures.
+<region> key=71 sample=071_alternate_closed_hihat_1.flac
+<region> key=72 sample=072_alternate_closed_hihat_2.flac
+<region> key=73 sample=073_short_open_hihat.flac
+<region> key=74 sample=074_textured_closed_hihat.flac
+<region> key=75 sample=075_synth_clave.flac
+<region> key=76 sample=076_stick_hit_2.flac
+<region> key=77 sample=077_stick_hit_3.flac
+<region> key=78 sample=078_finger_snap_1.flac
+<region> key=79 sample=079_finger_snap_2.flac
+<region> key=80 sample=080_finger_snap_5.flac
+<region> key=81 sample=081_dry_shaker.flac
+<region> key=82 sample=082_alternate_shaker.flac
+<region> key=83 sample=083_synth_bell.flac
+<region> key=84 sample=084_alternate_synth_cowbell.flac
+<region> key=85 sample=085_layered_clap_2.flac
+<region> key=86 sample=086_percussive_clap.flac
+<region> key=87 sample=087_noise_clap.flac
+<region> key=88 sample=088_rim_shot.flac
+<region> key=89 sample=089_kick_tom.flac
+<region> key=90 sample=090_glitch_hihat.flac
+<region> key=91 sample=091_electronic_percussion_1.flac
+<region> key=92 sample=092_electronic_percussion_2.flac
+<region> key=93 sample=093_snare_buzz.flac
+<region> key=94 sample=094_alternate_open_hihat.flac
+<region> key=95 sample=095_snare_flam.flac
+<region> key=96 sample=096_multi_clap.flac

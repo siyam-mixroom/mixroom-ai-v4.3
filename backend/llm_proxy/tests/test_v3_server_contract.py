@@ -640,8 +640,8 @@ class V3ServerContractTests(unittest.TestCase):
             "v3_contract_metadata.json": "5675e9adbf19cdbbf87cd1229adaf80d5228744202683f9fe391faf47a766fc8",
             "v3_instructions.txt": "db92912a052c1060ce668a55e4811948080cbf34071454b9cc05ba941be54dba",
             "v3_instructions_resource_refs.txt": "ee2297a73120c0bef602fd97245b3aaeed51645db461851f2b63383ba5edb792",
-            "v3_submit_plan_tool.json": "0bde04be9e806437c24675e2e046294d005b5b667f5357757a47feccf59d25cf",
-            "v3_submit_plan_tool_resource_refs.json": "ae7ba968bce155b798c3f4465cdab1132abcef4408bf3d2b5a846e0b2c945068",
+            "v3_submit_plan_tool.json": "ac6c062d3c19ffbe898d121262b96d8769a909a81437d4a663964c55369bdfea",
+            "v3_submit_plan_tool_resource_refs.json": "b585536913325bb9a79fc6dd1021f21be3d7462cf0904bac65af26e611f27bb5",
         }
         asset_directory = SRC / "common" / "v3_contract_assets"
         actual = {
@@ -650,6 +650,484 @@ class V3ServerContractTests(unittest.TestCase):
             if path.is_file()
         }
         self.assertEqual(actual, expected)
+
+    def test_midi_insert_velocity_is_server_owned(self) -> None:
+        surface = self._surface()
+        for resource_refs_enabled in (False, True):
+            with self.subTest(resource_refs_enabled=resource_refs_enabled):
+                tool = v3_server_contract.build_submit_plan_tool(
+                    command_types={
+                        "midi.create_clip",
+                        "midi.replace_notes",
+                        "midi.append_notes",
+                    },
+                    resource_refs_enabled=resource_refs_enabled,
+                    capability_surface=surface,
+                )
+                for command_type in (
+                    "midi.create_clip",
+                    "midi.replace_notes",
+                    "midi.append_notes",
+                ):
+                    variant = self._runtime_command_variant(tool, command_type)
+                    self.assertIsNotNone(variant)
+                    arguments = variant["properties"]["arguments"]
+                    for argument_schema in arguments.get("anyOf", [arguments]):
+                        note_schema = argument_schema["properties"]["notes"]["items"]
+                        if command_type == "midi.replace_notes":
+                            self.assertIn("velocity", note_schema["properties"])
+                            self.assertIn("velocity", note_schema["required"])
+                        else:
+                            self.assertNotIn("velocity", note_schema["properties"])
+                            self.assertNotIn("velocity", note_schema["required"])
+
+        plan = {
+            "schema_version": "plan_v3_prototype_2",
+            "outcome": "plan",
+            "user_message": "Created and extended the MIDI part.",
+            "commands": [
+                {
+                    "command_id": "create",
+                    "type": "midi.create_clip",
+                    "arguments": {
+                        "destination": {"row_id": 101},
+                        "start_beat": 0,
+                        "length_beats": 4,
+                        "notes": [
+                            {
+                                "pitch": 60,
+                                "start_beat": 0,
+                                "length_beats": 1,
+                                "velocity": 0.2,
+                            }
+                        ],
+                    },
+                },
+                {
+                    "command_id": "append",
+                    "type": "midi.append_notes",
+                    "arguments": {
+                        "clip_id": "clip-1",
+                        "notes": [
+                            {"pitch": 62, "start_beat": 0, "length_beats": 1}
+                        ],
+                    },
+                },
+            ],
+            "question_options": [],
+        }
+        validated = v3_server_contract.parse_and_validate_provider_plan(
+            self._provider_payload(plan),
+            command_types={"midi.create_clip", "midi.append_notes"},
+            resource_refs_enabled=False,
+            capability_surface=surface,
+        )
+        self.assertEqual(
+            [
+                command["arguments"]["notes"][0]["velocity"]
+                for command in validated["commands"]
+            ],
+            [0.8, 0.8],
+        )
+
+    def test_midi_replace_explicit_length_is_client_capability_gated(self) -> None:
+        context = self._core_context()
+        legacy_surface = v3_server_contract.extract_capability_surface(context)
+        context["runtime_capabilities"] = [
+            v3_server_contract.MIDI_REPLACE_EXPLICIT_LENGTH_CAPABILITY
+        ]
+        capable_surface = v3_server_contract.extract_capability_surface(context)
+        self.assertNotIn(
+            "use midi.replace_notes with length_beats",
+            v3_server_contract._budgeted_instructions(legacy_surface, False),
+        )
+        self.assertIn(
+            "use midi.replace_notes with length_beats",
+            v3_server_contract._budgeted_instructions(capable_surface, False),
+        )
+        self.assertIn(
+            "Do not add a separate trim",
+            v3_server_contract._budgeted_instructions(capable_surface, False),
+        )
+
+        for refs in (False, True):
+            legacy_tool = v3_server_contract.build_submit_plan_tool(
+                command_types={"midi.replace_notes"},
+                resource_refs_enabled=refs,
+                capability_surface=legacy_surface,
+            )
+            capable_tool = v3_server_contract.build_submit_plan_tool(
+                command_types={"midi.replace_notes"},
+                resource_refs_enabled=refs,
+                capability_surface=capable_surface,
+            )
+            legacy_arguments = self._runtime_command_variant(
+                legacy_tool, "midi.replace_notes"
+            )["properties"]["arguments"]
+            capable_arguments = self._runtime_command_variant(
+                capable_tool, "midi.replace_notes"
+            )["properties"]["arguments"]
+            for argument_schema in legacy_arguments.get(
+                "anyOf", [legacy_arguments]
+            ):
+                self.assertNotIn("length_beats", argument_schema["properties"])
+                self.assertNotIn("length_beats", argument_schema["required"])
+            for argument_schema in capable_arguments.get(
+                "anyOf", [capable_arguments]
+            ):
+                self.assertIn("length_beats", argument_schema["properties"])
+                self.assertIn("length_beats", argument_schema["required"])
+                self.assertEqual(
+                    argument_schema["properties"]["length_beats"]["anyOf"][0][
+                        "minimum"
+                    ],
+                    0.001,
+                )
+                self.assertEqual(
+                    argument_schema["properties"]["length_beats"]["anyOf"][1],
+                    {"type": "null"},
+                )
+            if refs:
+                legacy_ref = next(
+                    schema["properties"]["clip_ref"]
+                    for schema in legacy_arguments["anyOf"]
+                    if "clip_ref" in schema["properties"]
+                )
+                capable_ref = next(
+                    schema["properties"]["clip_ref"]
+                    for schema in capable_arguments["anyOf"]
+                    if "clip_ref" in schema["properties"]
+                )
+                legacy_outputs = set(
+                    legacy_ref["properties"]["output"]["enum"]
+                )
+                capable_outputs = set(
+                    capable_ref["properties"]["output"]["enum"]
+                )
+                self.assertTrue({"left_clip", "right_clip"} <= legacy_outputs)
+                self.assertFalse(
+                    {"left_clip", "right_clip"} & capable_outputs
+                )
+                self.assertNotIn(
+                    "clip.split_at",
+                    capable_ref["properties"]["output"]["description"],
+                )
+
+        plan = {
+            "schema_version": "plan_v3_prototype_2",
+            "outcome": "plan",
+            "user_message": "Shortened the drum solo.",
+            "commands": [
+                {
+                    "command_id": "shorten-solo",
+                    "type": "midi.replace_notes",
+                    "arguments": {
+                        "clip_id": "clip-1",
+                        "length_beats": 6,
+                        "notes": [
+                            {
+                                "pitch": 60,
+                                "start_beat": 5.5,
+                                "length_beats": 0.5,
+                                "velocity": 0.8,
+                            }
+                        ],
+                    },
+                }
+            ],
+            "question_options": [],
+        }
+        with self.assertRaises(v3_server_contract.V3ContractError):
+            v3_server_contract.parse_and_validate_provider_plan(
+                self._provider_payload(plan),
+                command_types={"midi.replace_notes"},
+                resource_refs_enabled=False,
+                capability_surface=legacy_surface,
+            )
+        accepted = v3_server_contract.parse_and_validate_provider_plan(
+            self._provider_payload(plan),
+            command_types={"midi.replace_notes"},
+            resource_refs_enabled=False,
+            capability_surface=capable_surface,
+        )
+        self.assertEqual(
+            accepted["commands"][0]["arguments"]["length_beats"], 6
+        )
+
+        preserve_length = copy.deepcopy(plan)
+        preserve_length["commands"][0]["arguments"]["length_beats"] = None
+        accepted = v3_server_contract.parse_and_validate_provider_plan(
+            self._provider_payload(preserve_length),
+            command_types={"midi.replace_notes"},
+            resource_refs_enabled=False,
+            capability_surface=capable_surface,
+        )
+        self.assertNotIn(
+            "length_beats", accepted["commands"][0]["arguments"]
+        )
+
+        too_short = copy.deepcopy(plan)
+        too_short["commands"][0]["arguments"]["length_beats"] = 0.0005
+        with self.assertRaises(v3_server_contract.V3ContractError):
+            v3_server_contract.parse_and_validate_provider_plan(
+                self._provider_payload(too_short),
+                command_types={"midi.replace_notes"},
+                resource_refs_enabled=False,
+                capability_surface=capable_surface,
+            )
+
+        out_of_bounds = copy.deepcopy(plan)
+        out_of_bounds["commands"][0]["arguments"]["notes"][0][
+            "length_beats"
+        ] = 1
+        with self.assertRaises(v3_server_contract.V3ContractError) as raised:
+            v3_server_contract.parse_and_validate_provider_plan(
+                self._provider_payload(out_of_bounds),
+                command_types={"midi.replace_notes"},
+                resource_refs_enabled=False,
+                capability_surface=capable_surface,
+            )
+        self.assertEqual(
+            raised.exception.code, "v3_plan_midi_note_out_of_bounds"
+        )
+
+        split_replace = copy.deepcopy(plan)
+        split_replace["commands"] = [
+            {
+                "command_id": "split-midi",
+                "type": "clip.split_at",
+                "arguments": {"clip_id": "clip-1", "at_beat": 4},
+            },
+            {
+                "command_id": "replace-left",
+                "type": "midi.replace_notes",
+                "arguments": {
+                    "clip_ref": {
+                        "command_id": "split-midi",
+                        "output": "left_clip",
+                    },
+                    "length_beats": None,
+                    "notes": [
+                        {
+                            "pitch": 60,
+                            "start_beat": 3,
+                            "length_beats": 1,
+                            "velocity": 0.8,
+                        }
+                    ],
+                },
+            },
+        ]
+        with self.assertRaises(v3_server_contract.V3ContractError) as raised:
+            v3_server_contract.parse_and_validate_provider_plan(
+                self._provider_payload(split_replace),
+                command_types={"clip.split_at", "midi.replace_notes"},
+                resource_refs_enabled=True,
+                capability_surface=capable_surface,
+            )
+        self.assertEqual(
+            raised.exception.code,
+            "v3_plan_midi_replace_split_target_unsupported",
+        )
+
+        consumed_target = copy.deepcopy(split_replace)
+        consumed_target["commands"][1]["arguments"].pop("clip_ref")
+        consumed_target["commands"][1]["arguments"]["clip_id"] = "clip-1"
+        with self.assertRaises(v3_server_contract.V3ContractError) as raised:
+            v3_server_contract.parse_and_validate_provider_plan(
+                self._provider_payload(consumed_target),
+                command_types={"clip.split_at", "midi.replace_notes"},
+                resource_refs_enabled=True,
+                capability_surface=capable_surface,
+            )
+        self.assertEqual(
+            raised.exception.code,
+            "v3_plan_midi_replace_split_target_unsupported",
+        )
+
+        legacy_split_replace = copy.deepcopy(split_replace)
+        legacy_split_replace["commands"][1]["arguments"].pop("length_beats")
+        accepted = v3_server_contract.parse_and_validate_provider_plan(
+            self._provider_payload(legacy_split_replace),
+            command_types={"clip.split_at", "midi.replace_notes"},
+            resource_refs_enabled=True,
+            capability_surface=legacy_surface,
+        )
+        self.assertEqual(len(accepted["commands"]), 2)
+
+        standalone_split = copy.deepcopy(split_replace)
+        standalone_split["commands"] = standalone_split["commands"][:1]
+        accepted = v3_server_contract.parse_and_validate_provider_plan(
+            self._provider_payload(standalone_split),
+            command_types={"clip.split_at", "midi.replace_notes"},
+            resource_refs_enabled=True,
+            capability_surface=capable_surface,
+        )
+        self.assertEqual(accepted["commands"][0]["type"], "clip.split_at")
+
+        replace_then_split = copy.deepcopy(split_replace)
+        replace_then_split["commands"] = [
+            copy.deepcopy(plan["commands"][0]),
+            copy.deepcopy(split_replace["commands"][0]),
+        ]
+        replace_then_split["commands"][0]["command_id"] = "replace-first"
+        replace_then_split["commands"][1]["arguments"]["at_beat"] = 3
+        accepted = v3_server_contract.parse_and_validate_provider_plan(
+            self._provider_payload(replace_then_split),
+            command_types={"clip.split_at", "midi.replace_notes"},
+            resource_refs_enabled=True,
+            capability_surface=capable_surface,
+        )
+        self.assertEqual(
+            [command["type"] for command in accepted["commands"]],
+            ["midi.replace_notes", "clip.split_at"],
+        )
+
+    def test_in_place_clip_reference_aliases_are_normalized_without_enabling_split(
+        self,
+    ) -> None:
+        context = self._core_context()
+        legacy_surface = v3_server_contract.extract_capability_surface(context)
+        context["runtime_capabilities"] = [
+            v3_server_contract.MIDI_REPLACE_EXPLICIT_LENGTH_CAPABILITY
+        ]
+        surface = v3_server_contract.extract_capability_surface(context)
+        plan = {
+            "schema_version": "plan_v3_prototype_2",
+            "outcome": "plan",
+            "user_message": "Updated the MIDI clip.",
+            "commands": [
+                {
+                    "command_id": "transpose",
+                    "type": "midi.transpose",
+                    "arguments": {"clip_id": "clip-1", "semitones": 1},
+                },
+                {
+                    "command_id": "replace",
+                    "type": "midi.replace_notes",
+                    "arguments": {
+                        "clip_ref": {
+                            "command_id": "transpose",
+                            "output": "midi_clip",
+                        },
+                        "length_beats": 4,
+                        "notes": [
+                            {
+                                "pitch": 60,
+                                "start_beat": 0,
+                                "length_beats": 1,
+                                "velocity": 0.8,
+                            }
+                        ],
+                    },
+                },
+            ],
+            "question_options": [],
+        }
+        legacy_plan = copy.deepcopy(plan)
+        legacy_plan["commands"][1]["arguments"].pop("length_beats")
+        with self.assertRaises(v3_server_contract.V3ContractError) as raised:
+            v3_server_contract.parse_and_validate_provider_plan(
+                self._provider_payload(legacy_plan),
+                command_types={"midi.transpose", "midi.replace_notes"},
+                resource_refs_enabled=True,
+                capability_surface=legacy_surface,
+            )
+        self.assertEqual(raised.exception.code, "v3_plan_resource_ref_invalid")
+
+        with self.assertRaises(v3_server_contract.V3ContractError) as raised:
+            v3_server_contract.parse_and_validate_provider_plan(
+                self._provider_payload(plan),
+                command_types={"midi.transpose", "midi.replace_notes"},
+                resource_refs_enabled=False,
+                capability_surface=surface,
+            )
+        self.assertEqual(raised.exception.code, "v3_plan_schema_invalid")
+
+        accepted = v3_server_contract.parse_and_validate_provider_plan(
+            self._provider_payload(plan),
+            command_types={"midi.transpose", "midi.replace_notes"},
+            resource_refs_enabled=True,
+            capability_surface=surface,
+        )
+        self.assertEqual(
+            accepted["commands"][1]["arguments"]["clip_id"], "clip-1"
+        )
+        self.assertNotIn("clip_ref", accepted["commands"][1]["arguments"])
+
+        unsafe_split = copy.deepcopy(plan)
+        unsafe_split["commands"][0] = copy.deepcopy(plan["commands"][1])
+        unsafe_split["commands"][0]["command_id"] = "replace-first"
+        unsafe_split["commands"][0]["arguments"] = {
+            "clip_id": "clip-1",
+            "length_beats": 4,
+            "notes": copy.deepcopy(
+                plan["commands"][1]["arguments"]["notes"]
+            ),
+        }
+        unsafe_split["commands"][1] = {
+            "command_id": "split-after-replace",
+            "type": "clip.split_at",
+            "arguments": {
+                "clip_ref": {
+                    "command_id": "replace-first",
+                    "output": "midi_clip",
+                },
+                "at_beat": 2,
+            },
+        }
+        with self.assertRaises(v3_server_contract.V3ContractError) as raised:
+            v3_server_contract.parse_and_validate_provider_plan(
+                self._provider_payload(unsafe_split),
+                command_types={"midi.replace_notes", "clip.split_at"},
+                resource_refs_enabled=True,
+                capability_surface=surface,
+            )
+        self.assertEqual(raised.exception.code, "v3_plan_resource_ref_invalid")
+        self.assertEqual(
+            raised.exception.repair_details,
+            {
+                "failure_kind": "invalid_resource_ref",
+                "command_index": 1,
+                "command_type": "clip.split_at",
+                "producer_command_type": "midi.replace_notes",
+                "producer_relation": "prior",
+                "referenced_output": "midi_clip",
+            },
+        )
+
+    def test_capability_gated_runtime_tools_remain_strict_schemas(self) -> None:
+        context = self._core_context()
+        context["runtime_capabilities"] = [
+            v3_server_contract.MIDI_REPLACE_EXPLICIT_LENGTH_CAPABILITY
+        ]
+        surface = v3_server_contract.extract_capability_surface(context)
+
+        def assert_strict_objects(value, path="$tool") -> None:
+            if isinstance(value, list):
+                for index, child in enumerate(value):
+                    assert_strict_objects(child, f"{path}[{index}]")
+                return
+            if not isinstance(value, dict):
+                return
+            properties = value.get("properties")
+            if isinstance(properties, dict):
+                self.assertIs(value.get("additionalProperties"), False, path)
+                required = value.get("required")
+                self.assertIsInstance(required, list, path)
+                self.assertEqual(set(required), set(properties), path)
+            for key, child in value.items():
+                assert_strict_objects(child, f"{path}.{key}")
+
+        for refs in (False, True):
+            with self.subTest(resource_refs_enabled=refs):
+                tool = v3_server_contract.build_submit_plan_tool(
+                    command_types=v3_server_contract.SERVER_COMMAND_TYPES,
+                    resource_refs_enabled=refs,
+                    capability_surface=surface,
+                )
+                self.assertIs(tool["strict"], True)
+                assert_strict_objects(tool["parameters"])
 
     def test_playable_note_validation_preserves_range_edges_and_gaps(self) -> None:
         instrument = v3_server_contract.V3InstrumentCapability(

@@ -98,7 +98,8 @@ _V3_SEMANTIC_REPAIR_GUIDANCE = {
         "the request permits it. Return a complete corrected plan, not a partial patch."
     ),
     "v3_plan_midi_note_out_of_bounds": (
-        "Every midi.replace_notes note must end within the target clip's existing "
+        "Every midi.replace_notes note must end within that command's explicit "
+        "length_beats when provided, otherwise within the target clip's existing "
         "length_beats. Every midi.create_clip note must end within that command's "
         "length_beats. "
         "Note times are clip-relative. Return a complete corrected plan, not a partial patch."
@@ -1503,6 +1504,12 @@ def _normalize_midi_velocity(raw: Any) -> float | None:
     return max(0.0, min(1.0, parsed))
 
 
+_DEFAULT_AI_INSERTED_MIDI_VELOCITY = 0.8
+_MIDI_INSERT_OPERATIONS = frozenset(
+    {"create_clip", "compose_bassline", "compose_pattern", "append_notes"}
+)
+
+
 def _midi_pitch_from_raw(raw: Any, *, fallback_octave: int = 3) -> int | None:
     if isinstance(raw, bool):
         return None
@@ -2286,7 +2293,14 @@ def _normalize_daw_action_payloads(
                 normalized_notes = _normalize_midi_notes_payload(
                     normalized_data.get("notes")
                 )
+                if operation in _MIDI_INSERT_OPERATIONS:
+                    normalized_data["velocity"] = (
+                        _DEFAULT_AI_INSERTED_MIDI_VELOCITY
+                    )
                 if normalized_notes:
+                    if operation in _MIDI_INSERT_OPERATIONS:
+                        for note in normalized_notes:
+                            note["velocity"] = _DEFAULT_AI_INSERTED_MIDI_VELOCITY
                     normalized_data["notes"] = normalized_notes
                 progression = normalized_data.get("progression")
                 has_progression = (
@@ -4168,6 +4182,27 @@ def handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
                     ):
                         final_log_only_context.setdefault(
                             "v3_capability_command_index", command_index
+                        )
+                elif error.code == "v3_plan_resource_ref_invalid":
+                    repair_details = getattr(error, "repair_details", None) or {}
+                    for detail_name in (
+                        "failure_kind",
+                        "command_type",
+                        "producer_command_type",
+                        "producer_relation",
+                        "referenced_output",
+                    ):
+                        detail_value = repair_details.get(detail_name)
+                        if isinstance(detail_value, str) and detail_value:
+                            final_log_only_context.setdefault(
+                                f"v3_resource_ref_{detail_name}", detail_value
+                            )
+                    command_index = repair_details.get("command_index")
+                    if isinstance(command_index, int) and not isinstance(
+                        command_index, bool
+                    ):
+                        final_log_only_context.setdefault(
+                            "v3_resource_ref_command_index", command_index
                         )
                 if (
                     v3_server_contract is not v3_server_contract_v2

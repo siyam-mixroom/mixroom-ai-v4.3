@@ -55,6 +55,41 @@ const List<_BundledLicenseNotice> _bundledLicenseNotices =
   ),
   _BundledLicenseNotice(
     packages: <String>[
+      'Mixroom Acoustic Drum Kit',
+      'Virtuosity Drums',
+      'Versilian Studios',
+      'Karoryfer Samples',
+      'Austin McMahon',
+    ],
+    licenseAssetPath:
+        'assets/instruments/Virtuosity-Drums-Mixroom/LICENSE',
+    noticeAssetPath:
+        'assets/instruments/Virtuosity-Drums-Mixroom/NOTICE.md',
+  ),
+  _BundledLicenseNotice(
+    packages: <String>[
+      'Mixroom 808 Drum Kit',
+      'Michael Fischer',
+      'Zynthian TR808-fischer',
+    ],
+    licenseAssetPath:
+        'assets/instruments/TR808-Fischer-Mixroom/LICENSE',
+    noticeAssetPath:
+        'assets/instruments/TR808-Fischer-Mixroom/NOTICE.md',
+  ),
+  _BundledLicenseNotice(
+    packages: <String>[
+      'Mixroom Drum Kit',
+      'LMMS Sample Library',
+      'LMMS contributors',
+    ],
+    licenseAssetPath:
+        'assets/instruments/LMMS-Electronic-Drum-Kit-Mixroom/LICENSE',
+    noticeAssetPath:
+        'assets/instruments/LMMS-Electronic-Drum-Kit-Mixroom/NOTICE.md',
+  ),
+  _BundledLicenseNotice(
+    packages: <String>[
       'VSCO 2 CE',
       'VCSL Upright Piano, Knight',
     ],

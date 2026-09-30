@@ -1,3 +1,4 @@
+import copy
 import json
 import sys
 import unittest
@@ -38,7 +39,15 @@ class RowRebuildTests(unittest.TestCase):
                         validate()
                     self.assertEqual(raised.exception.code, case['backend_error'])
                 else:
-                    self.assertEqual(validate(), case['plan'])
+                    expected = copy.deepcopy(case['plan'])
+                    for command in expected['commands']:
+                        if command['type'] not in {
+                            'midi.create_clip', 'midi.append_notes'
+                        }:
+                            continue
+                        for note in command['arguments']['notes']:
+                            note['velocity'] = contract.DEFAULT_AI_INSERTED_MIDI_VELOCITY
+                    self.assertEqual(validate(), expected)
 
 
 if __name__ == '__main__':

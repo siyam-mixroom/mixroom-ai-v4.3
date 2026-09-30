@@ -1986,7 +1986,8 @@ class AssistantActionTimelineReducer {
         final start = AssistantActionUtils.resolveMidiNoteStartBeat(m);
         final len = AssistantActionUtils.resolveMidiNoteLengthBeats(m);
         final vel =
-            AssistantActionUtils.normalizeMidiVelocity(m['velocity']) ?? 0.8;
+            AssistantActionUtils.normalizeMidiVelocity(m['velocity']) ??
+            kDefaultAiInsertedMidiVelocity;
         if (pitch == null || start == null || len == null) continue;
         out.add(
           MidiNote(
@@ -2000,6 +2001,18 @@ class AssistantActionTimelineReducer {
       }
       return out;
     }
+
+    List<MidiNote> withDefaultInsertedVelocity(List<MidiNote> source) => source
+        .map(
+          (note) => MidiNote(
+            id: note.id,
+            pitch: note.pitch,
+            startBeat: note.startBeat,
+            lengthBeats: note.lengthBeats,
+            velocity: kDefaultAiInsertedMidiVelocity,
+          ),
+        )
+        .toList(growable: false);
 
     double? resolveTargetLengthBeats() {
       return AssistantActionUtils.resolveMidiTargetLengthBeatsFromAction(
@@ -2143,6 +2156,15 @@ class AssistantActionTimelineReducer {
     );
     var notes = maybeExtendGeneratedNotes(resolveNotes());
     final idx = findMidiClipIndex();
+    if (idx == null ||
+        const <String>{
+          'create_clip',
+          'compose_bassline',
+          'compose_pattern',
+          'append_notes',
+        }.contains(op)) {
+      notes = withDefaultInsertedVelocity(notes);
+    }
     if (idx == null) {
       if (notes.isEmpty) return state;
       final requestedRow = AssistantActionUtils.toActionInt(
@@ -2279,7 +2301,7 @@ class AssistantActionTimelineReducer {
             pitch: n.pitch,
             startBeat: n.startBeat + offset,
             lengthBeats: n.lengthBeats,
-            velocity: n.velocity,
+            velocity: kDefaultAiInsertedMidiVelocity,
           ),
         ),
       ];

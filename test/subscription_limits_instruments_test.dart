@@ -19,6 +19,28 @@ void main() {
     }
   });
 
+  test('the three bundled drum kits are available on the free plan', () {
+    for (final id in <String>[
+      'sfz.virtuosity.mixroom_drum_kit',
+      'sfz.lmms.electronic_drum_kit',
+      'sfz.fischer.tr_808',
+    ]) {
+      expect(SubscriptionLimits.freeBuiltInInstrumentIds, contains(id));
+      expect(SubscriptionLimits.canUseInstrument(null, id), isTrue);
+    }
+
+    for (final legacyId in <String>[
+      'sfz.vsco.mixroom_acoustic_drum_kit',
+      'sfz.vsco_2_ce_1_1_0_mixroomacousticdrumkit',
+      'sfz.vsco.mixroom_drum_starter',
+      'sfz.vsco.mixroom_dry_drum_kit',
+      'sfz.vsco_2_ce_1_1_0_mixroomdrumstarter',
+      'sfz.vsco_2_ce_1_1_0_mixroomdrydrumkit',
+    ]) {
+      expect(SubscriptionLimits.canUseInstrument(null, legacyId), isTrue);
+    }
+  });
+
   test('only Free has a product-defined row creation limit', () {
     final paid = EntitlementSnapshot.fromJson(<String, dynamic>{
       'plan_code': 'producer',

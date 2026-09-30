@@ -643,7 +643,7 @@ class ApiResponsesTests(unittest.TestCase):
         self.assertIn("AI Co-Producer", provider.request_body["instructions"])
         self.assertEqual(
             provider.request_body["prompt_cache_key"],
-            "mixroom-daw-v20260701a:ai_chat:4280ef7acfc3",
+            "mixroom-daw-v20260701a:ai_chat:8dfdde8bdf21",
         )
         self.assertEqual(provider.request_body["prompt_cache_retention"], "in_memory")
         self.assertEqual(provider.request_body["tools"][0]["name"], "informational_response")
@@ -2321,6 +2321,174 @@ class ApiResponsesTests(unittest.TestCase):
         self.assertNotIn("SEMANTIC_REPAIR_REQUIRED", json.dumps(provider.request_bodies))
         self.assertEqual(len(self.fake_usage_repo.finalize_calls), 1)
 
+    def test_v3_split_replace_target_fails_once_without_repair(self) -> None:
+        body = self._v3_midi_repair_body()
+        body.update(
+            {
+                "original_request": (
+                    "The drummer solo is too long. Make it brief and replace "
+                    "the notes."
+                ),
+                "supported_command_types": [
+                    "clip.split_at",
+                    "midi.replace_notes",
+                ],
+                "resource_refs_enabled": True,
+            }
+        )
+        body["core_context"]["runtime_capabilities"] = [
+            api_responses.v3_server_contract_v2.MIDI_REPLACE_EXPLICIT_LENGTH_CAPABILITY
+        ]
+        plan = self._v3_midi_repair_plan(out_of_bounds=False)
+        plan["commands"] = [
+            {
+                "command_id": "split-drums",
+                "type": "clip.split_at",
+                "arguments": {"clip_id": "drum-clip", "at_beat": 4},
+            },
+            {
+                "command_id": "replace-left",
+                "type": "midi.replace_notes",
+                "arguments": {
+                    "clip_ref": {
+                        "command_id": "split-drums",
+                        "output": "left_clip",
+                    },
+                    "length_beats": None,
+                    "notes": [
+                        {
+                            "pitch": 38,
+                            "start_beat": 0,
+                            "length_beats": 1,
+                            "velocity": 0.8,
+                        }
+                    ],
+                },
+            },
+        ]
+        provider = _SequencedFakeProvider(
+            [self._v3_provider_plan_payload(plan, response_id="split-replace")]
+        )
+        output = StringIO()
+        event = _authed_event(
+            json.dumps(body), path="/v1/llm/v3/responses"
+        )
+
+        with mock.patch.dict(
+            os.environ,
+            {"AI_V3_ENABLED": "true", "AI_V3_SERVER_CONTRACT_ENABLED": "true"},
+            clear=False,
+        ), mock.patch.object(
+            api_responses, "_load_api_key", return_value="sk-test"
+        ), mock.patch.object(
+            api_responses, "get_provider", return_value=provider
+        ), mock.patch.object(
+            api_responses.time, "monotonic", return_value=100.0
+        ), redirect_stdout(output):
+            result = api_responses.handler(event, _LambdaContext(30_000))
+
+        self.assertEqual(result["statusCode"], 502)
+        self.assertEqual(
+            json.loads(result["body"])["error"]["code"],
+            "v3_invalid_provider_output",
+        )
+        self.assertEqual(len(provider.request_bodies), 1)
+        final_log = json.loads(output.getvalue().strip().splitlines()[-1])
+        self.assertEqual(final_log["provider_attempt_count"], 1)
+        self.assertFalse(final_log.get("semantic_repair_attempted", False))
+        self.assertEqual(len(self.fake_usage_repo.release_calls), 1)
+        self.assertEqual(self.fake_usage_repo.finalize_calls, [])
+
+    def test_v3_invalid_resource_ref_logs_safe_topology_details(self) -> None:
+        body = self._v3_midi_repair_body()
+        body.update(
+            {
+                "original_request": (
+                    "The drummer solo is too long. Make it brief and replace "
+                    "the notes."
+                ),
+                "supported_command_types": [
+                    "clip.split_at",
+                    "midi.replace_notes",
+                ],
+                "resource_refs_enabled": True,
+            }
+        )
+        body["core_context"]["runtime_capabilities"] = [
+            api_responses.v3_server_contract_v2.MIDI_REPLACE_EXPLICIT_LENGTH_CAPABILITY
+        ]
+        plan = self._v3_midi_repair_plan(out_of_bounds=False)
+        plan["commands"] = [
+            {
+                "command_id": "replace-drums",
+                "type": "midi.replace_notes",
+                "arguments": {
+                    "clip_id": "drum-clip",
+                    "length_beats": 4,
+                    "notes": [
+                        {
+                            "pitch": 38,
+                            "start_beat": 0,
+                            "length_beats": 1,
+                            "velocity": 0.8,
+                        }
+                    ],
+                },
+            },
+            {
+                "command_id": "split-after-replace",
+                "type": "clip.split_at",
+                "arguments": {
+                    "clip_ref": {
+                        "command_id": "replace-drums",
+                        "output": "midi_clip",
+                    },
+                    "at_beat": 2,
+                },
+            },
+        ]
+        provider = _SequencedFakeProvider(
+            [self._v3_provider_plan_payload(plan, response_id="invalid-ref")]
+        )
+        output = StringIO()
+        event = _authed_event(
+            json.dumps(body), path="/v1/llm/v3/responses"
+        )
+
+        with mock.patch.dict(
+            os.environ,
+            {"AI_V3_ENABLED": "true", "AI_V3_SERVER_CONTRACT_ENABLED": "true"},
+            clear=False,
+        ), mock.patch.object(
+            api_responses, "_load_api_key", return_value="sk-test"
+        ), mock.patch.object(
+            api_responses, "get_provider", return_value=provider
+        ), mock.patch.object(
+            api_responses.time, "monotonic", return_value=100.0
+        ), redirect_stdout(output):
+            result = api_responses.handler(event, _LambdaContext(30_000))
+
+        self.assertEqual(result["statusCode"], 502)
+        self.assertEqual(len(provider.request_bodies), 1)
+        final_log = json.loads(output.getvalue().strip().splitlines()[-1])
+        self.assertEqual(
+            final_log["v3_resource_ref_failure_kind"],
+            "invalid_resource_ref",
+        )
+        self.assertEqual(
+            final_log["v3_resource_ref_command_type"], "clip.split_at"
+        )
+        self.assertEqual(final_log["v3_resource_ref_command_index"], 1)
+        self.assertEqual(
+            final_log["v3_resource_ref_producer_command_type"],
+            "midi.replace_notes",
+        )
+        self.assertEqual(final_log["v3_resource_ref_producer_relation"], "prior")
+        self.assertEqual(final_log["v3_resource_ref_referenced_output"], "midi_clip")
+        self.assertFalse(final_log.get("semantic_repair_attempted", False))
+        self.assertEqual(len(self.fake_usage_repo.release_calls), 1)
+        self.assertEqual(self.fake_usage_repo.finalize_calls, [])
+
     def test_v3_non_allowlisted_provider_failure_is_not_retried(self) -> None:
         provider = _SequencedFakeProvider([{"output": []}])
         event = _authed_event(
@@ -2881,7 +3049,7 @@ class ApiResponsesTests(unittest.TestCase):
         request_context = log_request.call_args.kwargs["request_context"]
         self.assertEqual(
             request_context["prompt_cache_key"],
-            "mixroom-daw-v20260701a:ai_chat:4280ef7acfc3",
+            "mixroom-daw-v20260701a:ai_chat:8dfdde8bdf21",
         )
         self.assertEqual(request_context["prompt_cache_retention"], "in_memory")
         self.assertEqual(request_context["prompt_tokens"], 8099)
@@ -3640,7 +3808,7 @@ class ApiResponsesTests(unittest.TestCase):
         self.assertEqual(note["pitches"], [48, 52, 55, 59])
         self.assertEqual(note["start_beat"], 0.0)
         self.assertEqual(note["length_beats"], 4.0)
-        self.assertAlmostEqual(note["velocity"], 90 / 127.0, places=4)
+        self.assertEqual(note["velocity"], 0.8)
 
     def test_handler_accepts_time_beats_alias_for_midi_notes(self) -> None:
         provider = _FakeProvider(

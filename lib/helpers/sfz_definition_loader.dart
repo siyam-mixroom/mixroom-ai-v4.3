@@ -52,12 +52,14 @@ class SfzDefinition {
   const SfzDefinition({
     required this.sfzAssetPath,
     required this.regions,
+    required this.keyLabels,
     required this.defaultAttackSec,
     required this.defaultReleaseSec,
   });
 
   final String sfzAssetPath;
   final List<SfzRegion> regions;
+  final Map<int, String> keyLabels;
   final double defaultAttackSec;
   final double defaultReleaseSec;
 
@@ -173,6 +175,11 @@ class SfzDefinitionLoader {
       final globalAttackSec = _readNumeric(global, 'ampeg_attack', 0.005);
       final globalReleaseSec = _readNumeric(global, 'ampeg_release', 0.35);
       final globalVol = _readNumeric(global, 'volume', 0.0);
+      final keyLabels = <int, String>{};
+      for (var pitch = 0; pitch <= 127; pitch++) {
+        final label = (control['label_key$pitch'] ?? '').trim();
+        if (label.isNotEmpty) keyLabels[pitch] = label;
+      }
       final parsedRegions = <SfzRegion>[];
 
       for (final values in regions) {
@@ -285,6 +292,7 @@ class SfzDefinitionLoader {
       return SfzDefinition(
         sfzAssetPath: sfzAssetPath,
         regions: List<SfzRegion>.unmodifiable(parsedRegions),
+        keyLabels: Map<int, String>.unmodifiable(keyLabels),
         defaultAttackSec: globalAttackSec.clamp(0.0, 4.0),
         defaultReleaseSec: globalReleaseSec.clamp(0.0, 12.0),
       );

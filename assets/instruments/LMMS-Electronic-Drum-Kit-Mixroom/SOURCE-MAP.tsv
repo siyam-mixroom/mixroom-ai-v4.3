@@ -1,0 +1,71 @@
+midi	bundled_file	upstream_file	label
+27	027_dnb_kick.flac	Drums/Kicks/DnB Kick.flac	Drum & Bass Kick
+28	028_future_kick.flac	Drums/Kicks/Future Kick 2.flac	Future Kick
+29	029_hard_kick.flac	Drums/Kicks/Hard Kick 1.flac	Hard Kick
+30	030_hollow_kick.flac	Drums/Kicks/Hollow Kick 1.flac	Hollow Kick
+31	031_alternate_hiphop_snare.flac	Drums/Snares/Hiphop Snare 2.flac	Alternate Hip-Hop Snare
+32	032_trap_snare.flac	Drums/Snares/Trap Snare 1.flac	Trap Snare
+33	033_layered_clap.flac	Drums/Claps/Layered Clap 1.flac	Layered Clap
+34	034_short_clap.flac	Drums/Claps/Short Clap.flac	Short Clap
+35	035_basic_kick.flac	Drums/Kicks/Basic Kick.flac	Basic Kick
+36	036_house_kick.flac	Drums/Kicks/House Kick 1.flac	House Kick
+37	037_side_stick.flac	Drums/Misc/Sidestick 2.flac	Side Stick
+38	038_hiphop_snare.flac	Drums/Snares/Hiphop Snare 1.flac	Hip-Hop Snare
+39	039_trap_clap.flac	Drums/Claps/Trap Clap.flac	Trap Clap
+40	040_punch_snare.flac	Drums/Snares/Punch Snare 1.flac	Punch Snare
+41	041_synth_floor_tom_1.flac	Drums/Toms/Tomsynth 1 Floor.flac	Synth Floor Tom 1
+42	042_closed_hihat.flac	Drums/Hi-hats/SFM CHH.flac	Closed Hi-Hat
+43	043_synth_floor_tom_2.flac	Drums/Toms/Tomsynth 2 Floor.flac	Synth Floor Tom 2
+44	044_tight_closed_hihat.flac	Drums/Hi-hats/DS CHH 1.flac	Tight Closed Hi-Hat
+45	045_synth_low_tom.flac	Drums/Toms/Tomsynth 1 Low.flac	Synth Low Tom
+46	046_open_hihat.flac	Drums/Hi-hats/SFM OHH.flac	Open Hi-Hat
+47	047_synth_mid_tom_1.flac	Drums/Toms/Tomsynth 1 Mid.flac	Synth Mid Tom 1
+48	048_synth_mid_tom_2.flac	Drums/Toms/Tomsynth 2 Mid.flac	Synth Mid Tom 2
+49	049_synth_crash.flac	Drums/Crashes/SFM Crash.flac	Synth Crash
+50	050_synth_high_tom.flac	Drums/Toms/Tomsynth 1 High.flac	Synth High Tom
+51	051_synth_ride.flac	Drums/Rides/SFM Ride.flac	Synth Ride
+52	052_china_crash.flac	Drums/Crashes/China Crash.flac	China Crash
+53	053_cymbal_bell.flac	Drums/Rides/Cymbal Bell.flac	Cymbal Bell
+54	054_tambourine.flac	Drums/Tambourines/Tambourine 1.flac	Tambourine
+55	055_synth_splash.flac	Drums/Crashes/DS Splash 1.flac	Synth Splash
+56	056_synth_cowbell.flac	Drums/Bells/DS Cowbell 1.flac	Synth Cowbell
+57	057_alternate_synth_crash.flac	Drums/Crashes/USFM Crash.flac	Alternate Synth Crash
+58	058_vibraslap.flac	Drums/Misc/Vibraslap 1.flac	Vibraslap
+59	059_alternate_synth_ride.flac	Drums/Rides/USFM Ride.flac	Alternate Synth Ride
+60	060_bongo_hit_3.flac	Drums/Hand Drums/Bongo Hit 3.flac	Bongo Hit 3
+61	061_bongo_hit_4.flac	Drums/Hand Drums/Bongo Hit 4.flac	Bongo Hit 4
+62	062_conga_hit_1.flac	Drums/Hand Drums/Conga Hit 1.flac	Conga Hit 1
+63	063_conga_hit_2.flac	Drums/Hand Drums/Conga Hit 2.flac	Conga Hit 2
+64	064_tumba.flac	Drums/Hand Drums/Tumba 1.flac	Tumba
+65	065_quinto_hit.flac	Drums/Hand Drums/Quinto Hit.flac	Quinto Hit
+66	066_quinto_slap.flac	Drums/Hand Drums/Quinto Slap.flac	Quinto Slap
+67	067_high_agogo.flac	Drums/Bells/Agogo High.flac	High Agogo
+68	068_low_agogo.flac	Drums/Bells/Agogo Low.flac	Low Agogo
+69	069_cabasa.flac	Drums/Shakers & Rattles/Cabasa 1.flac	Cabasa
+70	070_shaker.flac	Drums/Shakers & Rattles/Shaker 1.flac	Shaker
+71	071_alternate_closed_hihat_1.flac	Drums/Hi-hats/CHH 10.flac	Alternate Closed Hi-Hat 1
+72	072_alternate_closed_hihat_2.flac	Drums/Hi-hats/CHH 11.flac	Alternate Closed Hi-Hat 2
+73	073_short_open_hihat.flac	Drums/Hi-hats/OHH 10.flac	Short Open Hi-Hat
+74	074_textured_closed_hihat.flac	Drums/Hi-hats/DS CHH 3.flac	Textured Closed Hi-Hat
+75	075_synth_clave.flac	Drums/Claves/Synthetic Clave.flac	Synth Clave
+76	076_stick_hit_2.flac	Drums/Misc/Stick Hit 2.flac	Stick Hit 2
+77	077_stick_hit_3.flac	Drums/Misc/Stick Hit 3.flac	Stick Hit 3
+78	078_finger_snap_1.flac	Drums/Misc/Snap 1.flac	Finger Snap 1
+79	079_finger_snap_2.flac	Drums/Misc/Snap 2.flac	Finger Snap 2
+80	080_finger_snap_5.flac	Drums/Misc/Snap 5.flac	Finger Snap 5
+81	081_dry_shaker.flac	Drums/Shakers & Rattles/Dry Shaker 1.flac	Dry Shaker
+82	082_alternate_shaker.flac	Drums/Shakers & Rattles/Shaker 2.flac	Alternate Shaker
+83	083_synth_bell.flac	Drums/Bells/Synth Bell - A5.flac	Synth Bell
+84	084_alternate_synth_cowbell.flac	Drums/Bells/DS Cowbell 2.flac	Alternate Synth Cowbell
+85	085_layered_clap_2.flac	Drums/Claps/Layered Clap 2.flac	Layered Clap 2
+86	086_percussive_clap.flac	Drums/Claps/Clap Perc.flac	Percussive Clap
+87	087_noise_clap.flac	Drums/Claps/Noise Clap.flac	Noise Clap
+88	088_rim_shot.flac	Drums/Misc/Rim Shot 1.flac	Rim Shot
+89	089_kick_tom.flac	Drums/Toms/Kick Tom.flac	Kick Tom
+90	090_glitch_hihat.flac	Drums/Hi-hats/Glitch HH.flac	Glitch Hi-Hat
+91	091_electronic_percussion_1.flac	Drums/Misc/Perc 1.flac	Electronic Percussion 1
+92	092_electronic_percussion_2.flac	Drums/Misc/Perc 2.flac	Electronic Percussion 2
+93	093_snare_buzz.flac	Drums/Snares/Snare Buzz.flac	Snare Buzz
+94	094_alternate_open_hihat.flac	Drums/Hi-hats/OHH 9.flac	Alternate Open Hi-Hat
+95	095_snare_flam.flac	Drums/Snares/Snare Flam 1.flac	Snare Flam
+96	096_multi_clap.flac	Drums/Claps/Multi Clap.flac	Multi Clap

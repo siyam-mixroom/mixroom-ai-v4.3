@@ -3678,18 +3678,12 @@
                           "length_beats": {
                             "type": "number",
                             "exclusiveMinimum": 0
-                          },
-                          "velocity": {
-                            "type": "number",
-                            "minimum": 0,
-                            "maximum": 1
                           }
                         },
                         "required": [
                           "pitch",
                           "start_beat",
-                          "length_beats",
-                          "velocity"
+                          "length_beats"
                         ],
                         "additionalProperties": false
                       }
@@ -3906,18 +3900,12 @@
                               "length_beats": {
                                 "type": "number",
                                 "exclusiveMinimum": 0
-                              },
-                              "velocity": {
-                                "type": "number",
-                                "minimum": 0,
-                                "maximum": 1
                               }
                             },
                             "required": [
                               "pitch",
                               "start_beat",
-                              "length_beats",
-                              "velocity"
+                              "length_beats"
                             ],
                             "additionalProperties": false
                           }
@@ -3980,18 +3968,12 @@
                               "length_beats": {
                                 "type": "number",
                                 "exclusiveMinimum": 0
-                              },
-                              "velocity": {
-                                "type": "number",
-                                "minimum": 0,
-                                "maximum": 1
                               }
                             },
                             "required": [
                               "pitch",
                               "start_beat",
-                              "length_beats",
-                              "velocity"
+                              "length_beats"
                             ],
                             "additionalProperties": false
                           }

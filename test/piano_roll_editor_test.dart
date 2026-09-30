@@ -43,6 +43,7 @@ Widget _buildEditor({
   required AudioTrack clip,
   required MidiCommitCallback onCommit,
   double projectPlayheadMs = 0,
+  ValueListenable<Duration>? projectPlayheadListenable,
   bool isPlaying = false,
   bool isRecording = false,
   Future<void> Function(int pitch, double velocity)? onPreviewNote,
@@ -70,7 +71,11 @@ Widget _buildEditor({
             availableInstruments: availableInstruments,
             bpm: 120,
             beatsPerBar: 4,
-            projectPlayheadMs: projectPlayheadMs,
+            projectPlayheadListenable:
+                projectPlayheadListenable ??
+                AlwaysStoppedAnimation<Duration>(
+                  Duration(microseconds: (projectPlayheadMs * 1000.0).round()),
+                ),
             isPlaying: isPlaying,
             isRecording: isRecording,
             magnetEnabled: true,
@@ -105,9 +110,7 @@ Future<void> _boxSelectNotes(WidgetTester tester) async {
     Offset(firstTopLeft.dx - 18, firstTopLeft.dy + 6),
   );
   await tester.pump(kLongPressTimeout + const Duration(milliseconds: 80));
-  await gesture.moveTo(
-    Offset(lastBottomRight.dx + 18, lastBottomRight.dy + 6),
-  );
+  await gesture.moveTo(Offset(lastBottomRight.dx + 18, lastBottomRight.dy + 6));
   await tester.pump();
   await gesture.up();
   await tester.pump(const Duration(milliseconds: 120));
@@ -133,10 +136,7 @@ Future<void> _desktopCommandBoxSelectNotes(WidgetTester tester) async {
 }
 
 Future<void> _tapEmptyPianoRollGrid(WidgetTester tester) async {
-  await _clickEmptyPianoRollGrid(
-    tester,
-    kind: PointerDeviceKind.touch,
-  );
+  await _clickEmptyPianoRollGrid(tester, kind: PointerDeviceKind.touch);
 }
 
 Future<void> _clickEmptyPianoRollGrid(
@@ -169,33 +169,15 @@ Future<void> _clickEmptyPianoRollGrid(
 
 List<MidiNote> _twoSelectableNotes() {
   return <MidiNote>[
-    MidiNote(
-      id: 'a',
-      pitch: 84,
-      startBeat: 2,
-      lengthBeats: 1,
-      velocity: 0.7,
-    ),
-    MidiNote(
-      id: 'b',
-      pitch: 82,
-      startBeat: 4,
-      lengthBeats: 1,
-      velocity: 0.8,
-    ),
+    MidiNote(id: 'a', pitch: 84, startBeat: 2, lengthBeats: 1, velocity: 0.7),
+    MidiNote(id: 'b', pitch: 82, startBeat: 4, lengthBeats: 1, velocity: 0.8),
   ];
 }
 
 void _expectNotesSelected(WidgetTester tester, {required bool selected}) {
   final matcher = selected ? findsOneWidget : findsNothing;
-  expect(
-    find.byKey(const ValueKey<String>('piano_note_handle_a')),
-    matcher,
-  );
-  expect(
-    find.byKey(const ValueKey<String>('piano_note_handle_b')),
-    matcher,
-  );
+  expect(find.byKey(const ValueKey<String>('piano_note_handle_a')), matcher);
+  expect(find.byKey(const ValueKey<String>('piano_note_handle_b')), matcher);
   expect(find.byTooltip('Copy'), matcher);
 }
 
@@ -241,8 +223,9 @@ void main() {
     expect(tester.widget<TabBar>(find.byType(TabBar)).controller!.index, 0);
   });
 
-  testWidgets('built-in synth uses shared ADSR graph and commits all values',
-      (tester) async {
+  testWidgets('built-in synth uses shared ADSR graph and commits all values', (
+    tester,
+  ) async {
     final semantics = tester.ensureSemantics();
     Map<String, double>? committedParams;
     var commitCount = 0;
@@ -262,10 +245,7 @@ void main() {
         clip: clip,
         initialTab: 2,
         availableInstruments: const <Map<String, dynamic>>[
-          <String, dynamic>{
-            'id': 'mixroom.basic_synth',
-            'name': 'Basic Synth',
-          },
+          <String, dynamic>{'id': 'mixroom.basic_synth', 'name': 'Basic Synth'},
         ],
         onCommit: ({
           required List<MidiNote> notes,
@@ -284,9 +264,7 @@ void main() {
     final attackRow = find.byKey(
       const ValueKey<String>('synth_attackMs_slider'),
     );
-    final decayRow = find.byKey(
-      const ValueKey<String>('synth_decayMs_slider'),
-    );
+    final decayRow = find.byKey(const ValueKey<String>('synth_decayMs_slider'));
     final sustainRow = find.byKey(
       const ValueKey<String>('synth_sustainLevel_slider'),
     );
@@ -298,14 +276,22 @@ void main() {
     expect(decayRow, findsOneWidget);
     expect(sustainRow, findsOneWidget);
     expect(releaseRow, findsOneWidget);
-    expect(find.descendant(of: attackRow, matching: find.text('42 ms')),
-        findsOneWidget);
-    expect(find.descendant(of: decayRow, matching: find.text('120 ms')),
-        findsOneWidget);
-    expect(find.descendant(of: sustainRow, matching: find.text('86%')),
-        findsOneWidget);
-    expect(find.descendant(of: releaseRow, matching: find.text('777 ms')),
-        findsOneWidget);
+    expect(
+      find.descendant(of: attackRow, matching: find.text('42 ms')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: decayRow, matching: find.text('120 ms')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: sustainRow, matching: find.text('86%')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: releaseRow, matching: find.text('777 ms')),
+      findsOneWidget,
+    );
 
     final attackSlider = find.descendant(
       of: attackRow,
@@ -357,10 +343,14 @@ void main() {
     final afterPainter = tester.widget<CustomPaint>(graphPaint).painter!;
     expect(afterPainter.shouldRepaint(beforePainter), isTrue);
     expect(commitCount, 0);
-    expect(find.descendant(of: decayRow, matching: find.text('1.2 s')),
-        findsOneWidget);
-    expect(find.descendant(of: sustainRow, matching: find.text('55%')),
-        findsOneWidget);
+    expect(
+      find.descendant(of: decayRow, matching: find.text('1.2 s')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: sustainRow, matching: find.text('55%')),
+      findsOneWidget,
+    );
     await tester.pump(const Duration(milliseconds: 200));
 
     expect(commitCount, 1);
@@ -373,8 +363,9 @@ void main() {
     semantics.dispose();
   });
 
-  testWidgets('oscillator presets share ADSR defaults without stale values',
-      (tester) async {
+  testWidgets('oscillator presets share ADSR defaults without stale values', (
+    tester,
+  ) async {
     final clip = await _buildMidiTrack(
       const <MidiNote>[],
       instrumentId: 'mixroom.basic_synth',
@@ -411,19 +402,19 @@ void main() {
     await tester.pumpAndSettle();
 
     Slider slider(String parameter) => tester.widget<Slider>(
-          find.descendant(
-            of: find.byKey(
-              ValueKey<String>('synth_${parameter}_slider'),
-            ),
-            matching: find.byType(Slider),
-          ),
-        );
+      find.descendant(
+        of: find.byKey(ValueKey<String>('synth_${parameter}_slider')),
+        matching: find.byType(Slider),
+      ),
+    );
 
     await tester.tap(find.text('Soft Pad'));
     await tester.pumpAndSettle();
 
-    expect(find.byKey(const ValueKey<String>('synth_adsr_graph')),
-        findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('synth_adsr_graph')),
+      findsOneWidget,
+    );
     expect(slider('attackMs').value, 210.0);
     expect(slider('decayMs').value, 120.0);
     expect(slider('sustainLevel').value, 0.86);
@@ -443,8 +434,9 @@ void main() {
     expect(slider('releaseMs').value, 180.0);
   });
 
-  testWidgets('zero-time stages collapse and release geometry scales',
-      (tester) async {
+  testWidgets('zero-time stages collapse and release geometry scales', (
+    tester,
+  ) async {
     final clip = await _buildMidiTrack(
       const <MidiNote>[],
       instrumentId: 'mixroom.basic_synth',
@@ -456,10 +448,7 @@ void main() {
         clip: clip,
         initialTab: 2,
         availableInstruments: const <Map<String, dynamic>>[
-          <String, dynamic>{
-            'id': 'mixroom.basic_synth',
-            'name': 'Basic Synth',
-          },
+          <String, dynamic>{'id': 'mixroom.basic_synth', 'name': 'Basic Synth'},
         ],
         onCommit: ({
           required List<MidiNote> notes,
@@ -472,13 +461,11 @@ void main() {
     await tester.pumpAndSettle();
 
     Slider slider(String parameter) => tester.widget<Slider>(
-          find.descendant(
-            of: find.byKey(
-              ValueKey<String>('synth_${parameter}_slider'),
-            ),
-            matching: find.byType(Slider),
-          ),
-        );
+      find.descendant(
+        of: find.byKey(ValueKey<String>('synth_${parameter}_slider')),
+        matching: find.byType(Slider),
+      ),
+    );
 
     List<double> phaseWidths() {
       final graph = find.byKey(const ValueKey<String>('synth_adsr_graph'));
@@ -530,8 +517,9 @@ void main() {
     expect(releaseWidths[1], lessThan(releaseWidths[3] * 0.2));
   });
 
-  testWidgets('external plugins keep the existing attack release envelope',
-      (tester) async {
+  testWidgets('external plugins keep the existing attack release envelope', (
+    tester,
+  ) async {
     final clip = await _buildMidiTrack(
       const <MidiNote>[],
       instrumentId: 'plugin.test',
@@ -574,15 +562,16 @@ void main() {
       findsNothing,
     );
     expect(
-      tester.widgetList<Slider>(find.byType(Slider)).any(
-            (slider) => slider.min == 20.0 && slider.max == 1200.0,
-          ),
+      tester
+          .widgetList<Slider>(find.byType(Slider))
+          .any((slider) => slider.min == 20.0 && slider.max == 1200.0),
       isTrue,
     );
   });
 
-  testWidgets('sampler keeps its controls with the shared ADSR editor',
-      (tester) async {
+  testWidgets('sampler keeps its controls with the shared ADSR editor', (
+    tester,
+  ) async {
     Map<String, double>? committedParams;
     final clip = await _buildMidiTrack(
       const <MidiNote>[],
@@ -623,17 +612,17 @@ void main() {
     expect(find.text('Sampler envelope'), findsOneWidget);
     expect(find.text('Gain'), findsOneWidget);
     expect(find.text('Filter'), findsOneWidget);
-    expect(find.byKey(const ValueKey<String>('sampler_adsr_graph')),
-        findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('sampler_adsr_graph')),
+      findsOneWidget,
+    );
 
     Slider slider(String parameter) => tester.widget<Slider>(
-          find.descendant(
-            of: find.byKey(
-              ValueKey<String>('sampler_${parameter}_slider'),
-            ),
-            matching: find.byType(Slider),
-          ),
-        );
+      find.descendant(
+        of: find.byKey(ValueKey<String>('sampler_${parameter}_slider')),
+        matching: find.byType(Slider),
+      ),
+    );
     expect(slider('attackMs').max, 600.0);
     expect(slider('decayMs').value, 340.0);
     expect(slider('decayMs').max, 900.0);
@@ -653,8 +642,9 @@ void main() {
     expect(committedParams!['outputGain'], 0.8);
   });
 
-  testWidgets('catalog-marked sampled instruments use sampler ADSR ranges',
-      (tester) async {
+  testWidgets('catalog-marked sampled instruments use sampler ADSR ranges', (
+    tester,
+  ) async {
     final clip = await _buildMidiTrack(
       const <MidiNote>[],
       instrumentId: 'mixroom.sampled_drum_test',
@@ -683,23 +673,23 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.byKey(const ValueKey<String>('sampler_adsr_graph')),
-        findsOneWidget);
-    expect(find.byKey(const ValueKey<String>('synth_adsr_graph')),
-        findsNothing);
+    expect(
+      find.byKey(const ValueKey<String>('sampler_adsr_graph')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('synth_adsr_graph')),
+      findsNothing,
+    );
     final attack = tester.widget<Slider>(
       find.descendant(
-        of: find.byKey(
-          const ValueKey<String>('sampler_attackMs_slider'),
-        ),
+        of: find.byKey(const ValueKey<String>('sampler_attackMs_slider')),
         matching: find.byType(Slider),
       ),
     );
     final release = tester.widget<Slider>(
       find.descendant(
-        of: find.byKey(
-          const ValueKey<String>('sampler_releaseMs_slider'),
-        ),
+        of: find.byKey(const ValueKey<String>('sampler_releaseMs_slider')),
         matching: find.byType(Slider),
       ),
     );
@@ -719,8 +709,9 @@ void main() {
     expect(release.max, 1800.0);
   });
 
-  testWidgets('granularizer keeps grain controls and shared amplitude ADSR',
-      (tester) async {
+  testWidgets('granularizer keeps grain controls and shared amplitude ADSR', (
+    tester,
+  ) async {
     final clip = await _buildMidiTrack(
       const <MidiNote>[],
       instrumentId: 'sfz.test_granularizer',
@@ -759,17 +750,17 @@ void main() {
     expect(find.text('Granularizer'), findsWidgets);
     expect(find.text('Grain'), findsOneWidget);
     expect(find.text('Depth'), findsOneWidget);
-    expect(find.byKey(const ValueKey<String>('granularizer_adsr_graph')),
-        findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('granularizer_adsr_graph')),
+      findsOneWidget,
+    );
     expect(
       find.byKey(const ValueKey<String>('granularizer_attackMs_slider')),
       findsOneWidget,
     );
     final release = tester.widget<Slider>(
       find.descendant(
-        of: find.byKey(
-          const ValueKey<String>('granularizer_releaseMs_slider'),
-        ),
+        of: find.byKey(const ValueKey<String>('granularizer_releaseMs_slider')),
         matching: find.byType(Slider),
       ),
     );
@@ -786,12 +777,15 @@ void main() {
       ).min,
       0.0,
     );
-    expect(find.byKey(const ValueKey<String>('sampler_adsr_graph')),
-        findsNothing);
+    expect(
+      find.byKey(const ValueKey<String>('sampler_adsr_graph')),
+      findsNothing,
+    );
   });
 
-  testWidgets('shared synth ADSR fits a narrow mobile-sized editor',
-      (tester) async {
+  testWidgets('shared synth ADSR fits a narrow mobile-sized editor', (
+    tester,
+  ) async {
     final clip = await _buildMidiTrack(
       const <MidiNote>[],
       instrumentId: 'mixroom.basic_synth',
@@ -804,10 +798,7 @@ void main() {
         initialTab: 2,
         width: 390,
         availableInstruments: const <Map<String, dynamic>>[
-          <String, dynamic>{
-            'id': 'mixroom.basic_synth',
-            'name': 'Basic Synth',
-          },
+          <String, dynamic>{'id': 'mixroom.basic_synth', 'name': 'Basic Synth'},
         ],
         onCommit: ({
           required List<MidiNote> notes,
@@ -820,8 +811,10 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(tester.takeException(), isNull);
-    expect(find.byKey(const ValueKey<String>('synth_adsr_graph')),
-        findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('synth_adsr_graph')),
+      findsOneWidget,
+    );
     expect(find.byType(SingleChildScrollView), findsWidgets);
   });
 
@@ -865,8 +858,9 @@ void main() {
     },
   );
 
-  testWidgets('piano roll exposes every MIDI pitch from 0 through 127',
-      (tester) async {
+  testWidgets('piano roll exposes every MIDI pitch from 0 through 127', (
+    tester,
+  ) async {
     final clip = await _buildMidiTrack(<MidiNote>[]);
 
     await tester.pumpWidget(
@@ -893,24 +887,13 @@ void main() {
     expect(find.text('G9'), findsOneWidget);
   });
 
-  testWidgets('dragging a selected note moves the full multi-selection',
-      (tester) async {
+  testWidgets('dragging a selected note moves the full multi-selection', (
+    tester,
+  ) async {
     List<MidiNote>? committedNotes;
     final clip = await _buildMidiTrack(<MidiNote>[
-      MidiNote(
-        id: 'a',
-        pitch: 84,
-        startBeat: 2,
-        lengthBeats: 1,
-        velocity: 0.7,
-      ),
-      MidiNote(
-        id: 'b',
-        pitch: 82,
-        startBeat: 4,
-        lengthBeats: 1,
-        velocity: 0.8,
-      ),
+      MidiNote(id: 'a', pitch: 84, startBeat: 2, lengthBeats: 1, velocity: 0.7),
+      MidiNote(id: 'b', pitch: 82, startBeat: 4, lengthBeats: 1, velocity: 0.8),
     ]);
 
     await tester.pumpWidget(
@@ -941,8 +924,9 @@ void main() {
 
     final noteAFinder = find.byKey(const ValueKey<String>('piano_note_a'));
     final beforeMove = tester.getTopLeft(noteAFinder);
-    final moveGesture =
-        await tester.startGesture(tester.getCenter(noteAFinder));
+    final moveGesture = await tester.startGesture(
+      tester.getCenter(noteAFinder),
+    );
     await tester.pump(const Duration(milliseconds: 50));
     await moveGesture.moveBy(const Offset(56, 0));
     await tester.pump();
@@ -986,15 +970,22 @@ void main() {
 
       await _tapEmptyPianoRollGrid(tester);
 
-      _expectNotesSelected(tester, selected: false);
-      expect(find.byKey(const ValueKey<String>('piano_note_a')), findsOneWidget);
-      expect(find.byKey(const ValueKey<String>('piano_note_b')), findsOneWidget);
-      expect(commitCount, 0);
-      expect(committedNotes, isNull);
-    } finally {
-      _setTestTargetPlatform(null);
-    }
-  });
+        _expectNotesSelected(tester, selected: false);
+        expect(
+          find.byKey(const ValueKey<String>('piano_note_a')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey<String>('piano_note_b')),
+          findsOneWidget,
+        );
+        expect(commitCount, 0);
+        expect(committedNotes, isNull);
+      } finally {
+        _setTestTargetPlatform(null);
+      }
+    },
+  );
 
   testWidgets(
       'empty-grid click after macOS Command marquee clears selection without adding a note',
@@ -1022,32 +1013,30 @@ void main() {
       await _desktopCommandBoxSelectNotes(tester);
       _expectNotesSelected(tester, selected: true);
 
-      await _clickEmptyPianoRollGrid(
-        tester,
-        kind: PointerDeviceKind.mouse,
-      );
+        await _clickEmptyPianoRollGrid(tester, kind: PointerDeviceKind.mouse);
 
-      _expectNotesSelected(tester, selected: false);
-      expect(find.byKey(const ValueKey<String>('piano_note_a')), findsOneWidget);
-      expect(find.byKey(const ValueKey<String>('piano_note_b')), findsOneWidget);
-      expect(commitCount, 0);
-    } finally {
-      HardwareKeyboard.instance.clearState();
-      _setTestTargetPlatform(null);
-    }
-  });
+        _expectNotesSelected(tester, selected: false);
+        expect(
+          find.byKey(const ValueKey<String>('piano_note_a')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey<String>('piano_note_b')),
+          findsOneWidget,
+        );
+        expect(commitCount, 0);
+      } finally {
+        HardwareKeyboard.instance.clearState();
+        _setTestTargetPlatform(null);
+      }
+    },
+  );
 
   testWidgets('adaptive note snapping follows piano-roll zoom',
       (tester) async {
     List<MidiNote>? committedNotes;
     final clip = await _buildMidiTrack(<MidiNote>[
-      MidiNote(
-        id: 'a',
-        pitch: 84,
-        startBeat: 2,
-        lengthBeats: 1,
-        velocity: 0.7,
-      ),
+      MidiNote(id: 'a', pitch: 84, startBeat: 2, lengthBeats: 1, velocity: 0.7),
     ]);
 
     await tester.pumpWidget(
@@ -1080,17 +1069,12 @@ void main() {
     expect(_noteById(committedNotes!, 'a').startBeat, 2.5);
   });
 
-  testWidgets('adaptive piano-roll grid reaches every bucket through 1/512',
-      (tester) async {
+  testWidgets('adaptive piano-roll grid reaches every bucket through 1/512', (
+    tester,
+  ) async {
     final reportedDivisions = <int>[];
     final clip = await _buildMidiTrack(<MidiNote>[
-      MidiNote(
-        id: 'a',
-        pitch: 84,
-        startBeat: 2,
-        lengthBeats: 1,
-        velocity: 0.7,
-      ),
+      MidiNote(id: 'a', pitch: 84, startBeat: 2, lengthBeats: 1, velocity: 0.7),
     ]);
 
     await tester.pumpWidget(
@@ -1117,18 +1101,13 @@ void main() {
     }
 
     expect(
-      find.byKey(
-        const ValueKey<String>('piano_roll_grid_divisions_512'),
-      ),
+      find.byKey(const ValueKey<String>('piano_roll_grid_divisions_512')),
       findsOneWidget,
     );
-    expect(
-      reportedDivisions,
-      <int>[4, 8, 16, 32, 64, 128, 256, 512],
-    );
-    final maxZoomNoteWidth = tester.getSize(
-      find.byKey(const ValueKey<String>('piano_note_a')),
-    ).width;
+    expect(reportedDivisions, <int>[4, 8, 16, 32, 64, 128, 256, 512]);
+    final maxZoomNoteWidth = tester
+        .getSize(find.byKey(const ValueKey<String>('piano_note_a')))
+        .width;
     await tester.tap(zoomIn);
     await tester.pump();
     expect(
@@ -1140,17 +1119,12 @@ void main() {
     expect(reportedDivisions.last, 512);
   });
 
-  testWidgets('fixed piano-roll grid remains fixed while zooming',
-      (tester) async {
+  testWidgets('fixed piano-roll grid remains fixed while zooming', (
+    tester,
+  ) async {
     List<MidiNote>? committedNotes;
     final clip = await _buildMidiTrack(<MidiNote>[
-      MidiNote(
-        id: 'a',
-        pitch: 84,
-        startBeat: 2,
-        lengthBeats: 1,
-        velocity: 0.7,
-      ),
+      MidiNote(id: 'a', pitch: 84, startBeat: 2, lengthBeats: 1, velocity: 0.7),
     ]);
 
     await tester.pumpWidget(
@@ -1185,20 +1159,12 @@ void main() {
     expect(_noteById(committedNotes!, 'a').startBeat, 3);
   });
 
-  testWidgets('deep zoom keeps a long MIDI clip finite and paintable',
-      (tester) async {
-    final clip = await _buildMidiTrack(
-      <MidiNote>[
-        MidiNote(
-          id: 'a',
-          pitch: 84,
-          startBeat: 2,
-          lengthBeats: 1,
-          velocity: 0.7,
-        ),
-      ],
-      duration: const Duration(minutes: 10),
-    );
+  testWidgets('deep zoom keeps a long MIDI clip finite and paintable', (
+    tester,
+  ) async {
+    final clip = await _buildMidiTrack(<MidiNote>[
+      MidiNote(id: 'a', pitch: 84, startBeat: 2, lengthBeats: 1, velocity: 0.7),
+    ], duration: const Duration(minutes: 10));
 
     await tester.pumpWidget(
       _buildEditor(
@@ -1220,32 +1186,19 @@ void main() {
     }
 
     expect(
-      find.byKey(
-        const ValueKey<String>('piano_roll_grid_divisions_512'),
-      ),
+      find.byKey(const ValueKey<String>('piano_roll_grid_divisions_512')),
       findsOneWidget,
     );
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('dragging a selected resize handle resizes the full selection',
-      (tester) async {
+  testWidgets('dragging a selected resize handle resizes the full selection', (
+    tester,
+  ) async {
     List<MidiNote>? committedNotes;
     final clip = await _buildMidiTrack(<MidiNote>[
-      MidiNote(
-        id: 'a',
-        pitch: 84,
-        startBeat: 2,
-        lengthBeats: 1,
-        velocity: 0.7,
-      ),
-      MidiNote(
-        id: 'b',
-        pitch: 82,
-        startBeat: 4,
-        lengthBeats: 1,
-        velocity: 0.8,
-      ),
+      MidiNote(id: 'a', pitch: 84, startBeat: 2, lengthBeats: 1, velocity: 0.7),
+      MidiNote(id: 'b', pitch: 82, startBeat: 4, lengthBeats: 1, velocity: 0.8),
     ]);
 
     await tester.pumpWidget(
@@ -1265,20 +1218,24 @@ void main() {
 
     await _boxSelectNotes(tester);
 
-    final handleFinder =
-        find.byKey(const ValueKey<String>('piano_note_handle_a'));
-    final beforeResize =
-        tester.getSize(find.byKey(const ValueKey<String>('piano_note_a')));
-    final resizeGesture =
-        await tester.startGesture(tester.getCenter(handleFinder));
+    final handleFinder = find.byKey(
+      const ValueKey<String>('piano_note_handle_a'),
+    );
+    final beforeResize = tester.getSize(
+      find.byKey(const ValueKey<String>('piano_note_a')),
+    );
+    final resizeGesture = await tester.startGesture(
+      tester.getCenter(handleFinder),
+    );
     await tester.pump(const Duration(milliseconds: 50));
     await resizeGesture.moveBy(const Offset(56, 0));
     await tester.pump();
     await resizeGesture.up();
     await tester.pump(const Duration(milliseconds: 120));
 
-    final afterResize =
-        tester.getSize(find.byKey(const ValueKey<String>('piano_note_a')));
+    final afterResize = tester.getSize(
+      find.byKey(const ValueKey<String>('piano_note_a')),
+    );
     expect(afterResize.width, greaterThan(beforeResize.width));
     expect(
       find.byKey(const ValueKey<String>('piano_note_handle_b')),
@@ -1290,17 +1247,12 @@ void main() {
     expect(_noteById(committedNotes!, 'b').lengthBeats, 2);
   });
 
-  testWidgets('newly added notes reuse the last resized note length',
-      (tester) async {
+  testWidgets('newly added notes reuse the last resized note length', (
+    tester,
+  ) async {
     List<MidiNote>? committedNotes;
     final clip = await _buildMidiTrack(<MidiNote>[
-      MidiNote(
-        id: 'a',
-        pitch: 84,
-        startBeat: 2,
-        lengthBeats: 1,
-        velocity: 0.7,
-      ),
+      MidiNote(id: 'a', pitch: 84, startBeat: 2, lengthBeats: 1, velocity: 0.7),
     ]);
 
     await tester.pumpWidget(
@@ -1321,10 +1273,12 @@ void main() {
     await tester.tap(find.byKey(const ValueKey<String>('piano_note_a')));
     await tester.pump(const Duration(milliseconds: 120));
 
-    final handleFinder =
-        find.byKey(const ValueKey<String>('piano_note_handle_a'));
-    final resizeGesture =
-        await tester.startGesture(tester.getCenter(handleFinder));
+    final handleFinder = find.byKey(
+      const ValueKey<String>('piano_note_handle_a'),
+    );
+    final resizeGesture = await tester.startGesture(
+      tester.getCenter(handleFinder),
+    );
     await tester.pump(const Duration(milliseconds: 50));
     await resizeGesture.moveBy(const Offset(112, 0));
     await tester.pump();
@@ -1337,8 +1291,9 @@ void main() {
     expect(committedNotes, isNotNull);
     expect(_noteById(committedNotes!, 'a').lengthBeats, 3);
 
-    final resizedRect =
-        tester.getRect(find.byKey(const ValueKey<String>('piano_note_a')));
+    final resizedRect = tester.getRect(
+      find.byKey(const ValueKey<String>('piano_note_a')),
+    );
     await tester.tapAt(resizedRect.bottomRight + const Offset(80, 80));
     await tester.pump(const Duration(milliseconds: 220));
 
@@ -1349,68 +1304,64 @@ void main() {
   });
 
   testWidgets(
-      'reloads note layout when parent rebuilds with the same updated clip instance',
-      (tester) async {
-    final clip = await _buildMidiTrack(<MidiNote>[
-      MidiNote(
-        id: 'a',
-        pitch: 84,
-        startBeat: 2,
-        lengthBeats: 1,
-        velocity: 0.7,
-      ),
-    ]);
-
-    Future<void> pumpEditor() async {
-      await tester.pumpWidget(
-        _buildEditor(
-          clip: clip,
-          onCommit: ({
-            required List<MidiNote> notes,
-            required Map<String, double> instrumentParams,
-            required String instrumentId,
-            required String instrumentName,
-          }) async {},
+    'reloads note layout when parent rebuilds with the same updated clip instance',
+    (tester) async {
+      final clip = await _buildMidiTrack(<MidiNote>[
+        MidiNote(
+          id: 'a',
+          pitch: 84,
+          startBeat: 2,
+          lengthBeats: 1,
+          velocity: 0.7,
         ),
-      );
-      await tester.pump(const Duration(milliseconds: 120));
-    }
+      ]);
 
-    await pumpEditor();
+      Future<void> pumpEditor() async {
+        await tester.pumpWidget(
+          _buildEditor(
+            clip: clip,
+            onCommit: ({
+              required List<MidiNote> notes,
+              required Map<String, double> instrumentParams,
+              required String instrumentId,
+              required String instrumentName,
+            }) async {},
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 120));
+      }
 
-    final noteFinder = find.byKey(const ValueKey<String>('piano_note_a'));
-    final beforeTopLeft = tester.getTopLeft(noteFinder);
-    final beforeSize = tester.getSize(noteFinder);
+      await pumpEditor();
 
-    clip.midiNotes = <MidiNote>[
-      MidiNote(
-        id: 'a',
-        pitch: 84,
-        startBeat: 4,
-        lengthBeats: 2,
-        velocity: 0.7,
-      ),
-    ];
+      final noteFinder = find.byKey(const ValueKey<String>('piano_note_a'));
+      final beforeTopLeft = tester.getTopLeft(noteFinder);
+      final beforeSize = tester.getSize(noteFinder);
+
+      clip.midiNotes = <MidiNote>[
+        MidiNote(
+          id: 'a',
+          pitch: 84,
+          startBeat: 4,
+          lengthBeats: 2,
+          velocity: 0.7,
+        ),
+      ];
 
     await pumpEditor();
 
     final afterTopLeft = tester.getTopLeft(noteFinder);
     final afterSize = tester.getSize(noteFinder);
 
-    expect(afterTopLeft.dx, greaterThan(beforeTopLeft.dx));
-    expect(afterSize.width, greaterThan(beforeSize.width));
-  });
+      expect(afterTopLeft.dx, greaterThan(beforeTopLeft.dx));
+      expect(afterSize.width, greaterThan(beforeSize.width));
+    },
+  );
 
-  testWidgets('two-finger pinch zoom scales the grid monotonically',
-      (tester) async {
+  testWidgets('two-finger pinch zoom scales the grid monotonically', (
+    tester,
+  ) async {
     final clip = await _buildMidiTrack(<MidiNote>[
-      MidiNote(
-        id: 'a',
-        pitch: 84,
-        startBeat: 2,
-        lengthBeats: 1,
-        velocity: 0.7,
-      ),
+      MidiNote(id: 'a', pitch: 84, startBeat: 2, lengthBeats: 1, velocity: 0.7),
     ]);
 
     await tester.pumpWidget(
@@ -1462,16 +1413,11 @@ void main() {
     expect(secondZoomWidth, greaterThanOrEqualTo(firstZoomWidth));
   });
 
-  testWidgets('touch pinch is damped and keeps its focal note stable',
-      (tester) async {
+  testWidgets('touch pinch is damped and keeps its focal note stable', (
+    tester,
+  ) async {
     final clip = await _buildMidiTrack(<MidiNote>[
-      MidiNote(
-        id: 'a',
-        pitch: 84,
-        startBeat: 2,
-        lengthBeats: 1,
-        velocity: 0.7,
-      ),
+      MidiNote(id: 'a', pitch: 84, startBeat: 2, lengthBeats: 1, velocity: 0.7),
     ]);
 
     await tester.pumpWidget(
@@ -1521,16 +1467,11 @@ void main() {
     expect((zoomedCenter.dy - focalPosition.dy).abs(), lessThan(1.0));
   });
 
-  testWidgets('two-finger pinch zoom out shrinks the grid monotonically',
-      (tester) async {
+  testWidgets('two-finger pinch zoom out shrinks the grid monotonically', (
+    tester,
+  ) async {
     final clip = await _buildMidiTrack(<MidiNote>[
-      MidiNote(
-        id: 'a',
-        pitch: 84,
-        startBeat: 2,
-        lengthBeats: 1,
-        velocity: 0.7,
-      ),
+      MidiNote(id: 'a', pitch: 84, startBeat: 2, lengthBeats: 1, velocity: 0.7),
     ]);
 
     await tester.pumpWidget(
@@ -1582,8 +1523,9 @@ void main() {
     expect(secondZoomWidth, lessThanOrEqualTo(firstZoomWidth));
   });
 
-  testWidgets('piano key retriggers when a previous pointer is stuck',
-      (tester) async {
+  testWidgets('piano key retriggers when a previous pointer is stuck', (
+    tester,
+  ) async {
     final clip = await _buildMidiTrack(<MidiNote>[]);
     final events = <String>[];
     final startBeats = <double?>[];
@@ -1634,8 +1576,9 @@ void main() {
     expect(startBeats.first!.isFinite, isTrue);
   });
 
-  testWidgets('desktop piano keys follow mouse drag across notes',
-      (tester) async {
+  testWidgets('desktop piano keys follow mouse drag across notes', (
+    tester,
+  ) async {
     final clip = await _buildMidiTrack(<MidiNote>[]);
     final events = <String>[];
     var shortPreviewCount = 0;
@@ -1680,8 +1623,9 @@ void main() {
     expect(shortPreviewCount, 0);
   });
 
-  testWidgets('desktop command scroll over piano keys scales only time',
-      (tester) async {
+  testWidgets('desktop command scroll over piano keys scales only time', (
+    tester,
+  ) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
     try {
       final clip = await _buildMidiTrack(<MidiNote>[
@@ -1731,8 +1675,9 @@ void main() {
     }
   });
 
-  testWidgets('desktop command scroll zoom anchors at mouse position',
-      (tester) async {
+  testWidgets('desktop command scroll zoom anchors at mouse position', (
+    tester,
+  ) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
     await tester.binding.setSurfaceSize(const Size(1000, 700));
     try {
@@ -1788,8 +1733,9 @@ void main() {
     }
   });
 
-  testWidgets('macOS trackpad pinch zooms around its focal position',
-      (tester) async {
+  testWidgets('macOS trackpad pinch zooms around its focal position', (
+    tester,
+  ) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
     await tester.binding.setSurfaceSize(const Size(1000, 700));
     try {
@@ -1847,8 +1793,9 @@ void main() {
     }
   });
 
-  testWidgets('macOS command trackpad scroll zooms only in time',
-      (tester) async {
+  testWidgets('macOS command trackpad scroll zooms only in time', (
+    tester,
+  ) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
     try {
       final clip = await _buildMidiTrack(<MidiNote>[
@@ -1905,8 +1852,9 @@ void main() {
     }
   });
 
-  testWidgets('desktop command scroll over grid zooms before vertical scroll',
-      (tester) async {
+  testWidgets('desktop command scroll over grid zooms before vertical scroll', (
+    tester,
+  ) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
     await tester.binding.setSurfaceSize(const Size(1000, 700));
     try {
@@ -1970,24 +1918,13 @@ void main() {
     }
   });
 
-  testWidgets('desktop secondary drag deletes notes it crosses',
-      (tester) async {
+  testWidgets('desktop secondary drag deletes notes it crosses', (
+    tester,
+  ) async {
     List<MidiNote>? committedNotes;
     final clip = await _buildMidiTrack(<MidiNote>[
-      MidiNote(
-        id: 'a',
-        pitch: 84,
-        startBeat: 2,
-        lengthBeats: 1,
-        velocity: 0.7,
-      ),
-      MidiNote(
-        id: 'b',
-        pitch: 82,
-        startBeat: 4,
-        lengthBeats: 1,
-        velocity: 0.8,
-      ),
+      MidiNote(id: 'a', pitch: 84, startBeat: 2, lengthBeats: 1, velocity: 0.7),
+      MidiNote(id: 'b', pitch: 82, startBeat: 4, lengthBeats: 1, velocity: 0.8),
     ]);
 
     await tester.pumpWidget(
@@ -2025,8 +1962,9 @@ void main() {
     expect(committedNotes, isEmpty);
   });
 
-  testWidgets('recording mode renders notes from the live clip model',
-      (tester) async {
+  testWidgets('recording mode renders notes from the live clip model', (
+    tester,
+  ) async {
     final clip = await _buildMidiTrack(const <MidiNote>[]);
 
     Widget editor() => _buildEditor(
@@ -2057,11 +1995,14 @@ void main() {
     await tester.pump(const Duration(milliseconds: 120));
 
     expect(
-        find.byKey(const ValueKey<String>('piano_note_live')), findsOneWidget);
+      find.byKey(const ValueKey<String>('piano_note_live')),
+      findsOneWidget,
+    );
   });
 
-  testWidgets('playhead stays at transport position beyond a clip extension',
-      (tester) async {
+  testWidgets('playhead stays at transport position beyond a clip extension', (
+    tester,
+  ) async {
     final clip = await _buildMidiTrack(const <MidiNote>[]);
     clip.trimEnd = const Duration(seconds: 2);
 
@@ -2100,8 +2041,9 @@ void main() {
     expect(afterExtensionX, closeTo(beforeExtensionX, 0.01));
   });
 
-  testWidgets('playing playhead keeps advancing beyond the clip boundary',
-      (tester) async {
+  testWidgets('playing playhead keeps advancing beyond the clip boundary', (
+    tester,
+  ) async {
     final clip = await _buildMidiTrack(const <MidiNote>[]);
     clip.trimEnd = const Duration(seconds: 2);
 
@@ -2139,16 +2081,97 @@ void main() {
     expect(advancedX, greaterThan(beyondBoundaryX + 20.0));
   });
 
-  testWidgets('locked playback advances note positions from the visual clock',
-      (tester) async {
-    final clip = await _buildMidiTrack(<MidiNote>[
-      MidiNote(
-        id: 'a',
-        pitch: 84,
-        startBeat: 2,
-        lengthBeats: 1,
-        velocity: 0.7,
+  testWidgets('transport notifier seeks without reconstructing the editor', (
+    tester,
+  ) async {
+    final clip = await _buildMidiTrack(const <MidiNote>[]);
+    final projectPlayhead = ValueNotifier<Duration>(Duration.zero);
+    addTearDown(projectPlayhead.dispose);
+
+    await tester.pumpWidget(
+      _buildEditor(
+        clip: clip,
+        projectPlayheadListenable: projectPlayhead,
+        onCommit: ({
+          required List<MidiNote> notes,
+          required Map<String, double> instrumentParams,
+          required String instrumentId,
+          required String instrumentName,
+        }) async {},
       ),
+    );
+    await tester.pump(const Duration(milliseconds: 120));
+
+    double renderedPlayheadX() {
+      final paints = tester.widgetList<CustomPaint>(find.byType(CustomPaint));
+      final playhead = paints.firstWhere(
+        (paint) =>
+            paint.painter.runtimeType.toString() ==
+            '_PianoRollPlayheadLinePainter',
+      );
+      return ((playhead.painter as dynamic).x as num).toDouble();
+    }
+
+    final editorBefore = tester.widget<PianoRollEditor>(
+      find.byType(PianoRollEditor),
+    );
+    final beforeX = renderedPlayheadX();
+
+    projectPlayhead.value = const Duration(seconds: 1);
+    await tester.pump();
+
+    expect(
+      identical(
+        tester.widget<PianoRollEditor>(find.byType(PianoRollEditor)),
+        editorBefore,
+      ),
+      isTrue,
+    );
+    expect(renderedPlayheadX(), greaterThan(beforeX + 100.0));
+  });
+
+  testWidgets('playhead resyncs when the edited clip moves', (tester) async {
+    final clip = await _buildMidiTrack(const <MidiNote>[]);
+    final projectPlayhead = ValueNotifier<Duration>(const Duration(seconds: 2));
+    addTearDown(projectPlayhead.dispose);
+
+    Widget editor() => _buildEditor(
+      clip: clip,
+      projectPlayheadListenable: projectPlayhead,
+      onCommit: ({
+        required List<MidiNote> notes,
+        required Map<String, double> instrumentParams,
+        required String instrumentId,
+        required String instrumentName,
+      }) async {},
+    );
+
+    double renderedPlayheadX() {
+      final paints = tester.widgetList<CustomPaint>(find.byType(CustomPaint));
+      final playhead = paints.firstWhere(
+        (paint) =>
+            paint.painter.runtimeType.toString() ==
+            '_PianoRollPlayheadLinePainter',
+      );
+      return ((playhead.painter as dynamic).x as num).toDouble();
+    }
+
+    await tester.pumpWidget(editor());
+    await tester.pump(const Duration(milliseconds: 120));
+    final beforeMoveX = renderedPlayheadX();
+
+    clip.offset = 1.0;
+    await tester.pumpWidget(editor());
+    await tester.pump();
+
+    expect(renderedPlayheadX(), lessThan(beforeMoveX - 100.0));
+  });
+
+  testWidgets('locked playback advances note positions from the visual clock', (
+    tester,
+  ) async {
+    final clip = await _buildMidiTrack(<MidiNote>[
+      MidiNote(id: 'a', pitch: 84, startBeat: 2, lengthBeats: 1, velocity: 0.7),
     ]);
 
     await tester.pumpWidget(
@@ -2180,22 +2203,21 @@ void main() {
     expect(afterLeft, lessThanOrEqualTo(midLeft + 2.0));
   });
 
-  testWidgets('locked playback ignores small stale playhead rebases',
-      (tester) async {
+  testWidgets('locked playback ignores small stale playhead rebases', (
+    tester,
+  ) async {
     final clip = await _buildMidiTrack(<MidiNote>[
-      MidiNote(
-        id: 'a',
-        pitch: 84,
-        startBeat: 2,
-        lengthBeats: 1,
-        velocity: 0.7,
-      ),
+      MidiNote(id: 'a', pitch: 84, startBeat: 2, lengthBeats: 1, velocity: 0.7),
     ]);
+    final projectPlayhead = ValueNotifier<Duration>(
+      const Duration(milliseconds: 200),
+    );
+    addTearDown(projectPlayhead.dispose);
 
-    Widget editor({required double projectPlayheadMs}) {
+    Widget editor() {
       return _buildEditor(
         clip: clip,
-        projectPlayheadMs: projectPlayheadMs,
+        projectPlayheadListenable: projectPlayhead,
         isPlaying: true,
         onCommit: ({
           required List<MidiNote> notes,
@@ -2206,7 +2228,7 @@ void main() {
       );
     }
 
-    await tester.pumpWidget(editor(projectPlayheadMs: 200));
+    await tester.pumpWidget(editor());
     await tester.pump(const Duration(milliseconds: 120));
     await tester.tap(find.byIcon(Icons.lock_open_rounded));
     await tester.pump();
@@ -2215,15 +2237,16 @@ void main() {
     await tester.pump(const Duration(milliseconds: 170));
     final beforeRebaseLeft = tester.getTopLeft(noteFinder).dx;
 
-    await tester.pumpWidget(editor(projectPlayheadMs: 350));
+    projectPlayhead.value = const Duration(milliseconds: 350);
     await tester.pump(const Duration(milliseconds: 80));
     final afterRebaseLeft = tester.getTopLeft(noteFinder).dx;
 
     expect(afterRebaseLeft, lessThan(beforeRebaseLeft - 2.0));
   });
 
-  testWidgets('playback highlights active pitches on the piano key rail',
-      (tester) async {
+  testWidgets('playback highlights active pitches on the piano key rail', (
+    tester,
+  ) async {
     final clip = await _buildMidiTrack(<MidiNote>[
       MidiNote(
         id: 'b_note',
@@ -2255,8 +2278,55 @@ void main() {
     expect(find.text('B5'), findsOneWidget);
   });
 
-  testWidgets('black key playback highlight matches the black key cutout',
-      (tester) async {
+  testWidgets('playback highlights simultaneous drum pitches', (tester) async {
+    final clip = await _buildMidiTrack(
+      <MidiNote>[
+        MidiNote(
+          id: 'kick',
+          pitch: 36,
+          startBeat: 0,
+          lengthBeats: 1,
+          velocity: 0.8,
+        ),
+        MidiNote(
+          id: 'hat',
+          pitch: 42,
+          startBeat: 0,
+          lengthBeats: 1,
+          velocity: 0.8,
+        ),
+      ],
+      instrumentId: 'mixroom.drum_test',
+      instrumentName: 'Test Drum Kit',
+    );
+
+    await tester.pumpWidget(
+      _buildEditor(
+        clip: clip,
+        isPlaying: true,
+        onCommit: ({
+          required List<MidiNote> notes,
+          required Map<String, double> instrumentParams,
+          required String instrumentId,
+          required String instrumentName,
+        }) async {},
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 80));
+
+    expect(
+      find.byKey(const ValueKey<String>('piano_key_active_overlay_36')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('piano_key_active_overlay_42')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('black key playback highlight matches the black key cutout', (
+    tester,
+  ) async {
     final clip = await _buildMidiTrack(<MidiNote>[
       MidiNote(
         id: 'black_note',
@@ -2281,8 +2351,9 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 80));
 
-    final keyRect =
-        tester.getRect(find.byKey(const ValueKey<String>('piano_key_82')));
+    final keyRect = tester.getRect(
+      find.byKey(const ValueKey<String>('piano_key_82')),
+    );
     final activeRect = tester.getRect(
       find.byKey(const ValueKey<String>('piano_key_active_overlay_82')),
     );
@@ -2292,8 +2363,9 @@ void main() {
     expect(activeRect.width, lessThan(keyRect.width));
   });
 
-  testWidgets('black key row tail previews the black key pitch',
-      (tester) async {
+  testWidgets('black key row tail previews the black key pitch', (
+    tester,
+  ) async {
     final previewedPitches = <int>[];
     final releasedPitches = <int>[];
     final clip = await _buildMidiTrack(<MidiNote>[
@@ -2330,13 +2402,11 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 80));
 
-    final blackKeyRect =
-        tester.getRect(find.byKey(const ValueKey<String>('piano_key_82')));
+    final blackKeyRect = tester.getRect(
+      find.byKey(const ValueKey<String>('piano_key_82')),
+    );
     final gesture = await tester.startGesture(
-      Offset(
-        blackKeyRect.left + 68.0,
-        blackKeyRect.center.dy,
-      ),
+      Offset(blackKeyRect.left + 68.0, blackKeyRect.center.dy),
     );
     await tester.pump();
     await gesture.up();
@@ -2372,26 +2442,28 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 80));
 
-    expect(
-      find.byKey(const ValueKey<String>('piano_key_active_overlay_83')),
-      findsOneWidget,
-    );
-    expect(
-      find.byKey(const ValueKey<String>('piano_key_active_overlay_82')),
-      findsNothing,
-    );
-    expect(
-      find.byKey(const ValueKey<String>('piano_key_tail_active_bottom_82')),
-      findsNothing,
-    );
-    expect(
-      find.byKey(const ValueKey<String>('piano_key_tail_active_top_82')),
-      findsNothing,
-    );
-  });
+      expect(
+        find.byKey(const ValueKey<String>('piano_key_active_overlay_83')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('piano_key_active_overlay_82')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('piano_key_tail_active_bottom_82')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('piano_key_tail_active_top_82')),
+        findsNothing,
+      );
+    },
+  );
 
-  testWidgets('range-aware keys dim, skip audition, and preserve MIDI notes',
-      (tester) async {
+  testWidgets('range-aware keys dim, skip audition, and preserve MIDI notes', (
+    tester,
+  ) async {
     final pressed = <int>[];
     final released = <int>[];
     final clip = await _buildMidiTrack(<MidiNote>[
@@ -2427,12 +2499,18 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 80));
 
-    expect(find.byKey(const ValueKey<String>('piano_key_disabled_82')),
-        findsOneWidget);
-    expect(find.byKey(const ValueKey<String>('piano_key_disabled_83')),
-        findsNothing);
-    expect(find.byKey(const ValueKey<String>('piano_note_preserved')),
-        findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('piano_key_disabled_82')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('piano_key_disabled_83')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('piano_note_preserved')),
+      findsOneWidget,
+    );
 
     final unavailable = await tester.startGesture(
       tester.getRect(find.byKey(const ValueKey<String>('piano_key_82'))).center,
@@ -2461,8 +2539,9 @@ void main() {
     expect(released, <int>[83, 81]);
   });
 
-  testWidgets('stale range results cannot replace the current instrument',
-      (tester) async {
+  testWidgets('stale range results cannot replace the current instrument', (
+    tester,
+  ) async {
     final first = Completer<Set<int>>();
     final second = Completer<Set<int>>();
     final clip = await _buildMidiTrack(<MidiNote>[
@@ -2475,10 +2554,7 @@ void main() {
       ),
     ], instrumentId: 'instrument.first');
 
-    Future<Set<int>> resolver(
-      String instrumentId,
-      Map<String, double> _,
-    ) {
+    Future<Set<int>> resolver(String instrumentId, Map<String, double> _) {
       return instrumentId == 'instrument.first' ? first.future : second.future;
     }
 
@@ -2502,27 +2578,33 @@ void main() {
 
     second.complete(<int>{82});
     await tester.pump();
-    expect(find.byKey(const ValueKey<String>('piano_key_disabled_83')),
-        findsOneWidget);
-    expect(find.byKey(const ValueKey<String>('piano_note_preserved_note')),
-        findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('piano_key_disabled_83')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('piano_note_preserved_note')),
+      findsOneWidget,
+    );
 
     first.complete(<int>{83});
     await tester.pump();
-    expect(find.byKey(const ValueKey<String>('piano_key_disabled_83')),
-        findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('piano_key_disabled_83')),
+      findsOneWidget,
+    );
   });
 
-  testWidgets('instrument range detection fails open while loading',
-      (tester) async {
+  testWidgets('instrument range detection fails open while loading', (
+    tester,
+  ) async {
     final loadingRange = Completer<Set<int>>();
-    final clip = await _buildMidiTrack(<MidiNote>[],
-        instrumentId: 'instrument.restricted');
+    final clip = await _buildMidiTrack(
+      <MidiNote>[],
+      instrumentId: 'instrument.restricted',
+    );
 
-    Future<Set<int>> resolver(
-      String instrumentId,
-      Map<String, double> _,
-    ) {
+    Future<Set<int>> resolver(String instrumentId, Map<String, double> _) {
       if (instrumentId == 'instrument.restricted') {
         return Future<Set<int>>.value(<int>{83});
       }
@@ -2542,26 +2624,35 @@ void main() {
 
     await tester.pumpWidget(editor());
     await tester.pump();
-    expect(find.byKey(const ValueKey<String>('piano_key_disabled_82')),
-        findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('piano_key_disabled_82')),
+      findsOneWidget,
+    );
 
     clip.instrumentId = 'instrument.loading';
     clip.instrumentName = 'Loading';
     await tester.pumpWidget(editor());
     await tester.pump();
-    expect(find.byKey(const ValueKey<String>('piano_key_disabled_82')),
-        findsNothing);
-    expect(find.byKey(const ValueKey<String>('piano_key_disabled_83')),
-        findsNothing);
+    expect(
+      find.byKey(const ValueKey<String>('piano_key_disabled_82')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('piano_key_disabled_83')),
+      findsNothing,
+    );
 
     loadingRange.complete(<int>{82});
     await tester.pump();
-    expect(find.byKey(const ValueKey<String>('piano_key_disabled_83')),
-        findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('piano_key_disabled_83')),
+      findsOneWidget,
+    );
   });
 
-  testWidgets('unrestricted and failed resolvers leave every key enabled',
-      (tester) async {
+  testWidgets('unrestricted and failed resolvers leave every key enabled', (
+    tester,
+  ) async {
     final clip = await _buildMidiTrack(<MidiNote>[
       MidiNote(
         id: 'visible_note',
@@ -2587,14 +2678,175 @@ void main() {
         ),
       );
       await tester.pump();
-      expect(find.byKey(const ValueKey<String>('piano_key_disabled_0')),
-          findsNothing);
-      expect(find.byKey(const ValueKey<String>('piano_key_disabled_127')),
-          findsNothing);
+      expect(
+        find.byKey(const ValueKey<String>('piano_key_disabled_0')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('piano_key_disabled_127')),
+        findsNothing,
+      );
     }
 
     await pump((_, __) async => allPitches);
     await pump((_, __) => Future<Set<int>>.error('broken'));
+  });
+
+  testWidgets('hidden drum sequencer catches up only when opened', (
+    tester,
+  ) async {
+    final clip = await _buildMidiTrack(
+      <MidiNote>[
+        MidiNote(
+          id: 'kick',
+          pitch: 36,
+          startBeat: 0,
+          lengthBeats: 1,
+          velocity: 0.8,
+        ),
+        MidiNote(
+          id: 'hat',
+          pitch: 42,
+          startBeat: 0,
+          lengthBeats: 1,
+          velocity: 0.8,
+        ),
+      ],
+      instrumentId: 'mixroom.drum_test',
+      instrumentName: 'Test Drum Kit',
+    );
+    final projectPlayhead = ValueNotifier<Duration>(Duration.zero);
+    addTearDown(projectPlayhead.dispose);
+
+    await tester.pumpWidget(
+      _buildEditor(
+        clip: clip,
+        projectPlayheadListenable: projectPlayhead,
+        onCommit: ({
+          required List<MidiNote> notes,
+          required Map<String, double> instrumentParams,
+          required String instrumentId,
+          required String instrumentName,
+        }) async {},
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 120));
+
+    Color stepBorderColor(int step) {
+      final finder = find.byKey(
+        ValueKey<String>('sequencer_step_36_$step'),
+        skipOffstage: false,
+      );
+      final gesture = tester.widget<GestureDetector>(finder);
+      final container = gesture.child! as AnimatedContainer;
+      final decoration = container.decoration! as BoxDecoration;
+      return (decoration.border! as Border).top.color;
+    }
+
+    projectPlayhead.value = const Duration(milliseconds: 750);
+    await tester.pump();
+    expect(stepBorderColor(6), isNot(const Color(0xFFFFD45A)));
+
+    final tabBarRect = tester.getRect(find.byType(TabBar));
+    await tester.tapAt(
+      Offset(tabBarRect.left + tabBarRect.width * 0.5, tabBarRect.center.dy),
+    );
+    await tester.pump(const Duration(milliseconds: 200));
+
+    expect(stepBorderColor(6), const Color(0xFFFFD45A));
+  });
+
+  testWidgets('melodic sequencer advances only at step boundaries', (
+    tester,
+  ) async {
+    final clip = await _buildMidiTrack(const <MidiNote>[]);
+    final projectPlayhead = ValueNotifier<Duration>(Duration.zero);
+    addTearDown(projectPlayhead.dispose);
+
+    await tester.pumpWidget(
+      _buildEditor(
+        clip: clip,
+        initialTab: 1,
+        projectPlayheadListenable: projectPlayhead,
+        onCommit: ({
+          required List<MidiNote> notes,
+          required Map<String, double> instrumentParams,
+          required String instrumentId,
+          required String instrumentName,
+        }) async {},
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 120));
+
+    Color stepBorderColor(int step) {
+      final gesture = tester.widget<GestureDetector>(
+        find.byKey(ValueKey<String>('sequencer_step_60_$step')),
+      );
+      final container = gesture.child! as AnimatedContainer;
+      final decoration = container.decoration! as BoxDecoration;
+      return (decoration.border! as Border).top.color;
+    }
+
+    expect(stepBorderColor(0), const Color(0xFFFFD45A));
+
+    projectPlayhead.value = const Duration(milliseconds: 100);
+    await tester.pump();
+    expect(stepBorderColor(0), const Color(0xFFFFD45A));
+    expect(stepBorderColor(1), isNot(const Color(0xFFFFD45A)));
+
+    projectPlayhead.value = const Duration(milliseconds: 130);
+    await tester.pump();
+    expect(stepBorderColor(0), isNot(const Color(0xFFFFD45A)));
+    expect(stepBorderColor(1), const Color(0xFFFFD45A));
+  });
+
+  testWidgets('MIDI edits do not rebuild the hidden drum sequencer', (
+    tester,
+  ) async {
+    final clip = await _buildMidiTrack(
+      <MidiNote>[
+        MidiNote(
+          id: 'kick',
+          pitch: 36,
+          startBeat: 0,
+          lengthBeats: 1,
+          velocity: 0.8,
+        ),
+      ],
+      instrumentId: 'mixroom.drum_test',
+      instrumentName: 'Test Drum Kit',
+    );
+
+    await tester.pumpWidget(
+      _buildEditor(
+        clip: clip,
+        onCommit: ({
+          required List<MidiNote> notes,
+          required Map<String, double> instrumentParams,
+          required String instrumentId,
+          required String instrumentName,
+        }) async {},
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 120));
+
+    final hiddenStep = find.byKey(
+      const ValueKey<String>('sequencer_step_36_0'),
+      skipOffstage: false,
+    );
+    final stepBefore = tester.widget<GestureDetector>(hiddenStep);
+
+    await tester.tap(find.byKey(const ValueKey<String>('piano_note_kick')));
+    await tester.pump(const Duration(milliseconds: 120));
+
+    expect(tester.widget<GestureDetector>(hiddenStep), same(stepBefore));
+
+    final tabBarRect = tester.getRect(find.byType(TabBar));
+    await tester.tapAt(
+      Offset(tabBarRect.left + tabBarRect.width * 0.5, tabBarRect.center.dy),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.widget<GestureDetector>(hiddenStep), isNot(same(stepBefore)));
   });
 
   testWidgets('sequencer tab opens and commits step edits', (tester) async {
@@ -2608,14 +2860,15 @@ void main() {
     await tester.pumpWidget(
       _buildEditor(
         clip: clip,
-        onCommit: ({
-          required List<MidiNote> notes,
-          required Map<String, double> instrumentParams,
-          required String instrumentId,
-          required String instrumentName,
-        }) async {
-          committedNotes = notes.map((note) => note.copy()).toList();
-        },
+        onCommit:
+            ({
+              required List<MidiNote> notes,
+              required Map<String, double> instrumentParams,
+              required String instrumentId,
+              required String instrumentName,
+            }) async {
+              committedNotes = notes.map((note) => note.copy()).toList();
+            },
       ),
     );
     await tester.pump(const Duration(milliseconds: 120));
@@ -2640,9 +2893,13 @@ void main() {
     expect(committedNotes!.single.startBeat, 0.0);
 
     expect(
-        find.byKey(const ValueKey<String>('sequencer_fill_2')), findsOneWidget);
+      find.byKey(const ValueKey<String>('sequencer_fill_2')),
+      findsOneWidget,
+    );
     expect(
-        find.byKey(const ValueKey<String>('sequencer_fill_4')), findsOneWidget);
+      find.byKey(const ValueKey<String>('sequencer_fill_4')),
+      findsOneWidget,
+    );
 
     await tester.ensureVisible(
       find.byKey(const ValueKey<String>('sequencer_fill_4')),

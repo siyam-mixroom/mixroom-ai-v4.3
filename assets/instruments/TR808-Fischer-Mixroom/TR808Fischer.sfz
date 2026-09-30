@@ -1,0 +1,175 @@
+// Mixroom 808 Drum Kit using Michael Fischer TR-808 samples and a near-GM core layout.
+// The extension banks expose each original hardware control independently:
+// one control sweeps from minimum to maximum while the other stays centered.
+
+<control>
+default_path=samples/
+
+// Bass drum tone and decay variations.
+label_key27=Bass Drum Tone Min
+label_key28=Bass Drum Tone 25%
+label_key29=Bass Drum Tone 75%
+label_key30=Bass Drum Tone Max
+label_key31=Bass Drum Decay Min
+label_key32=Bass Drum Decay 25%
+label_key33=Bass Drum Decay 75%
+label_key34=Bass Drum Decay Max
+
+// Near-GM default voices.
+label_key36=Bass Drum Default
+label_key37=Rimshot
+label_key38=Snare Drum Default
+label_key39=Hand Clap
+label_key41=Low Tom Default
+label_key42=Closed Hi-Hat
+label_key46=Open Hi-Hat Default
+label_key47=Mid Tom Default
+label_key48=High Tom Default
+label_key51=Cymbal Default
+label_key56=Cowbell
+label_key62=Low Conga Default
+label_key63=Mid Conga Default
+label_key64=High Conga Default
+label_key70=Maracas
+label_key75=Clave
+
+// Snare tone and snappy variations.
+label_key76=Snare Drum Tone Min
+label_key77=Snare Drum Tone 25%
+label_key78=Snare Drum Tone 75%
+label_key79=Snare Drum Tone Max
+label_key80=Snare Drum Snappy Min
+label_key81=Snare Drum Snappy 25%
+label_key82=Snare Drum Snappy 75%
+label_key83=Snare Drum Snappy Max
+
+// Cymbal tone and decay variations.
+label_key84=Cymbal Tone Min
+label_key85=Cymbal Tone 25%
+label_key86=Cymbal Tone 75%
+label_key87=Cymbal Tone Max
+label_key88=Cymbal Decay Min
+label_key89=Cymbal Decay 25%
+label_key90=Cymbal Decay 75%
+label_key91=Cymbal Decay Max
+
+// Tom tuning variations.
+label_key92=Low Tom Tuning Min
+label_key93=Low Tom Tuning 25%
+label_key94=Low Tom Tuning 75%
+label_key95=Low Tom Tuning Max
+label_key96=Mid Tom Tuning Min
+label_key97=Mid Tom Tuning 25%
+label_key98=Mid Tom Tuning 75%
+label_key99=Mid Tom Tuning Max
+label_key100=High Tom Tuning Min
+label_key101=High Tom Tuning 25%
+label_key102=High Tom Tuning 75%
+label_key103=High Tom Tuning Max
+
+// Conga tuning variations.
+label_key104=Low Conga Tuning Min
+label_key105=Low Conga Tuning 25%
+label_key106=Low Conga Tuning 75%
+label_key107=Low Conga Tuning Max
+label_key108=Mid Conga Tuning Min
+label_key109=Mid Conga Tuning 25%
+label_key110=Mid Conga Tuning 75%
+label_key111=Mid Conga Tuning Max
+label_key112=High Conga Tuning Min
+label_key113=High Conga Tuning 25%
+label_key114=High Conga Tuning 75%
+label_key115=High Conga Tuning Max
+
+// Open hi-hat decay variations.
+label_key116=Open Hi-Hat Decay Min
+label_key117=Open Hi-Hat Decay 25%
+label_key118=Open Hi-Hat Decay 75%
+label_key119=Open Hi-Hat Decay Max
+
+<global>
+loop_mode=one_shot
+ampeg_attack=0
+ampeg_release=2.4
+
+// Bass drum extensions: default decay for tone, default tone for decay.
+<region> key=27 sample=BD0050.FLAC
+<region> key=28 sample=BD2550.FLAC
+<region> key=29 sample=BD7550.FLAC
+<region> key=30 sample=BD1050.FLAC
+<region> key=31 sample=BD5000.FLAC
+<region> key=32 sample=BD5025.FLAC
+<region> key=33 sample=BD5075.FLAC
+<region> key=34 sample=BD5010.FLAC
+
+// Near-GM core using each adjustable voice's centered setting.
+<region> key=36 sample=BD5050.FLAC
+<region> key=37 sample=RS.FLAC
+<region> key=38 sample=SD5050.FLAC
+<region> key=39 sample=CP.FLAC
+<region> key=41 sample=LT50.FLAC
+<region> key=42 sample=CH.FLAC
+<region> key=46 sample=OH50.FLAC
+<region> key=47 sample=MT50.FLAC
+<region> key=48 sample=HT50.FLAC
+<region> key=51 sample=CY5050.FLAC
+<region> key=56 sample=CB.FLAC
+<region> key=62 sample=LC50.FLAC
+<region> key=63 sample=MC50.FLAC
+<region> key=64 sample=HC50.FLAC
+<region> key=70 sample=MA.FLAC
+<region> key=75 sample=CL.FLAC
+
+// Snare extensions: default snappy for tone, default tone for snappy.
+<region> key=76 sample=SD0050.FLAC
+<region> key=77 sample=SD2550.FLAC
+<region> key=78 sample=SD7550.FLAC
+<region> key=79 sample=SD1050.FLAC
+<region> key=80 sample=SD5000.FLAC
+<region> key=81 sample=SD5025.FLAC
+<region> key=82 sample=SD5075.FLAC
+<region> key=83 sample=SD5010.FLAC
+
+// Cymbal extensions: default decay for tone, default tone for decay.
+<region> key=84 sample=CY0050.FLAC
+<region> key=85 sample=CY2550.FLAC
+<region> key=86 sample=CY7550.FLAC
+<region> key=87 sample=CY1050.FLAC
+<region> key=88 sample=CY5000.FLAC
+<region> key=89 sample=CY5025.FLAC
+<region> key=90 sample=CY5075.FLAC
+<region> key=91 sample=CY5010.FLAC
+
+// Tom tuning extensions; centered variants remain in the core layout.
+<region> key=92 sample=LT00.FLAC
+<region> key=93 sample=LT25.FLAC
+<region> key=94 sample=LT75.FLAC
+<region> key=95 sample=LT10.FLAC
+<region> key=96 sample=MT00.FLAC
+<region> key=97 sample=MT25.FLAC
+<region> key=98 sample=MT75.FLAC
+<region> key=99 sample=MT10.FLAC
+<region> key=100 sample=HT00.FLAC
+<region> key=101 sample=HT25.FLAC
+<region> key=102 sample=HT75.FLAC
+<region> key=103 sample=HT10.FLAC
+
+// Conga tuning extensions; centered variants remain in the core layout.
+<region> key=104 sample=LC00.FLAC
+<region> key=105 sample=LC25.FLAC
+<region> key=106 sample=LC75.FLAC
+<region> key=107 sample=LC10.FLAC
+<region> key=108 sample=MC00.FLAC
+<region> key=109 sample=MC25.FLAC
+<region> key=110 sample=MC75.FLAC
+<region> key=111 sample=MC10.FLAC
+<region> key=112 sample=HC00.FLAC
+<region> key=113 sample=HC25.FLAC
+<region> key=114 sample=HC75.FLAC
+<region> key=115 sample=HC10.FLAC
+
+// Open hi-hat decay extensions; the centered variant remains on note 46.
+<region> key=116 sample=OH00.FLAC
+<region> key=117 sample=OH25.FLAC
+<region> key=118 sample=OH75.FLAC
+<region> key=119 sample=OH10.FLAC

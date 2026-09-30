@@ -138,7 +138,15 @@ class PlanCommandBudgetTests(unittest.TestCase):
                 args = dict(command_types=['row.delete', 'row.create', 'midi.create_clip'],
                     resource_refs_enabled=True, capability_surface=contract.extract_capability_surface(context))
                 if capable:
-                    self.assertEqual(contract.parse_and_validate_provider_plan(v3_pitch_repair.plan_payload(rebuilt), **args), rebuilt)
+                    normalized = copy.deepcopy(rebuilt)
+                    for clip_command in normalized['commands'][-count:]:
+                        clip_command['arguments']['notes'][0]['velocity'] = 0.8
+                    self.assertEqual(
+                        contract.parse_and_validate_provider_plan(
+                            v3_pitch_repair.plan_payload(rebuilt), **args
+                        ),
+                        normalized,
+                    )
                 else:
                     with self.assertRaises(contract.V3ContractError):
                         contract.parse_and_validate_provider_plan(v3_pitch_repair.plan_payload(rebuilt), **args)

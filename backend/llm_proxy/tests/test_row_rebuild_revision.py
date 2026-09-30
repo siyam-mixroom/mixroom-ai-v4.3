@@ -124,7 +124,10 @@ class RowRebuildRevisionTests(unittest.TestCase):
             prepared = repair.prepare(valid, repair.plan_payload(before), body)
             self.assertEqual(len(prepared.violations), 4)
             corrected = repair.reconstruct(prepared, mocked_patch(prepared))
-            expected = copy.deepcopy(before)
+            # Compare against the server-normalized plan captured by prepare().
+            # AI-inserted note velocities are owned by the server contract and
+            # normalized before the pitch-only repair runs.
+            expected = copy.deepcopy(prepared.plan)
             for violation in prepared.violations:
                 expected['commands'][violation['command_index']]['arguments']['notes'][violation['note_index']]['pitch'] = 48
             self.assertEqual(corrected, expected)

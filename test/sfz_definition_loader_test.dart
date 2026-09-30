@@ -25,7 +25,7 @@ void main() {
         final root = File('${directory.path}/root.sfz');
         await root.writeAsString('''
 #define \$LOW D4
-<control> default_path=samples/
+<control> default_path=samples/ label_key60=Middle C label_key62=D4
 <global> volume=-3 ampeg_attack=0.02
 #include "included.sfz"
 ''');
@@ -46,6 +46,7 @@ void main() {
           definition.playableInputPitches(remapPitch: (pitch) => pitch),
           <int>{60, 62, 63, 64, 65, 66, 67},
         );
+        expect(definition.keyLabels, <int, String>{60: 'Middle C', 62: 'D4'});
       },
     );
 

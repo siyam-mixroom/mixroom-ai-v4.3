@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 const double kDefaultGainUi = 2.0;
+const double kDefaultAiInsertedMidiVelocity = 0.8;
 
 enum ClipKind { audio, midi }
 

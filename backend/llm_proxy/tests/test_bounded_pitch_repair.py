@@ -186,6 +186,60 @@ class BoundedPitchRepairTests(unittest.TestCase):
         self.assertEqual(result["commands"][-1], self.plan["commands"][-1])
         self.assertEqual(len(case.violations), 2)
 
+    def test_nullable_replace_length_survives_pitch_repair_revalidation(self):
+        self.body["core_context"]["runtime_capabilities"] = [
+            contract.MIDI_REPLACE_EXPLICIT_LENGTH_CAPABILITY
+        ]
+        self.plan["commands"] = [
+            {
+                "command_id": "replace-midi",
+                "type": "midi.replace_notes",
+                "arguments": {
+                    "clip_id": "drum-clip",
+                    "length_beats": None,
+                    "notes": [note(35)],
+                },
+            },
+        ]
+
+        case = self.prepare()
+        self.assertEqual(len(case.violations), 1)
+        result = repair.reconstruct(case, mocked_patch(case))
+        arguments = result["commands"][0]["arguments"]
+        self.assertEqual(arguments["notes"][0]["pitch"], 48)
+        self.assertNotIn("length_beats", arguments)
+
+    def test_split_replace_is_ineligible_for_pitch_repair(self):
+        self.body["core_context"]["runtime_capabilities"] = [
+            contract.MIDI_REPLACE_EXPLICIT_LENGTH_CAPABILITY
+        ]
+        self.plan["commands"] = [
+            {
+                "command_id": "split-midi",
+                "type": "clip.split_at",
+                "arguments": {"clip_id": "drum-clip", "at_beat": 4},
+            },
+            {
+                "command_id": "replace-left",
+                "type": "midi.replace_notes",
+                "arguments": {
+                    "clip_ref": {
+                        "command_id": "split-midi",
+                        "output": "left_clip",
+                    },
+                    "length_beats": None,
+                    "notes": [note(35)],
+                },
+            },
+        ]
+
+        with self.assertRaises(repair.RepairRejected) as raised:
+            self.prepare()
+        self.assertEqual(
+            raised.exception.code,
+            "v3_plan_midi_replace_split_target_unsupported",
+        )
+
     def test_range_endpoints_gaps_drums_and_unrestricted(self):
         for ranges, valid, invalid in [([(40, 86)], [40, 86], [39, 87]),
                                        ([(35, 38), (42, 42)], [35, 38, 42], [39, 41])]:

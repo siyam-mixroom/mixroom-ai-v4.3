@@ -5,6 +5,18 @@ class _IncompleteExecutionRollback
     implements Exception, AiV3RollbackIncompleteFailure {}
 
 void main() {
+  test('reports stable V3 failure codes without exposing arbitrary text', () {
+    expect(
+      aiV3TransactionCauseCode(StateError('v3_midi_native_sync_failed')),
+      'v3_midi_native_sync_failed',
+    );
+    expect(
+      aiV3TransactionCauseCode(StateError('/private/project/audio.wav')),
+      'StateError',
+    );
+    expect(aiV3TransactionCauseCode(ArgumentError('secret')), 'ArgumentError');
+  });
+
   test('commits a completely verified bundle once', () async {
     final events = <String>[];
     final result = await const AiV3LocalTransaction<String, String>().run(

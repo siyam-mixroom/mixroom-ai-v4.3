@@ -7,11 +7,13 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:mixroom/core/analytics/analytics_service.dart';
 import 'package:mixroom/models/mixing_result.dart';
+import 'package:mixroom/models/models.dart';
 
 import 'package:mixroom/ai/ai_debug.dart';
 import 'package:mixroom/ai/assistant_action_utils.dart';
 import 'package:mixroom/ai/debug_system_prompt.dart';
 import 'package:mixroom/ai/ai_execution_guidance.dart';
+import 'package:mixroom/ai/v3/ai_v3_contract.dart';
 
 class AiPromptRateLimitWindow {
   final int used;
@@ -310,6 +312,7 @@ class CloudLlmService {
     'daw.midi_compose.instrument_insert',
     'daw.midi_compose.transpose_notes',
     'daw.midi_compose.audio_to_midi',
+    aiV3MidiReplaceExplicitLengthCapability,
     'daw.transport_control',
     'daw.row_mute',
     'daw.row_solo',
@@ -1121,7 +1124,7 @@ class CloudLlmService {
         'minimum': 0,
         'maximum': 1,
         'description':
-            'Normalized velocity from 0 to 1. Do not use 1 to 127 velocity values.',
+            'Only for replace_notes: normalized velocity from 0 to 1. Omit it when creating or appending notes; the app assigns the insertion velocity.',
       },
     },
     'required': ['pitch', 'start_beat', 'length_beats'],
@@ -4899,6 +4902,26 @@ class CloudLlmService {
     if (actionType == 'midi_compose') {
       final operation =
           data['operation']?.toString().trim().toLowerCase() ?? '';
+      if (const <String>{
+        'create_clip',
+        'compose_bassline',
+        'compose_pattern',
+        'append_notes',
+      }.contains(operation)) {
+        final notes = data['notes'];
+        if (notes is List) {
+          data['notes'] = notes
+              .whereType<Map>()
+              .map(
+                (note) => <String, dynamic>{
+                  ...Map<String, dynamic>.from(note),
+                  'velocity': kDefaultAiInsertedMidiVelocity,
+                },
+              )
+              .toList(growable: false);
+        }
+        data['velocity'] = kDefaultAiInsertedMidiVelocity;
+      }
       if (operation == 'replace_notes' &&
           !_hasMidiPayload(data) &&
           _hasMidiLengthPayload(data) &&

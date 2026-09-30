@@ -205,6 +205,39 @@ flutter:
     - assets/instruments/FreePats-Spanish-Classical-Guitar-2019-06-18/samples/
     - assets/instruments/Karoryfer-Black-And-Green-Guitars-1.000/
     - assets/instruments/Karoryfer-Black-And-Green-Guitars-1.000/samples/
+    - assets/instruments/Virtuosity-Drums-Mixroom/
+    - assets/instruments/Virtuosity-Drums-Mixroom/samples/
+    - assets/instruments/Virtuosity-Drums-Mixroom/samples/crash/
+    - assets/instruments/Virtuosity-Drums-Mixroom/samples/flatride/
+    - assets/instruments/Virtuosity-Drums-Mixroom/samples/hh/
+    - assets/instruments/Virtuosity-Drums-Mixroom/samples/htom/
+    - assets/instruments/Virtuosity-Drums-Mixroom/samples/kick/
+    - assets/instruments/Virtuosity-Drums-Mixroom/samples/ltom/
+    - assets/instruments/Virtuosity-Drums-Mixroom/samples/perc/agogo/
+    - assets/instruments/Virtuosity-Drums-Mixroom/samples/perc/belltree/
+    - assets/instruments/Virtuosity-Drums-Mixroom/samples/perc/bongoh/
+    - assets/instruments/Virtuosity-Drums-Mixroom/samples/perc/bongol/
+    - assets/instruments/Virtuosity-Drums-Mixroom/samples/perc/cabasa/
+    - assets/instruments/Virtuosity-Drums-Mixroom/samples/perc/claves/
+    - assets/instruments/Virtuosity-Drums-Mixroom/samples/perc/conga/
+    - assets/instruments/Virtuosity-Drums-Mixroom/samples/perc/cowbell/
+    - assets/instruments/Virtuosity-Drums-Mixroom/samples/perc/cuica/
+    - assets/instruments/Virtuosity-Drums-Mixroom/samples/perc/guiro/
+    - assets/instruments/Virtuosity-Drums-Mixroom/samples/perc/shaker/
+    - assets/instruments/Virtuosity-Drums-Mixroom/samples/perc/sleighbells/
+    - assets/instruments/Virtuosity-Drums-Mixroom/samples/perc/tambourine/
+    - assets/instruments/Virtuosity-Drums-Mixroom/samples/perc/timbales/
+    - assets/instruments/Virtuosity-Drums-Mixroom/samples/perc/triangle/
+    - assets/instruments/Virtuosity-Drums-Mixroom/samples/perc/tumba/
+    - assets/instruments/Virtuosity-Drums-Mixroom/samples/perc/vibraslap/
+    - assets/instruments/Virtuosity-Drums-Mixroom/samples/perc/whistle/
+    - assets/instruments/Virtuosity-Drums-Mixroom/samples/perc/woodblock/
+    - assets/instruments/Virtuosity-Drums-Mixroom/samples/ride/
+    - assets/instruments/Virtuosity-Drums-Mixroom/samples/snare/
+    - assets/instruments/TR808-Fischer-Mixroom/
+    - assets/instruments/TR808-Fischer-Mixroom/samples/
+    - assets/instruments/LMMS-Electronic-Drum-Kit-Mixroom/
+    - assets/instruments/LMMS-Electronic-Drum-Kit-Mixroom/samples/
     - assets/instruments/VSCO-2-CE-1.1.0/
     - assets/instruments/VSCO-2-CE-1.1.0/Brass/Trumpet/stac/
     - assets/instruments/VSCO-2-CE-1.1.0/Brass/Tuba/stac/

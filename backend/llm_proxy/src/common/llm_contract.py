@@ -777,8 +777,9 @@ def _midi_note_schema() -> Dict[str, Any]:
                 "minimum": 0,
                 "maximum": 1,
                 "description": (
-                    "Normalized velocity from 0 to 1. Do not use 1 to 127 "
-                    "velocity values."
+                    "Only for replace_notes: normalized velocity from 0 to 1. "
+                    "Omit it when creating or appending notes; the app assigns "
+                    "the insertion velocity."
                 ),
             },
         },
@@ -1352,7 +1353,7 @@ Automation clip notes:
 - param_id / param_name
 
 For MIDI composition, prefer explicit `notes` with this structure:
-{"pitch": 48, "start_beat": 0.0, "length_beats": 1.0, "velocity": 0.8}
+{"pitch": 48, "start_beat": 0.0, "length_beats": 1.0}
 
 `pitch` must be MIDI note number 0..127 whenever possible.
 If the user gave only a progression/chords, you may also include:
@@ -1830,7 +1831,7 @@ Action data
   - `transpose_notes` uses `semitones` and/or `octaves`
   - `chop_notes` includes `subdivision`; optional `velocity_decay_per_slice`, `velocity_jitter`, `velocity_floor`
   - `convert_audio_to_midi` targets an existing audio clip/row and may include `instrument_id` / `instrument_name`
-  - prefer explicit notes: `{"pitch":48,"start_beat":0.0,"length_beats":1.0,"velocity":0.8}`
+  - prefer explicit notes: `{"pitch":48,"start_beat":0.0,"length_beats":1.0}`; omit velocity when creating or appending notes because the app assigns it
   - chord-only prompts may use `progression`, `beats_per_chord`, `notes_per_chord`, `octave`
   - long-form requests like 8/16/32-bar melodies, basslines, or chord loops are valid when a target MIDI clip or packaged built-in instrument exists
 - `stem_separate`: `{"operation":"vocal_instrumental","target":{...}}`
@@ -2294,6 +2295,9 @@ make unsupported audio.
   Use append_notes for continuation/extension, transpose_notes for octave or
   semitone shifts, and replace_notes when the user clearly wants a rewrite, a
   new progression, or the current notes fundamentally conflict with the goal.
+  Omit velocity when creating or appending MIDI notes; Mixroom assigns every
+  newly inserted note velocity 0.8. Use supplied velocities only in
+  replace_notes.
   For same-clip follow-ups like topline, countermelody, arp, inner movement,
   or a running melody on the same instrument, emit explicit notes in the
   action payload. You may include style/register/density/direction as helper

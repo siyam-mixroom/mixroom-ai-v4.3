@@ -31,10 +31,7 @@ typedef PianoKeyDownCallback = Future<void> Function(
   double velocity, {
   double? startBeat,
 });
-typedef PianoKeyUpCallback = Future<void> Function(
-  AudioTrack clip,
-  int pitch,
-);
+typedef PianoKeyUpCallback = Future<void> Function(AudioTrack clip, int pitch);
 typedef PlayableMidiPitchesResolver = Future<Set<int>> Function(
   String instrumentId,
   Map<String, double> instrumentParams,
@@ -53,9 +50,7 @@ const Color _kPianoWarmStart = Color(0xFF9D6833);
 const Color _kPianoWarmEnd = Color(0xFF704821);
 const Color _kPianoWarmBorder = Color(0xFFE0B27F);
 
-BoxDecoration _mixroomPianoSurfaceDecoration({
-  double radius = 24,
-}) {
+BoxDecoration _mixroomPianoSurfaceDecoration({double radius = 24}) {
   return BoxDecoration(
     borderRadius: BorderRadius.circular(radius),
     gradient: const LinearGradient(
@@ -101,10 +96,7 @@ class _PianoRollGridOption {
 }
 
 class _StepSequencerLane {
-  const _StepSequencerLane({
-    required this.pitch,
-    required this.label,
-  });
+  const _StepSequencerLane({required this.pitch, required this.label});
 
   final int pitch;
   final String label;
@@ -118,7 +110,7 @@ class PianoRollEditor extends StatefulWidget {
     required this.bpm,
     required this.beatsPerBar,
     this.beatUnit = 4,
-    required this.projectPlayheadMs,
+    required this.projectPlayheadListenable,
     required this.isPlaying,
     required this.magnetEnabled,
     required this.gridMode,
@@ -147,7 +139,7 @@ class PianoRollEditor extends StatefulWidget {
   final double bpm;
   final int beatsPerBar;
   final int beatUnit;
-  final double projectPlayheadMs;
+  final ValueListenable<Duration> projectPlayheadListenable;
   final bool isPlaying;
   final bool magnetEnabled;
   final TimelineGridMode gridMode;
@@ -179,9 +171,9 @@ class _PianoRollEditorState extends State<PianoRollEditor>
   static const String _preferredPianoInstrumentId = 'sfz.vsco.upright_piano';
   static const int _absoluteMinPitch = 0;
   static const int _absoluteMaxPitch = 127;
-  static final Set<int> _allMidiPitches = Set<int>.unmodifiable(
-    <int>{for (var pitch = 0; pitch <= 127; pitch++) pitch},
-  );
+  static final Set<int> _allMidiPitches = Set<int>.unmodifiable(<int>{
+    for (var pitch = 0; pitch <= 127; pitch++) pitch,
+  });
   static const Duration _gestureTapBlockDuration = Duration(milliseconds: 150);
   static const double _minRowHeight = 14.0;
   static const double _maxRowHeight = 40.0;
@@ -228,7 +220,16 @@ class _PianoRollEditorState extends State<PianoRollEditor>
   late final Ticker _playheadVisualTicker;
   late final Listenable _playheadAndHorizontalScroll;
   final ValueNotifier<double> _visualPlayheadBeat = ValueNotifier<double>(0.0);
+  final ValueNotifier<double> _midiVisualPlayheadBeat = ValueNotifier<double>(
+    0.0,
+  );
+  final ValueNotifier<Set<int>> _playbackPitches = ValueNotifier<Set<int>>(
+    const <int>{},
+  );
+  final ValueNotifier<int> _sequencerPlayheadStep = ValueNotifier<int>(-1);
+  Widget? _sequencerTabChild;
   double _visualSampleProjectPlayheadMs = 0.0;
+  double _lastProjectPlayheadMs = 0.0;
   Duration _visualSampleElapsed = Duration.zero;
   Duration _visualTickerElapsed = Duration.zero;
   int _lastTabIndex = 0;
@@ -257,6 +258,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
 
   late List<MidiNote> _notes;
   late List<MidiNote> _syncedClipNotes;
+  late double _syncedClipOffsetSeconds;
   late Map<String, double> _params;
   late Map<String, double> _syncedClipParams;
   late String _instrumentId;
@@ -329,7 +331,9 @@ class _PianoRollEditorState extends State<PianoRollEditor>
       initialIndex: widget.initialTab.clamp(0, 2).toInt(),
       vsync: this,
     );
+    _lastTabIndex = _tabController.index;
     _tabController.addListener(_handleTabChanged);
+    widget.projectPlayheadListenable.addListener(_handleProjectPlayheadChanged);
     _followViewportTicker = createTicker((_) {
       if (!mounted || !_followPlayhead) {
         _followViewportTicker.stop();
@@ -338,12 +342,14 @@ class _PianoRollEditorState extends State<PianoRollEditor>
       if (_followScrubUserActive) return;
       _syncPlayheadViewport();
     });
-    _playheadAndHorizontalScroll = Listenable.merge(
-      <Listenable>[_visualPlayheadBeat, _horizontalController],
-    );
+    _playheadAndHorizontalScroll = Listenable.merge(<Listenable>[
+      _midiVisualPlayheadBeat,
+      _horizontalController,
+    ]);
     _playheadVisualTicker = createTicker(_tickVisualPlayhead);
     _loadFromClip(resetPitchRange: true);
     _refreshPlayablePitches();
+    _lastProjectPlayheadMs = _projectPlayheadMs;
     _syncVisualPlayheadSample(snap: true);
     _gridVerticalController.addListener(_syncKeysWithGridScroll);
     _sequencerHorizontalController.addListener(_extendSequencerWhenNeeded);
@@ -355,10 +361,20 @@ class _PianoRollEditorState extends State<PianoRollEditor>
   @override
   void didUpdateWidget(covariant PianoRollEditor oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final projectPlayheadSourceChanged =
+        oldWidget.projectPlayheadListenable != widget.projectPlayheadListenable;
+    if (projectPlayheadSourceChanged) {
+      oldWidget.projectPlayheadListenable.removeListener(
+        _handleProjectPlayheadChanged,
+      );
+      widget.projectPlayheadListenable.addListener(
+        _handleProjectPlayheadChanged,
+      );
+      _lastProjectPlayheadMs = _projectPlayheadMs;
+    }
     if (oldWidget.tabRequestRevision != widget.tabRequestRevision) {
       final requestedTab = widget.initialTab.clamp(0, 2).toInt();
       if (_tabController.index != requestedTab) {
-        _lastTabIndex = requestedTab;
         _tabController.animateTo(
           requestedTab,
           duration: const Duration(milliseconds: 160),
@@ -383,7 +399,10 @@ class _PianoRollEditorState extends State<PianoRollEditor>
     }
     final clipIdentityChanged =
         oldWidget.clip.engineClipId != widget.clip.engineClipId;
-    final playablePitchInputsChanged = clipIdentityChanged ||
+    final clipOffsetChanged =
+        (_syncedClipOffsetSeconds - widget.clip.offset).abs() > 0.0001;
+    final playablePitchInputsChanged =
+        clipIdentityChanged ||
         _syncedInstrumentId != widget.clip.instrumentId ||
         _instrumentParamsDiffer(
           _syncedClipParams,
@@ -402,9 +421,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
         _clearSelection();
         _scheduleInitialNoteViewportSync();
       } else {
-        _selectedNoteIds.removeWhere(
-          (id) => !_notes.any((n) => n.id == id),
-        );
+        _selectedNoteIds.removeWhere((id) => !_notes.any((n) => n.id == id));
         if (_selectedNoteId != null &&
             !_notes.any((n) => n.id == _selectedNoteId)) {
           _selectedNoteId = null;
@@ -413,6 +430,9 @@ class _PianoRollEditorState extends State<PianoRollEditor>
           _velocityPanelOpen = false;
         }
       }
+    }
+    if (clipOffsetChanged) {
+      _syncedClipOffsetSeconds = widget.clip.offset;
     }
     if (oldWidget.resolvePlayablePitches != widget.resolvePlayablePitches &&
         !clipIdentityChanged &&
@@ -434,26 +454,20 @@ class _PianoRollEditorState extends State<PianoRollEditor>
       }
       _publishEffectiveGridResolutionIfChanged();
     }
-    final playheadDeltaMs =
-        (oldWidget.projectPlayheadMs - widget.projectPlayheadMs).abs();
-    final visualMsDelta = (_projectMsForBeat(_visualPlayheadBeat.value) -
-            widget.projectPlayheadMs)
-        .abs();
-    final shouldSnapVisualPlayhead = clipIdentityChanged ||
+    final playheadTimingChanged =
+        projectPlayheadSourceChanged ||
+        clipIdentityChanged ||
+        clipOffsetChanged ||
+        clipContentChanged ||
         oldWidget.isPlaying != widget.isPlaying ||
-        !widget.isPlaying ||
-        playheadDeltaMs > _visualPlayheadDriftSnapMs ||
-        visualMsDelta > _visualPlayheadDriftSnapMs;
-    if (shouldSnapVisualPlayhead) {
+        oldWidget.bpm != widget.bpm;
+    if (playheadTimingChanged) {
+      _lastProjectPlayheadMs = _projectPlayheadMs;
       _syncVisualPlayheadSample(snap: true);
     } else if (widget.isPlaying && !_playheadVisualTicker.isActive) {
       _syncVisualPlayheadSample(snap: false);
     }
-    if (_followPlayhead &&
-        (oldWidget.fullscreen != widget.fullscreen ||
-            (!widget.isPlaying &&
-                (oldWidget.projectPlayheadMs - widget.projectPlayheadMs).abs() >
-                    0.1))) {
+    if (_followPlayhead && oldWidget.fullscreen != widget.fullscreen) {
       _schedulePlayheadViewportSync(force: true);
     }
   }
@@ -468,8 +482,14 @@ class _PianoRollEditorState extends State<PianoRollEditor>
     _manualPinchActive = false;
     _nativeTrackpadPinchActive = false;
     _manualPinchUpdateToken++;
+    widget.projectPlayheadListenable.removeListener(
+      _handleProjectPlayheadChanged,
+    );
     _playheadVisualTicker.dispose();
     _visualPlayheadBeat.dispose();
+    _midiVisualPlayheadBeat.dispose();
+    _playbackPitches.dispose();
+    _sequencerPlayheadStep.dispose();
     _followViewportTicker.dispose();
     HardwareKeyboard.instance.removeHandler(_handleGlobalKeyEvent);
     _horizontalController.dispose();
@@ -540,6 +560,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
   void _loadFromClip({required bool resetPitchRange}) {
     _notes = widget.clip.midiNotes.map((n) => n.copy()).toList();
     _syncedClipNotes = widget.clip.midiNotes.map((n) => n.copy()).toList();
+    _syncedClipOffsetSeconds = widget.clip.offset;
     _params = Map<String, double>.from(widget.clip.instrumentParams);
     _syncedClipParams = Map<String, double>.from(widget.clip.instrumentParams);
     _instrumentId = widget.clip.instrumentId;
@@ -564,8 +585,10 @@ class _PianoRollEditorState extends State<PianoRollEditor>
       } else if (!_currentInstrumentUsesDrumSequencer) {
         _activeSequencerPitch = _defaultSingleSequencerPitch;
       }
-      _sequencerVisibleBars =
-          math.max(_sequencerVisibleBars, _sequencerBarCount);
+      _sequencerVisibleBars = math.max(
+        _sequencerVisibleBars,
+        _sequencerBarCount,
+      );
     }
   }
 
@@ -602,7 +625,9 @@ class _PianoRollEditorState extends State<PianoRollEditor>
       _params.putIfAbsent('grainSpacingPct', () => 100.0);
       _params.putIfAbsent('waveSpacingPct', () => 100.0);
       _params.putIfAbsent(
-          'grainPan', () => _isGranularizerParams() ? 0.34 : 0.0);
+        'grainPan',
+        () => _isGranularizerParams() ? 0.34 : 0.0,
+      );
       _params.putIfAbsent('grainLfoDepthPct', () => 0.0);
       _params.putIfAbsent('grainLfoSpeedHz', () => 0.8);
       _params.putIfAbsent('grainRandomPct', () => 0.0);
@@ -698,8 +723,11 @@ class _PianoRollEditorState extends State<PianoRollEditor>
   int _findWavChunk(Uint8List bytes, String chunkId) {
     for (int i = 12; i + 8 <= bytes.length;) {
       final id = String.fromCharCodes(bytes.sublist(i, i + 4));
-      final size =
-          ByteData.sublistView(bytes, i + 4, i + 8).getUint32(0, Endian.little);
+      final size = ByteData.sublistView(
+        bytes,
+        i + 4,
+        i + 8,
+      ).getUint32(0, Endian.little);
       if (id == chunkId) return i;
       i += 8 + size + (size.isOdd ? 1 : 0);
     }
@@ -715,11 +743,17 @@ class _PianoRollEditorState extends State<PianoRollEditor>
     final fmtStart = _findWavChunk(bytes, 'fmt ');
     final dataStart = _findWavChunk(bytes, 'data');
     if (fmtStart < 0 || dataStart < 0) return const <double>[];
-    final fmtSize = ByteData.sublistView(bytes, fmtStart + 4, fmtStart + 8)
-        .getUint32(0, Endian.little);
+    final fmtSize = ByteData.sublistView(
+      bytes,
+      fmtStart + 4,
+      fmtStart + 8,
+    ).getUint32(0, Endian.little);
     if (fmtSize < 16) return const <double>[];
-    final fmt =
-        ByteData.sublistView(bytes, fmtStart + 8, fmtStart + 8 + fmtSize);
+    final fmt = ByteData.sublistView(
+      bytes,
+      fmtStart + 8,
+      fmtStart + 8 + fmtSize,
+    );
     final audioFormat = fmt.getUint16(0, Endian.little);
     final channels = fmt.getUint16(2, Endian.little);
     final bitsPerSample = fmt.getUint16(14, Endian.little);
@@ -727,8 +761,11 @@ class _PianoRollEditorState extends State<PianoRollEditor>
       return const <double>[];
     }
     if (bitsPerSample != 16 && bitsPerSample != 24) return const <double>[];
-    final dataSize = ByteData.sublistView(bytes, dataStart + 4, dataStart + 8)
-        .getUint32(0, Endian.little);
+    final dataSize = ByteData.sublistView(
+      bytes,
+      dataStart + 4,
+      dataStart + 8,
+    ).getUint32(0, Endian.little);
     final dataOffset = dataStart + 8;
     final bytesPerSample = bitsPerSample ~/ 8;
     final frameSize = bytesPerSample * channels;
@@ -945,6 +982,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
     if (idx == _lastTabIndex) return;
     _lastTabIndex = idx;
     if (!mounted) return;
+    _syncActivePlaybackIndicators();
     setState(() {});
   }
 
@@ -1029,8 +1067,10 @@ class _PianoRollEditorState extends State<PianoRollEditor>
     for (final n in _displayNotes) {
       beat = math.max(beat, n.startBeat + n.lengthBeats + 1.0);
     }
-    if (_horizontalController.hasClients) {
-      final visibleEndBeat = (_horizontalController.offset +
+    if (_horizontalController.hasClients &&
+        _horizontalController.position.hasViewportDimension) {
+      final visibleEndBeat =
+          (_horizontalController.offset +
               _horizontalController.position.viewportDimension) /
           _pxPerBeat;
       final extendedVisibleEndBeat =
@@ -1059,18 +1099,75 @@ class _PianoRollEditorState extends State<PianoRollEditor>
         _beatForProjectPlayheadMs(projectPlayheadMs),
       );
 
+  double get _projectPlayheadMs =>
+      widget.projectPlayheadListenable.value.inMicroseconds / 1000.0;
+
   double get _visualClipPlayheadBeat => _visualPlayheadBeat.value;
 
   void _setVisualPlayheadBeat(double beat) {
     final next = visiblePianoRollPlayheadBeat(beat);
-    if ((_visualPlayheadBeat.value - next).abs() < 0.0001) return;
-    _visualPlayheadBeat.value = next;
+    if ((_visualPlayheadBeat.value - next).abs() >= 0.0001) {
+      _visualPlayheadBeat.value = next;
+    }
+    _syncActivePlaybackIndicators();
+  }
+
+  void _syncActivePlaybackIndicators() {
+    final beat = _visualPlayheadBeat.value;
+    switch (_tabController.index) {
+      case 0:
+        if ((_midiVisualPlayheadBeat.value - beat).abs() >= 0.0001) {
+          _midiVisualPlayheadBeat.value = beat;
+        }
+        final pitches = _playbackPitchesForBeat(beat);
+        if (!setEquals(_playbackPitches.value, pitches)) {
+          _playbackPitches.value = Set<int>.unmodifiable(pitches);
+        }
+        break;
+      case 1:
+        final step = _sequencerStepForBeat(beat);
+        if (_sequencerPlayheadStep.value != step) {
+          _sequencerPlayheadStep.value = step;
+        }
+        break;
+      case 2:
+        break;
+    }
+  }
+
+  int _sequencerStepForBeat(double beat) {
+    if (!beat.isFinite || beat < 0.0 || beat >= _sequencerPatternLengthBeat) {
+      return -1;
+    }
+    return (beat / _sequencerStepLengthBeat)
+        .floor()
+        .clamp(0, math.max(0, _sequencerTotalSteps - 1))
+        .toInt();
+  }
+
+  void _handleProjectPlayheadChanged() {
+    final projectPlayheadMs = _projectPlayheadMs;
+    final playheadDeltaMs = (projectPlayheadMs - _lastProjectPlayheadMs).abs();
+    _lastProjectPlayheadMs = projectPlayheadMs;
+    final visualMsDelta =
+        (_projectMsForBeat(_visualPlayheadBeat.value) - projectPlayheadMs)
+            .abs();
+    final shouldSnap =
+        !widget.isPlaying ||
+        playheadDeltaMs > _visualPlayheadDriftSnapMs ||
+        visualMsDelta > _visualPlayheadDriftSnapMs;
+    if (shouldSnap) {
+      _syncVisualPlayheadSample(snap: true);
+    } else if (!_playheadVisualTicker.isActive) {
+      _syncVisualPlayheadSample(snap: false);
+    }
+    if (_followPlayhead && !widget.isPlaying) {
+      _schedulePlayheadViewportSync(force: true);
+    }
   }
 
   void _syncVisualPlayheadSample({required bool snap}) {
-    final sampleMs = widget.projectPlayheadMs.isFinite
-        ? math.max(0.0, widget.projectPlayheadMs)
-        : 0.0;
+    final sampleMs = math.max(0.0, _projectPlayheadMs);
     _visualSampleProjectPlayheadMs = sampleMs;
     _visualSampleElapsed =
         _playheadVisualTicker.isActive ? _visualTickerElapsed : Duration.zero;
@@ -1206,10 +1303,9 @@ class _PianoRollEditorState extends State<PianoRollEditor>
         .toList()
       ..sort();
     for (final pitch in extraPitches) {
-      lanes.add(_StepSequencerLane(
-        pitch: pitch,
-        label: _noteNameForPitch(pitch),
-      ));
+      lanes.add(
+        _StepSequencerLane(pitch: pitch, label: _noteNameForPitch(pitch)),
+      );
     }
 
     return lanes;
@@ -1296,19 +1392,17 @@ class _PianoRollEditorState extends State<PianoRollEditor>
     return safeStep * _sequencerStepLengthBeat;
   }
 
-  bool _noteStartsInSequencerStep(MidiNote note, int step) {
+  int _sequencerNoteIndexAt({required int pitch, required int step}) {
+    // Resolve the step boundary once, not for every candidate note. Resolving
+    // it scans the clip to determine the pattern length.
     final start = _sequencerStartBeatForStep(step);
     final end = start + _sequencerStepLengthBeat;
     const epsilon = 0.0001;
-    return note.startBeat >= start - epsilon && note.startBeat < end - epsilon;
-  }
-
-  int _sequencerNoteIndexAt({
-    required int pitch,
-    required int step,
-  }) {
     return _notes.indexWhere(
-      (note) => note.pitch == pitch && _noteStartsInSequencerStep(note, step),
+      (note) =>
+          note.pitch == pitch &&
+          note.startBeat >= start - epsilon &&
+          note.startBeat < end - epsilon,
     );
   }
 
@@ -1336,8 +1430,10 @@ class _PianoRollEditorState extends State<PianoRollEditor>
       pitch: pitch.clamp(0, 127).toInt(),
       startBeat: _sequencerStartBeatForStep(step),
       lengthBeats: _sequencerStepLengthBeat,
-      velocity:
-          (velocity ?? _velocityForSequencerPitch(pitch)).clamp(0.05, 1.0),
+      velocity: (velocity ?? _velocityForSequencerPitch(pitch)).clamp(
+        0.05,
+        1.0,
+      ),
     );
   }
 
@@ -1352,10 +1448,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
     return _sequencerNoteIndexesInPattern(pitch).length;
   }
 
-  void _toggleSequencerStep({
-    required int pitch,
-    required int step,
-  }) {
+  void _toggleSequencerStep({required int pitch, required int step}) {
     if (widget.isRecording) return;
     final existingIndex = _sequencerNoteIndexAt(pitch: pitch, step: step);
     setState(() {
@@ -1390,11 +1483,9 @@ class _PianoRollEditorState extends State<PianoRollEditor>
       }
       final velocity = _velocityForSequencerPitch(pitch);
       for (int step = 0; step < _sequencerTotalSteps; step += safeInterval) {
-        _notes.add(_newSequencerNote(
-          pitch: pitch,
-          step: step,
-          velocity: velocity,
-        ));
+        _notes.add(
+          _newSequencerNote(pitch: pitch, step: step, velocity: velocity),
+        );
       }
       _activeSequencerPitch = pitch;
       _clearSelection();
@@ -1461,8 +1552,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
     });
   }
 
-  double get _playheadBeat =>
-      _beatForProjectPlayheadMs(widget.projectPlayheadMs);
+  double get _playheadBeat => _beatForProjectPlayheadMs(_projectPlayheadMs);
 
   double get _transportPlayheadBeat =>
       visiblePianoRollPlayheadBeat(_playheadBeat);
@@ -1629,11 +1719,15 @@ class _PianoRollEditorState extends State<PianoRollEditor>
       _pitchCount.toDouble(),
       math.max(12.0, pitchStats.span + 8.0),
     );
-    final desiredRowHeight =
-        (verticalViewport / desiredRows).clamp(_minRowHeight, _maxRowHeight);
+    final desiredRowHeight = (verticalViewport / desiredRows).clamp(
+      _minRowHeight,
+      _maxRowHeight,
+    );
     final desiredBeats = math.max(4.0, beatStats.span + 2.0);
-    final desiredPxPerBeat =
-        (horizontalViewport / desiredBeats).clamp(_minPxPerBeat, _maxPxPerBeat);
+    final desiredPxPerBeat = (horizontalViewport / desiredBeats).clamp(
+      _minPxPerBeat,
+      _maxPxPerBeat,
+    );
     final nextRowHeight = math.min(_rowHeight, desiredRowHeight).toDouble();
     final nextPxPerBeat = math.min(_pxPerBeat, desiredPxPerBeat).toDouble();
     final zoomChanged = (nextRowHeight - _rowHeight).abs() > 0.2 ||
@@ -1973,8 +2067,11 @@ class _PianoRollEditorState extends State<PianoRollEditor>
   }
 
   void _incrementPreviewPitch(int pitch) {
-    _pressedPreviewCounts.update(pitch, (value) => value + 1,
-        ifAbsent: () => 1);
+    _pressedPreviewCounts.update(
+      pitch,
+      (value) => value + 1,
+      ifAbsent: () => 1,
+    );
   }
 
   void _decrementPreviewPitch(int pitch) {
@@ -2023,10 +2120,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
     }
   }
 
-  void _releasePianoKey(
-    int pitch, {
-    bool keyboardSource = false,
-  }) {
+  void _releasePianoKey(int pitch, {bool keyboardSource = false}) {
     final hadPreview = _isPreviewPitchActive(pitch);
     final hadKeyboardPress =
         keyboardSource && _pressedKeyboardPitches.contains(pitch);
@@ -2099,10 +2193,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
     _releasePianoKey(pitch, keyboardSource: true);
   }
 
-  void _adjustZoom({
-    required double xFactor,
-    required double yFactor,
-  }) {
+  void _adjustZoom({required double xFactor, required double yFactor}) {
     final startX = _pxPerBeat;
     final startY = _rowHeight;
     final nextX = (startX * xFactor).clamp(_minPxPerBeat, _maxPxPerBeat);
@@ -2174,8 +2265,10 @@ class _PianoRollEditorState extends State<PianoRollEditor>
       focalContent.dx - _pinchStartHorizontalOffset,
       focalContent.dy - _pinchStartVerticalOffset,
     );
-    _pinchStartFocalBeat =
-        _unsnappedBeatForContentX(focalContent.dx, _pinchStartPxPerBeat);
+    _pinchStartFocalBeat = _unsnappedBeatForContentX(
+      focalContent.dx,
+      _pinchStartPxPerBeat,
+    );
     _pinchStartFocalRow = focalContent.dy / _pinchStartRowHeight;
     setState(() {
       _manualPinchActive = true;
@@ -2208,10 +2301,14 @@ class _PianoRollEditorState extends State<PianoRollEditor>
 
     final rawScale = (currentDistance / startDistance).clamp(0.25, 4.0);
     final scale = math.pow(rawScale, _touchPinchScaleExponent).toDouble();
-    final nextPxPerBeat =
-        (_pinchStartPxPerBeat * scale).clamp(_minPxPerBeat, _maxPxPerBeat);
-    final nextRowHeight =
-        (_pinchStartRowHeight * scale).clamp(_minRowHeight, _maxRowHeight);
+    final nextPxPerBeat = (_pinchStartPxPerBeat * scale).clamp(
+      _minPxPerBeat,
+      _maxPxPerBeat,
+    );
+    final nextRowHeight = (_pinchStartRowHeight * scale).clamp(
+      _minRowHeight,
+      _maxRowHeight,
+    );
 
     if ((_pxPerBeat - nextPxPerBeat).abs() < 0.001 &&
         (_rowHeight - nextRowHeight).abs() < 0.001) {
@@ -2258,10 +2355,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
     );
   }
 
-  void _handleDesktopZoomDelta(
-    double rawDelta, {
-    required double focalDx,
-  }) {
+  void _handleDesktopZoomDelta(double rawDelta, {required double focalDx}) {
     if (rawDelta == 0) return;
 
     final startX = _pxPerBeat;
@@ -2352,10 +2446,14 @@ class _PianoRollEditorState extends State<PianoRollEditor>
 
     final scale = event.scale;
     if (!scale.isFinite || (scale - 1.0).abs() < 0.001) return;
-    final nextX = (_nativeTrackpadStartPxPerBeat * scale)
-        .clamp(_minPxPerBeat, _maxPxPerBeat);
-    final nextY = (_nativeTrackpadStartRowHeight * scale)
-        .clamp(_minRowHeight, _maxRowHeight);
+    final nextX = (_nativeTrackpadStartPxPerBeat * scale).clamp(
+      _minPxPerBeat,
+      _maxPxPerBeat,
+    );
+    final nextY = (_nativeTrackpadStartRowHeight * scale).clamp(
+      _minRowHeight,
+      _maxRowHeight,
+    );
     if ((nextX - _pxPerBeat).abs() < 0.001 &&
         (nextY - _rowHeight).abs() < 0.001) {
       return;
@@ -2409,13 +2507,12 @@ class _PianoRollEditorState extends State<PianoRollEditor>
     }
     if (!modifierPressed) return;
 
-    GestureBinding.instance.pointerSignalResolver.register(
-      event,
-      (PointerSignalEvent resolved) {
-        if (resolved is! PointerScrollEvent) return;
-        _handleDesktopWheelZoom(resolved);
-      },
-    );
+    GestureBinding.instance.pointerSignalResolver.register(event, (
+      PointerSignalEvent resolved,
+    ) {
+      if (resolved is! PointerScrollEvent) return;
+      _handleDesktopWheelZoom(resolved);
+    });
   }
 
   void _onGridPointerDown(PointerDownEvent event) {
@@ -2436,10 +2533,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
       _resetEmptyClickTracking();
       _setGridScrollLocked(true);
       _desktopBoxSelectPointer = event.pointer;
-      _startBoxSelectionAt(
-        event.localPosition,
-        skipIfNoteHit: false,
-      );
+      _startBoxSelectionAt(event.localPosition, skipIfNoteHit: false);
       _suppressGridTapFor(const Duration(milliseconds: 220));
       return;
     }
@@ -2558,10 +2652,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
     }
   }
 
-  void _startBoxSelectionAt(
-    Offset localPosition, {
-    bool skipIfNoteHit = true,
-  }) {
+  void _startBoxSelectionAt(Offset localPosition, {bool skipIfNoteHit = true}) {
     if (_pinchZoomActive) return;
     if (skipIfNoteHit && _hitNoteIdAt(localPosition) != null) return;
     setState(() {
@@ -2802,13 +2893,17 @@ class _PianoRollEditorState extends State<PianoRollEditor>
       for (int i = 0; i < _copiedNotes!.length; i++) {
         final src = _copiedNotes![i];
         final id = '${now}_$i';
-        _notes.add(MidiNote(
-          id: id,
-          pitch: _clampPitch(src.pitch),
-          startBeat: _snapBeat(insertionBeat + (src.startBeat - minCopiedBeat)),
-          lengthBeats: _snapLengthBeat(src.lengthBeats),
-          velocity: src.velocity,
-        ));
+        _notes.add(
+          MidiNote(
+            id: id,
+            pitch: _clampPitch(src.pitch),
+            startBeat: _snapBeat(
+              insertionBeat + (src.startBeat - minCopiedBeat),
+            ),
+            lengthBeats: _snapLengthBeat(src.lengthBeats),
+            velocity: src.velocity,
+          ),
+        );
         pastedIds.add(id);
       }
       _selectedNoteIds
@@ -2893,11 +2988,8 @@ class _PianoRollEditorState extends State<PianoRollEditor>
     setState(() {
       for (final note in _notes) {
         if (!targetIds.contains(note.id)) continue;
-        final nextStart =
-            ((note.startBeat / stepBeats).round() * stepBeats).clamp(
-          0.0,
-          9999.0,
-        );
+        final nextStart = ((note.startBeat / stepBeats).round() * stepBeats)
+            .clamp(0.0, 9999.0);
         if ((nextStart - note.startBeat).abs() > 0.00001) {
           note.startBeat = nextStart;
           changed = true;
@@ -2913,10 +3005,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
     return changed;
   }
 
-  bool _chopNotes({
-    required int divisionsPerBar,
-    bool selectedOnly = false,
-  }) {
+  bool _chopNotes({required int divisionsPerBar, bool selectedOnly = false}) {
     final targetIds = _targetNoteIds(selectedOnly: selectedOnly);
     if (targetIds.isEmpty) return false;
     final targetNotes = _notes
@@ -2943,10 +3032,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
           .where((note) => !targetIds.contains(note.id))
           .map((note) => note.copy())
           .toList();
-      _notes = <MidiNote>[
-        ...untouched,
-        ...chopped.map((note) => note.copy()),
-      ];
+      _notes = <MidiNote>[...untouched, ...chopped.map((note) => note.copy())];
       _sortNotesInPlace();
       if (selectedOnly) {
         _selectedNoteIds
@@ -2963,10 +3049,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
     return true;
   }
 
-  bool _humanizeVelocity({
-    bool selectedOnly = false,
-    double amount = 0.12,
-  }) {
+  bool _humanizeVelocity({bool selectedOnly = false, double amount = 0.12}) {
     final targetIds = _targetNoteIds(selectedOnly: selectedOnly);
     if (targetIds.isEmpty) return false;
     final random = math.Random(DateTime.now().microsecondsSinceEpoch);
@@ -2988,10 +3071,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
     return changed;
   }
 
-  bool _transposeNotes(
-    int semitones, {
-    bool selectedOnly = true,
-  }) {
+  bool _transposeNotes(int semitones, {bool selectedOnly = true}) {
     final targetIds = _targetNoteIds(selectedOnly: selectedOnly);
     if (targetIds.isEmpty) return false;
     bool changed = false;
@@ -3157,9 +3237,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
                 decoration: BoxDecoration(
                   color: accent.withValues(alpha: 0.12),
                   borderRadius: BorderRadius.circular(10),
-                  border: Border.all(
-                    color: accent.withValues(alpha: 0.20),
-                  ),
+                  border: Border.all(color: accent.withValues(alpha: 0.20)),
                 ),
                 child: Icon(icon, size: 16, color: accent),
               ),
@@ -3247,8 +3325,9 @@ class _PianoRollEditorState extends State<PianoRollEditor>
                     ? null
                     : () {
                         Navigator.of(popupContext).pop();
-                        final changed =
-                            onApply(_gridOptions[i].divisionsPerBar);
+                        final changed = onApply(
+                          _gridOptions[i].divisionsPerBar,
+                        );
                         if (!changed) {
                           _showPianoRollNotice(
                             L10n.translate(
@@ -3314,17 +3393,18 @@ class _PianoRollEditorState extends State<PianoRollEditor>
               onTap: hasNotes && !widget.isRecording
                   ? () {
                       Navigator.of(popupContext).pop();
-                      unawaited(_showGridActionDialog(
-                        title: L10n.translate(context, 'Quantize All Notes'),
-                        subtitle: L10n.translate(
-                          context,
-                          'Choose the grid to snap note starts to.',
+                      unawaited(
+                        _showGridActionDialog(
+                          title: L10n.translate(context, 'Quantize All Notes'),
+                          subtitle: L10n.translate(
+                            context,
+                            'Choose the grid to snap note starts to.',
+                          ),
+                          selectedOnly: false,
+                          onApply: (divisionsPerBar) =>
+                              _quantizeNotes(divisionsPerBar: divisionsPerBar),
                         ),
-                        selectedOnly: false,
-                        onApply: (divisionsPerBar) => _quantizeNotes(
-                          divisionsPerBar: divisionsPerBar,
-                        ),
-                      ));
+                      );
                     }
                   : null,
               showsChevron: true,
@@ -3340,18 +3420,20 @@ class _PianoRollEditorState extends State<PianoRollEditor>
               onTap: hasSelection && !widget.isRecording
                   ? () {
                       Navigator.of(popupContext).pop();
-                      unawaited(_showGridActionDialog(
-                        title: L10n.translate(context, 'Quantize Selected'),
-                        subtitle: L10n.translate(
-                          context,
-                          'Choose the grid for the selected notes.',
-                        ),
-                        selectedOnly: true,
-                        onApply: (divisionsPerBar) => _quantizeNotes(
-                          divisionsPerBar: divisionsPerBar,
+                      unawaited(
+                        _showGridActionDialog(
+                          title: L10n.translate(context, 'Quantize Selected'),
+                          subtitle: L10n.translate(
+                            context,
+                            'Choose the grid for the selected notes.',
+                          ),
                           selectedOnly: true,
+                          onApply: (divisionsPerBar) => _quantizeNotes(
+                            divisionsPerBar: divisionsPerBar,
+                            selectedOnly: true,
+                          ),
                         ),
-                      ));
+                      );
                     }
                   : null,
               showsChevron: true,
@@ -3367,17 +3449,18 @@ class _PianoRollEditorState extends State<PianoRollEditor>
               onTap: hasNotes && !widget.isRecording
                   ? () {
                       Navigator.of(popupContext).pop();
-                      unawaited(_showGridActionDialog(
-                        title: L10n.translate(context, 'Chop All Notes'),
-                        subtitle: L10n.translate(
-                          context,
-                          'Choose the slice grid for the whole clip.',
+                      unawaited(
+                        _showGridActionDialog(
+                          title: L10n.translate(context, 'Chop All Notes'),
+                          subtitle: L10n.translate(
+                            context,
+                            'Choose the slice grid for the whole clip.',
+                          ),
+                          selectedOnly: false,
+                          onApply: (divisionsPerBar) =>
+                              _chopNotes(divisionsPerBar: divisionsPerBar),
                         ),
-                        selectedOnly: false,
-                        onApply: (divisionsPerBar) => _chopNotes(
-                          divisionsPerBar: divisionsPerBar,
-                        ),
-                      ));
+                      );
                     }
                   : null,
               showsChevron: true,
@@ -3393,18 +3476,20 @@ class _PianoRollEditorState extends State<PianoRollEditor>
               onTap: hasSelection && !widget.isRecording
                   ? () {
                       Navigator.of(popupContext).pop();
-                      unawaited(_showGridActionDialog(
-                        title: L10n.translate(context, 'Chop Selected'),
-                        subtitle: L10n.translate(
-                          context,
-                          'Choose the slice grid for the selection.',
-                        ),
-                        selectedOnly: true,
-                        onApply: (divisionsPerBar) => _chopNotes(
-                          divisionsPerBar: divisionsPerBar,
+                      unawaited(
+                        _showGridActionDialog(
+                          title: L10n.translate(context, 'Chop Selected'),
+                          subtitle: L10n.translate(
+                            context,
+                            'Choose the slice grid for the selection.',
+                          ),
                           selectedOnly: true,
+                          onApply: (divisionsPerBar) => _chopNotes(
+                            divisionsPerBar: divisionsPerBar,
+                            selectedOnly: true,
+                          ),
                         ),
-                      ));
+                      );
                     }
                   : null,
               showsChevron: true,
@@ -3531,9 +3616,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
                     decoration: BoxDecoration(
                       color: accent.withValues(alpha: 0.16),
                       borderRadius: BorderRadius.circular(10),
-                      border: Border.all(
-                        color: accent.withValues(alpha: 0.22),
-                      ),
+                      border: Border.all(color: accent.withValues(alpha: 0.22)),
                     ),
                     child: Icon(icon, color: accent, size: 17),
                   ),
@@ -3608,8 +3691,9 @@ class _PianoRollEditorState extends State<PianoRollEditor>
                               color: _kPianoWarmBorder.withValues(alpha: 0.14),
                               borderRadius: BorderRadius.circular(11),
                               border: Border.all(
-                                color:
-                                    _kPianoWarmBorder.withValues(alpha: 0.28),
+                                color: _kPianoWarmBorder.withValues(
+                                  alpha: 0.28,
+                                ),
                               ),
                             ),
                             child: const Icon(
@@ -3748,12 +3832,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
                   index: activeTabIndex,
                   children: [
                     _buildMidiTab(),
-                    ValueListenableBuilder<double>(
-                      valueListenable: _visualPlayheadBeat,
-                      builder: (context, playheadBeat, _) {
-                        return _buildSequencerTab(playheadBeat);
-                      },
-                    ),
+                    _sequencerTabForStack(visible: activeTabIndex == 1),
                     _buildInstrumentTab(),
                   ],
                 ),
@@ -3763,6 +3842,19 @@ class _PianoRollEditorState extends State<PianoRollEditor>
         ),
       ),
     );
+  }
+
+  Widget _sequencerTabForStack({required bool visible}) {
+    // IndexedStack retains the hidden tab's element tree. Reuse its widget too
+    // while hidden, so MIDI edits do not rebuild every sequencer step. A fresh
+    // widget on opening the tab synchronizes it with the latest notes.
+    if (visible || _sequencerTabChild == null) {
+      _sequencerTabChild = ValueListenableBuilder<int>(
+        valueListenable: _sequencerPlayheadStep,
+        builder: (context, playheadStep, _) => _buildSequencerTab(playheadStep),
+      );
+    }
+    return _sequencerTabChild!;
   }
 
   Widget _buildHeaderBar() {
@@ -3893,11 +3985,6 @@ class _PianoRollEditorState extends State<PianoRollEditor>
             unselectedLabelColor: _kPianoShellMutedText,
             dividerColor: Colors.transparent,
             splashBorderRadius: BorderRadius.circular(18),
-            onTap: (index) {
-              if (_lastTabIndex == index) return;
-              _lastTabIndex = index;
-              setState(() {});
-            },
             tabs: [
               Tab(height: tabHeight, text: 'MIDI'),
               Tab(
@@ -3937,14 +4024,11 @@ class _PianoRollEditorState extends State<PianoRollEditor>
                       if (PlatformCapabilities.current.isDesktop)
                         const SizedBox(height: _rulerHeight),
                       Expanded(
-                        child: ValueListenableBuilder<double>(
-                          valueListenable: _visualPlayheadBeat,
-                          builder: (context, playheadBeat, _) {
+                        child: ValueListenableBuilder<Set<int>>(
+                          valueListenable: _playbackPitches,
+                          builder: (context, playbackPitches, _) {
                             return _hideDesktopScrollbars(
-                              _buildPianoKeys(
-                                playbackPitches:
-                                    _playbackPitchesForBeat(playheadBeat),
-                              ),
+                              _buildPianoKeys(playbackPitches: playbackPitches),
                             );
                           },
                         ),
@@ -3968,28 +4052,20 @@ class _PianoRollEditorState extends State<PianoRollEditor>
     );
   }
 
-  Widget _buildSequencerTab(double playheadBeat) {
+  Widget _buildSequencerTab(int playheadStep) {
     if (!_currentInstrumentUsesDrumSequencer) {
-      return _buildSingleSequencerTab(playheadBeat);
+      return _buildSingleSequencerTab(playheadStep);
     }
-    return _buildDrumSequencerTab(playheadBeat);
+    return _buildDrumSequencerTab(playheadStep);
   }
 
-  Widget _buildDrumSequencerTab(double playheadBeat) {
+  Widget _buildDrumSequencerTab(int playheadStep) {
     final lanes = _sequencerLanes;
     final activePitch = _effectiveSequencerPitch;
     final rowHeight = PlatformCapabilities.current.isDesktop ? 48.0 : 52.0;
     final labelWidth = PlatformCapabilities.current.isDesktop ? 126.0 : 112.0;
     const stepGap = 5.0;
     const headerHeight = 30.0;
-    final playheadStep =
-        playheadBeat >= 0.0 && playheadBeat < _sequencerPatternLengthBeat
-            ? (playheadBeat / _sequencerStepLengthBeat)
-                .floor()
-                .clamp(0, math.max(0, _sequencerTotalSteps - 1))
-                .toInt()
-            : -1;
-
     return Padding(
       padding: const EdgeInsets.fromLTRB(10, 0, 10, 6),
       child: ClipRRect(
@@ -3998,15 +4074,8 @@ class _PianoRollEditorState extends State<PianoRollEditor>
           decoration: _mixroomPianoInsetDecoration(radius: 18),
           child: Column(
             children: [
-              _buildSequencerToolbar(
-                activePitch: activePitch,
-                drumMode: true,
-              ),
-              const Divider(
-                height: 1,
-                thickness: 1,
-                color: Color(0x1FFFFFFF),
-              ),
+              _buildSequencerToolbar(activePitch: activePitch, drumMode: true),
+              const Divider(height: 1, thickness: 1, color: Color(0x1FFFFFFF)),
               Expanded(
                 child: _hideDesktopScrollbars(
                   SingleChildScrollView(
@@ -4075,8 +4144,9 @@ class _PianoRollEditorState extends State<PianoRollEditor>
                                     ScrollbarOrientation.bottom,
                                 thickness: 3.5,
                                 radius: const Radius.circular(999),
-                                thumbColor:
-                                    _kPianoWarmBorder.withValues(alpha: 0.70),
+                                thumbColor: _kPianoWarmBorder.withValues(
+                                  alpha: 0.70,
+                                ),
                                 child: _hideDesktopScrollbars(
                                   SingleChildScrollView(
                                     key: const ValueKey<String>(
@@ -4130,7 +4200,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
     );
   }
 
-  Widget _buildSingleSequencerTab(double playheadBeat) {
+  Widget _buildSingleSequencerTab(int playheadStep) {
     final activePitch = _effectiveSingleSequencerPitch;
     final lane = _StepSequencerLane(
       pitch: activePitch,
@@ -4140,14 +4210,6 @@ class _PianoRollEditorState extends State<PianoRollEditor>
     final labelWidth = PlatformCapabilities.current.isDesktop ? 92.0 : 84.0;
     const stepGap = 5.0;
     const headerHeight = 30.0;
-    final playheadStep =
-        playheadBeat >= 0.0 && playheadBeat < _sequencerPatternLengthBeat
-            ? (playheadBeat / _sequencerStepLengthBeat)
-                .floor()
-                .clamp(0, math.max(0, _sequencerTotalSteps - 1))
-                .toInt()
-            : -1;
-
     return Padding(
       padding: const EdgeInsets.fromLTRB(10, 0, 10, 6),
       child: ClipRRect(
@@ -4156,15 +4218,8 @@ class _PianoRollEditorState extends State<PianoRollEditor>
           decoration: _mixroomPianoInsetDecoration(radius: 18),
           child: Column(
             children: [
-              _buildSequencerToolbar(
-                activePitch: activePitch,
-                drumMode: false,
-              ),
-              const Divider(
-                height: 1,
-                thickness: 1,
-                color: Color(0x1FFFFFFF),
-              ),
+              _buildSequencerToolbar(activePitch: activePitch, drumMode: false),
+              const Divider(height: 1, thickness: 1, color: Color(0x1FFFFFFF)),
               Expanded(
                 child: Align(
                   alignment: Alignment.topCenter,
@@ -4232,8 +4287,9 @@ class _PianoRollEditorState extends State<PianoRollEditor>
                                     ScrollbarOrientation.bottom,
                                 thickness: 3.5,
                                 radius: const Radius.circular(999),
-                                thumbColor:
-                                    _kPianoWarmBorder.withValues(alpha: 0.70),
+                                thumbColor: _kPianoWarmBorder.withValues(
+                                  alpha: 0.70,
+                                ),
                                 child: _hideDesktopScrollbars(
                                   SingleChildScrollView(
                                     key: const ValueKey<String>(
@@ -4371,23 +4427,19 @@ class _PianoRollEditorState extends State<PianoRollEditor>
                     icon: Icons.remove_rounded,
                     tooltip: L10n.translate(context, 'Zoom out'),
                     enabled: _sequencerStepScale > _minSequencerStepScale,
-                    onTap: () => _setSequencerStepScale(
-                      _sequencerStepScale - 0.16,
-                    ),
+                    onTap: () =>
+                        _setSequencerStepScale(_sequencerStepScale - 0.16),
                   ),
                   const SizedBox(width: 5),
-                  _sequencerInfoPill(
-                    '${(_sequencerStepScale * 100).round()}%',
-                  ),
+                  _sequencerInfoPill('${(_sequencerStepScale * 100).round()}%'),
                   const SizedBox(width: 5),
                   _compactIconButton(
                     key: const ValueKey<String>('sequencer_zoom_in'),
                     icon: Icons.add_rounded,
                     tooltip: L10n.translate(context, 'Zoom in'),
                     enabled: _sequencerStepScale < _maxSequencerStepScale,
-                    onTap: () => _setSequencerStepScale(
-                      _sequencerStepScale + 0.16,
-                    ),
+                    onTap: () =>
+                        _setSequencerStepScale(_sequencerStepScale + 0.16),
                   ),
                   const SizedBox(width: 8),
                   _compactIconButton(
@@ -4396,9 +4448,8 @@ class _PianoRollEditorState extends State<PianoRollEditor>
                     tooltip: L10n.translate(context, 'Shorter pattern'),
                     enabled:
                         _sequencerPatternBars > math.max(4, _sequencerBarCount),
-                    onTap: () => _setSequencerVisibleBars(
-                      _sequencerPatternBars - 1,
-                    ),
+                    onTap: () =>
+                        _setSequencerVisibleBars(_sequencerPatternBars - 1),
                   ),
                   const SizedBox(width: 5),
                   _sequencerInfoPill('$_sequencerPatternBars bars'),
@@ -4408,9 +4459,8 @@ class _PianoRollEditorState extends State<PianoRollEditor>
                     icon: Icons.keyboard_arrow_right_rounded,
                     tooltip: L10n.translate(context, 'Longer pattern'),
                     enabled: _sequencerPatternBars < 64,
-                    onTap: () => _setSequencerVisibleBars(
-                      _sequencerPatternBars + 1,
-                    ),
+                    onTap: () =>
+                        _setSequencerVisibleBars(_sequencerPatternBars + 1),
                   ),
                   const SizedBox(width: 8),
                   _buildSequencerRepeatShortcuts(),
@@ -4557,9 +4607,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
     );
   }
 
-  Widget _buildSingleSequencerLaneLabel({
-    required int pitch,
-  }) {
+  Widget _buildSingleSequencerLaneLabel({required int pitch}) {
     final noteName = _noteNameForPitch(pitch);
     final hitCount = _sequencerHitCountForPitch(pitch);
     return Padding(
@@ -4656,25 +4704,25 @@ class _PianoRollEditorState extends State<PianoRollEditor>
                         ),
                       )
                     : step % _sequencerStepsPerBar == 0
-                        ? Text(
-                            '${(step ~/ _sequencerStepsPerBar) + 1}',
-                            style: const TextStyle(
-                              color: _kPianoShellMutedText,
-                              fontFamily: 'Pretendard',
-                              fontSize: 10,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          )
-                        : Container(
-                            width: step % 4 == 0 ? 18 : 4,
-                            height: step % 4 == 0 ? 3 : 4,
-                            decoration: BoxDecoration(
-                              color: Colors.white.withValues(
-                                alpha: step % 4 == 0 ? 0.48 : 0.18,
-                              ),
-                              borderRadius: BorderRadius.circular(999),
-                            ),
+                    ? Text(
+                        '${(step ~/ _sequencerStepsPerBar) + 1}',
+                        style: const TextStyle(
+                          color: _kPianoShellMutedText,
+                          fontFamily: 'Pretendard',
+                          fontSize: 10,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      )
+                    : Container(
+                        width: step % 4 == 0 ? 18 : 4,
+                        height: step % 4 == 0 ? 3 : 4,
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(
+                            alpha: step % 4 == 0 ? 0.48 : 0.18,
                           ),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                      ),
               ),
             ),
             if (step != totalSteps - 1) SizedBox(width: stepGap),
@@ -4855,8 +4903,9 @@ class _PianoRollEditorState extends State<PianoRollEditor>
                   decoration: BoxDecoration(
                     color: const Color.fromRGBO(244, 244, 244, 0.12),
                     borderRadius: BorderRadius.circular(16),
-                    border:
-                        Border.all(color: Colors.white.withValues(alpha: 0.14)),
+                    border: Border.all(
+                      color: Colors.white.withValues(alpha: 0.14),
+                    ),
                   ),
                   child: SizedBox(
                     width: velocityPanelWidth,
@@ -4917,8 +4966,9 @@ class _PianoRollEditorState extends State<PianoRollEditor>
                 decoration: BoxDecoration(
                   color: const Color.fromRGBO(244, 244, 244, 0.12),
                   borderRadius: BorderRadius.circular(16),
-                  border:
-                      Border.all(color: Colors.white.withValues(alpha: 0.14)),
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.14),
+                  ),
                 ),
                 child: Wrap(
                   alignment: WrapAlignment.end,
@@ -4951,9 +5001,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
                       onTap: _deleteSelectedNotes,
                       danger: true,
                     ),
-                    _selectionTextActionRow(
-                      velocityActive: _velocityPanelOpen,
-                    ),
+                    _selectionTextActionRow(velocityActive: _velocityPanelOpen),
                     _trayAction(
                       icon: Icons.close_rounded,
                       tooltip: L10n.translate(context, 'Close'),
@@ -4970,9 +5018,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
     );
   }
 
-  Widget _selectionTextActionRow({
-    required bool velocityActive,
-  }) {
+  Widget _selectionTextActionRow({required bool velocityActive}) {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -4982,9 +5028,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
         const SizedBox(width: 3),
         _lengthAction(
           'Vel',
-          () => setState(
-            () => _velocityPanelOpen = !_velocityPanelOpen,
-          ),
+          () => setState(() => _velocityPanelOpen = !_velocityPanelOpen),
           active: velocityActive,
         ),
       ],
@@ -5158,8 +5202,10 @@ class _PianoRollEditorState extends State<PianoRollEditor>
           Container(
             width: double.infinity,
             padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-            decoration:
-                _mixroomPianoInsetDecoration(radius: 18, selected: true),
+            decoration: _mixroomPianoInsetDecoration(
+              radius: 18,
+              selected: true,
+            ),
             child: Row(
               children: [
                 Container(
@@ -5293,13 +5339,16 @@ class _PianoRollEditorState extends State<PianoRollEditor>
                     ),
                   ),
                 Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
                   decoration: BoxDecoration(
                     color: _kPianoShellFillStrong,
                     borderRadius: BorderRadius.circular(999),
-                    border:
-                        Border.all(color: Colors.white.withValues(alpha: 0.12)),
+                    border: Border.all(
+                      color: Colors.white.withValues(alpha: 0.12),
+                    ),
                   ),
                   child: Text(
                     _instrumentCategoryLabel(category),
@@ -5324,8 +5373,9 @@ class _PianoRollEditorState extends State<PianoRollEditor>
               itemBuilder: (_, i) {
                 final c = categories[i];
                 final selected = c == _instrumentBrowserCategory;
-                final chipAccent =
-                    _instrumentVisualAccent(c == 'All' ? category : c);
+                final chipAccent = _instrumentVisualAccent(
+                  c == 'All' ? category : c,
+                );
                 return InkWell(
                   onTap: () => setState(() => _instrumentBrowserCategory = c),
                   borderRadius: BorderRadius.circular(999),
@@ -5336,8 +5386,10 @@ class _PianoRollEditorState extends State<PianoRollEditor>
                       minWidth: 72,
                     ),
                     alignment: Alignment.center,
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
                     decoration: BoxDecoration(
                       color:
                           selected ? _kPianoShellFillStrong : _kPianoShellFill,
@@ -5389,7 +5441,9 @@ class _PianoRollEditorState extends State<PianoRollEditor>
                 ? Center(
                     child: Text(
                       L10n.translate(
-                          context, 'No instruments in this category.'),
+                        context,
+                        'No instruments in this category.',
+                      ),
                       style: TextStyle(
                         color: _kPianoShellMutedText,
                         fontFamily: 'Pretendard',
@@ -5535,8 +5589,10 @@ class _PianoRollEditorState extends State<PianoRollEditor>
                   child: _macroSliderCard(
                     label: 'Cutoff',
                     accent: accent,
-                    value:
-                        (_params['cutoffHz'] ?? 3200.0).clamp(200.0, 12000.0),
+                    value: (_params['cutoffHz'] ?? 3200.0).clamp(
+                      200.0,
+                      12000.0,
+                    ),
                     min: 200.0,
                     max: 12000.0,
                     valueLabelBuilder: (v) => '${v.round()} Hz',
@@ -5559,8 +5615,10 @@ class _PianoRollEditorState extends State<PianoRollEditor>
                       children: [
                         _labeledSlider(
                           label: 'Attack',
-                          value:
-                              (_params['attackMs'] ?? 18.0).clamp(0.0, 300.0),
+                          value: (_params['attackMs'] ?? 18.0).clamp(
+                            0.0,
+                            300.0,
+                          ),
                           min: 0.0,
                           max: 300.0,
                           onChanged: (v) {
@@ -5570,8 +5628,10 @@ class _PianoRollEditorState extends State<PianoRollEditor>
                         ),
                         _labeledSlider(
                           label: 'Release',
-                          value: (_params['releaseMs'] ?? 180.0)
-                              .clamp(20.0, 1200.0),
+                          value: (_params['releaseMs'] ?? 180.0).clamp(
+                            20.0,
+                            1200.0,
+                          ),
                           min: 20.0,
                           max: 1200.0,
                           onChanged: (v) {
@@ -5637,9 +5697,11 @@ class _PianoRollEditorState extends State<PianoRollEditor>
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon,
-                color: selected ? _kPianoShellText : _kPianoShellMutedText,
-                size: 16),
+            Icon(
+              icon,
+              color: selected ? _kPianoShellText : _kPianoShellMutedText,
+              size: 16,
+            ),
             const SizedBox(height: 2),
             Text(
               _oscillatorLabel(index),
@@ -5795,11 +5857,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
                   borderRadius: BorderRadius.circular(8),
                   border: Border.all(color: accent.withValues(alpha: 0.28)),
                 ),
-                child: Icon(
-                  Icons.graphic_eq_rounded,
-                  size: 16,
-                  color: accent,
-                ),
+                child: Icon(Icons.graphic_eq_rounded, size: 16, color: accent),
               ),
               const SizedBox(width: 9),
               Expanded(
@@ -5914,8 +5972,10 @@ class _PianoRollEditorState extends State<PianoRollEditor>
                     endNorm: safeEnd,
                     reverse: (_params['reverseSample'] ?? 0.0) >= 0.5,
                     sliceMode: (_params['sliceMode'] ?? 0.0) >= 0.5,
-                    sliceCount:
-                        (_params['sliceCount'] ?? 8.0).round().clamp(2, 32),
+                    sliceCount: (_params['sliceCount'] ?? 8.0).round().clamp(
+                      2,
+                      32,
+                    ),
                   ),
                 );
               },
@@ -5928,10 +5988,12 @@ class _PianoRollEditorState extends State<PianoRollEditor>
                 data: SliderTheme.of(context).copyWith(
                   activeTrackColor: accent.withValues(alpha: 0.34),
                   inactiveTrackColor: Colors.white.withValues(alpha: 0.10),
-                  rangeThumbShape:
-                      const RoundRangeSliderThumbShape(enabledThumbRadius: 6),
-                  overlayShape:
-                      const RoundSliderOverlayShape(overlayRadius: 14),
+                  rangeThumbShape: const RoundRangeSliderThumbShape(
+                    enabledThumbRadius: 6,
+                  ),
+                  overlayShape: const RoundSliderOverlayShape(
+                    overlayRadius: 14,
+                  ),
                   thumbColor: _kPianoShellText,
                   overlayColor: accent.withValues(alpha: 0.14),
                   trackHeight: 2.5,
@@ -5969,8 +6031,10 @@ class _PianoRollEditorState extends State<PianoRollEditor>
     required Color accent,
     required void Function(String key, double value) setParam,
   }) {
-    final transientMode =
-        (_params['grainTransientMode'] ?? 0.0).round().clamp(0, 2);
+    final transientMode = (_params['grainTransientMode'] ?? 0.0).round().clamp(
+      0,
+      2,
+    );
     final keyMode = (_params['grainKeyMode'] ?? 0.0).round().clamp(0, 3);
     return Column(
       children: [
@@ -6092,9 +6156,10 @@ class _PianoRollEditorState extends State<PianoRollEditor>
               width: 116,
               child: _samplerStepper(
                 label: 'Hold',
-                value: (_params['grainTransientHoldMs'] ?? 80.0)
-                    .round()
-                    .clamp(2, 500),
+                value: (_params['grainTransientHoldMs'] ?? 80.0).round().clamp(
+                  2,
+                  500,
+                ),
                 accent: accent,
                 valueLabelBuilder: (value) => '$value ms',
                 onChanged: (value) =>
@@ -6269,8 +6334,9 @@ class _PianoRollEditorState extends State<PianoRollEditor>
           data: SliderTheme.of(context).copyWith(
             activeTrackColor: accent,
             inactiveTrackColor: Colors.white.withValues(alpha: 0.12),
-            rangeThumbShape:
-                const RoundRangeSliderThumbShape(enabledThumbRadius: 5),
+            rangeThumbShape: const RoundRangeSliderThumbShape(
+              enabledThumbRadius: 5,
+            ),
             overlayShape: const RoundSliderOverlayShape(overlayRadius: 13),
             trackHeight: 2.8,
           ),
@@ -6318,8 +6384,11 @@ class _PianoRollEditorState extends State<PianoRollEditor>
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(icon,
-                  size: 15, color: selected ? accent : _kPianoShellMutedText),
+              Icon(
+                icon,
+                size: 15,
+                color: selected ? accent : _kPianoShellMutedText,
+              ),
               const SizedBox(width: 5),
               Flexible(
                 child: Text(
@@ -6518,7 +6587,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
       'G#',
       'A',
       'A#',
-      'B'
+      'B',
     ];
     final clamped = midi.clamp(0, 127);
     final octave = (clamped ~/ 12) - 1;
@@ -6723,9 +6792,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
     );
   }
 
-  Widget _buildPianoKeys({
-    Set<int> playbackPitches = const <int>{},
-  }) {
+  Widget _buildPianoKeys({Set<int> playbackPitches = const <int>{}}) {
     const blackKeyWidth = _pianoKeyBlackWidth;
     final pitchRange = _visiblePitchRange;
     final maxPitch = pitchRange.max;
@@ -6734,8 +6801,9 @@ class _PianoRollEditorState extends State<PianoRollEditor>
         color: const Color(0xFFE7EAED),
         border: Border(
           right: BorderSide(
-              color: const Color(0xFFB5BDC4).withValues(alpha: 0.95),
-              width: 1.0),
+            color: const Color(0xFFB5BDC4).withValues(alpha: 0.95),
+            width: 1.0,
+          ),
         ),
       ),
       child: Listener(
@@ -6787,9 +6855,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
                     height: _rowHeight,
                     child: Stack(
                       children: [
-                        Positioned.fill(
-                          child: Container(color: rowFill),
-                        ),
+                        Positioned.fill(child: Container(color: rowFill)),
                         if (isBlack)
                           Positioned(
                             left: 0,
@@ -6961,11 +7027,12 @@ class _PianoRollEditorState extends State<PianoRollEditor>
                                           behavior: HitTestBehavior.opaque,
                                           dragStartBehavior:
                                               DragStartBehavior.down,
-                                          onTapUp: (details) => _addNoteAt(
-                                            details.localPosition,
-                                          ),
-                                          onLongPressStart: PlatformCapabilities
-                                                  .current.isDesktop
+                                          onTapUp: (details) =>
+                                              _addNoteAt(details.localPosition),
+                                          onLongPressStart:
+                                              PlatformCapabilities
+                                                  .current
+                                                  .isDesktop
                                               ? null
                                               : _startBoxSelection,
                                           onLongPressMoveUpdate:
@@ -7053,21 +7120,22 @@ class _PianoRollEditorState extends State<PianoRollEditor>
                                                   child: ValueListenableBuilder<
                                                       double>(
                                                     valueListenable:
-                                                        _visualPlayheadBeat,
-                                                    builder: (
-                                                      context,
-                                                      visualBeat,
-                                                      _,
-                                                    ) {
-                                                      return CustomPaint(
-                                                        painter:
-                                                            _PianoRollPlayheadLinePainter(
-                                                          x: _xForBeat(
-                                                            visualBeat,
-                                                          ),
-                                                        ),
-                                                      );
-                                                    },
+                                                        _midiVisualPlayheadBeat,
+                                                    builder:
+                                                        (
+                                                          context,
+                                                          visualBeat,
+                                                          _,
+                                                        ) {
+                                                          return CustomPaint(
+                                                            painter:
+                                                                _PianoRollPlayheadLinePainter(
+                                                                  x: _xForBeat(
+                                                                    visualBeat,
+                                                                  ),
+                                                                ),
+                                                          );
+                                                        },
                                                   ),
                                                 ),
                                               ),
@@ -7164,7 +7232,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
                 Positioned.fill(
                   child: IgnorePointer(
                     child: ValueListenableBuilder<double>(
-                      valueListenable: _visualPlayheadBeat,
+                      valueListenable: _midiVisualPlayheadBeat,
                       builder: (context, visualBeat, _) {
                         return CustomPaint(
                           painter: _PianoRollRulerPlayheadPainter(
@@ -7306,10 +7374,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
                 if (showNoteLabel)
                   Positioned.fill(
                     child: Padding(
-                      padding: EdgeInsets.only(
-                        left: 6,
-                        right: handleWidth + 3,
-                      ),
+                      padding: EdgeInsets.only(left: 6, right: handleWidth + 3),
                       child: Align(
                         alignment: Alignment.centerLeft,
                         child: Text(
@@ -7570,10 +7635,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
             child: Text(
               value.toStringAsFixed(label == 'Velocity' ? 2 : 0),
               textAlign: TextAlign.right,
-              style: const TextStyle(
-                color: Colors.white60,
-                fontSize: 11,
-              ),
+              style: const TextStyle(color: Colors.white60, fontSize: 11),
             ),
           ),
         ],
@@ -7677,12 +7739,7 @@ class _AdsrEnvelopePainter extends CustomPainter {
     if (decayMs <= 0.0) {
       curve.lineTo(xD, ySustain);
     } else {
-      curve.quadraticBezierTo(
-        (xA + xD) * 0.5,
-        ySustain,
-        xD,
-        ySustain,
-      );
+      curve.quadraticBezierTo((xA + xD) * 0.5, ySustain, xD, ySustain);
     }
     curve.lineTo(xS, ySustain);
     if (releaseMs <= 0.0) {
@@ -7882,9 +7939,15 @@ class _SamplerWaveformPainter extends CustomPainter {
       final y = size.height - 22;
       canvas.drawLine(Offset(endX - 12, y), Offset(startX + 12, y), arrowPaint);
       canvas.drawLine(
-          Offset(startX + 12, y), Offset(startX + 20, y - 5), arrowPaint);
+        Offset(startX + 12, y),
+        Offset(startX + 20, y - 5),
+        arrowPaint,
+      );
       canvas.drawLine(
-          Offset(startX + 12, y), Offset(startX + 20, y + 5), arrowPaint);
+        Offset(startX + 12, y),
+        Offset(startX + 20, y + 5),
+        arrowPaint,
+      );
     }
   }
 
@@ -8065,32 +8128,20 @@ class _PianoGridPainter extends CustomPainter {
     for (int bar = visibleBars.start; bar <= visibleBars.end; bar++) {
       final barBeat = bar * barLengthBeats;
       final barX = leadingBeatPadPx + (barBeat * pxPerBeat);
-      canvas.drawLine(
-        Offset(barX, 0),
-        Offset(barX, size.height),
-        majorPaint,
-      );
+      canvas.drawLine(Offset(barX, 0), Offset(barX, size.height), majorPaint);
 
       for (int d = 1; d < safeDivisions; d++) {
         final beat = barBeat + (d * divisionBeat);
         if (beat > maxBeat) break;
         final x = leadingBeatPadPx + (beat * pxPerBeat);
-        canvas.drawLine(
-          Offset(x, 0),
-          Offset(x, size.height),
-          minorPaint,
-        );
+        canvas.drawLine(Offset(x, 0), Offset(x, size.height), minorPaint);
       }
 
       for (int beat = 1; beat < safeBeatsPerBar; beat++) {
         final beatValue = barBeat + (beat * beatStep);
         if (beatValue > maxBeat) break;
         final x = leadingBeatPadPx + (beatValue * pxPerBeat);
-        canvas.drawLine(
-          Offset(x, 0),
-          Offset(x, size.height),
-          beatPaint,
-        );
+        canvas.drawLine(Offset(x, 0), Offset(x, size.height), beatPaint);
       }
     }
   }
@@ -8112,9 +8163,7 @@ class _PianoGridPainter extends CustomPainter {
 }
 
 class _PianoRollPlayheadLinePainter extends CustomPainter {
-  const _PianoRollPlayheadLinePainter({
-    required this.x,
-  });
+  const _PianoRollPlayheadLinePainter({required this.x});
 
   final double x;
 
@@ -8140,9 +8189,7 @@ class _PianoRollPlayheadLinePainter extends CustomPainter {
 }
 
 class _PianoRollRulerPlayheadPainter extends CustomPainter {
-  const _PianoRollRulerPlayheadPainter({
-    required this.x,
-  });
+  const _PianoRollRulerPlayheadPainter({required this.x});
 
   final double x;
 
@@ -8164,11 +8211,7 @@ class _PianoRollRulerPlayheadPainter extends CustomPainter {
     canvas.drawPath(triangle, paint);
 
     final stem = RRect.fromRectAndRadius(
-      Rect.fromCenter(
-        center: Offset(x, 22.5),
-        width: 2.0,
-        height: 7.0,
-      ),
+      Rect.fromCenter(center: Offset(x, 22.5), width: 2.0, height: 7.0),
       const Radius.circular(2.0),
     );
     canvas.drawRRect(stem.shift(const Offset(0, 1)), shadowPaint);
@@ -8239,11 +8282,7 @@ class _PianoRollRulerPainter extends CustomPainter {
     for (int bar = visibleBars.start; bar <= visibleBars.end; bar++) {
       final barBeat = bar * barLengthBeats;
       final barX = leadingBeatPadPx + (barBeat * pxPerBeat);
-      canvas.drawLine(
-        Offset(barX, 0),
-        Offset(barX, size.height),
-        majorPaint,
-      );
+      canvas.drawLine(Offset(barX, 0), Offset(barX, size.height), majorPaint);
 
       if (barBeat <= maxBeat) {
         final labelPainter = TextPainter(

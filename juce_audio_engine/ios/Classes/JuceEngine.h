@@ -4103,15 +4103,12 @@ private:
                id == "mixroom.drum_trap" ||
                id == "sfz.vsco.mixroom_drum_starter" ||
                id == "sfz.vsco.mixroom_dry_drum_kit" ||
-               id == "sfz.vsco.mixroom_acoustic_drum_kit" ||
                id == "sfz.vsco.mixroom_electro_punch_kit" ||
                id == "sfz.vsco_2_ce_1_1_0_mixroomdrumstarter" ||
                id == "sfz.vsco_2_ce_1_1_0_mixroomdrydrumkit" ||
-               id == "sfz.vsco_2_ce_1_1_0_mixroomacousticdrumkit" ||
                id == "sfz.vsco_2_ce_1_1_0_mixroomelectropunchkit" ||
                id.contains("mixroomdrumstarter.sfz") ||
-               id.contains("mixroomdrydrumkit.sfz") ||
-               id.contains("mixroomacousticdrumkit.sfz");
+               id.contains("mixroomdrydrumkit.sfz");
     }
 
     static int sampledMidiPitchForDrumMap(bool usesDrumMap, int pitch)
@@ -4829,12 +4826,16 @@ private:
         const juce::String id = instrumentId.toLowerCase().trim();
         if (id.startsWith("sfz_asset:"))
             return normalizeAssetPath(instrumentId.substring(10));
-        if (id == "sfz.vsco.mixroom_drum_starter")
-            return "assets/instruments/VSCO-2-CE-1.1.0/MixroomDrumStarter.sfz";
-        if (id == "sfz.vsco.mixroom_acoustic_drum_kit")
-            return "assets/instruments/VSCO-2-CE-1.1.0/MixroomAcousticDrumKit.sfz";
-        if (id == "sfz.vsco.mixroom_dry_drum_kit")
-            return "assets/instruments/VSCO-2-CE-1.1.0/MixroomDryDrumKit.sfz";
+        if (id == "sfz.vsco.mixroom_drum_starter" ||
+            id == "sfz.vsco_2_ce_1_1_0_mixroomdrumstarter")
+            return "assets/instruments/LMMS-Electronic-Drum-Kit-Mixroom/LMMSMixroomElectronicDrumKit.sfz";
+        if (id == "sfz.virtuosity.mixroom_drum_kit" ||
+            id == "sfz.vsco.mixroom_acoustic_drum_kit" ||
+            id == "sfz.vsco_2_ce_1_1_0_mixroomacousticdrumkit")
+            return "assets/instruments/Virtuosity-Drums-Mixroom/MixroomDrumKit.sfz";
+        if (id == "sfz.vsco.mixroom_dry_drum_kit" ||
+            id == "sfz.vsco_2_ce_1_1_0_mixroomdrydrumkit")
+            return "assets/instruments/LMMS-Electronic-Drum-Kit-Mixroom/LMMSMixroomElectronicDrumKit.sfz";
         if (id == "sfz.vsco.violin_ens_pizz")
             return "assets/instruments/VSCO-2-CE-1.1.0/ViolinEnsPizz.sfz";
         if (id == "sfz.vsco.trumpet_stac")

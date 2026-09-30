@@ -1,0 +1,474 @@
+<control>
+default_path=samples/
+label_key35=Acoustic Bass Drum
+label_key36=Bass Drum 1
+label_key37=Side Stick
+label_key38=Acoustic Snare
+label_key39=Hand Clap (Snare Off-Center)
+label_key40=Electric Snare (Rimshot)
+label_key41=Low Floor Tom
+label_key42=Closed Hi-Hat
+label_key43=High Floor Tom
+label_key44=Pedal Hi-Hat
+label_key45=Low Tom
+label_key46=Open Hi-Hat
+label_key47=Low-Mid Tom
+label_key48=Hi-Mid Tom
+label_key49=Crash Cymbal 1
+label_key50=High Tom
+label_key51=Ride Cymbal 1
+label_key52=Chinese Cymbal (Sizzle Crash)
+label_key53=Ride Bell
+label_key54=Tambourine
+label_key55=Splash Cymbal
+label_key56=Cowbell
+label_key57=Crash Cymbal 2
+label_key58=Vibraslap
+label_key59=Ride Cymbal 2
+label_key60=High Bongo
+label_key61=Low Bongo
+label_key62=Mute High Conga
+label_key63=Open High Conga
+label_key64=Low Conga
+label_key65=High Timbale
+label_key66=Low Timbale
+label_key67=High Agogo
+label_key68=Low Agogo
+label_key69=Cabasa
+label_key70=Maracas (Shaker)
+label_key71=Short Whistle
+label_key72=Long Whistle
+label_key73=Short Guiro
+label_key74=Long Guiro
+label_key75=Claves
+label_key76=High Wood Block
+label_key77=Low Wood Block
+label_key78=Mute Cuica
+label_key79=Open Cuica
+label_key80=Mute Triangle
+label_key81=Open Triangle
+label_key82=Shaker
+label_key83=Jingle Bell (Sleigh Bells)
+label_key84=Bell Tree
+label_key85=Alternate Snare Stickshot
+label_key86=Hand-Muted Snare
+label_key87=Half-Hand-Muted Snare
+label_key88=Snare Cross-Stick
+label_key89=Muted Low Tom
+label_key90=Half-Open Hi-Hat
+label_key91=Half-Muted Low Tom
+label_key92=Hi-Hat Splash
+label_key93=Snare Buzz
+label_key94=Three-Quarter-Open Hi-Hat
+label_key95=Snare Flam
+label_key96=Snare Roll
+
+<global>
+loop_mode=one_shot
+ampeg_attack=0
+ampeg_release=2.4
+
+// 35 Acoustic Bass Drum
+<group> key=35 pitch_keycenter=36 volume=0
+<region> sample=kick/kickmic_kick_snon_vl1_rr1.mp3 lovel=0 hivel=31 lorand=0 hirand=0.5
+<region> sample=kick/kickmic_kick_snon_vl1_rr2.mp3 lovel=0 hivel=31 lorand=0.5 hirand=1
+<region> sample=kick/kickmic_kick_snon_vl2_rr1.mp3 lovel=32 hivel=63 lorand=0 hirand=0.5
+<region> sample=kick/kickmic_kick_snon_vl2_rr2.mp3 lovel=32 hivel=63 lorand=0.5 hirand=1
+<region> sample=kick/kickmic_kick_snon_vl3_rr1.mp3 lovel=64 hivel=95 lorand=0 hirand=0.5
+<region> sample=kick/kickmic_kick_snon_vl3_rr2.mp3 lovel=64 hivel=95 lorand=0.5 hirand=1
+<region> sample=kick/kickmic_kick_snon_vl4_rr1.mp3 lovel=96 hivel=127 lorand=0 hirand=0.5
+<region> sample=kick/kickmic_kick_snon_vl4_rr2.mp3 lovel=96 hivel=127 lorand=0.5 hirand=1
+
+// 36 Bass Drum 1
+<group> key=36 pitch_keycenter=36 volume=0
+<region> sample=kick/kickmic_kick_snon_vl1_rr1.mp3 lovel=0 hivel=31 lorand=0 hirand=0.5
+<region> sample=kick/kickmic_kick_snon_vl1_rr2.mp3 lovel=0 hivel=31 lorand=0.5 hirand=1
+<region> sample=kick/kickmic_kick_snon_vl2_rr1.mp3 lovel=32 hivel=63 lorand=0 hirand=0.5
+<region> sample=kick/kickmic_kick_snon_vl2_rr2.mp3 lovel=32 hivel=63 lorand=0.5 hirand=1
+<region> sample=kick/kickmic_kick_snon_vl3_rr1.mp3 lovel=64 hivel=95 lorand=0 hirand=0.5
+<region> sample=kick/kickmic_kick_snon_vl3_rr2.mp3 lovel=64 hivel=95 lorand=0.5 hirand=1
+<region> sample=kick/kickmic_kick_snon_vl4_rr1.mp3 lovel=96 hivel=127 lorand=0 hirand=0.5
+<region> sample=kick/kickmic_kick_snon_vl4_rr2.mp3 lovel=96 hivel=127 lorand=0.5 hirand=1
+
+// 37 Side Stick
+<group> key=37 pitch_keycenter=37 volume=5
+<region> sample=snare/mid_snare_stickshot1_vl2.mp3 lovel=0 hivel=31
+<region> sample=snare/mid_snare_stickshot1_vl4.mp3 lovel=32 hivel=63
+<region> sample=snare/mid_snare_stickshot1_vl6.mp3 lovel=64 hivel=95
+<region> sample=snare/mid_snare_stickshot1_vl8.mp3 lovel=96 hivel=127
+
+// 38 Acoustic Snare
+<group> key=38 pitch_keycenter=38 volume=0
+<region> sample=snare/mid_snare_center_vl4.mp3 lovel=0 hivel=15
+<region> sample=snare/mid_snare_center_vl8.mp3 lovel=16 hivel=31
+<region> sample=snare/mid_snare_center_vl13.mp3 lovel=32 hivel=47
+<region> sample=snare/mid_snare_center_vl17.mp3 lovel=48 hivel=63
+<region> sample=snare/mid_snare_center_vl22.mp3 lovel=64 hivel=79
+<region> sample=snare/mid_snare_center_vl27.mp3 lovel=80 hivel=95
+<region> sample=snare/mid_snare_center_vl32.mp3 lovel=96 hivel=111
+<region> sample=snare/mid_snare_center_vl36.mp3 lovel=112 hivel=127
+
+// 39 Hand Clap (snare off-center articulation)
+<group> key=39 pitch_keycenter=39 volume=0
+<region> sample=snare/mid_snare_offcenter_vl4.mp3 lovel=0 hivel=31
+<region> sample=snare/mid_snare_offcenter_vl8.mp3 lovel=32 hivel=63
+<region> sample=snare/mid_snare_offcenter_vl12.mp3 lovel=64 hivel=95
+<region> sample=snare/mid_snare_offcenter_vl16.mp3 lovel=96 hivel=127
+
+// 40 Electric Snare (rimshot articulation)
+<group> key=40 pitch_keycenter=40 volume=0
+<region> sample=snare/mid_snare_rimshot_vl3.mp3 lovel=0 hivel=31
+<region> sample=snare/mid_snare_rimshot_vl6.mp3 lovel=32 hivel=63
+<region> sample=snare/mid_snare_rimshot_vl9.mp3 lovel=64 hivel=95
+<region> sample=snare/mid_snare_rimshot_vl12.mp3 lovel=96 hivel=127
+
+// 41 Low Floor Tom
+<group> key=41 pitch_keycenter=43 volume=0
+<region> sample=ltom/mid_ltom_center_vl4.mp3 lovel=0 hivel=31
+<region> sample=ltom/mid_ltom_center_vl8.mp3 lovel=32 hivel=63
+<region> sample=ltom/mid_ltom_center_vl12.mp3 lovel=64 hivel=95
+<region> sample=ltom/mid_ltom_center_vl16.mp3 lovel=96 hivel=127
+
+// 43 High Floor Tom
+<group> key=43 pitch_keycenter=43 volume=0
+<region> sample=ltom/mid_ltom_center_vl4.mp3 lovel=0 hivel=31
+<region> sample=ltom/mid_ltom_center_vl8.mp3 lovel=32 hivel=63
+<region> sample=ltom/mid_ltom_center_vl12.mp3 lovel=64 hivel=95
+<region> sample=ltom/mid_ltom_center_vl16.mp3 lovel=96 hivel=127
+
+// 45 Low Tom
+<group> key=45 pitch_keycenter=43 volume=0
+<region> sample=ltom/mid_ltom_center_vl4.mp3 lovel=0 hivel=31
+<region> sample=ltom/mid_ltom_center_vl8.mp3 lovel=32 hivel=63
+<region> sample=ltom/mid_ltom_center_vl12.mp3 lovel=64 hivel=95
+<region> sample=ltom/mid_ltom_center_vl16.mp3 lovel=96 hivel=127
+
+// 47 Low-Mid Tom
+<group> key=47 pitch_keycenter=48 volume=0
+<region> sample=htom/mid_htom_center_vl4.mp3 lovel=0 hivel=31
+<region> sample=htom/mid_htom_center_vl8.mp3 lovel=32 hivel=63
+<region> sample=htom/mid_htom_center_vl12.mp3 lovel=64 hivel=95
+<region> sample=htom/mid_htom_center_vl16.mp3 lovel=96 hivel=127
+
+// 48 Hi-Mid Tom
+<group> key=48 pitch_keycenter=48 volume=0
+<region> sample=htom/mid_htom_center_vl4.mp3 lovel=0 hivel=31
+<region> sample=htom/mid_htom_center_vl8.mp3 lovel=32 hivel=63
+<region> sample=htom/mid_htom_center_vl12.mp3 lovel=64 hivel=95
+<region> sample=htom/mid_htom_center_vl16.mp3 lovel=96 hivel=127
+
+// 50 High Tom
+<group> key=50 pitch_keycenter=48 volume=0
+<region> sample=htom/mid_htom_center_vl4.mp3 lovel=0 hivel=31
+<region> sample=htom/mid_htom_center_vl8.mp3 lovel=32 hivel=63
+<region> sample=htom/mid_htom_center_vl12.mp3 lovel=64 hivel=95
+<region> sample=htom/mid_htom_center_vl16.mp3 lovel=96 hivel=127
+
+// 42 Closed Hi-Hat
+<group> key=42 pitch_keycenter=42 volume=8
+<region> sample=hh/mid_hh_closed_vl1_rr1.mp3 lovel=0 hivel=31 lorand=0 hirand=0.5
+<region> sample=hh/mid_hh_closed_vl1_rr2.mp3 lovel=0 hivel=31 lorand=0.5 hirand=1
+<region> sample=hh/mid_hh_closed_vl2_rr1.mp3 lovel=32 hivel=63 lorand=0 hirand=0.5
+<region> sample=hh/mid_hh_closed_vl2_rr2.mp3 lovel=32 hivel=63 lorand=0.5 hirand=1
+<region> sample=hh/mid_hh_closed_vl3_rr1.mp3 lovel=64 hivel=95 lorand=0 hirand=0.5
+<region> sample=hh/mid_hh_closed_vl3_rr2.mp3 lovel=64 hivel=95 lorand=0.5 hirand=1
+<region> sample=hh/mid_hh_closed_vl4_rr1.mp3 lovel=96 hivel=127 lorand=0 hirand=0.5
+<region> sample=hh/mid_hh_closed_vl4_rr2.mp3 lovel=96 hivel=127 lorand=0.5 hirand=1
+
+// 44 Pedal Hi-Hat
+<group> key=44 pitch_keycenter=44 volume=8
+<region> sample=hh/mid_hh_pedal_vl1_rr1.mp3 lovel=0 hivel=42 lorand=0 hirand=0.5
+<region> sample=hh/mid_hh_pedal_vl1_rr2.mp3 lovel=0 hivel=42 lorand=0.5 hirand=1
+<region> sample=hh/mid_hh_pedal_vl2_rr1.mp3 lovel=43 hivel=85 lorand=0 hirand=0.5
+<region> sample=hh/mid_hh_pedal_vl2_rr2.mp3 lovel=43 hivel=85 lorand=0.5 hirand=1
+<region> sample=hh/mid_hh_pedal_vl3_rr1.mp3 lovel=86 hivel=127 lorand=0 hirand=0.5
+<region> sample=hh/mid_hh_pedal_vl3_rr2.mp3 lovel=86 hivel=127 lorand=0.5 hirand=1
+
+// 46 Open Hi-Hat
+<group> key=46 pitch_keycenter=46 volume=5
+<region> sample=hh/mid_hh_open_vl1_rr1.mp3 lovel=0 hivel=31 lorand=0 hirand=0.5
+<region> sample=hh/mid_hh_open_vl1_rr2.mp3 lovel=0 hivel=31 lorand=0.5 hirand=1
+<region> sample=hh/mid_hh_open_vl2_rr1.mp3 lovel=32 hivel=63 lorand=0 hirand=0.5
+<region> sample=hh/mid_hh_open_vl2_rr2.mp3 lovel=32 hivel=63 lorand=0.5 hirand=1
+<region> sample=hh/mid_hh_open_vl3_rr1.mp3 lovel=64 hivel=95 lorand=0 hirand=0.5
+<region> sample=hh/mid_hh_open_vl3_rr2.mp3 lovel=64 hivel=95 lorand=0.5 hirand=1
+<region> sample=hh/mid_hh_open_vl4_rr1.mp3 lovel=96 hivel=127 lorand=0 hirand=0.5
+<region> sample=hh/mid_hh_open_vl4_rr2.mp3 lovel=96 hivel=127 lorand=0.5 hirand=1
+
+// 49 Crash Cymbal 1
+<group> key=49 pitch_keycenter=49 volume=6
+<region> sample=crash/mid_crash_crash_vl1_rr1.mp3 lovel=0 hivel=42
+<region> sample=crash/mid_crash_crash_vl2_rr1.mp3 lovel=43 hivel=85
+<region> sample=crash/mid_crash_crash_vl3_rr1.mp3 lovel=86 hivel=127
+
+// 51 Ride Cymbal 1
+<group> key=51 pitch_keycenter=51 volume=9
+<region> sample=ride/mid_ride_ride_vl1_rr1.mp3 lovel=0 hivel=42 lorand=0 hirand=0.5
+<region> sample=ride/mid_ride_ride_vl1_rr2.mp3 lovel=0 hivel=42 lorand=0.5 hirand=1
+<region> sample=ride/mid_ride_ride_vl2_rr1.mp3 lovel=43 hivel=85 lorand=0 hirand=0.5
+<region> sample=ride/mid_ride_ride_vl2_rr2.mp3 lovel=43 hivel=85 lorand=0.5 hirand=1
+<region> sample=ride/mid_ride_ride_vl3_rr1.mp3 lovel=86 hivel=127 lorand=0 hirand=0.5
+<region> sample=ride/mid_ride_ride_vl3_rr2.mp3 lovel=86 hivel=127 lorand=0.5 hirand=1
+
+// 52 Chinese Cymbal (sizzle crash articulation)
+<group> key=52 pitch_keycenter=52 volume=6
+<region> sample=crash/mid_crash_sizzle_vl1_rr1.mp3 lovel=0 hivel=42
+<region> sample=crash/mid_crash_sizzle_vl2_rr1.mp3 lovel=43 hivel=85
+<region> sample=crash/mid_crash_sizzle_vl3_rr1.mp3 lovel=86 hivel=127
+
+// 53 Ride Bell
+<group> key=53 pitch_keycenter=53 volume=11
+<region> sample=ride/mid_ride_bell_vl1_rr1.mp3 lovel=0 hivel=42
+<region> sample=ride/mid_ride_bell_vl2_rr1.mp3 lovel=43 hivel=85
+<region> sample=ride/mid_ride_bell_vl3_rr1.mp3 lovel=86 hivel=127
+
+// 54 Tambourine
+<group> key=54 pitch_keycenter=54 volume=3
+<region> sample=perc/tambourine/Tamb1_Shake_rr1_Mid.mp3 lovel=0 hivel=127 lorand=0 hirand=0.5
+<region> sample=perc/tambourine/Tamb1_Shake_rr2_Mid.mp3 lovel=0 hivel=127 lorand=0.5 hirand=1
+
+// 55 Splash Cymbal
+<group> key=55 pitch_keycenter=55 volume=10
+<region> sample=flatride/mid_flatride_crash_vl1.mp3 lovel=0 hivel=63
+<region> sample=flatride/mid_flatride_crash_vl4.mp3 lovel=64 hivel=127
+
+// 56 Cowbell
+<group> key=56 pitch_keycenter=56 volume=3
+<region> sample=perc/cowbell/Cowbell1_Normal_v1_rr1_Mid.mp3 lovel=0 hivel=42
+<region> sample=perc/cowbell/Cowbell1_Normal_v2_rr1_Mid.mp3 lovel=43 hivel=85
+<region> sample=perc/cowbell/Cowbell1_Normal_v3_rr1_Mid.mp3 lovel=86 hivel=127
+
+// 57 Crash Cymbal 2
+<group> key=57 pitch_keycenter=57 volume=6
+<region> sample=crash/mid_crash_sizzle_vl1_rr1.mp3 lovel=0 hivel=42
+<region> sample=crash/mid_crash_sizzle_vl2_rr1.mp3 lovel=43 hivel=85
+<region> sample=crash/mid_crash_sizzle_vl3_rr1.mp3 lovel=86 hivel=127
+
+// 58 Vibraslap
+<group> key=58 pitch_keycenter=58 volume=3
+<region> sample=perc/vibraslap/Vibraslap1_1_Hit_1_70_rr1_Mid.mp3 lovel=0 hivel=70
+<region> sample=perc/vibraslap/Vibraslap1_1_Hit_71_127_rr1_Mid.mp3 lovel=71 hivel=127
+
+// 59 Ride Cymbal 2
+<group> key=59 pitch_keycenter=59 volume=10
+<region> sample=flatride/mid_flatride_ride_vl1_rr1.mp3 lovel=0 hivel=42
+<region> sample=flatride/mid_flatride_ride_vl2_rr1.mp3 lovel=43 hivel=85
+<region> sample=flatride/mid_flatride_ride_vl3_rr1.mp3 lovel=86 hivel=127
+
+// 60 Hi Bongo
+<group> key=60 pitch_keycenter=60 volume=3
+<region> sample=perc/bongoh/BongoH_Hit1_v1_rr1_Mid.mp3 lovel=0 hivel=63
+<region> sample=perc/bongoh/BongoH_Hit1_v3_rr1_Mid.mp3 lovel=64 hivel=127
+
+// 61 Low Bongo
+<group> key=61 pitch_keycenter=61 volume=3
+<region> sample=perc/bongol/BongoL_Hit1_v1_rr1_Mid.mp3 lovel=0 hivel=63
+<region> sample=perc/bongol/BongoL_Hit1_v3_rr1_Mid.mp3 lovel=64 hivel=127
+
+// 62 Mute Hi Conga
+<group> key=62 pitch_keycenter=62 volume=3
+<region> sample=perc/conga/Conga_17_HitHM1_1_70_rr1_Mid.mp3 lovel=0 hivel=63
+<region> sample=perc/conga/Conga_17_HitHM1_71_127_rr1_Mid.mp3 lovel=64 hivel=127
+
+// 63 Open Hi Conga
+<group> key=63 pitch_keycenter=63 volume=3
+<region> sample=perc/conga/Conga_22_HitN_1_50_rr1_Mid.mp3 lovel=0 hivel=63
+<region> sample=perc/conga/Conga_22_HitN_101_127_rr1_Mid.mp3 lovel=64 hivel=127
+
+// 64 Low Conga
+<group> key=64 pitch_keycenter=64 volume=3
+<region> sample=perc/tumba/Tumba_24_HitN_1_40_rr1_Mid.mp3 lovel=0 hivel=63
+<region> sample=perc/tumba/Tumba_24_HitN_101_127_rr1_Mid.mp3 lovel=64 hivel=127
+
+// 65 High Timbale
+<group> key=65 pitch_keycenter=65 volume=0
+<region> sample=perc/timbales/timb13_vl1_rr1.mp3 lovel=0 hivel=63
+<region> sample=perc/timbales/timb13_vl5_rr1.mp3 lovel=64 hivel=127
+
+// 66 Low Timbale
+<group> key=66 pitch_keycenter=66 volume=0
+<region> sample=perc/timbales/timb14_vl1_rr1.mp3 lovel=0 hivel=63
+<region> sample=perc/timbales/timb14_vl4_rr1.mp3 lovel=64 hivel=127
+
+// 67 High Agogo
+<group> key=67 pitch_keycenter=67 volume=0
+<region> sample=perc/agogo/Agogo_High_v1_rr1_Mid.mp3 lovel=0 hivel=63
+<region> sample=perc/agogo/Agogo_High_v3_rr1_Mid.mp3 lovel=64 hivel=127
+
+// 68 Low Agogo
+<group> key=68 pitch_keycenter=68 volume=0
+<region> sample=perc/agogo/Agogo_Low_v1_rr1_Mid.mp3 lovel=0 hivel=63
+<region> sample=perc/agogo/Agogo_Low_v2_rr1_Mid.mp3 lovel=64 hivel=127
+
+// 69 Cabasa
+<group> key=69 pitch_keycenter=69 volume=0
+<region> sample=perc/cabasa/Cabasa1_Rub_v1_rr1_Mid.mp3 lovel=0 hivel=63
+<region> sample=perc/cabasa/Cabasa1_Rub_v2_rr1_Mid.mp3 lovel=64 hivel=127
+
+// 70 Maracas (shaker articulation)
+<group> key=70 pitch_keycenter=70 volume=0
+<region> sample=perc/shaker/LShaker_Shake1U_rr1_Mid.mp3 lovel=0 hivel=127 lorand=0 hirand=0.5
+<region> sample=perc/shaker/LShaker_Shake1U_rr2_Mid.mp3 lovel=0 hivel=127 lorand=0.5 hirand=1
+
+// 71 Short Whistle
+<group> key=71 pitch_keycenter=71 volume=0
+<region> sample=perc/whistle/Close_BallWhistle_Short-001.mp3 lovel=0 hivel=127 lorand=0 hirand=0.5
+<region> sample=perc/whistle/Close_BallWhistle_Short-002.mp3 lovel=0 hivel=127 lorand=0.5 hirand=1
+
+// 72 Long Whistle
+<group> key=72 pitch_keycenter=72 volume=0
+<region> sample=perc/whistle/Close_BallWhistle_Long-001.mp3 lovel=0 hivel=127 lorand=0 hirand=0.5
+<region> sample=perc/whistle/Close_BallWhistle_Long-002.mp3 lovel=0 hivel=127 lorand=0.5 hirand=1
+
+// 73 Short Guiro
+<group> key=73 pitch_keycenter=73 volume=6
+<region> sample=perc/guiro/Guiro_Fast_rr1_Mid.mp3 lovel=0 hivel=127 lorand=0 hirand=0.5
+<region> sample=perc/guiro/Guiro_Fast_rr2_Mid.mp3 lovel=0 hivel=127 lorand=0.5 hirand=1
+
+// 74 Long Guiro
+<group> key=74 pitch_keycenter=74 volume=6
+<region> sample=perc/guiro/Guiro_Med_rr1_Mid.mp3 lovel=0 hivel=127 lorand=0 hirand=0.5
+<region> sample=perc/guiro/Guiro_Med_rr2_Mid.mp3 lovel=0 hivel=127 lorand=0.5 hirand=1
+
+// 75 Claves
+<group> key=75 pitch_keycenter=75 volume=0
+<region> sample=perc/claves/Claves1_Hit_v1_rr1_Mid.mp3 lovel=0 hivel=63
+<region> sample=perc/claves/Claves1_Hit_v3_rr1_Mid.mp3 lovel=64 hivel=127
+
+// 76 High Wood Block
+<group> key=76 pitch_keycenter=76 volume=-4
+<region> sample=perc/woodblock/woodblock_hi_vl1_rr1.mp3 lovel=0 hivel=63
+<region> sample=perc/woodblock/woodblock_hi_vl6_rr1.mp3 lovel=64 hivel=127
+
+// 77 Low Wood Block
+<group> key=77 pitch_keycenter=77 volume=-4
+<region> sample=perc/woodblock/woodblock_lo_vl1_rr1.mp3 lovel=0 hivel=63
+<region> sample=perc/woodblock/woodblock_lo_vl6_rr1.mp3 lovel=64 hivel=127
+
+// 78 Mute Cuica
+<group> key=78 pitch_keycenter=78 volume=-6
+<region> sample=perc/cuica/Long_p7_Main_vl1_rr1.mp3 lovel=0 hivel=127 lorand=0 hirand=0.5
+<region> sample=perc/cuica/Long_p7_Main_vl1_rr2.mp3 lovel=0 hivel=127 lorand=0.5 hirand=1
+
+// 79 Open Cuica
+<group> key=79 pitch_keycenter=79 volume=-6
+<region> sample=perc/cuica/Long_p2_Main_vl1_rr1.mp3 lovel=0 hivel=127 lorand=0 hirand=0.5
+<region> sample=perc/cuica/Long_p2_Main_vl1_rr2.mp3 lovel=0 hivel=127 lorand=0.5 hirand=1
+
+// 80 Mute Triangle
+<group> key=80 pitch_keycenter=80 volume=0
+<region> sample=perc/triangle/Triangle1_HitM_v1_rr1_Mid.mp3 lovel=0 hivel=127 lorand=0 hirand=0.5
+<region> sample=perc/triangle/Triangle1_HitM_v1_rr2_Mid.mp3 lovel=0 hivel=127 lorand=0.5 hirand=1
+
+// 81 Open Triangle
+<group> key=81 pitch_keycenter=81 volume=0
+<region> sample=perc/triangle/Triangle1_Hit_v1_rr1_Mid.mp3 lovel=0 hivel=63
+<region> sample=perc/triangle/Triangle1_Hit_v2_rr1_Mid.mp3 lovel=64 hivel=127
+
+// 82 Shaker
+<group> key=82 pitch_keycenter=82 volume=0
+<region> sample=perc/shaker/LShaker_Shake1D_rr1_Mid.mp3 lovel=0 hivel=127 lorand=0 hirand=0.5
+<region> sample=perc/shaker/LShaker_Shake1D_rr2_Mid.mp3 lovel=0 hivel=127 lorand=0.5 hirand=1
+
+// 83 Jingle Bell (sleigh bells)
+<group> key=83 pitch_keycenter=83 volume=0
+<region> sample=perc/sleighbells/Sleighbells_Hit_rr1_Mid.mp3 lovel=0 hivel=127 lorand=0 hirand=0.5
+<region> sample=perc/sleighbells/Sleighbells_Hit_rr2_Mid.mp3 lovel=0 hivel=127 lorand=0.5 hirand=1
+
+// 84 Bell Tree
+<group> key=84 pitch_keycenter=84 volume=0
+<region> sample=perc/belltree/BellTree_Stroke_rr1_Mid.mp3 lovel=0 hivel=127 lorand=0 hirand=0.5
+<region> sample=perc/belltree/BellTree_Stroke_rr2_Mid.mp3 lovel=0 hivel=127 lorand=0.5 hirand=1
+
+// Virtuosity extension techniques beyond the General MIDI percussion range.
+
+// 85 Alternate Snare Stickshot
+<group> key=85 pitch_keycenter=85 volume=0
+<region> sample=snare/mid_snare_stickshot2_vl2.mp3 lovel=0 hivel=31
+<region> sample=snare/mid_snare_stickshot2_vl6.mp3 lovel=32 hivel=63
+<region> sample=snare/mid_snare_stickshot2_vl10.mp3 lovel=64 hivel=95
+<region> sample=snare/mid_snare_stickshot2_vl16.mp3 lovel=96 hivel=127
+
+// 86 Hand-Muted Snare
+<group> key=86 pitch_keycenter=86 volume=0
+<region> sample=snare/mid_snare_muted_vl2.mp3 lovel=0 hivel=31
+<region> sample=snare/mid_snare_muted_vl6.mp3 lovel=32 hivel=63
+<region> sample=snare/mid_snare_muted_vl10.mp3 lovel=64 hivel=95
+<region> sample=snare/mid_snare_muted_vl16.mp3 lovel=96 hivel=127
+
+// 87 Half-Hand-Muted Snare
+<group> key=87 pitch_keycenter=87 volume=0
+<region> sample=snare/mid_snare_halfopen_vl2.mp3 lovel=0 hivel=31
+<region> sample=snare/mid_snare_halfopen_vl6.mp3 lovel=32 hivel=63
+<region> sample=snare/mid_snare_halfopen_vl10.mp3 lovel=64 hivel=95
+<region> sample=snare/mid_snare_halfopen_vl16.mp3 lovel=96 hivel=127
+
+// 88 Snare Cross-Stick
+<group> key=88 pitch_keycenter=88 volume=0
+<region> sample=snare/mid_snare_crossstick_vl2.mp3 lovel=0 hivel=31
+<region> sample=snare/mid_snare_crossstick_vl6.mp3 lovel=32 hivel=63
+<region> sample=snare/mid_snare_crossstick_vl10.mp3 lovel=64 hivel=95
+<region> sample=snare/mid_snare_crossstick_vl16.mp3 lovel=96 hivel=127
+
+// 89 Muted Low Tom
+<group> key=89 pitch_keycenter=89 volume=0
+<region> sample=ltom/mid_ltom_muted_vl2.mp3 lovel=0 hivel=31
+<region> sample=ltom/mid_ltom_muted_vl6.mp3 lovel=32 hivel=63
+<region> sample=ltom/mid_ltom_muted_vl10.mp3 lovel=64 hivel=95
+<region> sample=ltom/mid_ltom_muted_vl16.mp3 lovel=96 hivel=127
+
+// 90 Half-Open Hi-Hat
+<group> key=90 pitch_keycenter=90 volume=5
+<region> sample=hh/mid_hh_half_vl1_rr1.mp3 lovel=0 hivel=31 lorand=0 hirand=0.5
+<region> sample=hh/mid_hh_half_vl1_rr2.mp3 lovel=0 hivel=31 lorand=0.5 hirand=1
+<region> sample=hh/mid_hh_half_vl2_rr1.mp3 lovel=32 hivel=63 lorand=0 hirand=0.5
+<region> sample=hh/mid_hh_half_vl2_rr2.mp3 lovel=32 hivel=63 lorand=0.5 hirand=1
+<region> sample=hh/mid_hh_half_vl3_rr1.mp3 lovel=64 hivel=95 lorand=0 hirand=0.5
+<region> sample=hh/mid_hh_half_vl3_rr2.mp3 lovel=64 hivel=95 lorand=0.5 hirand=1
+<region> sample=hh/mid_hh_half_vl4_rr1.mp3 lovel=96 hivel=127 lorand=0 hirand=0.5
+<region> sample=hh/mid_hh_half_vl4_rr2.mp3 lovel=96 hivel=127 lorand=0.5 hirand=1
+
+// 91 Half-Muted Low Tom
+<group> key=91 pitch_keycenter=91 volume=0
+<region> sample=ltom/mid_ltom_halfopen_vl2.mp3 lovel=0 hivel=31
+<region> sample=ltom/mid_ltom_halfopen_vl6.mp3 lovel=32 hivel=63
+<region> sample=ltom/mid_ltom_halfopen_vl10.mp3 lovel=64 hivel=95
+<region> sample=ltom/mid_ltom_halfopen_vl16.mp3 lovel=96 hivel=127
+
+// 92 Hi-Hat Splash
+<group> key=92 pitch_keycenter=92 volume=5
+<region> sample=hh/mid_hh_splash_rr1.mp3 lovel=0 hivel=127 lorand=0 hirand=0.5
+<region> sample=hh/mid_hh_splash_rr2.mp3 lovel=0 hivel=127 lorand=0.5 hirand=1
+
+// 93 Snare Buzz
+<group> key=93 pitch_keycenter=93 volume=0
+<region> sample=snare/mid_snare_buzz_vl1.mp3 lovel=0 hivel=31
+<region> sample=snare/mid_snare_buzz_vl4.mp3 lovel=32 hivel=63
+<region> sample=snare/mid_snare_buzz_vl8.mp3 lovel=64 hivel=95
+<region> sample=snare/mid_snare_buzz_vl12.mp3 lovel=96 hivel=127
+
+// 94 Three-Quarter-Open Hi-Hat
+<group> key=94 pitch_keycenter=94 volume=5
+<region> sample=hh/mid_hh_34_vl1_rr1.mp3 lovel=0 hivel=31 lorand=0 hirand=0.5
+<region> sample=hh/mid_hh_34_vl1_rr2.mp3 lovel=0 hivel=31 lorand=0.5 hirand=1
+<region> sample=hh/mid_hh_34_vl2_rr1.mp3 lovel=32 hivel=63 lorand=0 hirand=0.5
+<region> sample=hh/mid_hh_34_vl2_rr2.mp3 lovel=32 hivel=63 lorand=0.5 hirand=1
+<region> sample=hh/mid_hh_34_vl3_rr1.mp3 lovel=64 hivel=95 lorand=0 hirand=0.5
+<region> sample=hh/mid_hh_34_vl3_rr2.mp3 lovel=64 hivel=95 lorand=0.5 hirand=1
+<region> sample=hh/mid_hh_34_vl4_rr1.mp3 lovel=96 hivel=127 lorand=0 hirand=0.5
+<region> sample=hh/mid_hh_34_vl4_rr2.mp3 lovel=96 hivel=127 lorand=0.5 hirand=1
+
+// 95 Snare Flam
+<group> key=95 pitch_keycenter=95 volume=0
+<region> sample=snare/mid_snare_flam_vl1.mp3 lovel=0 hivel=31
+<region> sample=snare/mid_snare_flam_vl4.mp3 lovel=32 hivel=63
+<region> sample=snare/mid_snare_flam_vl8.mp3 lovel=64 hivel=95
+<region> sample=snare/mid_snare_flam_vl12.mp3 lovel=96 hivel=127
+
+// 96 Snare Roll (mobile-length one-shot adaptation)
+<group> key=96 pitch_keycenter=96 volume=0
+<region> sample=snare/mid_snare_roll_vl1.mp3 lovel=0 hivel=25
+<region> sample=snare/mid_snare_roll_vl2.mp3 lovel=26 hivel=51
+<region> sample=snare/mid_snare_roll_vl3.mp3 lovel=52 hivel=76
+<region> sample=snare/mid_snare_roll_vl4.mp3 lovel=77 hivel=102
+<region> sample=snare/mid_snare_roll_vl5.mp3 lovel=103 hivel=127

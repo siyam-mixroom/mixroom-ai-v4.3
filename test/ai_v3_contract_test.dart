@@ -435,6 +435,66 @@ AiV3CoreContext _contextWithMidiNotes(
 }
 
 void main() {
+  test('MIDI replacement can atomically shorten notes and clip length', () {
+    final originalNotes = <Map<String, dynamic>>[
+      _note(36, 0, 0.5),
+      _note(49, 63.5, 0.5),
+    ];
+    final context = _contextWithMidiNotes(originalNotes, lengthBeats: 64);
+    final rawPlan = _plan(<Map<String, dynamic>>[
+      _command('shorten-solo', 'midi.replace_notes', <String, dynamic>{
+        'clip_id': 'midi-clip',
+        'length_beats': 40.0,
+        'notes': <Map<String, dynamic>>[
+          _note(36, 0, 0.5),
+          _note(38, 32, 0.5),
+          _note(47, 39.5, 0.5),
+        ],
+      }),
+    ]);
+    final plan = AiV3Plan.fromJson(rawPlan);
+
+    expect(
+      () => const AiV3CommandPreparer().prepare(plan: plan, context: context),
+      throwsA(
+        isA<AiV3PreparationException>().having(
+          (error) => error.code,
+          'code',
+          'v3_midi_replace_length_unsupported',
+        ),
+      ),
+    );
+
+    context.data['runtime_capabilities'] = <String>[
+      aiV3MidiReplaceExplicitLengthCapability,
+    ];
+    final prepared = const AiV3CommandPreparer().prepare(
+      plan: plan,
+      context: context,
+    );
+
+    expect(prepared.actions, hasLength(1));
+    expect(prepared.actions.single.type, 'midi_compose');
+    expect(prepared.actions.single.data['operation'], 'replace_notes');
+    expect(prepared.actions.single.data['final_length_beats'], 40.0);
+    expect(prepared.actions.single.data['preserve_clip_state'], isTrue);
+    expect(
+      (prepared.actions.single.data['notes'] as List).last['start_beat'],
+      39.5,
+    );
+
+    final outOfBounds = jsonDecode(jsonEncode(rawPlan)) as Map<String, dynamic>;
+    final arguments =
+        ((outOfBounds['commands'] as List).single
+                as Map<String, dynamic>)['arguments']
+            as Map<String, dynamic>;
+    (arguments['notes'] as List).last['length_beats'] = 1.0;
+    expect(
+      () => AiV3Plan.fromJson(outOfBounds),
+      throwsA(isA<AiV3ContractException>()),
+    );
+  });
+
   test(
     'gated MIDI boundary extension uses original budget and preserves notes',
     () {
@@ -3006,9 +3066,9 @@ void main() {
           'start_beat': 0,
           'length_beats': 4,
           'notes': <Map<String, dynamic>>[
-            _note(0, 0, 1),
-            _note(60, 1, 1),
-            _note(127, 2, 1),
+            _note(0, 0, 1, 0.1),
+            _note(60, 1, 1, 0.5),
+            _note(127, 2, 1, 1.0),
           ],
         }),
         _command('transpose', 'midi.transpose', <String, dynamic>{
@@ -3027,6 +3087,12 @@ void main() {
         'midi_compose',
       ]);
       expect(prepared.actions.first.data['command_id'], 'create-midi');
+      expect(
+        (prepared.actions.first.data['notes'] as List).map(
+          (note) => (note as Map)['velocity'],
+        ),
+        <double>[0.8, 0.8, 0.8],
+      );
       expect(
         (prepared.actions.last.data['target'] as Map)['resource_ref'],
         ref('create-midi', 'midi_clip'),
@@ -3053,6 +3119,7 @@ void main() {
         }),
         _command('replace', 'midi.replace_notes', <String, dynamic>{
           'clip_ref': ref('create-midi', 'midi_clip'),
+          'length_beats': 3,
           'notes': <Map<String, dynamic>>[_note(65, 0, 1), _note(67, 2, 1)],
         }),
         _command('append', 'midi.append_notes', <String, dynamic>{
@@ -3067,9 +3134,13 @@ void main() {
         }),
       ], consumers: aiV3RuntimeResourceRefConsumerTypes);
 
+      final context = _context();
+      context.data['runtime_capabilities'] = <String>[
+        aiV3MidiReplaceExplicitLengthCapability,
+      ];
       final prepared = const AiV3CommandPreparer().prepare(
         plan: plan,
-        context: _context(),
+        context: context,
       );
 
       expect(prepared.actions, hasLength(4));
@@ -3088,7 +3159,8 @@ void main() {
             .map((action) => action.data['resource_consumer_type']),
         <String>['midi.replace_notes', 'midi.append_notes', 'midi.chop_notes'],
       );
-      expect(prepared.actions[2].data['final_length_beats'], 4.5);
+      expect(prepared.actions[1].data['final_length_beats'], 3.0);
+      expect(prepared.actions[2].data['final_length_beats'], 3.5);
       expect(
         (prepared.actions.last.data['notes'] as List).map((raw) {
           final note = raw as Map;
@@ -3103,7 +3175,7 @@ void main() {
           <Object?>[65, 0.5, 0.5],
           <Object?>[67, 2.0, 0.5],
           <Object?>[67, 2.5, 0.5],
-          <Object?>[72, 4.0, 0.5],
+          <Object?>[72, 3.0, 0.5],
         ],
       );
       for (final action in prepared.actions.skip(1)) {
@@ -8130,6 +8202,37 @@ void main() {
       ]);
       expect(prepared.actions.last.data['final_length_beats'], 9.0);
       expect(prepared.actions.last.data['preserve_clip_state'], isTrue);
+    });
+
+    test('fixes inserted velocities while preserving replacement velocity', () {
+      final plan = AiV3Plan.fromJson(
+        _plan(<Map<String, dynamic>>[
+          editCommand(
+            'replace',
+            'midi.replace_notes',
+            notes: <Map<String, dynamic>>[_note(65, 1, 1, 0.35)],
+          ),
+          editCommand(
+            'append',
+            'midi.append_notes',
+            notes: <Map<String, dynamic>>[_note(60, 0, 0.5, 0.1)],
+          ),
+        ]),
+      );
+      final prepared = const AiV3CommandPreparer().prepare(
+        plan: plan,
+        context: _contextWithMidiNotes(<Map<String, dynamic>>[
+          _note(50, 0, 1, 0.6),
+        ]),
+      );
+
+      expect(
+        (prepared.actions.first.data['notes'] as List).single['velocity'],
+        0.35,
+      );
+      final appendedNotes = prepared.actions.last.data['notes'] as List;
+      expect(appendedNotes.first['velocity'], 0.35);
+      expect(appendedNotes.last['velocity'], 0.8);
     });
 
     test('repeated appends use each preceding final clip length', () {

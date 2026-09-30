@@ -6,6 +6,8 @@ const String aiV3PlanVersion = 'plan_v3_prototype_2';
 const String aiV3PlanCommandPolicy = 'commands_32_v1';
 const String aiV3GeneratedMidiPolicy = 'notes_512_v1';
 const String aiV3PlanOutputPolicy = 'serialized_plan_64000_bytes_v1';
+const String aiV3MidiReplaceExplicitLengthCapability =
+    'daw.midi_compose.replace_notes.explicit_length_v1';
 const int aiV3MaxSerializedPlanBytes = 64000;
 const int aiV3MaxRuntimeMidiStateBytes = 4000000;
 const String aiV3PhoneMicCleanupPreset = 'phone_mic_cleanup_v1';
@@ -984,10 +986,26 @@ void _validateCommand(
       _validateIdOrResourceRef(
         type,
         args,
-        valueKeys: const <String>['notes'],
+        valueKeys: <String>[
+          'notes',
+          if (args.containsKey('length_beats')) 'length_beats',
+        ],
         allowResourceRefs: allowResourceRefs,
       );
       _validateMidiNotes(args['notes']);
+      if (args.containsKey('length_beats')) {
+        number('length_beats', min: 0.001);
+        final lengthBeats = (args['length_beats'] as num).toDouble();
+        final notes = (args['notes'] as List).cast<Map>();
+        if (notes.any(
+          (note) =>
+              (note['start_beat'] as num).toDouble() +
+                  (note['length_beats'] as num).toDouble() >
+              lengthBeats + 0.000001,
+        )) {
+          throw const AiV3ContractException('v3_midi_note_out_of_bounds');
+        }
+      }
       return;
     case 'midi.append_notes':
       _validateIdOrResourceRef(

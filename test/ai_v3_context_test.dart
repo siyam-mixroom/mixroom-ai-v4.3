@@ -631,6 +631,66 @@ void main() {
     );
   });
 
+  test('preserves instrument descriptions and note names for selection',
+      () async {
+    final client = _clientContext();
+    final instrument =
+        (client['ai_v3_instrument_catalog'] as List).single as Map;
+    instrument['description'] =
+        'Natural acoustic drums for live and organic parts.';
+    instrument['note_names'] = <String, String>{
+      '62': 'Closed Hi-Hat',
+      '60': 'Bass Drum 1',
+      '61': 'Acoustic Snare',
+    };
+
+    final context = const AiV3CoreContextBuilder().build(
+      profile: AiV3ContextProfile.essential,
+      userRequest: 'Create an acoustic drum groove.',
+      conversation: const <Map<String, String>>[],
+      validationState: _validation(),
+      audioTracks: <AudioTrack>[await _midiClip()],
+      clientContext: client,
+      bpm: 120,
+      beatsPerBar: 4,
+      beatUnit: 4,
+    );
+
+    final catalogEntry =
+        (context.data['instrument_catalog'] as List).single as Map;
+    expect(
+      catalogEntry['description'],
+      'Natural acoustic drums for live and organic parts.',
+    );
+    expect(catalogEntry['note_names'], <String, String>{
+      '60': 'Bass Drum 1',
+      '61': 'Acoustic Snare',
+      '62': 'Closed Hi-Hat',
+    });
+  });
+
+  test('rejects instrument note names outside playable ranges', () async {
+    final client = _clientContext();
+    final instrument =
+        (client['ai_v3_instrument_catalog'] as List).single as Map;
+    instrument['note_names'] = <String, String>{'20': 'Unavailable Note'};
+
+    expect(
+      () => const AiV3CoreContextBuilder().build(
+        profile: AiV3ContextProfile.essential,
+        userRequest: 'Create a MIDI clip.',
+        conversation: const <Map<String, String>>[],
+        validationState: _validation(),
+        audioTracks: <AudioTrack>[],
+        clientContext: client,
+        bpm: 120,
+        beatsPerBar: 4,
+        beatUnit: 4,
+      ),
+      throwsA(isA<AiV3ContextException>()),
+    );
+  });
+
   test(
     'preserves every selectable instrument above the former 64 cap',
     () async {

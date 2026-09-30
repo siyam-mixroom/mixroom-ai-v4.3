@@ -38,6 +38,16 @@ _BYTE_BUDGET_MIDI_LENGTH_INSTRUCTION = (
     "clip. Do not shorten, split, or clarify solely because the request exceeds "
     "eight bars."
 )
+_MIDI_REPLACE_EXPLICIT_LENGTH_INSTRUCTION = (
+    "When the user explicitly asks to shorten or resize an existing MIDI part, "
+    "use midi.replace_notes with length_beats so the complete replacement notes "
+    "and resulting clip length are applied atomically. Set length_beats to null "
+    "when the existing clip span should be preserved. Do not add a separate trim, "
+    "timeline-length, or split command merely to apply that requested length. Do "
+    "not target clip.split_at outputs with midi.replace_notes. When replacement "
+    "and splitting are both explicitly requested, replace the existing clip first, "
+    "then split it."
+)
 _TOOLS = {
     False: json.loads(
         (_ASSET_DIRECTORY / "v3_submit_plan_tool.json").read_text(encoding="utf-8")
@@ -108,6 +118,7 @@ MAX_IDENTIFIER_CHARS = 128
 MAX_TRACE_ID_CHARS = 64
 MAX_RUNTIME_TOOL_BYTES = 400_000
 MAX_ACCEPTED_PROVIDER_PLAN_BYTES = 24_000
+DEFAULT_AI_INSERTED_MIDI_VELOCITY = 0.8
 DYNAMIC_MAX_REQUEST_BYTES = 4_500_000
 DYNAMIC_MAX_CORE_CONTEXT_BYTES = 4_000_000
 # The provider-only MIDI timebase annotation can add less than three bytes for
@@ -130,7 +141,42 @@ PROJECT_CAPACITY_POLICY = "unbounded_rows_clips_v1"
 GENERATED_MIDI_POLICY = "notes_512_v1"
 PLAN_COMMAND_POLICY = "commands_32_v1"
 PLAN_OUTPUT_POLICY = "serialized_plan_64000_bytes_v1"
+MIDI_REPLACE_EXPLICIT_LENGTH_CAPABILITY = (
+    "daw.midi_compose.replace_notes.explicit_length_v1"
+)
 _EXPLICIT_MIDI_COMMANDS = frozenset({"midi.create_clip", "midi.replace_notes", "midi.append_notes"})
+_MIDI_INSERT_COMMANDS = frozenset({"midi.create_clip", "midi.append_notes"})
+_MIDI_SPLIT_OUTPUTS = frozenset({"left_clip", "right_clip"})
+_CLIP_RESOURCE_OUTPUTS = frozenset(
+    {
+        "audio_clip",
+        "copy_clip",
+        "glued_clip",
+        "instrumental_clip",
+        "midi_clip",
+        "vocals_clip",
+    }
+)
+_IDENTITY_CLIP_COMMANDS = frozenset(
+    {
+        "clip.move_by_beats",
+        "clip.trim_to_range",
+        "clip.set_pitch_semitones",
+        "clip.adjust_pitch_semitones",
+        "clip.set_timeline_length_beats",
+        "clip.scale_timeline_length",
+        "clip.set_source_tempo_bpm",
+        "clip.set_tempo_follow_mode",
+        "clip.align_tempo_to_project",
+        "clip.trim_silence",
+        "clip.align_first_sound",
+        "midi.transpose",
+        "midi.replace_notes",
+        "midi.append_notes",
+        "midi.chop_notes",
+        "sample.replace",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -363,6 +409,7 @@ class V3CapabilitySurface:
     library_asset_ids: frozenset[str]
     current_rows: int
     maximum_rows: int | None
+    runtime_capabilities: frozenset[str] = frozenset()
     maximum_created_midi_clip_beats: float | None = 32.0
     midi_boundary_bpm: float = 0.0
     generated_midi_policy: str = ""
@@ -905,6 +952,10 @@ def extract_capability_surface(
         if maximum_rows is not None and maximum_rows < 0:
             raise _contract_error("v3_capability_context_invalid", "'row_capacity' is inconsistent.")
 
+    runtime_capabilities = _unique_string_capabilities(
+        core_context, "runtime_capabilities"
+    )
+
     return V3CapabilitySurface(
         effects=tuple(effects),
         instruments=tuple(instruments),
@@ -916,6 +967,7 @@ def extract_capability_surface(
         library_asset_ids=frozenset(library_asset_ids),
         current_rows=current_rows,
         maximum_rows=maximum_rows,
+        runtime_capabilities=runtime_capabilities,
         maximum_created_midi_clip_beats=maximum_created_midi_clip_beats,
         midi_boundary_bpm=float(boundary_bpm),
         generated_midi_policy=(
@@ -1472,6 +1524,100 @@ def _apply_collection_budget(
         _set_array_property_limit(variant, property_name, None)
 
 
+def _configure_midi_replace_capabilities(
+    variant: dict[str, Any], capability_surface: V3CapabilitySurface
+) -> None:
+    enabled = (
+        MIDI_REPLACE_EXPLICIT_LENGTH_CAPABILITY
+        in capability_surface.runtime_capabilities
+    )
+    arguments = variant.get("properties", {}).get("arguments")
+    if not isinstance(arguments, dict):
+        raise _contract_error(
+            "v3_server_contract_invalid",
+            "The MIDI replacement schema is invalid.",
+        )
+    alternatives = arguments.get("anyOf", [arguments])
+    if not isinstance(alternatives, list) or not alternatives:
+        raise _contract_error(
+            "v3_server_contract_invalid",
+            "The MIDI replacement schema is invalid.",
+        )
+    for argument_schema in alternatives:
+        properties = (
+            argument_schema.get("properties")
+            if isinstance(argument_schema, dict)
+            else None
+        )
+        if not isinstance(properties, dict):
+            raise _contract_error(
+                "v3_server_contract_invalid",
+                "The MIDI replacement schema is invalid.",
+            )
+        if enabled:
+            properties["length_beats"] = {
+                "anyOf": [
+                    {"type": "number", "minimum": 0.001},
+                    {"type": "null"},
+                ],
+                "description": (
+                    "Exact resulting MIDI clip length in beats when the user "
+                    "explicitly asks to shorten or resize the existing MIDI part; "
+                    "otherwise null. Every replacement note must end within a "
+                    "non-null length."
+                ),
+            }
+            required = argument_schema.get("required")
+            if not isinstance(required, list):
+                raise _contract_error(
+                    "v3_server_contract_invalid",
+                    "The MIDI replacement schema is invalid.",
+                )
+            if "length_beats" not in required:
+                required.append("length_beats")
+        else:
+            properties.pop("length_beats", None)
+            required = argument_schema.get("required")
+            if isinstance(required, list):
+                argument_schema["required"] = [
+                    name for name in required if name != "length_beats"
+                ]
+        clip_ref = properties.get("clip_ref")
+        if not enabled or clip_ref is None:
+            continue
+        output_schema = (
+            clip_ref.get("properties", {}).get("output")
+            if isinstance(clip_ref, dict)
+            else None
+        )
+        output_values = (
+            output_schema.get("enum")
+            if isinstance(output_schema, dict)
+            else None
+        )
+        if not isinstance(output_values, list):
+            raise _contract_error(
+                "v3_server_contract_invalid",
+                "The MIDI replacement target schema is invalid.",
+            )
+        allowed_outputs = [
+            output for output in output_values if output not in _MIDI_SPLIT_OUTPUTS
+        ]
+        if not allowed_outputs:
+            raise _contract_error(
+                "v3_server_contract_invalid",
+                "The MIDI replacement target schema is empty.",
+            )
+        output_schema["enum"] = allowed_outputs
+        output_schema["description"] = (
+            "Exact documented typed output port of the command named by command_id. "
+            "Compatible producer-to-port pairs: clip.convert_to_midi -> midi_clip; "
+            "clip.duplicate_to -> copy_clip; midi.create_clip -> midi_clip. Split "
+            "outputs are not MIDI replacement targets; replace the existing MIDI "
+            "clip before any requested split."
+        )
+
+
 def build_submit_plan_tool(
     *,
     command_types: Sequence[str],
@@ -1507,6 +1653,10 @@ def build_submit_plan_tool(
                     variants.append(effect_variant)
         else:
             constrained_variant = copy.deepcopy(variant)
+            if command_type == "midi.replace_notes":
+                _configure_midi_replace_capabilities(
+                    constrained_variant, capability_surface
+                )
             if command_type in _EXPLICIT_MIDI_COMMANDS:
                 _set_array_property_limit(
                     constrained_variant, "notes", output_budget(capability_surface).notes
@@ -1578,6 +1728,13 @@ def _budgeted_instructions(surface: V3CapabilitySurface, resource_refs_enabled: 
             _LEGACY_MIDI_LENGTH_INSTRUCTION,
             _BYTE_BUDGET_MIDI_LENGTH_INSTRUCTION,
             1,
+        )
+    if (
+        MIDI_REPLACE_EXPLICIT_LENGTH_CAPABILITY
+        in surface.runtime_capabilities
+    ):
+        instructions = (
+            _MIDI_REPLACE_EXPLICIT_LENGTH_INSTRUCTION + "\n\n" + instructions
         )
     note_limit = output_budget(surface).notes
     if note_limit is None:
@@ -1721,6 +1878,13 @@ def contract_fingerprint(
         "maximum_rows": capability_surface.maximum_rows,
         "maximum_created_midi_clip_beats": capability_surface.maximum_created_midi_clip_beats,
     }
+    if (
+        MIDI_REPLACE_EXPLICIT_LENGTH_CAPABILITY
+        in capability_surface.runtime_capabilities
+    ):
+        capability_policy["midi_replace_length_policy"] = (
+            MIDI_REPLACE_EXPLICIT_LENGTH_CAPABILITY
+        )
     if capability_surface.project_capacity_policy:
         capability_policy.pop("maximum_rows")
         capability_policy["project_capacity_policy"] = capability_surface.project_capacity_policy
@@ -2211,6 +2375,14 @@ def validate_plan_capabilities(
         for group in capability_surface.groups
         for row_id in group.member_row_ids
     }
+    declared_commands_by_id: dict[str, tuple[int, str]] = {}
+    for declared_index, declared_command in enumerate(plan.get("commands", [])):
+        if not isinstance(declared_command, Mapping):
+            continue
+        declared_id = str(declared_command.get("command_id") or "").strip()
+        declared_type = str(declared_command.get("type") or "").strip()
+        if declared_id and declared_id not in declared_commands_by_id:
+            declared_commands_by_id[declared_id] = (declared_index, declared_type)
 
     def refresh_stable_row_readiness(row_id: int) -> None:
         if row_id not in active_rows:
@@ -2460,10 +2632,31 @@ def validate_plan_capabilities(
             producer_id = str(value.get("command_id") or "").strip()
             output = str(value.get("output") or "").strip()
             if output not in available_outputs.get(producer_id, frozenset()):
-                raise _contract_error(
+                producer = declared_commands_by_id.get(producer_id)
+                producer_index = producer[0] if producer is not None else None
+                producer_type = producer[1] if producer is not None else ""
+                relation = (
+                    "missing"
+                    if producer_index is None
+                    else "prior"
+                    if producer_index < command_index
+                    else "self"
+                    if producer_index == command_index
+                    else "future"
+                )
+                invalid_ref_error = _contract_error(
                     "v3_plan_resource_ref_invalid",
                     "The provider plan contains an invalid resource reference.",
                 )
+                invalid_ref_error.repair_details = {
+                    "failure_kind": "invalid_resource_ref",
+                    "command_index": command_index,
+                    "command_type": command_type,
+                    "producer_command_type": producer_type,
+                    "producer_relation": relation,
+                    "referenced_output": output,
+                }
+                raise invalid_ref_error
 
         if not _direct_identifiers(arguments, "row_id").issubset(active_rows.keys()):
             raise _capability_error(
@@ -2632,7 +2825,23 @@ def validate_plan_capabilities(
                         "Pitch analysis requires a resolved instrument.",
                     )
                 original_clip = capability_surface.clip_by_id.get(arguments.get("clip_id"))
-                if (
+                explicit_length = arguments.get("length_beats")
+                if explicit_length is not None:
+                    if (
+                        command_type != "midi.replace_notes"
+                        or MIDI_REPLACE_EXPLICIT_LENGTH_CAPABILITY
+                        not in capability_surface.runtime_capabilities
+                        or isinstance(explicit_length, bool)
+                        or not isinstance(explicit_length, (int, float))
+                        or not math.isfinite(float(explicit_length))
+                        or float(explicit_length) < 0.001
+                    ):
+                        raise _contract_error(
+                            "v3_plan_midi_replace_length_invalid",
+                            "The provider plan contains an unsupported MIDI replacement length.",
+                        )
+                    clip.length_beats = float(explicit_length)
+                elif (
                     command_type == "midi.replace_notes"
                     and capability_surface.midi_boundary_bpm
                     and boundary_tempo_stable
@@ -3118,6 +3327,152 @@ def validate_plan_capabilities(
     }
 
 
+def _normalize_inserted_midi_velocities(
+    plan: dict[str, Any], *, inject: bool
+) -> None:
+    """Keep velocity server-owned for newly created or appended MIDI notes."""
+    commands = plan.get("commands")
+    if not isinstance(commands, list):
+        return
+    for command in commands:
+        if (
+            not isinstance(command, dict)
+            or command.get("type") not in _MIDI_INSERT_COMMANDS
+        ):
+            continue
+        arguments = command.get("arguments")
+        if not isinstance(arguments, dict):
+            continue
+        notes = arguments.get("notes")
+        if not isinstance(notes, list):
+            continue
+        for note in notes:
+            if not isinstance(note, dict):
+                continue
+            if inject:
+                note["velocity"] = DEFAULT_AI_INSERTED_MIDI_VELOCITY
+            else:
+                # Accept a stale/cached provider schema without allowing its
+                # value to influence the result.
+                note.pop("velocity", None)
+
+
+def _remove_null_midi_replace_lengths(plan: dict[str, Any]) -> None:
+    """Remove the strict-schema null sentinel before client validation."""
+    commands = plan.get("commands")
+    if not isinstance(commands, list):
+        return
+    for command in commands:
+        if (
+            not isinstance(command, dict)
+            or command.get("type") != "midi.replace_notes"
+        ):
+            continue
+        arguments = command.get("arguments")
+        if isinstance(arguments, dict) and arguments.get("length_beats") is None:
+            arguments.pop("length_beats", None)
+
+
+def _normalize_identity_clip_refs(
+    plan: dict[str, Any],
+    capability_surface: V3CapabilitySurface,
+    *,
+    resource_refs_enabled: bool,
+) -> None:
+    """Resolve false output refs from in-place clip edits to their input target."""
+    if not resource_refs_enabled or (
+        MIDI_REPLACE_EXPLICIT_LENGTH_CAPABILITY
+        not in capability_surface.runtime_capabilities
+    ):
+        return
+    commands = plan.get("commands")
+    if not isinstance(commands, list):
+        return
+    identity_targets: dict[str, dict[str, Any]] = {}
+    for command in commands:
+        if not isinstance(command, dict):
+            continue
+        command_type = command.get("type")
+        arguments = command.get("arguments")
+        if (
+            command_type not in _IDENTITY_CLIP_COMMANDS
+            or not isinstance(arguments, dict)
+        ):
+            continue
+        clip_ref = arguments.get("clip_ref")
+        if (
+            isinstance(clip_ref, dict)
+            and set(clip_ref) == {"command_id", "output"}
+            and clip_ref.get("output") in _CLIP_RESOURCE_OUTPUTS
+        ):
+            producer_id = str(clip_ref.get("command_id") or "").strip()
+            target = identity_targets.get(producer_id)
+            if target is not None:
+                arguments.pop("clip_ref", None)
+                arguments.update(copy.deepcopy(target))
+
+        command_id = str(command.get("command_id") or "").strip()
+        clip_id = arguments.get("clip_id")
+        normalized_ref = arguments.get("clip_ref")
+        if not command_id:
+            continue
+        if isinstance(clip_id, str) and clip_id:
+            identity_targets[command_id] = {"clip_id": clip_id}
+        elif (
+            isinstance(normalized_ref, dict)
+            and set(normalized_ref) == {"command_id", "output"}
+        ):
+            identity_targets[command_id] = {
+                "clip_ref": copy.deepcopy(normalized_ref)
+            }
+
+
+def _validate_midi_replace_target_topology(
+    plan: Mapping[str, Any], capability_surface: V3CapabilitySurface
+) -> None:
+    """Fail fast when a capable plan replaces a consumed or produced split clip."""
+    if (
+        MIDI_REPLACE_EXPLICIT_LENGTH_CAPABILITY
+        not in capability_surface.runtime_capabilities
+    ):
+        return
+    split_clip_ids: set[str] = set()
+    commands = plan.get("commands")
+    if not isinstance(commands, list):
+        return
+    for command in commands:
+        if not isinstance(command, Mapping):
+            continue
+        arguments = command.get("arguments")
+        if not isinstance(arguments, Mapping):
+            continue
+        command_type = command.get("type")
+        if command_type == "clip.split_at":
+            clip_id = arguments.get("clip_id")
+            if isinstance(clip_id, str) and clip_id:
+                split_clip_ids.add(clip_id)
+            continue
+        if command_type != "midi.replace_notes":
+            continue
+        clip_ref = arguments.get("clip_ref")
+        referenced_output = (
+            clip_ref.get("output") if isinstance(clip_ref, Mapping) else None
+        )
+        split_output_target = (
+            isinstance(referenced_output, str)
+            and referenced_output in _MIDI_SPLIT_OUTPUTS
+        )
+        stable_target = arguments.get("clip_id")
+        consumed_stable_target = (
+            isinstance(stable_target, str) and stable_target in split_clip_ids
+        )
+        if split_output_target or consumed_stable_target:
+            raise _contract_error(
+                "v3_plan_midi_replace_split_target_unsupported",
+                "MIDI replacement cannot target a split result or a clip already split.",
+            )
+
+
 def parse_provider_plan_structure(
     payload: Mapping[str, Any],
     *,
@@ -3161,14 +3516,37 @@ def parse_provider_plan_structure(
         raise _contract_error("v3_provider_arguments_missing", "Provider arguments are invalid.")
     if not isinstance(plan, dict):
         raise _contract_error("v3_provider_plan_not_object", "Provider plan must be an object.")
-    if len(_canonical_json(plan).encode("utf-8")) > output_budget(capability_surface).plan_bytes:
-        raise _contract_error("v3_provider_plan_too_large", "Provider plan exceeds the accepted output budget.")
+    if (
+        len(_canonical_json(plan).encode("utf-8"))
+        > output_budget(capability_surface).plan_bytes
+    ):
+        raise _contract_error(
+            "v3_provider_plan_too_large",
+            "Provider plan exceeds the accepted output budget.",
+        )
+    _validate_midi_replace_target_topology(plan, capability_surface)
+    _normalize_identity_clip_refs(
+        plan,
+        capability_surface,
+        resource_refs_enabled=resource_refs_enabled,
+    )
+    _normalize_inserted_midi_velocities(plan, inject=False)
     tool = build_submit_plan_tool(
         command_types=command_types,
         resource_refs_enabled=resource_refs_enabled,
         capability_surface=capability_surface,
     )
     _validate_json_schema(plan, tool["parameters"])
+    _remove_null_midi_replace_lengths(plan)
+    _normalize_inserted_midi_velocities(plan, inject=True)
+    if (
+        len(_canonical_json(plan).encode("utf-8"))
+        > output_budget(capability_surface).plan_bytes
+    ):
+        raise _contract_error(
+            "v3_provider_plan_too_large",
+            "Provider plan exceeds the accepted output budget.",
+        )
     _validate_user_visible_text(plan, original_request=original_request)
     effective_types = frozenset(command_types) & SERVER_COMMAND_TYPES
     for command in plan.get("commands", []):

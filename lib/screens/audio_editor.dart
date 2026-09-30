@@ -277,31 +277,61 @@ const List<Map<String, dynamic>> kBundledSfzFallbackCatalog = [
     'releaseMs': 250.0,
   },
   {
-    'id': 'sfz.vsco.mixroom_acoustic_drum_kit',
+    'id': 'sfz.virtuosity.mixroom_drum_kit',
     'name': 'Mixroom Acoustic Drum Kit',
+    'aiDescription':
+        'Natural multi-sampled acoustic drums for live, organic, rock, jazz, and realistic drummer-style parts.',
     'category': 'instrument',
     'pickerCategory': 'Drums',
-    'sourceProject': 'VSCO-2 CE',
-    'sourceLicense': 'See bundled LICENSE',
+    'sourceProject': 'Virtuosity Drums',
+    'sourceLicense': 'CC0 1.0 Universal',
     'isSampled': true,
     'sfzAssetPath':
-        'assets/instruments/VSCO-2-CE-1.1.0/MixroomAcousticDrumKit.sfz',
-    'outputGain': 0.94,
-    'attackMs': 1.0,
-    'releaseMs': 260.0,
+        'assets/instruments/Virtuosity-Drums-Mixroom/MixroomDrumKit.sfz',
+    'outputGain': 0.88,
+    'attackMs': 0.0,
+    'decayMs': 0.0,
+    'sustainLevel': 1.0,
+    'releaseMs': 2400.0,
+    'samplePlayMode': 1.0,
   },
   {
-    'id': 'sfz.vsco.mixroom_dry_drum_kit',
-    'name': 'Mixroom Dry Drum Kit',
+    'id': 'sfz.fischer.tr_808',
+    'name': 'Mixroom 808 Drum Kit',
+    'aiDescription':
+        'Synthetic TR-808 drum-machine sounds for explicit 808, trap, classic drum-machine, and sub-heavy parts.',
     'category': 'instrument',
     'pickerCategory': 'Drums',
-    'sourceProject': 'VSCO-2 CE',
-    'sourceLicense': 'See bundled LICENSE',
+    'sourceProject': 'Michael Fischer TR-808 / Zynthian',
+    'sourceLicense': 'CC0 1.0 Universal',
     'isSampled': true,
-    'sfzAssetPath': 'assets/instruments/VSCO-2-CE-1.1.0/MixroomDryDrumKit.sfz',
-    'outputGain': 0.92,
-    'attackMs': 1.0,
-    'releaseMs': 220.0,
+    'sfzAssetPath':
+        'assets/instruments/TR808-Fischer-Mixroom/TR808Fischer.sfz',
+    'outputGain': 1.0,
+    'attackMs': 0.0,
+    'decayMs': 0.0,
+    'sustainLevel': 1.0,
+    'releaseMs': 2400.0,
+    'samplePlayMode': 1.0,
+  },
+  {
+    'id': 'sfz.lmms.electronic_drum_kit',
+    'name': 'Mixroom Drum Kit',
+    'aiDescription':
+        'Dry, versatile modern drums for general pop, hip-hop, dance, and electronic parts. Use as the fallback only when no more specific drum character is requested.',
+    'category': 'instrument',
+    'pickerCategory': 'Drums',
+    'sourceProject': 'LMMS Sample Library',
+    'sourceLicense': 'CC0 1.0 Universal',
+    'isSampled': true,
+    'sfzAssetPath':
+        'assets/instruments/LMMS-Electronic-Drum-Kit-Mixroom/LMMSMixroomElectronicDrumKit.sfz',
+    'outputGain': 0.9,
+    'attackMs': 0.0,
+    'decayMs': 0.0,
+    'sustainLevel': 1.0,
+    'releaseMs': 2400.0,
+    'samplePlayMode': 1.0,
   },
   {
     'id': 'sfz.vsco.violin_ens_pizz',
@@ -514,6 +544,16 @@ const List<Map<String, dynamic>> kBundledSfzFallbackCatalog = [
 ];
 
 const Map<String, String> kLegacySfzInstrumentAliases = {
+  'sfz.vsco.mixroom_acoustic_drum_kit':
+      'sfz.virtuosity.mixroom_drum_kit',
+  'sfz.vsco_2_ce_1_1_0_mixroomacousticdrumkit':
+      'sfz.virtuosity.mixroom_drum_kit',
+  'sfz.vsco.mixroom_drum_starter': 'sfz.lmms.electronic_drum_kit',
+  'sfz.vsco.mixroom_dry_drum_kit': 'sfz.lmms.electronic_drum_kit',
+  'sfz.vsco_2_ce_1_1_0_mixroomdrumstarter':
+      'sfz.lmms.electronic_drum_kit',
+  'sfz.vsco_2_ce_1_1_0_mixroomdrydrumkit':
+      'sfz.lmms.electronic_drum_kit',
   'sfz.vsco.violin_ens_sus_vib': 'sfz.vsco.violin_ens_pizz',
   'sfz.vsco.cello_ens_sus_vib': 'sfz.vsco.violin_ens_pizz',
   'sfz.vsco.trumpet_sus': 'sfz.vsco.trumpet_stac',
@@ -882,13 +922,14 @@ const List<Map<String, dynamic>> kInstrumentCatalog = [
     "name": "808 Starter Kit",
     "category": "drum",
     "pickerCategory": "Drums",
-    "sourceProject": "VSCO-2 CE",
-    "sourceLicense": "See bundled LICENSE",
+    "sourceProject": "Michael Fischer TR-808 / Zynthian",
+    "sourceLicense": "CC0 1.0 Universal",
     "isSampled": true,
-    "sfzAssetPath": "assets/instruments/VSCO-2-CE-1.1.0/MixroomDrumStarter.sfz",
-    "outputGain": 0.90,
-    "attackMs": 2.0,
-    "releaseMs": 300.0,
+    "sfzAssetPath": "assets/instruments/TR808-Fischer-Mixroom/TR808Fischer.sfz",
+    "outputGain": 1.0,
+    "attackMs": 0.0,
+    "releaseMs": 2400.0,
+    "samplePlayMode": 1.0,
   },
   {
     "id": "mixroom.drum_lofi",
@@ -1160,6 +1201,8 @@ const List<Map<String, dynamic>> kInstrumentCatalog = [
 ];
 
 const String kPreferredPianoInstrumentId = 'sfz.vsco.upright_piano';
+const String kPreferredDrumKitInstrumentId =
+    'sfz.lmms.electronic_drum_kit';
 
 const Duration _kAiMixEffectReadyTimeout = Duration(seconds: 3);
 const Duration _kAiMixEffectProbeTimeout = Duration(seconds: 1);
@@ -3946,8 +3989,9 @@ typedef AudioEditorStemSeparatorOverride =
       required String instrumentalOutputPath,
     });
 
-typedef AudioEditorSampleDurationOverride =
-    Future<Duration?> Function(String filePath);
+typedef AudioEditorSampleDurationOverride = Future<Duration?> Function(
+  String filePath,
+);
 
 typedef AudioEditorBasicPitchOverride =
     Future<List<BasicPitchNoteEvent>> Function({required Float32List mono16k});
@@ -6415,6 +6459,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       <String, List<String>>{};
   final Map<String, List<Map<String, int>>>
   _aiPlayablePitchRangesByInstrumentId = <String, List<Map<String, int>>>{};
+  final Map<String, Map<String, String>> _aiMidiNoteNamesByInstrumentId =
+      <String, Map<String, String>>{};
   late final ja.AudioPlayer _samplePreviewPlayer;
   StreamSubscription<ja.PlayerState>? _samplePreviewStateSub;
   String? _auditioningSamplePath;
@@ -8532,9 +8578,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             (map['source_license'] as String?)?.trim().isNotEmpty == true
             ? (map['source_license'] as String).trim()
             : 'See bundled LICENSE';
+        final aiDescription = (map['ai_description'] as String?)?.trim() ?? '';
         loaded.add(<String, dynamic>{
           'id': explicitId.isNotEmpty ? explicitId : 'sfz.$idToken',
           'name': displayName,
+          if (aiDescription.isNotEmpty) 'aiDescription': aiDescription,
           'category': 'instrument',
           'pickerCategory': pickerCategory,
           'sourceProject': sourceProject,
@@ -8549,6 +8597,18 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           'releaseMs':
               ((map['releaseMs'] as num?)?.toDouble() ?? defaultReleaseMs)
                   .clamp(20.0, 3600.0),
+          if (map['decayMs'] is num)
+            'decayMs': (map['decayMs'] as num).toDouble().clamp(0.0, 2000.0),
+          if (map['sustainLevel'] is num)
+            'sustainLevel': (map['sustainLevel'] as num).toDouble().clamp(
+              0.0,
+              1.0,
+            ),
+          if (map['samplePlayMode'] is num)
+            'samplePlayMode': (map['samplePlayMode'] as num).toDouble().clamp(
+              0.0,
+              1.0,
+            ),
         });
       }
 
@@ -27206,12 +27266,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     switch (instrumentId.trim().toLowerCase()) {
       case 'mixroom.drum_808_starter':
         return _resolveBundledInstrumentPathForCurrentPlatform(
-          'assets/instruments/VSCO-2-CE-1.1.0/MixroomDrumStarter.sfz',
+          'assets/instruments/TR808-Fischer-Mixroom/TR808Fischer.sfz',
         );
       case 'mixroom.drum_house':
       case 'mixroom.drum_breakbeat':
         return _resolveBundledInstrumentPathForCurrentPlatform(
-          'assets/instruments/VSCO-2-CE-1.1.0/MixroomDryDrumKit.sfz',
+          'assets/instruments/LMMS-Electronic-Drum-Kit-Mixroom/LMMSMixroomElectronicDrumKit.sfz',
         );
       case 'mixroom.horn_stack':
         return _resolveBundledInstrumentPathForCurrentPlatform(
@@ -27231,10 +27291,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       case 'mixroom.drum_trap':
       case 'sfz.vsco.mixroom_drum_starter':
       case 'sfz.vsco.mixroom_dry_drum_kit':
-      case 'sfz.vsco.mixroom_acoustic_drum_kit':
       case 'sfz.vsco_2_ce_1_1_0_mixroomdrumstarter':
       case 'sfz.vsco_2_ce_1_1_0_mixroomdrydrumkit':
-      case 'sfz.vsco_2_ce_1_1_0_mixroomacousticdrumkit':
         switch (pitch.clamp(0, 127)) {
           case 35:
             return 36;
@@ -33602,6 +33660,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     _aiLibrarySamplePathIndex.clear();
     _aiLibraryRolePathIndex.clear();
     _aiPlayablePitchRangesByInstrumentId.clear();
+    _aiMidiNoteNamesByInstrumentId.clear();
   }
 
   AiV3LibrarySource _aiV3LibrarySourceForRoot(String rootPath) {
@@ -33807,6 +33866,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               'id': (spec['id'] as String? ?? '').trim(),
               'name': (spec['name'] as String? ?? '').trim(),
               'category': _instrumentPickerCategory(spec).trim(),
+              'ai_description':
+                  (spec['aiDescription'] as String? ?? '').trim(),
             },
           )
           .where((entry) => entry['id']!.isNotEmpty)
@@ -33824,7 +33885,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     }
     _aiLibrarySnapshotLastBuildUsedCache = false;
 
-    final pitchRangeEntries = await Future.wait(
+    final midiCapabilityEntries = await Future.wait(
       capabilityCatalog.map((spec) async {
         final instrumentId = (spec['id'] as String? ?? '').trim();
         if (instrumentId.isEmpty) {
@@ -33834,16 +33895,37 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           instrumentId,
           _instrumentParamsFromSpec(spec),
         );
-        return MapEntry<String, List<Map<String, int>>>(
-          instrumentId,
-          compactMidiPitchRanges(playable),
-        );
+        final definition = await _sfzDefinitionForInstrument(instrumentId);
+        return <String, dynamic>{
+          'instrument_id': instrumentId,
+          'pitch_ranges': compactMidiPitchRanges(playable),
+          'note_names': <String, String>{
+            for (final entry in definition?.keyLabels.entries ??
+                const <MapEntry<int, String>>[])
+              if (playable.contains(entry.key)) '${entry.key}': entry.value,
+          },
+        };
       }),
     );
     _aiPlayablePitchRangesByInstrumentId
       ..clear()
       ..addEntries(
-        pitchRangeEntries.whereType<MapEntry<String, List<Map<String, int>>>>(),
+        midiCapabilityEntries.whereType<Map>().map((entry) {
+          return MapEntry<String, List<Map<String, int>>>(
+            entry['instrument_id'] as String,
+            (entry['pitch_ranges'] as List).cast<Map<String, int>>(),
+          );
+        }),
+      );
+    _aiMidiNoteNamesByInstrumentId
+      ..clear()
+      ..addEntries(
+        midiCapabilityEntries.whereType<Map>().map((entry) {
+          return MapEntry<String, Map<String, String>>(
+            entry['instrument_id'] as String,
+            Map<String, String>.from(entry['note_names'] as Map),
+          );
+        }),
       );
 
     final lines = <String>[];
@@ -33852,6 +33934,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       final instrumentId = (spec['id'] as String? ?? '').trim();
       if (instrumentId.isEmpty) continue;
       final instrumentName = (spec['name'] as String? ?? '').trim();
+      final aiDescription =
+          (spec['aiDescription'] as String? ?? '').trim();
       final category = _instrumentPickerCategory(spec).trim();
       final bucket = category.isEmpty ? 'Other' : category;
       final playableRangeText = formatMidiPitchRanges(
@@ -33861,9 +33945,20 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       final catalogEntry = instrumentName.isEmpty
           ? instrumentId
           : '$instrumentName<$instrumentId>';
+      final noteNames = _aiMidiNoteNamesByInstrumentId[instrumentId] ??
+          const <String, String>{};
+      final noteNamesText = noteNames.entries
+          .map((entry) => '${entry.key}=${entry.value}')
+          .join('; ');
+      final capabilities = <String>[
+        if (aiDescription.isNotEmpty) 'description=$aiDescription',
+        'playable_midi=$playableRangeText',
+        if (noteNamesText.isNotEmpty) 'note_names=[$noteNamesText]',
+      ];
+      final capabilityText = capabilities.join('; ');
       instrumentsByCategory
           .putIfAbsent(bucket, () => <String>[])
-          .add('$catalogEntry{playable_midi=$playableRangeText}');
+          .add('$catalogEntry{$capabilityText}');
     }
     lines.add('built_in_instruments:');
     if (instrumentsByCategory.isEmpty) {
@@ -34069,6 +34164,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         'daw.stem_separate',
         'daw.audio_enhance',
         'daw.midi_compose.audio_to_midi',
+        aiV3MidiReplaceExplicitLengthCapability,
       },
     }.toList(growable: false);
     final v3LibraryAssets = LlmConfig.effectiveAiV3Enabled
@@ -34113,12 +34209,24 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               (spec) => <String, dynamic>{
                 'instrument_id': (spec['id'] as String? ?? '').trim(),
                 'name': (spec['name'] as String? ?? '').trim(),
+                if ((spec['aiDescription'] as String? ?? '').trim().isNotEmpty)
+                  'description':
+                      (spec['aiDescription'] as String).trim(),
                 'playable_pitch_ranges':
                     _aiPlayablePitchRangesByInstrumentId[(spec['id']
                                 as String? ??
                             '')
                         .trim()] ??
                     const <Map<String, int>>[],
+                if ((_aiMidiNoteNamesByInstrumentId[(spec['id'] as String? ??
+                                '')
+                            .trim()] ??
+                        const <String, String>{})
+                    .isNotEmpty)
+                  'note_names':
+                      _aiMidiNoteNamesByInstrumentId[(spec['id'] as String? ??
+                              '')
+                          .trim()],
               },
             )
             .where(
@@ -34815,6 +34923,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if (id == kPitchLabToolInstrumentId) return -140;
     if (id == kPreferredPianoInstrumentId) return -100;
     if (name == 'upright piano') return -90;
+    if (id == kPreferredDrumKitInstrumentId) return -80;
     return 0;
   }
 
@@ -43387,132 +43496,123 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                   ),
                 ),
         if (_showPianoRoll)
-          ValueListenableBuilder<Duration>(
-            valueListenable: _transportClock,
-            builder: (_, clock, __) => Builder(
-              builder: (panelContext) {
-                final idx = _activeMidiClipEditorIndex();
-                if (idx < 0 || idx >= _audioTracks.length) {
-                  return const SizedBox.shrink();
-                }
-                final clip = _audioTracks[idx];
-                if (!clip.isMidi) {
-                  return const SizedBox.shrink();
-                }
+          Builder(
+            builder: (panelContext) {
+              final idx = _activeMidiClipEditorIndex();
+              if (idx < 0 || idx >= _audioTracks.length) {
+                return const SizedBox.shrink();
+              }
+              final clip = _audioTracks[idx];
+              if (!clip.isMidi) {
+                return const SizedBox.shrink();
+              }
 
-                final midiPanelBottom = _desktopBottomPanelInset(chatLift: 0.0);
-                const midiExpandedTop = _kSamplePanelExpandedTop;
-                final midiCollapsedTop = math.max(
-                  midiExpandedTop + 24.0,
-                  mediaSize.height * _kSamplePanelCollapsedTopFactor,
-                );
-                final midiMaxPanelTop = math.max(
-                  midiExpandedTop,
-                  mediaSize.height - midiPanelBottom - 120.0,
-                );
-                final midiDesiredPanelTop = _pianoRollFullscreen
-                    ? midiExpandedTop
-                    : midiCollapsedTop;
-                final midiPanelTop = midiDesiredPanelTop
-                    .clamp(midiExpandedTop, midiMaxPanelTop)
-                    .toDouble();
+              final midiPanelBottom = _desktopBottomPanelInset(chatLift: 0.0);
+              const midiExpandedTop = _kSamplePanelExpandedTop;
+              final midiCollapsedTop = math.max(
+                midiExpandedTop + 24.0,
+                mediaSize.height * _kSamplePanelCollapsedTopFactor,
+              );
+              final midiMaxPanelTop = math.max(
+                midiExpandedTop,
+                mediaSize.height - midiPanelBottom - 120.0,
+              );
+              final midiDesiredPanelTop = _pianoRollFullscreen
+                  ? midiExpandedTop
+                  : midiCollapsedTop;
+              final midiPanelTop = midiDesiredPanelTop
+                  .clamp(midiExpandedTop, midiMaxPanelTop)
+                  .toDouble();
 
-                final pianoRollChild = Halo(
-                  highlighter: _mixHighlighter,
-                  haloKey: const HaloKey('tutorial:piano_roll'),
-                  borderRadius: BorderRadius.circular(18),
-                  child: PianoRollEditor(
-                    key: ValueKey<int>(
-                      clip.engineClipId >= 0 ? clip.engineClipId : idx,
-                    ),
-                    clip: clip,
-                    initialTab: _pianoRollRequestedTab,
-                    tabRequestRevision: _pianoRollTabRequestRevision,
-                    availableInstruments: _instrumentCatalogForCurrentPlan(
-                      _uiInstrumentCatalog(),
-                    ),
-                    bpm: _tempo,
-                    projectPlayheadMs: clock.inMilliseconds.toDouble(),
-                    isPlaying: _isPlaying,
-                    beatsPerBar: _timeSignatureNumerator,
-                    beatUnit: _timeSignatureDenominator,
-                    magnetEnabled: _timelineMagnetEnabled,
-                    gridMode: _timelineGridMode,
-                    fixedQuantizeDivisionsPerBar:
-                        _timelineFixedQuantizeDivisionsPerBar,
-                    onEffectiveGridResolutionChanged:
-                        _handlePianoRollGridResolutionChanged,
-                    fullscreen: _pianoRollFullscreen,
-                    isRecording: _isMidiClipRecordingForEditor(idx, clip),
-                    onFullscreenChanged: (v) {
-                      setState(() => _pianoRollFullscreen = v);
-                      _syncMeterPollingForVisibility();
-                    },
-                    onClose: _closeMidiClipEditor,
-                    onCommit: _commitMidiClipFromPianoRoll,
-                    onScrubRequested: _scrubProjectTransport,
-                    onPreviewNote: _previewPianoRollNote,
-                    onKeyboardNoteDown: _handlePianoRollKeyboardNoteDown,
-                    onKeyboardNoteUp: _handlePianoRollKeyboardNoteUp,
-                    resolvePlayablePitches: _playableMidiPitchesForInstrument,
-                    highlightedPitches: _desktopMidiHeldPitchesForPianoRoll(
-                      clip,
-                    ),
-                    canReplaceSamplerSource: _isSamplerClip(clip),
-                    onReplaceSamplerSource: () async {
-                      final index = _activeMidiClipEditorIndex();
-                      if (index < 0 || index >= _audioTracks.length) {
-                        return;
-                      }
-                      await _replaceSamplerSourceForClip(index);
-                    },
-                    onOpenCurrentInstrumentUi: () async {
-                      final index = _activeMidiClipEditorIndex();
-                      if (index < 0 || index >= _audioTracks.length) {
-                        return false;
-                      }
-                      return _openMidiClipPluginEditor(_audioTracks[index]);
-                    },
+              final pianoRollChild = Halo(
+                highlighter: _mixHighlighter,
+                haloKey: const HaloKey('tutorial:piano_roll'),
+                borderRadius: BorderRadius.circular(18),
+                child: PianoRollEditor(
+                  key: ValueKey<int>(
+                    clip.engineClipId >= 0 ? clip.engineClipId : idx,
                   ),
-                );
+                  clip: clip,
+                  initialTab: _pianoRollRequestedTab,
+                  tabRequestRevision: _pianoRollTabRequestRevision,
+                  availableInstruments: _instrumentCatalogForCurrentPlan(
+                    _uiInstrumentCatalog(),
+                  ),
+                  bpm: _tempo,
+                  projectPlayheadListenable: _transportClock,
+                  isPlaying: _isPlaying,
+                  beatsPerBar: _timeSignatureNumerator,
+                  beatUnit: _timeSignatureDenominator,
+                  magnetEnabled: _timelineMagnetEnabled,
+                  gridMode: _timelineGridMode,
+                  fixedQuantizeDivisionsPerBar:
+                      _timelineFixedQuantizeDivisionsPerBar,
+                  onEffectiveGridResolutionChanged:
+                      _handlePianoRollGridResolutionChanged,
+                  fullscreen: _pianoRollFullscreen,
+                  isRecording: _isMidiClipRecordingForEditor(idx, clip),
+                  onFullscreenChanged: (v) {
+                    setState(() => _pianoRollFullscreen = v);
+                    _syncMeterPollingForVisibility();
+                  },
+                  onClose: _closeMidiClipEditor,
+                  onCommit: _commitMidiClipFromPianoRoll,
+                  onScrubRequested: _scrubProjectTransport,
+                  onPreviewNote: _previewPianoRollNote,
+                  onKeyboardNoteDown: _handlePianoRollKeyboardNoteDown,
+                  onKeyboardNoteUp: _handlePianoRollKeyboardNoteUp,
+                  resolvePlayablePitches: _playableMidiPitchesForInstrument,
+                  highlightedPitches: _desktopMidiHeldPitchesForPianoRoll(clip),
+                  canReplaceSamplerSource: _isSamplerClip(clip),
+                  onReplaceSamplerSource: () async {
+                    final index = _activeMidiClipEditorIndex();
+                    if (index < 0 || index >= _audioTracks.length) {
+                      return;
+                    }
+                    await _replaceSamplerSourceForClip(index);
+                  },
+                  onOpenCurrentInstrumentUi: () async {
+                    final index = _activeMidiClipEditorIndex();
+                    if (index < 0 || index >= _audioTracks.length) {
+                      return false;
+                    }
+                    return _openMidiClipPluginEditor(_audioTracks[index]);
+                  },
+                ),
+              );
 
-                if (PlatformCapabilities.current.isDesktop) {
-                  return DesktopPanelShell(
-                    availableBounds: desktopAvailableRect,
-                    layout: _desktopWindowLayoutFor(_kDesktopPanelPianoRoll),
-                    fullscreen: _pianoRollFullscreen,
-                    onFullscreenChanged: (v) {
-                      setState(() => _pianoRollFullscreen = v);
-                      _syncMeterPollingForVisibility();
-                    },
-                    onLayoutChanged: (layout) {
-                      _updateDesktopWindowLayout(
-                        _kDesktopPanelPianoRoll,
-                        layout,
-                      );
-                    },
-                    onResetLayout: () {
-                      _resetDesktopWindowLayout(_kDesktopPanelPianoRoll);
-                    },
-                    topContextMenuHeight: 88,
-                    dragHandleHeight: _kPianoRollDesktopDragHandleHeight,
-                    dragHandleRightInset:
-                        _kPianoRollDesktopDragHandleRightInset,
-                    outerShadows: _kFloatingEditorWindowShadows,
-                    minWidth: 520,
-                    minHeight: 280,
-                    child: pianoRollChild,
-                  );
-                }
-
-                return _buildMobileOverlayWindow(
-                  top: _pianoRollFullscreen ? 0.0 : midiPanelTop,
-                  bottom: _pianoRollFullscreen ? 0.0 : midiPanelBottom,
-                  boxShadow: _kFloatingEditorWindowShadows,
+              if (PlatformCapabilities.current.isDesktop) {
+                return DesktopPanelShell(
+                  availableBounds: desktopAvailableRect,
+                  layout: _desktopWindowLayoutFor(_kDesktopPanelPianoRoll),
+                  fullscreen: _pianoRollFullscreen,
+                  onFullscreenChanged: (v) {
+                    setState(() => _pianoRollFullscreen = v);
+                    _syncMeterPollingForVisibility();
+                  },
+                  onLayoutChanged: (layout) {
+                    _updateDesktopWindowLayout(_kDesktopPanelPianoRoll, layout);
+                  },
+                  onResetLayout: () {
+                    _resetDesktopWindowLayout(_kDesktopPanelPianoRoll);
+                  },
+                  topContextMenuHeight: 88,
+                  dragHandleHeight: _kPianoRollDesktopDragHandleHeight,
+                  dragHandleRightInset: _kPianoRollDesktopDragHandleRightInset,
+                  outerShadows: _kFloatingEditorWindowShadows,
+                  minWidth: 520,
+                  minHeight: 280,
                   child: pianoRollChild,
                 );
-              },
-            ),
+              }
+
+              return _buildMobileOverlayWindow(
+                top: _pianoRollFullscreen ? 0.0 : midiPanelTop,
+                bottom: _pianoRollFullscreen ? 0.0 : midiPanelBottom,
+                boxShadow: _kFloatingEditorWindowShadows,
+                child: pianoRollChild,
+              );
+            },
           ),
       ],
     );
@@ -65840,7 +65940,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       final startBeat = AssistantActionUtils.resolveMidiNoteStartBeat(m);
       final lengthBeats = AssistantActionUtils.resolveMidiNoteLengthBeats(m);
       final velocity =
-          AssistantActionUtils.normalizeMidiVelocity(m['velocity']) ?? 0.8;
+          AssistantActionUtils.normalizeMidiVelocity(m['velocity']) ??
+          kDefaultAiInsertedMidiVelocity;
       if (startBeat == null || lengthBeats == null) continue;
 
       final pitches = <int>[];
@@ -65877,6 +65978,18 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     }
     return out;
   }
+
+  List<MidiNote> _withDefaultAiInsertedVelocity(List<MidiNote> notes) => notes
+      .map(
+        (note) => MidiNote(
+          id: note.id,
+          pitch: note.pitch,
+          startBeat: note.startBeat,
+          lengthBeats: note.lengthBeats,
+          velocity: kDefaultAiInsertedMidiVelocity,
+        ),
+      )
+      .toList(growable: false);
 
   int _midiSubdivisionFromActionData(
     Map<String, dynamic> data, {
@@ -66460,6 +66573,18 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       return;
     }
 
+    if (clipIndex == null ||
+        clipIndex < 0 ||
+        clipIndex >= _audioTracks.length ||
+        const <String>{
+          'create_clip',
+          'compose_bassline',
+          'compose_pattern',
+          'append_notes',
+        }.contains(operation)) {
+      notes = _withDefaultAiInsertedVelocity(notes);
+    }
+
     final targetLengthBeats = _resolveMidiTargetLengthBeats(data, target);
     if (targetLengthBeats != null &&
         targetLengthBeats.isFinite &&
@@ -66671,7 +66796,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             pitch: n.pitch,
             startBeat: n.startBeat + appendStartBeat,
             lengthBeats: n.lengthBeats,
-            velocity: n.velocity,
+            velocity: kDefaultAiInsertedMidiVelocity,
           ),
         ),
       ];
@@ -72043,7 +72168,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               : 'failed_rolled_back',
           'pre_state_digest': expectedDigest,
           'post_state_digest': _freshAiV3StateFingerprint(),
-          'error': error.cause.runtimeType.toString(),
+          'error': error.causeCode,
           'expected_mutations': expectations,
           'observed_mutations': error.observed,
           'verification': 'failed',
@@ -81920,15 +82045,15 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
                                                 ScaffoldMessenger.of(context)
                                                     .showSnackBar(
-                                                  SnackBar(
-                                                    content: Text(
-                                                      L10n.translate(
-                                                        context,
-                                                        'Mixing…',
+                                                      SnackBar(
+                                                        content: Text(
+                                                          L10n.translate(
+                                                            context,
+                                                            'Mixing…',
+                                                          ),
+                                                        ),
                                                       ),
-                                                    ),
-                                                  ),
-                                                );
+                                                    );
 
                                                 await runOneButtonMix();
 
@@ -88785,9 +88910,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                                     'row': row,
                                                 'old_count': oldPoints.length,
                                                 'new_count': newPoints.length,
-                                                  },
-                                                );
                                               },
+                                            );
+                                          },
 
                                           setRowGain: _setRowGainLive,
                                           onRowGainCommit:
@@ -88977,15 +89102,15 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                                   ),
                                                 );
 
-                                                _recordProducerManualEdit(
-                                                  'clip_rename',
-                                                  {
-                                                    'clip': clipIndex,
-                                                    'old_label': oldLabel,
-                                                    'new_label': nextLabel,
-                                                  },
-                                                );
+                                            _recordProducerManualEdit(
+                                              'clip_rename',
+                                              {
+                                                'clip': clipIndex,
+                                                'old_label': oldLabel,
+                                                'new_label': nextLabel,
                                               },
+                                            );
+                                          },
                                           onOpenAudioClipOptionsPanel:
                                               _openTabletAudioClipOptions,
 
@@ -89956,203 +90081,190 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                 },
                               ),
                               if (_showPianoRoll && !usesTabletDawLayout)
-                                ValueListenableBuilder<Duration>(
-                                  valueListenable: _transportClock,
-                                  builder: (_, clock, __) => Builder(
-                                    builder: (panelContext) {
-                                      final idx = _activeMidiClipEditorIndex();
-                                      if (idx < 0 ||
-                                          idx >= _audioTracks.length) {
-                                        return const SizedBox.shrink();
-                                      }
-                                      final clip = _audioTracks[idx];
-                                      if (!clip.isMidi) {
-                                        return const SizedBox.shrink();
-                                      }
+                                Builder(
+                                  builder: (panelContext) {
+                                    final idx = _activeMidiClipEditorIndex();
+                                    if (idx < 0 || idx >= _audioTracks.length) {
+                                      return const SizedBox.shrink();
+                                    }
+                                    final clip = _audioTracks[idx];
+                                    if (!clip.isMidi) {
+                                      return const SizedBox.shrink();
+                                    }
 
-                                      final media = MediaQuery.of(panelContext);
-                                      final screenH = media.size.height;
-                                      final pianoRollUsesTabletDawLayout =
-                                          mixroomUsesTabletLandscapeShell(
-                                            panelContext,
-                                          );
-                                      final midiPanelBottom =
-                                          _desktopBottomPanelInset(
-                                            chatLift: 0.0,
-                                          );
-                                      final desktopAvailableRect =
-                                          Rect.fromLTWH(
-                                            _kOverlayPanelHorizontalInset,
-                                            0.0,
-                                            media.size.width -
-                                                (_kOverlayPanelHorizontalInset *
-                                                    2),
-                                            math.max(280.0, screenH),
-                                          );
-                                      const midiExpandedTop =
-                                          _kSamplePanelExpandedTop;
-                                      final midiCollapsedTop = math.max(
-                                        midiExpandedTop + 24.0,
-                                        screenH *
-                                            _kSamplePanelCollapsedTopFactor,
-                                      );
-                                      final midiMaxPanelTop = math.max(
-                                        midiExpandedTop,
-                                        screenH - midiPanelBottom - 120.0,
-                                      );
-                                      final midiDesiredPanelTop =
-                                          _pianoRollFullscreen
-                                          ? midiExpandedTop
-                                          : midiCollapsedTop;
-                                      final midiPanelTop = midiDesiredPanelTop
-                                          .clamp(
-                                            midiExpandedTop,
-                                            midiMaxPanelTop,
-                                          )
-                                          .toDouble();
-
-                                      final pianoRollChild = Halo(
-                                        highlighter: _mixHighlighter,
-                                        haloKey: const HaloKey(
-                                          'tutorial:piano_roll',
-                                        ),
-                                        borderRadius: BorderRadius.circular(18),
-                                        child: PianoRollEditor(
-                                          key: ValueKey<int>(
-                                            clip.engineClipId >= 0
-                                                ? clip.engineClipId
-                                                : idx,
-                                          ),
-                                          clip: clip,
-                                          initialTab: _pianoRollRequestedTab,
-                                          tabRequestRevision:
-                                              _pianoRollTabRequestRevision,
-                                          availableInstruments:
-                                              _instrumentCatalogForCurrentPlan(
-                                                _uiInstrumentCatalog(),
-                                              ),
-                                          bpm: _tempo,
-                                          projectPlayheadMs: clock
-                                              .inMilliseconds
-                                              .toDouble(),
-                                          isPlaying: _isPlaying,
-                                          beatsPerBar: _timeSignatureNumerator,
-                                          beatUnit: _timeSignatureDenominator,
-                                          magnetEnabled: _timelineMagnetEnabled,
-                                          gridMode: _timelineGridMode,
-                                          fixedQuantizeDivisionsPerBar:
-                                              _timelineFixedQuantizeDivisionsPerBar,
-                                          onEffectiveGridResolutionChanged:
-                                              _handlePianoRollGridResolutionChanged,
-                                          fullscreen: _pianoRollFullscreen,
-                                          isRecording:
-                                              _isMidiClipRecordingForEditor(
-                                                idx,
-                                                clip,
-                                              ),
-                                          onFullscreenChanged: (v) {
-                                            setState(
-                                              () => _pianoRollFullscreen = v,
-                                            );
-                                            _syncMeterPollingForVisibility();
-                                          },
-                                          onClose: _closeMidiClipEditor,
-                                          onCommit:
-                                              _commitMidiClipFromPianoRoll,
-                                          onScrubRequested:
-                                              _scrubProjectTransport,
-                                          onPreviewNote: _previewPianoRollNote,
-                                          onKeyboardNoteDown:
-                                              _handlePianoRollKeyboardNoteDown,
-                                          onKeyboardNoteUp:
-                                              _handlePianoRollKeyboardNoteUp,
-                                          resolvePlayablePitches:
-                                              _playableMidiPitchesForInstrument,
-                                          highlightedPitches:
-                                              _desktopMidiHeldPitchesForPianoRoll(
-                                                clip,
-                                              ),
-                                          canReplaceSamplerSource:
-                                              _isSamplerClip(clip),
-                                          onReplaceSamplerSource: () async {
-                                            final index =
-                                                _activeMidiClipEditorIndex();
-                                            if (index < 0 ||
-                                                index >= _audioTracks.length) {
-                                              return;
-                                            }
-                                            await _replaceSamplerSourceForClip(
-                                              index,
-                                            );
-                                          },
-                                          onOpenCurrentInstrumentUi: () async {
-                                            final index =
-                                                _activeMidiClipEditorIndex();
-                                            if (index < 0 ||
-                                                index >= _audioTracks.length) {
-                                              return false;
-                                            }
-                                            return _openMidiClipPluginEditor(
-                                              _audioTracks[index],
-                                            );
-                                          },
-                                        ),
-                                      );
-
-                                      if (PlatformCapabilities
-                                          .current
-                                          .isDesktop) {
-                                        return DesktopPanelShell(
-                                          availableBounds: desktopAvailableRect,
-                                          layout: _desktopWindowLayoutFor(
-                                            _kDesktopPanelPianoRoll,
-                                          ),
-                                          fullscreen: _pianoRollFullscreen,
-                                          onFullscreenChanged: (v) {
-                                            setState(
-                                              () => _pianoRollFullscreen = v,
-                                            );
-                                            _syncMeterPollingForVisibility();
-                                          },
-                                          onLayoutChanged: (layout) {
-                                            _updateDesktopWindowLayout(
-                                              _kDesktopPanelPianoRoll,
-                                              layout,
-                                            );
-                                          },
-                                          onResetLayout: () {
-                                            _resetDesktopWindowLayout(
-                                              _kDesktopPanelPianoRoll,
-                                            );
-                                          },
-                                          topContextMenuHeight: 88,
-                                          dragHandleHeight:
-                                              _kPianoRollDesktopDragHandleHeight,
-                                          dragHandleRightInset:
-                                              _kPianoRollDesktopDragHandleRightInset,
-                                          outerShadows:
-                                              _kFloatingEditorWindowShadows,
-                                          minWidth: 520,
-                                          minHeight: 280,
-                                          child: pianoRollChild,
+                                    final media = MediaQuery.of(panelContext);
+                                    final screenH = media.size.height;
+                                    final pianoRollUsesTabletDawLayout =
+                                        mixroomUsesTabletLandscapeShell(
+                                          panelContext,
                                         );
-                                      }
+                                    final midiPanelBottom =
+                                        _desktopBottomPanelInset(chatLift: 0.0);
+                                    final desktopAvailableRect = Rect.fromLTWH(
+                                      _kOverlayPanelHorizontalInset,
+                                      0.0,
+                                      media.size.width -
+                                          (_kOverlayPanelHorizontalInset * 2),
+                                      math.max(280.0, screenH),
+                                    );
+                                    const midiExpandedTop =
+                                        _kSamplePanelExpandedTop;
+                                    final midiCollapsedTop = math.max(
+                                      midiExpandedTop + 24.0,
+                                      screenH * _kSamplePanelCollapsedTopFactor,
+                                    );
+                                    final midiMaxPanelTop = math.max(
+                                      midiExpandedTop,
+                                      screenH - midiPanelBottom - 120.0,
+                                    );
+                                    final midiDesiredPanelTop =
+                                        _pianoRollFullscreen
+                                        ? midiExpandedTop
+                                        : midiCollapsedTop;
+                                    final midiPanelTop = midiDesiredPanelTop
+                                        .clamp(midiExpandedTop, midiMaxPanelTop)
+                                        .toDouble();
 
-                                      return _buildMobileOverlayWindow(
-                                        top:
-                                            pianoRollUsesTabletDawLayout &&
-                                                _pianoRollFullscreen
-                                            ? 0.0
-                                            : midiPanelTop,
-                                        bottom:
-                                            pianoRollUsesTabletDawLayout &&
-                                                _pianoRollFullscreen
-                                            ? 0.0
-                                            : midiPanelBottom,
+                                    final pianoRollChild = Halo(
+                                      highlighter: _mixHighlighter,
+                                      haloKey: const HaloKey(
+                                        'tutorial:piano_roll',
+                                      ),
+                                      borderRadius: BorderRadius.circular(18),
+                                      child: PianoRollEditor(
+                                        key: ValueKey<int>(
+                                          clip.engineClipId >= 0
+                                              ? clip.engineClipId
+                                              : idx,
+                                        ),
+                                        clip: clip,
+                                        initialTab: _pianoRollRequestedTab,
+                                        tabRequestRevision:
+                                            _pianoRollTabRequestRevision,
+                                        availableInstruments:
+                                            _instrumentCatalogForCurrentPlan(
+                                              _uiInstrumentCatalog(),
+                                            ),
+                                        bpm: _tempo,
+                                        projectPlayheadListenable:
+                                            _transportClock,
+                                        isPlaying: _isPlaying,
+                                        beatsPerBar: _timeSignatureNumerator,
+                                        beatUnit: _timeSignatureDenominator,
+                                        magnetEnabled: _timelineMagnetEnabled,
+                                        gridMode: _timelineGridMode,
+                                        fixedQuantizeDivisionsPerBar:
+                                            _timelineFixedQuantizeDivisionsPerBar,
+                                        onEffectiveGridResolutionChanged:
+                                            _handlePianoRollGridResolutionChanged,
+                                        fullscreen: _pianoRollFullscreen,
+                                        isRecording:
+                                            _isMidiClipRecordingForEditor(
+                                              idx,
+                                              clip,
+                                            ),
+                                        onFullscreenChanged: (v) {
+                                          setState(
+                                            () => _pianoRollFullscreen = v,
+                                          );
+                                          _syncMeterPollingForVisibility();
+                                        },
+                                        onClose: _closeMidiClipEditor,
+                                        onCommit: _commitMidiClipFromPianoRoll,
+                                        onScrubRequested:
+                                            _scrubProjectTransport,
+                                        onPreviewNote: _previewPianoRollNote,
+                                        onKeyboardNoteDown:
+                                            _handlePianoRollKeyboardNoteDown,
+                                        onKeyboardNoteUp:
+                                            _handlePianoRollKeyboardNoteUp,
+                                        resolvePlayablePitches:
+                                            _playableMidiPitchesForInstrument,
+                                        highlightedPitches:
+                                            _desktopMidiHeldPitchesForPianoRoll(
+                                              clip,
+                                            ),
+                                        canReplaceSamplerSource: _isSamplerClip(
+                                          clip,
+                                        ),
+                                        onReplaceSamplerSource: () async {
+                                          final index =
+                                              _activeMidiClipEditorIndex();
+                                          if (index < 0 ||
+                                              index >= _audioTracks.length) {
+                                            return;
+                                          }
+                                          await _replaceSamplerSourceForClip(
+                                            index,
+                                          );
+                                        },
+                                        onOpenCurrentInstrumentUi: () async {
+                                          final index =
+                                              _activeMidiClipEditorIndex();
+                                          if (index < 0 ||
+                                              index >= _audioTracks.length) {
+                                            return false;
+                                          }
+                                          return _openMidiClipPluginEditor(
+                                            _audioTracks[index],
+                                          );
+                                        },
+                                      ),
+                                    );
+
+                                    if (PlatformCapabilities
+                                        .current
+                                        .isDesktop) {
+                                      return DesktopPanelShell(
+                                        availableBounds: desktopAvailableRect,
+                                        layout: _desktopWindowLayoutFor(
+                                          _kDesktopPanelPianoRoll,
+                                        ),
+                                        fullscreen: _pianoRollFullscreen,
+                                        onFullscreenChanged: (v) {
+                                          setState(
+                                            () => _pianoRollFullscreen = v,
+                                          );
+                                          _syncMeterPollingForVisibility();
+                                        },
+                                        onLayoutChanged: (layout) {
+                                          _updateDesktopWindowLayout(
+                                            _kDesktopPanelPianoRoll,
+                                            layout,
+                                          );
+                                        },
+                                        onResetLayout: () {
+                                          _resetDesktopWindowLayout(
+                                            _kDesktopPanelPianoRoll,
+                                          );
+                                        },
+                                        topContextMenuHeight: 88,
+                                        dragHandleHeight:
+                                            _kPianoRollDesktopDragHandleHeight,
+                                        dragHandleRightInset:
+                                            _kPianoRollDesktopDragHandleRightInset,
+                                        outerShadows:
+                                            _kFloatingEditorWindowShadows,
+                                        minWidth: 520,
+                                        minHeight: 280,
                                         child: pianoRollChild,
                                       );
-                                    },
-                                  ),
+                                    }
+
+                                    return _buildMobileOverlayWindow(
+                                      top:
+                                          pianoRollUsesTabletDawLayout &&
+                                              _pianoRollFullscreen
+                                          ? 0.0
+                                          : midiPanelTop,
+                                      bottom:
+                                          pianoRollUsesTabletDawLayout &&
+                                              _pianoRollFullscreen
+                                          ? 0.0
+                                          : midiPanelBottom,
+                                      child: pianoRollChild,
+                                    );
+                                  },
                                 ),
                               if (_showPitchLab)
                                 ValueListenableBuilder<Duration>(
