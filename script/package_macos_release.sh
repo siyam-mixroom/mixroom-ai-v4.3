@@ -19,6 +19,7 @@ DMG_VOLUME_NAME="${MACOS_DMG_VOLUME_NAME:-$APP_NAME Installer}"
 SKIP_NOTARIZATION="${MACOS_SKIP_NOTARIZATION:-0}"
 SKIP_BUILD="${MACOS_SKIP_BUILD:-0}"
 RELEASE_ARCH="${MACOS_RELEASE_ARCH:-arm64}"
+QA_VERSION="${MACOS_QA_VERSION:-}"
 
 usage() {
   cat >&2 <<EOF
@@ -40,6 +41,7 @@ Optional:
   MACOS_SKIP_BUILD=1               Re-sign/package the existing Release app without rebuilding it.
   MACOS_RELEASE_ARCH               Architecture shipped in the DMG. Defaults to arm64.
                                   Use x86_64 only with matching Intel Homebrew dependencies.
+  MACOS_QA_VERSION                  Label the signed app metadata with a QA version.
   MACOS_KEEP_RESTRICTED_ENTITLEMENTS=1
                                   Keep profile-gated entitlements for diagnostic builds.
   MACOS_STRIP_KEYCHAIN_ACCESS_GROUPS=1
@@ -311,6 +313,17 @@ verify_app_bundle() {
   /usr/sbin/spctl -a -vv --type exec "$APP_BUNDLE" || true
 }
 
+mark_qa_version() {
+  [[ -n "$QA_VERSION" ]] || return 0
+  [[ "$QA_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-qa[0-9]+$ ]] \
+    || fail "MACOS_QA_VERSION must look like 1.3.10-qa1."
+  local info_plist="$APP_BUNDLE/Contents/Info.plist"
+  /usr/libexec/PlistBuddy -c "Set :MixroomReleaseVersion $QA_VERSION" "$info_plist" 2>/dev/null \
+    || /usr/libexec/PlistBuddy -c "Add :MixroomReleaseVersion string $QA_VERSION" "$info_plist"
+  /usr/libexec/PlistBuddy -c "Set :CFBundleGetInfoString Mixroom $QA_VERSION" "$info_plist" 2>/dev/null \
+    || /usr/libexec/PlistBuddy -c "Add :CFBundleGetInfoString string Mixroom $QA_VERSION" "$info_plist"
+}
+
 build_app_bundle() {
   flutter build macos --release --config-only "$@"
 
@@ -332,6 +345,7 @@ build_app_bundle() {
     -scheme Runner \
     -configuration Release \
     -derivedDataPath "$ROOT_DIR/build/macos" \
+    ARCHS="$RELEASE_ARCH" \
     CODE_SIGNING_ALLOWED=NO \
     CODE_SIGNING_REQUIRED=NO \
     CODE_SIGN_IDENTITY= \
@@ -504,6 +518,7 @@ main() {
   thin_macho_files_to_release_arch
   verify_no_homebrew_references
   verify_macho_dependencies
+  mark_qa_version
   sign_app_bundle "$entitlements_path"
   verify_app_bundle
   notarize_and_staple_app

@@ -11,6 +11,10 @@ import '../config/app_update_config.dart';
 import '../models/app_update_policy.dart';
 
 class AppUpdatePromptService {
+  static const String _qaVersion = String.fromEnvironment(
+    'MIXROOM_QA_VERSION',
+  );
+
   AppUpdatePromptService({
     http.Client? httpClient,
   }) : _httpClient = httpClient ?? http.Client();
@@ -87,7 +91,9 @@ class AppUpdatePromptService {
     final policy = await _loadCurrentPlatformPolicy();
     final latestVersion = policy?.latestVersion.trim() ?? '';
     return AppVersionStatus(
-      currentVersion: currentVersion,
+      currentVersion: Platform.isMacOS && _qaVersion.isNotEmpty
+          ? _qaVersion
+          : currentVersion,
       latestVersion: latestVersion,
       storeUrl: policy?.storeUrl.trim() ?? '',
       isUpdateAvailable: latestVersion.isNotEmpty &&
