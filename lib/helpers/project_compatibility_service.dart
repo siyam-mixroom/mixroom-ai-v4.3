@@ -1049,6 +1049,31 @@ class ProjectCompatibilityService {
     );
   }
 
+  /// Names for the blocked-mix dialog. Known plug-ins are left out. A blank
+  /// display name falls back to the plug-in id, and repeated names show once.
+  static List<String> unknownPluginDisplayNames({
+    required Iterable<ProjectCompatibilityDependency> dependencies,
+    required bool Function(String pluginId) isKnown,
+  }) {
+    final names = <String>[];
+    final seen = <String>{};
+    for (final dependency in dependencies) {
+      if (isKnown(dependency.pluginId)) continue;
+      final name = dependency.displayName.trim().isEmpty
+          ? dependency.pluginId.trim()
+          : dependency.displayName.trim();
+      if (name.isEmpty || !seen.add(name.toLowerCase())) continue;
+      names.add(name);
+    }
+    return names;
+  }
+
+  /// Joins plug-in names for the dialog. Past [limit], the rest become a count.
+  static String joinedPluginNames(List<String> names, {int limit = 4}) {
+    if (names.length <= limit) return names.join(', ');
+    return '${names.take(limit).join(', ')} (+${names.length - limit})';
+  }
+
   static Future<ProjectCompatibilityOpenResult> resolveForOpen({
     required Directory projectDir,
     required Map<String, dynamic> sourceProject,

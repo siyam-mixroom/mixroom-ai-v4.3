@@ -27,9 +27,8 @@ void main() {
 
   setUpAll(() {
     editor = File('lib/screens/audio_editor.dart').readAsStringSync();
-    projectManager = File(
-      'lib/helpers/project_manager.dart',
-    ).readAsStringSync();
+    projectManager = File('lib/helpers/project_manager.dart')
+        .readAsStringSync();
   });
 
   test('plugin-less hosts do not open raw plugin source as the timeline', () {
@@ -46,26 +45,85 @@ void main() {
     );
   });
 
-  test('plugin notice tells desktop users to rescan, mobile users to prepare', () {
-    final notice = _methodBody(
-      editor,
-      'void _queuePluginMixUnavailableNotice()',
-    );
-    expect(notice, contains('_platformCapabilities.externalPluginHosting'));
-    expect(
-      notice,
-      contains(
-        'This project uses plugins that are not in your plug-in list. If they are installed, open Plug-in Settings, choose Rescan, then open the project again.',
-      ),
-    );
-    expect(
-      notice,
-      contains(
-        'This project uses plugins that are not on this device. Open it once on the Mac that has those plugins and choose Prepare under Project Settings.',
-      ),
-    );
-    expect(notice, contains('canHostPlugins\n'));
-  });
+  test(
+    'plugin notice tells desktop users to rescan, mobile users to prepare',
+    () {
+      final notice = _methodBody(
+        editor,
+        'void _queuePluginMixUnavailableNotice()',
+      );
+      expect(notice, contains('_platformCapabilities.externalPluginHosting'));
+      expect(notice, contains('barrierDismissible: false'));
+      expect(notice, contains('localizeText: false'));
+      expect(notice, contains("confirmLabel: 'Plugin Manager'"));
+      expect(notice, contains("cancelLabel: 'Back'"));
+      expect(
+        notice,
+        contains(
+          'This project uses plugins that are not on this device. Open it once on the Mac that has those plugins and choose Prepare under Project Settings.',
+        ),
+      );
+      final manager = notice.indexOf('_showDesktopPluginManagerDialog()');
+      final retry = notice.indexOf(
+        '_retryBlockedProjectOpenAfterPluginManager()',
+      );
+      expect(manager, greaterThanOrEqualTo(0));
+      expect(retry, greaterThan(manager));
+      expect(notice.indexOf('_handleBackPressed()', manager), -1);
+      expect(notice, contains('_handleBackPressed()'));
+      expect(
+        notice.indexOf('_handleBackPressed()'),
+        lessThan(notice.lastIndexOf('_handleBackPressed()')),
+      );
+
+      final message = _methodBody(
+        editor,
+        'String _pluginMixUnavailableDesktopMessage(',
+      );
+      expect(
+        message,
+        contains(
+          'Open Plugin Manager and choose Rescan. Mixroom will open the project if it finds them.',
+        ),
+      );
+      expect(message, contains('{plugins}'));
+
+      final retryBody = _methodBody(
+        editor,
+        'Future<void> _retryBlockedProjectOpenAfterPluginManager() async',
+      );
+      expect(
+        retryBody.indexOf('_projectLoadAttempted = false'),
+        lessThan(retryBody.indexOf('await _loadProjectIfAny()')),
+      );
+      expect(
+        retryBody.indexOf('_pluginMixOpenBlocked = false'),
+        lessThan(retryBody.indexOf('_projectLoadAttempted = false')),
+      );
+      expect(
+        retryBody.indexOf('pendingPluginScan'),
+        lessThan(retryBody.indexOf('await _loadProjectIfAny()')),
+      );
+      expect(
+        retryBody.indexOf('if (_pluginMixOpenBlocked)'),
+        lessThan(retryBody.indexOf('_exitAfterUnsafeProjectOpen(')),
+      );
+      expect(retryBody, contains('_completeEditorSessionAfterProjectLoad('));
+      expect(retryBody, contains('_exitAfterUnsafeProjectOpen('));
+      final startup = _methodBody(
+        editor,
+        'Future<void> _startEditorSession() async',
+      );
+      expect(
+        startup.indexOf('if (_pluginMixOpenBlocked)'),
+        lessThan(startup.indexOf('_exitAfterUnsafeProjectOpen(')),
+      );
+      expect(
+        editor.indexOf('Future<bool> _completeEditorSessionAfterProjectLoad('),
+        greaterThan(0),
+      );
+    },
+  );
 
   test('autosave does not silently fork a listen-only mix', () {
     final autosave = _methodBody(

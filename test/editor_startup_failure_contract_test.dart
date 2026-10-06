@@ -48,12 +48,10 @@ void main() {
 
   setUpAll(() {
     editor = File('lib/screens/audio_editor.dart').readAsStringSync();
-    juceEngine = File(
-      'juce_audio_engine/lib/juce_audio_engine.dart',
-    ).readAsStringSync();
-    recoveryCard = File(
-      'lib/widgets/audio_startup_recovery_card.dart',
-    ).readAsStringSync();
+    juceEngine = File('juce_audio_engine/lib/juce_audio_engine.dart')
+        .readAsStringSync();
+    recoveryCard = File('lib/widgets/audio_startup_recovery_card.dart')
+        .readAsStringSync();
   });
 
   test('engine startup remembers the native diagnostic result', () {
@@ -198,13 +196,18 @@ void main() {
       editor,
       'Future<void> _startEditorSession() async',
     );
-    expect(
-      startup.indexOf('_editorSessionReady = true;'),
-      lessThan(startup.indexOf('_trackSuccessfulProjectOpen();')),
+    expect(startup, contains('_completeEditorSessionAfterProjectLoad('));
+    final ready = _methodBody(
+      editor,
+      'Future<bool> _completeEditorSessionAfterProjectLoad(',
     );
     expect(
-      startup.indexOf('_editorSessionReady = true;'),
-      lessThan(startup.indexOf('await _flushPendingDesktopFinderDrops();')),
+      ready.indexOf('_editorSessionReady = true;'),
+      lessThan(ready.indexOf('_trackSuccessfulProjectOpen();')),
+    );
+    expect(
+      ready.indexOf('_editorSessionReady = true;'),
+      lessThan(ready.indexOf('await _flushPendingDesktopFinderDrops();')),
       reason: 'Queued imports must stay disabled until startup is complete.',
     );
     final analytics = _methodBody(editor, 'void _trackSuccessfulProjectOpen()');

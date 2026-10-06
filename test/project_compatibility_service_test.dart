@@ -715,6 +715,92 @@ void main() {
       }
     },
   );
+
+  test('undo history does not make a clean mix look unplayable', () {
+    final project = <String, dynamic>{
+      'name': 'Clean',
+      'tracks': <Object>[],
+      'undoHistory': <Object>[
+        <String, dynamic>{
+          'master': <String, dynamic>{
+            'effects': <String, dynamic>{
+              'effects': <Map<String, dynamic>>[
+                <String, dynamic>{
+                  'effectId': 'vst3:missing-test-plugin',
+                  'pluginOrigin': 'third_party',
+                  'displayName': 'Missing Test Plugin',
+                },
+              ],
+            },
+          },
+        },
+      ],
+    };
+
+    expect(ProjectCompatibilityService.inspect(project).dependencies, isEmpty);
+    expect(
+      ProjectCompatibilityService.isPlayableOnThisDevice(
+        sourceProject: project,
+        usingCompatibleAudio: false,
+        canHostExternalPlugins: true,
+        hasPlugin: (_) => false,
+        pluginCatalogReady: true,
+      ),
+      isTrue,
+    );
+  });
+
+  test('missing plug-in names skip known ids, blanks, and repeats', () {
+    final names = ProjectCompatibilityService.unknownPluginDisplayNames(
+      dependencies: <ProjectCompatibilityDependency>[
+        _dependency('vst3:ot', 'OTT'),
+        _dependency('vst3:missing', 'Missing Test Plugin'),
+        _dependency('vst3:again', 'missing test plugin'),
+        _dependency('vst3:blank-name', '   '),
+        _dependency('   ', '  '),
+        _dependency('au:known', 'Known Delay'),
+      ],
+      isKnown: (pluginId) => pluginId == 'vst3:ot' || pluginId == 'au:known',
+    );
+
+    expect(names, <String>['Missing Test Plugin', 'vst3:blank-name']);
+  });
+
+  test('plug-in name list keeps four names and counts the rest', () {
+    expect(
+      ProjectCompatibilityService.joinedPluginNames(<String>[
+        'A',
+        'B',
+        'C',
+        'D',
+      ]),
+      'A, B, C, D',
+    );
+    expect(
+      ProjectCompatibilityService.joinedPluginNames(<String>[
+        'A',
+        'B',
+        'C',
+        'D',
+        'E',
+        'F',
+      ]),
+      'A, B, C, D (+2)',
+    );
+    expect(
+      ProjectCompatibilityService.joinedPluginNames(const <String>[]),
+      isEmpty,
+    );
+  });
+}
+
+ProjectCompatibilityDependency _dependency(String pluginId, String displayName) {
+  return ProjectCompatibilityDependency(
+    key: pluginId,
+    scope: ProjectCompatibilityScope.master,
+    pluginId: pluginId,
+    displayName: displayName,
+  );
 }
 
 Map<String, dynamic> _sourceProject() => <String, dynamic>{

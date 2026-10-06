@@ -254,13 +254,18 @@ Future<bool> showAppConfirmDialog({
   String confirmLabel = 'Yes',
   String cancelLabel = 'No',
   IconData icon = Icons.graphic_eq_rounded,
+  bool barrierDismissible = true,
+  bool localizeText = true,
 }) async {
   if (!context.mounted) return false;
+  final titleText = localizeText ? L10n.translate(context, title) : title;
+  final messageText = localizeText ? L10n.translate(context, message) : message;
   final action = await showDialog<bool>(
     context: context,
+    barrierDismissible: barrierDismissible,
     barrierColor: Colors.black.withValues(alpha: 0.58),
     builder: (dialogContext) {
-      return MixroomShellDialog(
+      final dialog = MixroomShellDialog(
         maxWidth: 390,
         padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
         child: Column(
@@ -285,7 +290,7 @@ Future<bool> showAppConfirmDialog({
                 const SizedBox(width: 12),
                 Expanded(
                   child: Text(
-                    L10n.translate(context, title),
+                    titleText,
                     style: const TextStyle(
                       fontFamily: 'Pretendard',
                       color: Color(0xFFF4F4F4),
@@ -299,7 +304,7 @@ Future<bool> showAppConfirmDialog({
             ),
             const SizedBox(height: 14),
             Text(
-              L10n.translate(context, message),
+              messageText,
               style: TextStyle(
                 fontFamily: 'Pretendard',
                 color: Colors.white.withValues(alpha: 0.82),
@@ -330,6 +335,8 @@ Future<bool> showAppConfirmDialog({
           ],
         ),
       );
+      if (barrierDismissible) return dialog;
+      return PopScope(canPop: false, child: dialog);
     },
   );
   return action == true;

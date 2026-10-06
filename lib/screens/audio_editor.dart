@@ -4812,6 +4812,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   String _forkedFromProjectId = '';
   bool _sourceRequiresUnhostedPlugins = false;
   bool _pluginMixOpenBlocked = false;
+  bool _pluginMixNoticeQueued = false;
+  List<String> _pluginMixUnavailableNames = const <String>[];
+  String _blockedMixStartupStage = 'project_load';
+  int _blockedMixStartupAttempt = 0;
+  Stopwatch? _blockedMixStartupWatch;
+  AudioRouteSnapshotV2? _blockedMixStartupRouteSnapshot;
+  bool _blockedMixProjectLoadBegan = true;
   Future<bool>? _frozenMixPromptFuture;
   int _listenOnlyBaselineUndoDepth = 0;
   bool _listenOnlyInMemoryDirty = false;
@@ -6548,6 +6555,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   bool _instrumentCatalogReady = false;
   bool _instrumentPickerDialogOpen = false;
   List<Map<String, dynamic>> _desktopScannedPlugins = <Map<String, dynamic>>[];
+  Future<List<Map<String, dynamic>>>? _desktopPluginScanInFlight;
   List<Map<String, dynamic>> _desktopHostedInstrumentCatalog =
       <Map<String, dynamic>>[];
   bool _desktopHostedInstrumentCatalogReady = false;
@@ -8447,6 +8455,22 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   Future<List<Map<String, dynamic>>> _scanDesktopPlugins({
     bool forceRescan = false,
     bool includeHidden = false,
+  }) {
+    final scan = _scanDesktopPluginsUncoordinated(
+      forceRescan: forceRescan,
+      includeHidden: includeHidden,
+    );
+    _desktopPluginScanInFlight = scan;
+    return scan.whenComplete(() {
+      if (identical(_desktopPluginScanInFlight, scan)) {
+        _desktopPluginScanInFlight = null;
+      }
+    });
+  }
+
+  Future<List<Map<String, dynamic>>> _scanDesktopPluginsUncoordinated({
+    bool forceRescan = false,
+    bool includeHidden = false,
   }) async {
     if (!PlatformCapabilities.current.isDesktop ||
         !_platformCapabilities.externalPluginHosting) {
@@ -10114,6 +10138,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       projectLoadBegan = true;
       final projectLoaded = await _loadProjectIfAny();
       if (_pluginMixOpenBlocked) {
+        _blockedMixStartupStage = startupStage;
+        _blockedMixStartupAttempt = startupAttempt;
+        _blockedMixStartupWatch = startupTotal;
+        _blockedMixStartupRouteSnapshot = startupRouteSnapshot;
+        _blockedMixProjectLoadBegan = projectLoadBegan;
         if (mounted) {
           setState(() => _isLoadingNextScreen = false);
         }
@@ -10132,94 +10161,14 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         );
         return;
       }
-      if (!mounted) {
-        await _shutdownAudioEngineV2Aware();
-        return;
-      }
-      if (_isBluetoothV2Session && Platform.isIOS) {
-        startupStage = 'route_coordinator';
-        final coordinator = AudioRouteCoordinatorV2(
-          adapter: const MethodChannelAudioRouteAdapterV2(),
-          allowRecoveryGenerationSupersession: true,
-          onStateChanged: _handleAudioRouteCoordinatorStateV2,
-          onTransition: _handleAudioRouteTransitionV2,
-          onIntentInvalidated: _handleAudioRouteIntentInvalidatedV2,
-        );
-        _audioRouteCoordinatorV2 = coordinator;
-        final initialRoute = await coordinator.start();
-        if (!mounted) {
-          await _shutdownAudioEngineV2Aware();
-          return;
-        }
-        if (initialRoute.captureConsistency ==
-            AudioRouteCaptureConsistencyV2.unavailable) {
-          await _exitAfterUnsafeProjectOpen(
-            stage: startupStage,
-            attempt: startupAttempt,
-            elapsed: startupTotal.elapsed,
-            diagnosticCode: 'route_monitoring_unavailable',
-            routeSnapshot: initialRoute,
-            projectLoadBegan: projectLoadBegan,
-          );
-          return;
-        }
-        startupRouteSnapshot = initialRoute;
-        _v2UserVisibleOutputIdentity = _userVisibleOutputIdentityV2(
-          initialRoute,
-        );
-        await _refreshSystemSelectedRouteInfoV2();
-        if (_v2HardwareSettingsApplicationPending) {
-          _v2HardwareSettingsApplicationPending = false;
-          await _applyAudioEngineSettingsToNative(
-            reason: 'projectLoadDeferred',
-            notifyOnFailure: false,
-          );
-        }
-      }
-      if (!_isBluetoothV2Session) {
-        _scheduleRecordingInputPrewarm(reason: 'projectLoaded');
-      }
-      if (!mounted) return;
-      _editorSessionReady = true;
-      setState(() => _isLoadingNextScreen = false);
-      if (!_usingCompatibilityAudio) {
-        _scheduleProjectAutosave(debounce: const Duration(seconds: 3));
-      }
-      _trackSuccessfulProjectOpen();
-      unawaited(_flushDeferredAndroidRouteRefreshIfNeeded());
-      _logEditorStartupSummary(
-        stage: 'ready',
-        attempt: startupAttempt,
-        elapsed: startupTotal.elapsed,
-        diagnosticCode: 'ok',
-        routeSnapshot: startupRouteSnapshot,
+      final sessionReady = await _completeEditorSessionAfterProjectLoad(
+        startupStage: startupStage,
+        startupAttempt: startupAttempt,
+        startupTotal: startupTotal,
+        startupRouteSnapshot: startupRouteSnapshot,
         projectLoadBegan: projectLoadBegan,
       );
-      try {
-        await _flushPendingDesktopFinderDrops();
-        await _runInitialActionIfNeeded();
-        await _maybeShowDawOnboarding();
-      } catch (error, stackTrace) {
-        FlutterError.reportError(
-          FlutterErrorDetails(
-            exception: error,
-            stack: stackTrace,
-            library: 'audio editor post-startup UI',
-            context: ErrorDescription(
-              'while presenting the initial editor action',
-            ),
-          ),
-        );
-        unawaited(
-          CrashReportingService.instance.captureException(
-            error,
-            stackTrace: stackTrace,
-          ),
-        );
-        if (mounted) {
-          _showSmallNotice('Some editor services could not be initialized.');
-        }
-      }
+      if (!sessionReady) return;
     } catch (error, stackTrace) {
       FlutterError.reportError(
         FlutterErrorDetails(
@@ -10264,6 +10213,104 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         _editorStartupInFlight = false;
       }
     }
+  }
+
+  Future<bool> _completeEditorSessionAfterProjectLoad({
+    required String startupStage,
+    required int startupAttempt,
+    required Stopwatch startupTotal,
+    required AudioRouteSnapshotV2? startupRouteSnapshot,
+    required bool projectLoadBegan,
+  }) async {
+    if (!mounted) {
+      await _shutdownAudioEngineV2Aware();
+      return false;
+    }
+    if (_isBluetoothV2Session && Platform.isIOS) {
+      startupStage = 'route_coordinator';
+      final coordinator = AudioRouteCoordinatorV2(
+        adapter: const MethodChannelAudioRouteAdapterV2(),
+        allowRecoveryGenerationSupersession: true,
+        onStateChanged: _handleAudioRouteCoordinatorStateV2,
+        onTransition: _handleAudioRouteTransitionV2,
+        onIntentInvalidated: _handleAudioRouteIntentInvalidatedV2,
+      );
+      _audioRouteCoordinatorV2 = coordinator;
+      final initialRoute = await coordinator.start();
+      if (!mounted) {
+        await _shutdownAudioEngineV2Aware();
+        return false;
+      }
+      if (initialRoute.captureConsistency ==
+          AudioRouteCaptureConsistencyV2.unavailable) {
+        await _exitAfterUnsafeProjectOpen(
+          stage: startupStage,
+          attempt: startupAttempt,
+          elapsed: startupTotal.elapsed,
+          diagnosticCode: 'route_monitoring_unavailable',
+          routeSnapshot: initialRoute,
+          projectLoadBegan: projectLoadBegan,
+        );
+        return false;
+      }
+      startupRouteSnapshot = initialRoute;
+      _v2UserVisibleOutputIdentity = _userVisibleOutputIdentityV2(
+        initialRoute,
+      );
+      await _refreshSystemSelectedRouteInfoV2();
+      if (_v2HardwareSettingsApplicationPending) {
+        _v2HardwareSettingsApplicationPending = false;
+        await _applyAudioEngineSettingsToNative(
+          reason: 'projectLoadDeferred',
+          notifyOnFailure: false,
+        );
+      }
+    }
+    if (!_isBluetoothV2Session) {
+      _scheduleRecordingInputPrewarm(reason: 'projectLoaded');
+    }
+    if (!mounted) return false;
+    _editorSessionReady = true;
+    setState(() => _isLoadingNextScreen = false);
+    if (!_usingCompatibilityAudio) {
+      _scheduleProjectAutosave(debounce: const Duration(seconds: 3));
+    }
+    _trackSuccessfulProjectOpen();
+    unawaited(_flushDeferredAndroidRouteRefreshIfNeeded());
+    _logEditorStartupSummary(
+      stage: 'ready',
+      attempt: startupAttempt,
+      elapsed: startupTotal.elapsed,
+      diagnosticCode: 'ok',
+      routeSnapshot: startupRouteSnapshot,
+      projectLoadBegan: projectLoadBegan,
+    );
+    try {
+      await _flushPendingDesktopFinderDrops();
+      await _runInitialActionIfNeeded();
+      await _maybeShowDawOnboarding();
+    } catch (error, stackTrace) {
+      FlutterError.reportError(
+        FlutterErrorDetails(
+          exception: error,
+          stack: stackTrace,
+          library: 'audio editor post-startup UI',
+          context: ErrorDescription(
+            'while presenting the initial editor action',
+          ),
+        ),
+      );
+      unawaited(
+        CrashReportingService.instance.captureException(
+          error,
+          stackTrace: stackTrace,
+        ),
+      );
+      if (mounted) {
+        _showSmallNotice('Some editor services could not be initialized.');
+      }
+    }
+    return true;
   }
 
   Future<void> _enterEditorStartupFailure({
@@ -14776,7 +14823,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         _projectDir,
       );
       // Project opening never force-rescans every installed plug-in. A full
-      // rescan stays an explicit Plug-in Settings action. If this Mac has
+      // rescan stays an explicit Plugin Manager action. If this Mac has
       // never loaded a catalog, a cached scan is used so missing plugins
       // are not treated as available.
       final sourceInspect = ProjectCompatibilityService.inspect(
@@ -14817,6 +14864,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         _loadedOnce = false;
         _usingCompatibilityAudio = false;
         _pluginMixOpenBlocked = true;
+        _pluginMixUnavailableNames = _unknownThirdPartyPluginNames(
+          sourceInspect,
+        );
         _queuePluginMixUnavailableNotice();
         return false;
       }
@@ -15740,28 +15790,139 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     });
   }
 
+  List<String> _unknownThirdPartyPluginNames(
+    ProjectCompatibilityManifest inspected,
+  ) {
+    return ProjectCompatibilityService.unknownPluginDisplayNames(
+      dependencies: inspected.dependencies,
+      isKnown: _isKnownDesktopPluginId,
+    );
+  }
+
+  String _pluginMixUnavailableDesktopMessage(List<String> names) {
+    const withoutNames =
+        'This project uses plugins that are not in your plug-in list. Open Plugin Manager and choose Rescan. Mixroom will open the project if it finds them.';
+    if (names.isEmpty) return L10n.translate(context, withoutNames);
+    return L10n.translateWithParams(
+      context,
+      'This project uses plugins that are not in your plug-in list: {plugins}. Open Plugin Manager and choose Rescan. Mixroom will open the project if it finds them.',
+      <String, String>{
+        'plugins': ProjectCompatibilityService.joinedPluginNames(names),
+      },
+    );
+  }
+
   void _queuePluginMixUnavailableNotice() {
     // A desktop can host plugins, so the missing ones are most likely just
     // not in the scanned list yet. Mobile can only wait for a Prepare.
+    if (_pluginMixNoticeQueued) return;
+    _pluginMixNoticeQueued = true;
     final canHostPlugins = _platformCapabilities.externalPluginHosting;
+    final missingPluginNames = List<String>.from(_pluginMixUnavailableNames);
     WidgetsBinding.instance.addPostFrameCallback((_) async {
-      if (!mounted) return;
-      await showAppMessageDialog(
+      if (!mounted) {
+        _pluginMixNoticeQueued = false;
+        return;
+      }
+      if (!canHostPlugins) {
+        await showAppMessageDialog(
+          context: context,
+          title: L10n.translate(context, 'Mix not ready on this device'),
+          message: L10n.translate(
+            context,
+            'This project uses plugins that are not on this device. Open it once on the Mac that has those plugins and choose Prepare under Project Settings.',
+          ),
+          buttonLabel: L10n.translate(context, 'Back'),
+          icon: Icons.graphic_eq_rounded,
+        );
+        if (mounted) {
+          await _handleBackPressed();
+        }
+        return;
+      }
+      final openPluginManager = await showAppConfirmDialog(
         context: context,
         title: L10n.translate(context, 'Mix not ready on this device'),
-        message: L10n.translate(
-          context,
-          canHostPlugins
-              ? 'This project uses plugins that are not in your plug-in list. If they are installed, open Plug-in Settings, choose Rescan, then open the project again.'
-              : 'This project uses plugins that are not on this device. Open it once on the Mac that has those plugins and choose Prepare under Project Settings.',
-        ),
-        buttonLabel: L10n.translate(context, 'Back'),
+        message: _pluginMixUnavailableDesktopMessage(missingPluginNames),
+        confirmLabel: 'Plugin Manager',
+        cancelLabel: 'Back',
         icon: Icons.graphic_eq_rounded,
+        barrierDismissible: false,
+        localizeText: false,
       );
-      if (mounted) {
+      if (!mounted) return;
+      if (!openPluginManager) {
         await _handleBackPressed();
+        return;
       }
+      _pluginMixNoticeQueued = false;
+      if (mounted) {
+        setState(() => _isLoadingNextScreen = true);
+      }
+      await _showDesktopPluginManagerDialog();
+      if (!mounted) return;
+      await _retryBlockedProjectOpenAfterPluginManager();
     });
+  }
+
+  Future<void> _retryBlockedProjectOpenAfterPluginManager() async {
+    if (!mounted) return;
+    // Closing Plugin Manager while Rescan is still running used to reload
+    // the project against the old list, then let the scan replace that list.
+    final pendingPluginScan = _desktopPluginScanInFlight;
+    if (pendingPluginScan != null) {
+      try {
+        await pendingPluginScan;
+      } catch (error, stackTrace) {
+        debugPrint('Plug-in scan failed before retrying project open: $error');
+        unawaited(
+          CrashReportingService.instance.captureException(
+            error,
+            stackTrace: stackTrace,
+          ),
+        );
+      }
+    }
+    if (!mounted) return;
+    _editorStartupInFlight = true;
+    try {
+      if (mounted) {
+        setState(() => _isLoadingNextScreen = true);
+      }
+      _pluginMixOpenBlocked = false;
+      _projectLoadAttempted = false;
+      final projectLoaded = await _loadProjectIfAny();
+      if (!mounted) return;
+      if (_pluginMixOpenBlocked) {
+        if (mounted) {
+          setState(() => _isLoadingNextScreen = false);
+        }
+        return;
+      }
+      if (!projectLoaded || _projectLoadPublicationFailedClosed) {
+        await _exitAfterUnsafeProjectOpen(
+          stage: _blockedMixStartupStage,
+          attempt: _blockedMixStartupAttempt,
+          elapsed: (_blockedMixStartupWatch ?? (Stopwatch()..start())).elapsed,
+          diagnosticCode: _projectLoadPublicationFailedClosed
+              ? 'project_publication_failed_closed'
+              : 'project_restoration_failed',
+          routeSnapshot: _blockedMixStartupRouteSnapshot,
+          projectLoadBegan: _blockedMixProjectLoadBegan,
+        );
+        return;
+      }
+      final startupTotal = _blockedMixStartupWatch ?? (Stopwatch()..start());
+      await _completeEditorSessionAfterProjectLoad(
+        startupStage: _blockedMixStartupStage,
+        startupAttempt: _blockedMixStartupAttempt,
+        startupTotal: startupTotal,
+        startupRouteSnapshot: _blockedMixStartupRouteSnapshot,
+        projectLoadBegan: _blockedMixProjectLoadBegan,
+      );
+    } finally {
+      _editorStartupInFlight = false;
+    }
   }
 
   String? _frozenRowDescription(int row) {
