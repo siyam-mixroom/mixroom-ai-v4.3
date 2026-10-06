@@ -176,6 +176,39 @@ class DesktopPluginPrefs {
   }
 }
 
+/// Picks the plug-in list to keep after a scan.
+///
+/// A non-empty engine list wins. An empty engine list does not replace
+/// plug-ins the scan already showed, and it does not replace a saved list
+/// when the call failed before any candidate was checked.
+List<Map<String, dynamic>> resolveScannedPluginCatalog({
+  required List<Map<String, dynamic>> enginePlugins,
+  required List<Map<String, dynamic>> shownPlugins,
+  required bool progressReportedPlugins,
+  required bool lookedAtCandidates,
+}) {
+  if (enginePlugins.isNotEmpty) return enginePlugins;
+  final keepShown =
+      progressReportedPlugins ||
+      (!lookedAtCandidates && shownPlugins.isNotEmpty);
+  if (keepShown) return shownPlugins;
+  return enginePlugins;
+}
+
+/// A forced scan records a rescan time when it saved plug-ins, or when it
+/// really finished and found none. A failed call that returned nothing
+/// before checking any candidate does not.
+bool shouldRecordPluginRescan({
+  required bool forceRescan,
+  required bool savedPlugins,
+  required bool lookedAtCandidates,
+  required bool progressReportedPlugins,
+}) {
+  if (!forceRescan) return false;
+  if (savedPlugins) return true;
+  return lookedAtCandidates && !progressReportedPlugins;
+}
+
 class DesktopEditorPrefs {
   DesktopEditorPrefs._();
 
@@ -185,6 +218,8 @@ class DesktopEditorPrefs {
       'mixroom.desktop.slider_wheel_sensitivity.v1';
   static const String _sampleRootsKeyPrefix = 'mixroom.desktop.sample_roots.v1';
   static const String _pluginPrefsKeyPrefix = 'mixroom.desktop.plugins.v1';
+  static const String _devicePluginCatalogKey =
+      'mixroom.desktop.plugins.device.v1';
 
   static String _scope(String? userId) {
     final trimmed = (userId ?? '').trim();
@@ -395,44 +430,116 @@ class DesktopEditorPrefs {
 
   static Future<DesktopPluginPrefs> loadPluginPrefs(String? userId) async {
     final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(_pluginPrefsKey(userId));
-    if (raw == null || raw.trim().isEmpty) {
-      return const DesktopPluginPrefs(
-        favoritePluginIds: <String>{},
-        hiddenPluginIds: <String>{},
-        scanPaths: <String>[],
-        hostedWindowsDetached: false,
-      );
-    }
-    try {
-      final decoded = jsonDecode(raw);
-      if (decoded is! Map<String, dynamic>) {
-        return const DesktopPluginPrefs(
-          favoritePluginIds: <String>{},
-          hiddenPluginIds: <String>{},
-          scanPaths: <String>[],
-          hostedWindowsDetached: false,
+    final personal = _readPluginPrefsString(
+      prefs.getString(_pluginPrefsKey(userId)),
+    );
+    var device = _readPluginPrefsString(prefs.getString(_devicePluginCatalogKey));
+    if (!_deviceCatalogIsUsable(device)) {
+      final migrated = _richestLegacyPluginCatalog(prefs, personal);
+      if (_deviceCatalogIsUsable(migrated)) {
+        device = DesktopPluginPrefs(
+          favoritePluginIds: const <String>{},
+          hiddenPluginIds: const <String>{},
+          scanPaths: migrated.scanPaths,
+          cachedPlugins: migrated.cachedPlugins,
+          lastRescanAtMs: migrated.lastRescanAtMs,
         );
+        await _writeDevicePluginCatalog(prefs, device);
       }
-      return DesktopPluginPrefs.fromJson(decoded);
-    } catch (_) {
-      return const DesktopPluginPrefs(
-        favoritePluginIds: <String>{},
-        hiddenPluginIds: <String>{},
-        scanPaths: <String>[],
-        hostedWindowsDetached: false,
-      );
     }
+    return DesktopPluginPrefs(
+      favoritePluginIds: personal.favoritePluginIds,
+      hiddenPluginIds: personal.hiddenPluginIds,
+      scanPaths: device.scanPaths,
+      cachedPlugins: device.cachedPlugins,
+      hostedWindowsDetached: personal.hostedWindowsDetached,
+      lastRescanAtMs: device.lastRescanAtMs,
+    );
   }
 
   static Future<void> savePluginPrefs(
     String? userId,
-    DesktopPluginPrefs prefsValue,
-  ) async {
+    DesktopPluginPrefs prefsValue, {
+    bool allowEmptyCatalog = false,
+  }) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(
       _pluginPrefsKey(userId),
-      jsonEncode(prefsValue.toJson()),
+      jsonEncode(
+        DesktopPluginPrefs(
+          favoritePluginIds: prefsValue.favoritePluginIds,
+          hiddenPluginIds: prefsValue.hiddenPluginIds,
+          scanPaths: const <String>[],
+          hostedWindowsDetached: prefsValue.hostedWindowsDetached,
+        ).toJson(),
+      ),
     );
+
+    final existing = _readPluginPrefsString(
+      prefs.getString(_devicePluginCatalogKey),
+    );
+    if (prefsValue.cachedPlugins.isEmpty &&
+        !allowEmptyCatalog &&
+        existing.cachedPlugins.isNotEmpty) {
+      return;
+    }
+    await _writeDevicePluginCatalog(
+      prefs,
+      DesktopPluginPrefs(
+        favoritePluginIds: const <String>{},
+        hiddenPluginIds: const <String>{},
+        scanPaths: prefsValue.scanPaths,
+        cachedPlugins: prefsValue.cachedPlugins,
+        lastRescanAtMs: prefsValue.lastRescanAtMs,
+      ),
+    );
+  }
+
+  static bool _deviceCatalogIsUsable(DesktopPluginPrefs catalog) {
+    return catalog.cachedPlugins.isNotEmpty ||
+        catalog.lastRescanAtMs != null ||
+        catalog.scanPaths.isNotEmpty;
+  }
+
+  static DesktopPluginPrefs _richestLegacyPluginCatalog(
+    SharedPreferences prefs,
+    DesktopPluginPrefs currentPersonal,
+  ) {
+    var best = currentPersonal;
+    for (final key in prefs.getKeys()) {
+      if (!key.startsWith('$_pluginPrefsKeyPrefix.')) continue;
+      final candidate = _readPluginPrefsString(prefs.getString(key));
+      if (candidate.cachedPlugins.length > best.cachedPlugins.length) {
+        best = candidate;
+      }
+    }
+    return best;
+  }
+
+  static Future<void> _writeDevicePluginCatalog(
+    SharedPreferences prefs,
+    DesktopPluginPrefs catalog,
+  ) async {
+    await prefs.setString(
+      _devicePluginCatalogKey,
+      jsonEncode(catalog.toJson()),
+    );
+  }
+
+  static DesktopPluginPrefs _readPluginPrefsString(String? raw) {
+    const empty = DesktopPluginPrefs(
+      favoritePluginIds: <String>{},
+      hiddenPluginIds: <String>{},
+      scanPaths: <String>[],
+      hostedWindowsDetached: false,
+    );
+    if (raw == null || raw.trim().isEmpty) return empty;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return empty;
+      return DesktopPluginPrefs.fromJson(Map<String, dynamic>.from(decoded));
+    } catch (_) {
+      return empty;
+    }
   }
 }

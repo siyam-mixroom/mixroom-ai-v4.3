@@ -192,3 +192,31 @@ Map<String, dynamic> normalizeInstrumentPickerSpec(Map<String, dynamic> spec) {
   next['pickerCategory'] = instrumentPickerCategoryForSpec(next);
   return next;
 }
+
+String shortPluginFormatLabel(String? format) {
+  final trimmed = (format ?? '').trim();
+  if (trimmed.isEmpty) return '';
+  switch (trimmed.toLowerCase()) {
+    case 'audiounit':
+    case 'au':
+      return 'AU';
+    case 'vst3':
+      return 'VST3';
+    case 'vst':
+    case 'vst2':
+      return 'VST';
+    default:
+      return trimmed;
+  }
+}
+
+String instrumentPickerRowSubtitle({
+  required String categoryLabel,
+  required bool isExternalPlugin,
+  String? format,
+}) {
+  if (!isExternalPlugin) return categoryLabel;
+  final formatLabel = shortPluginFormatLabel(format);
+  if (formatLabel.isEmpty) return categoryLabel;
+  return '$categoryLabel · $formatLabel';
+}

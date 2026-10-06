@@ -60,4 +60,31 @@ void main() {
       expect(translated, entry.value, reason: 'Locale ${entry.key}.');
     }
   });
+
+  test('external plug-in rows show the format and built-ins do not', () {
+    expect(
+      instrumentPickerRowSubtitle(
+        categoryLabel: 'On Device',
+        isExternalPlugin: true,
+        format: 'AudioUnit',
+      ),
+      'On Device · AU',
+    );
+    expect(
+      instrumentPickerRowSubtitle(
+        categoryLabel: 'On Device',
+        isExternalPlugin: true,
+        format: 'VST3',
+      ),
+      'On Device · VST3',
+    );
+    expect(
+      instrumentPickerRowSubtitle(
+        categoryLabel: 'Keys',
+        isExternalPlugin: false,
+        format: 'AudioUnit',
+      ),
+      'Keys',
+    );
+  });
 }

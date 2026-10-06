@@ -1360,6 +1360,7 @@ class L10n {
       'Scroll Timeline Left': 'Scroll Timeline Left',
       'Scroll Timeline Right': 'Scroll Timeline Right',
       'Plugin Manager': 'Plugin Manager',
+      'Scanning plug-ins…': 'Scanning plug-ins…',
       'Rescan, favorite, or hide desktop plugins.':
           'Rescan, favorite, or hide desktop plugins.',
       'Desktop Diagnostics': 'Desktop Diagnostics',
@@ -3668,6 +3669,7 @@ class L10n {
       'Scroll Timeline Left': '타임라인 왼쪽으로 스크롤',
       'Scroll Timeline Right': '타임라인 오른쪽으로 스크롤',
       'Plugin Manager': '플러그인 관리자',
+      'Scanning plug-ins…': '플러그인 스캔 중…',
       'Rescan, favorite, or hide desktop plugins.':
           '데스크톱 플러그인을 다시 스캔하거나 즐겨찾기/숨김 처리합니다.',
       'Desktop Diagnostics': '데스크톱 진단',
@@ -5361,6 +5363,7 @@ class L10n {
       'Scroll Timeline Left': '时间线向左滚动',
       'Scroll Timeline Right': '时间线向右滚动',
       'Plugin Manager': '插件管理器',
+      'Scanning plug-ins…': '正在扫描插件…',
       'Rescan, favorite, or hide desktop plugins.': '重新扫描、收藏或隐藏桌面插件。',
       'Desktop Diagnostics': '桌面诊断',
       'Check audio device, CPU, buffer, and scan state.':
@@ -6947,6 +6950,7 @@ class L10n {
       'Scroll Timeline Left': 'タイムラインを左にスクロール',
       'Scroll Timeline Right': 'タイムラインを右にスクロール',
       'Plugin Manager': 'プラグインマネージャー',
+      'Scanning plug-ins…': 'プラグインをスキャン中…',
       'Rescan, favorite, or hide desktop plugins.':
           'デスクトッププラグインを再スキャン、お気に入り登録、非表示にします。',
       'Desktop Diagnostics': 'デスクトップ診断',

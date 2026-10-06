@@ -6568,6 +6568,16 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   Set<String> _desktopHiddenPluginIds = <String>{};
   List<String> _desktopPluginSearchPaths = <String>[];
   int? _desktopLastPluginRescanAtMs;
+  bool _desktopPluginScanInProgress = false;
+  int _desktopPluginScanCandidateCount = 0;
+  int _desktopPluginScanPluginsReported = 0;
+  String _desktopPluginScanCurrentName = '';
+  String _desktopPluginScanCurrentFormat = '';
+  int _desktopPluginScanFailureCount = 0;
+  bool _desktopPluginScanCancelRequested = false;
+  int _desktopPluginScanGeneration = 0;
+  StreamSubscription<Map<String, dynamic>>? _desktopPluginScanProgressSub;
+  StateSetter? _desktopPluginManagerModalSetter;
   final List<_ProjectLoadIssue> _projectLoadIssues = <_ProjectLoadIssue>[];
   final Map<String, _PreservedProjectTrack> _preservedProjectTracks =
       <String, _PreservedProjectTrack>{};
@@ -8483,6 +8493,15 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if (_platformCapabilities.supportedPluginFormats.isEmpty) {
       return const <Map<String, dynamic>>[];
     }
+    List<Map<String, dynamic>> visibleOf(
+      List<Map<String, dynamic>> plugins,
+    ) {
+      if (includeHidden) return plugins;
+      return plugins
+          .where((plugin) => plugin['hidden'] != true)
+          .toList(growable: false);
+    }
+
     final raw = forceRescan
         ? await JuceAudioEngine.rescanPlugins(
             searchPaths: _desktopPluginSearchPaths,
@@ -8490,24 +8509,155 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         : await JuceAudioEngine.scanPlugins(
             searchPaths: _desktopPluginSearchPaths,
           );
+    if (forceRescan && _desktopPluginScanCancelRequested) {
+      return visibleOf(_desktopScannedPlugins);
+    }
     final filtered = _applyDesktopPluginPreferences(raw);
-    final visible = includeHidden
-        ? filtered
-        : filtered
-              .where((plugin) => plugin['hidden'] != true)
-              .toList(growable: false);
-    if (!mounted) return visible;
-    setState(() {
-      _desktopScannedPlugins = filtered;
+    final reportedPlugins = _desktopPluginScanPluginsReported > 0;
+    final lookedAtCandidates = _desktopPluginScanCandidateCount > 0;
+    final resolved = _applyDesktopPluginPreferences(
+      resolveScannedPluginCatalog(
+        enginePlugins: filtered,
+        shownPlugins: _desktopScannedPlugins,
+        progressReportedPlugins: reportedPlugins,
+        lookedAtCandidates: lookedAtCandidates,
+      ),
+    );
+    final recordRescanTime = shouldRecordPluginRescan(
+      forceRescan: forceRescan,
+      savedPlugins: resolved.isNotEmpty,
+      lookedAtCandidates: lookedAtCandidates,
+      progressReportedPlugins: reportedPlugins,
+    );
+    void applyResolvedCatalog() {
+      _desktopScannedPlugins = resolved;
       _desktopPluginCatalogLoadAttempted = true;
-      if (forceRescan) {
+      if (recordRescanTime) {
         _desktopLastPluginRescanAtMs = DateTime.now().millisecondsSinceEpoch;
       }
-    });
-    if (forceRescan) {
-      unawaited(_persistDesktopPluginPrefs());
     }
-    return visible;
+
+    if (mounted) {
+      setState(applyResolvedCatalog);
+    } else {
+      applyResolvedCatalog();
+    }
+    if (recordRescanTime) {
+      await _persistDesktopPluginPrefs(allowEmptyCatalog: resolved.isEmpty);
+    } else if (resolved.isNotEmpty && (forceRescan || filtered.isNotEmpty)) {
+      await _persistDesktopPluginPrefs();
+    }
+    return visibleOf(resolved);
+  }
+
+  void _notifyDesktopPluginManagerModal() {
+    final setter = _desktopPluginManagerModalSetter;
+    if (setter == null) return;
+    try {
+      setter(() {});
+    } catch (_) {
+      _desktopPluginManagerModalSetter = null;
+    }
+  }
+
+  void _applyDesktopPluginScanProgress(Map<String, dynamic> event) {
+    if (!mounted || _desktopPluginScanCancelRequested) return;
+    final rawCount = event['scannedCount'];
+    final rawPlugin = event['plugin'];
+    setState(() {
+      if (rawCount is num) {
+        _desktopPluginScanCandidateCount = rawCount.toInt();
+      }
+      final currentName = event['currentPlugin']?.toString().trim() ?? '';
+      if (currentName.isNotEmpty) {
+        _desktopPluginScanCurrentName = currentName;
+      }
+      final currentFormat = event['format']?.toString().trim() ?? '';
+      if (currentFormat.isNotEmpty) {
+        _desktopPluginScanCurrentFormat = currentFormat;
+      }
+      if (rawPlugin is Map) {
+        final plugin = JuceAudioEngine.normalizeScannedPlugin(rawPlugin);
+        if (plugin != null) {
+          _desktopPluginScanPluginsReported += 1;
+          _desktopPluginScanCurrentName = plugin['name'] as String;
+          final rawFormat = (plugin['format'] as String?)?.trim() ?? '';
+          _desktopPluginScanCurrentFormat = rawFormat == 'AudioUnit'
+              ? 'AU'
+              : rawFormat;
+          final id = plugin['id'] as String;
+          _desktopScannedPlugins = _applyDesktopPluginPreferences(
+            <Map<String, dynamic>>[
+              ..._desktopScannedPlugins.where((entry) => entry['id'] != id),
+              plugin,
+            ],
+          );
+        }
+      }
+    });
+    _notifyDesktopPluginManagerModal();
+  }
+
+  Future<void> _beginDesktopPluginRescan() async {
+    if (_desktopPluginScanInProgress) return;
+    if (!PlatformCapabilities.current.isDesktop ||
+        !_platformCapabilities.externalPluginHosting) {
+      return;
+    }
+    final generation = ++_desktopPluginScanGeneration;
+    _desktopPluginScanCancelRequested = false;
+    final snapshot = _desktopScannedPlugins
+        .map((plugin) => Map<String, dynamic>.from(plugin))
+        .toList(growable: false);
+    if (mounted) {
+      setState(() {
+        _desktopPluginScanInProgress = true;
+        _desktopPluginScanCandidateCount = 0;
+        _desktopPluginScanPluginsReported = 0;
+        _desktopPluginScanCurrentName = '';
+        _desktopPluginScanCurrentFormat = '';
+      });
+    }
+    _notifyDesktopPluginManagerModal();
+    await _desktopPluginScanProgressSub?.cancel();
+    _desktopPluginScanProgressSub = JuceAudioEngine.pluginScanProgressEvents
+        .listen(_applyDesktopPluginScanProgress);
+    try {
+      await _scanDesktopPlugins(forceRescan: true, includeHidden: true);
+      if (!mounted || generation != _desktopPluginScanGeneration) return;
+      if (_desktopPluginScanCancelRequested) {
+        await _desktopPluginScanProgressSub?.cancel();
+        _desktopPluginScanProgressSub = null;
+        if (mounted) {
+          setState(() {
+            _desktopScannedPlugins = snapshot
+                .map((plugin) => Map<String, dynamic>.from(plugin))
+                .toList(growable: false);
+          });
+        }
+        await _refreshDesktopHostedInstrumentCatalog();
+        return;
+      }
+      final diagnostics = await JuceAudioEngine.getEngineDiagnostics();
+      if (!mounted || generation != _desktopPluginScanGeneration) return;
+      setState(() {
+        _desktopPluginScanFailureCount = diagnostics.pluginScanFailureCount;
+      });
+      await _refreshDesktopHostedInstrumentCatalog();
+    } finally {
+      if (generation == _desktopPluginScanGeneration) {
+        await _desktopPluginScanProgressSub?.cancel();
+        _desktopPluginScanProgressSub = null;
+        if (!_desktopPluginScanCancelRequested &&
+            _desktopScannedPlugins.isNotEmpty) {
+          await _persistDesktopPluginPrefs();
+        }
+        if (mounted) {
+          setState(() => _desktopPluginScanInProgress = false);
+        }
+        _notifyDesktopPluginManagerModal();
+      }
+    }
   }
 
   List<Map<String, dynamic>> _cachedDesktopPlugins({
@@ -10620,10 +10770,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       _desktopScannedPlugins = _applyDesktopPluginPreferences(
         pluginPrefs.cachedPlugins,
       );
-      _desktopPluginCatalogLoadAttempted =
-          _desktopScannedPlugins.isNotEmpty ||
-          pluginPrefs.lastRescanAtMs != null;
-      _desktopLastPluginRescanAtMs = pluginPrefs.lastRescanAtMs;
+      _desktopPluginCatalogLoadAttempted = _desktopScannedPlugins.isNotEmpty;
+      // A saved time with an empty list means the last scan was not stored.
+      // Ignore that time so the next open can restore the native cache.
+      _desktopLastPluginRescanAtMs = _desktopScannedPlugins.isEmpty
+          ? null
+          : pluginPrefs.lastRescanAtMs;
       _sampleBrowserRoots
         ..clear()
         ..addAll(sampleAccess.map((entry) => entry.path));
@@ -10638,6 +10790,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     await _restorePersistedSampleBrowserAccess(sampleAccess);
     await _ensureDefaultSampleBrowserRoots();
     await _refreshDesktopHostedInstrumentCatalog();
+    if (_platformCapabilities.externalPluginHosting &&
+        _platformCapabilities.supportedPluginFormats.isNotEmpty &&
+        _desktopScannedPlugins.isEmpty) {
+      await _scanDesktopPlugins();
+      await _refreshDesktopHostedInstrumentCatalog();
+    }
     if (pluginPrefs.hostedWindowsDetached) {
       await _persistDesktopPluginPrefs();
     }
@@ -10733,7 +10891,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     }
   }
 
-  Future<void> _persistDesktopPluginPrefs() async {
+  Future<void> _persistDesktopPluginPrefs({
+    bool allowEmptyCatalog = false,
+  }) async {
     if (!PlatformCapabilities.current.isDesktop) return;
     await DesktopEditorPrefs.savePluginPrefs(
       _currentOnboardingUserId(),
@@ -10747,6 +10907,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         hostedWindowsDetached: false,
         lastRescanAtMs: _desktopLastPluginRescanAtMs,
       ),
+      allowEmptyCatalog: allowEmptyCatalog,
     );
   }
 
@@ -13674,6 +13835,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if (PlatformCapabilities.current.isDesktop) {
       HardwareKeyboard.instance.removeHandler(_handleMacEditorKeyEvent);
       unawaited(JuceAudioEngine.setDesktopKeyboardMidiForwardingEnabled(false));
+      _desktopPluginScanCancelRequested = true;
+      unawaited(_desktopPluginScanProgressSub?.cancel());
+      _desktopPluginScanProgressSub = null;
+      unawaited(JuceAudioEngine.cancelPluginScan());
     }
     unawaited(_releaseAllDesktopMidiNotes());
     unawaited(_setIOSSystemGestureDeferral(false));
@@ -17785,7 +17950,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       return;
     }
 
-    await _scanDesktopPlugins(forceRescan: true, includeHidden: true);
+    await _beginDesktopPluginRescan();
     if (!mounted) return;
 
     final preservedIssues = _projectLoadIssues
@@ -35213,7 +35378,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
     final aName = ((a['name'] as String?) ?? '').trim().toLowerCase();
     final bName = ((b['name'] as String?) ?? '').trim().toLowerCase();
-    return aName.compareTo(bName);
+    final nameCompare = aName.compareTo(bName);
+    if (nameCompare != 0) return nameCompare;
+    return shortPluginFormatLabel(
+      a['format'] as String?,
+    ).compareTo(shortPluginFormatLabel(b['format'] as String?));
   }
 
   List<String> _instrumentPickerCategories() {
@@ -35352,7 +35521,15 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                       Text(
                         isLocked
                             ? L10n.translate(context, 'Upgrade plan')
-                            : _instrumentPickerCategoryLabel(context, category),
+                            : instrumentPickerRowSubtitle(
+                                categoryLabel: _instrumentPickerCategoryLabel(
+                                  context,
+                                  category,
+                                ),
+                                isExternalPlugin:
+                                    spec['isExternalPlugin'] == true,
+                                format: spec['format'] as String?,
+                              ),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
@@ -45199,7 +45376,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       ];
     });
     await _persistDesktopPluginPrefs();
-    await _scanDesktopPlugins(forceRescan: true, includeHidden: true);
+    await _beginDesktopPluginRescan();
     await _refreshDesktopHostedInstrumentCatalog();
   }
 
@@ -45212,25 +45389,17 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           .toList(growable: false);
     });
     await _persistDesktopPluginPrefs();
-    await _scanDesktopPlugins(forceRescan: true, includeHidden: true);
+    await _beginDesktopPluginRescan();
     await _refreshDesktopHostedInstrumentCatalog();
   }
 
   Future<void> _showDesktopPluginManagerDialog() async {
     if (!mounted || !PlatformCapabilities.current.isDesktop) return;
-    var currentPlugins = _cachedDesktopPlugins(includeHidden: true);
-    if (!mounted) return;
     String query = '';
     var filter = _DesktopPluginBrowserFilter.all;
-    var rescanning = false;
-    var scanFailureCount = 0;
-    var scannedCandidateCount = 0;
-    String currentScannedPlugin = '';
-    String currentScannedPluginFormat = '';
-    StreamSubscription<Map<String, dynamic>>? scanProgressSubscription;
 
     List<Map<String, dynamic>> filteredPlugins() {
-      return currentPlugins
+      return _desktopScannedPlugins
           .where((plugin) {
             final hidden = plugin['hidden'] == true;
             final favorite = plugin['favorite'] == true;
@@ -45265,13 +45434,21 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           .toList(growable: false);
     }
 
-    await showDialog<void>(
+    try {
+      await showDialog<void>(
       context: context,
       barrierDismissible: true,
       builder: (dialogContext) {
         return StatefulBuilder(
           builder: (context, setModalState) {
+            _desktopPluginManagerModalSetter = setModalState;
             final visiblePlugins = filteredPlugins();
+            final pluginCount = _desktopScannedPlugins.length;
+            final scanStatus = _desktopPluginScanInProgress
+                ? '$_desktopPluginScanCandidateCount scanned · $pluginCount found'
+                : _desktopLastPluginRescanAtMs == null
+                ? '$pluginCount cached plug-ins${_desktopPluginScanFailureCount > 0 ? ' - $_desktopPluginScanFailureCount failed validation' : ''}'
+                : '$pluginCount cached plug-ins${_desktopPluginScanFailureCount > 0 ? ' - $_desktopPluginScanFailureCount failed validation' : ''} - Last rescan ${DateTime.fromMillisecondsSinceEpoch(_desktopLastPluginRescanAtMs!).toLocal()}';
             return _buildDesktopPopupSurface(
               width: 780,
               height: 560,
@@ -45301,11 +45478,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                             ),
                             const SizedBox(height: 3),
                             Text(
-                              rescanning
-                                  ? '$scannedCandidateCount scanned · ${currentPlugins.length} found'
-                                  : _desktopLastPluginRescanAtMs == null
-                                  ? '${currentPlugins.length} cached plug-ins${scanFailureCount > 0 ? ' - $scanFailureCount failed validation' : ''}'
-                                  : '${currentPlugins.length} cached plug-ins${scanFailureCount > 0 ? ' - $scanFailureCount failed validation' : ''} - Last rescan ${DateTime.fromMillisecondsSinceEpoch(_desktopLastPluginRescanAtMs!).toLocal()}',
+                              scanStatus,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
@@ -45318,109 +45491,29 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                       ),
                       const SizedBox(width: 14),
                       TextButton.icon(
-                        onPressed: rescanning
-                            ? () => JuceAudioEngine.cancelPluginScan()
-                            : () async {
-                                await scanProgressSubscription?.cancel();
-                                setModalState(() {
-                                  rescanning = true;
-                                  scannedCandidateCount = 0;
-                                  currentScannedPlugin = '';
-                                  currentScannedPluginFormat = '';
-                                  currentPlugins = <Map<String, dynamic>>[];
-                                });
-                                scanProgressSubscription = JuceAudioEngine
-                                    .pluginScanProgressEvents
-                                    .listen((event) {
-                                      if (!context.mounted) return;
-                                      final rawCount = event['scannedCount'];
-                                      final rawPlugin = event['plugin'];
-                                      setModalState(() {
-                                        scannedCandidateCount = rawCount is num
-                                            ? rawCount.toInt()
-                                            : scannedCandidateCount;
-                                        currentScannedPlugin =
-                                            event['currentPlugin']
-                                                ?.toString()
-                                                .trim() ??
-                                            currentScannedPlugin;
-                                        currentScannedPluginFormat =
-                                            event['format']
-                                                ?.toString()
-                                                .trim() ??
-                                            currentScannedPluginFormat;
-                                        if (rawPlugin is Map) {
-                                          final plugin =
-                                              JuceAudioEngine.normalizeScannedPlugin(
-                                                rawPlugin,
-                                              );
-                                          if (plugin != null) {
-                                            currentScannedPlugin =
-                                                plugin['name'] as String;
-                                            final rawFormat =
-                                                (plugin['format'] as String?)
-                                                    ?.trim() ??
-                                                '';
-                                            currentScannedPluginFormat =
-                                                rawFormat == 'AudioUnit'
-                                                ? 'AU'
-                                                : rawFormat;
-                                            final id = plugin['id'] as String;
-                                            currentPlugins =
-                                                _applyDesktopPluginPreferences(
-                                                  <Map<String, dynamic>>[
-                                                    ...currentPlugins.where(
-                                                      (entry) =>
-                                                          entry['id'] != id,
-                                                    ),
-                                                    plugin,
-                                                  ],
-                                                );
-                                          }
-                                        }
-                                      });
-                                    });
-                                try {
-                                  final rescanned = await _scanDesktopPlugins(
-                                    forceRescan: true,
-                                    includeHidden: true,
-                                  );
-                                  if (!mounted) return;
-                                  final diagnostics =
-                                      await JuceAudioEngine.getEngineDiagnostics();
-                                  if (!mounted || !context.mounted) return;
-                                  setModalState(() {
-                                    currentPlugins = rescanned;
-                                    scanFailureCount =
-                                        diagnostics.pluginScanFailureCount;
-                                  });
-                                  await _refreshDesktopHostedInstrumentCatalog();
-                                } finally {
-                                  await scanProgressSubscription?.cancel();
-                                  scanProgressSubscription = null;
-                                  if (mounted && context.mounted) {
-                                    setModalState(() => rescanning = false);
-                                  }
-                                }
+                        onPressed: _desktopPluginScanInProgress
+                            ? () {
+                                _desktopPluginScanCancelRequested = true;
+                                unawaited(JuceAudioEngine.cancelPluginScan());
+                              }
+                            : () {
+                                unawaited(_beginDesktopPluginRescan());
                               },
                         icon: Icon(
-                          rescanning
+                          _desktopPluginScanInProgress
                               ? Icons.stop_circle_outlined
                               : Icons.refresh_rounded,
                         ),
                         label: Text(
-                          rescanning
+                          _desktopPluginScanInProgress
                               ? 'Cancel'
-                              : currentPlugins.isEmpty
+                              : _desktopScannedPlugins.isEmpty
                               ? 'Discover'
                               : 'Rescan',
                         ),
                       ),
                       IconButton(
                         onPressed: () {
-                          if (rescanning) {
-                            unawaited(JuceAudioEngine.cancelPluginScan());
-                          }
                           Navigator.of(dialogContext).pop();
                         },
                         icon: const Icon(
@@ -45432,7 +45525,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                   ),
                   AnimatedSwitcher(
                     duration: const Duration(milliseconds: 180),
-                    child: rescanning
+                    child: _desktopPluginScanInProgress
                         ? Padding(
                             key: const ValueKey<String>('plugin-scan-progress'),
                             padding: const EdgeInsets.only(top: 10),
@@ -45453,7 +45546,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                             key: ValueKey<String>('plugin-scan-idle'),
                           ),
                   ),
-                  if (rescanning && currentScannedPlugin.isNotEmpty) ...[
+                  if (_desktopPluginScanInProgress &&
+                      _desktopPluginScanCurrentName.isNotEmpty) ...[
                     const SizedBox(height: 10),
                     Row(
                       children: [
@@ -45469,7 +45563,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                         Flexible(
                           fit: FlexFit.loose,
                           child: Text(
-                            currentScannedPlugin,
+                            _desktopPluginScanCurrentName,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
@@ -45479,10 +45573,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                             ),
                           ),
                         ),
-                        if (currentScannedPluginFormat.isNotEmpty) ...[
+                        if (_desktopPluginScanCurrentFormat.isNotEmpty) ...[
                           const SizedBox(width: 7),
                           _buildDesktopPluginMetaChip(
-                            currentScannedPluginFormat,
+                            _desktopPluginScanCurrentFormat,
                           ),
                         ],
                       ],
@@ -45670,9 +45764,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                 onPressed: () async {
                                   await _addDesktopPluginSearchPath();
                                   if (!mounted) return;
-                                  setModalState(() {
-                                    currentPlugins = _desktopScannedPlugins;
-                                  });
+                                  setModalState(() {});
                                 },
                                 icon: const Icon(
                                   Icons.create_new_folder_rounded,
@@ -45734,10 +45826,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                             path,
                                           );
                                           if (!mounted) return;
-                                          setModalState(() {
-                                            currentPlugins =
-                                                _desktopScannedPlugins;
-                                          });
+                                          setModalState(() {});
                                         },
                                         child: Icon(
                                           Icons.close_rounded,
@@ -45770,7 +45859,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                       child: visiblePlugins.isEmpty
                           ? Center(
                               child: Text(
-                                rescanning
+                                _desktopPluginScanInProgress
                                     ? 'Scanning plugin folders…'
                                     : 'No plugins match this filter.',
                                 style: TextStyle(
@@ -45872,10 +45961,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                                   pluginId,
                                                 );
                                                 if (!mounted) return;
-                                                setModalState(() {
-                                                  currentPlugins =
-                                                      _desktopScannedPlugins;
-                                                });
+                                                setModalState(() {});
                                               },
                                         icon: Icon(
                                           favorite
@@ -45899,10 +45985,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                                   pluginId,
                                                 );
                                                 if (!mounted) return;
-                                                setModalState(() {
-                                                  currentPlugins =
-                                                      _desktopScannedPlugins;
-                                                });
+                                                setModalState(() {});
                                               },
                                         icon: Icon(
                                           hidden
@@ -45930,7 +46013,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         );
       },
     );
-    await scanProgressSubscription?.cancel();
+    } finally {
+      _desktopPluginManagerModalSetter = null;
+    }
   }
 
   Widget _buildDesktopPluginMetaChip(String label) {
@@ -46439,9 +46524,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   Widget _buildDesktopPluginManagerLauncher() {
     return _buildProjectSettingsActionCard(
       title: 'Plugin Manager',
-      subtitle: 'Rescan, favorite, or hide desktop plugins.',
+      subtitle: _desktopPluginScanInProgress
+          ? 'Scanning plug-ins…'
+          : 'Rescan, favorite, or hide desktop plugins.',
       trailing: _desktopScannedPlugins.isEmpty
-          ? 'Scan'
+          ? (_desktopPluginScanInProgress ? '…' : 'Scan')
           : '${_desktopScannedPlugins.length}',
       onTap: _showDesktopPluginManagerDialog,
     );

@@ -846,7 +846,11 @@ class _PianoRollEditorState extends State<PianoRollEditor>
       }
       final an = (a['name'] as String?) ?? '';
       final bn = (b['name'] as String?) ?? '';
-      return an.compareTo(bn);
+      final nameCompare = an.compareTo(bn);
+      if (nameCompare != 0) return nameCompare;
+      return shortPluginFormatLabel(
+        a['format'] as String?,
+      ).compareTo(shortPluginFormatLabel(b['format'] as String?));
     });
     return list;
   }
@@ -5466,6 +5470,16 @@ class _PianoRollEditorState extends State<PianoRollEditor>
                       final rowAccent = _instrumentVisualAccent(
                         _instrumentCategoryForSpec(spec),
                       );
+                      final formatSubtitle =
+                          spec['isExternalPlugin'] == true
+                          ? instrumentPickerRowSubtitle(
+                              categoryLabel: _instrumentCategoryLabel(
+                                _instrumentCategoryForSpec(spec),
+                              ),
+                              isExternalPlugin: true,
+                              format: spec['format'] as String?,
+                            )
+                          : null;
                       return Material(
                         color: Colors.transparent,
                         child: InkWell(
@@ -5496,18 +5510,45 @@ class _PianoRollEditorState extends State<PianoRollEditor>
                                 ),
                                 const SizedBox(width: 8),
                                 Expanded(
-                                  child: Text(
-                                    name,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      color: Colors.white,
-                                      fontFamily: 'Pretendard',
-                                      fontSize: 12.2,
-                                      fontWeight: selected
-                                          ? FontWeight.w800
-                                          : FontWeight.w600,
-                                    ),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        name,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: Colors.white,
+                                          fontFamily: 'Pretendard',
+                                          fontSize: 12.2,
+                                          fontWeight: selected
+                                              ? FontWeight.w800
+                                              : FontWeight.w600,
+                                        ),
+                                      ),
+                                      if (formatSubtitle != null &&
+                                          shortPluginFormatLabel(
+                                                spec['format'] as String?,
+                                              )
+                                              .isNotEmpty) ...[
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          formatSubtitle,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            color: Colors.white.withValues(
+                                              alpha: 0.62,
+                                            ),
+                                            fontFamily: 'Pretendard',
+                                            fontSize: 10.5,
+                                            fontWeight: FontWeight.w500,
+                                          ),
+                                        ),
+                                      ],
+                                    ],
                                   ),
                                 ),
                                 if (selected)

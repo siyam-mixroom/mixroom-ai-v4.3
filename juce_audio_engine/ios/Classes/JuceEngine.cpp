@@ -184,7 +184,6 @@ constexpr int kPluginCacheVersion = 2;
 
 #if JUCE_MAC && !JUCE_IOS
 constexpr int kPluginScannerTimeoutMs = 15000;
-constexpr int kPluginCacheCheckpointInterval = 20;
 
 bool scanPluginCandidateInChild(const juce::String &formatName,
                                 const juce::String &candidate,
@@ -8867,19 +8866,27 @@ bool JuceEngine::restoreCachedPluginList()
         return false;
 
     auto xml = juce::XmlDocument::parse(cacheFile);
-    if (xml == nullptr ||
-        !xml->hasTagName("KNOWNPLUGINS") ||
-        xml->getIntAttribute("mixroomCacheVersion") != kPluginCacheVersion)
+    if (xml == nullptr || !xml->hasTagName("KNOWNPLUGINS"))
     {
         juceLogToFlutter("Ignoring invalid desktop plugin cache");
         return false;
     }
 
     pluginList.recreateFromXml(*xml);
+    const auto restoredCount = pluginList.getTypes().size();
+    const auto hadPluginEntries = xml->getChildByName("PLUGIN") != nullptr;
+    if (restoredCount == 0 && hadPluginEntries)
+    {
+        juceLogToFlutter("Ignoring unreadable desktop plugin cache");
+        return false;
+    }
+
     juceLogToFlutter(
-        ("Restored " + juce::String(pluginList.getTypes().size()) +
+        ("Restored " + juce::String(restoredCount) +
          " plugins from desktop cache")
             .toRawUTF8());
+    if (xml->getIntAttribute("mixroomCacheVersion", 0) != kPluginCacheVersion)
+        persistPluginListCache();
     return true;
 }
 
@@ -9015,7 +9022,6 @@ void JuceEngine::performPluginScan(bool reuseUnchangedPlugins)
             candidates = filterMacVST3CandidatesForCurrentArchitecture(
                 candidates, pluginScanFailures);
 
-        int validatedSinceCheckpoint = 0;
         for (const auto &candidate : candidates)
         {
             if (pluginScanCancellationRequested.load(std::memory_order_relaxed))
@@ -9123,11 +9129,6 @@ void JuceEngine::performPluginScan(bool reuseUnchangedPlugins)
                 sendProgress("failed", nullptr);
             }
 
-            if (++validatedSinceCheckpoint >= kPluginCacheCheckpointInterval)
-            {
-                persistPluginListCache();
-                validatedSinceCheckpoint = 0;
-            }
         }
 
 #else
@@ -9142,6 +9143,17 @@ void JuceEngine::performPluginScan(bool reuseUnchangedPlugins)
             }
         }
 #endif
+    }
+
+    const auto scanCancelled =
+        pluginScanCancellationRequested.load(std::memory_order_relaxed);
+    if (scanCancelled)
+    {
+#if JUCE_MAC && !JUCE_IOS
+        if (!restoreCachedPluginList())
+            pluginList.clear();
+#endif
+        return;
     }
 
     if (reuseUnchangedPlugins)
