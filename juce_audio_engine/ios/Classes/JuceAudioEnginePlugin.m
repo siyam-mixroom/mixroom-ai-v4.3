@@ -6587,7 +6587,8 @@ static NSString *MixroomFlutterAssetRootPath(void) {
                source == nil ||
                ![source[@"uid"] isEqualToString:target[@"uid"]]) {
         diagnosticCode = @"route_unstable";
-    } else if (MixroomTransportIsBluetooth([target[@"transport"] unsignedIntValue]) &&
+    } else if (MixroomTransportIsBluetooth(
+                   [target[@"transport"] unsignedIntValue]) &&
                !followOutputSampleRate &&
                fabs(requestedRate - [target[@"sampleRateHz"] doubleValue]) >= 1.0) {
         diagnosticCode = @"unsupported_hardware_settings";
@@ -6640,9 +6641,7 @@ static NSString *MixroomFlutterAssetRootPath(void) {
             [openTarget[@"uid"] isEqualToString:target[@"uid"]];
         if (hardwareSettled) {
             target = openTarget;
-            if (followOutputSampleRate) {
-                effectiveRate = [target[@"sampleRateHz"] doubleValue];
-            }
+            effectiveRate = [target[@"sampleRateHz"] doubleValue];
             [JuceBridge beginMacOutputCallbackProofV2ObjC];
         }
         const BOOL opened = hardwareSettled && [JuceBridge
@@ -6719,9 +6718,8 @@ static NSString *MixroomFlutterAssetRootPath(void) {
                 MixroomCoreAudioDeviceInventory() ?: @[];
             NSDictionary *settledRestorePlan = MixroomOutputForUID(
                 settledRestorePlanInventory, source[@"uid"]);
-            const double restoreRate = followOutputSampleRate
-                ? [settledRestorePlan[@"sampleRateHz"] doubleValue]
-                : [source[@"sampleRateHz"] doubleValue];
+            const double restoreRate =
+                [settledRestorePlan[@"sampleRateHz"] doubleValue];
             if (restoreSettled) {
                 [JuceBridge beginMacOutputCallbackProofV2ObjC];
             }

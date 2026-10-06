@@ -17,12 +17,10 @@ void main() {
 
   setUpAll(() {
     editor = File('lib/screens/audio_editor.dart').readAsStringSync();
-    plugin = File(
-      'juce_audio_engine/ios/Classes/JuceAudioEnginePlugin.m',
-    ).readAsStringSync();
-    engine = File(
-      'juce_audio_engine/ios/Classes/JuceEngine.cpp',
-    ).readAsStringSync();
+    plugin = File('juce_audio_engine/ios/Classes/JuceAudioEnginePlugin.m')
+        .readAsStringSync();
+    engine = File('juce_audio_engine/ios/Classes/JuceEngine.cpp')
+        .readAsStringSync();
   });
 
   test('project loading and buffer edits keep iOS in automatic rate mode', () {
@@ -32,7 +30,9 @@ void main() {
       'Future<bool> _applyAudioEngineSettingsToNative({',
       'Future<bool> _prepareRecordingInputs({',
     );
-    expect(apply, contains('Platform.isIOS ? 0 : requestedSampleRate ?? 0'));
+    expect(apply, contains('!_useMacSampleRate'));
+    expect(apply, contains('requestedSampleRate'));
+    expect(apply, contains(': 0'));
     expect(apply, isNot(contains('Platform.isIOS ? _preferredDawSampleRate')));
   });
 
@@ -55,10 +55,25 @@ void main() {
       );
       expect(controls, contains("Platform.isIOS ? 'ios' : 'macos'"));
       expect(controls, contains("L10n.translate(context, 'Unavailable')"));
-      final iosReadOnly = controls.indexOf('if (Platform.isIOS ||');
-      final dropdown = controls.indexOf('DropdownButtonFormField<int>');
-      expect(iosReadOnly, isNonNegative);
-      expect(dropdown, greaterThan(iosReadOnly));
+      expect(controls, contains('InputDecorator('));
+      expect(controls, contains('_buildUseMacSampleRateSwitch'));
+      expect(controls, contains('_useMacSampleRate'));
+      expect(controls, contains('sampleRateChanged'));
+      expect(
+        editor,
+        contains("L10n.translate(context, 'Use Mac sample rate')"),
+      );
+      final sampleRate = controls.indexOf(
+        "labelText: L10n.translate(context, 'Sample Rate')",
+      );
+      final useMacSwitch = controls.indexOf('_buildUseMacSampleRateSwitch');
+      final bufferDropdown = controls.lastIndexOf(
+        'DropdownButtonFormField<int>',
+      );
+      expect(sampleRate, isNonNegative);
+      expect(useMacSwitch, isNonNegative);
+      expect(useMacSwitch, lessThan(sampleRate));
+      expect(bufferDropdown, greaterThan(sampleRate));
     },
   );
 

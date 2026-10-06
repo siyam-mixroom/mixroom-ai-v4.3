@@ -4490,6 +4490,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   static const Key _projectSettingsDesktopMidiSwitchKey = Key(
     'project_settings_desktop_midi_switch',
   );
+  static const Key _projectSettingsUseMacSampleRateSwitchKey = Key(
+    'project_settings_use_mac_sample_rate_switch',
+  );
   static const Key _projectSettingsAllowMultipleExpandedRowsSwitchKey = Key(
     'project_settings_allow_multiple_expanded_rows_switch',
   );
@@ -6335,6 +6338,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   static const List<int> _dawBufferSizeOptions = [64, 128, 256, 512, 1024];
   int _preferredDawSampleRate = 44100;
   bool _hasVerifiedDawSampleRate = false;
+  bool _useMacSampleRate = true;
   List<int> _availableDawSampleRates = const [];
   int _preferredDawBufferSize = 512;
   int _midiInputChannelFilter = 0;
@@ -15025,6 +15029,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           uiSettings?["sampleRate"],
         );
       }
+      _useMacSampleRate =
+          !Platform.isMacOS ||
+          ((uiSettings?["useMacSampleRate"] as bool?) ?? true);
       _preferredDawBufferSize = _normalizeDawBufferSize(
         uiSettings?["bufferSize"],
       );
@@ -18352,6 +18359,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         "metronomeEnabled": _metronomeEnabled,
         "metronomeVolume": _metronomeVolume,
         "sampleRate": _preferredDawSampleRate,
+        "useMacSampleRate": _useMacSampleRate,
         "bufferSize": _preferredDawBufferSize,
         "midiInputChannel": _midiInputChannelFilter,
         "loopEnabled": _loopEnabled,
@@ -47758,9 +47766,14 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           return true;
         }
         final result = await coordinator.configurePlaybackHardware(
-          // Apple platforms follow the active output for automatic changes.
-          // Only an explicit macOS sample-rate edit requests a hardware clock.
-          preferredSampleRateHz: Platform.isIOS ? 0 : requestedSampleRate ?? 0,
+          // Rate 0 follows the speaker. A chosen rate is sent only after the
+          // user turns off "Use Mac sample rate" and picks one.
+          preferredSampleRateHz:
+              Platform.isMacOS &&
+                  !_useMacSampleRate &&
+                  requestedSampleRate != null
+              ? requestedSampleRate
+              : 0,
           preferredBufferFrames: _preferredDawBufferSize,
         );
         if (result.diagnosticCode != 'stale_generation') {
@@ -48819,6 +48832,56 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     );
   }
 
+  Widget _buildUseMacSampleRateSwitch(bool controlsDisabled) {
+    final canChoose = _availableDawSampleRates.isNotEmpty;
+    final subtitle = _useMacSampleRate
+        ? 'Mixroom follows this speaker. Other apps keep the same rate.'
+        : canChoose
+        ? 'Choosing a rate below changes it for every app using this speaker.'
+        : 'This speaker only supports its current rate.';
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 1),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  L10n.translate(context, 'Use Mac sample rate'),
+                  style: const TextStyle(color: Colors.white, fontSize: 15),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  L10n.translate(context, subtitle),
+                  style: const TextStyle(
+                    color: Color(0xB8F4F4F4),
+                    fontSize: 12.2,
+                    height: 1.3,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 12),
+          CupertinoSwitch(
+            key: _projectSettingsUseMacSampleRateSwitchKey,
+            value: _useMacSampleRate,
+            activeTrackColor: const Color(0xFF1F89E3),
+            onChanged: controlsDisabled
+                ? null
+                : (value) {
+                    _setStateAndRefreshProjectSettings(() {
+                      _useMacSampleRate = value;
+                    });
+                    _scheduleProjectAutosave();
+                  },
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildDawAudioEngineSettingsControls() {
     if (!_supportsDawAudioEngineDeviceSettings) {
       return const SizedBox.shrink();
@@ -48846,8 +48909,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (Platform.isIOS ||
-            (Platform.isMacOS && _availableDawSampleRates.isEmpty))
+        if (Platform.isMacOS) ...[
+          _buildUseMacSampleRateSwitch(deviceControlsDisabled),
+          const SizedBox(height: 8),
+        ],
+        if (!Platform.isMacOS ||
+            _useMacSampleRate ||
+            _availableDawSampleRates.isEmpty)
           InputDecorator(
             key: ValueKey(
               '${Platform.isIOS ? 'ios' : 'macos'}-daw-sample-rate:${_hasVerifiedDawSampleRate ? _preferredDawSampleRate : 'unavailable'}',
@@ -48865,11 +48933,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         else
           DropdownButtonFormField<int>(
             key: ValueKey(
-              'daw-sample-rate:${Platform.isMacOS && !_hasVerifiedDawSampleRate ? 'unavailable' : _preferredDawSampleRate}',
+              'daw-sample-rate:${_hasVerifiedDawSampleRate ? _preferredDawSampleRate : 'unavailable'}',
             ),
-            initialValue: Platform.isMacOS && !_hasVerifiedDawSampleRate
-                ? null
-                : _preferredDawSampleRate,
+            initialValue: _hasVerifiedDawSampleRate
+                ? _preferredDawSampleRate
+                : null,
             hint: Text(
               L10n.translate(
                 context,
@@ -48883,18 +48951,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               labelText: L10n.translate(context, 'Sample Rate'),
             ),
             items:
-                (Platform.isMacOS
-                        ? ({
-                            ..._availableDawSampleRates,
-                            _preferredDawSampleRate,
-                          }.toList()..sort())
-                        : _dawSampleRateOptions)
+                ({..._availableDawSampleRates, _preferredDawSampleRate}.toList()
+                      ..sort())
                     .map(
                       (sampleRate) => DropdownMenuItem<int>(
                         value: sampleRate,
-                        enabled:
-                            !Platform.isMacOS ||
-                            _availableDawSampleRates.contains(sampleRate),
+                        enabled: _availableDawSampleRates.contains(sampleRate),
                         child: Text(
                           formatDawSampleRate(sampleRate),
                           style: const TextStyle(color: Colors.white),
@@ -48906,21 +48968,16 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                 ? null
                 : (sampleRate) async {
                     if (sampleRate == null ||
-                        (Platform.isMacOS &&
-                            !_availableDawSampleRates.contains(sampleRate)) ||
+                        !_availableDawSampleRates.contains(sampleRate) ||
                         (sampleRate == _preferredDawSampleRate &&
-                            (!Platform.isMacOS || _hasVerifiedDawSampleRate))) {
+                            _hasVerifiedDawSampleRate)) {
                       return;
                     }
                     final previous = _preferredDawSampleRate;
                     _setStateAndRefreshProjectSettings(() {
-                      if (Platform.isMacOS) {
-                        // Recreate the field while applying so a rejected choice
-                        // cannot remain in DropdownButtonFormField's own state.
-                        _hasVerifiedDawSampleRate = false;
-                      } else {
-                        _preferredDawSampleRate = sampleRate;
-                      }
+                      // Recreate the field while applying so a rejected choice
+                      // cannot remain in DropdownButtonFormField's own state.
+                      _hasVerifiedDawSampleRate = false;
                     });
                     final applied = await _applyAudioEngineSettingsToNative(
                       reason: 'sampleRateChanged',
@@ -48928,14 +48985,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                     );
                     if (applied) {
                       _scheduleProjectAutosave();
-                    } else if (mounted) {
+                    } else if (mounted && !_hasVerifiedDawSampleRate) {
                       _setStateAndRefreshProjectSettings(() {
-                        // A failed native edit may return a verified recovered
-                        // clock. Do not overwrite that readback with stale UI.
-                        if (!Platform.isMacOS &&
-                            _preferredDawSampleRate == sampleRate) {
-                          _preferredDawSampleRate = previous;
-                        }
+                        _preferredDawSampleRate = previous;
+                        _hasVerifiedDawSampleRate = true;
                       });
                     }
                   },

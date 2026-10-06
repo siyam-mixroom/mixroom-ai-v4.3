@@ -1334,6 +1334,13 @@ class L10n {
           'Allows Producer Capture to collect training sessions. Turn this off to prevent future capture; use the data-rights controls below to request deletion.',
       'Use Computer Keyboard as MIDI Input':
           'Use Computer Keyboard as MIDI Input',
+      'Use Mac sample rate': 'Use Mac sample rate',
+      'Mixroom follows this speaker. Other apps keep the same rate.':
+          'Mixroom follows this speaker. Other apps keep the same rate.',
+      'Choosing a rate below changes it for every app using this speaker.':
+          'Choosing a rate below changes it for every app using this speaker.',
+      'This speaker only supports its current rate.':
+          'This speaker only supports its current rate.',
       'Spacebar Stop Returns to Start': 'Spacebar Stop Returns to Start',
       'When stopping playback with Space, jump back to the point where playback started.':
           'When stopping playback with Space, jump back to the point where playback started.',
@@ -3636,6 +3643,12 @@ class L10n {
       'producer_training_consent_setting_body':
           '프로듀서 캡처에서 학습 세션을 수집하도록 허용합니다. 향후 캡처를 막으려면 끄고, 삭제 요청은 아래 데이터 권리 메뉴를 이용하세요.',
       'Use Computer Keyboard as MIDI Input': '컴퓨터 키보드를 MIDI 입력으로 사용',
+      'Use Mac sample rate': 'Mac 샘플 레이트 사용',
+      'Mixroom follows this speaker. Other apps keep the same rate.':
+          'Mixroom이 이 스피커의 레이트를 따릅니다. 다른 앱도 같은 레이트를 유지합니다.',
+      'Choosing a rate below changes it for every app using this speaker.':
+          '아래에서 레이트를 고르면 이 스피커를 쓰는 모든 앱의 레이트가 바뀝니다.',
+      'This speaker only supports its current rate.': '이 스피커는 현재 레이트만 지원합니다.',
       'Spacebar Stop Returns to Start': '스페이스바 정지 시 시작 위치로 돌아가기',
       'When stopping playback with Space, jump back to the point where playback started.':
           '스페이스바로 재생을 멈추면 재생을 시작했던 위치로 돌아갑니다.',
@@ -5324,6 +5337,12 @@ class L10n {
           '再次运行交互式 DAW 教程，回顾时间线、轨道、效果、自动化、AI 和导出流程。',
       'Show Producer Capture UI': '显示制作人采集界面',
       'Use Computer Keyboard as MIDI Input': '将电脑键盘用作 MIDI 输入',
+      'Use Mac sample rate': '使用 Mac 采样率',
+      'Mixroom follows this speaker. Other apps keep the same rate.':
+          'Mixroom 跟随此扬声器的采样率。其他应用也会保持同一采样率。',
+      'Choosing a rate below changes it for every app using this speaker.':
+          '在下方选择采样率会同时改变所有使用此扬声器的应用。',
+      'This speaker only supports its current rate.': '此扬声器只支持当前采样率。',
       'Spacebar Stop Returns to Start': '空格停止时返回起点',
       'When stopping playback with Space, jump back to the point where playback started.':
           '用空格停止播放时，跳回播放开始的位置。',
@@ -6903,6 +6922,12 @@ class L10n {
       'producer_training_consent_setting_body':
           'プロデューサーキャプチャによる学習セッションの収集を許可します。今後のキャプチャを止めるにはオフにし、削除申請は下のデータ権利メニューを利用してください。',
       'Use Computer Keyboard as MIDI Input': 'コンピューターキーボードをMIDI入力に使う',
+      'Use Mac sample rate': 'Macのサンプルレートを使う',
+      'Mixroom follows this speaker. Other apps keep the same rate.':
+          'Mixroomはこのスピーカーのレートに合わせます。他のアプリも同じレートのままです。',
+      'Choosing a rate below changes it for every app using this speaker.':
+          '下でレートを選ぶと、このスピーカーを使うすべてのアプリのレートが変わります。',
+      'This speaker only supports its current rate.': 'このスピーカーは現在のレートだけに対応しています。',
       'Spacebar Stop Returns to Start': 'スペース停止時に開始位置へ戻る',
       'When stopping playback with Space, jump back to the point where playback started.':
           'スペースキーで再生を停止したとき、再生を開始した位置へ戻ります。',

@@ -635,10 +635,9 @@ public:
         if (std::abs (getNominalSampleRate() - newSampleRate) < 1.0)
             return true;
 
-        return audioObjectSetProperty (deviceID, { kAudioDevicePropertyNominalSampleRate,
-                                                   kAudioObjectPropertyScopeGlobal,
-                                                   juceAudioObjectPropertyElementMain },
-                                       static_cast<Float64> (newSampleRate), err2log());
+        // The nominal rate belongs to the shared output device. Opening
+        // Mixroom must not switch the clock other apps are already using.
+        return false;
     }
 
     //==============================================================================

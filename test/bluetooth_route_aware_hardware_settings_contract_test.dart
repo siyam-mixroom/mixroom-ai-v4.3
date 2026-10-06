@@ -21,18 +21,14 @@ void main() {
 
   setUpAll(() {
     editor = File('lib/screens/audio_editor.dart').readAsStringSync();
-    coordinator = File(
-      'juce_audio_engine/lib/audio_route_coordinator_v2.dart',
-    ).readAsStringSync();
-    api = File(
-      'juce_audio_engine/lib/juce_audio_engine.dart',
-    ).readAsStringSync();
-    applePlugin = File(
-      'juce_audio_engine/ios/Classes/JuceAudioEnginePlugin.m',
-    ).readAsStringSync();
-    appleEngine = File(
-      'juce_audio_engine/ios/Classes/JuceEngine.cpp',
-    ).readAsStringSync();
+    coordinator = File('juce_audio_engine/lib/audio_route_coordinator_v2.dart')
+        .readAsStringSync();
+    api = File('juce_audio_engine/lib/juce_audio_engine.dart')
+        .readAsStringSync();
+    applePlugin = File('juce_audio_engine/ios/Classes/JuceAudioEnginePlugin.m')
+        .readAsStringSync();
+    appleEngine = File('juce_audio_engine/ios/Classes/JuceEngine.cpp')
+        .readAsStringSync();
     androidEngine = File(
       'juce_audio_engine/android/src/main/kotlin/com/mixroom/'
       'juce_audio_engine/JuceAudioEnginePlugin.kt',
@@ -140,8 +136,24 @@ void main() {
       expect(quiesce, isNonNegative);
       expect(settle, greaterThan(quiesce));
       expect(reopen, greaterThan(settle));
+      expect(
+        macSettings,
+        contains('sampleRate:followOutputSampleRate ? 0.0 : effectiveRate'),
+      );
+      expect(macSettings, contains('MixroomTransportIsBluetooth'));
       expect(macSettings, isNot(contains('sleep(')));
       expect(macSettings, isNot(contains('usleep(')));
+      final coreAudio = File(
+        'juce_audio_engine/android/src/main/cpp/juce/modules/'
+        'juce_audio_devices/native/juce_CoreAudio_mac.cpp',
+      ).readAsStringSync();
+      final nominalRate = _between(
+        coreAudio,
+        'bool setNominalSampleRate (double newSampleRate) const',
+        'String reopen (const BigInteger& ins, const BigInteger& outs, double newSampleRate, int bufferSizeSamples)',
+      );
+      expect(nominalRate, contains('return false;'));
+      expect(nominalRate, isNot(contains('AudioObjectSetProperty')));
     },
   );
 

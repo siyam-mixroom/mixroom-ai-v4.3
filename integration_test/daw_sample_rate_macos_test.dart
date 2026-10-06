@@ -133,7 +133,7 @@ void main() {
         );
         await tester.pump(const Duration(milliseconds: 500));
         expect(
-          find.byKey(ValueKey('daw-sample-rate:${hardwareRate.round()}')),
+          find.byKey(ValueKey('macos-daw-sample-rate:${hardwareRate.round()}')),
           findsOneWidget,
         );
         debugPrint('[PRO69] settings clock verified; checking audio meter');
@@ -188,7 +188,7 @@ void main() {
         );
         await tester.pump(const Duration(milliseconds: 500));
         expect(
-          find.byKey(ValueKey('daw-sample-rate:${hardwareRate.round()}')),
+          find.byKey(ValueKey('macos-daw-sample-rate:${hardwareRate.round()}')),
           findsOneWidget,
           reason:
               'Recording recovery must publish its verified clock to settings',
@@ -251,7 +251,7 @@ void main() {
           expect(rejected.diagnosticCode, 'unsupported_hardware_settings');
           expect(verifiedDawOutputSampleRate(rejected.snapshot), rate);
           debugPrint(
-            '[PRO69] hardware/device/graph=$rate buffer=$buffer; invalid request preserved clock',
+            '[PRO138] hardware/device/graph=$rate buffer=$buffer; invalid request preserved clock',
           );
         }
       } finally {
@@ -312,31 +312,11 @@ void main() {
           ),
         );
         await tester.pump(const Duration(milliseconds: 500));
-        final field = find.byKey(ValueKey('daw-sample-rate:$rate'));
+        final field = find.byKey(ValueKey('macos-daw-sample-rate:$rate'));
         expect(field, findsOneWidget);
-        final choices = selectableDawOutputSampleRates(
-          snapshot,
-          commonRates: const [44100, 48000, 88200, 96000],
-        );
-        if (choices.isEmpty) {
-          expect(tester.widget(field), isA<InputDecorator>());
-        } else {
-          final dropdown = tester.widget<DropdownButtonFormField<int>>(field);
-          // Inspect the underlying menu to ensure unsupported presets aren't offered.
-          final menu = tester.widget<DropdownButton<int>>(
-            find.descendant(
-              of: field,
-              matching: find.byType(DropdownButton<int>),
-            ),
-          );
-          expect(
-            menu.items!.where((item) => item.enabled).map((item) => item.value),
-            choices,
-          );
-          expect(dropdown.onChanged, isNotNull);
-        }
+        expect(tester.widget(field), isA<InputDecorator>());
         debugPrint(
-          '[PRO69] output=$rate changeable=${snapshot.outputs.single.sampleRateChangeable} choices=$choices',
+          '[PRO138] output=$rate changeable=${snapshot.outputs.single.sampleRateChangeable} readOnly=true',
         );
       } finally {
         await tester.pumpWidget(const SizedBox.shrink());
