@@ -6453,6 +6453,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   late final MixChangeHighlighter _mixHighlighter = MixChangeHighlighter();
   bool _chatWarm = false;
   bool _showDawOnboarding = false;
+  int? _outsideRowPointer;
+  Offset? _outsideRowDown;
+  bool _outsideRowArmed = false;
   int _dawOnboardingStepIndex = 0;
   Timer? _dawOnboardingAdvanceTimer;
   int? _dawTutorialRowIndex;
@@ -88256,6 +88259,46 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     }
   }
 
+  void _clearEditorOutsideRowPointer() {
+    _outsideRowPointer = null;
+    _outsideRowDown = null;
+    _outsideRowArmed = false;
+  }
+
+  void _onEditorOutsideRowPointerDown(PointerDownEvent event) {
+    if (_showDawOnboarding || _v3ExecutionInProgress) {
+      _clearEditorOutsideRowPointer();
+      return;
+    }
+    if (!_timelineController.hasClosableExpandedRows ||
+        _timelineController.hasRowDismissibleOverlay) {
+      _clearEditorOutsideRowPointer();
+      return;
+    }
+    _outsideRowPointer = event.pointer;
+    _outsideRowDown = event.position;
+    _outsideRowArmed = !_timelineController.pointerKeepsOpenRowChrome(
+      event.position,
+      event.viewId,
+    );
+  }
+
+  void _onEditorOutsideRowPointerUp(PointerUpEvent event) {
+    if (event.pointer != _outsideRowPointer) return;
+    final down = _outsideRowDown;
+    final armed = _outsideRowArmed;
+    _clearEditorOutsideRowPointer();
+    if (_showDawOnboarding || _v3ExecutionInProgress) return;
+    if (!armed || down == null) return;
+    if ((event.position - down).distance > kTouchSlop) return;
+    _timelineController.closeExpandedRowsForOutsideTap();
+  }
+
+  void _onEditorOutsideRowPointerCancel(PointerCancelEvent event) {
+    if (event.pointer != _outsideRowPointer) return;
+    _clearEditorOutsideRowPointer();
+  }
+
   @override
   Widget build(BuildContext context) {
     return Consumer<LocaleProvider>(
@@ -88347,7 +88390,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           },
           child: RepaintBoundary(
             key: _feedbackScreenshotBoundaryKey,
-            child: Stack(
+            child: Listener(
+              behavior: HitTestBehavior.deferToChild,
+              onPointerDown: _onEditorOutsideRowPointerDown,
+              onPointerUp: _onEditorOutsideRowPointerUp,
+              onPointerCancel: _onEditorOutsideRowPointerCancel,
+              child: Stack(
               clipBehavior: Clip.none,
               children: [
                 Positioned.fill(
@@ -88503,6 +88551,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                               _allowMultipleExpandedRows,
                                           expandRowsOnTrackSelect:
                                               _expandRowsOnTrackSelect,
+                                          suspendOutsideRowDismiss:
+                                              _showDawOnboarding ||
+                                              _v3ExecutionInProgress,
                                           controller: _timelineController,
                                           transportClockListenable:
                                               _transportClock,
@@ -91090,6 +91141,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                 if (_audioStartupFailed)
                   Positioned.fill(child: _buildAudioStartupRecoveryOverlay()),
               ],
+            ),
             ),
           ),
         );

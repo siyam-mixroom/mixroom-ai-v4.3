@@ -230,6 +230,13 @@ bool _rowHeaderIsSelected(WidgetTester tester, int row) {
   return semantics.hasFlag(SemanticsFlag.isSelected);
 }
 
+Future<void> _tapTimelineOutsideRows(WidgetTester tester) async {
+  final rect = tester.getRect(find.byType(AudioCanvasTimeline));
+  // The time ruler sits above every track panel.
+  await tester.tapAt(Offset(rect.right - 16, rect.top + 10));
+  await tester.pumpAndSettle();
+}
+
 Future<void> _tapRowHeader(WidgetTester tester, int row) async {
   await tester.tap(_rowHeaderFinder(row));
   await tester.pumpAndSettle();
@@ -617,6 +624,7 @@ Widget _buildHarness({
   bool useTabletDawLayout = false,
   bool allowMultipleExpandedRows = true,
   bool expandRowsOnTrackSelect = true,
+  bool suspendOutsideRowDismiss = false,
   int clipTopologyRevision = -1,
   int selectedClipIndex = -1,
   List<int> selectedClipIndices = const <int>[],
@@ -691,6 +699,7 @@ Widget _buildHarness({
           controller: controller,
           allowMultipleExpandedRows: allowMultipleExpandedRows,
           expandRowsOnTrackSelect: expandRowsOnTrackSelect,
+          suspendOutsideRowDismiss: suspendOutsideRowDismiss,
           rows: rows,
           trackGroups: trackGroupsOverride ?? const <TrackGroup>[],
           clips: clips,
@@ -4821,6 +4830,186 @@ void main() {
     await _tapRowHeader(tester, 0);
 
     expect(selectedRows, <int>[0, 0]);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('tapping outside the track panel closes it', (tester) async {
+    final rows = <TimelineRow>[
+      TimelineRow(rowId: 1, name: 'Drums', iconId: 0),
+      TimelineRow(rowId: 2, name: 'Bass', iconId: 0),
+    ];
+
+    await tester.pumpWidget(
+      _buildHarness(
+        clips: const <AudioTrack>[],
+        rowsOverride: rows,
+        useTabletDawLayout: true,
+        onMoveClipCommit: (_, __, ___) async {},
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('timeline_tablet_row_header_0')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('expanded_row_1')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('expanded_row_1')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('expanded_row_1')), findsOneWidget);
+
+    await _tapTimelineOutsideRows(tester);
+    expect(find.byKey(const ValueKey('expanded_row_1')), findsNothing);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('tapping another track name keeps open track panels', (
+    tester,
+  ) async {
+    final rows = <TimelineRow>[
+      TimelineRow(rowId: 1, name: 'Drums', iconId: 0),
+      TimelineRow(rowId: 2, name: 'Bass', iconId: 0),
+    ];
+
+    await tester.pumpWidget(
+      _buildHarness(
+        clips: const <AudioTrack>[],
+        rowsOverride: rows,
+        useTabletDawLayout: true,
+        allowMultipleExpandedRows: true,
+        onMoveClipCommit: (_, __, ___) async {},
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('timeline_tablet_row_header_0')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('timeline_tablet_row_header_1')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('expanded_row_1')), findsOneWidget);
+    expect(find.byKey(const ValueKey('expanded_row_2')), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('dragging on the song does not close the track panel', (
+    tester,
+  ) async {
+    final rows = <TimelineRow>[
+      TimelineRow(rowId: 1, name: 'Drums', iconId: 0),
+    ];
+
+    await tester.pumpWidget(
+      _buildHarness(
+        clips: const <AudioTrack>[],
+        rowsOverride: rows,
+        useTabletDawLayout: true,
+        onMoveClipCommit: (_, __, ___) async {},
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('timeline_tablet_row_header_0')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('expanded_row_1')), findsOneWidget);
+
+    final rect = tester.getRect(find.byType(AudioCanvasTimeline));
+    await tester.timedDragFrom(
+      Offset(rect.right - 40, rect.bottom - 40),
+      const Offset(-36, 0),
+      const Duration(milliseconds: 180),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('expanded_row_1')), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('outside tap keeps the recording track panel open', (
+    tester,
+  ) async {
+    final rows = <TimelineRow>[
+      TimelineRow(rowId: 1, name: 'Drums', iconId: 0),
+      TimelineRow(rowId: 2, name: 'Keys', iconId: 0),
+    ];
+
+    await tester.pumpWidget(
+      _buildHarness(
+        clips: const <AudioTrack>[],
+        rowsOverride: rows,
+        useTabletDawLayout: true,
+        allowMultipleExpandedRows: true,
+        isRecording: true,
+        recordingRowIndex: 0,
+        onMoveClipCommit: (_, __, ___) async {},
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('timeline_tablet_row_header_0')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('timeline_tablet_row_header_1')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('expanded_row_1')), findsOneWidget);
+    expect(find.byKey(const ValueKey('expanded_row_2')), findsOneWidget);
+
+    await _tapTimelineOutsideRows(tester);
+    expect(find.byKey(const ValueKey('expanded_row_1')), findsOneWidget);
+    expect(find.byKey(const ValueKey('expanded_row_2')), findsNothing);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('phone outside tap closes the track panel', (tester) async {
+    final rows = <TimelineRow>[
+      TimelineRow(rowId: 1, name: 'Drums', iconId: 0),
+    ];
+
+    await tester.pumpWidget(
+      _buildHarness(
+        clips: const <AudioTrack>[],
+        rowsOverride: rows,
+        onMoveClipCommit: (_, __, ___) async {},
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('timeline_row_header_0')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('expanded_row_1')), findsOneWidget);
+
+    await _tapTimelineOutsideRows(tester);
+    expect(find.byKey(const ValueKey('expanded_row_1')), findsNothing);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('outside tap stays quiet while row dismiss is suspended', (
+    tester,
+  ) async {
+    final rows = <TimelineRow>[
+      TimelineRow(rowId: 1, name: 'Drums', iconId: 0),
+    ];
+
+    await tester.pumpWidget(
+      _buildHarness(
+        clips: const <AudioTrack>[],
+        rowsOverride: rows,
+        useTabletDawLayout: true,
+        suspendOutsideRowDismiss: true,
+        onMoveClipCommit: (_, __, ___) async {},
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('timeline_tablet_row_header_0')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('expanded_row_1')), findsOneWidget);
+
+    await _tapTimelineOutsideRows(tester);
+    expect(find.byKey(const ValueKey('expanded_row_1')), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
   });

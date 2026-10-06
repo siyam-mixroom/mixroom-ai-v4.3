@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:ui';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
@@ -855,6 +856,7 @@ class AudioCanvasTimeline extends StatefulWidget {
   final double? tabletSidePanelWidth;
   final bool allowMultipleExpandedRows;
   final bool expandRowsOnTrackSelect;
+  final bool suspendOutsideRowDismiss;
   final String? Function(int row)? frozenRowDescription;
   final void Function(int row)? onFrozenRowInfoPressed;
 
@@ -1057,6 +1059,7 @@ class AudioCanvasTimeline extends StatefulWidget {
     this.tabletSidePanelWidth,
     this.allowMultipleExpandedRows = true,
     this.expandRowsOnTrackSelect = true,
+    this.suspendOutsideRowDismiss = false,
     this.frozenRowDescription,
     this.onFrozenRowInfoPressed,
   }) : super(key: key);
@@ -1373,6 +1376,61 @@ class AudioCanvasTimelineController {
   /// Scrolls vertically so [row] is on-screen when it is not hidden.
   void ensureRowVisible(int row) {
     _ensureRowVisible?.call(row);
+  }
+
+  bool Function()? _hasClosableExpandedRows;
+  bool Function()? _hasRowDismissibleOverlay;
+  bool Function(Offset globalPosition, int viewId)? _pointerKeepsOpenRowChrome;
+  VoidCallback? _closeExpandedRowsForOutsideTap;
+
+  void _bindRowOutsideDismiss({
+    required bool Function() hasClosableExpandedRows,
+    required bool Function() hasRowDismissibleOverlay,
+    required bool Function(Offset globalPosition, int viewId)
+    pointerKeepsOpenRowChrome,
+    required VoidCallback closeExpandedRowsForOutsideTap,
+  }) {
+    _hasClosableExpandedRows = hasClosableExpandedRows;
+    _hasRowDismissibleOverlay = hasRowDismissibleOverlay;
+    _pointerKeepsOpenRowChrome = pointerKeepsOpenRowChrome;
+    _closeExpandedRowsForOutsideTap = closeExpandedRowsForOutsideTap;
+  }
+
+  void _unbindRowOutsideDismiss({
+    required bool Function() hasClosableExpandedRows,
+    required bool Function() hasRowDismissibleOverlay,
+    required bool Function(Offset globalPosition, int viewId)
+    pointerKeepsOpenRowChrome,
+    required VoidCallback closeExpandedRowsForOutsideTap,
+  }) {
+    if (identical(_hasClosableExpandedRows, hasClosableExpandedRows)) {
+      _hasClosableExpandedRows = null;
+    }
+    if (identical(_hasRowDismissibleOverlay, hasRowDismissibleOverlay)) {
+      _hasRowDismissibleOverlay = null;
+    }
+    if (identical(_pointerKeepsOpenRowChrome, pointerKeepsOpenRowChrome)) {
+      _pointerKeepsOpenRowChrome = null;
+    }
+    if (identical(
+      _closeExpandedRowsForOutsideTap,
+      closeExpandedRowsForOutsideTap,
+    )) {
+      _closeExpandedRowsForOutsideTap = null;
+    }
+  }
+
+  bool get hasClosableExpandedRows => _hasClosableExpandedRows?.call() ?? false;
+
+  bool get hasRowDismissibleOverlay =>
+      _hasRowDismissibleOverlay?.call() ?? false;
+
+  bool pointerKeepsOpenRowChrome(Offset globalPosition, int viewId) {
+    return _pointerKeepsOpenRowChrome?.call(globalPosition, viewId) ?? false;
+  }
+
+  void closeExpandedRowsForOutsideTap() {
+    _closeExpandedRowsForOutsideTap?.call();
   }
 
   void _setHorizontalScrollbarState(TimelineHorizontalScrollbarState state) {
@@ -6409,6 +6467,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
       snapFollowPlayhead: _snapDesktopFollowPlayhead,
       ensureRowVisible: _ensureRowVisibleInViewport,
     );
+    _attachRowOutsideDismiss();
     _syncRowUiState();
     widget.externalSampleDragPassThrough?.addListener(
       _handleExternalSampleDragActivityChanged,
@@ -6491,6 +6550,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
       _publishTopControlsState();
     }
     if (!identical(oldWidget.controller, widget.controller)) {
+      _detachRowOutsideDismiss(oldWidget.controller);
       oldWidget.controller?._unbind(
         ensureRowExpanded: ensureRowExpanded,
         showMasterAutomationLane: showMasterAutomationLane,
@@ -6539,6 +6599,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
         snapFollowPlayhead: _snapDesktopFollowPlayhead,
         ensureRowVisible: _ensureRowVisibleInViewport,
       );
+      _attachRowOutsideDismiss();
     }
     final clipTopologyChanged =
         oldWidget.clips.length != widget.clips.length ||
@@ -6665,6 +6726,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     widget.externalSampleDragPassThrough?.removeListener(
       _handleExternalSampleDragActivityChanged,
     );
+    _detachRowOutsideDismiss();
     widget.controller?._unbind(
       ensureRowExpanded: ensureRowExpanded,
       showMasterAutomationLane: showMasterAutomationLane,
@@ -7144,6 +7206,124 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
       }
     }
     _syncVerticalScrollOffsetAfterGeometryChange();
+  }
+
+  int? _outsideRowPointer;
+  Offset? _outsideRowDown;
+  bool _outsideRowArmed = false;
+
+  void _attachRowOutsideDismiss([AudioCanvasTimelineController? controller]) {
+    (controller ?? widget.controller)?._bindRowOutsideDismiss(
+      hasClosableExpandedRows: _hasClosableExpandedRows,
+      hasRowDismissibleOverlay: _hasTimelineEscapeDismissibleOverlay,
+      pointerKeepsOpenRowChrome: _pointerKeepsOpenRowChrome,
+      closeExpandedRowsForOutsideTap: closeExpandedRowsForOutsideTap,
+    );
+  }
+
+  void _detachRowOutsideDismiss([AudioCanvasTimelineController? controller]) {
+    (controller ?? widget.controller)?._unbindRowOutsideDismiss(
+      hasClosableExpandedRows: _hasClosableExpandedRows,
+      hasRowDismissibleOverlay: _hasTimelineEscapeDismissibleOverlay,
+      pointerKeepsOpenRowChrome: _pointerKeepsOpenRowChrome,
+      closeExpandedRowsForOutsideTap: closeExpandedRowsForOutsideTap,
+    );
+  }
+
+  int? _recordingRowToKeepOpen() {
+    if (!widget.isRecording) return null;
+    final row = widget.recordingRowIndex;
+    if (row == null || row < 0 || row >= _rowExpanded.length) return null;
+    if (!_rowExpanded[row]) return null;
+    return row;
+  }
+
+  bool _hasClosableExpandedRows() {
+    final keep = _recordingRowToKeepOpen();
+    for (var i = 0; i < _rowExpanded.length; i++) {
+      if (_rowExpanded[i] && i != keep) return true;
+    }
+    return false;
+  }
+
+  bool _pointerKeepsOpenRowChrome(Offset globalPosition, int viewId) {
+    final result = HitTestResult();
+    GestureBinding.instance.hitTestInView(result, globalPosition, viewId);
+    for (final entry in result.path) {
+      if (entry.target is _RenderKeepOpenRowChrome) return true;
+    }
+    return false;
+  }
+
+  void closeExpandedRowsForOutsideTap() {
+    final keep = _recordingRowToKeepOpen();
+    var anyClosable = false;
+    for (var i = 0; i < _rowExpanded.length; i++) {
+      if (_rowExpanded[i] && i != keep) {
+        anyClosable = true;
+        break;
+      }
+    }
+    if (!anyClosable) return;
+    final oldExpanded = List<bool>.from(_rowExpanded);
+    setState(() {
+      for (var i = 0; i < _rowExpanded.length; i++) {
+        _rowExpanded[i] = oldExpanded[i] && i == keep;
+      }
+      if (_automationEditorRow != null &&
+          (_automationEditorRow! < 0 ||
+              _automationEditorRow! >= _rowExpanded.length ||
+              !_rowExpanded[_automationEditorRow!])) {
+        _automationEditorRow = null;
+        _automationEditorTargetId = null;
+      }
+      if (_automationTargetPickerRow != null &&
+          (_automationTargetPickerRow! < 0 ||
+              _automationTargetPickerRow! >= _rowExpanded.length ||
+              !_rowExpanded[_automationTargetPickerRow!])) {
+        _automationTargetPickerRow = null;
+      }
+    });
+    for (var i = 0; i < oldExpanded.length && i < _rowExpanded.length; i++) {
+      if (oldExpanded[i] == _rowExpanded[i]) continue;
+      widget.onRowExpansionChanged?.call(i, _rowExpanded[i]);
+      widget.onTutorialRowExpansionChanged?.call(i, _rowExpanded[i]);
+    }
+    _syncVerticalScrollOffsetAfterGeometryChange();
+  }
+
+  void _clearOutsideRowPointer() {
+    _outsideRowPointer = null;
+    _outsideRowDown = null;
+    _outsideRowArmed = false;
+  }
+
+  void _onOutsideRowPointerDown(PointerDownEvent event) {
+    if (widget.suspendOutsideRowDismiss ||
+        !_hasClosableExpandedRows() ||
+        _hasTimelineEscapeDismissibleOverlay()) {
+      _clearOutsideRowPointer();
+      return;
+    }
+    _outsideRowPointer = event.pointer;
+    _outsideRowDown = event.position;
+    _outsideRowArmed = !_pointerKeepsOpenRowChrome(event.position, event.viewId);
+  }
+
+  void _onOutsideRowPointerUp(PointerUpEvent event) {
+    if (event.pointer != _outsideRowPointer) return;
+    final down = _outsideRowDown;
+    final armed = _outsideRowArmed;
+    _clearOutsideRowPointer();
+    if (widget.suspendOutsideRowDismiss) return;
+    if (!armed || down == null) return;
+    if ((event.position - down).distance > kTouchSlop) return;
+    closeExpandedRowsForOutsideTap();
+  }
+
+  void _onOutsideRowPointerCancel(PointerCancelEvent event) {
+    if (event.pointer != _outsideRowPointer) return;
+    _clearOutsideRowPointer();
   }
 
   bool _hasTimelineEscapeDismissibleOverlay() {
@@ -11291,7 +11471,12 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   @override
   Widget build(BuildContext context) {
     _editorLayoutSpec = _EditorLayoutSpec.fromSize(MediaQuery.of(context).size);
-    return LayoutBuilder(
+    return Listener(
+      behavior: HitTestBehavior.deferToChild,
+      onPointerDown: _onOutsideRowPointerDown,
+      onPointerUp: _onOutsideRowPointerUp,
+      onPointerCancel: _onOutsideRowPointerCancel,
+      child: LayoutBuilder(
       builder: (context, rootConstraints) {
         final timelineWidth = rootConstraints.hasBoundedWidth
             ? rootConstraints.maxWidth
@@ -11506,6 +11691,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
           ),
         );
       },
+      ),
     );
   }
 
@@ -12071,7 +12257,8 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
           top: topY,
           width: viewportWidth,
           height: expandedHeight,
-          child: _ignoreDuringSampleDrag(
+          child: _KeepOpenRowChrome(
+            child: _ignoreDuringSampleDrag(
             Listener(
               behavior: HitTestBehavior.opaque,
               onPointerSignal: _onTimelinePointerSignal,
@@ -12098,6 +12285,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
                   ),
                 ),
               ),
+            ),
             ),
           ),
         ),
@@ -15263,7 +15451,8 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
             top: layout.top,
             width: dynamicWidth,
             height: layout.height,
-            child: Column(
+            child: _KeepOpenRowChrome(
+              child: Column(
               children: [
                 _buildOneTrackHeader(row, isSelected),
                 if (showsAutomationLane)
@@ -15316,6 +15505,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
                     child: _buildHeaderTabs(row),
                   ),
               ],
+              ),
             ),
           );
         }),
@@ -25801,5 +25991,24 @@ class _SelectionArmRingState extends State<_SelectionArmRing>
         ),
       ),
     );
+  }
+}
+
+class _KeepOpenRowChrome extends SingleChildRenderObjectWidget {
+  const _KeepOpenRowChrome({super.child});
+
+  @override
+  RenderObject createRenderObject(BuildContext context) {
+    return _RenderKeepOpenRowChrome();
+  }
+}
+
+class _RenderKeepOpenRowChrome extends RenderProxyBox {
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) {
+    if (!size.contains(position)) return false;
+    hitTestChildren(result, position: position);
+    result.add(BoxHitTestEntry(this, position));
+    return true;
   }
 }
