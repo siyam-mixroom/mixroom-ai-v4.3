@@ -193,6 +193,79 @@ bool shouldMidiClipLabelFollowInstrument({
   return normalizedLabel.isEmpty || normalizedLabel == instrumentName.trim();
 }
 
+bool _midiInstrumentParamsEqual(
+  Map<String, double> a,
+  Map<String, double> b,
+) {
+  if (a.length != b.length) return false;
+  for (final entry in a.entries) {
+    final value = b[entry.key];
+    if (value == null || (entry.value - value).abs() > 0.00001) return false;
+  }
+  return true;
+}
+
+@visibleForTesting
+class MidiClipDestinationInstrument {
+  final String instrumentId;
+  final String instrumentName;
+  final Map<String, double> instrumentParams;
+  final String hostedInstrumentStateBase64;
+  final String? nextLabel;
+
+  const MidiClipDestinationInstrument({
+    required this.instrumentId,
+    required this.instrumentName,
+    required this.instrumentParams,
+    required this.hostedInstrumentStateBase64,
+    required this.nextLabel,
+  });
+}
+
+@visibleForTesting
+MidiClipDestinationInstrument? midiClipInstrumentForDestinationRow({
+  required bool isMidi,
+  required bool rowChanged,
+  required bool destinationIsInstrumentLane,
+  required String clipInstrumentId,
+  required String clipInstrumentName,
+  required Map<String, double> clipInstrumentParams,
+  required String clipHostedInstrumentStateBase64,
+  required String clipLabel,
+  required String rowInstrumentId,
+  required String rowInstrumentName,
+  required Map<String, double> rowInstrumentParams,
+  required String rowHostedInstrumentStateBase64,
+}) {
+  if (!isMidi || !rowChanged || !destinationIsInstrumentLane) return null;
+  final nextId = rowInstrumentId.trim();
+  if (nextId.isEmpty) return null;
+  final nextName = rowInstrumentName.trim().isEmpty
+      ? nextId
+      : rowInstrumentName.trim();
+  final nextState = rowHostedInstrumentStateBase64.trim();
+  final sameInstrument =
+      clipInstrumentId.trim() == nextId &&
+      clipInstrumentName.trim() == nextName &&
+      clipHostedInstrumentStateBase64.trim() == nextState &&
+      _midiInstrumentParamsEqual(clipInstrumentParams, rowInstrumentParams);
+  if (sameInstrument) return null;
+  final followLabel = shouldMidiClipLabelFollowInstrument(
+    label: clipLabel,
+    instrumentName: clipInstrumentName,
+  );
+  final nextLabel = followLabel && clipLabel.trim() != nextName
+      ? nextName
+      : null;
+  return MidiClipDestinationInstrument(
+    instrumentId: nextId,
+    instrumentName: nextName,
+    instrumentParams: Map<String, double>.from(rowInstrumentParams),
+    hostedInstrumentStateBase64: nextState,
+    nextLabel: nextLabel,
+  );
+}
+
 @visibleForTesting
 String? audioEditorClipInspectorTargetAfterSelection({
   required String? currentTargetId,
@@ -28701,7 +28774,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         : '';
   }
 
-  Future<String> _captureHostedInstrumentStateForClip(AudioTrack clip) async {
+  Future<String> _captureHostedInstrumentStateForClip(
+    AudioTrack clip, {
+    bool syncLane = true,
+  }) async {
     if (!_hostedInstrumentStatePersistenceSupported ||
         !_clipUsesExternalPluginInstrument(clip) ||
         clip.engineClipId < 0) {
@@ -28714,11 +28790,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     final trimmed = state.trim();
     if (trimmed.isEmpty && clip.hostedInstrumentStateBase64.trim().isNotEmpty) {
       final existing = clip.hostedInstrumentStateBase64.trim();
-      _syncHostedInstrumentStateToLane(clip, existing);
+      if (syncLane) _syncHostedInstrumentStateToLane(clip, existing);
       return existing;
     }
     clip.hostedInstrumentStateBase64 = trimmed;
-    _syncHostedInstrumentStateToLane(clip, trimmed);
+    if (syncLane) _syncHostedInstrumentStateToLane(clip, trimmed);
     return clip.hostedInstrumentStateBase64;
   }
 
@@ -58665,7 +58741,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             break;
           }
 
-          bool anyApplied = false;
+          var appliedCount = 0;
+          var instrumentSwitchFailed = false;
           for (final clipIndex in clipIndices) {
             if (clipIndex < 0 || clipIndex >= _audioTracks.length) continue;
             final clip = _audioTracks[clipIndex];
@@ -58703,38 +58780,62 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             final startChanged = (nextStartMs - oldStartMs).abs() > 0.5;
             if (!rowChanged && !startChanged) continue;
 
-            await _undoManager.execute(
-              MoveClipAction(
-                tracks: _audioTracks,
-                originalIndex: clipIndex,
-                oldOffset: clip.offset,
-                oldRow: clip.rowIndex,
-                newOffset: nextStartMs / 1000.0,
-                newRow: nextRow,
-                oldAlignmentOffsetMs: explicitAlignmentOffsetMs == null
-                    ? null
-                    : clip.alignmentOffsetMs,
-                newAlignmentOffsetMs: explicitAlignmentOffsetMs,
-                onChange: () {
-                  clip.rowId = _rowIdAt(clip.rowIndex);
-                  unawaited(_syncClipTimingToEngine(clipIndex));
-                  _updateOverallDurationIfNeeded(
-                    changedClips: <AudioTrack>[clip],
-                  );
-                },
-              ),
+            final instrumentActions =
+                await _midiClipDestinationInstrumentActions(
+                  clipIndex: clipIndex,
+                  nextRow: nextRow,
+                  rowChanged: rowChanged,
+                );
+            final applied = await _runClipMoveActions(
+              <EditorUndoAction>[
+                MoveClipAction(
+                  tracks: _audioTracks,
+                  originalIndex: clipIndex,
+                  oldOffset: clip.offset,
+                  oldRow: clip.rowIndex,
+                  newOffset: nextStartMs / 1000.0,
+                  newRow: nextRow,
+                  oldAlignmentOffsetMs: explicitAlignmentOffsetMs == null
+                      ? null
+                      : clip.alignmentOffsetMs,
+                  newAlignmentOffsetMs: explicitAlignmentOffsetMs,
+                  onChange: () {
+                    clip.rowId = _rowIdAt(clip.rowIndex);
+                    if (_deferClipTimelineEngineSync) {
+                      _deferredClipTimelineSyncIndices.add(clipIndex);
+                      _updateOverallDurationIfNeeded(
+                        changedClips: <AudioTrack>[clip],
+                      );
+                      return;
+                    }
+                    unawaited(_syncClipTimingToEngine(clipIndex));
+                    _updateOverallDurationIfNeeded(
+                      changedClips: <AudioTrack>[clip],
+                    );
+                  },
+                ),
+                ...instrumentActions,
+              ],
+              description: 'Move clips',
+              switchedInstrument: instrumentActions.isNotEmpty,
             );
-            anyApplied = true;
+            if (applied) {
+              appliedCount += 1;
+            } else if (instrumentActions.isNotEmpty) {
+              instrumentSwitchFailed = true;
+            }
           }
 
-          if (!anyApplied) {
-            _showSmallNotice('Move made no changes.');
+          if (appliedCount == 0) {
+            if (!instrumentSwitchFailed) {
+              _showSmallNotice('Move made no changes.');
+            }
             break;
           }
 
           if (mounted) setState(() {});
           _showSmallNotice(
-            'Moved ${clipIndices.length} clip${clipIndices.length == 1 ? '' : 's'}.',
+            'Moved $appliedCount clip${appliedCount == 1 ? '' : 's'}.',
           );
           break;
         }
@@ -84204,10 +84305,256 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     );
   }
 
+  bool _isMidiRowInstrumentSwitchFailure(Object error) {
+    if (error is _EditorUndoCaptureRollbackException) return true;
+    return error is StateError &&
+        error.message == 'instrument_lane_engine_refresh_failed';
+  }
+
+  Future<void> _applyMidiClipInstrumentFromRow(
+    AudioTrack target, {
+    required List<MidiNote> notes,
+    required String instrumentId,
+    required String instrumentName,
+    required Map<String, double> instrumentParams,
+    required String hostedInstrumentStateBase64,
+  }) async {
+    final previousLiveId = _liveMidiEngineInstrumentId(target.instrumentId);
+    final previousState = target.hostedInstrumentStateBase64.trim();
+    final nextLiveId = _liveMidiEngineInstrumentId(instrumentId);
+    target.midiNotes = copyMidiNotesForEditing(notes);
+    _assignMidiClipInstrument(
+      target,
+      instrumentId: instrumentId,
+      instrumentName: instrumentName,
+      instrumentParams: instrumentParams,
+      syncLaneMetadata: false,
+    );
+    final nextState = hostedInstrumentStateBase64.trim();
+    target.hostedInstrumentStateBase64 = nextState;
+    var refreshed = await _refreshMidiClipEngineNow(target);
+    if (refreshed &&
+        nextState.isNotEmpty &&
+        _hostedInstrumentStatePersistenceSupported &&
+        _instrumentIdUsesExternalPlugin(instrumentId)) {
+      final applied = await _setMidiClipPluginStateWithoutLaneSync(
+        target,
+        nextState,
+      );
+      if (!applied) refreshed = false;
+    } else if (refreshed &&
+        nextState.isEmpty &&
+        previousState.isNotEmpty &&
+        previousLiveId.isNotEmpty &&
+        previousLiveId == nextLiveId) {
+      refreshed = await _reloadMidiTrackLive(target);
+    }
+    if (!refreshed) {
+      throw StateError('instrument_lane_engine_refresh_failed');
+    }
+    if (mounted) setState(() {});
+  }
+
+  Future<bool> _setMidiClipPluginStateWithoutLaneSync(
+    AudioTrack clip,
+    String stateBase64,
+  ) async {
+    final trimmed = stateBase64.trim();
+    clip.hostedInstrumentStateBase64 = trimmed;
+    if (trimmed.isEmpty ||
+        !_hostedInstrumentStatePersistenceSupported ||
+        !_clipUsesExternalPluginInstrument(clip) ||
+        clip.engineClipId < 0) {
+      return trimmed.isEmpty;
+    }
+    final applied = await runTimedNativeOperation<bool>(
+      'MIDI instrument state ${clip.instrumentId} clip=${clip.engineClipId}',
+      () => _runWithAndroidEngineCriticalSection(
+        () => JuceAudioEngine.setMidiClipPluginState(
+          clip.engineClipId,
+          stateBase64: trimmed,
+        ),
+      ),
+      timeout: _kProjectPluginStateRestoreTimeout,
+      logger: _isProjectLoading ? _projectLoadTrace : null,
+    );
+    return applied ?? false;
+  }
+
+  Future<List<EditorUndoAction>> _midiClipDestinationInstrumentActions({
+    required int clipIndex,
+    required int nextRow,
+    required bool rowChanged,
+  }) async {
+    if (!rowChanged || clipIndex < 0 || clipIndex >= _audioTracks.length) {
+      return const <EditorUndoAction>[];
+    }
+    if (nextRow < 0 || nextRow >= _rows.length) {
+      return const <EditorUndoAction>[];
+    }
+    final clip = _audioTracks[clipIndex];
+    final lane = _rows[nextRow];
+    if (!clip.isMidi ||
+        !lane.isInstrumentLane ||
+        lane.instrumentId.trim().isEmpty) {
+      return const <EditorUndoAction>[];
+    }
+    final oldHosted = await _captureHostedInstrumentStateForClip(
+      clip,
+      syncLane: false,
+    );
+    final nextName = lane.instrumentName.trim().isEmpty
+        ? _instrumentNameFromId(lane.instrumentId)
+        : lane.instrumentName.trim();
+    final switchTo = midiClipInstrumentForDestinationRow(
+      isMidi: true,
+      rowChanged: true,
+      destinationIsInstrumentLane: true,
+      clipInstrumentId: clip.instrumentId,
+      clipInstrumentName: clip.instrumentName,
+      clipInstrumentParams: clip.instrumentParams,
+      clipHostedInstrumentStateBase64: oldHosted,
+      clipLabel: clip.label,
+      rowInstrumentId: lane.instrumentId,
+      rowInstrumentName: nextName,
+      rowInstrumentParams: lane.instrumentParams,
+      rowHostedInstrumentStateBase64: lane.hostedInstrumentStateBase64,
+    );
+    if (switchTo == null) return const <EditorUndoAction>[];
+
+    final oldNotes = clip.midiNotes.map((note) => note.copy()).toList();
+    final oldParams = Map<String, double>.from(clip.instrumentParams);
+    final oldLabel = clip.label;
+    final actions = <EditorUndoAction>[
+      EditMidiClipAction(
+        tracks: _audioTracks,
+        originalIndex: clipIndex,
+        oldNotes: oldNotes,
+        newNotes: oldNotes.map((note) => note.copy()).toList(),
+        oldInstrumentId: clip.instrumentId,
+        oldInstrumentName: clip.instrumentName,
+        oldInstrumentParams: oldParams,
+        oldHostedInstrumentStateBase64: oldHosted,
+        newInstrumentId: switchTo.instrumentId,
+        newInstrumentName: switchTo.instrumentName,
+        newInstrumentParams: switchTo.instrumentParams,
+        newHostedInstrumentStateBase64: switchTo.hostedInstrumentStateBase64,
+        applyToClip:
+            (
+              target,
+              notesToApply,
+              nextInstrumentId,
+              nextInstrumentName,
+              nextParams,
+              hostedInstrumentStateBase64,
+            ) {
+              return _applyMidiClipInstrumentFromRow(
+                target,
+                notes: notesToApply,
+                instrumentId: nextInstrumentId,
+                instrumentName: nextInstrumentName,
+                instrumentParams: nextParams,
+                hostedInstrumentStateBase64: hostedInstrumentStateBase64,
+              );
+            },
+      ),
+    ];
+    final nextLabel = switchTo.nextLabel;
+    if (nextLabel != null) {
+      actions.add(
+        SetClipLabelAction(
+          tracks: _audioTracks,
+          originalIndex: clipIndex,
+          oldLabel: oldLabel,
+          newLabel: nextLabel,
+          applyToState: (target, label) {
+            target.label = label;
+            if (mounted) setState(() {});
+          },
+        ),
+      );
+    }
+    return actions;
+  }
+
+  Future<bool> _runClipMoveActions(
+    List<EditorUndoAction> actions, {
+    required String description,
+    required bool switchedInstrument,
+  }) async {
+    if (actions.isEmpty) return false;
+    _deferredClipTimelineSyncIndices.clear();
+    _deferClipTimelineEngineSync = true;
+    Object? failure;
+    StackTrace? failureTrace;
+    var switchFailed = false;
+    try {
+      if (actions.length == 1) {
+        await _undoManager.execute(actions.single);
+      } else {
+        await _undoManager.execute(CompoundUndoAction(description, actions));
+      }
+    } catch (error, stackTrace) {
+      failure = error;
+      failureTrace = stackTrace;
+      switchFailed =
+          switchedInstrument && _isMidiRowInstrumentSwitchFailure(error);
+      if (switchFailed) {
+        var rollbackIncomplete = false;
+        for (final action in actions.reversed) {
+          try {
+            await action.undo();
+          } catch (_) {
+            rollbackIncomplete = true;
+          }
+        }
+        if (rollbackIncomplete) {
+          failure = _EditorUndoCaptureRollbackException(error);
+        }
+      }
+    } finally {
+      _deferClipTimelineEngineSync = false;
+    }
+    await _syncDeferredClipTimelineBatchToEngine(
+      _deferredClipTimelineSyncIndices,
+    );
+    _deferredClipTimelineSyncIndices.clear();
+    if (switchFailed) {
+      if (mounted) {
+        _showSmallNotice('Could not switch instrument for this MIDI clip.');
+      }
+      if (failure is _EditorUndoCaptureRollbackException) {
+        Error.throwWithStackTrace(failure, failureTrace!);
+      }
+      return false;
+    }
+    if (failure != null) {
+      Error.throwWithStackTrace(failure, failureTrace!);
+    }
+    return true;
+  }
+
   Future<void> _handleMoveClips(List<TimelineClipMoveRequest> moves) async {
+    for (final move in moves) {
+      final clipIndex = move.clipIndex;
+      if (clipIndex < 0 || clipIndex >= _audioTracks.length) continue;
+      final clip = _audioTracks[clipIndex];
+      final nextRow = move.newRowIndex
+          .clamp(0, math.max(0, _rowCount - 1))
+          .toInt();
+      if (!_rowAllowsClipKind(nextRow, clip.clipKind)) {
+        _showSmallNotice(
+          clip.isMidi
+              ? 'MIDI clips belong on instrument lanes.'
+              : 'Audio clips cannot be placed on instrument lanes.',
+        );
+        return;
+      }
+    }
     final actions = <EditorUndoAction>[];
     final movesByIndex = <int, TimelineClipMoveRequest>{};
     final affectedFadeRowIds = <int>{};
+    var switchedInstrument = false;
     for (final move in moves) {
       final clipIndex = move.clipIndex;
       if (clipIndex < 0 || clipIndex >= _audioTracks.length) continue;
@@ -84259,29 +84606,30 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           },
         ),
       );
+      final instrumentActions = await _midiClipDestinationInstrumentActions(
+        clipIndex: clipIndex,
+        nextRow: nextRow,
+        rowChanged: rowChanged,
+      );
+      if (instrumentActions.isNotEmpty) switchedInstrument = true;
+      actions.addAll(instrumentActions);
     }
     actions.addAll(_buildCutOverlapTrimActions(movesByIndex));
     if (actions.isEmpty) return;
-    _deferredClipTimelineSyncIndices.clear();
-    _deferClipTimelineEngineSync = true;
-    try {
-      if (actions.length == 1) {
-        await _undoManager.execute(actions.first);
-      } else {
-        final description =
-            _normalizeProjectCrossfadeMode(_projectCrossfadeMode) == 'cut'
-            ? 'Move clips with cut'
-            : 'Move clips';
-        await _undoManager.execute(CompoundUndoAction(description, actions));
-      }
-    } finally {
-      _deferClipTimelineEngineSync = false;
-    }
-    await _syncDeferredClipTimelineBatchToEngine(
-      _deferredClipTimelineSyncIndices,
+    final description =
+        _normalizeProjectCrossfadeMode(_projectCrossfadeMode) == 'cut'
+        ? 'Move clips with cut'
+        : 'Move clips';
+    final applied = await _runClipMoveActions(
+      actions,
+      description: description,
+      switchedInstrument: switchedInstrument,
     );
-    _deferredClipTimelineSyncIndices.clear();
     await _syncClipFadesForRowsToEngine(affectedFadeRowIds);
+    if (!applied) {
+      if (mounted) setState(() {});
+      return;
+    }
     // Clip moves change rendered-plugin timing. Persist the final model only
     // after the native timeline batch has accepted the same move, so the
     // compatibility render and cloud bundle cannot retain the old position.
