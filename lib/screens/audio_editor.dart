@@ -39176,6 +39176,26 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                   ),
                 ),
               ),
+              const SizedBox(width: 8),
+              Text(
+                L10n.translate(context, 'FX Bypass'),
+                style: const TextStyle(
+                  fontFamily: 'Pretendard',
+                  color: Color(0xB8F4F4F4),
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Switch(
+                key: const ValueKey<String>('desktop_master_fx_bypass_switch'),
+                value: _globalFxBypass,
+                activeColor: Colors.orangeAccent,
+                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                onChanged: (v) async {
+                  await _toggleGlobalFxBypass(v);
+                },
+              ),
             ],
           ),
         ),
