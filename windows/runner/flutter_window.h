@@ -26,6 +26,10 @@ class FlutterWindow : public Win32Window {
                          LPARAM const lparam) noexcept override;
 
  private:
+  void ScheduleDisplayRecovery();
+  void OnDisplayRecoveryTimer();
+  void NotifyDisplayRecoveryFrame();
+
   // The project to run.
   flutter::DartProject project_;
 
@@ -33,7 +37,12 @@ class FlutterWindow : public Win32Window {
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
       open_file_channel_;
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
+      display_recovery_channel_;
   std::string initial_mixroom_path_;
+  // Two passes: an immediate redraw after the display settles, then one more
+  // in case the first vsync was still attached to the display that left.
+  int display_recovery_passes_remaining_ = 0;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

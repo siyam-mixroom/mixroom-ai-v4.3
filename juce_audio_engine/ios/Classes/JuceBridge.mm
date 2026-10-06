@@ -2410,6 +2410,41 @@ extern "C" void mixroomRequestHostedPluginAutomationForOwner(void *ownerHandle) 
     JuceEngine::get().requestHostedPluginAutomationForOwner(ownerHandle);
 }
 
+extern "C" void mixroomRepositionOffscreenHostedPluginWindows(void) {
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            mixroomRepositionOffscreenHostedPluginWindows();
+        });
+        return;
+    }
+    NSWindow *hostWindow = mixroomFindFlutterHostWindow();
+    if (hostWindow == nil) {
+        return;
+    }
+    for (NSWindow *window in NSApp.windows) {
+        if (window == hostWindow || !window.isVisible || window.isMiniaturized ||
+            window.isSheet) {
+            continue;
+        }
+        if (mixroomHostedPluginHelperForWindow(window) == nil) {
+            continue;
+        }
+        BOOL onVisibleScreen = NO;
+        for (NSScreen *screen in NSScreen.screens) {
+            NSRect intersection = NSIntersectionRect(window.frame, screen.visibleFrame);
+            if (!NSIsEmptyRect(intersection) && intersection.size.width > 1.0 &&
+                intersection.size.height > 1.0) {
+                onVisibleScreen = YES;
+                break;
+            }
+        }
+        if (onVisibleScreen) {
+            continue;
+        }
+        mixroomPositionHostedPluginWindowInHost(window, hostWindow, YES);
+    }
+}
+
 extern "C" void mixroomSetHostedPluginWindowDetachedForOwner(void *ownerHandle,
                                                              bool detached) {
     JuceEngine::get().setHostedPluginEditorDetachedForOwner(ownerHandle, detached);

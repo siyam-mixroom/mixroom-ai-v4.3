@@ -4,6 +4,12 @@
 
 #include "flutter/generated_plugin_registrant.h"
 
+namespace {
+
+constexpr UINT_PTR kDisplayRecoveryTimerId = 0x4D5252;
+
+}  // namespace
+
 FlutterWindow::FlutterWindow(const flutter::DartProject& project,
                              std::string initial_mixroom_path)
     : project_(project),
@@ -47,6 +53,11 @@ bool FlutterWindow::OnCreate() {
         result->NotImplemented();
       });
 
+  display_recovery_channel_ =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          flutter_controller_->engine()->messenger(), "mixroom/display_recovery",
+          &flutter::StandardMethodCodec::GetInstance());
+
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     this->Show();
   });
@@ -60,6 +71,11 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  if (GetHandle()) {
+    KillTimer(GetHandle(), kDisplayRecoveryTimerId);
+  }
+  display_recovery_passes_remaining_ = 0;
+  display_recovery_channel_.reset();
   open_file_channel_.reset();
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
@@ -68,10 +84,61 @@ void FlutterWindow::OnDestroy() {
   Win32Window::OnDestroy();
 }
 
+void FlutterWindow::ScheduleDisplayRecovery() {
+  HWND hwnd = GetHandle();
+  if (!hwnd) {
+    return;
+  }
+  display_recovery_passes_remaining_ = 2;
+  SetTimer(hwnd, kDisplayRecoveryTimerId, 80, nullptr);
+}
+
+void FlutterWindow::NotifyDisplayRecoveryFrame() {
+  if (!display_recovery_channel_) {
+    return;
+  }
+  display_recovery_channel_->InvokeMethod("requestFrame", nullptr);
+}
+
+void FlutterWindow::OnDisplayRecoveryTimer() {
+  HWND hwnd = GetHandle();
+  if (hwnd) {
+    KillTimer(hwnd, kDisplayRecoveryTimerId);
+  }
+  if (display_recovery_passes_remaining_ <= 0) {
+    return;
+  }
+  const bool first_pass = display_recovery_passes_remaining_ == 2;
+  display_recovery_passes_remaining_ -= 1;
+  if (first_pass) {
+    // Move first so the redraw lands on a monitor that still exists.
+    // Does not recreate the Flutter view or engine.
+    ClampToVisibleWorkAreaIfNeeded();
+    NotifyDisplayRecoveryFrame();
+  }
+  if (flutter_controller_) {
+    flutter_controller_->ForceRedraw();
+  }
+  if (display_recovery_passes_remaining_ > 0 && hwnd) {
+    SetTimer(hwnd, kDisplayRecoveryTimerId, 250, nullptr);
+  }
+}
+
 LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  // Run before Flutter handles the message. A display change can leave the
+  // window on a dead monitor with a blank surface until something paints.
+  // Our timer id has to be consumed here: Flutter may also observe WM_TIMER.
+  if (message == WM_TIMER && wparam == kDisplayRecoveryTimerId) {
+    OnDisplayRecoveryTimer();
+    return 0;
+  }
+  if (message == WM_DISPLAYCHANGE) {
+    ScheduleDisplayRecovery();
+  }
+
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =

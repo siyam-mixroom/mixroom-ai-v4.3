@@ -28,6 +28,33 @@ constexpr const wchar_t kGetPreferredBrightnessRegValue[] = L"AppsUseLightTheme"
 constexpr int kMinWindowWidth = 1180;
 constexpr int kMinWindowHeight = 720;
 
+struct VisibleMonitorSearch {
+  RECT window_rect;
+  bool intersects;
+};
+
+BOOL CALLBACK IntersectsVisibleMonitor(HMONITOR monitor,
+                                       HDC,
+                                       LPRECT,
+                                       LPARAM data) {
+  auto* search = reinterpret_cast<VisibleMonitorSearch*>(data);
+  MONITORINFO info;
+  info.cbSize = sizeof(MONITORINFO);
+  if (!GetMonitorInfo(monitor, &info)) {
+    return TRUE;
+  }
+  RECT intersection;
+  if (!IntersectRect(&intersection, &search->window_rect, &info.rcWork)) {
+    return TRUE;
+  }
+  if ((intersection.right - intersection.left) > 1 &&
+      (intersection.bottom - intersection.top) > 1) {
+    search->intersects = true;
+    return FALSE;
+  }
+  return TRUE;
+}
+
 // The number of Win32Window objects that currently exist.
 static int g_active_window_count = 0;
 
@@ -265,6 +292,83 @@ RECT Win32Window::GetClientArea() {
   RECT frame;
   GetClientRect(window_handle_, &frame);
   return frame;
+}
+
+bool Win32Window::ClampToVisibleWorkAreaIfNeeded() {
+  if (!window_handle_ || IsIconic(window_handle_)) {
+    return false;
+  }
+
+  RECT window_rect;
+  if (!GetWindowRect(window_handle_, &window_rect)) {
+    return false;
+  }
+
+  VisibleMonitorSearch search = {};
+  search.window_rect = window_rect;
+  EnumDisplayMonitors(nullptr, nullptr, IntersectsVisibleMonitor,
+                      reinterpret_cast<LPARAM>(&search));
+  if (search.intersects) {
+    return false;
+  }
+
+  const bool was_zoomed = IsZoomed(window_handle_) == TRUE;
+  if (was_zoomed) {
+    ShowWindow(window_handle_, SW_RESTORE);
+    if (!GetWindowRect(window_handle_, &window_rect)) {
+      return false;
+    }
+  }
+
+  HMONITOR monitor =
+      MonitorFromWindow(window_handle_, MONITOR_DEFAULTTONEAREST);
+  MONITORINFO info;
+  info.cbSize = sizeof(info);
+  if (!monitor || !GetMonitorInfo(monitor, &info)) {
+    return false;
+  }
+
+  const RECT work = info.rcWork;
+  const LONG work_width = work.right - work.left;
+  const LONG work_height = work.bottom - work.top;
+  if (work_width <= 1 || work_height <= 1) {
+    return false;
+  }
+
+  LONG width = window_rect.right - window_rect.left;
+  LONG height = window_rect.bottom - window_rect.top;
+  if (width > work_width) {
+    width = work_width;
+  }
+  if (height > work_height) {
+    height = work_height;
+  }
+
+  const UINT dpi = FlutterDesktopGetDpiForHWND(window_handle_);
+  const double scale_factor = dpi / 96.0;
+  const LONG min_width = Scale(kMinWindowWidth, scale_factor);
+  const LONG min_height = Scale(kMinWindowHeight, scale_factor);
+  if (work_width >= min_width && width < min_width) {
+    width = min_width;
+  }
+  if (work_height >= min_height && height < min_height) {
+    height = min_height;
+  }
+  if (width > work_width) {
+    width = work_width;
+  }
+  if (height > work_height) {
+    height = work_height;
+  }
+
+  const LONG x = work.left + (work_width - width) / 2;
+  const LONG y = work.top + (work_height - height) / 2;
+  SetWindowPos(window_handle_, nullptr, x, y, width, height,
+               SWP_NOZORDER | SWP_NOACTIVATE);
+  if (was_zoomed) {
+    ShowWindow(window_handle_, SW_MAXIMIZE);
+  }
+  return true;
 }
 
 HWND Win32Window::GetHandle() {

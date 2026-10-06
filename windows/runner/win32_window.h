@@ -56,6 +56,11 @@ class Win32Window {
   RECT GetClientArea();
 
  protected:
+  // If the window no longer intersects a monitor work area, move it onto the
+  // nearest monitor. Minimized windows are left alone. Returns true when the
+  // window was moved.
+  bool ClampToVisibleWorkAreaIfNeeded();
+
   // Processes and route salient window messages for mouse handling,
   // size change and DPI. Delegates handling of these to member overloads that
   // inheriting classes can handle.

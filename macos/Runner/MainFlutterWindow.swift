@@ -1,5 +1,13 @@
 import Cocoa
 import FlutterMacOS
+import juce_audio_engine
+
+private struct DisplayTopology: Equatable {
+  var displayIDs: [CGDirectDisplayID]
+  var frames: [NSRect]
+  var backingScale: CGFloat
+  var windowOnScreen: Bool
+}
 
 /// Transparent overlay that receives Finder file drags while letting normal
 /// mouse/trackpad events pass through to Flutter (`hitTest` returns nil).
@@ -98,6 +106,14 @@ class MainFlutterWindow: NSWindow {
   private var dropSurfaceView: FinderDropSurfaceView?
   private var cachedDragItems: [[String: Any]] = []
   private var lastDragUpdateUptime: TimeInterval = 0
+  private let displayRecoveryChannelName = "mixroom/display_recovery"
+  private var displayRecoveryChannel: FlutterMethodChannel?
+  private var displayRecoveryGeneration = 0
+  private var displayRecoveryAttempts = 0
+  private var isApplyingDisplayRecovery = false
+  private var displayLinkNeedsRebind = false
+  private var didExitFullScreenForDisplayRecovery = false
+  private var lastDisplayTopology: DisplayTopology?
   private let supportedAudioExtensions: Set<String> = [
     "wav",
     "wave",
@@ -136,6 +152,13 @@ class MainFlutterWindow: NSWindow {
     bindTrackpadTouchesChannelIfNeeded(flutterViewController: flutterViewController)
     installFinderDropSurface(on: flutterViewController.view)
     installTrackpadTouchProbe(on: flutterViewController.view)
+    bindDisplayRecoveryChannel(flutterViewController: flutterViewController)
+    lastDisplayTopology = currentDisplayTopology()
+    startDisplayRecoveryObservers()
+  }
+
+  deinit {
+    NotificationCenter.default.removeObserver(self)
   }
 
   override func sendEvent(_ event: NSEvent) {
@@ -394,5 +417,243 @@ class MainFlutterWindow: NSWindow {
 
   private func invokeFinderMethod(_ method: String, arguments: [String: Any]) {
     finderDropChannel?.invokeMethod(method, arguments: arguments)
+  }
+
+  private func bindDisplayRecoveryChannel(flutterViewController: FlutterViewController) {
+    if displayRecoveryChannel != nil {
+      return
+    }
+    displayRecoveryChannel = FlutterMethodChannel(
+      name: displayRecoveryChannelName,
+      binaryMessenger: flutterViewController.engine.binaryMessenger
+    )
+  }
+
+  private func startDisplayRecoveryObservers() {
+    let center = NotificationCenter.default
+    center.removeObserver(
+      self,
+      name: NSApplication.didChangeScreenParametersNotification,
+      object: nil
+    )
+    center.removeObserver(
+      self,
+      name: NSWindow.didChangeScreenNotification,
+      object: self
+    )
+    center.removeObserver(
+      self,
+      name: NSWindow.didChangeBackingPropertiesNotification,
+      object: self
+    )
+    center.addObserver(
+      self,
+      selector: #selector(handleDisplayConfigurationChanged(_:)),
+      name: NSApplication.didChangeScreenParametersNotification,
+      object: nil
+    )
+    center.addObserver(
+      self,
+      selector: #selector(handleDisplayConfigurationChanged(_:)),
+      name: NSWindow.didChangeScreenNotification,
+      object: self
+    )
+    center.addObserver(
+      self,
+      selector: #selector(handleDisplayConfigurationChanged(_:)),
+      name: NSWindow.didChangeBackingPropertiesNotification,
+      object: self
+    )
+  }
+
+  @objc private func handleDisplayConfigurationChanged(_ notification: Notification) {
+    if isApplyingDisplayRecovery {
+      return
+    }
+    scheduleDisplayRecovery()
+  }
+
+  /// Wait until AppKit has finished moving the window, then paint again.
+  /// Unplugging a display can deliver `didChangeScreen` while `window.screen`
+  /// is still nil. Flutter unregisters its display link in that moment and
+  /// does not present another frame until a later screen notification arrives
+  /// with a real screen. The view controller created in `awakeFromNib` stays
+  /// in place; this path never builds a new FlutterEngine.
+  private func scheduleDisplayRecovery(after delay: TimeInterval = 0.08, resetAttempts: Bool = true) {
+    if resetAttempts {
+      displayRecoveryAttempts = 0
+    }
+    displayRecoveryGeneration += 1
+    let generation = displayRecoveryGeneration
+    DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+      guard let self = self, generation == self.displayRecoveryGeneration else { return }
+      self.recoverFromDisplayChange()
+    }
+  }
+
+  private func recoverFromDisplayChange() {
+    if NSScreen.screens.isEmpty {
+      displayLinkNeedsRebind = true
+      retryDisplayRecoveryOrGiveUp(reason: "no screens")
+      return
+    }
+
+    let offscreen = !frameIntersectsVisibleScreen(frame)
+    // Fullscreen on the display that left can keep styleMask.fullScreen after
+    // the screen is already gone. clamp cannot move the window in that state,
+    // so do not rebind or log success until AppKit has actually left fullscreen.
+    if offscreen && styleMask.contains(.fullScreen) && !isMiniaturized {
+      displayLinkNeedsRebind = true
+      if !didExitFullScreenForDisplayRecovery {
+        didExitFullScreenForDisplayRecovery = true
+        isApplyingDisplayRecovery = true
+        toggleFullScreen(nil)
+        isApplyingDisplayRecovery = false
+      }
+      retryDisplayRecoveryOrGiveUp(reason: "fullscreen window is offscreen")
+      return
+    }
+
+    if offscreen {
+      isApplyingDisplayRecovery = true
+      clampOntoVisibleScreenIfNeeded()
+      isApplyingDisplayRecovery = false
+    }
+
+    // Do not tell Flutter the screen changed until AppKit has attached this
+    // window to a live display. A notification while `screen` is nil makes
+    // Flutter drop the display link and keep the last blank frame.
+    if screen == nil {
+      displayLinkNeedsRebind = true
+      retryDisplayRecoveryOrGiveUp(reason: "window.screen is nil")
+      return
+    }
+
+    let topology = currentDisplayTopology()
+    if lastDisplayTopology == topology && !offscreen && !displayLinkNeedsRebind {
+      displayRecoveryAttempts = 0
+      return
+    }
+
+    isApplyingDisplayRecovery = true
+    defer { isApplyingDisplayRecovery = false }
+
+    rebindFlutterDisplayLink()
+    refreshFlutterSurface()
+    JuceAudioEnginePluginSwift.repositionOffscreenHostedPluginWindows()
+    requestDesktopDisplayRecoveryFrame()
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+      self?.requestDesktopDisplayRecoveryFrame()
+    }
+    lastDisplayTopology = currentDisplayTopology()
+    displayLinkNeedsRebind = false
+    didExitFullScreenForDisplayRecovery = false
+    displayRecoveryAttempts = 0
+    NSLog("Mixroom display recovery: rebound Flutter surface")
+  }
+
+  private func retryDisplayRecoveryOrGiveUp(reason: String) {
+    if displayRecoveryAttempts < 12 {
+      displayRecoveryAttempts += 1
+      scheduleDisplayRecovery(after: 0.1, resetAttempts: false)
+      return
+    }
+    // Allow the next display change to try leaving fullscreen again.
+    didExitFullScreenForDisplayRecovery = false
+    NSLog("Mixroom display recovery: gave up (\(reason))")
+  }
+
+  private func currentDisplayTopology() -> DisplayTopology {
+    let screens = NSScreen.screens
+    return DisplayTopology(
+      displayIDs: screens.map { displayID(for: $0) },
+      frames: screens.map { $0.frame },
+      backingScale: backingScaleFactor,
+      windowOnScreen: frameIntersectsVisibleScreen(frame)
+    )
+  }
+
+  private func displayID(for screen: NSScreen) -> CGDirectDisplayID {
+    let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
+    return number?.uint32Value ?? 0
+  }
+
+  private func frameIntersectsVisibleScreen(_ rect: NSRect) -> Bool {
+    for screen in NSScreen.screens {
+      let intersection = rect.intersection(screen.visibleFrame)
+      if !intersection.isNull && intersection.width > 1 && intersection.height > 1 {
+        return true
+      }
+    }
+    return false
+  }
+
+  private func clampOntoVisibleScreenIfNeeded() {
+    if styleMask.contains(.fullScreen) || isMiniaturized {
+      return
+    }
+    if frameIntersectsVisibleScreen(frame) {
+      return
+    }
+    guard let target = NSScreen.main ?? NSScreen.screens.first else { return }
+    let visible = target.visibleFrame
+    guard visible.width > 1, visible.height > 1 else { return }
+
+    var next = frame
+    if next.width > visible.width {
+      next.size.width = visible.width
+    }
+    if next.height > visible.height {
+      next.size.height = visible.height
+    }
+    let minimumWidth = min(minSize.width, visible.width)
+    let minimumHeight = min(minSize.height, visible.height)
+    next.size.width = min(max(next.size.width, minimumWidth), visible.width)
+    next.size.height = min(max(next.size.height, minimumHeight), visible.height)
+    next.origin.x = visible.midX - next.width / 2
+    next.origin.y = visible.midY - next.height / 2
+    if next.origin.x < visible.minX {
+      next.origin.x = visible.minX
+    }
+    if next.origin.y < visible.minY {
+      next.origin.y = visible.minY
+    }
+    setFrame(next, display: true)
+  }
+
+  private func rebindFlutterDisplayLink() {
+    guard screen != nil else { return }
+    NotificationCenter.default.post(
+      name: NSWindow.didChangeScreenNotification,
+      object: self
+    )
+  }
+
+  private func refreshFlutterSurface() {
+    guard let root = contentViewController?.view else { return }
+    root.needsLayout = true
+    root.layoutSubtreeIfNeeded()
+    guard let flutterView = flutterMetalView(in: root) else { return }
+    flutterView.viewDidChangeBackingProperties()
+    flutterView.needsLayout = true
+    flutterView.needsDisplay = true
+    flutterView.layer?.setNeedsDisplay()
+  }
+
+  private func flutterMetalView(in view: NSView) -> NSView? {
+    let name = view.className
+    if name == "FlutterView" || name.hasSuffix(".FlutterView") {
+      return view
+    }
+    for subview in view.subviews {
+      if let match = flutterMetalView(in: subview) {
+        return match
+      }
+    }
+    return nil
+  }
+
+  private func requestDesktopDisplayRecoveryFrame() {
+    displayRecoveryChannel?.invokeMethod("requestFrame", arguments: nil)
   }
 }

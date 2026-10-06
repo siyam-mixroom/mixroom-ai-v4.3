@@ -12,6 +12,7 @@ import 'package:mixroom/core/analytics/analytics_service.dart';
 import 'package:mixroom/core/crash_reporting/crash_reporting_service.dart';
 import 'package:mixroom/helpers/app_user_service.dart';
 import 'package:mixroom/helpers/auth_service.dart';
+import 'package:mixroom/helpers/desktop_display_recovery.dart';
 import 'package:mixroom/helpers/desktop_file_ingress_service.dart';
 import 'package:mixroom/helpers/desktop_auto_update_service.dart';
 import 'package:mixroom/helpers/iap_service.dart';
@@ -338,6 +339,9 @@ class _OrientationPolicyObserver extends WidgetsBindingObserver {
     _orientationPolicyDebounce = Timer(const Duration(milliseconds: 120), () {
       unawaited(applyPreferredOrientationsForCurrentWindow());
     });
+    // Desktop only. A display change can leave the last frame blank until
+    // something schedules another one. This does not reset the session.
+    scheduleDesktopDisplayRecoveryFrame();
   }
 }
 
@@ -379,6 +383,10 @@ void main() async {
   await _runStartupStep('orientation.apply', () async {
     await applyPreferredOrientationsForCurrentWindow();
     _installOrientationPolicyObserver();
+  });
+
+  await _runStartupStep('display_recovery.install', () async {
+    installDesktopDisplayRecoveryHandler();
   });
 
   await _runStartupStep('platform_capabilities.refresh', () async {
