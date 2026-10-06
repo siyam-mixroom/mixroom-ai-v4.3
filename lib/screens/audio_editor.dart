@@ -82552,9 +82552,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           SizedBox(width: controlGap),
           Expanded(
             child: Align(
-              alignment: usesTabletDawLayout
-                  ? Alignment.centerLeft
-                  : Alignment.center,
+              alignment: Alignment.center,
               child: Transform.translate(
                 offset: Offset(0, floatChatBar ? 0.0 : -chatBarKeyboardOffset),
                 child: ConstrainedBox(
