@@ -1736,6 +1736,57 @@ class JuceAudioEngine {
     }
   }
 
+  static Future<bool> armLiveMidiInstrumentRow({
+    required int rowId,
+    required String instrumentId,
+    required String instrumentName,
+    Map<String, double> instrumentParams = const <String, double>{},
+    String hostedInstrumentStateBase64 = '',
+  }) async {
+    try {
+      final ok = await _ch.invokeMethod<bool>('armLiveMidiInstrumentRow', {
+        'rowId': rowId,
+        'instrumentId': instrumentId,
+        'instrumentName': instrumentName,
+        'params': instrumentParams,
+        'pluginStateBase64': hostedInstrumentStateBase64,
+      });
+      return ok ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException catch (e) {
+      _logError('armLiveMidiInstrumentRow', e);
+      return false;
+    }
+  }
+
+  static Future<bool> disarmLiveMidiInstrumentRow() async {
+    try {
+      final ok = await _ch.invokeMethod<bool>('disarmLiveMidiInstrumentRow');
+      return ok ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException catch (e) {
+      _logError('disarmLiveMidiInstrumentRow', e);
+      return false;
+    }
+  }
+
+  static Future<bool> openLiveMidiInstrumentRowEditor(int rowId) async {
+    try {
+      final ok = await _ch.invokeMethod<bool>(
+        'openLiveMidiInstrumentRowEditor',
+        {'rowId': rowId},
+      );
+      return ok ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException catch (e) {
+      _logError('openLiveMidiInstrumentRowEditor', e);
+      return false;
+    }
+  }
+
   static Future<bool> setDesktopKeyboardMidiForwardingEnabled(
       bool enabled) async {
     try {

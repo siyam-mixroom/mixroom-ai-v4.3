@@ -200,6 +200,13 @@
                     params:(NSDictionary<NSString *, NSNumber *> *)params
              sourceTempoBpm:(double)sourceTempoBpm;
 + (BOOL)setLiveMidiInputTargetClipObjC:(NSInteger)clipIndex;
++ (BOOL)armLiveMidiInstrumentRowObjC:(NSInteger)rowId
+                         instrumentId:(NSString *)instrumentId
+                       instrumentName:(NSString *)instrumentName
+                               params:(NSDictionary<NSString *, NSNumber *> *)params
+                    pluginStateBase64:(NSString *)pluginStateBase64;
++ (BOOL)disarmLiveMidiInstrumentRowObjC;
++ (BOOL)openLiveMidiInstrumentRowEditorObjC:(NSInteger)rowId;
 + (BOOL)sendLiveMidiInputEventObjC:(BOOL)noteOn
                            channel:(NSInteger)channel
                              pitch:(NSInteger)pitch

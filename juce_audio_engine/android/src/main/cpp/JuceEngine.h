@@ -4917,6 +4917,7 @@ public:
     struct LiveMidiInputEvent
     {
         int clipId = -1;
+        bool targetsRowVoice = false;
         bool noteOn = false;
         int channel = 1;
         int pitch = 60;
@@ -4926,6 +4927,13 @@ public:
         TimelineMidiClipProcessor::PreparedLiveSample preparedSample;
     };
     bool setLiveMidiInputTargetClip(int clipId);
+    bool armLiveMidiInstrumentRow(int rowId,
+                                  const juce::String &instrumentId,
+                                  const juce::String &instrumentName,
+                                  const juce::NamedValueSet &params,
+                                  const juce::String &pluginStateBase64);
+    bool disarmLiveMidiInstrumentRow();
+    bool openLiveMidiInstrumentRowEditor(int rowId);
     std::vector<LiveMidiInputEvent> consumeLiveMidiInputEvents();
     bool unloadClip(int clipId);
     int unloadClips(const juce::Array<int> &clipIds);
@@ -5287,6 +5295,24 @@ private:
     bool enqueueLiveMidiInputAudioEvent(const LiveMidiInputEvent &event) noexcept;
     bool dequeueLiveMidiInputAudioEvent(LiveMidiInputEvent &event) noexcept;
     bool prepareLiveMidiInputEventForAudioQueue(LiveMidiInputEvent &event);
+    bool prepareLiveRowVoiceMidiInputEvent(LiveMidiInputEvent &event);
+    bool sendLiveMidiInputEventToRowVoice(bool noteOn,
+                                           int channel,
+                                           int pitch,
+                                           float velocity);
+    void enqueueLiveMidiInputOnProcessor(
+        juce::AudioProcessor *processor,
+        const LiveMidiInputEvent &event) noexcept;
+    void clearLiveMidiClipTargetLocked();
+    void publishLiveRowVoiceSnapshotLocked(
+        int rowId,
+        const std::shared_ptr<juce::AudioProcessor> &processor);
+    void releaseLiveRowInstrumentVoiceLocked();
+    void drainRetiredLiveRowVoiceSnapshotsLocked();
+    void mixLiveRowVoiceIntoBuffer(int rowId,
+                                   juce::AudioBuffer<float> &buffer,
+                                   juce::AudioBuffer<float> &scratchBuffer,
+                                   juce::MidiBuffer &scratchMidi);
     void clearLiveMidiInputAudioQueue() noexcept;
     float panUIToNormalized(float uiPan)         // OLD: uiPan ∈ [-1, 1] NEW: uiPan ∈ [0, 1]
     {
@@ -5344,7 +5370,22 @@ private:
     std::atomic<bool> blockIsPlayingAtomic{false};
     std::atomic<double> exportProgressAtomic{0.0};
     std::atomic<bool> exportInProgressAtomic{false};
+    struct LiveRowVoiceSnapshot
+    {
+        int rowId = -1;
+        std::shared_ptr<juce::AudioProcessor> processor;
+    };
+
+    struct RetiredLiveRowVoiceSnapshot
+    {
+        std::shared_ptr<const LiveRowVoiceSnapshot> snapshot;
+        uint64_t retiredAtRenderGeneration = 0;
+    };
+
     std::atomic<int> liveMidiInputTargetClip{-1};
+    std::shared_ptr<const LiveRowVoiceSnapshot> liveRowVoiceSnapshot;
+    std::atomic<const LiveRowVoiceSnapshot *> liveRowVoiceSnapshotRaw{nullptr};
+    std::vector<RetiredLiveRowVoiceSnapshot> retiredLiveRowVoiceSnapshots;
     std::mutex liveMidiInputQueueMutex;
     std::vector<LiveMidiInputEvent> liveMidiInputPendingForFlutter;
     static constexpr std::size_t kLiveMidiInputAudioQueueCapacity = 4096;
@@ -5654,6 +5695,8 @@ private:
         SimpleGainProcessor *gainProc = nullptr;
         StereoPanProcessor *panProc = nullptr;
         MeterTapProcessor *meterTapProc = nullptr;
+        std::shared_ptr<juce::AudioProcessor> liveInstrumentProcessor;
+        juce::String liveInstrumentId;
 
         // nodes
         juce::AudioProcessorGraph::Node::Ptr inputNode;

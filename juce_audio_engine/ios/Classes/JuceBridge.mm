@@ -5982,6 +5982,46 @@ MixroomMacInputProbe &mixroomMacInputProbeV2()
     return (BOOL)ok;
 }
 
++ (BOOL)armLiveMidiInstrumentRowObjC:(NSInteger)rowId
+                         instrumentId:(NSString *)instrumentId
+                       instrumentName:(NSString *)instrumentName
+                               params:(NSDictionary<NSString *, NSNumber *> *)params
+                    pluginStateBase64:(NSString *)pluginStateBase64
+{
+    const int safeRowId = (int)rowId;
+    const juce::String safeInstrumentId = juceStringFromNSString(instrumentId ?: @"");
+    const juce::String safeInstrumentName = juceStringFromNSString(instrumentName ?: @"");
+    const auto safeParams = parseMidiParams(params);
+    const juce::String safePluginState = juceStringFromNSString(pluginStateBase64 ?: @"");
+    bool ok = false;
+    juce::MessageManager::getInstance()->callSync([&]
+                                                  {
+        ok = JuceEngine::get().armLiveMidiInstrumentRow(
+            safeRowId,
+            safeInstrumentId,
+            safeInstrumentName,
+            safeParams,
+            safePluginState);
+    });
+    return (BOOL)ok;
+}
+
++ (BOOL)disarmLiveMidiInstrumentRowObjC
+{
+    bool ok = false;
+    juce::MessageManager::getInstance()->callSync([&]
+                                                  { ok = JuceEngine::get().disarmLiveMidiInstrumentRow(); });
+    return (BOOL)ok;
+}
+
++ (BOOL)openLiveMidiInstrumentRowEditorObjC:(NSInteger)rowId
+{
+    bool opened = false;
+    juce::MessageManager::getInstance()->callSync([&]
+                                                  { opened = JuceEngine::get().openLiveMidiInstrumentRowEditor((int)rowId); });
+    return (BOOL)opened;
+}
+
 + (BOOL)sendLiveMidiInputEventObjC:(BOOL)noteOn
                            channel:(NSInteger)channel
                              pitch:(NSInteger)pitch

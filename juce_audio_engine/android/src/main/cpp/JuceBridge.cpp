@@ -2055,6 +2055,53 @@ Java_com_mixroom_juce_1audio_1engine_JuceBridge_setLiveMidiInputTargetClipJNI(JN
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
+Java_com_mixroom_juce_1audio_1engine_JuceBridge_armLiveMidiInstrumentRowJNI(JNIEnv *env,
+                                                                             jclass,
+                                                                             jint rowId,
+                                                                             jstring instrumentId,
+                                                                             jstring instrumentName,
+                                                                             jobject paramsMap,
+                                                                             jstring pluginStateBase64)
+{
+    const int safeRowId = (int)rowId;
+    const juce::String safeInstrumentId = juceStringFromJString(env, instrumentId);
+    const juce::String safeInstrumentName = juceStringFromJString(env, instrumentName);
+    const auto safeParams = parseNamedValueSet(env, paramsMap);
+    const juce::String safePluginState = juceStringFromJString(env, pluginStateBase64);
+    std::atomic<bool> ok{false};
+    juce::MessageManager::getInstance()->callSync([&]
+                                                  {
+        ok = JuceEngine::get().armLiveMidiInstrumentRow(
+            safeRowId,
+            safeInstrumentId,
+            safeInstrumentName,
+            safeParams,
+            safePluginState);
+    });
+    return ok.load() ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_mixroom_juce_1audio_1engine_JuceBridge_disarmLiveMidiInstrumentRowJNI(JNIEnv *, jclass)
+{
+    std::atomic<bool> ok{false};
+    juce::MessageManager::getInstance()->callSync([&]
+                                                  { ok = JuceEngine::get().disarmLiveMidiInstrumentRow(); });
+    return ok.load() ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_mixroom_juce_1audio_1engine_JuceBridge_openLiveMidiInstrumentRowEditorJNI(JNIEnv *,
+                                                                                    jclass,
+                                                                                    jint rowId)
+{
+    std::atomic<bool> ok{false};
+    juce::MessageManager::getInstance()->callSync([&]
+                                                  { ok = JuceEngine::get().openLiveMidiInstrumentRowEditor((int)rowId); });
+    return ok.load() ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
 Java_com_mixroom_juce_1audio_1engine_JuceBridge_playPreviewMidiNoteJNI(JNIEnv *,
                                                                         jclass,
                                                                         jint clipIndex,

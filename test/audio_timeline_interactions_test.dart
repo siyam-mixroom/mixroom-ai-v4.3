@@ -4779,6 +4779,76 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets(
+    'audio recording row stays expanded and marked when another header is selected',
+    (tester) async {
+      final semantics = tester.ensureSemantics();
+      final rows = <TimelineRow>[
+        TimelineRow(rowId: 1, name: 'Drums', iconId: 0),
+        TimelineRow(rowId: 2, name: 'Keys', iconId: 0),
+      ];
+
+      await tester.pumpWidget(
+        _buildHarness(
+          clips: const <AudioTrack>[],
+          rowsOverride: rows,
+          useTabletDawLayout: true,
+          allowMultipleExpandedRows: false,
+          isRecording: true,
+          recordingRowIndex: 0,
+          onMoveClipCommit: (_, __, ___) async {},
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.byKey(const ValueKey('timeline_tablet_row_header_0')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('timeline_tablet_row_header_1')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('expanded_row_1')), findsOneWidget);
+      expect(find.byKey(const ValueKey('expanded_row_2')), findsOneWidget);
+      expect(
+        find.bySemanticsLabel(RegExp(r'Track header Drums, recording')),
+        findsOneWidget,
+      );
+      expect(
+        find.bySemanticsLabel(RegExp(r'Track header Keys, recording')),
+        findsNothing,
+      );
+
+      final recordingHeader = tester.widget<Container>(
+        find
+            .descendant(
+              of: find.byKey(const ValueKey('timeline_tablet_row_header_0')),
+              matching: find.byType(Container),
+            )
+            .first,
+      );
+      final edge = recordingHeader.foregroundDecoration! as BoxDecoration;
+      final border = edge.border! as Border;
+      expect(border.left.color, const Color(0xFFE24B4B));
+      expect(border.left.width, 3);
+
+      final selectedHeader = tester.widget<Container>(
+        find
+            .descendant(
+              of: find.byKey(const ValueKey('timeline_tablet_row_header_1')),
+              matching: find.byType(Container),
+            )
+            .first,
+      );
+      expect(selectedHeader.foregroundDecoration, isNull);
+
+      semantics.dispose();
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   testWidgets('tablet row selection can avoid expanding newly selected rows',
       (tester) async {
     final rows = <TimelineRow>[

@@ -8105,6 +8105,22 @@ static JuceAudioEnginePlugin* _sharedInstance = nil;
     } else if ([call.method isEqualToString:@"setLiveMidiInputTargetClip"]) {
         NSInteger clip = [args[@"clip"] integerValue];
         result(@([JuceBridge setLiveMidiInputTargetClipObjC:clip]));
+    } else if ([call.method isEqualToString:@"armLiveMidiInstrumentRow"]) {
+        NSInteger rowId = [args[@"rowId"] integerValue];
+        NSString *instrumentId = [args[@"instrumentId"] ?: @"" copy];
+        NSString *instrumentName = [args[@"instrumentName"] ?: @"" copy];
+        NSDictionary *params = [args[@"params"] ?: @{} copy];
+        NSString *pluginState = [args[@"pluginStateBase64"] ?: @"" copy];
+        result(@([JuceBridge armLiveMidiInstrumentRowObjC:rowId
+                                              instrumentId:instrumentId
+                                            instrumentName:instrumentName
+                                                    params:params
+                                         pluginStateBase64:pluginState]));
+    } else if ([call.method isEqualToString:@"disarmLiveMidiInstrumentRow"]) {
+        result(@([JuceBridge disarmLiveMidiInstrumentRowObjC]));
+    } else if ([call.method isEqualToString:@"openLiveMidiInstrumentRowEditor"]) {
+        NSInteger rowId = [args[@"rowId"] integerValue];
+        result(@([JuceBridge openLiveMidiInstrumentRowEditorObjC:rowId]));
     } else if ([call.method isEqualToString:@"setDesktopKeyboardMidiForwardingEnabled"]) {
         BOOL enabled = [args[@"enabled"] boolValue];
         [JuceBridge setDesktopKeyboardMidiForwardingEnabledObjC:enabled];

@@ -4313,6 +4313,25 @@ class JuceAudioEnginePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
         "setLiveMidiInputTargetClip" -> {
           result.success(JuceBridge.setLiveMidiInputTargetClipJNI(args.intValue("clip")))
         }
+        "armLiveMidiInstrumentRow" -> {
+          result.success(
+            JuceBridge.armLiveMidiInstrumentRowJNI(
+              args.intValue("rowId"),
+              args.stringValue("instrumentId"),
+              args.stringValue("instrumentName"),
+              midiParamsFrom(args["params"]),
+              args.stringValue("pluginStateBase64"),
+            ),
+          )
+        }
+        "disarmLiveMidiInstrumentRow" -> {
+          result.success(JuceBridge.disarmLiveMidiInstrumentRowJNI())
+        }
+        "openLiveMidiInstrumentRowEditor" -> {
+          result.success(
+            JuceBridge.openLiveMidiInstrumentRowEditorJNI(args.intValue("rowId")),
+          )
+        }
         "playPreviewMidiNote" -> {
           result.success(
             JuceBridge.playPreviewMidiNoteJNI(

@@ -135,6 +135,31 @@ void main() {
     );
   });
 
+  test('empty instrument record waits for a note before creating a clip', () {
+    final editor = File('lib/screens/audio_editor.dart').readAsStringSync();
+    final start = editor.indexOf(
+      'Future<void> _startMidiRecordingTransaction({',
+    );
+    final end = editor.indexOf('Future<void> _stopMidiClipRecording', start);
+    final method = editor.substring(start, end);
+    final deferred = method.indexOf(
+      'await _armDeferredEmptyLaneMidiRecording(',
+    );
+    final transportStart = method.indexOf(
+      'await _togglePlayPauseAudio(_safeAudioEditorStateSetter)',
+    );
+    final beforePlayback = method.substring(0, transportStart);
+
+    expect(deferred, greaterThanOrEqualTo(0));
+    expect(transportStart, greaterThan(deferred));
+    expect(beforePlayback, contains('if (existingClipIndex < 0)'));
+    expect(
+      beforePlayback,
+      isNot(contains('_createSelectedInstrumentLaneMidiRecordingClip(')),
+    );
+    expect(editor, contains('Future<bool> _commitDeferredMidiTake('));
+  });
+
   test('MIDI recording commits only after playback succeeds', () {
     final editor = File('lib/screens/audio_editor.dart').readAsStringSync();
     final start = editor.indexOf(
@@ -193,7 +218,7 @@ void main() {
     final runtimeClear = method.indexOf('_clearMidiRecordingRuntimeState();');
     final rollback = method.indexOf('await rollbackAction.undo();');
     final targetRestore = method.indexOf(
-      'await _syncLiveMidiInputTargetClip();',
+      'await _armLiveMidiInputForInstrumentRow(_selectedRow);',
       rollback,
     );
     final transportRestore = method.indexOf(
@@ -548,43 +573,187 @@ void main() {
     expect(handler, contains('unawaited('));
   });
 
+  test('follow-up keeps a matching row voice and rearms when it is gone', () {
+    expect(
+      resolveLiveMidiFollowUp(
+        isInstrumentLane: true,
+        hasInstrument: true,
+        hasMidiClip: false,
+        rowVoiceArmed: true,
+        rowVoiceMatchesRow: true,
+        clipTargetAlreadyMatches: false,
+      ),
+      LiveMidiFollowUp.none,
+    );
+    expect(
+      resolveLiveMidiFollowUp(
+        isInstrumentLane: true,
+        hasInstrument: true,
+        hasMidiClip: false,
+        rowVoiceArmed: false,
+        rowVoiceMatchesRow: false,
+        clipTargetAlreadyMatches: false,
+      ),
+      LiveMidiFollowUp.armRowVoice,
+    );
+  });
+
+  test('follow-up uses the clip when a row voice is still armed', () {
+    expect(
+      resolveLiveMidiFollowUp(
+        isInstrumentLane: true,
+        hasInstrument: true,
+        hasMidiClip: true,
+        rowVoiceArmed: true,
+        rowVoiceMatchesRow: true,
+        clipTargetAlreadyMatches: true,
+      ),
+      LiveMidiFollowUp.useClip,
+    );
+    expect(
+      resolveLiveMidiFollowUp(
+        isInstrumentLane: true,
+        hasInstrument: true,
+        hasMidiClip: true,
+        rowVoiceArmed: false,
+        rowVoiceMatchesRow: false,
+        clipTargetAlreadyMatches: true,
+      ),
+      LiveMidiFollowUp.none,
+    );
+    expect(
+      resolveLiveMidiFollowUp(
+        isInstrumentLane: true,
+        hasInstrument: true,
+        hasMidiClip: true,
+        rowVoiceArmed: false,
+        rowVoiceMatchesRow: false,
+        clipTargetAlreadyMatches: false,
+      ),
+      LiveMidiFollowUp.useClip,
+    );
+  });
+
+  test('follow-up disarms a row voice when the selected row is not an instrument', () {
+    expect(
+      resolveLiveMidiFollowUp(
+        isInstrumentLane: false,
+        hasInstrument: false,
+        hasMidiClip: false,
+        rowVoiceArmed: true,
+        rowVoiceMatchesRow: false,
+        clipTargetAlreadyMatches: false,
+      ),
+      LiveMidiFollowUp.disarmRowVoice,
+    );
+    expect(
+      resolveLiveMidiFollowUp(
+        isInstrumentLane: false,
+        hasInstrument: false,
+        hasMidiClip: false,
+        rowVoiceArmed: false,
+        rowVoiceMatchesRow: false,
+        clipTargetAlreadyMatches: false,
+      ),
+      LiveMidiFollowUp.none,
+    );
+  });
+
+  test('an empty instrument row plays through a row voice', () {
+    expect(
+      resolveLiveMidiArmTarget(
+        isInstrumentLane: true,
+        hasInstrument: true,
+        hasMidiClip: false,
+      ),
+      LiveMidiArmTarget.rowVoice,
+    );
+  });
+
+  test('an instrument row that already has a clip keeps that clip', () {
+    expect(
+      resolveLiveMidiArmTarget(
+        isInstrumentLane: true,
+        hasInstrument: true,
+        hasMidiClip: true,
+      ),
+      LiveMidiArmTarget.clip,
+    );
+  });
+
+  test('audio rows and instrument lanes without an instrument stay quiet', () {
+    expect(
+      resolveLiveMidiArmTarget(
+        isInstrumentLane: false,
+        hasInstrument: true,
+        hasMidiClip: false,
+      ),
+      LiveMidiArmTarget.none,
+    );
+    expect(
+      resolveLiveMidiArmTarget(
+        isInstrumentLane: true,
+        hasInstrument: false,
+        hasMidiClip: false,
+      ),
+      LiveMidiArmTarget.none,
+    );
+  });
+
   test(
-    'instrument header arming finds or creates a clip before syncing live MIDI',
+    'instrument header arming plays a row voice and does not create a clip',
     () {
       final editor = File('lib/screens/audio_editor.dart').readAsStringSync();
       final start = editor.indexOf(
-        'Future<void> _armLiveMidiInputForInstrumentRow(int row) async {',
+        'Future<void> _armLiveMidiInputForInstrumentRow(',
       );
       final end = editor.indexOf(
         'Future<void> _openInstrumentUiForRow(int row) async {',
         start,
       );
       final method = editor.substring(start, end);
+      final openEnd = editor.indexOf(
+        'bool _canOpenInstrumentUiForRow(int row) {',
+        end,
+      );
+      final openMethod = editor.substring(end, openEnd);
 
       final findClip = method.indexOf('_midiClipIndexForInstrumentRow(row)');
-      final createClip = method.indexOf(
-        'await _createMidiClipInInstrumentLane(',
+      final resolveTarget = method.indexOf('resolveLiveMidiArmTarget(');
+      final armRowVoice = method.indexOf(
+        'JuceAudioEngine.armLiveMidiInstrumentRow(',
       );
       final retarget = method.indexOf(
         '_retargetOpenMidiClipEditorToSelection(clipIndex)',
       );
-      final prepare = method.indexOf(
-        'unawaited(_prepareLiveMidiPreviewRoute())',
-      );
+      final prepareAfterClip = retarget < 0
+          ? -1
+          : method.indexOf(
+              'unawaited(_prepareLiveMidiPreviewRoute())',
+              retarget,
+            );
       final sync = method.indexOf('await _syncLiveMidiInputTargetClip()');
 
       expect(start, greaterThanOrEqualTo(0));
       expect(end, greaterThan(start));
       expect(findClip, greaterThanOrEqualTo(0));
-      expect(createClip, greaterThan(findClip));
-      expect(retarget, greaterThan(createClip));
-      expect(prepare, greaterThan(retarget));
-      expect(sync, greaterThan(prepare));
-      expect(method, contains('openEditor: false'));
-      expect(method, contains('!_rows[row].isInstrumentLane'));
+      expect(resolveTarget, greaterThan(findClip));
+      expect(armRowVoice, greaterThan(resolveTarget));
+      expect(retarget, greaterThan(armRowVoice));
+      expect(prepareAfterClip, greaterThan(retarget));
+      expect(sync, greaterThan(prepareAfterClip));
+      expect(method, isNot(contains('_createMidiClipInInstrumentLane(')));
+      expect(method, contains('LiveMidiArmTarget.rowVoice'));
       expect(method, contains('_isLiveMidiRowArmCurrent(rowId, armEpoch)'));
       expect(method, contains('_liveMidiRowArmEpoch'));
       expect(method, isNot(contains('_showPianoRoll = true')));
+
+      expect(openEnd, greaterThan(end));
+      expect(openMethod, isNot(contains('_createMidiClipInInstrumentLane(')));
+      expect(
+        openMethod,
+        contains('JuceAudioEngine.openLiveMidiInstrumentRowEditor('),
+      );
     },
   );
 
@@ -654,6 +823,50 @@ void main() {
 
     expect(
       resolveSelectedInstrumentLaneRecordingRow(rows: rows, selectedRow: 0),
+      isNull,
+    );
+  });
+
+  test('audio recording preview stays on the locked row', () {
+    expect(
+      recordingPreviewRowIndex(
+        isAudioRecording: true,
+        lockedAudioRowIndex: 0,
+        selectedRow: 2,
+      ),
+      0,
+    );
+    expect(
+      recordingPreviewRowIndex(
+        isAudioRecording: true,
+        lockedAudioRowIndex: null,
+        selectedRow: 2,
+      ),
+      isNull,
+    );
+    expect(
+      recordingPreviewRowIndex(
+        isAudioRecording: true,
+        lockedAudioRowIndex: -1,
+        selectedRow: 2,
+      ),
+      isNull,
+    );
+    expect(
+      recordingPreviewRowIndex(
+        isAudioRecording: false,
+        lockedAudioRowIndex: 0,
+        selectedRow: 2,
+      ),
+      2,
+    );
+    expect(
+      recordingPreviewRowIndex(
+        isAudioRecording: false,
+        isMidiRecording: true,
+        lockedAudioRowIndex: 0,
+        selectedRow: 2,
+      ),
       isNull,
     );
   });

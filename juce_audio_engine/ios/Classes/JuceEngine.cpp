@@ -3444,6 +3444,12 @@ void JuceEngine::shutdownEngine()
     }
 
     trackBusEffectChains.clear();
+    liveRowVoiceSnapshotRaw.store(nullptr, std::memory_order_release);
+    std::atomic_store_explicit(
+        &liveRowVoiceSnapshot,
+        std::shared_ptr<const LiveRowVoiceSnapshot>{},
+        std::memory_order_release);
+    retiredLiveRowVoiceSnapshots.clear();
     rows.clear();
     rowIdToIndex.clear();
     rowIdToClipIds.clear();
@@ -5029,6 +5035,14 @@ void JuceEngine::requestLiveMidiPanicForAll(
     LiveMidiPanicMode mode) noexcept
 {
     clearLiveMidiInputAudioQueue();
+    const auto rowVoice = std::atomic_load_explicit(
+        &liveRowVoiceSnapshot, std::memory_order_acquire);
+    if (rowVoice != nullptr && rowVoice->processor != nullptr)
+    {
+        if (auto *processor = dynamic_cast<TimelineClipProcessorBase *>(
+                rowVoice->processor.get()))
+            processor->requestLiveMidiPanic(mode);
+    }
     const auto snapshot = std::atomic_load_explicit(
         &routedClipItemSnapshot, std::memory_order_acquire);
     if (snapshot == nullptr)
@@ -5049,6 +5063,404 @@ void JuceEngine::requestLiveMidiPanicForAll(
 void JuceEngine::panicLiveMidiNotesForApplicationDeactivation()
 {
     requestLiveMidiPanicForAll(LiveMidiPanicMode::liveOnly);
+}
+
+namespace
+{
+void applyRowVoiceMidiData(juce::AudioProcessor &processor,
+                           const juce::String &instrumentId,
+                           const juce::String &instrumentName,
+                           const juce::NamedValueSet &params)
+{
+    const juce::Array<TimelineMidiNote> notes;
+    if (auto *timeline = dynamic_cast<TimelineMidiClipProcessor *>(&processor))
+    {
+        timeline->setMidiData(notes, instrumentId, instrumentName, params, 120.0);
+        return;
+    }
+    if (auto *hosted = dynamic_cast<ExternalMidiPluginClipProcessor *>(&processor))
+        hosted->setMidiData(notes, instrumentId, instrumentName, params, 120.0);
+}
+
+void configureRowVoiceTimeline(juce::AudioProcessor &processor)
+{
+    if (auto *timeline = dynamic_cast<TimelineClipProcessorBase *>(&processor))
+    {
+        timeline->setTimeline(0.0, 0.0, 0.0);
+        timeline->setStretchOptions(1.0, true);
+    }
+}
+} // namespace
+
+std::string JuceEngine::pluginEditorWindowKeyForRowVoice(int rowId)
+{
+    return "row-live:" + std::to_string(rowId);
+}
+
+void JuceEngine::enqueueLiveMidiInputOnProcessor(
+    juce::AudioProcessor *processor,
+    const LiveMidiInputEvent &event) noexcept
+{
+    if (processor == nullptr)
+        return;
+
+    if (auto *timelineProc = dynamic_cast<TimelineMidiClipProcessor *>(processor))
+    {
+        timelineProc->enqueueLiveMidiEvent(
+            event.noteOn,
+            event.channel,
+            event.pitch,
+            event.velocity,
+            event.preparedSample);
+        return;
+    }
+    if (auto *hostedProc = dynamic_cast<ExternalMidiPluginClipProcessor *>(processor))
+    {
+        hostedProc->enqueueLiveMidiEvent(
+            event.noteOn,
+            event.channel,
+            event.pitch,
+            event.velocity);
+    }
+}
+
+bool JuceEngine::prepareLiveRowVoiceMidiInputEvent(LiveMidiInputEvent &event)
+{
+    const auto snapshot = std::atomic_load_explicit(
+        &liveRowVoiceSnapshot, std::memory_order_acquire);
+    if (snapshot == nullptr || snapshot->processor == nullptr)
+        return false;
+
+    event.targetsRowVoice = true;
+    event.clipId = -1;
+    event.routedProcessorIdentity = snapshot->processor.get();
+    if (!event.noteOn || event.velocity <= 0.0f)
+        return true;
+
+    if (auto *timelineProc = dynamic_cast<TimelineMidiClipProcessor *>(
+            snapshot->processor.get()))
+    {
+        return timelineProc->prepareLiveMidiSample(
+            event.pitch,
+            event.velocity,
+            event.preparedSample);
+    }
+    return dynamic_cast<ExternalMidiPluginClipProcessor *>(
+               snapshot->processor.get()) != nullptr;
+}
+
+bool JuceEngine::sendLiveMidiInputEventToRowVoice(bool noteOn,
+                                                   int channel,
+                                                   int pitch,
+                                                   float velocity)
+{
+    LiveMidiInputEvent event;
+    event.targetsRowVoice = true;
+    event.noteOn = noteOn;
+    event.channel = juce::jlimit(1, 16, channel);
+    event.pitch = juce::jlimit(0, 127, pitch);
+    event.velocity = noteOn ? juce::jlimit(0.0f, 1.0f, velocity) : 0.0f;
+    event.transportSec = transportSec.load(std::memory_order_relaxed);
+
+    if (!prepareLiveRowVoiceMidiInputEvent(event) ||
+        !enqueueLiveMidiInputAudioEvent(event))
+        return false;
+
+    {
+        const std::lock_guard<std::mutex> lock(liveMidiInputQueueMutex);
+        event.preparedSample = {};
+        liveMidiInputPendingForFlutter.push_back(event);
+        constexpr size_t kMaxBufferedEvents = 4096;
+        if (liveMidiInputPendingForFlutter.size() > kMaxBufferedEvents)
+        {
+            liveMidiInputPendingForFlutter.erase(
+                liveMidiInputPendingForFlutter.begin(),
+                liveMidiInputPendingForFlutter.begin() +
+                    (std::ptrdiff_t)(liveMidiInputPendingForFlutter.size() - kMaxBufferedEvents));
+        }
+    }
+    return true;
+}
+
+void JuceEngine::clearLiveMidiClipTargetLocked()
+{
+    const int previousClipId =
+        liveMidiInputTargetClip.exchange(-1, std::memory_order_acq_rel);
+    clearLiveMidiInputAudioQueue();
+    {
+        const std::lock_guard<std::mutex> lock(liveMidiInputQueueMutex);
+        liveMidiInputPendingForFlutter.clear();
+    }
+    if (previousClipId >= 0)
+        requestLiveMidiPanicForClip(
+            previousClipId, LiveMidiPanicMode::liveOnly);
+}
+
+void JuceEngine::publishLiveRowVoiceSnapshotLocked(
+    int rowId,
+    const std::shared_ptr<juce::AudioProcessor> &processor)
+{
+    auto next = std::make_shared<LiveRowVoiceSnapshot>();
+    next->rowId = rowId;
+    next->processor = processor;
+    const auto *raw = next.get();
+    auto previous = std::atomic_exchange_explicit(
+        &liveRowVoiceSnapshot,
+        std::shared_ptr<const LiveRowVoiceSnapshot>(std::move(next)),
+        std::memory_order_acq_rel);
+    liveRowVoiceSnapshotRaw.store(raw, std::memory_order_release);
+    if (previous != nullptr)
+    {
+        retiredLiveRowVoiceSnapshots.push_back({
+            std::move(previous),
+            routedAudioRenderGeneration.load(std::memory_order_acquire)});
+    }
+}
+
+void JuceEngine::releaseLiveRowInstrumentVoiceLocked()
+{
+    auto previous = std::atomic_exchange_explicit(
+        &liveRowVoiceSnapshot,
+        std::shared_ptr<const LiveRowVoiceSnapshot>{},
+        std::memory_order_acq_rel);
+    liveRowVoiceSnapshotRaw.store(nullptr, std::memory_order_release);
+    if (previous == nullptr)
+        return;
+
+    if (previous->processor != nullptr)
+    {
+        if (auto *processor = dynamic_cast<TimelineClipProcessorBase *>(
+                previous->processor.get()))
+            processor->requestLiveMidiPanic(LiveMidiPanicMode::liveOnly);
+        closePluginEditorWindowForKey(
+            pluginEditorWindowKeyForRowVoice(previous->rowId));
+    }
+
+    const int rowIndex = getRowIndexById(previous->rowId);
+    if (rowIndex >= 0)
+    {
+        auto &row = rows[(size_t)rowIndex];
+        row.liveInstrumentProcessor.reset();
+        row.liveInstrumentId.clear();
+    }
+
+    retiredLiveRowVoiceSnapshots.push_back({
+        std::move(previous),
+        routedAudioRenderGeneration.load(std::memory_order_acquire)});
+}
+
+void JuceEngine::drainRetiredLiveRowVoiceSnapshotsLocked()
+{
+    constexpr uint64_t kRetireAfterRenderGenerations = 8;
+    const auto currentGeneration =
+        routedAudioRenderGeneration.load(std::memory_order_acquire);
+
+    for (auto it = retiredLiveRowVoiceSnapshots.begin();
+         it != retiredLiveRowVoiceSnapshots.end();)
+    {
+        const bool renderGraceElapsed =
+            currentGeneration >= it->retiredAtRenderGeneration &&
+            (currentGeneration - it->retiredAtRenderGeneration) >=
+                kRetireAfterRenderGenerations;
+        if (!renderGraceElapsed)
+        {
+            ++it;
+            continue;
+        }
+
+        std::shared_ptr<juce::AudioProcessor> processor;
+        if (it->snapshot != nullptr)
+            processor = it->snapshot->processor;
+        it = retiredLiveRowVoiceSnapshots.erase(it);
+        if (processor != nullptr)
+            retireLiveClipProcessorLocked(std::move(processor));
+    }
+}
+
+void JuceEngine::mixLiveRowVoiceIntoBuffer(
+    int rowId,
+    juce::AudioBuffer<float> &buffer,
+    juce::AudioBuffer<float> &scratchBuffer,
+    juce::MidiBuffer &scratchMidi)
+{
+    const auto *rowVoice =
+        liveRowVoiceSnapshotRaw.load(std::memory_order_acquire);
+    if (rowVoice == nullptr ||
+        rowVoice->rowId != rowId ||
+        rowVoice->processor == nullptr)
+        return;
+
+    const int numSamples = buffer.getNumSamples();
+    if (numSamples <= 0)
+        return;
+
+    auto *processor = rowVoice->processor.get();
+    scratchBuffer.clear();
+    scratchMidi.clear();
+    processor->processBlock(scratchBuffer, scratchMidi);
+
+    const int channelsToMix =
+        juce::jmin(buffer.getNumChannels(), scratchBuffer.getNumChannels());
+    for (int ch = 0; ch < channelsToMix; ++ch)
+        buffer.addFrom(ch, 0, scratchBuffer, ch, 0, numSamples);
+}
+
+bool JuceEngine::armLiveMidiInstrumentRow(
+    int rowId,
+    const juce::String &instrumentId,
+    const juce::String &instrumentName,
+    const juce::NamedValueSet &params,
+    const juce::String &pluginStateBase64)
+{
+    if (isApplicationTerminating() || rowId < 0)
+        return false;
+
+    const auto trimmedId = instrumentId.trim();
+    if (trimmedId.isEmpty())
+        return false;
+
+    juce::MemoryBlock pluginState;
+    const auto trimmedState = pluginStateBase64.trim();
+    if (trimmedState.isNotEmpty() && !pluginState.fromBase64Encoding(trimmedState))
+        return false;
+
+    const auto resolvedName = instrumentName.trim().isNotEmpty()
+                                  ? instrumentName.trim()
+                                  : trimmedId;
+    bool needsMidiCallbacks = false;
+    bool reusedExisting = false;
+    {
+        const std::lock_guard<std::recursive_mutex> renderLock(graphRenderMutex);
+        const int rowIndex = getRowIndexById(rowId);
+        if (rowIndex < 0)
+            return false;
+
+        auto &row = rows[(size_t)rowIndex];
+        if (row.liveInstrumentProcessor != nullptr &&
+            row.liveInstrumentId == trimmedId)
+        {
+            applyRowVoiceMidiData(
+                *row.liveInstrumentProcessor, trimmedId, resolvedName, params);
+            configureRowVoiceTimeline(*row.liveInstrumentProcessor);
+            applyHostedMidiProcessorState(
+                row.liveInstrumentProcessor.get(), pluginState);
+
+            if (liveMidiInputTargetClip.load(std::memory_order_relaxed) >= 0)
+                clearLiveMidiClipTargetLocked();
+
+            const auto currentVoice = std::atomic_load_explicit(
+                &liveRowVoiceSnapshot, std::memory_order_acquire);
+            if (currentVoice == nullptr ||
+                currentVoice->rowId != rowId ||
+                currentVoice->processor != row.liveInstrumentProcessor)
+            {
+                publishLiveRowVoiceSnapshotLocked(
+                    rowId, row.liveInstrumentProcessor);
+            }
+            needsMidiCallbacks =
+                !midiInputCallbacksInitialized.load(std::memory_order_relaxed);
+            reusedExisting = true;
+        }
+    }
+    if (reusedExisting)
+    {
+        if (needsMidiCallbacks)
+            refreshMidiInputCallbacks();
+        return true;
+    }
+
+    juce::String createError;
+    auto created = createMidiClipProcessorFromState(
+        pluginFormatManager,
+        pluginList,
+        trimmedId,
+        resolvedName,
+        {},
+        params,
+        120.0,
+        &blockTransportStartSec,
+        &hostSampleRateAtomic,
+        &blockIsPlayingAtomic,
+        createError);
+    if (created == nullptr)
+    {
+        juceLogToFlutter(
+            ("Live row instrument arm failed. instrumentId=" + trimmedId +
+             " error=" + createError)
+                .toRawUTF8());
+        return false;
+    }
+
+    configureRowVoiceTimeline(*created);
+    applyHostedMidiProcessorState(created.get(), pluginState);
+    auto shared = std::shared_ptr<juce::AudioProcessor>(std::move(created));
+    prepareLiveClipProcessor(*shared);
+
+    {
+        const std::lock_guard<std::recursive_mutex> renderLock(graphRenderMutex);
+        const int rowIndex = getRowIndexById(rowId);
+        if (rowIndex < 0)
+        {
+            retireLiveClipProcessorLocked(std::move(shared));
+            return false;
+        }
+
+        releaseLiveRowInstrumentVoiceLocked();
+        clearLiveMidiClipTargetLocked();
+        auto &row = rows[(size_t)rowIndex];
+        row.liveInstrumentProcessor = shared;
+        row.liveInstrumentId = trimmedId;
+        publishLiveRowVoiceSnapshotLocked(rowId, shared);
+        needsMidiCallbacks =
+            !midiInputCallbacksInitialized.load(std::memory_order_relaxed);
+    }
+
+    if (needsMidiCallbacks)
+        refreshMidiInputCallbacks();
+    return true;
+}
+
+bool JuceEngine::disarmLiveMidiInstrumentRow()
+{
+    const std::lock_guard<std::recursive_mutex> renderLock(graphRenderMutex);
+    releaseLiveRowInstrumentVoiceLocked();
+    return true;
+}
+
+bool JuceEngine::openLiveMidiInstrumentRowEditor(int rowId)
+{
+    HostedPluginEditorMetadata metadata;
+    metadata.scope = HostedPluginEditorScopeKind::instrumentRow;
+    metadata.row = rowId;
+
+    HostedPluginEditorTarget target;
+    {
+        const std::lock_guard<std::recursive_mutex> renderLock(graphRenderMutex);
+        const int rowIndex = getRowIndexById(rowId);
+        if (rowIndex < 0)
+            return false;
+
+        target.sharedProcessor = rows[(size_t)rowIndex].liveInstrumentProcessor;
+        auto *hosted = target.sharedProcessor != nullptr
+                           ? dynamic_cast<ExternalMidiPluginClipProcessor *>(
+                                 target.sharedProcessor.get())
+                           : nullptr;
+        if (hosted == nullptr || !hosted->isEditorReady())
+            return false;
+
+        const auto voice = std::atomic_load_explicit(
+            &liveRowVoiceSnapshot, std::memory_order_acquire);
+        if (voice == nullptr ||
+            voice->rowId != rowId ||
+            voice->processor != target.sharedProcessor)
+            return false;
+    }
+
+    return openPluginEditorWindowForTarget(
+        pluginEditorWindowKeyForRowVoice(rowId),
+        std::move(target),
+        "Instrument",
+        metadata);
 }
 
 bool JuceEngine::setLiveMidiInputTargetClip(int clipId)
@@ -5084,6 +5496,11 @@ bool JuceEngine::setLiveMidiInputTargetClip(int clipId)
 
         if (!midiInputCallbacksInitialized.load(std::memory_order_relaxed))
             refreshMidiInputCallbacks();
+
+        {
+            const std::lock_guard<std::recursive_mutex> renderLock(graphRenderMutex);
+            releaseLiveRowInstrumentVoiceLocked();
+        }
     }
 
     if (previousClipId == clipId)
@@ -5412,6 +5829,14 @@ bool JuceEngine::sendLiveMidiInputEvent(bool noteOn,
                                         int pitch,
                                         float velocity)
 {
+    const auto *rowVoice =
+        liveRowVoiceSnapshotRaw.load(std::memory_order_acquire);
+    if (rowVoice != nullptr && rowVoice->processor != nullptr)
+    {
+        return sendLiveMidiInputEventToRowVoice(
+            noteOn, channel, pitch, velocity);
+    }
+
     const int clipId =
         liveMidiInputTargetClip.load(std::memory_order_relaxed);
     return sendLiveMidiInputEventForClip(
@@ -5425,6 +5850,9 @@ bool JuceEngine::sendLiveMidiInputEvent(bool noteOn,
 bool JuceEngine::prepareLiveMidiInputEventForAudioQueue(
     LiveMidiInputEvent &event)
 {
+    if (event.targetsRowVoice)
+        return prepareLiveRowVoiceMidiInputEvent(event);
+
     std::shared_ptr<juce::AudioProcessor> routedProcessor;
     {
         const std::lock_guard<std::recursive_mutex> renderLock(graphRenderMutex);
@@ -5603,12 +6031,24 @@ void JuceEngine::dispatchQueuedLiveMidiInputEventsForAudioThread()
 
     const auto *itemSnapshot =
         routedClipItemSnapshotRaw.load(std::memory_order_acquire);
-    if (itemSnapshot == nullptr)
-        return;
+    const auto *rowVoice =
+        liveRowVoiceSnapshotRaw.load(std::memory_order_acquire);
 
     for (std::size_t i = 0; i < pendingCount; ++i)
     {
         const auto &event = liveMidiInputAudioBlockEvents[i];
+        if (event.targetsRowVoice)
+        {
+            if (rowVoice == nullptr ||
+                rowVoice->processor == nullptr ||
+                event.routedProcessorIdentity != rowVoice->processor.get())
+                continue;
+            enqueueLiveMidiInputOnProcessor(rowVoice->processor.get(), event);
+            continue;
+        }
+        if (itemSnapshot == nullptr)
+            continue;
+
         const auto *item = itemSnapshot->findClip(event.clipId);
         if (item == nullptr)
             continue;
@@ -5655,12 +6095,18 @@ void JuceEngine::handleIncomingMidiMessage(juce::MidiInput *source,
     if (channelFilter >= 1 && channelFilter <= 16 && messageChannel != channelFilter)
         return;
 
-    const int clipId =
-        liveMidiInputTargetClip.load(std::memory_order_relaxed);
-    if (clipId < 0)
+    const auto *rowVoice =
+        liveRowVoiceSnapshotRaw.load(std::memory_order_acquire);
+    const bool rowVoiceArmed =
+        rowVoice != nullptr && rowVoice->processor != nullptr;
+    const int clipId = rowVoiceArmed
+                           ? -1
+                           : liveMidiInputTargetClip.load(std::memory_order_relaxed);
+    if (!rowVoiceArmed && clipId < 0)
         return;
 
     LiveMidiInputEvent event;
+    event.targetsRowVoice = rowVoiceArmed;
     event.clipId = clipId;
     event.noteOn = message.isNoteOn();
     event.channel = messageChannel;
@@ -11050,6 +11496,7 @@ std::string JuceEngine::pluginEditorWindowKeyForClip(int clipId)
 void JuceEngine::closeHostedPluginEditorWindowsForRow(const RowState &row)
 {
 #if JUCE_MAC
+    closePluginEditorWindowForKey(pluginEditorWindowKeyForRowVoice(row.rowId));
     for (auto nodeID : row.fxChain)
         closePluginEditorWindowForNode(nodeID);
 #else
@@ -12966,6 +13413,7 @@ void JuceEngine::retireLiveClipProcessorLocked(std::shared_ptr<juce::AudioProces
 void JuceEngine::drainRetiredLiveClipProcessorsLocked()
 {
     drainRetiredRoutedClipScheduleSnapshotsLocked();
+    drainRetiredLiveRowVoiceSnapshotsLocked();
 
     constexpr uint64_t kRetireAfterRenderGenerations = 8;
     const auto currentGeneration =
@@ -13001,6 +13449,12 @@ void JuceEngine::prepareLiveClipProcessorsForCurrentDevice()
                 prepareLiveClipProcessor(*processor);
         }
     }
+
+    for (auto &row : rows)
+    {
+        if (row.liveInstrumentProcessor != nullptr)
+            prepareLiveClipProcessor(*row.liveInstrumentProcessor);
+    }
 }
 
 void JuceEngine::processRoutedClipsForRow(int rowId,
@@ -13032,7 +13486,10 @@ void JuceEngine::processRoutedClipsForRow(int rowId,
     const auto *schedule =
         static_cast<const RowRoutedClipSchedule *>(rowSchedule);
     if (schedule == nullptr)
+    {
+        mixLiveRowVoiceIntoBuffer(rowId, buffer, scratchBuffer, scratchMidi);
         return;
+    }
 
     auto &activeClipItems = schedule->activeClipScratch;
     auto &activeClipVisitEpoch = schedule->activeClipVisitEpoch;
@@ -13100,9 +13557,6 @@ void JuceEngine::processRoutedClipsForRow(int rowId,
     if (const auto *item = schedule->findClip(liveMidiClipId))
         addActiveClipIfNeeded(*item);
 
-    if (activeClipCount <= 0)
-        return;
-
     for (int activeIndex = 0; activeIndex < activeClipCount; ++activeIndex)
     {
         const auto *item = activeClipItems[(size_t)activeIndex];
@@ -13122,6 +13576,8 @@ void JuceEngine::processRoutedClipsForRow(int rowId,
         for (int ch = 0; ch < channelsToMix; ++ch)
             buffer.addFrom(ch, 0, scratchBuffer, ch, 0, numSamples);
     }
+
+    mixLiveRowVoiceIntoBuffer(rowId, buffer, scratchBuffer, scratchMidi);
 }
 
 // ============================================================
@@ -17036,6 +17492,11 @@ bool JuceEngine::removeRow(int rowId)
 
         if (idx < 0)
             return false;
+
+        const auto armedVoice = std::atomic_load_explicit(
+            &liveRowVoiceSnapshot, std::memory_order_acquire);
+        if (armedVoice != nullptr && armedVoice->rowId == rowId)
+            releaseLiveRowInstrumentVoiceLocked();
 
         beginRoutedClipScheduleMutationLocked();
         // Delete clips that belong to this row only.

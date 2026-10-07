@@ -138,6 +138,15 @@ object JuceBridge {
     ): Boolean
 
     @JvmStatic external fun setLiveMidiInputTargetClipJNI(clipIndex: Int): Boolean
+    @JvmStatic external fun armLiveMidiInstrumentRowJNI(
+        rowId: Int,
+        instrumentId: String,
+        instrumentName: String,
+        params: Map<String, Double>,
+        pluginStateBase64: String,
+    ): Boolean
+    @JvmStatic external fun disarmLiveMidiInstrumentRowJNI(): Boolean
+    @JvmStatic external fun openLiveMidiInstrumentRowEditorJNI(rowId: Int): Boolean
     @JvmStatic external fun playPreviewMidiNoteJNI(
         clipIndex: Int,
         pitch: Int,

@@ -1374,6 +1374,37 @@ void JuceAudioEnginePlugin::HandleMethodCall(
       return;
     }
 
+    if (method_call.method_name() == "armLiveMidiInstrumentRow") {
+      const int row_id = FindInt(args, "rowId", -1);
+      const auto instrument_id = ToJuceString(FindString(args, "instrumentId"));
+      const auto instrument_name = ToJuceString(FindString(args, "instrumentName"));
+      const auto params = ParseMidiParams(FindValue(args, "params"));
+      const auto plugin_state = ToJuceString(FindString(args, "pluginStateBase64"));
+      const bool ok = CallOnMessageThreadSync(
+          [row_id, instrument_id, instrument_name, params, plugin_state] {
+            return JuceEngine::get().armLiveMidiInstrumentRow(
+                row_id, instrument_id, instrument_name, params, plugin_state);
+          });
+      result->Success(flutter::EncodableValue(ok));
+      return;
+    }
+
+    if (method_call.method_name() == "disarmLiveMidiInstrumentRow") {
+      const bool ok = CallOnMessageThreadSync(
+          [] { return JuceEngine::get().disarmLiveMidiInstrumentRow(); });
+      result->Success(flutter::EncodableValue(ok));
+      return;
+    }
+
+    if (method_call.method_name() == "openLiveMidiInstrumentRowEditor") {
+      const int row_id = FindInt(args, "rowId", -1);
+      const bool ok = CallOnMessageThreadSync([row_id] {
+        return JuceEngine::get().openLiveMidiInstrumentRowEditor(row_id);
+      });
+      result->Success(flutter::EncodableValue(ok));
+      return;
+    }
+
     if (method_call.method_name() == "consumeLiveMidiInputEvents") {
       const auto events = CallOnMessageThreadSync(
           [] { return JuceEngine::get().consumeLiveMidiInputEvents(); });

@@ -252,6 +252,7 @@ const Color _kTimelineCanvas = Color(0xFF11161D);
 const Color _kTimelineRowEven = Color(0xFF2F3236);
 const Color _kTimelineRowOdd = Color(0xFF323539);
 const Color _kTimelineRowDivider = Color.fromRGBO(255, 255, 255, 0.08);
+const Color _kRecordingHeaderEdge = Color(0xFFE24B4B);
 const Color _kTimelineHeaderFocusedBlue = Color(0xFF7CA2CB);
 const Color _kTimelineHeaderFocusedBlueDark = Color(0xFF5D7FA6);
 const Color _kTimelineHeaderIdle = Color(0xFF464A4F);
@@ -7115,9 +7116,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
           if (_allowsMultipleExpandedRows) {
             _rowExpanded[tappedRow] = true;
           } else {
-            for (int i = 0; i < _rowExpanded.length; i++) {
-              _rowExpanded[i] = i == tappedRow;
-            }
+            _applyExclusiveRowExpansion(tappedRow, expandTapped: true);
           }
         }
         return;
@@ -7137,9 +7136,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
       if (_allowsMultipleExpandedRows) {
         _rowExpanded[tappedRow] = shouldExpand;
       } else {
-        for (int i = 0; i < _rowExpanded.length; i++) {
-          _rowExpanded[i] = shouldExpand && i == tappedRow;
-        }
+        _applyExclusiveRowExpansion(tappedRow, expandTapped: shouldExpand);
       }
     });
 
@@ -7149,6 +7146,49 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     }
 
     _notifyRowExpansionChanges(oldExpanded, notifyToggle: true);
+  }
+
+  int? _liveRecordingRowToKeepExpanded() {
+    if (!widget.isRecording) return null;
+    final row = widget.recordingRowIndex;
+    if (row == null || row < 0 || row >= _rowExpanded.length) return null;
+    return row;
+  }
+
+  void _applyExclusiveRowExpansion(
+    int tappedRow, {
+    required bool expandTapped,
+  }) {
+    final recordingRow = _liveRecordingRowToKeepExpanded();
+    for (int i = 0; i < _rowExpanded.length; i++) {
+      final keepRecording = recordingRow != null && i == recordingRow;
+      _rowExpanded[i] = (expandTapped && i == tappedRow) || keepRecording;
+    }
+  }
+
+  bool _headerShowsLiveRecording(int row) {
+    return widget.isRecording && widget.recordingRowIndex == row;
+  }
+
+  String _trackHeaderSemanticsLabel({
+    required bool isGroupLeadRow,
+    required String headerTitle,
+    required int row,
+  }) {
+    final base = isGroupLeadRow
+        ? '$headerTitle group row'
+        : 'Track header $headerTitle';
+    if (!_headerShowsLiveRecording(row)) return base;
+    return '$base, recording';
+  }
+
+  BoxDecoration? _recordingHeaderEdgeDecoration(int row) {
+    if (!_headerShowsLiveRecording(row)) return null;
+    return const BoxDecoration(
+      border: Border(
+        left: BorderSide(color: _kRecordingHeaderEdge, width: 3),
+      ),
+    );
   }
 
   void ensureRowExpanded(int row, {int tab = 0}) {
@@ -17118,9 +17158,11 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     return Semantics(
       button: true,
       selected: isSelected,
-      label: isGroupLeadRow
-          ? '$headerTitle group row'
-          : 'Track header $headerTitle',
+      label: _trackHeaderSemanticsLabel(
+        isGroupLeadRow: isGroupLeadRow,
+        headerTitle: headerTitle,
+        row: row,
+      ),
       child: Listener(
         key: ValueKey('timeline_tablet_row_header_$row'),
         behavior: HitTestBehavior.opaque,
@@ -17136,6 +17178,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
             compactHeader ? 5 : 7,
             0,
           ),
+          foregroundDecoration: _recordingHeaderEdgeDecoration(row),
           decoration: BoxDecoration(
             color: Colors.transparent,
             border: Border(
@@ -17607,9 +17650,11 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     Widget header = Semantics(
       button: true,
       selected: isSelected,
-      label: isGroupLeadRow
-          ? '$headerTitle group row'
-          : 'Track header $headerTitle',
+      label: _trackHeaderSemanticsLabel(
+        isGroupLeadRow: isGroupLeadRow,
+        headerTitle: headerTitle,
+        row: row,
+      ),
       child: Listener(
         key: ValueKey('timeline_row_header_$row'),
         behavior: HitTestBehavior.opaque,
@@ -17619,6 +17664,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
         onPointerCancel: _onHeaderPointerCancel,
       child: Container(
         height: _rowHeight,
+        foregroundDecoration: _recordingHeaderEdgeDecoration(row),
         decoration: BoxDecoration(
           // Keep the header lane transparent so waveform/MIDI content can
           // remain visible under the M/S pill area.

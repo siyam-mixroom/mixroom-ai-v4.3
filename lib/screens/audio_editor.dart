@@ -709,6 +709,23 @@ const Set<String> kBlockedInstrumentNameFragments = <String>{
 
 const String kPitchLabToolInstrumentId = 'mixroom.vocal_pitch_lab';
 
+class _DeferredMidiTakeNote {
+  _DeferredMidiTakeNote({
+    required this.pitch,
+    required this.channel,
+    required this.source,
+    required this.velocity,
+    required this.startSec,
+  });
+
+  final int pitch;
+  final int channel;
+  final String source;
+  final double velocity;
+  final double startSec;
+  double? endSec;
+}
+
 class _DecodedStereoPcm {
   const _DecodedStereoPcm({
     required this.sampleRate,
@@ -6090,6 +6107,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   String? _recordingFilePath; // temp recorded file (m4a/wav/etc)
   String? _pendingUnpublishedRecordingPath;
   int? _audioRecordingTargetRowId;
+  int? _pendingLiveMidiArmRowId;
   Timer? _recordingPeakTimer;
   int _recordingPeakGeneration = 0;
   bool _recordingPeakPollBusy = false;
@@ -6098,6 +6116,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   int? _midiRecordingClipEngineId;
   int? _midiRecordingClipIndex;
   bool _midiRecordingLiveInputArmed = false;
+  int? _midiRecordDeferredRowId;
+  final List<_DeferredMidiTakeNote> _deferredMidiTakeNotes =
+      <_DeferredMidiTakeNote>[];
+  final Map<String, _DeferredMidiTakeNote> _deferredMidiHeldNotes =
+      <String, _DeferredMidiTakeNote>{};
+  final Stopwatch _deferredMidiTakeClock = Stopwatch();
   String? _midiClipPendingV2RecoveryId;
   bool _midiInputDrainBusy = false;
   final MidiRecordingGeneration _midiRecordingGeneration =
@@ -6194,6 +6218,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       <String, DesktopEditorWindowLayout>{};
   int _lastLiveMidiInputTargetClipId = -2;
   int _liveMidiRowArmEpoch = 0;
+  int? _liveMidiRowVoiceRowId;
   final MidiPreviewNoteCoordinator _pianoRollPreviewNotes =
       MidiPreviewNoteCoordinator();
   bool _closingPianoRollPreview = false;
@@ -6638,6 +6663,39 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   int _rowIndexForId(int rowId) {
     return _rows.indexWhere((r) => r.rowId == rowId);
+  }
+
+  int? _liveRecordingPreviewRowIndex() {
+    final lockedId = _audioRecordingTargetRowId;
+    final lockedIndex = lockedId == null ? null : _rowIndexForId(lockedId);
+    return recordingPreviewRowIndex(
+      isAudioRecording: _isRecording && !_isMidiClipRecording,
+      isMidiRecording: _isMidiClipRecording,
+      lockedAudioRowIndex: lockedIndex,
+      selectedRow: _selectedRow,
+    );
+  }
+
+  bool _deferLiveMidiArmForAudioTake() {
+    return !_isMidiClipRecording &&
+        (_isRecording || _audioRecordingTargetRowId != null);
+  }
+
+  void _retargetOpenPianoRollForRowDuringAudioTake(int row) {
+    if (_isMidiClipRecording || !_showPianoRoll) return;
+    final clipIndex = _midiClipIndexForInstrumentRow(row);
+    if (clipIndex < 0 || clipIndex >= _audioTracks.length) return;
+    final clip = _audioTracks[clipIndex];
+    if (!clip.isMidi) return;
+    if (_activeMidiClipIndex == clipIndex &&
+        _activeMidiClipEngineId == clip.engineClipId) {
+      return;
+    }
+    _clearPianoRollGridResolution();
+    setState(() {
+      _activeMidiClipEngineId = clip.engineClipId;
+      _activeMidiClipIndex = clipIndex;
+    });
   }
 
   String _automationDiscoverySignature(List<List<String>> parts) {
@@ -9082,13 +9140,26 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     return _armedMidiClipOrNull();
   }
 
+  bool _liveMidiRowVoiceIsArmedForSelectedRow() {
+    final rowId = _liveMidiRowVoiceRowId;
+    if (rowId == null || _selectedRow < 0 || _selectedRow >= _rows.length) {
+      return false;
+    }
+    final row = _rows[_selectedRow];
+    return row.rowId == rowId &&
+        row.isInstrumentLane &&
+        row.instrumentId.trim().isNotEmpty &&
+        _midiClipIndexForInstrumentRow(_selectedRow) < 0;
+  }
+
   bool _desktopKeyboardMidiCanCapture() {
     if (!PlatformCapabilities.current.isDesktop ||
         !_desktopKeyboardMidiEnabled) {
       return false;
     }
     if (_isEditorTextEntryActive()) return false;
-    return _desktopMidiTargetClipOrNull() != null;
+    return _desktopMidiTargetClipOrNull() != null ||
+        _liveMidiRowVoiceIsArmedForSelectedRow();
   }
 
   static final Map<LogicalKeyboardKey, int> _kDesktopKeyboardMidiOffsets =
@@ -9138,11 +9209,46 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         .toSet();
   }
 
+  Future<bool> _sendLiveMidiRowVoiceEvent({
+    required bool noteOn,
+    required int pitch,
+    required double velocity,
+  }) async {
+    if (!_liveMidiEventPlaybackSupported ||
+        !_liveMidiRowVoiceIsArmedForSelectedRow()) {
+      return false;
+    }
+    return JuceAudioEngine.sendLiveMidiInputEvent(
+      noteOn: noteOn,
+      channel: 1,
+      pitch: pitch.clamp(0, 127),
+      velocity: velocity.clamp(0.0, 1.0),
+    );
+  }
+
   Future<void> _dispatchDesktopMidiNoteDown(LogicalKeyboardKey key) async {
     final pitch = _desktopMidiPitchForKey(key);
-    final clip = _desktopMidiTargetClipOrNull();
-    if (pitch == null || clip == null || !clip.isMidi) return;
+    if (pitch == null) return;
+    if (_midiRecordDeferredRowId != null) {
+      await _sendLiveMidiRowVoiceEvent(
+        noteOn: true,
+        pitch: pitch,
+        velocity: 0.92,
+      );
+      return;
+    }
+    if (_liveMidiRowVoiceIsArmedForSelectedRow()) {
+      if (_isMidiClipRecording) return;
+      await _sendLiveMidiRowVoiceEvent(
+        noteOn: true,
+        pitch: pitch,
+        velocity: 0.92,
+      );
+      return;
+    }
 
+    final clip = _desktopMidiTargetClipOrNull();
+    if (clip == null || !clip.isMidi) return;
     if (!_isMidiClipRecording &&
         (!_liveMidiEventPlaybackSupported || clip.engineClipId < 0)) {
       await _previewPianoRollNote(pitch, 0.92);
@@ -9154,9 +9260,26 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   Future<void> _dispatchDesktopMidiNoteUp(LogicalKeyboardKey key) async {
     final pitch = _desktopMidiPitchForKey(key);
-    final clip = _desktopMidiTargetClipOrNull();
-    if (pitch == null || clip == null || !clip.isMidi) return;
+    if (pitch == null) return;
+    if (_midiRecordDeferredRowId != null) {
+      await _sendLiveMidiRowVoiceEvent(
+        noteOn: false,
+        pitch: pitch,
+        velocity: 0.0,
+      );
+      return;
+    }
+    if (_liveMidiRowVoiceIsArmedForSelectedRow()) {
+      await _sendLiveMidiRowVoiceEvent(
+        noteOn: false,
+        pitch: pitch,
+        velocity: 0.0,
+      );
+      return;
+    }
 
+    final clip = _desktopMidiTargetClipOrNull();
+    if (clip == null || !clip.isMidi) return;
     await _handlePianoRollKeyboardNoteUp(clip, pitch);
   }
 
@@ -9192,6 +9315,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     }
     if (!mounted || action == null) return;
     await _refreshEffectCachesForUndoAction(action);
+    await _reconcileLiveMidiArmForSelectedRow();
+    if (!mounted) return;
     final message =
         '${L10n.translate(context, 'Undo')}: ${_localizedUndoHistoryDescription(action.description)}';
     await _persistUndoHistory();
@@ -9230,6 +9355,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     }
     if (!mounted || action == null) return;
     await _refreshEffectCachesForUndoAction(action);
+    await _reconcileLiveMidiArmForSelectedRow();
+    if (!mounted) return;
     final message =
         '${L10n.translate(context, 'Redo')}: ${_localizedUndoHistoryDescription(action.description)}';
     await _persistUndoHistory();
@@ -13966,8 +14093,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     _midiRecordingLiveInputArmed = false;
     _midiClipPendingV2RecoveryId = null;
     _audioRecordingTargetRowId = null;
+    _pendingLiveMidiArmRowId = null;
     if (_liveMidiEventPlaybackSupported) {
+      _liveMidiRowVoiceRowId = null;
       _lastLiveMidiInputTargetClipId = -1;
+      unawaited(JuceAudioEngine.disarmLiveMidiInstrumentRow());
       unawaited(
         _setLiveMidiInputTargetClipIfNeeded(-1, clearPendingEvents: false),
       );
@@ -14405,6 +14535,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     final unpublishedRecordingPath = _detachPendingUnpublishedRecordingPath();
     final interruptedMidiHadChanges = _endMidiRecordingForV2SafetyBoundary();
     _audioRecordingTargetRowId = null;
+    _pendingLiveMidiArmRowId = null;
     _clearV2LiveMonitoringState();
     _v2AudioSessionInvalidationNotice = notice;
     _v2AudioSessionInvalidated = true;
@@ -16569,6 +16700,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if (!ok && safeClipId >= 0) {
       return false;
     }
+    if (safeClipId >= 0) {
+      _liveMidiRowVoiceRowId = null;
+    }
     _lastLiveMidiInputTargetClipId = safeClipId;
     if (clearPendingEvents) {
       await JuceAudioEngine.consumeLiveMidiInputEvents();
@@ -16578,6 +16712,19 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   Future<void> _syncLiveMidiInputTargetClip() async {
     if (!_liveMidiEventPlaybackSupported || _isMidiClipRecording) return;
+    final row = resolveSelectedInstrumentLaneRecordingRow(
+      rows: _rows,
+      selectedRow: _selectedRow,
+    );
+    if (row != null &&
+        _rows[row].instrumentId.trim().isNotEmpty &&
+        _midiClipIndexForInstrumentRow(row) < 0) {
+      await _armLiveMidiInputForInstrumentRow(row);
+      return;
+    }
+    if (_liveMidiRowVoiceRowId != null) {
+      await _disarmLiveMidiRowVoice();
+    }
     final targetClipId = _armedMidiClipOrNull()?.engineClipId ?? -1;
     await _setLiveMidiInputTargetClipIfNeeded(targetClipId);
   }
@@ -24359,7 +24506,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<({int clipIndex, AddMidiClipAction pendingAction})?>
-  _createSelectedInstrumentLaneMidiRecordingClip(int rowId) async {
+  _createSelectedInstrumentLaneMidiRecordingClip(
+    int rowId, {
+    double? timeMs,
+  }) async {
     final row = _rowIndexForId(rowId);
     if (row < 0 || row >= _rows.length || !_rows[row].isInstrumentLane) {
       return null;
@@ -24401,7 +24551,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       instrumentParams: Map<String, double>.from(lane.instrumentParams),
       midiNotes: const <MidiNote>[],
       row: row,
-      timeMs: _globalAudioClock.inMilliseconds.toDouble(),
+      timeMs: timeMs ?? _globalAudioClock.inMilliseconds.toDouble(),
       onRemove: _syncRemovedClipFadesAfterUndo,
     );
     try {
@@ -24446,9 +24596,205 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     _midiRecordingClipEngineId = null;
     _midiRecordingClipIndex = null;
     _midiRecordingLiveInputArmed = false;
+    _midiRecordDeferredRowId = null;
+    _deferredMidiTakeNotes.clear();
+    _deferredMidiHeldNotes.clear();
+    _deferredMidiTakeClock.stop();
     _isMidiClipRecording = false;
     _midiRecordHasChanges = false;
     _lastMidiRecordTransportSec = 0.0;
+  }
+
+  Future<bool> _armDeferredEmptyLaneMidiRecording(int rowId) async {
+    final row = _rowIndexForId(rowId);
+    if (row < 0 || !mounted || _recordStartCancelRequested) return false;
+    final lane = _rows[row];
+    if (!lane.isInstrumentLane || lane.instrumentId.trim().isEmpty) {
+      _showSmallNotice('This instrument lane is missing its instrument.');
+      return false;
+    }
+
+    await _armLiveMidiInputForInstrumentRow(row);
+    if (!mounted || _recordStartCancelRequested) return false;
+    if (_liveMidiRowVoiceRowId != rowId) return false;
+
+    _midiRecordDeferredRowId = rowId;
+    _deferredMidiTakeNotes.clear();
+    _deferredMidiHeldNotes.clear();
+    _deferredMidiTakeClock
+      ..reset()
+      ..start();
+    _midiHeldNotesByKey.clear();
+    _midiRecordNoteWallStartById.clear();
+    _suppressedLiveMidiRecordEvents.clear();
+    _nextMidiRecordNoteToken = 0;
+    _midiRecordHasChanges = false;
+    _recordingStartMs = _globalAudioClock.inMilliseconds.toDouble();
+    _lastMidiRecordTransportSec = _recordingStartMs / 1000.0;
+    try {
+      await JuceAudioEngine.consumeLiveMidiInputEvents();
+    } catch (_) {}
+
+    setState(() {
+      _selectedRow = row;
+      _isRecording = true;
+      _isMidiClipRecording = true;
+      _recordStartVisualPending = false;
+      _midiRecordingLiveInputArmed = false;
+      _midiRecordingClipEngineId = null;
+      _midiRecordingClipIndex = null;
+    });
+    _midiInputPollTimer = Timer.periodic(const Duration(milliseconds: 40), (_) {
+      unawaited(_pollDeferredMidiRecordingInput());
+    });
+    return true;
+  }
+
+  void _rememberDeferredMidiNote({
+    required bool noteOn,
+    required int pitch,
+    required int channel,
+    required double velocity,
+    required String source,
+  }) {
+    if (_midiRecordDeferredRowId == null) return;
+    final key = _midiRecordHeldKey(source, channel, pitch);
+    final nowSec = _deferredMidiTakeClock.elapsedMicroseconds / 1e6;
+    if (noteOn) {
+      final note = _DeferredMidiTakeNote(
+        pitch: pitch.clamp(0, 127),
+        channel: channel.clamp(1, 16),
+        source: source,
+        velocity: velocity.clamp(0.0, 1.0),
+        startSec: nowSec,
+      );
+      _deferredMidiTakeNotes.add(note);
+      _deferredMidiHeldNotes[key] = note;
+      return;
+    }
+    final held = _deferredMidiHeldNotes.remove(key);
+    if (held == null) return;
+    held.endSec = math.max(held.startSec + 0.05, nowSec);
+  }
+
+  Future<void> _pollDeferredMidiRecordingInput() async {
+    if (_midiRecordDeferredRowId == null ||
+        !_isMidiClipRecording ||
+        _midiInputDrainBusy) {
+      return;
+    }
+
+    _midiInputDrainBusy = true;
+    try {
+      final events = await JuceAudioEngine.consumeLiveMidiInputEvents();
+      if (_midiRecordDeferredRowId == null || !_isMidiClipRecording) return;
+      for (final event in events) {
+        final clipId = (event['clip'] as num?)?.toInt() ?? -1;
+        if (clipId >= 0) continue;
+        final type = (event['type'] as String?) ?? '';
+        final noteOn = type == 'noteOn';
+        final noteOff = type == 'noteOff';
+        if (!noteOn && !noteOff) continue;
+        _rememberDeferredMidiNote(
+          noteOn: noteOn,
+          pitch: ((event['pitch'] as num?)?.toInt() ?? 60),
+          channel: ((event['channel'] as num?)?.toInt() ?? 1),
+          velocity: ((event['velocity'] as num?)?.toDouble() ?? 1.0),
+          source: 'external',
+        );
+      }
+    } catch (error, stackTrace) {
+      debugPrint(
+        'Deferred MIDI recording input poll failed: $error\n$stackTrace',
+      );
+    } finally {
+      _midiInputDrainBusy = false;
+    }
+  }
+
+  Future<bool> _commitDeferredMidiTake(
+    int rowId,
+    List<_DeferredMidiTakeNote> notes, {
+    required double timeMs,
+  }) async {
+    if (notes.isEmpty || !mounted) return false;
+    final created = await _createSelectedInstrumentLaneMidiRecordingClip(
+      rowId,
+      timeMs: timeMs,
+    );
+    if (created == null || !mounted) return false;
+
+    final clipIndex = created.clipIndex;
+    if (clipIndex < 0 || clipIndex >= _audioTracks.length) {
+      await created.pendingAction.undo();
+      return false;
+    }
+    final clip = _audioTracks[clipIndex];
+    if (!clip.isMidi) {
+      await created.pendingAction.undo();
+      return false;
+    }
+
+    final tempo = _tempo > 0 ? _tempo : 120.0;
+    for (final note in notes) {
+      final endSec = note.endSec ?? (note.startSec + 0.05);
+      final lengthSec = math.max(0.05, endSec - note.startSec);
+      clip.midiNotes.add(
+        MidiNote(
+          id:
+              'live_rec_${clip.engineClipId}_${DateTime.now().microsecondsSinceEpoch}_${_nextMidiRecordNoteToken++}',
+          pitch: note.pitch.clamp(0, 127),
+          startBeat: math.max(0.0, note.startSec) * tempo / 60.0,
+          lengthBeats: lengthSec * tempo / 60.0,
+          velocity: note.velocity.clamp(0.0, 1.0),
+        ),
+      );
+    }
+    clip.midiNotes.sort((a, b) {
+      final timeCmp = a.startBeat.compareTo(b.startBeat);
+      if (timeCmp != 0) return timeCmp;
+      return a.pitch.compareTo(b.pitch);
+    });
+    var endBeat = 0.0;
+    for (final note in clip.midiNotes) {
+      endBeat = math.max(endBeat, note.startBeat + note.lengthBeats);
+    }
+    _extendMidiClipForBeat(clip, endBeat);
+
+    try {
+      await _undoManager.addWithoutExecute(created.pendingAction);
+      final updatedLive = await _updateMidiClipEventsLive(clip);
+      if (updatedLive) {
+        await _syncClipTimingToEngine(clipIndex);
+        await _syncClipMixToEngine(clip);
+      } else {
+        await _reloadMidiTrackLive(clip);
+      }
+      _updateOverallDurationIfNeeded(changedClips: <AudioTrack>[clip]);
+      if (mounted) {
+        setState(() {
+          _activeMidiClipEngineId = clip.engineClipId;
+          _activeMidiClipIndex = clipIndex;
+          _selectedRow = clip.rowIndex
+              .clamp(0, math.max(0, _rowCount - 1))
+              .toInt();
+          _timelineSelectedClipIndices = <int>[clipIndex];
+          _timelinePrimarySelectedClipIndex = clipIndex;
+        });
+      }
+      await _setLiveMidiInputTargetClipIfNeeded(clip.engineClipId, force: true);
+      return true;
+    } catch (error, stackTrace) {
+      debugPrint('Deferred MIDI take commit failed: $error\n$stackTrace');
+      try {
+        await created.pendingAction.undo();
+      } catch (undoError, undoStack) {
+        debugPrint(
+          'Deferred MIDI take rollback failed: $undoError\n$undoStack',
+        );
+      }
+      return false;
+    }
   }
 
   Future<void> _startMidiRecordingTransaction({
@@ -24481,6 +24827,31 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       await _letRecordingVisualStatePaint();
       if (!mounted || _recordStartCancelRequested) return;
 
+      String? clipIdToRecord = existingClipId;
+      if (instrumentLaneRowId != null) {
+        final laneRow = _rowIndexForId(instrumentLaneRowId);
+        final existingClipIndex = laneRow >= 0
+            ? _midiClipIndexForInstrumentRow(laneRow)
+            : -1;
+        if (existingClipIndex < 0) {
+          final armed = await _armDeferredEmptyLaneMidiRecording(
+            instrumentLaneRowId,
+          );
+          final missingInstrument =
+              laneRow >= 0 && _rows[laneRow].instrumentId.trim().isEmpty;
+          if (!armed &&
+              !missingInstrument &&
+              mounted &&
+              !_recordStartCancelRequested) {
+            _showSmallNotice(
+              'MIDI recording could not start. Please try again.',
+            );
+          }
+          return;
+        }
+        clipIdToRecord = _audioTracks[existingClipIndex].clipId;
+      }
+
       if (_loopEnabled) {
         await _restartAudio(_safeAudioEditorStateSetter);
       }
@@ -24492,8 +24863,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       if (!mounted || !_isPlaying || _recordStartCancelRequested) return;
 
       int resolvedClipIndex = -1;
-      if (existingClipId != null) {
-        resolvedClipIndex = _clipIndexForPersistentId(existingClipId);
+      if (clipIdToRecord != null) {
+        resolvedClipIndex = _clipIndexForPersistentId(clipIdToRecord);
       } else {
         final created = await _createSelectedInstrumentLaneMidiRecordingClip(
           instrumentLaneRowId!,
@@ -24601,7 +24972,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           }
 
           try {
-            await _syncLiveMidiInputTargetClip();
+            await _armLiveMidiInputForInstrumentRow(_selectedRow);
           } catch (error, stackTrace) {
             debugPrint(
               'MIDI recording target restoration failed: $error\n$stackTrace',
@@ -24691,6 +25062,16 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     final clip = clipIndex >= 0 && clipIndex < _audioTracks.length
         ? _audioTracks[clipIndex]
         : null;
+    final deferredRowId = _midiRecordDeferredRowId;
+    final deferredStartMs = _recordingStartMs;
+    await _pollDeferredMidiRecordingInput();
+    final nowSec = _deferredMidiTakeClock.elapsedMicroseconds / 1e6;
+    for (final note in _deferredMidiHeldNotes.values) {
+      note.endSec ??= math.max(note.startSec + 0.05, nowSec);
+    }
+    final deferredNotes = List<_DeferredMidiTakeNote>.from(
+      _deferredMidiTakeNotes,
+    );
 
     _clearMidiRecordingRuntimeState();
     if (mounted) {
@@ -24724,7 +25105,35 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       }
     }
 
-    if (_liveMidiEventPlaybackSupported) {
+    var committedDeferredTake = false;
+    if (deferredRowId != null && clip == null) {
+      if (deferredNotes.isNotEmpty) {
+        try {
+          committedDeferredTake = await _commitDeferredMidiTake(
+            deferredRowId,
+            deferredNotes,
+            timeMs: deferredStartMs,
+          );
+        } catch (error, stackTrace) {
+          debugPrint(
+            'MIDI recording deferred take commit failed: $error\n$stackTrace',
+          );
+        }
+      }
+      if (!committedDeferredTake) {
+        final row = _rowIndexForId(deferredRowId);
+        if (row >= 0 && mounted) {
+          try {
+            await _armLiveMidiInputForInstrumentRow(row);
+          } catch (error, stackTrace) {
+            debugPrint(
+              'MIDI recording deferred voice restore failed: '
+              '$error\n$stackTrace',
+            );
+          }
+        }
+      }
+    } else if (_liveMidiEventPlaybackSupported) {
       final previewClip = _armedMidiClipOrNull()?.engineClipId ?? -1;
       try {
         await _setLiveMidiInputTargetClipIfNeeded(previewClip, force: true);
@@ -24742,7 +25151,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         debugPrint('MIDI recording transport stop failed: $error\n$stackTrace');
       }
     }
-    return hadMidiChanges;
+    return hadMidiChanges || committedDeferredTake;
   }
 
   Future<void> _startRecordingJuce() async {
@@ -25181,6 +25590,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         return;
       }
       _audioRecordingTargetRowId = targetRowId;
+      _pendingLiveMidiArmRowId = null;
 
       if (mounted) {
         setState(() {
@@ -25402,6 +25812,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       }
       if (!_isRecording) {
         _audioRecordingTargetRowId = null;
+        _pendingLiveMidiArmRowId = null;
         await _discardPendingUnpublishedRecordingFile();
       }
       unawaited(_syncNativeLoopRegion());
@@ -25810,6 +26221,17 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     } finally {
       _recordTransitionInFlight = false;
       _audioRecordingTargetRowId = null;
+      final pendingArmRowId = _pendingLiveMidiArmRowId;
+      _pendingLiveMidiArmRowId = null;
+      if (pendingArmRowId != null &&
+          mounted &&
+          !_isRecording &&
+          !_isMidiClipRecording) {
+        final pendingArmRow = _rowIndexForId(pendingArmRowId);
+        if (pendingArmRow >= 0) {
+          unawaited(_armLiveMidiInputForInstrumentRow(pendingArmRow));
+        }
+      }
     }
   }
 
@@ -36440,6 +36862,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
     if (actions.isEmpty) return;
     await _executeInstrumentLaneChangeActions(actions);
+    if (mounted && _selectedRow == row) {
+      unawaited(_armLiveMidiInputForInstrumentRow(row));
+    }
     if (recordManualEdit) {
       _recordProducerManualEdit('change_instrument_lane', {
         'row': row,
@@ -36571,41 +36996,172 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     return _audioTracks.indexWhere(belongsToRow);
   }
 
-  bool _isLiveMidiRowArmCurrent(int rowId, int epoch) {
-    if (!mounted) return false;
-    if (epoch != _liveMidiRowArmEpoch) return false;
-    final row = _rowIndexForId(rowId);
-    return row >= 0 && row < _rows.length && _rows[row].isInstrumentLane;
+  bool _isLiveMidiArmEpochCurrent(int epoch) {
+    return mounted && epoch == _liveMidiRowArmEpoch;
   }
 
-  Future<void> _armLiveMidiInputForInstrumentRow(int row) async {
-    if (_isMidiClipRecording) return;
-    if (row < 0 || row >= _rows.length || !_rows[row].isInstrumentLane) {
-      return;
-    }
-    if (_rows[row].instrumentId.trim().isEmpty) {
-      return;
-    }
+  bool _isLiveMidiRowArmCurrent(int rowId, int epoch) {
+    if (!_isLiveMidiArmEpochCurrent(epoch)) return false;
+    final row = _rowIndexForId(rowId);
+    return row >= 0 &&
+        row < _rows.length &&
+        row == _selectedRow &&
+        _rows[row].isInstrumentLane;
+  }
 
-    final rowId = _rows[row].rowId;
+  Future<void> _reconcileLiveMidiArmForSelectedRow() async {
+    if (_isMidiClipRecording || !mounted) return;
+    final row = resolveSelectedInstrumentLaneRecordingRow(
+      rows: _rows,
+      selectedRow: _selectedRow,
+    );
+    final lane = row == null ? null : _rows[row];
+    final clipIndex = row == null ? -1 : _midiClipIndexForInstrumentRow(row);
+    final hasClip = clipIndex >= 0;
+    final clipId =
+        clipIndex >= 0 && clipIndex < _audioTracks.length
+            ? _audioTracks[clipIndex].engineClipId
+            : -1;
+    final followUp = resolveLiveMidiFollowUp(
+      isInstrumentLane: lane?.isInstrumentLane ?? false,
+      hasInstrument: lane?.instrumentId.trim().isNotEmpty ?? false,
+      hasMidiClip: hasClip,
+      rowVoiceArmed: _liveMidiRowVoiceRowId != null,
+      rowVoiceMatchesRow: lane != null && _liveMidiRowVoiceRowId == lane.rowId,
+      clipTargetAlreadyMatches:
+          clipId >= 0 && clipId == _lastLiveMidiInputTargetClipId,
+    );
+    switch (followUp) {
+      case LiveMidiFollowUp.none:
+        return;
+      case LiveMidiFollowUp.disarmRowVoice:
+        await _disarmLiveMidiRowVoice();
+        return;
+      case LiveMidiFollowUp.armRowVoice:
+      case LiveMidiFollowUp.useClip:
+        if (row == null) return;
+        await _armLiveMidiInputForInstrumentRow(row);
+        return;
+    }
+  }
+
+  Future<void> _releaseArmedRowVoiceDesktopNotes() async {
+    if (_desktopMidiHeldKeys.isEmpty || _liveMidiRowVoiceRowId == null) return;
+    final keys = _desktopMidiHeldKeys.toList(growable: false);
+    _desktopMidiHeldKeys.clear();
+    if (mounted && _showPianoRoll) {
+      setState(() {});
+    }
+    for (final key in keys) {
+      final pitch = _desktopMidiPitchForKey(key);
+      if (pitch == null) continue;
+      try {
+        await JuceAudioEngine.sendLiveMidiInputEvent(
+          noteOn: false,
+          channel: 1,
+          pitch: pitch.clamp(0, 127),
+          velocity: 0,
+        );
+      } catch (_) {}
+    }
+  }
+
+  Future<void> _releaseHeldDesktopMidiIfLeavingRow(int? nextRowId) async {
+    final leavingRowVoice =
+        _liveMidiRowVoiceRowId != null && _liveMidiRowVoiceRowId != nextRowId;
+    if (leavingRowVoice) {
+      await _releaseArmedRowVoiceDesktopNotes();
+      return;
+    }
+    final armedClipRowId = _armedMidiClipOrNull()?.rowId;
+    if (armedClipRowId == null || armedClipRowId == nextRowId) return;
+    try {
+      await _releaseAllDesktopMidiNotes();
+    } catch (_) {}
+  }
+
+  Future<void> _disarmLiveMidiRowVoice() async {
+    if (!_liveMidiEventPlaybackSupported && _liveMidiRowVoiceRowId == null) {
+      return;
+    }
+    try {
+      await _releaseArmedRowVoiceDesktopNotes();
+    } catch (_) {}
+    _liveMidiRowVoiceRowId = null;
+    if (!_liveMidiEventPlaybackSupported) return;
+    await JuceAudioEngine.disarmLiveMidiInstrumentRow();
+  }
+
+  Future<void> _armLiveMidiInputForInstrumentRow(
+    int row, {
+    bool allowDuringRecording = false,
+  }) async {
+    if (_deferLiveMidiArmForAudioTake() && !allowDuringRecording) return;
+    if (_isMidiClipRecording && !allowDuringRecording) return;
     final armEpoch = ++_liveMidiRowArmEpoch;
-    var clipIndex = _midiClipIndexForInstrumentRow(row);
-    if (clipIndex < 0) {
-      final beforeCount = _audioTracks.length;
-      await _createMidiClipInInstrumentLane(
-        row,
-        _transportClock.value.inMilliseconds.toDouble(),
-        openEditor: false,
-      );
-      if (!_isLiveMidiRowArmCurrent(rowId, armEpoch)) return;
-      if (_audioTracks.length <= beforeCount) return;
-      clipIndex = _midiClipIndexForInstrumentRow(_rowIndexForId(rowId));
+    bool armStillApplies({int? rowId}) {
+      if (!allowDuringRecording &&
+          (_deferLiveMidiArmForAudioTake() || _isMidiClipRecording)) {
+        return false;
+      }
+      if (rowId == null) return _isLiveMidiArmEpochCurrent(armEpoch);
+      return _isLiveMidiRowArmCurrent(rowId, armEpoch);
+    }
+    final inRange = row >= 0 && row < _rows.length;
+    final lane = inRange ? _rows[row] : null;
+    final hasClip =
+        inRange && _midiClipIndexForInstrumentRow(row) >= 0;
+    final target = resolveLiveMidiArmTarget(
+      isInstrumentLane: lane?.isInstrumentLane ?? false,
+      hasInstrument: (lane?.instrumentId.trim().isNotEmpty ?? false),
+      hasMidiClip: hasClip,
+    );
+    if (target == LiveMidiArmTarget.none) {
+      await _releaseHeldDesktopMidiIfLeavingRow(null);
+      if (!armStillApplies()) return;
+      if (_liveMidiRowVoiceRowId != null) {
+        await _disarmLiveMidiRowVoice();
+      } else {
+        await JuceAudioEngine.disarmLiveMidiInstrumentRow();
+      }
+      return;
     }
 
+    final rowId = lane!.rowId;
+    await _releaseHeldDesktopMidiIfLeavingRow(rowId);
+    if (!armStillApplies(rowId: rowId)) return;
+
+    if (target == LiveMidiArmTarget.rowVoice) {
+      final instrumentName = lane.instrumentName.trim().isEmpty
+          ? _instrumentNameFromId(lane.instrumentId)
+          : lane.instrumentName;
+      final armed = await JuceAudioEngine.armLiveMidiInstrumentRow(
+        rowId: rowId,
+        instrumentId: lane.instrumentId,
+        instrumentName: instrumentName,
+        instrumentParams: Map<String, double>.from(lane.instrumentParams),
+        hostedInstrumentStateBase64: lane.hostedInstrumentStateBase64,
+      );
+      if (!armStillApplies(rowId: rowId)) return;
+      if (!armed) {
+        _liveMidiRowVoiceRowId = null;
+        if (_liveMidiEventPlaybackSupported) {
+          await JuceAudioEngine.disarmLiveMidiInstrumentRow();
+        }
+        return;
+      }
+      _liveMidiRowVoiceRowId = rowId;
+      _lastLiveMidiInputTargetClipId = -1;
+      if (!_liveMidiEventPlaybackSupported) return;
+      unawaited(_prepareLiveMidiPreviewRoute());
+      return;
+    }
+
+    final clipIndex = _midiClipIndexForInstrumentRow(_rowIndexForId(rowId));
     if (clipIndex < 0 || clipIndex >= _audioTracks.length) return;
     final clip = _audioTracks[clipIndex];
     if (!clip.isMidi || clip.engineClipId < 0) return;
-    if (!_isLiveMidiRowArmCurrent(rowId, armEpoch)) return;
+    if (!armStillApplies(rowId: rowId)) return;
     if (clip.rowId != rowId && clip.rowIndex != _rowIndexForId(rowId)) {
       return;
     }
@@ -36626,17 +37182,29 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       _showSmallNotice('This instrument lane is missing its instrument.');
       return;
     }
+    if (_selectedRow != row) {
+      setState(() => _selectedRow = row);
+    }
 
     var clipIndex = _midiClipIndexForInstrumentRow(row);
     if (clipIndex < 0) {
-      final beforeCount = _audioTracks.length;
-      await _createMidiClipInInstrumentLane(
-        row,
-        _transportClock.value.inMilliseconds.toDouble(),
-        openEditor: false,
+      if (!_instrumentIdUsesExternalPlugin(_rows[row].instrumentId)) {
+        return;
+      }
+      await _armLiveMidiInputForInstrumentRow(row);
+      if (!mounted || !_liveMidiRowVoiceIsArmedForSelectedRow()) {
+        if (mounted) {
+          _showSmallNotice('The instrument window could not be opened.');
+        }
+        return;
+      }
+      final opened = await JuceAudioEngine.openLiveMidiInstrumentRowEditor(
+        _rows[row].rowId,
       );
-      if (_audioTracks.length <= beforeCount) return;
-      clipIndex = _audioTracks.length - 1;
+      if (!opened && mounted) {
+        _showSmallNotice('The instrument window could not be opened.');
+      }
+      return;
     }
 
     final clip = _audioTracks[clipIndex];
@@ -85166,6 +85734,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     // compatibility render and cloud bundle cannot retain the old position.
     _scheduleProjectAutosave();
     if (!mounted) return;
+    await _reconcileLiveMidiArmForSelectedRow();
+    if (!mounted) return;
     setState(() {});
   }
 
@@ -85643,6 +86213,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     }
     if (deletedActivePitchLab || deletedActivePitchLabAudio) {
       _closePitchLabEditor();
+    }
+    if (mounted && !_isMidiClipRecording) {
+      await _reconcileLiveMidiArmForSelectedRow();
     }
 
     Future.delayed(const Duration(milliseconds: 50), () {
@@ -86868,6 +87441,17 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     await _recomputeAudibleState();
     _updateOverallDurationIfNeeded();
     _refreshAudioEditorView();
+    final voiceRowId = _liveMidiRowVoiceRowId;
+    if (voiceRowId == null || !mounted) return;
+    final voiceRow = _rowIndexForId(voiceRowId);
+    final selectedRowId = _selectedRow >= 0 && _selectedRow < _rows.length
+        ? _rows[_selectedRow].rowId
+        : null;
+    if (voiceRow < 0 || selectedRowId != voiceRowId) {
+      unawaited(_disarmLiveMidiRowVoice());
+      return;
+    }
+    unawaited(_armLiveMidiInputForInstrumentRow(voiceRow));
   }
 
   Future<void> _runRowLayoutActionWithUndo({
@@ -87828,6 +88412,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _disarmLiveMidiInputForRow(int rowId) async {
+    if (_liveMidiRowVoiceRowId == rowId) {
+      await _disarmLiveMidiRowVoice();
+    }
     if (!_liveMidiEventPlaybackSupported) return;
     final targetId = _lastLiveMidiInputTargetClipId;
     final targetOnRow =
@@ -89383,6 +89970,16 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                           // selectedRowIndex: _selectedRow,
                                           onSelectRow: (row) {
                                             setState(() => _selectedRow = row);
+                                            if (_deferLiveMidiArmForAudioTake()) {
+                                              final rowId = _rowIdAt(row);
+                                              _pendingLiveMidiArmRowId =
+                                                  rowId < 0 ? null : rowId;
+                                              _retargetOpenPianoRollForRowDuringAudioTake(
+                                                row,
+                                              );
+                                              return;
+                                            }
+                                            _pendingLiveMidiArmRowId = null;
                                             unawaited(
                                               _armLiveMidiInputForInstrumentRow(
                                                 row,
@@ -90190,7 +90787,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                             _scheduleProjectAutosave();
                                           },
                                           isRecording: _isRecording,
-                                          recordingRowIndex: _selectedRow,
+                                          recordingRowIndex:
+                                              _liveRecordingPreviewRowIndex(),
                                           recordingStartMs: _recordingStartMs,
                                           recordingPeaks: _recordingPeaks, // TODO: FIX TO USE WITH JUCE
                                           recordingPeakTimesMs:
