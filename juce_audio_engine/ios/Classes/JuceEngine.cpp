@@ -728,6 +728,32 @@ class ExternalMidiPluginClipProcessor final : public juce::AudioProcessor,
                                               public TimelineClipProcessorBase
 {
 public:
+    struct HostedInstrument
+    {
+        std::unique_ptr<juce::AudioPluginInstance> instrument;
+        std::atomic<bool> editorReady{false};
+        juce::CriticalSection pluginStateLock;
+        juce::MemoryBlock lastKnownHostedState;
+        juce::AudioBuffer<float> pluginScratchBuffer;
+        juce::AudioBuffer<float> pluginScratchView;
+        std::vector<float *> pluginScratchChannelData;
+        int pluginScratchCapacitySamples = 0;
+        int pluginScratchChannelCount = 0;
+        int pluginProcessChannelCount = 0;
+        int preparedBlockSize = 0;
+        juce::AudioBuffer<float> clipMixGains;
+        std::vector<double> clipMixPriorities;
+        bool clipMixPending = false;
+        float tailLeftGain = 1.0f;
+        float tailRightGain = 1.0f;
+        std::array<std::atomic<bool>, 16 * 128> pendingNoteOffs{};
+        std::atomic<bool> hasPendingNoteOffs{false};
+        ~HostedInstrument()
+        {
+            if (instrument != nullptr && editorReady.load()) instrument->releaseResources();
+        }
+    };
+
     struct PendingState
     {
         juce::Array<TimelineMidiNote> notes;
@@ -750,16 +776,41 @@ public:
                                     std::atomic<bool> *isPlayingPtr)
         : juce::AudioProcessor(BusesProperties()
                                    .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
-          instrument(std::move(instrumentProcessor)),
           pluginIdentifier(pluginIdentifierToMatch),
           pluginName(displayName),
           blockTransportStartSec(blockTransportStartSecPtr),
           hostSampleRate(hostSampleRatePtr),
           isPlaying(isPlayingPtr)
     {
+        hosted->instrument = std::move(instrumentProcessor);
         for (std::size_t i = 0; i < kLiveMidiEventQueueCapacity; ++i)
             liveMidiEventQueue[i].sequence.store(i, std::memory_order_relaxed);
     }
+
+    ~ExternalMidiPluginClipProcessor() override { detachMidiEvents(); }
+
+    void detachMidiEvents() noexcept
+    {
+        detached.store(true, std::memory_order_seq_cst);
+        // Publish note-offs immediately, even while an editor or retired
+        // schedule keeps this region alive. Other regions keep their voices.
+        for (std::size_t key = 0; key < heldNoteKeys.size(); ++key)
+            if (heldNoteKeys[key].exchange(false))
+            {
+                hosted->pendingNoteOffs[key].store(true);
+                hosted->hasPendingNoteOffs.store(true, std::memory_order_release);
+            }
+    }
+
+    enum class RenderMode { standalone, midiSource, midiInstrument };
+    void setRenderMode(RenderMode mode) { renderMode = mode; }
+
+    void shareHostedInstrumentFrom(const ExternalMidiPluginClipProcessor &other)
+    {
+        hosted = other.hosted;
+    }
+
+    const juce::String &getPluginIdentifier() const noexcept { return pluginIdentifier; }
 
     bool matchesPluginIdentifier(const juce::String &identifier) const
     {
@@ -873,55 +924,63 @@ public:
         if (hostSampleRate)
             hostSampleRate->store(deviceSampleRate, std::memory_order_relaxed);
         setPlayConfigDetails(0, 2, deviceSampleRate, samplesPerBlock);
-        if (instrument != nullptr)
+        processMidiBuffer.ensureSize(kLiveMidiPanicReservedBytes);
+        if (hosted->editorReady.load(std::memory_order_relaxed) &&
+            hosted->instrument->getSampleRate() == deviceSampleRate &&
+            samplesPerBlock == hosted->preparedBlockSize)
+            return;
+        if (hosted->instrument != nullptr)
         {
-            processMidiBuffer.ensureSize(kLiveMidiPanicReservedBytes);
             // Keep the plugin's own bus layout. setPlayConfigDetails(0, N)
             // disables side buses and is rejected by wrappers like FL Studio's
             // Symbiosis AU, which then crashes in AudioUnitRender.
-            instrument->enableAllBuses();
-            instrument->setRateAndBufferSizeDetails(deviceSampleRate, samplesPerBlock);
+            hosted->instrument->enableAllBuses();
+            hosted->instrument->setRateAndBufferSizeDetails(deviceSampleRate, samplesPerBlock);
             const int instrumentInputChannels =
-                juce::jmax(0, instrument->getTotalNumInputChannels());
+                juce::jmax(0, hosted->instrument->getTotalNumInputChannels());
             const int instrumentOutputChannels =
-                juce::jmax(0, instrument->getTotalNumOutputChannels());
+                juce::jmax(0, hosted->instrument->getTotalNumOutputChannels());
             const int requiredProcessChannels =
                 juce::jmax(instrumentInputChannels, instrumentOutputChannels);
-            pluginProcessChannelCount = 0;
+            hosted->pluginProcessChannelCount = 0;
             if (requiredProcessChannels > 0 &&
                 requiredProcessChannels <= kMaxHostedPluginScratchChannels)
             {
-                pluginScratchChannelCount = juce::jmax(requiredProcessChannels, 2);
-                pluginScratchCapacitySamples =
+                hosted->pluginScratchChannelCount = juce::jmax(requiredProcessChannels, 2);
+                hosted->pluginScratchCapacitySamples =
                     juce::jmax(samplesPerBlock, kMixroomRealtimeScratchMaxSamples);
-                pluginScratchBuffer.setSize(pluginScratchChannelCount,
-                                            pluginScratchCapacitySamples,
+                hosted->pluginScratchBuffer.setSize(hosted->pluginScratchChannelCount,
+                                            hosted->pluginScratchCapacitySamples,
                                             false,
                                             false,
                                             true);
-                pluginScratchChannelData.resize((size_t)pluginScratchChannelCount);
-                for (int ch = 0; ch < pluginScratchChannelCount; ++ch)
-                    pluginScratchChannelData[(size_t)ch] =
-                        pluginScratchBuffer.getWritePointer(ch);
-                pluginScratchView.setDataToReferTo(
-                    pluginScratchChannelData.data(),
-                    pluginScratchChannelCount,
-                    pluginScratchCapacitySamples);
-                instrument->prepareToPlay(deviceSampleRate, samplesPerBlock);
-                instrument->reset();
+                hosted->clipMixGains.setSize(2, hosted->pluginScratchCapacitySamples);
+                hosted->clipMixPriorities.resize((size_t)hosted->pluginScratchCapacitySamples);
+                hosted->clipMixPending = false;
+                hosted->pluginScratchChannelData.resize((size_t)hosted->pluginScratchChannelCount);
+                for (int ch = 0; ch < hosted->pluginScratchChannelCount; ++ch)
+                    hosted->pluginScratchChannelData[(size_t)ch] =
+                        hosted->pluginScratchBuffer.getWritePointer(ch);
+                hosted->pluginScratchView.setDataToReferTo(
+                    hosted->pluginScratchChannelData.data(),
+                    hosted->pluginScratchChannelCount,
+                    hosted->pluginScratchCapacitySamples);
+                hosted->instrument->prepareToPlay(deviceSampleRate, samplesPerBlock);
+                hosted->instrument->reset();
                 applyPendingHostedStateIfNeeded();
-                pluginProcessChannelCount = requiredProcessChannels;
+                hosted->pluginProcessChannelCount = requiredProcessChannels;
+                hosted->preparedBlockSize = samplesPerBlock;
             }
         }
-        editorReady.store(true, std::memory_order_relaxed);
+        hosted->editorReady.store(true, std::memory_order_relaxed);
     }
 
     void releaseResources() override
     {
-        editorReady.store(false, std::memory_order_relaxed);
-        pluginProcessChannelCount = 0;
-        if (instrument != nullptr)
-            instrument->releaseResources();
+        if (hosted.use_count() > 1) return;
+        hosted->editorReady.store(false, std::memory_order_relaxed);
+        hosted->pluginProcessChannelCount = 0;
+        if (hosted->instrument != nullptr) hosted->instrument->releaseResources();
     }
 
     void reset() override
@@ -941,23 +1000,41 @@ public:
         steadyBlockStartSec.store(std::numeric_limits<double>::quiet_NaN(),
                                   std::memory_order_relaxed);
         steadyWasPlaying.store(false, std::memory_order_relaxed);
-        if (instrument != nullptr)
-            instrument->reset();
+        if (hosted->instrument != nullptr)
+            hosted->instrument->reset();
     }
 
     void primeForOfflineRender() override
     {
         reset();
-        if (instrument != nullptr)
-            instrument->setNonRealtime(true);
+        if (hosted->instrument != nullptr)
+            hosted->instrument->setNonRealtime(true);
         refreshCachedState();
     }
 
-    void processBlock(juce::AudioBuffer<float> &buffer, juce::MidiBuffer &) override
+    void processBlock(juce::AudioBuffer<float> &buffer, juce::MidiBuffer &midi) override
+    {
+        if (renderMode == RenderMode::midiInstrument)
+        {
+            renderHostedInstrument(buffer, midi);
+            return;
+        }
+        midi.clear();
+        collectMidiEvents(midi, buffer.getNumSamples());
+        if (renderMode == RenderMode::midiSource)
+        {
+            buffer.clear();
+            return;
+        }
+        renderHostedInstrument(buffer, midi);
+        if (muted.load(std::memory_order_relaxed)) buffer.clear();
+    }
+
+    void collectMidiEvents(juce::MidiBuffer &output, int numSamples)
     {
         renderGeneration.fetch_add(1, std::memory_order_acq_rel);
-        buffer.clear();
-        if (instrument == nullptr)
+        if (detached.load(std::memory_order_seq_cst)) return;
+        if (hosted->instrument == nullptr)
             return;
         if (!blockTransportStartSec || !hostSampleRate)
             return;
@@ -966,13 +1043,12 @@ public:
         if (sr <= 0.0)
             return;
 
-        const int numSamples = buffer.getNumSamples();
         if (numSamples <= 0)
             return;
-        if (pluginProcessChannelCount <= 0 ||
-            numSamples > pluginScratchCapacitySamples ||
-            pluginScratchChannelData.empty() ||
-            pluginScratchChannelCount < pluginProcessChannelCount)
+        if (hosted->pluginProcessChannelCount <= 0 ||
+            numSamples > hosted->pluginScratchCapacitySamples ||
+            hosted->pluginScratchChannelData.empty() ||
+            hosted->pluginScratchChannelCount < hosted->pluginProcessChannelCount)
         {
             return;
         }
@@ -1037,10 +1113,24 @@ public:
             sentStoppedIdleAllNotesOff = false;
         }
 
-        drainPendingLiveMidiEvents(midiBuffer);
+        const bool hadLiveNotes = activeLiveNotes.any();
+        const bool hadLiveEvents = drainPendingLiveMidiEvents(midiBuffer);
+        publishClipMixControls(blockStart, blockEnd, sr, numSamples, hostPlaying,
+                               hadLiveNotes || hadLiveEvents || activeLiveNotes.any());
 
-        if (hostPlaying && cachedNotes->size() > 0)
+        if (hostPlaying && !muted.load(std::memory_order_relaxed) && cachedNotes->size() > 0)
             appendTimelineMidiEvents(midiBuffer, sr, blockStart, blockEnd, numSamples);
+        const double clipEnd = clipStartSec.load(std::memory_order_relaxed) +
+                               clipLengthSec.load(std::memory_order_relaxed);
+        if (hostPlaying && blockEnd >= clipEnd && activeTimelineNotes.any())
+        {
+            const int endSample = juce::jlimit(0, numSamples - 1,
+                (int)std::ceil((clipEnd - blockStart) * sr));
+            for (std::size_t i = 0; i < activeTimelineNotes.size(); ++i)
+                if (activeTimelineNotes.test(i))
+                    midiBuffer.addEvent(juce::MidiMessage::noteOff(1, activeTimelinePitches[i]), endSample);
+            activeTimelineNotes.reset();
+        }
 
         if (muted.load(std::memory_order_relaxed))
         {
@@ -1049,36 +1139,63 @@ public:
             activeTimelineNotes.reset();
         }
 
-        pluginScratchView.setDataToReferTo(
-            pluginScratchChannelData.data(),
-            pluginProcessChannelCount,
-            numSamples);
-        pluginScratchView.clear();
-        instrument->processBlock(pluginScratchView, midiBuffer);
+        for (const auto event : midiBuffer)
+        {
+            const auto message = event.getMessage();
+            if (message.isNoteOnOrOff())
+                heldNoteKeys[(size_t)liveNoteKey(message.getChannel(), message.getNoteNumber())]
+                    .store(message.isNoteOn());
+            else if (message.isAllNotesOff() || message.isAllSoundOff())
+                for (int pitch = 0; pitch < 128; ++pitch)
+                    heldNoteKeys[(size_t)liveNoteKey(message.getChannel(), pitch)].store(false);
+        }
+        if (detached.load(std::memory_order_seq_cst))
+        {
+            detachMidiEvents();
+            return;
+        }
+        output.addEvents(midiBuffer, 0, numSamples, 0);
+    }
 
-        const int pluginChannels = pluginScratchView.getNumChannels();
+    void renderHostedInstrument(juce::AudioBuffer<float> &buffer, juce::MidiBuffer &midiBuffer)
+    {
+        buffer.clear();
+        const int numSamples = buffer.getNumSamples();
+        if (numSamples <= 0 || hosted->instrument == nullptr || hosted->pluginProcessChannelCount <= 0 ||
+            numSamples > hosted->pluginScratchCapacitySamples) return;
+        prepareClipMixControls(numSamples);
+        if (hosted->hasPendingNoteOffs.exchange(false, std::memory_order_acq_rel))
+            for (std::size_t key = 0; key < hosted->pendingNoteOffs.size(); ++key)
+                if (hosted->pendingNoteOffs[key].exchange(false))
+                    midiBuffer.addEvent(juce::MidiMessage::noteOff(
+                        (int)(key / 128) + 1, (int)(key % 128)), numSamples - 1);
+        hosted->pluginScratchView.setDataToReferTo(
+            hosted->pluginScratchChannelData.data(),
+            hosted->pluginProcessChannelCount,
+            numSamples);
+        hosted->pluginScratchView.clear();
+        hosted->instrument->processBlock(hosted->pluginScratchView, midiBuffer);
+
+        const int pluginChannels = hosted->pluginScratchView.getNumChannels();
         if (pluginChannels > 0)
         {
-            buffer.copyFrom(0, 0, pluginScratchView, 0, 0, numSamples);
+            buffer.copyFrom(0, 0, hosted->pluginScratchView, 0, 0, numSamples);
             if (buffer.getNumChannels() > 1)
             {
                 if (pluginChannels > 1)
-                    buffer.copyFrom(1, 0, pluginScratchView, 1, 0, numSamples);
+                    buffer.copyFrom(1, 0, hosted->pluginScratchView, 1, 0, numSamples);
                 else
-                    buffer.copyFrom(1, 0, pluginScratchView, 0, 0, numSamples);
+                    buffer.copyFrom(1, 0, hosted->pluginScratchView, 0, 0, numSamples);
             }
         }
 
-        if (muted.load(std::memory_order_relaxed))
-        {
-            buffer.clear();
-            return;
-        }
+        for (int ch = 0; ch < juce::jmin(2, buffer.getNumChannels()); ++ch)
+            juce::FloatVectorOperations::multiply(buffer.getWritePointer(ch),
+                hosted->clipMixGains.getReadPointer(ch), numSamples);
+        hosted->tailLeftGain = hosted->clipMixGains.getSample(0, numSamples - 1);
+        hosted->tailRightGain = hosted->clipMixGains.getSample(1, numSamples - 1);
+        hosted->clipMixPending = false;
 
-        applyMixroomGainAndPan(buffer,
-                               clipGainUi.load(std::memory_order_relaxed),
-                               clipPanNormalized.load(std::memory_order_relaxed),
-                               clipExtraGainLinear.load(std::memory_order_relaxed));
     }
 
     const juce::String getName() const override
@@ -1088,43 +1205,44 @@ public:
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override
     {
-        return instrument != nullptr && instrument->producesMidi();
+        return renderMode == RenderMode::midiSource ||
+               (hosted->instrument != nullptr && hosted->instrument->producesMidi());
     }
     double getTailLengthSeconds() const override
     {
-        return instrument != nullptr ? instrument->getTailLengthSeconds() : 0.0;
+        return hosted->instrument != nullptr ? hosted->instrument->getTailLengthSeconds() : 0.0;
     }
     int getNumPrograms() override
     {
-        return instrument != nullptr ? instrument->getNumPrograms() : 1;
+        return hosted->instrument != nullptr ? hosted->instrument->getNumPrograms() : 1;
     }
     int getCurrentProgram() override
     {
-        return instrument != nullptr ? instrument->getCurrentProgram() : 0;
+        return hosted->instrument != nullptr ? hosted->instrument->getCurrentProgram() : 0;
     }
     void setCurrentProgram(int index) override
     {
-        if (instrument != nullptr)
-            instrument->setCurrentProgram(index);
+        if (hosted->instrument != nullptr)
+            hosted->instrument->setCurrentProgram(index);
     }
     const juce::String getProgramName(int index) override
     {
-        return instrument != nullptr ? instrument->getProgramName(index) : juce::String();
+        return hosted->instrument != nullptr ? hosted->instrument->getProgramName(index) : juce::String();
     }
     void changeProgramName(int index, const juce::String &newName) override
     {
-        if (instrument != nullptr)
-            instrument->changeProgramName(index, newName);
+        if (hosted->instrument != nullptr)
+            hosted->instrument->changeProgramName(index, newName);
     }
     void getStateInformation(juce::MemoryBlock &destData) override
     {
-        if (instrument != nullptr)
+        if (hosted->instrument != nullptr)
         {
-            instrument->getStateInformation(destData);
+            hosted->instrument->getStateInformation(destData);
             if (!destData.isEmpty())
             {
-                const juce::ScopedLock lock(pluginStateLock);
-                lastKnownHostedState = destData;
+                const juce::ScopedLock lock(hosted->pluginStateLock);
+                hosted->lastKnownHostedState = destData;
             }
         }
     }
@@ -1132,11 +1250,12 @@ public:
     {
         juce::MemoryBlock incomingState(data, (size_t)juce::jmax(0, sizeInBytes));
         {
-            const juce::ScopedLock lock(pluginStateLock);
-            lastKnownHostedState = incomingState;
+            const juce::ScopedLock lock(hosted->pluginStateLock);
+            if (hosted->lastKnownHostedState == incomingState) return;
+            hosted->lastKnownHostedState = incomingState;
         }
-        if (instrument != nullptr && !incomingState.isEmpty())
-            instrument->setStateInformation(incomingState.getData(),
+        if (hosted->instrument != nullptr && !incomingState.isEmpty())
+            hosted->instrument->setStateInformation(incomingState.getData(),
                                             (int)incomingState.getSize());
     }
     bool isBusesLayoutSupported(const BusesLayout &layouts) const override
@@ -1147,33 +1266,81 @@ public:
     }
     bool hasEditor() const override
     {
-        return instrument != nullptr && instrument->hasEditor();
+        return hosted->instrument != nullptr && hosted->instrument->hasEditor();
     }
     juce::AudioProcessorEditor *createEditor() override
     {
-        return instrument != nullptr ? instrument->createEditor() : nullptr;
+        return hosted->instrument != nullptr ? hosted->instrument->createEditor() : nullptr;
     }
 
     juce::AudioPluginInstance *getHostedInstrumentProcessor() const noexcept
     {
-        return instrument.get();
+        return hosted->instrument.get();
     }
 
     bool isEditorReady() const noexcept
     {
-        return editorReady.load(std::memory_order_relaxed);
+        return hosted->editorReady.load(std::memory_order_relaxed);
     }
 
 private:
+    std::atomic<bool> detached{false};
+    std::array<std::atomic<bool>, 16 * 128> heldNoteKeys{};
+    RenderMode renderMode = RenderMode::standalone;
+    std::shared_ptr<HostedInstrument> hosted = std::make_shared<HostedInstrument>();
+    void prepareClipMixControls(int numSamples)
+    {
+        if (hosted->clipMixPending) return;
+        juce::FloatVectorOperations::fill(hosted->clipMixGains.getWritePointer(0),
+                                          hosted->tailLeftGain, numSamples);
+        juce::FloatVectorOperations::fill(hosted->clipMixGains.getWritePointer(1),
+                                          hosted->tailRightGain, numSamples);
+        std::fill_n(hosted->clipMixPriorities.begin(), numSamples,
+                    -std::numeric_limits<double>::infinity());
+        hosted->clipMixPending = true;
+    }
+
+    void publishClipMixControls(double blockStart, double blockEnd, double sr,
+                                int numSamples, bool hostPlaying, bool livePreview)
+    {
+        // All region schedulers run before the shared render, including the
+        // offline graph's MIDI sources. Only audio-thread code touches these arrays.
+        prepareClipMixControls(numSamples);
+        const double start = clipStartSec.load(std::memory_order_relaxed);
+        const double end = start + clipLengthSec.load(std::memory_order_relaxed);
+        if (!livePreview && (!hostPlaying || blockEnd <= start || blockStart >= end))
+            return;
+        const int firstSample = livePreview ? 0 : juce::jlimit(0, numSamples,
+            (int)std::ceil((start - blockStart) * sr));
+        const double priority = livePreview ? std::numeric_limits<double>::infinity() : start;
+        const float gain = muted.load(std::memory_order_relaxed) ? 0.0f :
+            mixroomUiGainToLinear(clipGainUi.load(std::memory_order_relaxed)) *
+            clipExtraGainLinear.load(std::memory_order_relaxed);
+        const float pan = clipPanNormalized.load(std::memory_order_relaxed);
+        const float leftGain = gain * (pan <= 0.0f ? 1.0f : 1.0f - pan);
+        const float rightGain = gain * (pan >= 0.0f ? 1.0f : 1.0f + pan);
+        auto *left = hosted->clipMixGains.getWritePointer(0);
+        auto *right = hosted->clipMixGains.getWritePointer(1);
+        // One synth has one stereo output. The latest active region controls
+        // that output; retain its level through gaps so release tails stay attenuated.
+        for (int sample = firstSample; sample < numSamples; ++sample)
+            if (priority >= hosted->clipMixPriorities[(size_t)sample])
+            {
+                hosted->clipMixPriorities[(size_t)sample] = priority;
+                left[sample] = leftGain;
+                right[sample] = rightGain;
+            }
+    }
+
     void applyPendingHostedStateIfNeeded()
     {
         juce::MemoryBlock stateToApply;
         {
-            const juce::ScopedLock lock(pluginStateLock);
-            stateToApply = lastKnownHostedState;
+            const juce::ScopedLock lock(hosted->pluginStateLock);
+            stateToApply = hosted->lastKnownHostedState;
         }
-        if (instrument != nullptr && !stateToApply.isEmpty())
-            instrument->setStateInformation(stateToApply.getData(),
+        if (hosted->instrument != nullptr && !stateToApply.isEmpty())
+            hosted->instrument->setStateInformation(stateToApply.getData(),
                                             (int)stateToApply.getSize());
     }
 
@@ -1237,6 +1404,7 @@ private:
         if ((request & fullMask) != fullMask)
             return;
 
+        // Full panic runs only at host-wide stop/shutdown boundaries.
         for (int channel = 1; channel <= 16; ++channel)
         {
             midiBuffer.addEvent(juce::MidiMessage::allNotesOff(channel), 0);
@@ -1247,7 +1415,7 @@ private:
         sentStoppedIdleAllNotesOff = true;
     }
 
-    void drainPendingLiveMidiEvents(juce::MidiBuffer &midiBuffer)
+    bool drainPendingLiveMidiEvents(juce::MidiBuffer &midiBuffer)
     {
         std::size_t pendingCount = 0;
         LiveMidiEvent event;
@@ -1274,6 +1442,7 @@ private:
                 activeLiveNotes.reset((size_t)key);
             midiBuffer.addEvent(message, 0);
         }
+        return pendingCount > 0;
     }
 
     bool enqueueLiveMidiEventLockFree(const LiveMidiEvent &event) noexcept
@@ -1356,8 +1525,13 @@ private:
 
     void sendAllNotesOff(juce::MidiBuffer &midiBuffer, int samplePosition)
     {
-        for (int channel = 1; channel <= 16; ++channel)
-            midiBuffer.addEvent(juce::MidiMessage::allNotesOff(channel), samplePosition);
+        for (std::size_t key = 0; key < activeLiveNotes.size(); ++key)
+            if (activeLiveNotes.test(key))
+                midiBuffer.addEvent(juce::MidiMessage::noteOff(
+                    (int)(key / 128) + 1, (int)(key % 128)), samplePosition);
+        for (std::size_t i = 0; i < activeTimelineNotes.size(); ++i)
+            if (activeTimelineNotes.test(i))
+                midiBuffer.addEvent(juce::MidiMessage::noteOff(1, activeTimelinePitches[i]), samplePosition);
     }
 
     void appendTimelineMidiEvents(juce::MidiBuffer &midiBuffer,
@@ -1436,6 +1610,7 @@ private:
                 midiBuffer.addEvent(
                     juce::MidiMessage::noteOn(channel, pitch, velocity),
                     samplePosition);
+                activeTimelinePitches[(size_t)noteIndex] = pitch;
                 activeTimelineNotes.set((size_t)noteIndex);
             }
 
@@ -1456,8 +1631,6 @@ private:
         }
     }
 
-    std::unique_ptr<juce::AudioPluginInstance> instrument;
-    std::atomic<bool> editorReady{false};
     juce::String pluginIdentifier;
     juce::String pluginName;
     std::atomic<double> clipStartSec{0.0};
@@ -1473,8 +1646,6 @@ private:
     std::atomic<double> *blockTransportStartSec = nullptr;
     std::atomic<double> *hostSampleRate = nullptr;
     std::atomic<bool> *isPlaying = nullptr;
-    juce::CriticalSection pluginStateLock;
-    juce::MemoryBlock lastKnownHostedState;
     std::shared_ptr<const PendingState> publishedState;
     std::atomic<const PendingState *> publishedStateRaw{nullptr};
     struct RetiredPendingState
@@ -1509,16 +1680,11 @@ private:
     std::atomic<std::size_t> liveMidiDequeuePosition{0};
     std::bitset<kMaxLiveMidiNotes> activeLiveNotes;
     std::bitset<kMaxTimelineMidiNotes> activeTimelineNotes;
+    std::array<int, kMaxTimelineMidiNotes> activeTimelinePitches{};
     std::atomic<std::uint8_t> liveMidiPanicRequest{0};
     juce::MidiBuffer processMidiBuffer;
     std::atomic<double> steadyBlockStartSec{std::numeric_limits<double>::quiet_NaN()};
     std::atomic<bool> steadyWasPlaying{false};
-    juce::AudioBuffer<float> pluginScratchBuffer;
-    juce::AudioBuffer<float> pluginScratchView;
-    std::vector<float *> pluginScratchChannelData;
-    int pluginScratchCapacitySamples = 0;
-    int pluginScratchChannelCount = 0;
-    int pluginProcessChannelCount = 0;
     static constexpr int kMaxHostedPluginScratchChannels = 64;
 };
 
@@ -3450,6 +3616,7 @@ void JuceEngine::shutdownEngine()
         std::shared_ptr<const LiveRowVoiceSnapshot>{},
         std::memory_order_release);
     retiredLiveRowVoiceSnapshots.clear();
+    rowHostedInstrumentProcessors.clear();
     rows.clear();
     rowIdToIndex.clear();
     rowIdToClipIds.clear();
@@ -4282,6 +4449,46 @@ JuceEngine::PreparedMidiClipLoadPtr JuceEngine::prepareBuiltInMidiClipLoad(
     return nullptr;
 }
 
+std::unique_ptr<juce::AudioProcessor> JuceEngine::createRowMidiClipProcessor(
+    int rowId, const juce::String &instrumentId, const juce::String &instrumentName,
+    const juce::Array<TimelineMidiNote> &notes, const juce::NamedValueSet &params,
+    double sourceTempoBpm, juce::String &error)
+{
+    const std::lock_guard<std::recursive_mutex> renderLock(graphRenderMutex);
+    auto existing = rowHostedInstrumentProcessors.find(rowId);
+    auto *hosted = existing == rowHostedInstrumentProcessors.end() ? nullptr :
+        dynamic_cast<ExternalMidiPluginClipProcessor *>(existing->second.get());
+    if (hosted != nullptr && hosted->matchesPluginIdentifier(instrumentId))
+    {
+        auto region = std::make_unique<ExternalMidiPluginClipProcessor>(
+            nullptr, instrumentId, instrumentName, &blockTransportStartSec,
+            &hostSampleRateAtomic, &blockIsPlayingAtomic);
+        region->shareHostedInstrumentFrom(*hosted);
+        region->setMidiData(notes, instrumentId, instrumentName, params, sourceTempoBpm);
+        return region;
+    }
+    if (existing != rowHostedInstrumentProcessors.end())
+        closePluginEditorWindowForKey(pluginEditorWindowKeyForRowVoice(rowId));
+    auto created = createMidiClipProcessorFromState(
+        pluginFormatManager, pluginList, instrumentId, instrumentName, notes, params,
+        sourceTempoBpm, &blockTransportStartSec, &hostSampleRateAtomic,
+        &blockIsPlayingAtomic, error);
+    if (dynamic_cast<ExternalMidiPluginClipProcessor *>(created.get()) == nullptr)
+    {
+        if (created != nullptr) rowHostedInstrumentProcessors.erase(rowId);
+        return created;
+    }
+    // The retained owner carries no region events. Region schedulers share only its plugin.
+    auto owner = std::shared_ptr<juce::AudioProcessor>(std::move(created));
+    rowHostedInstrumentProcessors[rowId] = owner;
+    auto region = std::make_unique<ExternalMidiPluginClipProcessor>(
+        nullptr, instrumentId, instrumentName, &blockTransportStartSec,
+        &hostSampleRateAtomic, &blockIsPlayingAtomic);
+    region->shareHostedInstrumentFrom(*static_cast<ExternalMidiPluginClipProcessor *>(owner.get()));
+    region->setMidiData(notes, instrumentId, instrumentName, params, sourceTempoBpm);
+    return region;
+}
+
 bool JuceEngine::loadMidiClip(int clipId,
                               int rowId,
                               const juce::String &instrumentId,
@@ -4321,17 +4528,13 @@ bool JuceEngine::loadMidiClip(int clipId,
     // safely and lets the caller use its preserved audio fallback instead.
 
     juce::String createError;
-    auto player = createMidiClipProcessorFromState(
-        pluginFormatManager,
-        pluginList,
+    auto player = createRowMidiClipProcessor(
+        rowId,
         instrumentId,
         instrumentName,
         notes,
         params,
         safeSourceTempo,
-        &blockTransportStartSec,
-        &hostSampleRateAtomic,
-        &blockIsPlayingAtomic,
         createError);
     if (player == nullptr)
     {
@@ -5370,17 +5573,13 @@ bool JuceEngine::armLiveMidiInstrumentRow(
     }
 
     juce::String createError;
-    auto created = createMidiClipProcessorFromState(
-        pluginFormatManager,
-        pluginList,
+    auto created = createRowMidiClipProcessor(
+        rowId,
         trimmedId,
         resolvedName,
         {},
         params,
         120.0,
-        &blockTransportStartSec,
-        &hostSampleRateAtomic,
-        &blockIsPlayingAtomic,
         createError);
     if (created == nullptr)
     {
@@ -5628,6 +5827,7 @@ bool JuceEngine::openMidiClipPluginEditor(int clipId)
     setLiveMidiInputTargetClip(clipId);
 
     HostedPluginEditorTarget target;
+    int rowId = -1;
     {
         const std::lock_guard<std::recursive_mutex> renderLock(graphRenderMutex);
 
@@ -5635,6 +5835,7 @@ bool JuceEngine::openMidiClipPluginEditor(int clipId)
             return false;
 
         auto &clip = clips[(size_t)clipId];
+        rowId = clip.rowId;
         target.sharedProcessor = liveProcessorSharedForClip(clip);
         if (!clip.alive || !clip.isMidi || target.sharedProcessor == nullptr)
             return false;
@@ -5643,13 +5844,16 @@ bool JuceEngine::openMidiClipPluginEditor(int clipId)
         {
             if (!hostedProc->isEditorReady())
                 return false;
+            if (auto owner = rowHostedInstrumentProcessors.find(rowId);
+                owner != rowHostedInstrumentProcessors.end())
+                target.sharedProcessor = owner->second;
         }
     }
 
     // The shared processor keeps the plugin alive beyond the lock.
     // Third-party UI entrypoints run after graphRenderMutex is released.
     return openPluginEditorWindowForTarget(
-        pluginEditorWindowKeyForClip(clipId),
+        pluginEditorWindowKeyForRowVoice(rowId),
         std::move(target),
         "Instrument",
         metadata);
@@ -6604,9 +6808,40 @@ bool JuceEngine::moveClipToRow(int clipId, int newRowId)
     if (c.rowId == resolvedRowId)
         return true; // no-op avoids expensive rewiring when row didn't change
 
+    std::shared_ptr<juce::AudioProcessor> nextProcessor;
+    if (dynamic_cast<ExternalMidiPluginClipProcessor *>(liveProcessorForClip(c)) != nullptr)
+    {
+        auto destinationId = c.midiInstrumentId;
+        auto destinationName = c.midiInstrumentName;
+        if (auto owner = rowHostedInstrumentProcessors.find(resolvedRowId);
+            owner != rowHostedInstrumentProcessors.end())
+        {
+            auto *destination = static_cast<ExternalMidiPluginClipProcessor *>(owner->second.get());
+            destinationId = destination->getPluginIdentifier();
+            destinationName = destination->getName();
+        }
+        juce::String error;
+        auto player = createRowMidiClipProcessor(resolvedRowId, destinationId,
+            destinationName, c.midiNotes, c.midiParams, c.midiSourceTempoBpm, error);
+        if (player == nullptr) return false;
+        prepareLiveClipProcessor(*player);
+        nextProcessor = std::shared_ptr<juce::AudioProcessor>(std::move(player));
+        c.midiInstrumentId = destinationId;
+        c.midiInstrumentName = destinationName;
+        if (auto *timeline = dynamic_cast<TimelineClipProcessorBase *>(nextProcessor.get()))
+        {
+            timeline->setTimeline(c.startSec, c.lengthSec, c.inFileOffsetSec);
+            timeline->setStretchOptions(c.tempoRatio, c.preservePitch);
+            timeline->setPitchSemitones(c.pitchSemitones);
+            timeline->setMuted(c.muted);
+        }
+    }
     beginRoutedClipScheduleMutationLocked();
     removeClipFromRowIndex(c.rowId, clipId);
     c.rowId = resolvedRowId;
+    if (nextProcessor != nullptr)
+        retireLiveClipProcessorLocked(std::atomic_exchange_explicit(
+            &c.playerProcessor, std::move(nextProcessor), std::memory_order_acq_rel));
     addClipToRowIndex(c.rowId, clipId);
     endRoutedClipScheduleMutationLocked();
     return true;
@@ -6961,6 +7196,7 @@ struct OfflineStereoMeterState
 
 struct OfflineRowRenderState
 {
+    juce::AudioProcessorGraph::Node::Ptr hostedInstrumentNode;
     int rowId = 0;
     float gainUi = SimpleGainProcessor::kUiUnity;
     float panUi = 0.5f;
@@ -8035,7 +8271,20 @@ bool buildOfflineExportContext(
         if (clip.playerNode == nullptr && clipSnapshot.isMidi)
         {
             juce::String createError;
-            auto processor = createMidiClipProcessorFromState(
+            auto &row = context.rows[(size_t)rowIndex];
+            std::unique_ptr<juce::AudioProcessor> processor;
+            if (row.hostedInstrumentNode != nullptr)
+            {
+                auto region = std::make_unique<ExternalMidiPluginClipProcessor>(
+                    nullptr, clipSnapshot.midiInstrumentId, clipSnapshot.midiInstrumentName,
+                    &context.blockTransportStartSec, &context.hostSampleRate, &context.blockIsPlaying);
+                region->shareHostedInstrumentFrom(*static_cast<ExternalMidiPluginClipProcessor *>(
+                    row.hostedInstrumentNode->getProcessor()));
+                region->setMidiData(clipSnapshot.midiNotes, clipSnapshot.midiInstrumentId,
+                    clipSnapshot.midiInstrumentName, clipSnapshot.midiParams, clipSnapshot.midiSourceTempoBpm);
+                processor = std::move(region);
+            }
+            else processor = createMidiClipProcessorFromState(
                 pluginFormatManager,
                 pluginList,
                 clipSnapshot.midiInstrumentId,
@@ -8053,13 +8302,29 @@ bool buildOfflineExportContext(
                         juce::String(clipSnapshot.clipId) + ": " + createError;
                 return false;
             }
+            if (auto *hosted = dynamic_cast<ExternalMidiPluginClipProcessor *>(processor.get()))
+            {
+                if (row.hostedInstrumentNode == nullptr)
+                {
+                    applyHostedMidiProcessorState(hosted, clipSnapshot.midiPluginState);
+                    auto instrument = std::make_unique<ExternalMidiPluginClipProcessor>(
+                        nullptr, clipSnapshot.midiInstrumentId, clipSnapshot.midiInstrumentName,
+                        &context.blockTransportStartSec, &context.hostSampleRate, &context.blockIsPlaying);
+                    instrument->shareHostedInstrumentFrom(*hosted);
+                    instrument->setRenderMode(ExternalMidiPluginClipProcessor::RenderMode::midiInstrument);
+                    row.hostedInstrumentNode = context.graph.addNode(std::move(instrument),
+                        std::nullopt, kBatchGraphUpdate);
+                    connectStereo(context.graph, row.hostedInstrumentNode->nodeID,
+                        row.inputNode->nodeID, kBatchGraphUpdate);
+                }
+                hosted->setRenderMode(ExternalMidiPluginClipProcessor::RenderMode::midiSource);
+            }
             auto *timelineProcessor =
                 dynamic_cast<TimelineClipProcessorBase *>(processor.get());
             if (timelineProcessor != nullptr)
             {
                 applyClipSnapshotToProcessor(clipSnapshot, *timelineProcessor);
             }
-            applyHostedMidiProcessorState(processor.get(), clipSnapshot.midiPluginState);
             clip.processor = timelineProcessor;
             clip.playerNode = context.graph.addNode(
                 std::move(processor),
@@ -8079,10 +8344,17 @@ bool buildOfflineExportContext(
             return false;
         }
 
-        connectStereo(context.graph,
-                      clip.playerNode->nodeID,
-                      context.rows[(size_t)rowIndex].inputNode->nodeID,
-                      kBatchGraphUpdate);
+        auto &renderRow = context.rows[(size_t)rowIndex];
+        if (dynamic_cast<ExternalMidiPluginClipProcessor *>(clip.playerNode->getProcessor()) != nullptr &&
+            renderRow.hostedInstrumentNode != nullptr)
+        {
+            context.graph.addConnection({
+                {clip.playerNode->nodeID, juce::AudioProcessorGraph::midiChannelIndex},
+                {renderRow.hostedInstrumentNode->nodeID, juce::AudioProcessorGraph::midiChannelIndex}},
+                kBatchGraphUpdate);
+        }
+        else connectStereo(context.graph, clip.playerNode->nodeID,
+                           renderRow.inputNode->nodeID, kBatchGraphUpdate);
         context.clips.push_back(std::move(clip));
     }
 
@@ -8540,17 +8812,13 @@ void JuceEngine::rebuildClipProcessorsFromStoredStateLocked(
         if (clip.isMidi)
         {
             juce::String createError;
-            auto player = createMidiClipProcessorFromState(
-                pluginFormatManager,
-                pluginList,
+            auto player = createRowMidiClipProcessor(
+                clip.rowId,
                 clip.midiInstrumentId,
                 clip.midiInstrumentName,
                 clip.midiNotes,
                 clip.midiParams,
                 clip.midiSourceTempoBpm,
-                &blockTransportStartSec,
-                &hostSampleRateAtomic,
-                &blockIsPlayingAtomic,
                 createError);
             if (player == nullptr)
             {
@@ -11542,6 +11810,171 @@ void JuceEngine::closeAllHostedPluginEditorWindows()
 #if MIXROOM_ENABLE_TEST_HOOKS && JUCE_MAC
 namespace
 {
+class RowInstrumentProbe final : public juce::AudioPluginInstance
+{
+public:
+    RowInstrumentProbe() : AudioPluginInstance(BusesProperties()
+        .withOutput("Output", juce::AudioChannelSet::stereo(), true)) {}
+    int prepareCount = 0;
+    int renderCount = 0;
+    int releaseCount = 0;
+    int stateValue = 0;
+    int stateSetCount = 0;
+    int noteOnCount = 0;
+    int noteOffCount = 0;
+    void fillInPluginDescription(juce::PluginDescription &) const override {}
+    const juce::String getName() const override { return "Row probe"; }
+    void prepareToPlay(double, int) override { ++prepareCount; }
+    void releaseResources() override { ++releaseCount; }
+    void processBlock(juce::AudioBuffer<float> &buffer, juce::MidiBuffer &midi) override
+    {
+        ++renderCount;
+        for (const auto event : midi)
+        {
+            if (event.getMessage().isNoteOn()) ++noteOnCount;
+            if (event.getMessage().isNoteOff()) ++noteOffCount;
+        }
+        for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
+            juce::FloatVectorOperations::fill(buffer.getWritePointer(ch), 1.0f, buffer.getNumSamples());
+    }
+    bool acceptsMidi() const override { return true; }
+    bool producesMidi() const override { return false; }
+    double getTailLengthSeconds() const override { return 0.0; }
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram(int) override {}
+    const juce::String getProgramName(int) override { return {}; }
+    void changeProgramName(int, const juce::String &) override {}
+    bool hasEditor() const override { return false; }
+    juce::AudioProcessorEditor *createEditor() override { return nullptr; }
+    void getStateInformation(juce::MemoryBlock &state) override
+    { state.replaceWith(&stateValue, sizeof(stateValue)); }
+    void setStateInformation(const void *data, int size) override
+    {
+        if (size == sizeof(stateValue))
+        {
+            ++stateSetCount;
+            std::memcpy(&stateValue, data, sizeof(stateValue));
+        }
+    }
+};
+}
+
+extern "C" unsigned int mixroomRunRowHostedInstrumentRegressionProbe()
+{
+    unsigned int result = 0;
+    std::atomic<double> time{0.0}, sampleRate{48000.0};
+    std::atomic<bool> playing{true};
+    auto plugin = std::make_unique<RowInstrumentProbe>();
+    auto *probe = plugin.get();
+    auto first = std::make_unique<ExternalMidiPluginClipProcessor>(
+        std::move(plugin), "probe", "Probe", &time, &sampleRate, &playing);
+    ExternalMidiPluginClipProcessor second(nullptr, "probe", "Probe", &time, &sampleRate, &playing);
+    second.shareHostedInstrumentFrom(*first);
+    first->prepareToPlay(48000.0, 512);
+    second.prepareToPlay(48000.0, 512);
+    if (probe->prepareCount == 1 && first->getHostedInstrumentProcessor() == second.getHostedInstrumentProcessor())
+        result |= 1u;
+    const int preset = 42;
+    second.setStateInformation(&preset, sizeof(preset));
+    first->setStateInformation(&preset, sizeof(preset));
+    juce::MemoryBlock state;
+    first->getStateInformation(state);
+    if (probe->stateSetCount == 1 && state.getSize() == sizeof(preset) &&
+        std::memcmp(state.getData(), &preset, sizeof(preset)) == 0)
+        result |= 2u;
+    TimelineMidiNote note;
+    note.pitch = 60; note.startBeat = 0.0; note.lengthBeats = 0.001; note.velocity = 0.8;
+    juce::Array<TimelineMidiNote> notes; notes.add(note);
+    first->setMidiData(notes, "probe", "Probe", {}, 120.0);
+    first->setTimeline(0.0, 0.02, 0.0);
+    first->setGainUi(SimpleGainProcessor::kUiMin);
+    note.pitch = 64; notes.set(0, note);
+    second.setMidiData(notes, "probe", "Probe", {}, 120.0);
+    second.setTimeline(0.03, 0.02, 0.0);
+    juce::AudioBuffer<float> audio(2, 512);
+    juce::MidiBuffer midi;
+    midi.ensureSize(65536);
+    first->collectMidiEvents(midi, 512);
+    second.collectMidiEvents(midi, 512);
+    second.renderHostedInstrument(audio, midi);
+    if (probe->renderCount == 1 && probe->noteOnCount == 1) result |= 4u;
+    const bool quietClipAttenuated = audio.getMagnitude(0, audio.getNumSamples()) == 0.0f;
+    first->detachMidiEvents();
+    first->releaseResources();
+    time.store(0.03);
+    midi.clear();
+    second.collectMidiEvents(midi, 512);
+    second.renderHostedInstrument(audio, midi);
+    if (probe->releaseCount == 0 && probe->renderCount == 2 && probe->noteOnCount == 2 &&
+        probe->noteOffCount > 0 && probe->stateValue == preset)
+        result |= 8u;
+    if (quietClipAttenuated && std::abs(audio.getSample(0, 0) - 1.0f) < 0.000001f)
+        result |= 32u;
+    first.reset();
+    // A muted region emits only its own note-offs, never channel-wide panic.
+    second.setMuted(true);
+    midi.clear();
+    second.collectMidiEvents(midi, 512);
+    bool channelPanic = false;
+    for (const auto event : midi)
+        channelPanic = channelPanic || event.getMessage().isAllNotesOff() || event.getMessage().isAllSoundOff();
+    if (!channelPanic) result |= 16u;
+    second.renderHostedInstrument(audio, midi);
+    // Exercise the actual offline MIDI graph, not only the live collector.
+    // A gain/pan boundary inside one block must preserve sample timing.
+    second.setMuted(false);
+    time.store(0.0);
+    juce::AudioProcessorGraph offlineGraph;
+    offlineGraph.setPlayConfigDetails(0, 2, 48000.0, 512);
+    auto quietSource = std::make_unique<ExternalMidiPluginClipProcessor>(
+        nullptr, "probe", "Probe", &time, &sampleRate, &playing);
+    quietSource->shareHostedInstrumentFrom(second);
+    quietSource->setTimeline(0.0, 0.004, 0.0);
+    quietSource->setGainUi(SimpleGainProcessor::kUiMin);
+    quietSource->setRenderMode(ExternalMidiPluginClipProcessor::RenderMode::midiSource);
+    auto loudSource = std::make_unique<ExternalMidiPluginClipProcessor>(
+        nullptr, "probe", "Probe", &time, &sampleRate, &playing);
+    loudSource->shareHostedInstrumentFrom(second);
+    loudSource->setTimeline(0.004, 0.02, 0.0);
+    loudSource->setPanNormalized(1.0f);
+    loudSource->setRenderMode(ExternalMidiPluginClipProcessor::RenderMode::midiSource);
+    auto renderer = std::make_unique<ExternalMidiPluginClipProcessor>(
+        nullptr, "probe", "Probe", &time, &sampleRate, &playing);
+    renderer->shareHostedInstrumentFrom(second);
+    renderer->setRenderMode(ExternalMidiPluginClipProcessor::RenderMode::midiInstrument);
+    const auto quietNode = offlineGraph.addNode(std::move(quietSource));
+    const auto loudNode = offlineGraph.addNode(std::move(loudSource));
+    const auto renderNode = offlineGraph.addNode(std::move(renderer));
+    const auto outputNode = offlineGraph.addNode(std::make_unique<
+        juce::AudioProcessorGraph::AudioGraphIOProcessor>(
+            juce::AudioProcessorGraph::AudioGraphIOProcessor::audioOutputNode));
+    for (auto node : {quietNode, loudNode})
+        offlineGraph.addConnection({
+            {node->nodeID, juce::AudioProcessorGraph::midiChannelIndex},
+            {renderNode->nodeID, juce::AudioProcessorGraph::midiChannelIndex}});
+    for (int ch = 0; ch < 2; ++ch)
+        offlineGraph.addConnection({{renderNode->nodeID, ch}, {outputNode->nodeID, ch}});
+    offlineGraph.prepareToPlay(48000.0, 512);
+    midi.clear();
+    offlineGraph.processBlock(audio, midi);
+    if (audio.getMagnitude(0, 192) == 0.0f &&
+        std::abs(audio.getSample(1, 192) - 1.0f) < 0.000001f)
+        result |= 64u;
+    const bool panApplied = audio.getSample(0, 192) == 0.0f;
+    time.store(0.1);
+    midi.clear();
+    offlineGraph.processBlock(audio, midi);
+    if (panApplied && audio.getSample(0, 0) == 0.0f &&
+        std::abs(audio.getSample(1, 0) - 1.0f) < 0.000001f)
+        result |= 128u;
+    return result;
+}
+#endif
+
+#if MIXROOM_ENABLE_TEST_HOOKS && JUCE_MAC
+namespace
+{
 struct HostedPluginEditorLifetimeProbeState
 {
     bool editorDestroyed = false;
@@ -13405,6 +13838,8 @@ void JuceEngine::retireLiveClipProcessorLocked(std::shared_ptr<juce::AudioProces
     if (processor == nullptr)
         return;
 
+    if (auto *hosted = dynamic_cast<ExternalMidiPluginClipProcessor *>(processor.get()))
+        hosted->detachMidiEvents();
     retiredLiveClipProcessors.push_back({
         std::move(processor),
         routedAudioRenderGeneration.load(std::memory_order_acquire)});
@@ -13464,8 +13899,6 @@ void JuceEngine::processRoutedClipsForRow(int rowId,
                                           juce::AudioBuffer<float> &scratchBuffer,
                                           juce::MidiBuffer &scratchMidi)
 {
-    juce::ignoreUnused(midi, rowId);
-
     const int numSamples = buffer.getNumSamples();
     if (numSamples <= 0)
         return;
@@ -13557,6 +13990,33 @@ void JuceEngine::processRoutedClipsForRow(int rowId,
     if (const auto *item = schedule->findClip(liveMidiClipId))
         addActiveClipIfNeeded(*item);
 
+    ExternalMidiPluginClipProcessor *rowInstrument = nullptr;
+    midi.clear();
+    // Hosted schedulers run through region boundaries even when no region is active,
+    // so note-offs and plugin release tails survive gaps between clips.
+    for (const auto &item : schedule->clipItemsById)
+    {
+        auto *hosted = dynamic_cast<ExternalMidiPluginClipProcessor *>(item.processor.get());
+        if (hosted == nullptr) continue;
+        if (rowInstrument == nullptr) rowInstrument = hosted;
+        hosted->collectMidiEvents(midi, numSamples);
+    }
+    const auto *rowVoice = liveRowVoiceSnapshotRaw.load(std::memory_order_acquire);
+    auto *hostedVoice = rowVoice != nullptr && rowVoice->rowId == rowId ?
+        dynamic_cast<ExternalMidiPluginClipProcessor *>(rowVoice->processor.get()) : nullptr;
+    if (hostedVoice != nullptr)
+    {
+        if (rowInstrument == nullptr) rowInstrument = hostedVoice;
+        hostedVoice->collectMidiEvents(midi, numSamples);
+    }
+    if (rowInstrument != nullptr)
+    {
+        scratchBuffer.clear();
+        rowInstrument->renderHostedInstrument(scratchBuffer, midi);
+        for (int ch = 0; ch < juce::jmin(buffer.getNumChannels(), scratchBuffer.getNumChannels()); ++ch)
+            buffer.addFrom(ch, 0, scratchBuffer, ch, 0, numSamples);
+    }
+
     for (int activeIndex = 0; activeIndex < activeClipCount; ++activeIndex)
     {
         const auto *item = activeClipItems[(size_t)activeIndex];
@@ -13564,7 +14024,7 @@ void JuceEngine::processRoutedClipsForRow(int rowId,
             continue;
 
         auto *processor = item->processor.get();
-        if (processor == nullptr)
+        if (processor == nullptr || dynamic_cast<ExternalMidiPluginClipProcessor *>(processor) != nullptr)
             continue;
 
         scratchBuffer.clear();
@@ -13577,7 +14037,8 @@ void JuceEngine::processRoutedClipsForRow(int rowId,
             buffer.addFrom(ch, 0, scratchBuffer, ch, 0, numSamples);
     }
 
-    mixLiveRowVoiceIntoBuffer(rowId, buffer, scratchBuffer, scratchMidi);
+    if (hostedVoice == nullptr)
+        mixLiveRowVoiceIntoBuffer(rowId, buffer, scratchBuffer, scratchMidi);
 }
 
 // ============================================================
@@ -17508,6 +17969,7 @@ bool JuceEngine::removeRow(int rowId)
             if (auto detachedProcessor = clearClipGraphNodes(clipId, kBatchGraphUpdate))
                 detachedProcessors.push_back(std::move(detachedProcessor));
         }
+        rowHostedInstrumentProcessors.erase(rowId);
         rowIdToClipIds.erase(rowId);
         rowRoutedClipSchedules.erase(rowId);
         requestRoutedClipSchedulePublishLocked();

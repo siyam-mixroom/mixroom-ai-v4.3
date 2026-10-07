@@ -7153,6 +7153,11 @@ private:
     std::vector<ClipState> clips;
     std::mutex midiLoadRequestMutex;
     std::unordered_map<int, std::int64_t> cancelledMidiLoadRequestThrough;
+    std::unordered_map<int, std::shared_ptr<juce::AudioProcessor>> rowHostedInstrumentProcessors;
+    std::unique_ptr<juce::AudioProcessor> createRowMidiClipProcessor(
+        int rowId, const juce::String &instrumentId, const juce::String &instrumentName,
+        const juce::Array<TimelineMidiNote> &notes, const juce::NamedValueSet &params,
+        double sourceTempoBpm, juce::String &error);
     MutableRoutedClipSchedules rowRoutedClipSchedules;
     std::unordered_set<int> dirtyRoutedClipScheduleRows;
     RoutedClipItemsById routedClipItemsById;

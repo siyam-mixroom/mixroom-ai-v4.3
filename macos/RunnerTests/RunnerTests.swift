@@ -45,6 +45,14 @@ class RunnerTests: XCTestCase {
     )
   }
 
+  func testRowHostedInstrumentRegressionProbe() throws {
+    XCTAssertEqual(
+      try runProbe("mixroomRunRowHostedInstrumentRegressionProbe"),
+      0xff,
+      "MIDI regions must share one synth while preserving timing, lifetime, clip gain, pan and release tails in playback and export"
+    )
+  }
+
   func testHostedPluginEditorLifetimeRegressionProbe() throws {
     var primaryCloseNotifications = 0
     let closeObserver = NotificationCenter.default.addObserver(

@@ -6251,8 +6251,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       <int, Future<void>>{};
   static int _nextMidiClipLoadRequestId = DateTime.now().microsecondsSinceEpoch;
   final Set<int> _deferredHostedInstrumentEngineClipIds = <int>{};
-  final Map<int, String> _restoredHostedInstrumentStateByClipId =
-      <int, String>{};
   Future<bool>? _liveMidiPreviewRoutePrepareFuture;
   bool _timelineMagnetEnabled = true;
   TimelineGridMode _timelineGridMode = TimelineGridMode.adaptive;
@@ -14105,7 +14103,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     _midiClipEngineRefreshTokens.clear();
     _midiClipEngineRefreshChains.clear();
     _deferredHostedInstrumentEngineClipIds.clear();
-    _restoredHostedInstrumentStateByClipId.clear();
     _hostedPluginRestoreEntries.clear();
     _sfzDefinitionLoader.clear();
     _sfzSampleCache.clear();
@@ -15149,7 +15146,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       _indexedClipEndMs.clear();
       _clipEndMsCounts.clear();
       _clipOperationIndexesInitialized = false;
-      _restoredHostedInstrumentStateByClipId.clear();
       _deferredHostedInstrumentEngineClipIds.clear();
       _sampleBrowserVisible = false;
       _sampleBrowserExpanded = false;
@@ -29570,6 +29566,19 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         await JuceAudioEngine.isPluginQuarantined(liveInstrumentId)) {
       return false;
     }
+    if (!_isProjectLoading && _instrumentIdUsesExternalPlugin(instrumentId)) {
+      for (final sibling in _audioTracks) {
+        if (!sibling.isMidi ||
+            sibling.engineClipId < 0 ||
+            sibling.engineClipId == engineClipId ||
+            sibling.rowId != rowId ||
+            _liveMidiEngineInstrumentId(sibling.instrumentId) != liveInstrumentId) {
+          continue;
+        }
+        await _captureHostedInstrumentStateForClip(sibling);
+        break;
+      }
+    }
     final normalizedParams = _normalizedInstrumentParamsForPlayback(
       instrumentId,
       instrumentParams,
@@ -29757,8 +29766,15 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         _liveMidiEngineInstrumentId(lane.instrumentId)) {
       return;
     }
-    if (lane.hostedInstrumentStateBase64.trim() == trimmed) return;
     _rows[row] = lane.copyWith(hostedInstrumentStateBase64: trimmed);
+    for (final sibling in _audioTracks) {
+      if (sibling.isMidi &&
+          sibling.rowId == lane.rowId &&
+          _liveMidiEngineInstrumentId(sibling.instrumentId) ==
+              _liveMidiEngineInstrumentId(lane.instrumentId)) {
+        sibling.hostedInstrumentStateBase64 = trimmed;
+      }
+    }
   }
 
   Future<bool> _applyHostedInstrumentStateToClip(
@@ -29792,7 +29808,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     return applied ?? false;
   }
 
-  Future<void> _restoreHostedInstrumentStateForInteractiveUse(
+  Future<void> _refreshHostedInstrumentStateForInteractiveUse(
     AudioTrack clip,
   ) async {
     if (_isProjectLoading ||
@@ -29802,26 +29818,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       return;
     }
 
-    final stateBase64 = clip.hostedInstrumentStateBase64.trim();
-    if (stateBase64.isEmpty) return;
-    if (_restoredHostedInstrumentStateByClipId[clip.engineClipId] ==
-        stateBase64) {
-      return;
-    }
-
     try {
-      final applied = await _applyHostedInstrumentStateToClip(
-        clip,
-        stateBase64,
-      );
-      if (applied) {
-        _restoredHostedInstrumentStateByClipId[clip.engineClipId] = stateBase64;
-      }
+      await _captureHostedInstrumentStateForClip(clip);
     } catch (e, st) {
-      debugPrint(
-        'Hosted instrument state restore failed for clip '
-        '${clip.engineClipId}: $e\n$st',
-      );
+      debugPrint('Hosted instrument state capture failed: $e\n$st');
     }
   }
 
@@ -29840,12 +29840,14 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       clipsToCapture = <AudioTrack>[activeClip];
     }
 
+    final capturedRows = <int>{};
     for (final clip in clipsToCapture) {
       if (!clip.isMidi) continue;
       if (!_clipUsesExternalPluginInstrument(clip) || clip.engineClipId < 0) {
         clip.hostedInstrumentStateBase64 = '';
         continue;
       }
+      if (clip.rowId >= 0 && !capturedRows.add(clip.rowId)) continue;
       try {
         await _captureHostedInstrumentStateForClip(clip);
       } catch (e, st) {
@@ -29922,7 +29924,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         clearPendingEvents: false,
       );
     }
-    await _restoreHostedInstrumentStateForInteractiveUse(clip);
+    await _refreshHostedInstrumentStateForInteractiveUse(clip);
     if (_isProjectLoading || !mounted || !_audioTracks.contains(clip)) {
       return false;
     }
@@ -32316,6 +32318,16 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       _projectLoadTrace(
         '[ProjectLoad] sync clip ${clip.clipId} engine=${clip.engineClipId} timeline and mix deferred',
       );
+    }
+    if (_clipUsesExternalPluginInstrument(clip)) {
+      final row = _rowIndexForId(clip.rowId);
+      if (row >= 0 &&
+          _rows[row].isInstrumentLane &&
+          _rows[row].hostedInstrumentStateBase64.trim().isNotEmpty &&
+          _liveMidiEngineInstrumentId(_rows[row].instrumentId) ==
+              _liveMidiEngineInstrumentId(clip.instrumentId)) {
+        clip.hostedInstrumentStateBase64 = _rows[row].hostedInstrumentStateBase64;
+      }
     }
     if (_clipUsesExternalPluginInstrument(clip) &&
         clip.hostedInstrumentStateBase64.trim().isNotEmpty) {
@@ -45801,7 +45813,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               overlayColor: Colors.white.withValues(alpha: 0.08),
               trackHeight: 6,
             ),
-            child: DesktopScrollableSlider(
+            child: Slider(
               value: _metronomeVolume,
               min: 0.0,
               max: 1.0,
