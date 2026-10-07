@@ -26,6 +26,7 @@ import 'package:mixroom/core/analytics/analytics_service.dart';
 import 'package:mixroom/core/crash_reporting/crash_reporting_service.dart';
 import 'package:mixroom/core/privacy/producer_training_consent.dart';
 import 'package:mixroom/helpers/midi_clip_arming.dart';
+import 'package:mixroom/helpers/midi_loop_recording.dart';
 import 'package:mixroom/helpers/midi_pitch_ranges.dart';
 import 'package:mixroom/helpers/midi_preview_note_coordinator.dart';
 import 'package:mixroom/helpers/midi_preview_readiness.dart';
@@ -36,6 +37,7 @@ import 'package:mixroom/helpers/automation_point_sanitizer.dart';
 import 'package:mixroom/helpers/automation_target_labels.dart';
 import 'package:mixroom/helpers/mix_change_highlighter.dart';
 import 'package:mixroom/helpers/halo.dart';
+import 'package:mixroom/helpers/timeline_scrollbar_lane.dart';
 import 'package:mixroom/helpers/timeline_tempo_mapping.dart';
 import 'package:mixroom/helpers/timeline_grid_policy.dart';
 import 'package:mixroom/helpers/waveform_detail.dart';
@@ -5114,7 +5116,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   int _timelinePrimarySelectedClipIndex = -1;
 
   void _setGlobalAudioClock(Duration value, {bool forceNotify = false}) {
-    if (_isPlaying && !_isRecording) {
+    if (visualTransportLoopWraps(
+      isPlaying: _isPlaying,
+      isRecording: _isRecording,
+      midiClipRecording: _isMidiClipRecording,
+    )) {
       value = wrapTransportClockToLoop(
         clock: value,
         loopEnabled: _loopEnabled,
@@ -5759,7 +5765,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         _lastTransportSampleSeconds +
         (boundedElapsed.inMicroseconds / 1e6) * _transportRateSecPerSec;
     final estimated = Duration(milliseconds: (estimatedSeconds * 1000).round());
-    if (_isRecording) return estimated;
+    if (!visualTransportLoopWraps(
+      isPlaying: _isPlaying,
+      isRecording: _isRecording,
+      midiClipRecording: _isMidiClipRecording,
+    )) {
+      return estimated;
+    }
     return wrapTransportClockToLoop(
       clock: estimated,
       loopEnabled: _loopEnabled,
@@ -5793,27 +5805,35 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       if (pollCommandSerial != _transportCommandSerial) return;
       final sampleElapsed = _transportUiStopwatch.elapsed;
       final wallDeltaUs = (sampleElapsed - prevSampleElapsed).inMicroseconds;
+      final loopActive = isTransportLoopRegionValid(
+        loopEnabled: _loopEnabled,
+        loopStartMs: _loopStartMs,
+        loopEndMs: _loopEndMs,
+      );
       if (wallDeltaUs > 0) {
         var deltaSec = t - prevSampleSeconds;
-        if (isTransportLoopRegionValid(
-              loopEnabled: _loopEnabled,
-              loopStartMs: _loopStartMs,
-              loopEndMs: _loopEndMs,
-            ) &&
-            deltaSec < 0) {
+        if (transportLoopedFromEndToStart(
+          previousSec: prevSampleSeconds,
+          nextSec: t,
+          loopEnabled: _loopEnabled,
+          loopStartMs: _loopStartMs,
+          loopEndMs: _loopEndMs,
+        )) {
           deltaSec += (_loopEndMs - _loopStartMs) / 1000.0;
+        } else if (deltaSec < 0) {
+          // A few milliseconds of engine jitter is not a loop restart.
+          deltaSec = 0.0;
         }
         final measuredRate = (deltaSec / (wallDeltaUs / 1e6)).clamp(0.0, 2.0);
         if (_isPlaying) {
+          final nativeStalled =
+              wallDeltaUs > 30000 && (t - prevSampleSeconds).abs() < 0.001;
           if (measuredRate < 0.05) {
-            _transportRateSecPerSec =
-                isTransportLoopRegionValid(
-                  loopEnabled: _loopEnabled,
-                  loopStartMs: _loopStartMs,
-                  loopEndMs: _loopEndMs,
-                )
-                ? 1.0
-                : 0.0;
+            // A frozen engine read used to keep a fake 1x clock. The next
+            // read then snapped the playhead back to the loop start.
+            _transportRateSecPerSec = nativeStalled
+                ? 0.0
+                : (loopActive ? 1.0 : 0.0);
           } else if (_transportRateSecPerSec <= 0.0) {
             _transportRateSecPerSec = measuredRate;
           } else {
@@ -5824,14 +5844,25 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           _transportRateSecPerSec = 0.0;
         }
       }
-      _lastTransportSampleSeconds = t;
+      final displayedSec =
+          _estimateTransportClockFromSample().inMicroseconds / 1000000.0;
+      final nextSec = reconcileLoopedPlayheadSeconds(
+        displayedSec: displayedSec,
+        nativeSec: t,
+        loopEnabled: _loopEnabled,
+        loopStartMs: _loopStartMs,
+        loopEndMs: _loopEndMs,
+      );
+      _lastTransportSampleSeconds = nextSec;
       _lastTransportSampleElapsed = sampleElapsed;
       final suppressImmediateSnap =
           _isPlaying &&
           !force &&
           sampleElapsed < _transportPlayStartSyncGraceUntil;
       if (!suppressImmediateSnap) {
-        _setGlobalAudioClock(Duration(milliseconds: (t * 1000.0).round()));
+        _setGlobalAudioClock(
+          Duration(microseconds: (nextSec * 1000000.0).round()),
+        );
       }
     } catch (_) {
       // Ignore transient bridge errors; next poll will recover.
@@ -6073,6 +6104,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       MidiRecordingGeneration();
   int _nextMidiRecordNoteToken = 0;
   double _lastMidiRecordTransportSec = 0.0;
+  Duration _lastMidiRecordVisualRefreshElapsed = Duration.zero;
   bool _midiRecordHasChanges = false;
   final Map<String, List<MidiNote>> _midiHeldNotesByKey =
       <String, List<MidiNote>>{};
@@ -9895,9 +9927,21 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           _loopEnabled &&
           _globalAudioClock >= Duration(milliseconds: _loopEndMs);
 
-      if (reachedLoopEnd && _isRecording && !withinEndGuard) {
+      if (reachedLoopEnd &&
+          _isRecording &&
+          !withinEndGuard &&
+          recordingStopsAtLoopEnd(midiClipRecording: _isMidiClipRecording)) {
         _transportTicker?.stop();
-        _stopRecordingJuce(keepPlaying: false);
+        unawaited(
+          _stopRecordingJuce(keepPlaying: false).catchError((
+            Object error,
+            StackTrace stackTrace,
+          ) {
+            debugPrint(
+              'Recording stop at loop end failed: $error\n$stackTrace',
+            );
+          }),
+        );
         return;
       }
 
@@ -21242,17 +21286,19 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   /// Pushes the editor loop region into the native engine.
   ///
-  /// Recording still stops at the loop end in Dart, so wrap is suppressed
-  /// while a take is armed or in progress.
+  /// Audio recording still stops at the loop end in Dart, so wrap stays off
+  /// for those takes. MIDI recording wraps with the engine and keeps the take.
   Future<void> _syncNativeLoopRegion() {
-    final bool shouldWrap =
-        !_isRecording &&
-        !_recordStartVisualPending &&
-        isTransportLoopRegionValid(
-          loopEnabled: _loopEnabled,
-          loopStartMs: _loopStartMs,
-          loopEndMs: _loopEndMs,
-        );
+    final bool shouldWrap = nativeTransportLoopWraps(
+      isRecording: _isRecording,
+      midiClipRecording: _isMidiClipRecording,
+      recordStartVisualPending: _recordStartVisualPending,
+      loopRegionValid: isTransportLoopRegionValid(
+        loopEnabled: _loopEnabled,
+        loopStartMs: _loopStartMs,
+        loopEndMs: _loopEndMs,
+      ),
+    );
     return JuceAudioEngine.setLoopRegion(
       enabled: shouldWrap,
       startSeconds: _loopStartMs / 1000.0,
@@ -23690,15 +23736,139 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   double _midiRecordingTransportSeconds() {
     final baseSec = _globalAudioClock.inMilliseconds.toDouble() / 1000.0;
-    if (!_isMidiClipRecording || !_isPlaying) return baseSec;
+    if (!_isMidiClipRecording || !_isPlaying) {
+      return _wrappedMidiRecordTransport(baseSec);
+    }
     final elapsedSinceSample =
         _transportUiStopwatch.elapsed - _lastTransportSampleElapsed;
+    final rate = _transportRateSecPerSec.isFinite && _transportRateSecPerSec > 0.0
+        ? _transportRateSecPerSec
+        : 0.0;
     final extrapolatedSec =
         _lastTransportSampleSeconds +
-        (elapsedSinceSample.inMicroseconds / 1e6) *
-            math.max(1.0, _transportRateSecPerSec);
-    if (!extrapolatedSec.isFinite) return baseSec;
-    return math.max(baseSec, extrapolatedSec);
+        (elapsedSinceSample.inMicroseconds / 1e6) * rate;
+    if (!extrapolatedSec.isFinite) return _wrappedMidiRecordTransport(baseSec);
+    return _wrappedMidiRecordTransport(extrapolatedSec);
+  }
+
+  double _wrappedMidiRecordTransport(double transportSec) {
+    return wrapTransportSecondsForMidiRecord(
+      seconds: transportSec,
+      loopEnabled: _loopEnabled,
+      loopStartMs: _loopStartMs,
+      loopEndMs: _loopEndMs,
+    );
+  }
+
+  void _rememberMidiRecordTransport(double transportSec) {
+    if (midiRecordTransportWrapped(
+      previousSec: _lastMidiRecordTransportSec,
+      nextSec: transportSec,
+      loopEnabled: _loopEnabled,
+      loopStartMs: _loopStartMs,
+      loopEndMs: _loopEndMs,
+    )) {
+      _lastMidiRecordTransportSec = transportSec;
+      return;
+    }
+    _lastMidiRecordTransportSec = math.max(
+      _lastMidiRecordTransportSec,
+      transportSec,
+    );
+  }
+
+  bool _pullMidiClipStartToTransport(AudioTrack clip, double transportSec) {
+    final extension = midiRecordStartExtension(
+      offsetSec: clip.offset,
+      trimEnd: clip.trimEnd,
+      transportSec: transportSec,
+      sourceTempoBpm: _resolvedClipSourceTempoBpm(clip),
+      tempoPlaybackRatio: _tempoPlaybackRatioForEngine(clip),
+    );
+    if (extension == null) return false;
+    final shiftedNoteIds = clip.midiNotes
+        .map((note) => note.id)
+        .toList(growable: false);
+    final oldOffset = clip.offset;
+    final oldTrimEnd = clip.trimEnd;
+    for (final note in clip.midiNotes) {
+      note.startBeat += extension.beatShift;
+    }
+    clip.offset = extension.offsetSec;
+    clip.trimEnd = extension.trimEnd;
+    _markClipVisualMutation(layout: true, layoutClip: clip);
+    _midiRecordHasChanges = true;
+    final clipIndex = _audioTracks.indexOf(clip);
+    if (clipIndex >= 0) {
+      unawaited(_syncClipTimingToEngine(clipIndex));
+      _updateOverallDurationIfNeeded(changedClips: <AudioTrack>[clip]);
+    }
+    unawaited(
+      _undoManager.addWithoutExecute(
+        _ShiftMidiClipStartAction(
+          clip: clip,
+          oldOffset: oldOffset,
+          oldTrimEnd: oldTrimEnd,
+          newOffset: extension.offsetSec,
+          newTrimEnd: extension.trimEnd,
+          beatShift: extension.beatShift,
+          shiftedNoteIds: shiftedNoteIds,
+        ),
+      ),
+    );
+    return true;
+  }
+
+  bool _closeHeldMidiNotesForLoopWrap(AudioTrack clip, double transportSec) {
+    if (!midiRecordTransportWrapped(
+      previousSec: _lastMidiRecordTransportSec,
+      nextSec: transportSec,
+      loopEnabled: _loopEnabled,
+      loopStartMs: _loopStartMs,
+      loopEndMs: _loopEndMs,
+    )) {
+      return false;
+    }
+    final endBeat = _transportSecToClipSourceBeat(clip, _loopEndMs / 1000.0);
+    _updateHeldMidiRecordNotes(clip, endBeat);
+    final startBeat = _transportSecToClipSourceBeat(
+      clip,
+      _loopStartMs / 1000.0,
+    );
+    final keys = _midiHeldNotesByKey.keys.toList(growable: false);
+    for (final key in keys) {
+      final stack = _midiHeldNotesByKey[key];
+      if (stack == null || stack.isEmpty) continue;
+      final held = stack.toList(growable: false);
+      stack.clear();
+      for (final note in held) {
+        _midiRecordNoteWallStartById.remove(note.id);
+        final created = MidiNote(
+          id:
+              'live_rec_${clip.engineClipId}_${DateTime.now().microsecondsSinceEpoch}_${_nextMidiRecordNoteToken++}',
+          pitch: note.pitch,
+          startBeat: startBeat,
+          lengthBeats: 0.0625,
+          velocity: note.velocity,
+        );
+        clip.midiNotes.add(created);
+        stack.add(created);
+        _midiRecordNoteWallStartById[created.id] = _transportUiStopwatch.elapsed;
+      }
+    }
+    _midiRecordHasChanges = true;
+    return true;
+  }
+
+  bool _prepareMidiClipForRecordTransport(
+    AudioTrack clip,
+    double transportSec,
+  ) {
+    final wrapped = _wrappedMidiRecordTransport(transportSec);
+    final pulled = _pullMidiClipStartToTransport(clip, wrapped);
+    final closed = _closeHeldMidiNotesForLoopWrap(clip, wrapped);
+    _rememberMidiRecordTransport(wrapped);
+    return pulled || closed;
   }
 
   bool _applyMidiRecordNoteOn(
@@ -23710,9 +23880,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     required double transportSec,
     double? startBeat,
   }) {
+    _prepareMidiClipForRecordTransport(clip, transportSec);
+    final wrappedTransportSec = _wrappedMidiRecordTransport(transportSec);
     final beat = startBeat != null && startBeat.isFinite
         ? math.max(0.0, startBeat)
-        : _transportSecToClipSourceBeat(clip, transportSec);
+        : _transportSecToClipSourceBeat(clip, wrappedTransportSec);
     final key = _midiRecordHeldKey(source, channel, pitch);
     final note = MidiNote(
       id: 'live_rec_${clip.engineClipId}_${DateTime.now().microsecondsSinceEpoch}_${_nextMidiRecordNoteToken++}',
@@ -23729,10 +23901,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       changed = true;
     }
     _midiRecordHasChanges = true;
-    _lastMidiRecordTransportSec = math.max(
-      _lastMidiRecordTransportSec,
-      transportSec,
-    );
     return changed;
   }
 
@@ -23754,20 +23922,18 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     required int pitch,
     required double transportSec,
   }) {
+    _prepareMidiClipForRecordTransport(clip, transportSec);
+    final wrappedTransportSec = _wrappedMidiRecordTransport(transportSec);
     final key = _midiRecordHeldKey(source, channel, pitch);
     final stack = _midiHeldNotesByKey[key];
     if (stack == null || stack.isEmpty) {
-      _lastMidiRecordTransportSec = math.max(
-        _lastMidiRecordTransportSec,
-        transportSec,
-      );
       return false;
     }
     final note = stack.removeLast();
     if (stack.isEmpty) {
       _midiHeldNotesByKey.remove(key);
     }
-    final beat = _transportSecToClipSourceBeat(clip, transportSec);
+    final beat = _transportSecToClipSourceBeat(clip, wrappedTransportSec);
     final nextLength = math.max(
       0.03125,
       math.max(
@@ -23787,10 +23953,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if (changed) {
       _midiRecordHasChanges = true;
     }
-    _lastMidiRecordTransportSec = math.max(
-      _lastMidiRecordTransportSec,
-      transportSec,
-    );
     return changed;
   }
 
@@ -23953,6 +24115,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     clip.trimEnd =
         clip.trimStart +
         Duration(milliseconds: (requiredRawSec * 1000.0).ceil());
+    _markClipVisualMutation(layout: true, layoutClip: clip);
     return true;
   }
 
@@ -23996,19 +24159,40 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     return changed;
   }
 
+  /// Held notes used to rebuild the whole editor about 30 times a second.
+  /// That stalled the playhead ticker, so a short loop looked stuck and
+  /// buzzing at its start.
+  void _refreshMidiRecordVisuals({bool immediate = false}) {
+    if (!mounted) return;
+    final now = _transportUiStopwatch.elapsed;
+    if (!immediate &&
+        now - _lastMidiRecordVisualRefreshElapsed <
+            const Duration(milliseconds: 90)) {
+      return;
+    }
+    _lastMidiRecordVisualRefreshElapsed = now;
+    setState(() {});
+  }
+
   bool _refreshHeldMidiRecordNotesFromClock({bool closeHeldNotes = false}) {
     if (!_isMidiClipRecording) return false;
-    if (_midiHeldNotesByKey.isEmpty) return false;
     final clipIndex = _resolvedMidiRecordingClipIndex();
     if (clipIndex < 0 || clipIndex >= _audioTracks.length) return false;
     final clip = _audioTracks[clipIndex];
     if (!clip.isMidi) return false;
 
     final transportSec = _midiRecordingTransportSeconds();
-    _lastMidiRecordTransportSec = math.max(
-      _lastMidiRecordTransportSec,
-      transportSec,
-    );
+    final prepared = _prepareMidiClipForRecordTransport(clip, transportSec);
+    if (_midiHeldNotesByKey.isEmpty) {
+      if (prepared) {
+        _updateOverallDurationIfNeeded(
+          changedClips: <AudioTrack>[clip],
+          notifyUi: false,
+        );
+        _refreshMidiRecordVisuals(immediate: closeHeldNotes);
+      }
+      return prepared;
+    }
     final currentBeat = _transportSecToClipSourceBeat(clip, transportSec);
     final changed = _updateHeldMidiRecordNotes(
       clip,
@@ -24017,10 +24201,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     );
     if (changed) {
       _midiRecordHasChanges = true;
-      _updateOverallDurationIfNeeded(changedClips: <AudioTrack>[clip]);
-      if (mounted) {
-        setState(() {});
-      }
+      _updateOverallDurationIfNeeded(
+        changedClips: <AudioTrack>[clip],
+        notifyUi: false,
+      );
+      _refreshMidiRecordVisuals(immediate: closeHeldNotes);
     }
     return changed;
   }
@@ -24050,7 +24235,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         return;
       }
       bool changed = false;
-      double latestTransportSec = _lastMidiRecordTransportSec;
+      var structuralChange = false;
 
       for (final event in events) {
         final clipId = (event['clip'] as num?)?.toInt() ?? -1;
@@ -24076,7 +24261,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         final transportSec =
             (event['transportSec'] as num?)?.toDouble() ??
             _midiRecordingTransportSeconds();
-        latestTransportSec = math.max(latestTransportSec, transportSec);
 
         if (noteOn) {
           if (_consumeSuppressedLiveMidiRecordEvent('noteOn', channel, pitch)) {
@@ -24092,6 +24276,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                 transportSec: transportSec,
               ) ||
               changed;
+          structuralChange = true;
           continue;
         }
 
@@ -24107,15 +24292,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               transportSec: transportSec,
             ) ||
             changed;
+        structuralChange = true;
       }
 
-      final fallbackTransportSec =
-          _globalAudioClock.inMilliseconds.toDouble() / 1000.0;
-      final currentTransportSec = math.max(
-        latestTransportSec,
-        fallbackTransportSec,
-      );
-      _lastMidiRecordTransportSec = currentTransportSec;
+      final currentTransportSec = _midiRecordingTransportSeconds();
+      _prepareMidiClipForRecordTransport(clip, currentTransportSec);
       final currentBeat = _transportSecToClipSourceBeat(
         clip,
         currentTransportSec,
@@ -24130,10 +24311,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       }
 
       if (changed) {
-        _updateOverallDurationIfNeeded(changedClips: <AudioTrack>[clip]);
-        if (mounted) {
-          setState(() {});
-        }
+        _updateOverallDurationIfNeeded(
+          changedClips: <AudioTrack>[clip],
+          notifyUi: false,
+        );
+        _refreshMidiRecordVisuals(
+          immediate: structuralChange || closeHeldNotes,
+        );
       }
     } finally {
       _midiInputDrainBusy = false;
@@ -24358,6 +24542,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       _nextMidiRecordNoteToken = 0;
       _recordingStartMs = _globalAudioClock.inMilliseconds.toDouble();
       _lastMidiRecordTransportSec = _recordingStartMs / 1000.0;
+      _pullMidiClipStartToTransport(
+        resolvedClip,
+        _lastMidiRecordTransportSec,
+      );
       _midiRecordHasChanges = false;
 
       if (pendingAddAction != null) {
@@ -43559,6 +43747,17 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         layoutSpec.topBarBottomGap;
   }
 
+  /// Empty pixels between the top-bar controls and the ruler.
+  ///
+  /// The loop strip fills the top of the ruler, so the scrollbar has to
+  /// stay inside this gap. Sharing those pixels made one click scroll and
+  /// place a loop at the same time.
+  double get _timelineScrollbarClearGap {
+    if (!PlatformCapabilities.current.isDesktop) return 0.0;
+    return TabletDawPanelLayout.topBarTabletBottomInset +
+        _kDesktopTimelineScrollbarReservedGap;
+  }
+
   Widget _buildTimelineHorizontalScrollbarOverlay({
     required double topBarReservedHeight,
     required double rightInset,
@@ -43576,8 +43775,15 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           return const SizedBox.shrink();
         }
 
-        final thumbTop = (state.hitHeight - state.thumbHeight) / 2.0;
-        final trackTop = (state.hitHeight - state.trackHeight) / 2.0;
+        final lane = resolveTimelineScrollbarLane(
+          timelineTop: topBarReservedHeight,
+          clearGapAboveTimeline: _timelineScrollbarClearGap,
+        );
+        if (lane.height <= 0.0) return const SizedBox.shrink();
+        final thumbHeight = math.min(state.thumbHeight, lane.height);
+        final trackHeight = math.min(state.trackHeight, lane.height);
+        final thumbTop = (lane.height - thumbHeight) / 2.0;
+        final trackTop = (lane.height - trackHeight) / 2.0;
         final active = state.dragging;
         final resizing = state.resizeStartActive || state.resizeEndActive;
         final thumbColor = const Color(0xFFE4E7EA)
@@ -43597,8 +43803,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         return Positioned(
           left: state.headerWidth,
           right: rightInset,
-          top: topBarReservedHeight - (state.hitHeight / 2.0),
-          height: state.hitHeight,
+          top: lane.top,
+          height: lane.height,
           child: Semantics(
             slider: true,
             label: L10n.translate(context, 'Timeline scrollbar'),
@@ -43672,12 +43878,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                 },
                 child: Stack(
                   alignment: Alignment.centerLeft,
+                  clipBehavior: Clip.hardEdge,
                   children: [
                     Positioned(
                       left: state.endInset,
                       right: state.endInset,
                       top: trackTop,
-                      height: state.trackHeight,
+                      height: trackHeight,
                       child: DecoratedBox(
                         decoration: BoxDecoration(
                           color: active
@@ -43697,7 +43904,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                       left: state.thumbLeft,
                       top: thumbTop,
                       width: state.thumbWidth,
-                      height: state.thumbHeight,
+                      height: thumbHeight,
                       child: AnimatedContainer(
                         duration: const Duration(milliseconds: 110),
                         decoration: BoxDecoration(
@@ -84969,6 +85176,41 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     return timelineDeltaMs * (rawMs / timelineMs);
   }
 
+  Future<void> _commitTimelineClipTrim(
+    int index,
+    double newTrimStartMs,
+    double newTrimEndMs,
+    double oldTrimStartMs,
+    double oldTrimEndMs,
+    double oldOffsetMs, {
+    double? newStartMs,
+  }) async {
+    if (index < 0 || index >= _audioTracks.length) return;
+    final clip = _audioTracks[index];
+    final clipId = clip.clipId;
+    final actions = <EditorUndoAction>[
+      TrimClipAction(
+        tracks: _audioTracks,
+        originalIndex: index,
+        oldTrimStart: Duration(milliseconds: oldTrimStartMs.round()),
+        oldTrimEnd: Duration(milliseconds: oldTrimEndMs.round()),
+        oldOffset: oldOffsetMs / 1000.0,
+        newTrimStart: Duration(milliseconds: newTrimStartMs.round()),
+        newTrimEnd: Duration(milliseconds: newTrimEndMs.round()),
+        newOffset: newStartMs != null ? newStartMs / 1000.0 : null,
+        onChange: () {
+          final idx = _audioTracks.indexWhere((track) => track.clipId == clipId);
+          if (idx < 0) return;
+          unawaited(_syncClipTimingToEngine(idx));
+          _updateOverallDurationIfNeeded(
+            changedClips: <AudioTrack>[_audioTracks[idx]],
+          );
+        },
+      ),
+    ];
+    await _undoManager.execute(actions.first);
+  }
+
   List<EditorUndoAction> _buildCutOverlapTrimActions(
     Map<int, TimelineClipMoveRequest> movesByIndex,
   ) {
@@ -84995,6 +85237,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     ) {
       if (movedIndices.contains(targetIndex)) continue;
       final target = _audioTracks[targetIndex];
+      // MIDI clips are allowed to stack. Cut mode only trims audio.
+      if (target.isMidi) continue;
       var targetStartMs = target.offset * 1000.0;
       var targetEndMs = targetStartMs + _clipTimelineDurationMs(target);
       if (targetEndMs <= targetStartMs + minVisibleTimelineMs) continue;
@@ -85964,9 +86208,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       }
 
       if (_copiedClip == null) return false;
+      final pasted = _copiedClip!;
       await _undoManager.execute(
         _buildPasteAction(
-          clip: _copiedClip!,
+          clip: pasted,
           row: row,
           timeMs: safePasteTimeMs,
           trimStart: _copiedTrimStart,
@@ -86014,14 +86259,15 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         if (!_rowAllowsClipKind(clip.rowIndex, clip.clipKind)) {
           return false;
         }
+        final targetTime = math.max(
+          0.0,
+          safePasteStartMs + ((clip.offset * 1000.0) - anchorStartMs),
+        );
         actions.add(
           _buildPasteAction(
             clip: clip,
             row: clip.rowIndex,
-            timeMs: math.max(
-              0.0,
-              safePasteStartMs + ((clip.offset * 1000.0) - anchorStartMs),
-            ),
+            timeMs: targetTime,
             trimStart: clip.trimStart,
             trimEnd: clip.trimEnd,
           ),
@@ -89118,48 +89364,16 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                                 oe,
                                                 oo, {
                                                 double? newStartMs,
-                                              }) async {
-                                                // final clip = _audioTracks[i];
-                                                await _undoManager.execute(
-                                                  TrimClipAction(
-                                                    // clip: clip,
-                                                    tracks: _audioTracks,
-                                                    originalIndex: i,
-                                                    oldTrimStart: Duration(
-                                                      milliseconds: os.round(),
-                                                    ),
-                                                    oldTrimEnd: Duration(
-                                                      milliseconds: oe.round(),
-                                                    ),
-                                                    oldOffset: oo / 1000.0,
-                                                    newTrimStart: Duration(
-                                                      milliseconds: s.round(),
-                                                    ),
-                                                    newTrimEnd: Duration(
-                                                      milliseconds: e.round(),
-                                                    ),
-                                                    newOffset:
-                                                        newStartMs != null
-                                                        ? newStartMs / 1000.0
-                                                        : null,
-                                                    onChange: () {
-                                                      unawaited(
-                                                        _syncClipTimingToEngine(
-                                                          i,
-                                                        ),
-                                                      );
-                                                      if (i >= 0 &&
-                                                          i <
-                                                              _audioTracks
-                                                                  .length) {
-                                                        _updateOverallDurationIfNeeded(
-                                                          changedClips:
-                                                              <AudioTrack>[
-                                                                _audioTracks[i],
-                                                              ],
-                                                        );
-                                                      }
-                                                    },
+                                              }) {
+                                                unawaited(
+                                                  _commitTimelineClipTrim(
+                                                    i,
+                                                    s,
+                                                    e,
+                                                    os,
+                                                    oe,
+                                                    oo,
+                                                    newStartMs: newStartMs,
                                                   ),
                                                 );
                                               },
@@ -95629,6 +95843,53 @@ class _TempoInputDialogState extends State<_TempoInputDialog> {
         ),
       ),
     );
+  }
+}
+
+class _ShiftMidiClipStartAction extends EditorUndoAction {
+  _ShiftMidiClipStartAction({
+    required this.clip,
+    required this.oldOffset,
+    required this.oldTrimEnd,
+    required this.newOffset,
+    required this.newTrimEnd,
+    required this.beatShift,
+    required this.shiftedNoteIds,
+  });
+
+  final AudioTrack clip;
+  final double oldOffset;
+  final Duration oldTrimEnd;
+  final double newOffset;
+  final Duration newTrimEnd;
+  final double beatShift;
+  final List<String> shiftedNoteIds;
+
+  @override
+  String get description => 'Extend MIDI clip for recording';
+
+  void _shift(double delta) {
+    if (delta == 0.0) return;
+    final ids = shiftedNoteIds.toSet();
+    for (final note in clip.midiNotes) {
+      if (ids.contains(note.id)) {
+        note.startBeat += delta;
+      }
+    }
+  }
+
+  @override
+  Future<void> redo() async {
+    _shift(beatShift);
+    clip.offset = newOffset;
+    clip.trimEnd = newTrimEnd;
+  }
+
+  @override
+  Future<void> undo() async {
+    _shift(-beatShift);
+    clip.offset = oldOffset;
+    clip.trimEnd = oldTrimEnd;
   }
 }
 

@@ -114,6 +114,72 @@ void main() {
     });
   });
 
+  group('transportLoopedFromEndToStart', () {
+    test('a real wrap from the end to the start counts', () {
+      expect(
+        transportLoopedFromEndToStart(
+          previousSec: 5.9,
+          nextSec: 0.05,
+          loopEnabled: true,
+          loopStartMs: 0,
+          loopEndMs: 6000,
+        ),
+        isTrue,
+      );
+    });
+
+    test('a small backward nudge inside a short loop does not count', () {
+      expect(
+        transportLoopedFromEndToStart(
+          previousSec: 0.04,
+          nextSec: 0.01,
+          loopEnabled: true,
+          loopStartMs: 0,
+          loopEndMs: 100,
+        ),
+        isFalse,
+      );
+    });
+  });
+
+  group('reconcileLoopedPlayheadSeconds', () {
+    test('keeps a playhead that is only slightly ahead of the engine', () {
+      final actual = reconcileLoopedPlayheadSeconds(
+        displayedSec: 0.12,
+        nativeSec: 0.08,
+        loopEnabled: true,
+        loopStartMs: 0,
+        loopEndMs: 2000,
+      );
+
+      expect(actual, closeTo(0.12, 0.001));
+    });
+
+    test('accepts the engine when the loop really wrapped', () {
+      final actual = reconcileLoopedPlayheadSeconds(
+        displayedSec: 1.95,
+        nativeSec: 0.04,
+        loopEnabled: true,
+        loopStartMs: 0,
+        loopEndMs: 2000,
+      );
+
+      expect(actual, closeTo(0.04, 0.001));
+    });
+
+    test('does not hold a fake clock when the engine is far behind', () {
+      final actual = reconcileLoopedPlayheadSeconds(
+        displayedSec: 0.4,
+        nativeSec: 0.0,
+        loopEnabled: true,
+        loopStartMs: 0,
+        loopEndMs: 2000,
+      );
+
+      expect(actual, closeTo(0.0, 0.001));
+    });
+  });
+
   group('isTransportLoopRegionValid', () {
     test('requires a positive-length enabled region', () {
       expect(

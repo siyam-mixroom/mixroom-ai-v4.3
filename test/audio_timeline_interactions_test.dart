@@ -649,6 +649,8 @@ Widget _buildHarness({
   bool loopEnabled = false,
   int loopStartMs = 0,
   int loopEndMs = 0,
+  void Function(int loopStartMs, int loopEndMs)? onLoopRegionChanged,
+  void Function(bool enabled)? onLoopToggle,
   double bpm = 120.0,
   int beatsPerBar = 4,
   VoidCallback? onTutorialTimelineScrolled,
@@ -846,8 +848,8 @@ Widget _buildHarness({
           onCreateMidiClipInInstrumentLane: onCreateMidiClipInInstrumentLane,
           onStemSeparation: null,
           onSelectionChanged: onSelectionChanged,
-          onLoopRegionChanged: null,
-          onLoopToggle: null,
+          onLoopRegionChanged: onLoopRegionChanged,
+          onLoopToggle: onLoopToggle,
           loopEnabled: loopEnabled,
           loopStartMs: loopStartMs,
           loopEndMs: loopEndMs,
@@ -7778,4 +7780,425 @@ void main() {
       }
     },
   );
+
+  testWidgets(
+    'a MIDI clip stays painted after its start scrolls off the left',
+    (tester) async {
+      _setTestTargetPlatform(TargetPlatform.macOS);
+      final controller = AudioCanvasTimelineController();
+      try {
+        final clip = await _buildMidiClip(durationMs: 400);
+        await tester.pumpWidget(
+          _buildHarness(
+            clips: <AudioTrack>[clip],
+            controller: controller,
+            onMoveClipCommit: (_, __, ___) async {},
+            isRecording: true,
+            selectedClipIndex: -1,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        clip.trimEnd = const Duration(milliseconds: 20000);
+        await tester.pumpWidget(
+          _buildHarness(
+            clips: <AudioTrack>[clip],
+            controller: controller,
+            onMoveClipCommit: (_, __, ___) async {},
+            isRecording: true,
+            selectedClipIndex: -1,
+          ),
+        );
+        await tester.pump();
+        controller.panByMs(3000);
+        await tester.pump();
+
+        final painter = _timelineForegroundPainter(tester) as dynamic;
+        expect(painter.scrollOffsetMs as double, greaterThan(1000));
+        expect(_paintedTimelineClipIndices(tester), contains(0));
+
+        final snapshot = await _renderTimelineForeground(tester);
+        // Below the sticky name. The body stays the MIDI fill even though
+        // the clip's left edge is off the left of the lane.
+        final pixel = snapshot.pixelAt(24, 30);
+        expect(pixel, <int>[106, 122, 137, 255]);
+      } finally {
+        _setTestTargetPlatform(null);
+      }
+    },
+  );
+
+  testWidgets(
+    'stacked MIDI clips stay visible and audio overlap still warns',
+    (tester) async {
+      _setTestTargetPlatform(TargetPlatform.macOS);
+      try {
+        final audioUnder = await _buildClip(durationMs: 4000, engineClipId: 1);
+        final audioOver = await _buildClip(durationMs: 2000, engineClipId: 2);
+        audioOver.offset = 1000.0;
+        await tester.pumpWidget(
+          _buildHarness(
+            clips: <AudioTrack>[audioUnder, audioOver],
+            onMoveClipCommit: (_, __, ___) async {},
+          ),
+        );
+        await tester.pump();
+        final audio = await _renderTimelineForeground(tester);
+        expect(audio.pixelAt(24, 30), <int>[192, 103, 103, 255]);
+
+        final midiUnder = await _buildMidiClip(durationMs: 4000);
+        final midiOver = await _buildMidiClip(durationMs: 2000);
+        midiOver.offset = 1000.0;
+        midiOver.engineClipId = 4;
+        await tester.pumpWidget(
+          _buildHarness(
+            clips: <AudioTrack>[midiUnder, midiOver],
+            onMoveClipCommit: (_, __, ___) async {},
+            selectedClipIndex: 1,
+          ),
+        );
+        await tester.pump();
+        expect(_paintedTimelineClipIndices(tester), containsAll(<int>[0, 1]));
+        final midi = await _renderTimelineForeground(tester);
+        // The clip underneath still shows beside the one on top.
+        expect(midi.pixelAt(24, 30), <int>[106, 122, 137, 255]);
+        // The selected clip stays on top in its normal warm color, not the
+        // red warning used for overlapping audio.
+        final overlap = midi.pixelAt(150, 30);
+        expect(overlap, isNot(<int>[192, 103, 103, 255]));
+        expect(overlap[0] > overlap[1] && overlap[1] > overlap[2], isTrue);
+        expect(overlap[1] - overlap[2], greaterThan(20));
+      } finally {
+        _setTestTargetPlatform(null);
+      }
+    },
+  );
+
+  int _pixelLuminance(List<int> pixel) => pixel[0] + pixel[1] + pixel[2];
+
+  int _brightestLuminance(
+    _TimelinePaintSnapshot snapshot,
+    int x,
+    int y,
+  ) {
+    var brightest = 0;
+    for (var dx = -1; dx <= 1; dx++) {
+      final sampleX = x + dx;
+      if (sampleX < 0 || sampleX >= snapshot.width) continue;
+      final luminance = _pixelLuminance(snapshot.pixelAt(sampleX, y));
+      if (luminance > brightest) brightest = luminance;
+    }
+    return brightest;
+  }
+
+  testWidgets(
+    'a stacked MIDI clip shows its edge without being selected',
+    (tester) async {
+      _setTestTargetPlatform(TargetPlatform.macOS);
+      try {
+        final touchingUnder = await _buildMidiClip(durationMs: 2000);
+        final touchingOver = await _buildMidiClip(durationMs: 2000);
+        touchingOver.offset = 2000;
+        touchingOver.engineClipId = 4;
+        await tester.pumpWidget(
+          _buildHarness(
+            clips: <AudioTrack>[touchingUnder, touchingOver],
+            onMoveClipCommit: (_, __, ___) async {},
+          ),
+        );
+        await tester.pump();
+        final touchingPainter = _timelineForegroundPainter(tester) as dynamic;
+        final touchingPpm = touchingPainter.pixelsPerMs as double;
+        final touchingScroll = touchingPainter.scrollOffsetMs as double;
+        final touchingEdge =
+            ((2000 - touchingScroll) * touchingPpm).round();
+        final touching = await _renderTimelineForeground(tester);
+        // Clips that only meet do not get the stack outline.
+        expect(
+          _brightestLuminance(touching, touchingEdge, 30),
+          lessThan(520),
+        );
+
+        final under = await _buildMidiClip(durationMs: 4000);
+        final over = await _buildMidiClip(durationMs: 2000);
+        over.offset = 800;
+        over.engineClipId = 5;
+        await tester.pumpWidget(
+          _buildHarness(
+            clips: <AudioTrack>[under, over],
+            onMoveClipCommit: (_, __, ___) async {},
+          ),
+        );
+        await tester.pump();
+        final painter = _timelineForegroundPainter(tester) as dynamic;
+        final ppm = painter.pixelsPerMs as double;
+        final scroll = painter.scrollOffsetMs as double;
+        final edgeX = ((800 - scroll) * ppm).round();
+        final midi = await _renderTimelineForeground(tester);
+        final body = _pixelLuminance(midi.pixelAt(edgeX + 16, 30));
+        expect(_brightestLuminance(midi, edgeX, 30), greaterThan(body + 80));
+        // The clip underneath is still visible beside the one on top.
+        expect(midi.pixelAt(24, 30), <int>[106, 122, 137, 255]);
+
+        final covered = await _buildMidiClip(durationMs: 800);
+        final cover = await _buildMidiClip(durationMs: 4000);
+        covered.offset = 1000;
+        covered.engineClipId = 8;
+        cover.engineClipId = 9;
+        await tester.pumpWidget(
+          _buildHarness(
+            clips: <AudioTrack>[covered, cover],
+            onMoveClipCommit: (_, __, ___) async {},
+          ),
+        );
+        await tester.pump();
+        final coverPainter = _timelineForegroundPainter(tester) as dynamic;
+        final coverPpm = coverPainter.pixelsPerMs as double;
+        final coverScroll = coverPainter.scrollOffsetMs as double;
+        final coveredEdge = ((1000 - coverScroll) * coverPpm).round();
+        final coveredShot = await _renderTimelineForeground(tester);
+        // The hidden clip's edge must not cut through the clip on top.
+        expect(
+          _brightestLuminance(coveredShot, coveredEdge, 30),
+          lessThan(520),
+        );
+      } finally {
+        _setTestTargetPlatform(null);
+      }
+    },
+  );
+
+  testWidgets(
+    'a dragged MIDI clip keeps a visible edge over the clip below',
+    (tester) async {
+      _setTestTargetPlatform(TargetPlatform.macOS);
+      try {
+        final under = await _buildMidiClip(durationMs: 2000);
+        final over = await _buildMidiClip(durationMs: 2000);
+        over.offset = 2500;
+        over.engineClipId = 6;
+        await tester.pumpWidget(
+          _buildHarness(
+            clips: <AudioTrack>[under, over],
+            onMoveClipCommit: (_, __, ___) async {},
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final timeline = tester.getTopLeft(find.byType(AudioCanvasTimeline));
+        final painter = _timelineForegroundPainter(tester) as dynamic;
+        final ppm = painter.pixelsPerMs as double;
+        final scroll = painter.scrollOffsetMs as double;
+        final rowHeight = painter.rowHeight as double;
+        final press = timeline +
+            Offset(
+              _kHeaderWidth + ((2500 + 1000 - scroll) * ppm),
+              _kRulerHeight + (rowHeight / 2.0),
+            );
+        final gesture = await tester.startGesture(
+          press,
+          kind: PointerDeviceKind.mouse,
+          buttons: kPrimaryMouseButton,
+        );
+        await gesture.moveBy(const Offset(-220, 0));
+        await tester.pump();
+
+        final dragging = _timelineForegroundPainter(tester) as dynamic;
+        final dragStart = dragging.draggedClipStartMs as double?;
+        expect(dragStart, isNotNull);
+        expect(dragStart!, lessThan(2000));
+        final edgeX = ((dragStart - (dragging.scrollOffsetMs as double)) *
+                (dragging.pixelsPerMs as double))
+            .round();
+        final shot = await _renderTimelineForeground(tester);
+        final bodyX = (edgeX + 16).clamp(0, shot.width - 1);
+        final body = _pixelLuminance(shot.pixelAt(bodyX, 30));
+        expect(_brightestLuminance(shot, edgeX, 30), greaterThan(body + 80));
+        await gesture.up();
+        await tester.pumpAndSettle();
+      } finally {
+        _setTestTargetPlatform(null);
+      }
+    },
+  );
+
+  testWidgets('desktop loop strip resizes an edge and moves the middle', (
+    tester,
+  ) async {
+    _setTestTargetPlatform(TargetPlatform.macOS);
+    try {
+      final regions = <List<int>>[];
+      var scrubs = 0;
+      await tester.pumpWidget(
+        _buildHarness(
+          clips: const <AudioTrack>[],
+          onMoveClipCommit: (_, __, ___) async {},
+          loopEnabled: true,
+          loopStartMs: 1000,
+          loopEndMs: 5000,
+          onLoopRegionChanged: (start, end) => regions.add(<int>[start, end]),
+          onScrubRequested: (_) => scrubs++,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('timeline_loop_strip')), findsOneWidget);
+      final strip = tester.getRect(
+        find.byKey(const ValueKey('timeline_loop_strip')),
+      );
+      final before = tester.getRect(
+        find.byKey(const ValueKey('timeline_loop_region')),
+      );
+
+      final edge = await tester.startGesture(
+        Offset(strip.left + 100, strip.center.dy),
+      );
+      await tester.pump();
+      await edge.moveBy(const Offset(100, 0));
+      await tester.pump();
+      await edge.up();
+      await tester.pump();
+
+      final afterEdge = tester.getRect(
+        find.byKey(const ValueKey('timeline_loop_region')),
+      );
+      expect(afterEdge.left, closeTo(before.left + 100, 1));
+      expect(afterEdge.right, closeTo(before.right, 1));
+      expect(regions.last, <int>[2000, 5000]);
+      expect(scrubs, 0);
+
+      final moved = tester.getRect(
+        find.byKey(const ValueKey('timeline_loop_region')),
+      );
+      final middle = await tester.startGesture(
+        Offset(moved.center.dx, strip.center.dy),
+      );
+      await tester.pump();
+      await middle.moveBy(const Offset(100, 0));
+      await tester.pump();
+      await middle.up();
+      await tester.pump();
+
+      final afterMove = tester.getRect(
+        find.byKey(const ValueKey('timeline_loop_region')),
+      );
+      expect(afterMove.left, closeTo(moved.left + 100, 1));
+      expect(afterMove.right, closeTo(moved.right + 100, 1));
+      expect(regions.last, <int>[3000, 6000]);
+      expect(scrubs, 0);
+
+      final timeline = tester.getTopLeft(find.byType(AudioCanvasTimeline));
+      await tester.dragFrom(
+        timeline + const Offset(_kHeaderWidth + 200, 30),
+        const Offset(40, 0),
+      );
+      await tester.pump();
+      expect(scrubs, greaterThan(0));
+      expect(
+        tester
+            .getRect(find.byKey(const ValueKey('timeline_loop_region')))
+            .left,
+        closeTo(afterMove.left, 1),
+      );
+    } finally {
+      _setTestTargetPlatform(null);
+    }
+  });
+
+  testWidgets('a click on the empty loop strip removes the loop in place', (
+    tester,
+  ) async {
+    _setTestTargetPlatform(TargetPlatform.macOS);
+    try {
+      final toggles = <bool>[];
+      final regions = <List<int>>[];
+      await tester.pumpWidget(
+        _buildHarness(
+          clips: const <AudioTrack>[],
+          onMoveClipCommit: (_, __, ___) async {},
+          loopEnabled: true,
+          loopStartMs: 1000,
+          loopEndMs: 5000,
+          onLoopToggle: toggles.add,
+          onLoopRegionChanged: (start, end) => regions.add(<int>[start, end]),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final strip = tester.getRect(
+        find.byKey(const ValueKey('timeline_loop_strip')),
+      );
+      final before = tester.getRect(
+        find.byKey(const ValueKey('timeline_loop_region')),
+      );
+      final click = await tester.startGesture(
+        Offset(strip.left + 24, strip.center.dy),
+      );
+      await tester.pump();
+
+      final duringPress = tester.getRect(
+        find.byKey(const ValueKey('timeline_loop_region')),
+      );
+      expect(duringPress.left, closeTo(before.left, 1));
+      expect(duringPress.right, closeTo(before.right, 1));
+      expect(regions, isEmpty);
+
+      await click.up();
+      await tester.pump();
+
+      expect(find.byKey(const ValueKey('timeline_loop_region')), findsNothing);
+      expect(toggles, <bool>[false]);
+    } finally {
+      _setTestTargetPlatform(null);
+    }
+  });
+
+  testWidgets('a drag on the empty loop strip draws a new loop', (
+    tester,
+  ) async {
+    _setTestTargetPlatform(TargetPlatform.macOS);
+    try {
+      final toggles = <bool>[];
+      await tester.pumpWidget(
+        _buildHarness(
+          clips: const <AudioTrack>[],
+          onMoveClipCommit: (_, __, ___) async {},
+          loopEnabled: true,
+          loopStartMs: 1000,
+          loopEndMs: 5000,
+          onLoopToggle: toggles.add,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final strip = tester.getRect(
+        find.byKey(const ValueKey('timeline_loop_strip')),
+      );
+      final before = tester.getRect(
+        find.byKey(const ValueKey('timeline_loop_region')),
+      );
+      final drag = await tester.startGesture(
+        Offset(strip.left + 24, strip.center.dy),
+      );
+      await tester.pump();
+      expect(
+        tester.getRect(find.byKey(const ValueKey('timeline_loop_region'))).left,
+        closeTo(before.left, 1),
+      );
+
+      await drag.moveBy(const Offset(80, 0));
+      await tester.pump();
+      await drag.up();
+      await tester.pump();
+
+      final after = tester.getRect(
+        find.byKey(const ValueKey('timeline_loop_region')),
+      );
+      expect(after.left, lessThan(before.left));
+      expect(after.width, greaterThan(20));
+      expect(toggles, isEmpty);
+    } finally {
+      _setTestTargetPlatform(null);
+    }
+  });
 }

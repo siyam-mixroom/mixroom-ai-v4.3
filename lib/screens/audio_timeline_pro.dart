@@ -25,6 +25,7 @@ import 'package:mixroom/helpers/halo.dart';
 import 'package:mixroom/helpers/platform_capabilities.dart';
 import 'package:mixroom/helpers/trackpad_touch_count.dart';
 import 'package:mixroom/helpers/tablet_daw_panel_layout.dart';
+import 'package:mixroom/helpers/loop_strip_hit.dart';
 import 'package:mixroom/helpers/timeline_grid_policy.dart';
 import 'package:mixroom/helpers/timeline_bar_navigation.dart';
 import 'package:mixroom/helpers/track_group_reconciler.dart';
@@ -1662,7 +1663,8 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   static const double kTimelineUnderlayLeft = 44.0;
   static const double kRulerHeight = 40.0;
   static const double _kDesktopRulerExtraHeight = 6.0;
-  static const double _kDesktopRulerContentYOffset = 5.0;
+  static const double _kDesktopLoopStripHeight = 16.0;
+  static const double _kDesktopRulerContentYOffset = _kDesktopLoopStripHeight;
   static const double kTrimHandleWidth = 14.0;
   static const double kTrimHandleGap = 8.0;
   static const double kTrimHandleVerticalInset = 5.0;
@@ -1958,8 +1960,13 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   bool _draggingLoopEnd = false;
   bool _draggingLoopRegion = false;
   bool _creatingLoopRegion = false;
+  bool _loopCreateHeldUntilDrag = false;
   bool _desktopPlayheadDragActive = false;
   bool _desktopSecondaryLoopDragActive = false;
+  bool _desktopSecondaryLoopDragMoved = false;
+  bool _desktopSecondaryLoopHadRegion = false;
+  LoopStripHitKind? _desktopSecondaryLoopPressKind;
+  LoopStripHitKind _desktopLoopStripHover = LoopStripHitKind.create;
   double? _loopDragOffsetMs;
   double? _loopCreateAnchorMs;
   double? _loopDragRegionFingerAnchorMs;
@@ -5540,10 +5547,10 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
       return;
     }
 
+    // Recording used to freeze this index for the whole take. A growing MIDI
+    // clip then vanished once its old start scrolled off screen.
     final liveClipLayoutGesture =
-        _trimClipIndex != null ||
-        _stretchClipIndex != null ||
-        widget.recordingInProgress;
+        _trimClipIndex != null || _stretchClipIndex != null;
     if (liveClipLayoutGesture &&
         _clipSpatialIndexClipCount == widget.clips.length &&
         _clipSpatialIndexTopologyRevision == widget.clipTopologyRevision) {
@@ -5671,12 +5678,14 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     }
 
     const horizontalPrefetchPx = 96.0;
+    final recordingLookaheadMs = widget.recordingInProgress ? 2000.0 : 0.0;
     final startMs =
         _scrollOffsetMs -
         ((leftExtensionPx + horizontalPrefetchPx) / _pixelsPerMs);
     final endMs =
         _scrollOffsetMs +
-        ((viewportWidth + horizontalPrefetchPx) / _pixelsPerMs);
+        ((viewportWidth + horizontalPrefetchPx) / _pixelsPerMs) +
+        recordingLookaheadMs;
     final visible = <int>{};
 
     for (final layout in visibleRows) {
@@ -14174,15 +14183,6 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     return snapped;
   }
 
-  bool _isHandleVisible(double handlePx, double viewportWidth) {
-    return handlePx >= 0 && handlePx <= viewportWidth;
-  }
-
-  bool _hitHandle(double fingerX, double handleX) {
-    const double hitWidth = 26.0; // ~13px on each side
-    return fingerX >= handleX - hitWidth && fingerX <= handleX + hitWidth;
-  }
-
   double _rulerMsFromLocalX(double localX) {
     return _scrollOffsetMs + localX / _pixelsPerMs;
   }
@@ -14221,6 +14221,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
       _draggingLoopEnd = false;
       _draggingLoopRegion = false;
       _creatingLoopRegion = false;
+      _loopCreateHeldUntilDrag = false;
       _loopDragOffsetMs = null;
       _loopCreateAnchorMs = null;
       _loopDragRegionFingerAnchorMs = null;
@@ -14235,6 +14236,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     _draggingLoopEnd = false;
     _draggingLoopRegion = false;
     _creatingLoopRegion = false;
+    _loopCreateHeldUntilDrag = false;
     _desktopPlayheadDragActive = false;
     _loopDragOffsetMs = null;
     _loopCreateAnchorMs = null;
@@ -14251,77 +14253,63 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   }
 
   void _onDesktopRulerSecondaryTap(TapDownDetails d) {
-    final tappedMsRaw = _rulerMsFromLocalX(d.localPosition.dx);
-    final tappedMs = _magnetEnabled ? _quantizeMs(tappedMsRaw) : tappedMsRaw;
-    final hasLoop = _loopEnabled && _loopStartMs != null && _loopEndMs != null;
-    if (!hasLoop) {
-      setState(() {
-        _setLoopRegion(
-          startMs: tappedMs,
-          endMs: tappedMs + _msPerBar() * 4.0,
-          notifyToggle: true,
-        );
-      });
-      return;
-    }
+    // Right-click drags are owned by the pointer listener below. Handling the
+    // tap here as well used to clear the loop before the drag could resize it.
+  }
 
-    final inside = tappedMs >= _loopStartMs! && tappedMs <= _loopEndMs!;
-    if (!inside) {
-      _clearLoopRegion();
-    }
+  LoopStripHit _loopHitAtRulerX(double fingerX) {
+    final fingerMs = _rulerMsFromLocalX(fingerX);
+    return resolveLoopStripHit(
+      fingerX: fingerX,
+      fingerMs: fingerMs,
+      hasLoop: _loopEnabled && _loopStartMs != null && _loopEndMs != null,
+      loopStartMs: _loopStartMs?.toDouble(),
+      loopEndMs: _loopEndMs?.toDouble(),
+      pixelsPerMs: _pixelsPerMs,
+      scrollOffsetMs: _scrollOffsetMs,
+    );
   }
 
   void _beginLoopInteractionAtRulerX(double fingerX) {
     final fingerMsRaw = _rulerMsFromLocalX(fingerX);
     final fingerMs = _magnetEnabled ? _quantizeMs(fingerMsRaw) : fingerMsRaw;
     final hasLoop = _loopEnabled && _loopStartMs != null && _loopEndMs != null;
-
-    if (!hasLoop) {
-      setState(() {
-        _creatingLoopRegion = true;
-        _loopCreateAnchorMs = fingerMs;
-        _setLoopRegion(
-          startMs: fingerMs,
-          endMs: fingerMs + _msPerBar() * 4.0,
-          notifyToggle: true,
-        );
-      });
-      return;
-    }
-
-    final startPx = (_loopStartMs! - _scrollOffsetMs) * _pixelsPerMs;
-    final endPx = (_loopEndMs! - _scrollOffsetMs) * _pixelsPerMs;
-    final inside = fingerMs >= _loopStartMs! && fingerMs <= _loopEndMs!;
+    final hit = _loopHitAtRulerX(fingerX);
 
     setState(() {
-      if (_isHandleVisible(startPx, _getViewportWidth(context)) &&
-          _hitHandle(fingerX, startPx)) {
-        _draggingLoopStart = true;
-        _loopDragOffsetMs = _loopStartMs! - fingerMsRaw;
-        return;
+      switch (hit.kind) {
+        case LoopStripHitKind.resizeStart:
+          _draggingLoopStart = true;
+          _loopDragOffsetMs = _loopStartMs! - fingerMsRaw;
+          return;
+        case LoopStripHitKind.resizeEnd:
+          _draggingLoopEnd = true;
+          _loopDragOffsetMs = _loopEndMs! - fingerMsRaw;
+          return;
+        case LoopStripHitKind.move:
+          _draggingLoopRegion = true;
+          _loopDragRegionFingerAnchorMs = fingerMsRaw;
+          _loopDragRegionStartAnchorMs = _loopStartMs;
+          _loopDragRegionEndAnchorMs = _loopEndMs;
+          return;
+        case LoopStripHitKind.create:
+          _creatingLoopRegion = true;
+          _loopCreateAnchorMs = fingerMs;
+          if (hasLoop) {
+            // Keep the current loop until the pointer actually drags.
+            // Drawing a replacement on press made a clear-click flash
+            // a loop into the empty spot and then delete it.
+            _loopCreateHeldUntilDrag = true;
+            return;
+          }
+          _loopCreateHeldUntilDrag = false;
+          _setLoopRegion(
+            startMs: fingerMs,
+            endMs: fingerMs + _msPerBar() * 4.0,
+            notifyToggle: true,
+          );
+          return;
       }
-      if (_isHandleVisible(endPx, _getViewportWidth(context)) &&
-          _hitHandle(fingerX, endPx)) {
-        _draggingLoopEnd = true;
-        _loopDragOffsetMs = _loopEndMs! - fingerMsRaw;
-        return;
-      }
-
-      if (inside) {
-        _draggingLoopRegion = true;
-        _loopDragRegionFingerAnchorMs = fingerMsRaw;
-        _loopDragRegionStartAnchorMs = _loopStartMs;
-        _loopDragRegionEndAnchorMs = _loopEndMs;
-        return;
-      }
-
-      _creatingLoopRegion = true;
-      _loopCreateAnchorMs = fingerMs;
-      _setLoopRegion(
-        startMs: fingerMs,
-        endMs: fingerMs + _quantizeIntervalMs(),
-        notifyToggle: false,
-      );
     });
   }
 
@@ -14331,6 +14319,13 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
 
     setState(() {
       if (_creatingLoopRegion && _loopCreateAnchorMs != null) {
+        // A one-pixel twitch used to collapse a new loop to 50ms, and a
+        // click on empty space flashed a loop into that spot before
+        // clearing it. Wait until the pointer really moves.
+        final anchorPx =
+            (_loopCreateAnchorMs! - _scrollOffsetMs) * _pixelsPerMs;
+        if ((fingerX - anchorPx).abs() < 4.0) return;
+        _loopCreateHeldUntilDrag = false;
         _setLoopRegion(
           startMs: _loopCreateAnchorMs!,
           endMs: fingerMs,
@@ -14390,6 +14385,12 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
       return;
     }
     _desktopSecondaryLoopDragActive = true;
+    _desktopSecondaryLoopDragMoved = false;
+    _desktopSecondaryLoopHadRegion =
+        _loopEnabled && _loopStartMs != null && _loopEndMs != null;
+    _desktopSecondaryLoopPressKind = _loopHitAtRulerX(
+      event.localPosition.dx,
+    ).kind;
     _beginLoopInteractionAtRulerX(event.localPosition.dx);
   }
 
@@ -14409,15 +14410,27 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
       });
       return;
     }
+    if (event.delta.distance > 1.5) {
+      _desktopSecondaryLoopDragMoved = true;
+    }
     _updateLoopInteractionAtRulerX(event.localPosition.dx);
   }
 
   void _onDesktopRulerSecondaryPointerUp(PointerEvent event) {
     if (!_desktopSecondaryLoopDragActive) return;
-    setState(() {
-      _desktopSecondaryLoopDragActive = false;
-      _resetRulerDragState();
-    });
+    final clearOnClick =
+        event is! PointerCancelEvent &&
+        _loopCreateHeldUntilDrag &&
+        _desktopSecondaryLoopHadRegion &&
+        _desktopSecondaryLoopPressKind == LoopStripHitKind.create;
+    _desktopSecondaryLoopDragActive = false;
+    _desktopSecondaryLoopDragMoved = false;
+    _desktopSecondaryLoopPressKind = null;
+    if (clearOnClick) {
+      _clearLoopRegion();
+      return;
+    }
+    setState(_resetRulerDragState);
   }
 
   void _onRulerTapUp(TapUpDetails d) {
@@ -14553,6 +14566,121 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     );
   }
 
+  MouseCursor _loopStripCursor(LoopStripHitKind kind) {
+    switch (kind) {
+      case LoopStripHitKind.resizeStart:
+        return SystemMouseCursors.resizeLeft;
+      case LoopStripHitKind.resizeEnd:
+        return SystemMouseCursors.resizeRight;
+      case LoopStripHitKind.move:
+        return SystemMouseCursors.grab;
+      case LoopStripHitKind.create:
+        return SystemMouseCursors.precise;
+    }
+  }
+
+  Widget _buildLoopStripRegion(double viewportWidth) {
+    if (_loopStartMs == null || _loopEndMs == null) {
+      return const SizedBox.shrink();
+    }
+    final startPx = (_loopStartMs! - _scrollOffsetMs) * _pixelsPerMs;
+    final endPx = (_loopEndMs! - _scrollOffsetMs) * _pixelsPerMs;
+    var left = math.min(startPx, endPx);
+    var width = (endPx - startPx).abs();
+    if (left < 0) {
+      width += left;
+      left = 0;
+    }
+    if (left >= viewportWidth || width <= 0) return const SizedBox.shrink();
+    if (left + width > viewportWidth) {
+      width = viewportWidth - left;
+    }
+    return Stack(
+      children: [
+        Positioned(
+          key: const ValueKey('timeline_loop_region'),
+          left: left,
+          top: 1,
+          width: width,
+          height: _kDesktopLoopStripHeight - 2,
+          child: const IgnorePointer(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: Color(0x8CFFC5A5),
+                borderRadius: BorderRadius.all(Radius.circular(3)),
+                border: Border.fromBorderSide(
+                  BorderSide(color: Color(0xFFFF9A6A), width: 1.5),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildDesktopLoopStrip(double viewportWidth) {
+    final hasLoop = _loopEnabled && _loopStartMs != null && _loopEndMs != null;
+    return Positioned(
+      key: const ValueKey('timeline_loop_strip'),
+      left: _headerWidth,
+      top: 0,
+      right: 0,
+      height: _kDesktopLoopStripHeight,
+      child: MouseRegion(
+        cursor: _loopStripCursor(_desktopLoopStripHover),
+        onHover: (event) {
+          final kind = _loopHitAtRulerX(event.localPosition.dx).kind;
+          if (kind == _desktopLoopStripHover) return;
+          setState(() => _desktopLoopStripHover = kind);
+        },
+        onExit: (_) {
+          if (_desktopLoopStripHover == LoopStripHitKind.create) return;
+          setState(() => _desktopLoopStripHover = LoopStripHitKind.create);
+        },
+        child: Listener(
+          behavior: HitTestBehavior.opaque,
+          onPointerDown: (event) {
+            final isMouse = event.kind == PointerDeviceKind.mouse;
+            final button = event.buttons;
+            if (isMouse &&
+                (button & kPrimaryMouseButton) == 0 &&
+                (button & kSecondaryMouseButton) == 0) {
+              return;
+            }
+            _desktopSecondaryLoopDragActive = true;
+            _desktopSecondaryLoopDragMoved = false;
+            _desktopSecondaryLoopHadRegion = hasLoop;
+            _desktopSecondaryLoopPressKind = _loopHitAtRulerX(
+              event.localPosition.dx,
+            ).kind;
+            _beginLoopInteractionAtRulerX(event.localPosition.dx);
+          },
+          onPointerMove: (event) {
+            if (!_desktopSecondaryLoopDragActive) return;
+            if (event.delta.distance > 1.5) {
+              _desktopSecondaryLoopDragMoved = true;
+            }
+            _updateLoopInteractionAtRulerX(event.localPosition.dx);
+          },
+          onPointerUp: _onDesktopRulerSecondaryPointerUp,
+          onPointerCancel: _onDesktopRulerSecondaryPointerUp,
+          child: DecoratedBox(
+            decoration: const BoxDecoration(
+              color: Color(0x8C0A1018),
+              border: Border(
+                bottom: BorderSide(color: Color(0x24FFFFFF)),
+              ),
+            ),
+            child: hasLoop
+                ? _buildLoopStripRegion(viewportWidth)
+                : const SizedBox.expand(),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildTimeRuler(double viewportWidth) {
     final isDesktop = PlatformCapabilities.current.isDesktop;
     final rulerHeight = _timeRulerHeight;
@@ -14677,7 +14805,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
                         final playheadPx = _getPlayheadPx(context);
                         return Positioned(
                           left: _headerWidth + playheadPx - 10,
-                          top: 16 + rulerContentYOffset,
+                          top: _AudioCanvasTimelineState._kDesktopLoopStripHeight,
                           child: IgnorePointer(
                             child: SizedBox(
                               width: 20,
@@ -14704,7 +14832,8 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
                         );
                       },
                     ),
-                  if (_loopEnabled)
+                  if (isDesktop) _buildDesktopLoopStrip(viewportWidth),
+                  if (!isDesktop && _loopEnabled)
                     _buildLoopRegion(viewportWidth, height: rulerHeight),
                 ],
               ),
@@ -20991,6 +21120,7 @@ class _TimelinePainter extends CustomPainter {
     final overlappingClipIndices = overlapMode == 'off'
         ? _computeOverlapByClip()
         : const <int>{};
+    final midiStackByClip = _computeMidiStackByClip();
     final crossfadeVisuals = _crossfadeModeActive(overlapMode)
         ? _computeCrossfadeVisuals(curveMode: overlapMode)
         : const <_ClipCrossfadeVisual>[];
@@ -21025,7 +21155,7 @@ class _TimelinePainter extends CustomPainter {
       )) {
         continue;
       }
-      _drawClip(canvas, i, false, overlappingClipIndices);
+      _drawClip(canvas, i, false, overlappingClipIndices, midiStackByClip);
     }
     if (draggingGroup) {
       for (final index in selectedClipIndices) {
@@ -21036,12 +21166,18 @@ class _TimelinePainter extends CustomPainter {
         )) {
           continue;
         }
-        _drawClip(canvas, index, true, overlappingClipIndices);
+        _drawClip(canvas, index, true, overlappingClipIndices, midiStackByClip);
       }
     } else if (draggedClipIndex != null) {
       final clip = clips[draggedClipIndex!];
       if (!_isClipRepresentedByCollapsedGroup(clip, collapsedGroupSummaries)) {
-        _drawClip(canvas, draggedClipIndex!, true, overlappingClipIndices);
+        _drawClip(
+          canvas,
+          draggedClipIndex!,
+          true,
+          overlappingClipIndices,
+          midiStackByClip,
+        );
       }
     }
     _drawCrossfadeVisuals(canvas, crossfadeVisuals);
@@ -21049,6 +21185,8 @@ class _TimelinePainter extends CustomPainter {
     if (!isMsUnderlayPass && foregroundGridEnabled) {
       _drawGrid(canvas, size);
     }
+    // After the grid, so the stacked clip's outline stays continuous.
+    _drawMidiStackEdges(canvas, midiStackByClip);
     _drawSelectedClipHandlesOverlay(canvas);
     _drawTimelineAutomationClips(canvas, size);
     _drawCutPreviewLine(canvas);
@@ -21353,6 +21491,8 @@ class _TimelinePainter extends CustomPainter {
     for (final i in visibleClipIndices) {
       if (i < 0 || i >= clips.length) continue;
       final clip = clips[i];
+      // Stacked MIDI is allowed. The red overlap color is only an audio warning.
+      if (clip.clipKind == ClipKind.midi) continue;
       final previewedInGroup = draggingGroup && selectedClipIndices.contains(i);
       final startMs = previewedInGroup
           ? getStartMs(clip) + dragDeltaMs
@@ -21400,6 +21540,230 @@ class _TimelinePainter extends CustomPainter {
     }
 
     return overlap;
+  }
+
+  /// MIDI clips that share time on the same lane. These are allowed to stack,
+  /// so the painter outlines them instead of treating the stack as an error.
+  Set<int> _computeMidiStackByClip() {
+    const double overlapEpsilonMs = 0.5;
+    final stacked = <int>{};
+    if (visibleClipIndices.length < 2) return stacked;
+    final draggingGroup =
+        draggedClipIndex != null &&
+        selectedClipIndices.length > 1 &&
+        selectedClipIndices.contains(draggedClipIndex) &&
+        draggedClipStartMs != null &&
+        draggedClipRowIndex != null;
+    final draggedOrigin = draggingGroup ? clips[draggedClipIndex!] : null;
+    final dragDeltaMs = draggingGroup && draggedOrigin != null
+        ? draggedClipStartMs! - getStartMs(draggedOrigin)
+        : 0.0;
+    final dragDeltaRows = draggingGroup && draggedOrigin != null
+        ? draggedClipRowIndex! - draggedOrigin.rowIndex
+        : 0;
+
+    final spansByRow = <int, List<_ClipOverlapSpan>>{};
+    for (final i in visibleClipIndices) {
+      if (i < 0 || i >= clips.length) continue;
+      final clip = clips[i];
+      if (clip.clipKind != ClipKind.midi) continue;
+      final previewedInGroup = draggingGroup && selectedClipIndices.contains(i);
+      final startMs = previewedInGroup
+          ? getStartMs(clip) + dragDeltaMs
+          : (i == draggedClipIndex && draggedClipStartMs != null)
+          ? draggedClipStartMs!
+          : getStartMs(clip);
+      final row = previewedInGroup
+          ? clip.rowIndex + dragDeltaRows
+          : (i == draggedClipIndex && draggedClipRowIndex != null)
+          ? draggedClipRowIndex!
+          : clip.rowIndex;
+      final visualDuration = getTimelineDurationMs(clip);
+      if (visualDuration <= 0) continue;
+      (spansByRow[row] ??= <_ClipOverlapSpan>[]).add(
+        _ClipOverlapSpan(
+          index: i,
+          row: row,
+          startMs: startMs,
+          endMs: startMs + visualDuration,
+        ),
+      );
+    }
+
+    for (final spans in spansByRow.values) {
+      if (spans.length < 2) continue;
+      spans.sort((a, b) => a.startMs.compareTo(b.startMs));
+      for (var i = 0; i < spans.length; i++) {
+        for (var j = i + 1; j < spans.length; j++) {
+          final left = spans[i];
+          final right = spans[j];
+          if (right.startMs >= left.endMs - overlapEpsilonMs) break;
+          stacked
+            ..add(left.index)
+            ..add(right.index);
+        }
+      }
+    }
+    return stacked;
+  }
+
+  void _paintMidiStackEdge(Canvas canvas, RRect rect) {
+    final thin = rect.width < 12.0 || rect.height < 12.0;
+    canvas.drawRRect(
+      rect,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = thin ? 2.0 : 4.0
+        ..color = const Color(0xF20C1016),
+    );
+    canvas.drawRRect(
+      rect,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = thin ? 1.25 : 2.0
+        ..color = const Color(0xFFF5F8FC),
+    );
+  }
+
+  ({RRect rect, int row})? _clipFrameForDraw(
+    int index, {
+    required bool isDragging,
+  }) {
+    if (index < 0 || index >= clips.length) return null;
+    final clip = clips[index];
+    final draggingGroup =
+        draggedClipIndex != null &&
+        selectedClipIndices.length > 1 &&
+        selectedClipIndices.contains(draggedClipIndex) &&
+        draggedClipStartMs != null &&
+        draggedClipRowIndex != null;
+    final previewedInGroup =
+        draggingGroup && isDragging && selectedClipIndices.contains(index);
+    final draggedOrigin = draggingGroup ? clips[draggedClipIndex!] : null;
+    final dragDeltaMs = previewedInGroup && draggedOrigin != null
+        ? draggedClipStartMs! - getStartMs(draggedOrigin)
+        : 0.0;
+    final dragDeltaRows = previewedInGroup && draggedOrigin != null
+        ? draggedClipRowIndex! - draggedOrigin.rowIndex
+        : 0;
+    final startMs = previewedInGroup
+        ? getStartMs(clip) + dragDeltaMs
+        : isDragging
+        ? (draggedClipStartMs ?? getStartMs(clip))
+        : getStartMs(clip);
+    final row = previewedInGroup
+        ? clip.rowIndex + dragDeltaRows
+        : isDragging
+        ? (draggedClipRowIndex ?? clip.rowIndex)
+        : clip.rowIndex;
+    if (_isRowHiddenByCollapsedGroup(row)) return null;
+    final visualDuration = getTimelineDurationMs(clip);
+    if (visualDuration <= 0) return null;
+    final x = (startMs - scrollOffsetMs) * pixelsPerMs;
+    final y = _rowTopForIndex(row) + 2.0;
+    final width = visualDuration * pixelsPerMs;
+    final height = rowHeight - 4.0;
+    final leftExtension = leftVisibleExtensionPx ?? 0.0;
+    if (x + width < -leftExtension || x > viewportWidth) return null;
+    final fullRect = Rect.fromLTWH(x, y, width, height);
+    final visibleLeft = -leftExtension;
+    final visibleRight = viewportWidth;
+    final drawLeft = math.max(fullRect.left, visibleLeft);
+    final drawRight = math.min(fullRect.right, visibleRight);
+    if (drawRight - drawLeft <= 0.5 || height <= 0) return null;
+    const clipRadius = Radius.circular(6);
+    final leftOnScreen = fullRect.left >= visibleLeft - 0.5;
+    final rightOnScreen = fullRect.right <= visibleRight + 0.5;
+    return (
+      rect: RRect.fromRectAndCorners(
+        Rect.fromLTRB(drawLeft, fullRect.top, drawRight, fullRect.bottom),
+        topLeft: leftOnScreen ? clipRadius : Radius.zero,
+        bottomLeft: leftOnScreen ? clipRadius : Radius.zero,
+        topRight: rightOnScreen ? clipRadius : Radius.zero,
+        bottomRight: rightOnScreen ? clipRadius : Radius.zero,
+      ),
+      row: row,
+    );
+  }
+
+  void _drawMidiStackEdges(Canvas canvas, Set<int> midiStackByClip) {
+    if (midiStackByClip.isEmpty) return;
+    if ((leftVisibleExtensionPx ?? 0.0) != 0.0) return;
+    final collapsedGroupSummaries = _collapsedGroupSummaries();
+    final draggingGroup =
+        draggedClipIndex != null &&
+        selectedClipIndices.length > 1 &&
+        selectedClipIndices.contains(draggedClipIndex) &&
+        draggedClipStartMs != null &&
+        draggedClipRowIndex != null;
+
+    final frames = <({RRect rect, int row, bool selectedInner})>[];
+    void collect(int index, bool isDragging) {
+      if (!midiStackByClip.contains(index)) return;
+      if (index < 0 || index >= clips.length) return;
+      if (clipLoopPreviewClipIndex == index || trimClipIndex == index) return;
+      final clip = clips[index];
+      if (_isClipRepresentedByCollapsedGroup(clip, collapsedGroupSummaries)) {
+        return;
+      }
+      final frame = _clipFrameForDraw(index, isDragging: isDragging);
+      if (frame == null) return;
+      final selectedInner =
+          _isClipSelected(index) &&
+          !isDragging &&
+          frame.rect.width > 16.0 &&
+          frame.rect.height > 16.0;
+      frames.add((
+        rect: frame.rect,
+        row: frame.row,
+        selectedInner: selectedInner,
+      ));
+    }
+
+    for (final index in _clipPaintOrder()) {
+      if (draggingGroup && selectedClipIndices.contains(index)) continue;
+      if (!draggingGroup && index == draggedClipIndex) continue;
+      collect(index, false);
+    }
+    if (draggingGroup) {
+      for (final index in selectedClipIndices) {
+        collect(index, true);
+      }
+    } else if (draggedClipIndex != null) {
+      collect(draggedClipIndex!, true);
+    }
+
+    for (var i = 0; i < frames.length; i++) {
+      final frame = frames[i];
+      canvas.save();
+      for (var j = i + 1; j < frames.length; j++) {
+        final later = frames[j];
+        if (later.row != frame.row) continue;
+        if (!frame.rect.outerRect.overlaps(later.rect.outerRect)) continue;
+        // The clip on top owns the shared area, including its border.
+        canvas.clipRect(
+          later.rect.outerRect.inflate(1.0),
+          clipOp: ClipOp.difference,
+        );
+      }
+      _paintMidiStackEdge(canvas, frame.rect);
+      if (frame.selectedInner) {
+        final inner = frame.rect.deflate(2.0);
+        if (inner.width > 1.0 && inner.height > 1.0) {
+          canvas.drawRRect(
+            inner,
+            Paint()
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 2
+              ..color = _clipBorderColorForRow(
+                row: frame.row,
+                isSelected: true,
+              ),
+          );
+        }
+      }
+      canvas.restore();
+    }
   }
 
   List<_ClipCrossfadeVisual> _computeCrossfadeVisuals({
@@ -21604,6 +21968,7 @@ class _TimelinePainter extends CustomPainter {
     int index,
     bool isDragging,
     Set<int> overlapByClip,
+    Set<int> midiStackByClip,
   ) {
     final clip = clips[index];
     final draggingGroup =
@@ -21652,9 +22017,22 @@ class _TimelinePainter extends CustomPainter {
     final leftExtension = leftVisibleExtensionPx ?? 0.0;
     if (x + width < -leftExtension || x > viewportWidth) return;
 
-    final rect = RRect.fromRectAndRadius(
-      Rect.fromLTWH(x, y, width, height), // Use calculated y
-      const Radius.circular(6),
+    final fullRect = Rect.fromLTWH(x, y, width, height);
+    final visibleLeft = -leftExtension;
+    final visibleRight = viewportWidth;
+    final drawLeft = math.max(fullRect.left, visibleLeft);
+    final drawRight = math.min(fullRect.right, visibleRight);
+    if (drawRight - drawLeft <= 0.5 || height <= 0) return;
+    const clipRadius = Radius.circular(6);
+    final leftOnScreen = fullRect.left >= visibleLeft - 0.5;
+    final rightOnScreen = fullRect.right <= visibleRight + 0.5;
+    final rect = RRect.fromRectAndRadius(fullRect, clipRadius);
+    final visibleRect = RRect.fromRectAndCorners(
+      Rect.fromLTRB(drawLeft, fullRect.top, drawRight, fullRect.bottom),
+      topLeft: leftOnScreen ? clipRadius : Radius.zero,
+      bottomLeft: leftOnScreen ? clipRadius : Radius.zero,
+      topRight: rightOnScreen ? clipRadius : Radius.zero,
+      bottomRight: rightOnScreen ? clipRadius : Radius.zero,
     );
     final hasOverlap = overlapByClip.contains(index);
     final isMidi = clip.clipKind == ClipKind.midi;
@@ -21677,12 +22055,12 @@ class _TimelinePainter extends CustomPainter {
       clipPaint.color = clipPaint.color.withValues(alpha: 0.62);
     }
 
-    canvas.drawRRect(rect, clipPaint);
+    canvas.drawRRect(visibleRect, clipPaint);
 
     // Draw waveform for audio clips even when very zoomed out.
     if (!isMidi && peaks.isNotEmpty && width > 0.5) {
       canvas.save();
-      canvas.clipRRect(rect); // This is the crucial clipping/stencil
+      canvas.clipRRect(visibleRect); // This is the crucial clipping/stencil
 
       final fullDurationMs = getFullDurationMs(clip);
       final rawVisibleMs = (trimEndMs - trimStartMs).clamp(
@@ -21711,7 +22089,7 @@ class _TimelinePainter extends CustomPainter {
     }
     if (isMidi && width > 16) {
       canvas.save();
-      canvas.clipRRect(rect);
+      canvas.clipRRect(visibleRect);
       _drawMidiPreview(
         canvas,
         rect,
@@ -21783,6 +22161,12 @@ class _TimelinePainter extends CustomPainter {
 
     // Draw border
     final bool isTrimming = index == trimClipIndex; // === FIX ===
+    final bool midiStackEdge =
+        isMidi &&
+        midiStackByClip.contains(index) &&
+        !isLoopPreview &&
+        !isTrimming &&
+        (leftVisibleExtensionPx ?? 0.0) == 0.0;
 
     final borderPaint = Paint()
       ..style = PaintingStyle.stroke
@@ -21795,7 +22179,7 @@ class _TimelinePainter extends CustomPainter {
       // === FIX ===: Trim mode halo
       borderPaint.color = const Color(0xFF69B8FF);
       borderPaint.strokeWidth = 3;
-    } else {
+    } else if (!midiStackEdge) {
       // Existing border logic
       borderPaint.color = _clipBorderColorForRow(
         row: row,
@@ -21804,7 +22188,9 @@ class _TimelinePainter extends CustomPainter {
       borderPaint.strokeWidth = isSelected ? 2 : 1;
     }
 
-    canvas.drawRRect(rect, borderPaint);
+    if (!midiStackEdge) {
+      canvas.drawRRect(visibleRect, borderPaint);
+    }
 
     // Draw edge handles if selected.
     if (showEdgeHandles && !isDragging) {
