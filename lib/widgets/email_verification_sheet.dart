@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
+import 'package:mixroom/helpers/app_popup.dart';
 import 'package:mixroom/helpers/auth_service.dart';
 import 'package:mixroom/l10n/l10n.dart';
+import 'package:mixroom/widgets/app_shell_figma.dart';
 
 Future<void> showEmailVerificationSheet(
   BuildContext context, {
@@ -100,7 +103,7 @@ class _EmailVerificationSheetState extends State<EmailVerificationSheet> {
       if (!mounted) return;
       Navigator.of(context).pop();
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
+        buildAppSnackBar(
           content: Text(
             L10n.translate(context, 'Email verified. Your account is ready.'),
           ),
@@ -137,7 +140,7 @@ class _EmailVerificationSheetState extends State<EmailVerificationSheet> {
       }
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
+        buildAppSnackBar(
           content: Text(L10n.translate(context, 'Verification code resent.')),
         ),
       );
@@ -196,81 +199,51 @@ class _EmailVerificationSheetState extends State<EmailVerificationSheet> {
           padding: EdgeInsets.only(bottom: insets.bottom),
           child: SafeArea(
             top: false,
-            child: Container(
-              decoration: BoxDecoration(
-                color: const Color(0xFF0F2038),
-                borderRadius:
-                    const BorderRadius.vertical(top: Radius.circular(22)),
-                border: Border.all(color: Colors.white.withOpacity(0.10)),
-              ),
+            child: MixroomFeedbackSurface(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 18),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Center(
-                    child: Container(
-                      width: 44,
-                      height: 4,
-                      decoration: BoxDecoration(
-                        color: Colors.white.withOpacity(0.30),
-                        borderRadius: BorderRadius.circular(999),
+              child: SingleChildScrollView(
+                primary: false,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 44,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: Colors.white.withOpacity(0.30),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(height: 14),
-                  Text(
-                    L10n.translate(context, 'Verify your email'),
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 18,
-                      fontWeight: FontWeight.w700,
+                    const SizedBox(height: 14),
+                    Text(
+                      L10n.translate(context, 'Verify your email'),
+                      style: const TextStyle(
+                        fontFamily: 'Pretendard',
+                        color: Color(0xFFF4F4F4),
+                        fontSize: 18,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    _needsPasswordForSessionUpgrade
-                        ? L10n.translate(
-                            context,
-                            'Enter the code from your email and your password to finish signing in.',
-                          )
-                        : L10n.translate(
-                            context,
-                            'Enter the verification code sent to your email.',
-                          ),
-                    style: const TextStyle(color: Colors.white70, fontSize: 13),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: _emailController,
-                    keyboardType: TextInputType.emailAddress,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
+                    const SizedBox(height: 4),
+                    Text(
+                      _needsPasswordForSessionUpgrade
+                          ? L10n.translate(
+                              context,
+                              'Enter the code from your email and your password to finish signing in.',
+                            )
+                          : L10n.translate(
+                              context,
+                              'Enter the verification code sent to your email.',
+                            ),
+                      style: kMixroomFeedbackBodyStyle.copyWith(fontSize: 13),
                     ),
-                    decoration:
-                        _decoration(context, 'Email', 'you@example.com'),
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: _codeController,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                    ),
-                    decoration: _decoration(
-                      context,
-                      'Verification Code',
-                      'Enter code',
-                    ),
-                  ),
-                  if (_needsPasswordForSessionUpgrade) ...[
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 12),
                     TextField(
-                      controller: _passwordController,
-                      obscureText: _hidePassword,
+                      controller: _emailController,
+                      keyboardType: TextInputType.emailAddress,
                       style: const TextStyle(
                         color: Colors.white,
                         fontSize: 14,
@@ -278,49 +251,91 @@ class _EmailVerificationSheetState extends State<EmailVerificationSheet> {
                       ),
                       decoration: _decoration(
                         context,
-                        'Password',
-                        'Enter your password',
-                      ).copyWith(
-                        suffixIcon: IconButton(
-                          onPressed: busy
-                              ? null
-                              : () => setState(
-                                    () => _hidePassword = !_hidePassword,
-                                  ),
-                          icon: Icon(
-                            _hidePassword
-                                ? Icons.visibility_off_rounded
-                                : Icons.visibility_rounded,
-                            color: Colors.white70,
-                          ),
-                        ),
+                        'Email',
+                        'you@example.com',
                       ),
                     ),
-                  ],
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: TextButton(
-                      onPressed: busy ? null : _resendCode,
-                      child: Text(L10n.translate(context, 'Resend code')),
-                    ),
-                  ),
-                  if (_inlineError != null) ...[
-                    const SizedBox(height: 2),
-                    _SheetInlineError(message: _inlineError!),
                     const SizedBox(height: 10),
-                  ] else
-                    const SizedBox(height: 6),
-                  _SheetPrimaryButton(
-                    label: busy ? 'Verifying...' : 'Verify Email',
-                    busy: busy,
-                    onTap: busy ? null : _confirm,
-                  ),
-                  const SizedBox(height: 8),
-                  TextButton(
-                    onPressed: busy ? null : () => Navigator.of(context).pop(),
-                    child: Text(L10n.translate(context, 'Cancel')),
-                  ),
-                ],
+                    TextField(
+                      controller: _codeController,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                      ),
+                      decoration: _decoration(
+                        context,
+                        'Verification Code',
+                        'Enter code',
+                      ),
+                    ),
+                    if (_needsPasswordForSessionUpgrade) ...[
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: _passwordController,
+                        obscureText: _hidePassword,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                        ),
+                        decoration:
+                            _decoration(
+                              context,
+                              'Password',
+                              'Enter your password',
+                            ).copyWith(
+                              suffixIcon: IconButton(
+                                onPressed: busy
+                                    ? null
+                                    : () => setState(
+                                        () => _hidePassword = !_hidePassword,
+                                      ),
+                                icon: Icon(
+                                  _hidePassword
+                                      ? Icons.visibility_off_rounded
+                                      : Icons.visibility_rounded,
+                                  color: Colors.white70,
+                                ),
+                              ),
+                            ),
+                      ),
+                    ],
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton(
+                        onPressed: busy ? null : _resendCode,
+                        style: TextButton.styleFrom(
+                          foregroundColor: const Color(0xFFF4F4F4),
+                          disabledForegroundColor: const Color(0x61F4F4F4),
+                        ),
+                        child: Text(L10n.translate(context, 'Resend code')),
+                      ),
+                    ),
+                    if (_inlineError != null) ...[
+                      const SizedBox(height: 2),
+                      _SheetInlineError(message: _inlineError!),
+                      const SizedBox(height: 10),
+                    ] else
+                      const SizedBox(height: 6),
+                    _SheetPrimaryButton(
+                      label: busy ? 'Verifying...' : 'Verify Email',
+                      busy: busy,
+                      onTap: busy ? null : _confirm,
+                    ),
+                    const SizedBox(height: 8),
+                    TextButton(
+                      onPressed: busy
+                          ? null
+                          : () => Navigator.of(context).pop(),
+                      style: TextButton.styleFrom(
+                        foregroundColor: const Color(0xFFF4F4F4),
+                        disabledForegroundColor: const Color(0x61F4F4F4),
+                      ),
+                      child: Text(L10n.translate(context, 'Cancel')),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -343,46 +358,48 @@ class _SheetPrimaryButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      height: 50,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(13),
-          gradient: const LinearGradient(
-            colors: [Color(0xFF3D7FFF), Color(0xFF49CFC9)],
-          ),
-          boxShadow: [
-            BoxShadow(
-              color: const Color(0xFF3D7FFF).withOpacity(0.30),
-              blurRadius: 16,
-              offset: const Offset(0, 9),
-            ),
-          ],
-        ),
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            borderRadius: BorderRadius.circular(13),
-            onTap: onTap,
-            child: Center(
-              child: busy
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2.4,
-                        valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
-                      ),
-                    )
-                  : Text(
-                      L10n.translate(context, label),
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
+    final enabled = onTap != null && !busy;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    return GlassButton.custom(
+      label: L10n.translate(context, label),
+      onTap: enabled ? onTap! : () {},
+      enabled: enabled,
+      width: double.infinity,
+      quality: GlassQuality.standard,
+      useOwnLayer: true,
+      shape: const LiquidRoundedRectangle(borderRadius: 24),
+      settings: const LiquidGlassSettings(
+        glassColor: kMixroomFeedbackPrimaryTint,
+      ),
+      interactionScale: reduceMotion ? 1 : 0.97,
+      stretch: reduceMotion ? 0 : 0.15,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 50),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          child: Center(
+            heightFactor: 1,
+            child: busy
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2.4,
+                      valueColor: AlwaysStoppedAnimation<Color>(
+                        Color(0xFFF4F4F4),
                       ),
                     ),
-            ),
+                  )
+                : Text(
+                    L10n.translate(context, label),
+                    style: const TextStyle(
+                      fontFamily: 'Pretendard',
+                      color: Color(0xFFF4F4F4),
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
           ),
         ),
       ),

@@ -9,16 +9,16 @@ void main() {
     editor = File('lib/screens/audio_editor.dart').readAsStringSync();
   });
 
-  test('thinking keeps both chat composers editable and focusable', () {
+  test('thinking keeps the reused chat composer editable and focusable', () {
     expect(
       RegExp(r'readOnly: _dawTutorialChatPromptLocked,').allMatches(editor),
-      hasLength(2),
+      hasLength(1),
     );
     expect(
       editor,
       isNot(contains('readOnly: _dawTutorialChatPromptLocked || _isThinking')),
     );
-    expect(editor, contains('readOnly: widget.readOnly,'));
+    expect(editor, contains('readOnly: readOnly,'));
     expect(
       editor,
       isNot(
@@ -29,13 +29,7 @@ void main() {
       ),
     );
 
-    final inlineTapStart = editor.indexOf('onTapBar: () {');
-    final inlineTapEnd = editor.indexOf('onSubmit: () async {', inlineTapStart);
-    expect(inlineTapStart, greaterThanOrEqualTo(0));
-    expect(inlineTapEnd, greaterThan(inlineTapStart));
-    final inlineTap = editor.substring(inlineTapStart, inlineTapEnd);
-    expect(inlineTap, isNot(contains('if (_isThinking) return;')));
-    expect(inlineTap, contains('_chatInputActive = Platform.isMacOS;'));
+    expect(editor, contains('onTapBar: _handleBottomChatBarTap,'));
 
     final bottomTapStart = editor.indexOf(
       'void _handleBottomChatBarTap({bool trackUiClick = true})',
@@ -54,22 +48,20 @@ void main() {
   test('thinking still blocks a second submission and exposes Stop', () {
     expect(
       RegExp(
-        r'textInputAction:\s+widget\.isThinking\s+'
+        r'textInputAction:\s+isThinking\s+'
         r'\? TextInputAction\.none\s+: TextInputAction\.send',
       ).hasMatch(editor),
       isTrue,
     );
     expect(
       RegExp(
-        r'onSubmitted: widget\.isThinking\s+'
-        r'\? null\s+: \(_\) => widget\.onSubmit\(\)',
+        r'onSubmitted: isThinking\s+\? null\s+: \(_\) => onSubmit\(\)',
       ).hasMatch(editor),
       isTrue,
     );
     expect(
       RegExp(
-        r'onTap: sendEnabled\s+\? \(widget\.isThinking\s+'
-        r'\? widget\s+\.onStop\s+: widget\s+\.onSubmit\)',
+        r'onTap: enabled\s+\? \(isThinking\s+\? onStop\s+: onSubmit\)',
       ).hasMatch(editor),
       isTrue,
     );

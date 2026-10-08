@@ -55,6 +55,20 @@ import 'package:juce_audio_engine/android_recording_input_v2.dart';
 import 'package:juce_audio_engine/ios_recording_input_v2.dart';
 import 'package:mixroom/widgets/android_input_channel_selector.dart';
 import 'package:mixroom/widgets/mac_input_channel_selector.dart';
+import 'package:mixroom/widgets/editor_back_button.dart';
+import 'package:mixroom/widgets/editor_toolbar_ui.dart';
+import 'package:mixroom/widgets/editor_window_drag_exclusion.dart';
+import 'package:mixroom/widgets/editor_bottom_ui.dart';
+import 'package:mixroom/widgets/editor_left_panel_ui.dart';
+import 'package:mixroom/widgets/editor_panel_ui.dart';
+import 'package:mixroom/widgets/editor_chat_ui.dart';
+import 'package:mixroom/widgets/editor_control_density.dart';
+import 'package:mixroom/widgets/editor_popup_ui.dart';
+import 'package:mixroom/widgets/editor_add_menu_ui.dart';
+import 'package:mixroom/widgets/editor_track_ui.dart';
+import 'package:mixroom/widgets/editor_overlay_anchor_layout.dart';
+import 'package:mixroom/widgets/editor_browser_ui.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:mixroom/widgets/system_default_mono_input_channel_selector.dart';
 import 'package:mixroom/helpers/daw_onboarding_prefs.dart';
 import 'package:mixroom/helpers/desktop_midi_key_state.dart';
@@ -120,6 +134,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:mixroom/helpers/app_popup.dart';
+import 'package:mixroom/widgets/editor_help_content.dart';
+import 'package:mixroom/widgets/editor_help_ui.dart';
 import 'package:mixroom/helpers/audio_export_plan.dart';
 import 'package:mixroom/helpers/audio_input_device_policy.dart';
 import 'package:mixroom/helpers/export_save_dialog.dart';
@@ -146,6 +162,7 @@ import 'package:mixroom/helpers/tempo_detection.dart';
 import 'package:mixroom/helpers/dbfs_meter_visuals.dart';
 import 'package:mixroom/helpers/glass_ui_tokens.dart';
 import 'package:mixroom/helpers/instrument_picker_categories.dart';
+import 'package:mixroom/helpers/instrument_icons.dart';
 import 'package:open_file/open_file.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -305,7 +322,7 @@ bool audioEditorShouldApplyScheduledMissingClipResolution({
 
 Completer<void> _cancelSignal = Completer();
 
-const String kMixroomDawBackgroundAsset = 'assets/daw/editor_background.webp';
+const String kMixroomDawBackgroundAsset = kMixroomFigmaHomeBackgroundAsset;
 const String kMixroomDawTopSettingsIconAsset =
     'assets/daw/top_settings_icon.png';
 const String kMixroomDawTopMasterIconAsset = 'assets/daw/top_master_icon.png';
@@ -708,6 +725,11 @@ const Set<String> kBlockedInstrumentNameFragments = <String>{
 };
 
 const String kPitchLabToolInstrumentId = 'mixroom.vocal_pitch_lab';
+
+Duration _editorMotionDuration(BuildContext context, int milliseconds) =>
+    MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : Duration(milliseconds: milliseconds);
 
 class _DeferredMidiTakeNote {
   _DeferredMidiTakeNote({
@@ -3310,14 +3332,16 @@ class _PitchEstimate {
 
 enum AudioEditorInitialAction { exportWav, exportMp3 }
 
-const double _kMacDawBackPillWidth = 69.0;
-const double _kMacDawBackPillHeight = 26.0;
-const double _kMacDawBackPillHorizontalNudge = 3.0;
-const double _kMacDawBackPillDownNudgeFraction = 0.22;
 const double _kDesktopTopBarExtraTopPadding = 2.0;
-const double _kDesktopTimelineScrollbarReservedGap = 6.0;
+// Inspected tablet Figma reference: all top controls use a 48px capsule/circle.
+const double _kMacTopControlHeight = EditorToolbarStyle.macHeight;
+const double _kMacTopControlHitHeight = EditorToolbarStyle.hitHeight;
+const double _kMacTopCircleSize = EditorToolbarStyle.macHeight;
+const double _kDesktopTimelineScrollbarReservedGap =
+    EditorTimelineScrollbar.toolbarReservedGap;
 const double _kDesktopTimelineRulerHeight =
-    TabletDawPanelLayout.tabletRulerHeight + 6.0;
+    TabletDawPanelLayout.desktopEditingToolsRowHeight +
+    EditorTimelineScrollbar.desktopRulerExtraHeight;
 
 class _EditorLayoutSpec {
   final EdgeInsets topBarPadding;
@@ -3349,12 +3373,16 @@ class _EditorLayoutSpec {
       topBarPadding: EdgeInsets.fromLTRB(
         (isMacDesktop ? 22.0 : 16.0) * scale,
         (isMacDesktop ? 10.0 : 12.0) * scale,
-        16.0 * scale,
+        isMacDesktop ? EditorToolbarStyle.macProjectControlGap : 16.0 * scale,
         8.0 * scale,
       ),
       topBarBottomGap: isDesktop ? 14.0 : 12.0,
       topBarClusterGap: (isDesktop ? 10.0 : 8.0) * scale,
-      topBarActionButtonSize: (isDesktop ? 42.0 : 46.0) * scale,
+      topBarActionButtonSize: EditorToolbarStyle.exportSize(
+        width: width,
+        desktop: isDesktop,
+        macOS: isMacDesktop,
+      ),
     );
   }
 }
@@ -4531,36 +4559,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   static const double _kDesktopChatHistoryMinHeight = 300.0;
   static const double _kDesktopChatHistoryMaxHeight = 620.0;
   static const double _kChatHistoryBottomGap = 20.0;
-  static const double _kChatChromeOpacity = 0.32;
   static const double _kChatBarFixedHeight = 48.0;
   static const double _kDesktopDawChatBarMaxWidth = 760.0;
-  static const LinearGradient _kChatBarGradient = LinearGradient(
-    begin: Alignment.topCenter,
-    end: Alignment.bottomCenter,
-    stops: <double>[0.5625, 1.0],
-    colors: <Color>[
-      Color.fromRGBO(232, 232, 232, 0.46),
-      Color.fromRGBO(190, 196, 202, 0.44),
-    ],
-  );
-  static const Color _kTabletDawPanelFill = Color.fromRGBO(72, 86, 96, 0.84);
-  static const Color _kTabletDawControlFill = Color.fromRGBO(
-    82,
-    108,
-    132,
-    0.78,
-  );
-  static const Color _kTabletDawControlActiveFill = Color.fromRGBO(
-    76,
-    132,
-    178,
-    0.82,
-  );
-  static const LinearGradient _kTabletDawControlFlatGradient = LinearGradient(
-    begin: Alignment.topCenter,
-    end: Alignment.bottomCenter,
-    colors: <Color>[_kTabletDawControlFill, _kTabletDawControlFill],
-  );
   double get _chatHistoryBottomGap =>
       Platform.isIOS ? 12.0 : _kChatHistoryBottomGap;
   static const double _kSamplePanelCollapsedTopFactor = 0.34;
@@ -5216,13 +5216,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         PlatformCapabilities.current.isDesktop;
   }
 
-  bool get _usesMacNativeWindowControlsInset {
-    return !kIsWeb &&
-        PlatformCapabilities.current.isDesktop &&
-        Platform.isMacOS;
-  }
-
   double get _tabletDesktopTopBarTopInset {
+    // Match the full lower clearance, including the scrollbar hit-area gap.
+    if (!kIsWeb && Platform.isMacOS) {
+      return TabletDawPanelLayout.topBarTabletBottomInset +
+          _kDesktopTimelineScrollbarReservedGap;
+    }
     return TabletDawPanelLayout.topBarTabletTopInset +
         (PlatformCapabilities.current.isDesktop
             ? _kDesktopTopBarExtraTopPadding
@@ -5230,8 +5229,17 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   double get _tabletDesktopTopBarContentHeight {
-    return PlatformCapabilities.current.isDesktop ? 58.0 : 48.0;
+    final base = !kIsWeb && Platform.isMacOS
+        ? _kMacTopControlHitHeight
+        : PlatformCapabilities.current.isDesktop ? 58.0 : 48.0;
+    return math.max(base, _topControlSurfaceHeight);
   }
+
+  double get _topControlSurfaceHeight => EditorToolbarStyle.surfaceHeight(
+    MediaQuery.textScalerOf(context), macOS: !kIsWeb && Platform.isMacOS);
+
+  double get _topControlRadius => !kIsWeb && Platform.isMacOS
+      ? EditorToolbarStyle.macRadius : EditorToolbarStyle.tabletRadius;
 
   double get _tabletTimelineRulerHeight {
     return PlatformCapabilities.current.isDesktop
@@ -5595,6 +5603,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     });
   }
 
+  double _tabletLeftPanelWidthFor(double availableWidth) {
+    return TabletDawPanelLayout.expandedLeftPanelWidth(
+      availableWidth: availableWidth,
+    );
+  }
+
   double _tabletExpandedRightPanelWidthFor(double availableWidth) {
     return TabletDawPanelLayout.expandedRightPanelWidth(
       availableWidth: availableWidth,
@@ -5764,6 +5778,15 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       }
     });
   }
+
+  bool get _isTabletExportControlActive =>
+      EditorToolbarStyle.exportControlSelected(
+        sheetOpen: _isExportSheetOpen,
+        panelVisible: !_tabletRightPanelCollapsed,
+        exportPanelSelected: _tabletRightPanelTab == 'export',
+        exporting:
+            _containedExportPanelStage == _ContainedExportPanelStage.exporting,
+      );
 
   Duration _estimateTransportClockFromSample() {
     if (!_isPlaying) {
@@ -6277,6 +6300,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   final GlobalKey _bottomChatBarAnchorKey = GlobalKey(
     debugLabel: 'bottom_chat_bar_anchor',
   );
+  final GlobalKey _bottomMixButtonAnchorKey = GlobalKey(
+    debugLabel: 'bottom_mix_button_anchor',
+  );
   final GlobalKey<_DynamicRackContentState> _masterRackContentKey =
       GlobalKey<_DynamicRackContentState>();
   final GlobalKey _editorContentStackKey = GlobalKey(
@@ -6342,7 +6368,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   String _projectSettingsDraftName = '';
   bool _tempoSyncInFlight = false;
   bool _tempoSyncQueued = false;
-  late final FixedExtentScrollController _tempoPickerController;
+  late FixedExtentScrollController _tempoPickerController;
 
   List<MediaDeviceInfo> _inputs = [];
   List<MediaDeviceInfo> _outputs = [];
@@ -6561,7 +6587,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   bool _backButtonTapFeedbackActive = false;
   bool _exportButtonHovered = false;
   bool _exportButtonPressed = false;
-  bool _addButtonPressed = false;
   final GlobalKey _addButtonAnchorKey = GlobalKey();
   int? _topPopupTapPointerId;
   Offset? _topPopupTapDownGlobalPos;
@@ -6860,6 +6885,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       _setDawPanelVisible(previousPanelId, false);
     }
     _activeTopPopup = popupType;
+    if (previousPopup == _TopPopupType.projectSettings &&
+        popupType != _TopPopupType.projectSettings) {
+      _projectSettingsStateSetter = null;
+    }
     if (previousPopup == _TopPopupType.master &&
         popupType != _TopPopupType.master) {
       _timelineController.closeMasterAutomationLane();
@@ -7997,7 +8026,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
+        buildAppSnackBar(
           content: Text(
             L10n.translate(context, 'Thank you for your submission!'),
           ),
@@ -8006,7 +8035,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.toString().replaceFirst('Bad state: ', ''))),
+        buildAppSnackBar(content: Text(e.toString().replaceFirst('Bad state: ', ''))),
       );
     } finally {
       if (mounted) {
@@ -8122,7 +8151,21 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       return willOpen;
     }
     final bool willOpen = _activeTopPopup != popupType;
-    setState(() {
+    if (willOpen && popupType == _TopPopupType.tempo &&
+        !_tempoPickerController.hasClients) {
+      // A dismissed picker retains its old initial item. Recreate it from the
+      // current project value before attachment, without editing project tempo.
+      final previousController = _tempoPickerController;
+      _tempoPickerController = FixedExtentScrollController(
+        initialItem: _tempoPickerItemFor(_tempo),
+      );
+      // A close/reopen before the next frame can leave the outgoing picker
+      // mounted even with no attached positions. Dispose after widget updates.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        previousController.dispose();
+      });
+    }
+    _refreshAudioEditorView(() {
       _setActiveTopPopup(willOpen ? popupType : _TopPopupType.none);
     });
     if (willOpen && popupType == _TopPopupType.tempo) {
@@ -8137,7 +8180,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   void _closeTopPopup([_TopPopupType popupType = _TopPopupType.none]) {
     if (_activeTopPopup == _TopPopupType.none) return;
     if (popupType != _TopPopupType.none && _activeTopPopup != popupType) return;
-    setState(() {
+    _refreshAudioEditorView(() {
       _setActiveTopPopup(_TopPopupType.none);
     });
   }
@@ -9325,8 +9368,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     final messenger = ScaffoldMessenger.of(context);
     messenger.hideCurrentSnackBar();
     messenger.showSnackBar(
-      SnackBar(
-        content: Text(message),
+      buildAppSnackBar(
+        content: AppSnackBarContent(
+          message: message,
+          onClose: messenger.hideCurrentSnackBar,
+        ),
         duration: const Duration(milliseconds: 1200),
       ),
     );
@@ -9365,8 +9411,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     final messenger = ScaffoldMessenger.of(context);
     messenger.hideCurrentSnackBar();
     messenger.showSnackBar(
-      SnackBar(
-        content: Text(message),
+      buildAppSnackBar(
+        content: AppSnackBarContent(
+          message: message,
+          onClose: messenger.hideCurrentSnackBar,
+        ),
         duration: const Duration(milliseconds: 1200),
       ),
     );
@@ -9495,7 +9544,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
+        buildAppSnackBar(
           content: Text('${L10n.translate(context, 'Undo failed')}: $error'),
         ),
       );
@@ -9511,7 +9560,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
+        buildAppSnackBar(
           content: Text('${L10n.translate(context, 'Redo failed')}: $error'),
         ),
       );
@@ -9796,6 +9845,18 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         unawaited(_dispatchDesktopMidiNoteUp(key));
         return true;
       }
+    }
+
+    // A dialog or another page owns the keyboard while it covers the editor.
+    // Release held MIDI notes above, but do not let editor shortcuts consume
+    // Escape (or activate transport) behind that route.
+    if (ModalRoute.of(context)?.isCurrent != true) return false;
+    final focusedContext = FocusManager.instance.primaryFocus?.context;
+    final focusedRoute = focusedContext == null
+        ? null
+        : ModalRoute.of(focusedContext);
+    if (focusedRoute != null && focusedRoute != ModalRoute.of(context)) {
+      return false;
     }
 
     if (!_editorSessionReady) {
@@ -11353,13 +11414,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         child: SizedBox(
           width: width,
           height: height,
-          child: _buildDawConnectedSurface(
-            borderRadius: borderRadius,
-            padding: padding,
-            active: true,
-            showOverlay: false,
-            child: child,
-          ),
+          child: EditorPopupSurface(padding: padding, child: child),
         ),
       ),
     );
@@ -11874,7 +11929,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     String? capturingActionId;
     _desktopShortcutSettingsOpen = true;
     try {
-      await showDialog<void>(
+      await showEditorGlassDialog<void>(
         context: context,
         barrierDismissible: true,
         requestFocus: true,
@@ -12154,7 +12209,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                       const SizedBox(height: 10),
                       Align(
                         alignment: Alignment.centerRight,
-                        child: FilledButton(
+                        child: EditorPopupButton(
+                          primary: true,
+                          height: 32,
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
                           onPressed: hasConflicts
                               ? null
                               : () => Navigator.of(dialogContext).pop(),
@@ -13149,7 +13207,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   Future<bool> _showDawOnboardingStartDialog() async {
     if (!mounted) return false;
     final shouldStart =
-        await showDialog<bool>(
+        await showEditorGlassDialog<bool>(
           context: context,
           barrierDismissible: false,
           barrierColor: Colors.black.withValues(alpha: 0.58),
@@ -13165,9 +13223,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               insetPadding: const EdgeInsets.symmetric(horizontal: 18),
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 420),
-                child: MixroomShellSurface(
+                child: MixroomFeedbackSurface(
                   radius: 24,
-                  strong: true,
                   color: const Color.fromRGBO(244, 244, 244, 0.14),
                   padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
                   child: Column(
@@ -13272,8 +13329,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                         ],
                       ),
                     ],
-                  ),
-                ),
+                  )),
               ),
             );
           },
@@ -15100,7 +15156,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   void _showProjectLoadRecoveryNoticeIfNeeded() {
     if (!mounted || _projectLoadIssues.isEmpty) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
+      buildAppSnackBar(
         content: Text(
           'Project opened with ${_projectLoadIssues.length} recovery notice${_projectLoadIssues.length == 1 ? '' : 's'}. See Project Settings for details.',
         ),
@@ -16414,7 +16470,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       if (mounted) {
         setState(() {});
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
+          buildAppSnackBar(
             content: Text(
               'Editing ${_projectName.isEmpty ? 'Frozen mix' : _projectName}',
             ),
@@ -16906,7 +16962,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     // actions and put the editor back on the prepared projection.
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
+        buildAppSnackBar(
           content: Text(
             L10n.translate(context, 'Could not make a Frozen mix.'),
           ),
@@ -17495,7 +17551,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         await prefs.setBool(noticeKey, true);
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
+            buildAppSnackBar(
               content: Text(
                 'Third-party plugins will be included as audio when you share, so collaborators can open this project without the same plugins.',
               ),
@@ -18303,7 +18359,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
+      buildAppSnackBar(
         content: Text(
           refreshedIssues.isEmpty
               ? 'Desktop plugins restored from the saved project snapshots.'
@@ -20677,7 +20733,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         } else {
           if (mounted && showSnackBar) {
             ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
+              buildAppSnackBar(
                 content: Text(
                   L10n.translate(
                     context,
@@ -20713,14 +20769,14 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
       if (mounted && showSnackBar) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(L10n.translate(context, 'Project saved'))),
+          buildAppSnackBar(content: Text(L10n.translate(context, 'Project saved'))),
         );
       }
     } catch (e) {
       debugPrint("Project save failed: $e");
       if (mounted && showSnackBar) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
+          buildAppSnackBar(
             content: Text('${L10n.translate(context, 'Save failed')}: $e'),
           ),
         );
@@ -20734,7 +20790,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     String? hint,
   }) async {
     final resolvedHint = hint ?? L10n.translate(context, 'Project name');
-    return showDialog<String>(
+    return showEditorGlassDialog<String>(
       context: context,
       builder: (ctx) => _ProjectNameInputDialog(
         title: title,
@@ -20817,7 +20873,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
+          buildAppSnackBar(
             content: Text('${L10n.translate(context, 'Rename failed')}: $e'),
           ),
         );
@@ -20827,7 +20883,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
     if (mounted && showSuccessSnackBar) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(L10n.translate(context, 'Project renamed'))),
+        buildAppSnackBar(content: Text(L10n.translate(context, 'Project renamed'))),
       );
     }
     return true;
@@ -21697,7 +21753,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       setState(() => _isExportSheetOpen = true);
     }
     try {
-      return await showDialog<_AudioExportSettings>(
+      return await showEditorGlassDialog<_AudioExportSettings>(
         context: context,
         barrierDismissible: true,
         barrierColor: Colors.black.withValues(alpha: 0.58),
@@ -21705,12 +21761,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           final theme = Theme.of(dialogContext);
           const exportBlue = Color(0xFF258AE6);
           final mutedText = Colors.white.withValues(alpha: 0.78);
-          const sheetBorderRadius = BorderRadius.only(
-            topLeft: Radius.circular(30),
-            topRight: Radius.circular(30),
-            bottomLeft: Radius.circular(24),
-            bottomRight: Radius.circular(24),
-          );
+          // Match the popup material so an outer clip cannot cut its corners.
+          const sheetBorderRadius = BorderRadius.all(Radius.circular(24));
 
           Widget buildDropdownField<T>({
             required String label,
@@ -21739,7 +21791,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               behavior: HitTestBehavior.opaque,
               onTap: () => _showUpgradeRequired(
                 title: 'Upgrade for higher quality export',
-                message: 'WAV export and 24-bit / 48 kHz quality are available on Starter and higher plans.',
+                message:
+                    'WAV export and 24-bit / 48 kHz quality are available on Starter and higher plans.',
                 icon: Icons.lock_outline_rounded,
               ),
               child: Container(
@@ -21830,7 +21883,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                 title: format == _ExportAudioFormat.flac
                                     ? 'Upgrade to export FLAC'
                                     : 'Upgrade to export WAV',
-                                message: 'WAV, FLAC, and 24-bit / 48 kHz quality are available on Starter and higher plans.',
+                                message:
+                                    'WAV, FLAC, and 24-bit / 48 kHz quality are available on Starter and higher plans.',
                                 icon: format == _ExportAudioFormat.flac
                                     ? Icons.lock_outline_rounded
                                     : Icons.audio_file_outlined,
@@ -21838,7 +21892,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                             }
                           },
                     child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 140),
+                      duration: _editorMotionDuration(dialogContext, 140),
                       height: 48,
                       decoration: BoxDecoration(
                         color: isSelected
@@ -21900,7 +21954,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               return Material(
                 type: MaterialType.transparency,
                 child: AnimatedPadding(
-                  duration: const Duration(milliseconds: 150),
+                  duration: _editorMotionDuration(dialogContext, 150),
                   curve: Curves.easeOut,
                   padding: EdgeInsets.only(
                     left: 16,
@@ -21921,885 +21975,718 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                       child: ClipRRect(
                         borderRadius: sheetBorderRadius,
                         clipBehavior: Clip.antiAlias,
-                        child: BackdropFilter(
-                          filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-                          child: Container(
-                            padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
-                            decoration: BoxDecoration(
-                              borderRadius: sheetBorderRadius,
-                              gradient: const LinearGradient(
-                                begin: Alignment.topCenter,
-                                end: Alignment.bottomCenter,
-                                colors: <Color>[
-                                  Color.fromRGBO(96, 105, 114, 0.44),
-                                  Color.fromRGBO(63, 71, 80, 0.46),
-                                ],
-                              ),
-                              color: const Color.fromRGBO(244, 244, 244, 0.16),
-                              border: Border.all(
-                                color: Colors.white.withValues(alpha: 0.12),
-                              ),
-                            ),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                ConstrainedBox(
-                                  constraints: BoxConstraints(
-                                    maxHeight:
-                                        (MediaQuery.sizeOf(dialogContext)
-                                                    .height *
-                                                0.58)
-                                            .clamp(250.0, 520.0)
-                                            .toDouble(),
-                                  ),
-                                  child: SingleChildScrollView(
-                                    child: Column(
-                                      mainAxisSize: MainAxisSize.min,
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.stretch,
-                                      children: [
-                                        Text(
-                                          L10n.translate(
-                                            dialogContext,
-                                            'Export',
-                                          ),
-                                          textAlign: TextAlign.center,
-                                          style: theme.textTheme.titleMedium
-                                              ?.copyWith(
-                                                color: const Color(0xFFF4F4F4),
-                                                fontWeight: FontWeight.w700,
-                                                fontSize: 24,
-                                              ),
-                                        ),
-                                        const SizedBox(height: 12),
-                                        Container(
-                                          decoration: BoxDecoration(
-                                            borderRadius: BorderRadius.circular(
-                                              24,
+                        child: EditorPopupSurface(
+                          padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              ConstrainedBox(
+                                constraints: BoxConstraints(
+                                  maxHeight:
+                                      (MediaQuery.sizeOf(dialogContext).height *
+                                              0.58)
+                                          .clamp(250.0, 520.0)
+                                          .toDouble(),
+                                ),
+                                child: SingleChildScrollView(
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      Text(
+                                        L10n.translate(dialogContext, 'Export'),
+                                        textAlign: TextAlign.center,
+                                        style: theme.textTheme.titleMedium
+                                            ?.copyWith(
+                                              color: const Color(0xFFF4F4F4),
+                                              fontWeight: FontWeight.w700,
+                                              fontSize: 24,
                                             ),
-                                            border: Border.all(
+                                      ),
+                                      const SizedBox(height: 12),
+                                      Container(
+                                        decoration: BoxDecoration(
+                                          borderRadius: BorderRadius.circular(
+                                            24,
+                                          ),
+                                          border: Border.all(
+                                            color: Colors.white.withValues(
+                                              alpha: 0.12,
+                                            ),
+                                          ),
+                                          color: const Color.fromRGBO(
+                                            244,
+                                            244,
+                                            244,
+                                            0.10,
+                                          ),
+                                        ),
+                                        child: Row(
+                                          children: [
+                                            buildFormatOption(
+                                              format: _ExportAudioFormat.wav,
+                                              label: 'WAV',
+                                              borderRadius:
+                                                  const BorderRadius.only(
+                                                    topLeft: Radius.circular(
+                                                      24,
+                                                    ),
+                                                    bottomLeft: Radius.circular(
+                                                      24,
+                                                    ),
+                                                  ),
+                                              enabled:
+                                                  highQualityExport ||
+                                                  nativeWavOnly,
+                                            ),
+                                            Container(
+                                              width: 1,
+                                              height: 48,
                                               color: Colors.white.withValues(
                                                 alpha: 0.12,
                                               ),
                                             ),
+                                            buildFormatOption(
+                                              format: _ExportAudioFormat.mp3,
+                                              label: 'MP3',
+                                              borderRadius: BorderRadius.zero,
+                                              enabled: !nativeWavOnly,
+                                            ),
+                                            Container(
+                                              width: 1,
+                                              height: 48,
+                                              color: Colors.white.withValues(
+                                                alpha: 0.12,
+                                              ),
+                                            ),
+                                            buildFormatOption(
+                                              format: _ExportAudioFormat.flac,
+                                              label: 'FLAC',
+                                              borderRadius:
+                                                  const BorderRadius.only(
+                                                    topRight: Radius.circular(
+                                                      24,
+                                                    ),
+                                                    bottomRight:
+                                                        Radius.circular(24),
+                                                  ),
+                                              enabled:
+                                                  highQualityExport &&
+                                                  !nativeWavOnly,
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      if (nativeWavOnly) ...[
+                                        const SizedBox(height: 10),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 10,
+                                            vertical: 8,
+                                          ),
+                                          decoration: BoxDecoration(
                                             color: const Color.fromRGBO(
                                               244,
                                               244,
                                               244,
                                               0.10,
                                             ),
-                                          ),
-                                          child: Row(
-                                            children: [
-                                              buildFormatOption(
-                                                format: _ExportAudioFormat.wav,
-                                                label: 'WAV',
-                                                borderRadius:
-                                                    const BorderRadius.only(
-                                                      topLeft: Radius.circular(
-                                                        24,
-                                                      ),
-                                                      bottomLeft:
-                                                          Radius.circular(24),
-                                                    ),
-                                                enabled:
-                                                    highQualityExport ||
-                                                    nativeWavOnly,
-                                              ),
-                                              Container(
-                                                width: 1,
-                                                height: 48,
-                                                color: Colors.white.withValues(
-                                                  alpha: 0.12,
-                                                ),
-                                              ),
-                                              buildFormatOption(
-                                                format: _ExportAudioFormat.mp3,
-                                                label: 'MP3',
-                                                borderRadius: BorderRadius.zero,
-                                                enabled: !nativeWavOnly,
-                                              ),
-                                              Container(
-                                                width: 1,
-                                                height: 48,
-                                                color: Colors.white.withValues(
-                                                  alpha: 0.12,
-                                                ),
-                                              ),
-                                              buildFormatOption(
-                                                format: _ExportAudioFormat.flac,
-                                                label: 'FLAC',
-                                                borderRadius:
-                                                    const BorderRadius.only(
-                                                      topRight: Radius.circular(
-                                                        24,
-                                                      ),
-                                                      bottomRight:
-                                                          Radius.circular(24),
-                                                    ),
-                                                enabled:
-                                                    highQualityExport &&
-                                                    !nativeWavOnly,
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                        if (nativeWavOnly) ...[
-                                          const SizedBox(height: 10),
-                                          Container(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 10,
-                                              vertical: 8,
+                                            borderRadius: BorderRadius.circular(
+                                              18,
                                             ),
-                                            decoration: BoxDecoration(
-                                              color: const Color.fromRGBO(
-                                                244,
-                                                244,
-                                                244,
-                                                0.10,
-                                              ),
-                                              borderRadius:
-                                                  BorderRadius.circular(18),
-                                              border: Border.all(
-                                                color: Colors.white.withValues(
-                                                  alpha: 0.09,
-                                                ),
-                                              ),
-                                            ),
-                                            child: Text(
-                                              L10n.translate(
-                                                context,
-                                                'Windows desktop currently exports with native WAV render only. MP3 and post-processing controls are disabled.',
-                                              ),
-                                              style: TextStyle(
-                                                color: Colors.white.withValues(
-                                                  alpha: 0.86,
-                                                ),
-                                                fontSize: 12.2,
-                                                height: 1.3,
-                                                fontWeight: FontWeight.w500,
+                                            border: Border.all(
+                                              color: Colors.white.withValues(
+                                                alpha: 0.09,
                                               ),
                                             ),
                                           ),
-                                        ],
-                                        const SizedBox(height: 10),
-                                        GestureDetector(
-                                          behavior: HitTestBehavior.opaque,
-                                          onTap: () {
-                                            setSheetState(
-                                              () =>
-                                                  showAdvanced = !showAdvanced,
-                                            );
-                                          },
-                                          child: Padding(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 4,
-                                              vertical: 6,
+                                          child: Text(
+                                            L10n.translate(
+                                              context,
+                                              'Windows desktop currently exports with native WAV render only. MP3 and post-processing controls are disabled.',
                                             ),
-                                            child: Row(
-                                              children: [
-                                                Text(
-                                                  L10n.translate(
-                                                    context,
-                                                    'Advanced options',
-                                                  ),
-                                                  style: theme
-                                                      .textTheme
-                                                      .bodyMedium
-                                                      ?.copyWith(
-                                                        fontWeight:
-                                                            FontWeight.w700,
-                                                        color: Colors.white
-                                                            .withValues(
-                                                              alpha: 0.82,
-                                                            ),
-                                                      ),
-                                                ),
-                                                const Spacer(),
-                                                AnimatedRotation(
-                                                  turns: showAdvanced
-                                                      ? 0.5
-                                                      : 0.0,
-                                                  duration: const Duration(
-                                                    milliseconds: 220,
-                                                  ),
-                                                  curve: Curves.easeOutCubic,
-                                                  child: Icon(
-                                                    Icons.keyboard_arrow_down,
-                                                    color: mutedText,
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
-                                          ),
-                                        ),
-                                        AnimatedSize(
-                                          duration: const Duration(
-                                            milliseconds: 260,
-                                          ),
-                                          curve: Curves.easeOutCubic,
-                                          alignment: Alignment.topCenter,
-                                          child: ClipRect(
-                                            child: Align(
-                                              alignment: Alignment.topCenter,
-                                              heightFactor: showAdvanced
-                                                  ? 1.0
-                                                  : 0.0,
-                                              child: IgnorePointer(
-                                                ignoring: !showAdvanced,
-                                                child: AnimatedOpacity(
-                                                  duration: const Duration(
-                                                    milliseconds: 180,
-                                                  ),
-                                                  curve: Curves.easeOutCubic,
-                                                  opacity: showAdvanced
-                                                      ? 1.0
-                                                      : 0.0,
-                                                  child: Padding(
-                                                    padding:
-                                                        const EdgeInsets.only(
-                                                          top: 10,
-                                                        ),
-                                                    child: Theme(
-                                                      data: theme.copyWith(
-                                                        unselectedWidgetColor:
-                                                            Colors.white
-                                                                .withValues(
-                                                                  alpha: 0.45,
-                                                                ),
-                                                        colorScheme: theme
-                                                            .colorScheme
-                                                            .copyWith(
-                                                              primary:
-                                                                  exportBlue,
-                                                            ),
-                                                      ),
-                                                      child: Column(
-                                                        crossAxisAlignment:
-                                                            CrossAxisAlignment
-                                                                .stretch,
-                                                        children: [
-                                                          buildDropdownField(
-                                                            label:
-                                                                L10n.translate(
-                                                                  context,
-                                                                  'Sample rate',
-                                                                ),
-                                                            value:
-                                                                selectedSampleRate,
-                                                            options:
-                                                                sampleRateOptions,
-                                                            textBuilder: (
-                                                              value,
-                                                            ) => '$value Hz',
-                                                            onChanged: (value) {
-                                                              if (value == null)
-                                                                return;
-                                                              setSheetState(() {
-                                                                selectedSampleRate =
-                                                                    value;
-                                                              });
-                                                            },
-                                                          ),
-                                                          if (!nativeWavOnly &&
-                                                              !highQualityExport) ...[
-                                                            const SizedBox(
-                                                              height: 10,
-                                                            ),
-                                                            buildLockedUpgradeRow(
-                                                              label: '48 kHz export',
-                                                              icon: Icons
-                                                                  .graphic_eq_rounded,
-                                                            ),
-                                                            const SizedBox(
-                                                              height: 10,
-                                                            ),
-                                                            buildLockedUpgradeRow(
-                                                              label: '24-bit WAV export',
-                                                              icon: Icons
-                                                                  .audio_file_outlined,
-                                                            ),
-                                                            const SizedBox(
-                                                              height: 10,
-                                                            ),
-                                                            buildLockedUpgradeRow(
-                                                              label:
-                                                                  'FLAC export',
-                                                              icon: Icons
-                                                                  .lock_outline_rounded,
-                                                            ),
-                                                          ],
-                                                          if (!nativeWavOnly &&
-                                                              highQualityExport) ...[
-                                                            const SizedBox(
-                                                              height: 10,
-                                                            ),
-                                                            buildDropdownField(
-                                                              label:
-                                                                  L10n.translate(
-                                                                    context,
-                                                                    'Channels',
-                                                                  ),
-                                                              value:
-                                                                  selectedChannelMode,
-                                                              options:
-                                                                  _ExportChannelMode
-                                                                      .values,
-                                                              textBuilder: (value) =>
-                                                                  value ==
-                                                                      _ExportChannelMode
-                                                                          .stereo
-                                                                  ? L10n.translate(
-                                                                      context,
-                                                                      'Stereo',
-                                                                    )
-                                                                  : L10n.translate(
-                                                                      context,
-                                                                      'Mono',
-                                                                    ),
-                                                              onChanged: (value) {
-                                                                if (value ==
-                                                                    null) {
-                                                                  return;
-                                                                }
-                                                                setSheetState(() {
-                                                                  selectedChannelMode =
-                                                                      value;
-                                                                });
-                                                              },
-                                                            ),
-                                                            const SizedBox(
-                                                              height: 10,
-                                                            ),
-                                                            buildDropdownField(
-                                                              label:
-                                                                  L10n.translate(
-                                                                context,
-                                                                'Resample quality',
-                                                              ),
-                                                              value:
-                                                                  selectedResampleQuality,
-                                                              options:
-                                                                  _ExportResampleQuality
-                                                                      .values,
-                                                              textBuilder: (value) {
-                                                                switch (value) {
-                                                                  case _ExportResampleQuality
-                                                                      .draft:
-                                                                    return L10n.translate(
-                                                                      context,
-                                                                      'Draft (fast)',
-                                                                    );
-                                                                  case _ExportResampleQuality
-                                                                      .good:
-                                                                    return L10n.translate(
-                                                                      context,
-                                                                      'Good',
-                                                                    );
-                                                                  case _ExportResampleQuality
-                                                                      .best:
-                                                                    return L10n.translate(
-                                                                      context,
-                                                                      'Best',
-                                                                    );
-                                                                }
-                                                              },
-                                                              onChanged: (value) {
-                                                                if (value ==
-                                                                    null) {
-                                                                  return;
-                                                                }
-                                                                setSheetState(() {
-                                                                  selectedResampleQuality =
-                                                                      value;
-                                                                });
-                                                              },
-                                                            ),
-                                                            const SizedBox(
-                                                              height: 6,
-                                                            ),
-                                                            Material(
-                                                              color: Colors
-                                                                  .transparent,
-                                                              child: SwitchListTile(
-                                                                contentPadding:
-                                                                    EdgeInsets
-                                                                        .zero,
-                                                                title: Text(
-                                                                  L10n.translate(
-                                                                    context,
-                                                                    'Normalize loudness',
-                                                                  ),
-                                                                  style: TextStyle(
-                                                                    color:
-                                                                        mutedText,
-                                                                  ),
-                                                                ),
-                                                                value:
-                                                                    selectedNormalize,
-                                                                activeColor:
-                                                                    exportBlue,
-                                                                onChanged: (value) {
-                                                                  setSheetState(() {
-                                                                      selectedNormalize =
-                                                                          value;
-                                                                  });
-                                                                },
-                                                              ),
-                                                            ),
-                                                          ],
-                                                          if (!nativeWavOnly &&
-                                                              highQualityExport &&
-                                                              selectedNormalize) ...[
-                                                            const SizedBox(
-                                                              height: 4,
-                                                            ),
-                                                            Text(
-                                                              L10n.translate(
-                                                                context,
-                                                                'Limiter ceiling (dBTP)',
-                                                              ),
-                                                              style: theme
-                                                                  .textTheme
-                                                                  .bodySmall
-                                                                  ?.copyWith(
-                                                                    color:
-                                                                        mutedText,
-                                                                  ),
-                                                            ),
-                                                            const SizedBox(
-                                                              height: 6,
-                                                            ),
-                                                            SliderTheme(
-                                                              data: SliderTheme.of(context).copyWith(
-                                                                activeTrackColor:
-                                                                    exportBlue,
-                                                                inactiveTrackColor: Colors
-                                                                    .white
-                                                                    .withValues(
-                                                                      alpha:
-                                                                          0.14,
-                                                                    ),
-                                                                thumbColor:
-                                                                    Colors
-                                                                        .white,
-                                                                overlayColor:
-                                                                    exportBlue
-                                                                        .withValues(
-                                                                          alpha:
-                                                                              0.16,
-                                                                        ),
-                                                                trackHeight: 4,
-                                                              ),
-                                                              child: DesktopScrollableSlider(
-                                                                value: selectedNormalizeTargetDb
-                                                                    .clamp(
-                                                                      _kExportNormalizeTargetDbMin,
-                                                                      _kExportNormalizeTargetDbMax,
-                                                                    )
-                                                                    .toDouble(),
-                                                                min:
-                                                                    _kExportNormalizeTargetDbMin,
-                                                                max:
-                                                                    _kExportNormalizeTargetDbMax,
-                                                                divisions: 17,
-                                                                label:
-                                                                    '${selectedNormalizeTargetDb.toStringAsFixed(1)} dB',
-                                                                onChanged: (value) {
-                                                                  final stepped =
-                                                                      double.parse(
-                                                                        value
-                                                                            .toStringAsFixed(
-                                                                              1,
-                                                                            ),
-                                                                      );
-                                                                  setSheetState(() {
-                                                                    selectedNormalizeTargetDb = stepped
-                                                                        .clamp(
-                                                                          _kExportNormalizeTargetDbMin,
-                                                                          _kExportNormalizeTargetDbMax,
-                                                                        )
-                                                                        .toDouble();
-                                                                  });
-                                                                },
-                                                              ),
-                                                            ),
-                                                            Align(
-                                                              alignment: Alignment
-                                                                  .centerRight,
-                                                              child: Text(
-                                                                '${selectedNormalizeTargetDb.toStringAsFixed(1)} dB',
-                                                                style: theme
-                                                                    .textTheme
-                                                                    .bodySmall
-                                                                    ?.copyWith(
-                                                                      color: Colors
-                                                                          .white
-                                                                          .withValues(
-                                                                            alpha:
-                                                                                0.82,
-                                                                          ),
-                                                                      fontWeight:
-                                                                          FontWeight
-                                                                              .w700,
-                                                                    ),
-                                                              ),
-                                                            ),
-                                                            const SizedBox(
-                                                              height: 6,
-                                                            ),
-                                                            Wrap(
-                                                              spacing: 8,
-                                                              runSpacing: 6,
-                                                              children: _kExportNormalizeTargetsDb
-                                                                  .map(
-                                                                    (
-                                                                      preset,
-                                                                    ) => ChoiceChip(
-                                                                      label: Text(
-                                                                        '${preset.toStringAsFixed(1)} dB',
-                                                                      ),
-                                                                      selected:
-                                                                          (selectedNormalizeTargetDb - preset)
-                                                                              .abs() <
-                                                                          0.05,
-                                                                      labelStyle: theme.textTheme.bodySmall?.copyWith(
-                                                                        color: Colors
-                                                                            .white
-                                                                            .withValues(
-                                                                              alpha: 0.9,
-                                                                            ),
-                                                                        fontWeight:
-                                                                            FontWeight.w600,
-                                                                      ),
-                                                                      backgroundColor: Colors
-                                                                          .white
-                                                                          .withValues(
-                                                                            alpha:
-                                                                                0.05,
-                                                                          ),
-                                                                      selectedColor:
-                                                                          exportBlue.withValues(
-                                                                            alpha:
-                                                                                0.26,
-                                                                          ),
-                                                                      side: BorderSide(
-                                                                        color: Colors
-                                                                            .white
-                                                                            .withValues(
-                                                                              alpha: 0.16,
-                                                                            ),
-                                                                      ),
-                                                                      onSelected: (_) {
-                                                                        setSheetState(() {
-                                                                          selectedNormalizeTargetDb =
-                                                                              preset;
-                                                                        });
-                                                                      },
-                                                                    ),
-                                                                  )
-                                                                  .toList(
-                                                                    growable:
-                                                                        false,
-                                                                  ),
-                                                            ),
-                                                          ],
-                                                          const SizedBox(
-                                                            height: 10,
-                                                          ),
-                                                          if (selectedFormat ==
-                                                                  _ExportAudioFormat
-                                                                      .wav ||
-                                                              nativeWavOnly) ...[
-                                                            buildDropdownField(
-                                                              label:
-                                                                  L10n.translate(
-                                                                    context,
-                                                                    'Bit depth',
-                                                                  ),
-                                                              value:
-                                                                  selectedWavBitDepth,
-                                                              options:
-                                                                  _kExportWavBitDepths,
-                                                              textBuilder: (
-                                                                value,
-                                                              ) => '$value-bit',
-                                                              onChanged: (value) {
-                                                                if (value ==
-                                                                    null) {
-                                                                  return;
-                                                                }
-                                                                setSheetState(() {
-                                                                  selectedWavBitDepth =
-                                                                      value;
-                                                                });
-                                                              },
-                                                            ),
-                                                            const SizedBox(
-                                                              height: 6,
-                                                            ),
-                                                            Material(
-                                                              color: Colors
-                                                                  .transparent,
-                                                              child: SwitchListTile(
-                                                                contentPadding:
-                                                                    EdgeInsets
-                                                                        .zero,
-                                                                title: Text(
-                                                                  L10n.translate(
-                                                                    context,
-                                                                    'Enable dithering',
-                                                                  ),
-                                                                  style: TextStyle(
-                                                                    color:
-                                                                        mutedText,
-                                                                  ),
-                                                                ),
-                                                                value:
-                                                                    selectedWavDithering,
-                                                                activeColor:
-                                                                    exportBlue,
-                                                                onChanged: (value) {
-                                                                  setSheetState(() {
-                                                                      selectedWavDithering =
-                                                                          value;
-                                                                  });
-                                                                },
-                                                              ),
-                                                            ),
-                                                          ] else ...[
-                                                            buildDropdownField(
-                                                              label:
-                                                                  L10n.translate(
-                                                                context,
-                                                                'Encoding mode',
-                                                              ),
-                                                              value:
-                                                                  selectedMp3Mode,
-                                                              options:
-                                                                  _ExportMp3Mode
-                                                                      .values,
-                                                              textBuilder: (value) =>
-                                                                  value ==
-                                                                      _ExportMp3Mode
-                                                                          .cbr
-                                                                  ? 'CBR'
-                                                                  : 'VBR',
-                                                              onChanged: (value) {
-                                                                if (value ==
-                                                                    null) {
-                                                                  return;
-                                                                }
-                                                                setSheetState(() {
-                                                                  selectedMp3Mode =
-                                                                      value;
-                                                                });
-                                                              },
-                                                            ),
-                                                            const SizedBox(
-                                                              height: 10,
-                                                            ),
-                                                            if (selectedMp3Mode ==
-                                                                _ExportMp3Mode
-                                                                    .cbr)
-                                                              buildDropdownField(
-                                                                label:
-                                                                    L10n.translate(
-                                                                      context,
-                                                                      'Bit rate',
-                                                                    ),
-                                                                value:
-                                                                    selectedMp3Bitrate,
-                                                                options:
-                                                                    _kExportMp3Bitrates,
-                                                                textBuilder: (
-                                                                  value,
-                                                                ) => '${value} kbps',
-                                                                onChanged: (value) {
-                                                                  if (value ==
-                                                                      null) {
-                                                                    return;
-                                                                  }
-                                                                  setSheetState(() {
-                                                                      selectedMp3Bitrate =
-                                                                          value;
-                                                                  });
-                                                                },
-                                                              )
-                                                            else
-                                                              buildDropdownField(
-                                                                label:
-                                                                    L10n.translate(
-                                                                  context,
-                                                                  'VBR quality',
-                                                                ),
-                                                                value:
-                                                                    selectedMp3VbrQuality,
-                                                                options:
-                                                                    _kExportMp3VbrQualities,
-                                                                textBuilder: (
-                                                                  value,
-                                                                ) => 'V$value (${L10n.translate(context, value == 0 ? "highest" : "smaller file")})',
-                                                                onChanged: (value) {
-                                                                  if (value ==
-                                                                      null) {
-                                                                    return;
-                                                                  }
-                                                                  setSheetState(() {
-                                                                      selectedMp3VbrQuality =
-                                                                          value;
-                                                                  });
-                                                                },
-                                                              ),
-                                                          ],
-                                                        ],
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ),
+                                            style: TextStyle(
+                                              color: Colors.white.withValues(
+                                                alpha: 0.86,
                                               ),
+                                              fontSize: 12.2,
+                                              height: 1.3,
+                                              fontWeight: FontWeight.w500,
                                             ),
                                           ),
                                         ),
                                       ],
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(height: 12),
-                                Container(
-                                  height: 50,
-                                  clipBehavior: Clip.antiAlias,
-                                  decoration: BoxDecoration(
-                                    borderRadius: BorderRadius.circular(25),
-                                    color: const Color.fromRGBO(
-                                      244,
-                                      244,
-                                      244,
-                                      0.10,
-                                    ),
-                                    border: Border.all(
-                                      color: Colors.white.withValues(
-                                        alpha: 0.12,
-                                      ),
-                                    ),
-                                  ),
-                                  child: Row(
-                                    children: [
-                                      Expanded(
-                                        child: Material(
-                                          color: Colors.transparent,
-                                          child: InkWell(
-                                            onTap: () =>
-                                                Navigator.pop(dialogContext),
-                                            child: Center(
-                                              child: Text(
+                                      const SizedBox(height: 10),
+                                      GestureDetector(
+                                        behavior: HitTestBehavior.opaque,
+                                        onTap: () {
+                                          setSheetState(
+                                            () => showAdvanced = !showAdvanced,
+                                          );
+                                        },
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 4,
+                                            vertical: 6,
+                                          ),
+                                          child: Row(
+                                            children: [
+                                              Text(
                                                 L10n.translate(
                                                   context,
-                                                  'Cancel',
+                                                  'Advanced options',
                                                 ),
-                                                style: const TextStyle(
-                                                  fontFamily: 'Pretendard',
-                                                  fontWeight: FontWeight.w600,
-                                                  fontSize: 14,
-                                                  color: Color.fromRGBO(
-                                                    255,
-                                                    255,
-                                                    255,
-                                                    0.94,
-                                                  ),
+                                                style: theme
+                                                    .textTheme
+                                                    .bodyMedium
+                                                    ?.copyWith(
+                                                      fontWeight:
+                                                          FontWeight.w700,
+                                                      color: Colors.white
+                                                          .withValues(
+                                                            alpha: 0.82,
+                                                          ),
+                                                    ),
+                                              ),
+                                              const Spacer(),
+                                              AnimatedRotation(
+                                                turns: showAdvanced ? 0.5 : 0.0,
+                                                duration: _editorMotionDuration(
+                                                  dialogContext, 220,
+                                                ),
+                                                curve: Curves.easeOutCubic,
+                                                child: Icon(
+                                                  Icons.keyboard_arrow_down,
+                                                  color: mutedText,
                                                 ),
                                               ),
-                                            ),
+                                            ],
                                           ),
                                         ),
                                       ),
-                                      Container(
-                                        width: 1,
-                                        height: double.infinity,
-                                        color: Colors.white.withValues(
-                                          alpha: 0.10,
+                                      AnimatedSize(
+                                        duration: _editorMotionDuration(
+                                          dialogContext, 260,
                                         ),
-                                      ),
-                                      Expanded(
-                                        child: Container(
-                                          decoration: BoxDecoration(
-                                            color: exportBlue,
-                                            borderRadius:
-                                                const BorderRadius.horizontal(
-                                                  right: Radius.circular(25),
+                                        curve: Curves.easeOutCubic,
+                                        alignment: Alignment.topCenter,
+                                        child: ClipRect(
+                                          child: Align(
+                                            alignment: Alignment.topCenter,
+                                            heightFactor: showAdvanced
+                                                ? 1.0
+                                                : 0.0,
+                                            child: IgnorePointer(
+                                              ignoring: !showAdvanced,
+                                              child: AnimatedOpacity(
+                                                duration: _editorMotionDuration(
+                                                  dialogContext, 180,
                                                 ),
-                                          ),
-                                          child: Material(
-                                            color: Colors.transparent,
-                                            child: InkWell(
-                                              onTap: () {
-                                                final finalFormat =
-                                                    nativeWavOnly
-                                                    ? _ExportAudioFormat.wav
-                                                    : (highQualityExport
-                                                          ? selectedFormat
-                                                          : _ExportAudioFormat
-                                                                .mp3);
-                                                Navigator.pop(
-                                                  dialogContext,
-                                                  _AudioExportSettings(
-                                                    format: finalFormat,
-                                                    sampleRate:
-                                                        highQualityExport
-                                                        ? _normalizeExportSampleRateForFormat(
-                                                            finalFormat,
-                                                            selectedSampleRate,
-                                                          )
-                                                        : 44100,
-                                                    wavBitDepth:
-                                                        highQualityExport
-                                                        ? selectedWavBitDepth
-                                                        : 16,
-                                                    wavDithering:
-                                                        selectedWavDithering,
-                                                    mp3BitrateKbps:
-                                                        selectedMp3Bitrate,
-                                                    mp3Mode: selectedMp3Mode,
-                                                    mp3VbrQuality:
-                                                        selectedMp3VbrQuality,
-                                                    channelMode:
-                                                        nativeWavOnly ||
-                                                            !highQualityExport
-                                                        ? _ExportChannelMode
-                                                              .stereo
-                                                        : selectedChannelMode,
-                                                    normalize:
-                                                        nativeWavOnly ||
-                                                            !highQualityExport
-                                                        ? false
-                                                        : selectedNormalize,
-                                                    normalizeTargetDb:
-                                                        selectedNormalizeTargetDb,
-                                                    resampleQuality:
-                                                        nativeWavOnly ||
-                                                            !highQualityExport
-                                                        ? _ExportResampleQuality
-                                                              .best
-                                                        : selectedResampleQuality,
-                                                  ),
-                                                );
-                                              },
-                                              child: Center(
-                                                child: Text(
-                                                  L10n.translate(
-                                                    context,
-                                                    'Start export',
-                                                  ),
-                                                  style: const TextStyle(
-                                                    fontFamily: 'Pretendard',
-                                                    fontWeight: FontWeight.w700,
-                                                    fontSize: 14,
-                                                    color: Color.fromRGBO(
-                                                      255,
-                                                      255,
-                                                      255,
-                                                      0.98,
+                                                curve: Curves.easeOutCubic,
+                                                opacity: showAdvanced
+                                                    ? 1.0
+                                                    : 0.0,
+                                                child: Padding(
+                                                  padding:
+                                                      const EdgeInsets.only(
+                                                        top: 10,
+                                                      ),
+                                                  child: Theme(
+                                                    data: theme.copyWith(
+                                                      unselectedWidgetColor:
+                                                          Colors.white
+                                                              .withValues(
+                                                                alpha: 0.45,
+                                                              ),
+                                                      colorScheme: theme
+                                                          .colorScheme
+                                                          .copyWith(
+                                                            primary: exportBlue,
+                                                          ),
+                                                    ),
+                                                    child: Column(
+                                                      crossAxisAlignment:
+                                                          CrossAxisAlignment
+                                                              .stretch,
+                                                      children: [
+                                                        buildDropdownField(
+                                                          label: L10n.translate(
+                                                            context,
+                                                            'Sample rate',
+                                                          ),
+                                                          value:
+                                                              selectedSampleRate,
+                                                          options:
+                                                              sampleRateOptions,
+                                                          textBuilder:
+                                                              (value) =>
+                                                                  '$value Hz',
+                                                          onChanged: (value) {
+                                                            if (value == null)
+                                                              return;
+                                                            setSheetState(() {
+                                                              selectedSampleRate =
+                                                                  value;
+                                                            });
+                                                          },
+                                                        ),
+                                                        if (!nativeWavOnly &&
+                                                            !highQualityExport) ...[
+                                                          const SizedBox(
+                                                            height: 10,
+                                                          ),
+                                                          buildLockedUpgradeRow(
+                                                            label:
+                                                                '48 kHz export',
+                                                            icon: Icons
+                                                                .graphic_eq_rounded,
+                                                          ),
+                                                          const SizedBox(
+                                                            height: 10,
+                                                          ),
+                                                          buildLockedUpgradeRow(
+                                                            label:
+                                                                '24-bit WAV export',
+                                                            icon: Icons
+                                                                .audio_file_outlined,
+                                                          ),
+                                                          const SizedBox(
+                                                            height: 10,
+                                                          ),
+                                                          buildLockedUpgradeRow(
+                                                            label:
+                                                                'FLAC export',
+                                                            icon: Icons
+                                                                .lock_outline_rounded,
+                                                          ),
+                                                        ],
+                                                        if (!nativeWavOnly &&
+                                                            highQualityExport) ...[
+                                                          const SizedBox(
+                                                            height: 10,
+                                                          ),
+                                                          buildDropdownField(
+                                                            label:
+                                                                L10n.translate(
+                                                                  context,
+                                                                  'Channels',
+                                                                ),
+                                                            value:
+                                                                selectedChannelMode,
+                                                            options:
+                                                                _ExportChannelMode
+                                                                    .values,
+                                                            textBuilder: (value) =>
+                                                                value ==
+                                                                    _ExportChannelMode
+                                                                        .stereo
+                                                                ? L10n.translate(
+                                                                    context,
+                                                                    'Stereo',
+                                                                  )
+                                                                : L10n.translate(
+                                                                    context,
+                                                                    'Mono',
+                                                                  ),
+                                                            onChanged: (value) {
+                                                              if (value ==
+                                                                  null) {
+                                                                return;
+                                                              }
+                                                              setSheetState(() {
+                                                                selectedChannelMode =
+                                                                    value;
+                                                              });
+                                                            },
+                                                          ),
+                                                          const SizedBox(
+                                                            height: 10,
+                                                          ),
+                                                          buildDropdownField(
+                                                            label: L10n.translate(
+                                                              context,
+                                                              'Resample quality',
+                                                            ),
+                                                            value:
+                                                                selectedResampleQuality,
+                                                            options:
+                                                                _ExportResampleQuality
+                                                                    .values,
+                                                            textBuilder: (value) {
+                                                              switch (value) {
+                                                                case _ExportResampleQuality
+                                                                    .draft:
+                                                                  return L10n.translate(
+                                                                    context,
+                                                                    'Draft (fast)',
+                                                                  );
+                                                                case _ExportResampleQuality
+                                                                    .good:
+                                                                  return L10n.translate(
+                                                                    context,
+                                                                    'Good',
+                                                                  );
+                                                                case _ExportResampleQuality
+                                                                    .best:
+                                                                  return L10n.translate(
+                                                                    context,
+                                                                    'Best',
+                                                                  );
+                                                              }
+                                                            },
+                                                            onChanged: (value) {
+                                                              if (value ==
+                                                                  null) {
+                                                                return;
+                                                              }
+                                                              setSheetState(() {
+                                                                selectedResampleQuality =
+                                                                    value;
+                                                              });
+                                                            },
+                                                          ),
+                                                          const SizedBox(
+                                                            height: 6,
+                                                          ),
+                                                          Material(
+                                                            color: Colors
+                                                                .transparent,
+                                                            child: SwitchListTile(
+                                                              contentPadding:
+                                                                  EdgeInsets
+                                                                      .zero,
+                                                              title: Text(
+                                                                L10n.translate(
+                                                                  context,
+                                                                  'Normalize loudness',
+                                                                ),
+                                                                style: TextStyle(
+                                                                  color:
+                                                                      mutedText,
+                                                                ),
+                                                              ),
+                                                              value:
+                                                                  selectedNormalize,
+                                                              activeColor:
+                                                                  exportBlue,
+                                                              onChanged: (value) {
+                                                                setSheetState(() {
+                                                                  selectedNormalize =
+                                                                      value;
+                                                                });
+                                                              },
+                                                            ),
+                                                          ),
+                                                        ],
+                                                        if (!nativeWavOnly &&
+                                                            highQualityExport &&
+                                                            selectedNormalize) ...[
+                                                          const SizedBox(
+                                                            height: 4,
+                                                          ),
+                                                          Text(
+                                                            L10n.translate(
+                                                              context,
+                                                              'Limiter ceiling (dBTP)',
+                                                            ),
+                                                            style: theme
+                                                                .textTheme
+                                                                .bodySmall
+                                                                ?.copyWith(
+                                                                  color:
+                                                                      mutedText,
+                                                                ),
+                                                          ),
+                                                          const SizedBox(
+                                                            height: 6,
+                                                          ),
+                                                          SliderTheme(
+                                                            data: SliderTheme.of(context).copyWith(
+                                                              activeTrackColor:
+                                                                  exportBlue,
+                                                              inactiveTrackColor:
+                                                                  Colors.white
+                                                                      .withValues(
+                                                                        alpha:
+                                                                            0.14,
+                                                                      ),
+                                                              thumbColor:
+                                                                  Colors.white,
+                                                              overlayColor:
+                                                                  exportBlue
+                                                                      .withValues(
+                                                                        alpha:
+                                                                            0.16,
+                                                                      ),
+                                                              trackHeight: 4,
+                                                            ),
+                                                            child: DesktopScrollableSlider(
+                                                              value: selectedNormalizeTargetDb
+                                                                  .clamp(
+                                                                    _kExportNormalizeTargetDbMin,
+                                                                    _kExportNormalizeTargetDbMax,
+                                                                  )
+                                                                  .toDouble(),
+                                                              min:
+                                                                  _kExportNormalizeTargetDbMin,
+                                                              max:
+                                                                  _kExportNormalizeTargetDbMax,
+                                                              divisions: 17,
+                                                              label:
+                                                                  '${selectedNormalizeTargetDb.toStringAsFixed(1)} dB',
+                                                              onChanged: (value) {
+                                                                final stepped =
+                                                                    double.parse(
+                                                                      value
+                                                                          .toStringAsFixed(
+                                                                            1,
+                                                                          ),
+                                                                    );
+                                                                setSheetState(() {
+                                                                  selectedNormalizeTargetDb = stepped
+                                                                      .clamp(
+                                                                        _kExportNormalizeTargetDbMin,
+                                                                        _kExportNormalizeTargetDbMax,
+                                                                      )
+                                                                      .toDouble();
+                                                                });
+                                                              },
+                                                            ),
+                                                          ),
+                                                          Align(
+                                                            alignment: Alignment
+                                                                .centerRight,
+                                                            child: Text(
+                                                              '${selectedNormalizeTargetDb.toStringAsFixed(1)} dB',
+                                                              style: theme
+                                                                  .textTheme
+                                                                  .bodySmall
+                                                                  ?.copyWith(
+                                                                    color: Colors
+                                                                        .white
+                                                                        .withValues(
+                                                                          alpha:
+                                                                              0.82,
+                                                                        ),
+                                                                    fontWeight:
+                                                                        FontWeight
+                                                                            .w700,
+                                                                  ),
+                                                            ),
+                                                          ),
+                                                          const SizedBox(
+                                                            height: 6,
+                                                          ),
+                                                          Wrap(
+                                                            spacing: 8,
+                                                            runSpacing: 6,
+                                                            children: _kExportNormalizeTargetsDb
+                                                                .map(
+                                                                  (
+                                                                    preset,
+                                                                  ) => ChoiceChip(
+                                                                    label: Text(
+                                                                      '${preset.toStringAsFixed(1)} dB',
+                                                                    ),
+                                                                    selected:
+                                                                        (selectedNormalizeTargetDb -
+                                                                                preset)
+                                                                            .abs() <
+                                                                        0.05,
+                                                                    labelStyle: theme.textTheme.bodySmall?.copyWith(
+                                                                      color: Colors
+                                                                          .white
+                                                                          .withValues(
+                                                                            alpha:
+                                                                                0.9,
+                                                                          ),
+                                                                      fontWeight:
+                                                                          FontWeight
+                                                                              .w600,
+                                                                    ),
+                                                                    backgroundColor: Colors
+                                                                        .white
+                                                                        .withValues(
+                                                                          alpha:
+                                                                              0.05,
+                                                                        ),
+                                                                    selectedColor:
+                                                                        exportBlue.withValues(
+                                                                          alpha:
+                                                                              0.26,
+                                                                        ),
+                                                                    side: BorderSide(
+                                                                      color: Colors
+                                                                          .white
+                                                                          .withValues(
+                                                                            alpha:
+                                                                                0.16,
+                                                                          ),
+                                                                    ),
+                                                                    onSelected: (_) {
+                                                                      setSheetState(() {
+                                                                        selectedNormalizeTargetDb =
+                                                                            preset;
+                                                                      });
+                                                                    },
+                                                                  ),
+                                                                )
+                                                                .toList(
+                                                                  growable:
+                                                                      false,
+                                                                ),
+                                                          ),
+                                                        ],
+                                                        const SizedBox(
+                                                          height: 10,
+                                                        ),
+                                                        if (selectedFormat ==
+                                                                _ExportAudioFormat
+                                                                    .wav ||
+                                                            nativeWavOnly) ...[
+                                                          buildDropdownField(
+                                                            label:
+                                                                L10n.translate(
+                                                                  context,
+                                                                  'Bit depth',
+                                                                ),
+                                                            value:
+                                                                selectedWavBitDepth,
+                                                            options:
+                                                                _kExportWavBitDepths,
+                                                            textBuilder:
+                                                                (value) =>
+                                                                    '$value-bit',
+                                                            onChanged: (value) {
+                                                              if (value ==
+                                                                  null) {
+                                                                return;
+                                                              }
+                                                              setSheetState(() {
+                                                                selectedWavBitDepth =
+                                                                    value;
+                                                              });
+                                                            },
+                                                          ),
+                                                          const SizedBox(
+                                                            height: 6,
+                                                          ),
+                                                          Material(
+                                                            color: Colors
+                                                                .transparent,
+                                                            child: SwitchListTile(
+                                                              contentPadding:
+                                                                  EdgeInsets
+                                                                      .zero,
+                                                              title: Text(
+                                                                L10n.translate(
+                                                                  context,
+                                                                  'Enable dithering',
+                                                                ),
+                                                                style: TextStyle(
+                                                                  color:
+                                                                      mutedText,
+                                                                ),
+                                                              ),
+                                                              value:
+                                                                  selectedWavDithering,
+                                                              activeColor:
+                                                                  exportBlue,
+                                                              onChanged: (value) {
+                                                                setSheetState(() {
+                                                                  selectedWavDithering =
+                                                                      value;
+                                                                });
+                                                              },
+                                                            ),
+                                                          ),
+                                                        ] else ...[
+                                                          buildDropdownField(
+                                                            label: L10n.translate(
+                                                              context,
+                                                              'Encoding mode',
+                                                            ),
+                                                            value:
+                                                                selectedMp3Mode,
+                                                            options:
+                                                                _ExportMp3Mode
+                                                                    .values,
+                                                            textBuilder: (value) =>
+                                                                value ==
+                                                                    _ExportMp3Mode
+                                                                        .cbr
+                                                                ? 'CBR'
+                                                                : 'VBR',
+                                                            onChanged: (value) {
+                                                              if (value ==
+                                                                  null) {
+                                                                return;
+                                                              }
+                                                              setSheetState(() {
+                                                                selectedMp3Mode =
+                                                                    value;
+                                                              });
+                                                            },
+                                                          ),
+                                                          const SizedBox(
+                                                            height: 10,
+                                                          ),
+                                                          if (selectedMp3Mode ==
+                                                              _ExportMp3Mode
+                                                                  .cbr)
+                                                            buildDropdownField(
+                                                              label:
+                                                                  L10n.translate(
+                                                                    context,
+                                                                    'Bit rate',
+                                                                  ),
+                                                              value:
+                                                                  selectedMp3Bitrate,
+                                                              options:
+                                                                  _kExportMp3Bitrates,
+                                                              textBuilder:
+                                                                  (value) =>
+                                                                      '${value} kbps',
+                                                              onChanged: (value) {
+                                                                if (value ==
+                                                                    null) {
+                                                                  return;
+                                                                }
+                                                                setSheetState(() {
+                                                                  selectedMp3Bitrate =
+                                                                      value;
+                                                                });
+                                                              },
+                                                            )
+                                                          else
+                                                            buildDropdownField(
+                                                              label:
+                                                                  L10n.translate(
+                                                                    context,
+                                                                    'VBR quality',
+                                                                  ),
+                                                              value:
+                                                                  selectedMp3VbrQuality,
+                                                              options:
+                                                                  _kExportMp3VbrQualities,
+                                                              textBuilder:
+                                                                  (value) =>
+                                                                      'V$value (${L10n.translate(context, value == 0 ? "highest" : "smaller file")})',
+                                                              onChanged: (value) {
+                                                                if (value ==
+                                                                    null) {
+                                                                  return;
+                                                                }
+                                                                setSheetState(() {
+                                                                  selectedMp3VbrQuality =
+                                                                      value;
+                                                                });
+                                                              },
+                                                            ),
+                                                        ],
+                                                      ],
                                                     ),
                                                   ),
                                                 ),
@@ -22811,8 +22698,145 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                     ],
                                   ),
                                 ),
-                              ],
-                            ),
+                              ),
+                              const SizedBox(height: 12),
+                              Container(
+                                height: 50,
+                                clipBehavior: Clip.antiAlias,
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(25),
+                                  color: const Color.fromRGBO(
+                                    244,
+                                    244,
+                                    244,
+                                    0.10,
+                                  ),
+                                  border: Border.all(
+                                    color: Colors.white.withValues(alpha: 0.12),
+                                  ),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Material(
+                                        color: Colors.transparent,
+                                        child: InkWell(
+                                          onTap: () =>
+                                              Navigator.pop(dialogContext),
+                                          child: Center(
+                                            child: Text(
+                                              L10n.translate(context, 'Cancel'),
+                                              style: const TextStyle(
+                                                fontFamily: 'Pretendard',
+                                                fontWeight: FontWeight.w600,
+                                                fontSize: 14,
+                                                color: Color.fromRGBO(
+                                                  255,
+                                                  255,
+                                                  255,
+                                                  0.94,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    Container(
+                                      width: 1,
+                                      height: double.infinity,
+                                      color: Colors.white.withValues(
+                                        alpha: 0.10,
+                                      ),
+                                    ),
+                                    Expanded(
+                                      child: Container(
+                                        decoration: BoxDecoration(
+                                          color: exportBlue,
+                                          borderRadius:
+                                              const BorderRadius.horizontal(
+                                                right: Radius.circular(25),
+                                              ),
+                                        ),
+                                        child: Material(
+                                          color: Colors.transparent,
+                                          child: InkWell(
+                                            onTap: () {
+                                              final finalFormat = nativeWavOnly
+                                                  ? _ExportAudioFormat.wav
+                                                  : (highQualityExport
+                                                        ? selectedFormat
+                                                        : _ExportAudioFormat
+                                                              .mp3);
+                                              Navigator.pop(
+                                                dialogContext,
+                                                _AudioExportSettings(
+                                                  format: finalFormat,
+                                                  sampleRate: highQualityExport
+                                                      ? _normalizeExportSampleRateForFormat(
+                                                          finalFormat,
+                                                          selectedSampleRate,
+                                                        )
+                                                      : 44100,
+                                                  wavBitDepth: highQualityExport
+                                                      ? selectedWavBitDepth
+                                                      : 16,
+                                                  wavDithering:
+                                                      selectedWavDithering,
+                                                  mp3BitrateKbps:
+                                                      selectedMp3Bitrate,
+                                                  mp3Mode: selectedMp3Mode,
+                                                  mp3VbrQuality:
+                                                      selectedMp3VbrQuality,
+                                                  channelMode:
+                                                      nativeWavOnly ||
+                                                          !highQualityExport
+                                                      ? _ExportChannelMode
+                                                            .stereo
+                                                      : selectedChannelMode,
+                                                  normalize:
+                                                      nativeWavOnly ||
+                                                          !highQualityExport
+                                                      ? false
+                                                      : selectedNormalize,
+                                                  normalizeTargetDb:
+                                                      selectedNormalizeTargetDb,
+                                                  resampleQuality:
+                                                      nativeWavOnly ||
+                                                          !highQualityExport
+                                                      ? _ExportResampleQuality
+                                                            .best
+                                                      : selectedResampleQuality,
+                                                ),
+                                              );
+                                            },
+                                            child: Center(
+                                              child: Text(
+                                                L10n.translate(
+                                                  context,
+                                                  'Start export',
+                                                ),
+                                                style: const TextStyle(
+                                                  fontFamily: 'Pretendard',
+                                                  fontWeight: FontWeight.w700,
+                                                  fontSize: 14,
+                                                  color: Color.fromRGBO(
+                                                    255,
+                                                    255,
+                                                    255,
+                                                    0.98,
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ),
@@ -22870,7 +22894,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             : logLines.sublist(logLines.length - 6).join('\n');
 
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
+          buildAppSnackBar(
             content: Text(
               tail.isNotEmpty
                   ? tail
@@ -22883,7 +22907,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       }
     } catch (e) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
+        buildAppSnackBar(
           content: Text(
             '${L10n.translate(context, "Export error")}: ${e.toString().split('\n').first}',
           ),
@@ -22895,7 +22919,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     final outFile = File(outPath);
     if (!await outFile.exists() || (await outFile.length()) < 1000) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
+        buildAppSnackBar(
           content: Text(
             L10n.translate(
               context,
@@ -23008,7 +23032,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   Future<String> _exportAudioOnly(ValueChanged<double> onProgress) async {
     if (_audioTracks.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
+        buildAppSnackBar(
           content: Text(L10n.translate(context, 'No audio tracks selected')),
         ), // TODO: FIX THIS WORDING
       );
@@ -23054,14 +23078,14 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           reportProgress(0.96);
           if (exportedPath.isEmpty) {
             ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text(L10n.translate(context, "Export failed"))),
+              buildAppSnackBar(content: Text(L10n.translate(context, "Export failed"))),
             );
             return "";
           }
           final outFile = File(exportedPath);
           if (!await outFile.exists() || (await outFile.length()) < 1000) {
             ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
+              buildAppSnackBar(
                 content: Text(
                   L10n.translate(
                     context,
@@ -23076,7 +23100,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           return exportedPath;
         } catch (e) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
+            buildAppSnackBar(
               content: Text(
                 '${L10n.translate(context, "Export error")}: ${e.toString().split('\n').first}',
               ),
@@ -23115,7 +23139,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
           if (exportedPath.isEmpty) {
             ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text(L10n.translate(context, "Export failed"))),
+              buildAppSnackBar(content: Text(L10n.translate(context, "Export failed"))),
             );
             return "";
           }
@@ -23123,7 +23147,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           final outFile = File(exportedPath);
           if (!await outFile.exists() || (await outFile.length()) < 1000) {
             ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
+              buildAppSnackBar(
                 content: Text(
                   L10n.translate(
                     context,
@@ -23138,7 +23162,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           return exportedPath;
         } catch (e) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
+            buildAppSnackBar(
               content: Text(
                 '${L10n.translate(context, "Export error")}: ${e.toString().split('\n').first}',
               ),
@@ -23168,7 +23192,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
         if (exportedPath.isEmpty) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(L10n.translate(context, "Export failed"))),
+            buildAppSnackBar(content: Text(L10n.translate(context, "Export failed"))),
           );
           return "";
         }
@@ -23176,7 +23200,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         final outFile = File(exportedPath);
         if (!await outFile.exists() || (await outFile.length()) < 1000) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
+            buildAppSnackBar(
               content: Text(
                 L10n.translate(
                   context,
@@ -23202,7 +23226,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       } catch (e) {
         print("Full export error: $e");
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
+          buildAppSnackBar(
             content: Text(
               '${L10n.translate(context, "Export error")}: ${e.toString().split('\n').first}',
             ),
@@ -23293,7 +23317,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
     if (syncOffset >= 0 && syncOffset > offsetLimit) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
+        buildAppSnackBar(
           content: Text(
             L10n.translate(
               context,
@@ -23305,7 +23329,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       return;
     } else if (syncOffset < 0 && syncOffset.abs() > audioLengthMs) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
+        buildAppSnackBar(
           content: Text(
             L10n.translate(
               context,
@@ -23383,7 +23407,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   Widget _buildProgressIndicator() {
     if (!_showProgressDialog) return const SizedBox.shrink();
 
-    return AlertDialog(
+    return EditorGlassAlertDialog(
       title: Text(_currentOperation),
       content: Column(
         mainAxisSize: MainAxisSize.min,
@@ -23657,7 +23681,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         parts.add('MIDI disconnected: ${removed.join(', ')}');
       }
       ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(parts.join(' | '))));
+          .showSnackBar(buildAppSnackBar(content: Text(parts.join(' | '))));
     } catch (_) {
       // Ignore transient bridge errors and keep polling.
     } finally {
@@ -25527,7 +25551,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           if (!ok) {
             if (mounted) {
               ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
+                buildAppSnackBar(
                   content: Text(
                     L10n.translate(
                       context,
@@ -25572,7 +25596,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       // 1) Require a selected row
       if (_rowCount <= 0 || _selectedRow < 0 || _selectedRow >= _rowCount) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
+          buildAppSnackBar(
             content: Text(
               L10n.translate(context, 'Select a track to record on first.'),
             ),
@@ -25690,7 +25714,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         _liveInputMonitoringEffective = null;
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
+            buildAppSnackBar(
               content: Text(
                 L10n.translate(context, 'Failed to start recording'),
               ),
@@ -25896,7 +25920,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     }
 
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
+      buildAppSnackBar(
         content: Text(
           status.isPermanentlyDenied || status.isRestricted
               ? L10n.translate(
@@ -26092,7 +26116,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           });
 
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
+            buildAppSnackBar(
               content: Text(
                 L10n.translate(
                   context,
@@ -26187,7 +26211,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         );
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
+            buildAppSnackBar(
               content: Text(
                 L10n.translate(context, 'Failed to add recorded track.'),
               ),
@@ -30468,7 +30492,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               ? 'Could not load this sampled instrument for live MIDI playback.'
               : 'Could not load this instrument for live MIDI playback.';
           ScaffoldMessenger.of(context)
-              .showSnackBar(SnackBar(content: Text(msg)));
+              .showSnackBar(buildAppSnackBar(content: Text(msg)));
         }
         return;
       }
@@ -31591,9 +31615,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     var selectedIndex = options.indexOf(normalizeProjectKey(_projectKey));
     if (selectedIndex < 0) selectedIndex = 0;
     final controller = FixedExtentScrollController(initialItem: selectedIndex);
-    final selected = await showDialog<String>(
+    final selected = await showEditorGlassDialog<String>(
       context: context,
-      barrierColor: Colors.black.withValues(alpha: 0.26),
+      barrierColor: const Color.fromRGBO(0, 0, 0, .58),
       builder: (ctx) {
         var pendingIndex = selectedIndex;
         return StatefulBuilder(
@@ -31609,182 +31633,133 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               type: MaterialType.transparency,
               clipBehavior: Clip.antiAlias,
               borderRadius: BorderRadius.circular(24),
-              child: BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: const LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [
-                        Color.fromRGBO(56, 62, 72, 0.94),
-                        Color.fromRGBO(32, 38, 47, 0.96),
-                        Color.fromRGBO(24, 29, 36, 0.98),
-                      ],
-                      stops: [0.0, 0.44, 1.0],
-                    ),
-                    borderRadius: BorderRadius.circular(24),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.30),
-                        blurRadius: 28,
-                        offset: const Offset(0, 16),
-                      ),
-                    ],
-                  ),
-                  child: Container(
-                    width: 300,
-                    padding: const EdgeInsets.fromLTRB(18, 18, 18, 16),
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(24),
-                      border: Border.all(
-                        color: Colors.white.withValues(alpha: 0.10),
-                        strokeAlign: BorderSide.strokeAlignInside,
-                      ),
-                    ),
-                    child: DefaultTextStyle.merge(
-                      style: const TextStyle(fontFamily: 'Pretendard'),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Container(
-                                width: 34,
-                                height: 34,
-                                decoration: BoxDecoration(
-                                  color: Colors.white.withValues(alpha: 0.075),
-                                  borderRadius: BorderRadius.circular(12),
-                                  border: Border.all(
-                                    color: Colors.white.withValues(alpha: 0.10),
-                                  ),
-                                ),
-                                child: const Icon(
-                                  Icons.music_note_rounded,
-                                  color: Color(0xFFE7E9EE),
-                                  size: 18,
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Text(
-                                  L10n.translate(ctx, 'Project Key'),
-                                  style: const TextStyle(
-                                    color: Color(0xFFF4F4F4),
-                                    fontSize: 18,
-                                    fontWeight: FontWeight.w800,
-                                    height: 1.08,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 14),
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(16),
-                            clipBehavior: Clip.antiAlias,
-                            child: Container(
-                              height: 156,
+              child: SizedBox(
+                width: 300,
+                child: EditorPopupSurface(
+                  padding: const EdgeInsets.fromLTRB(18, 18, 18, 16),
+                  child: DefaultTextStyle.merge(
+                    style: const TextStyle(fontFamily: 'Pretendard'),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Container(
+                              width: 34,
+                              height: 34,
                               decoration: BoxDecoration(
-                                color: Colors.white.withValues(alpha: 0.045),
-                                borderRadius: BorderRadius.circular(16),
+                                color: Colors.white.withValues(alpha: 0.075),
+                                borderRadius: BorderRadius.circular(12),
                                 border: Border.all(
-                                  color: Colors.white.withValues(alpha: 0.08),
-                                  strokeAlign: BorderSide.strokeAlignInside,
+                                  color: Colors.white.withValues(alpha: 0.10),
                                 ),
                               ),
-                              child: CupertinoPicker.builder(
-                                scrollController: controller,
-                                itemExtent: 34,
-                                magnification: 1.08,
-                                squeeze: 1.12,
-                                useMagnifier: true,
-                                backgroundColor: Colors.transparent,
-                                selectionOverlay: Container(
-                                  decoration: BoxDecoration(
-                                    color: Colors.white.withValues(alpha: 0.08),
-                                    border: Border(
-                                      top: BorderSide(
-                                        color: Colors.white.withValues(
-                                          alpha: 0.12,
-                                        ),
-                                      ),
-                                      bottom: BorderSide(
-                                        color: Colors.white.withValues(
-                                          alpha: 0.12,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                onSelectedItemChanged: (index) {
-                                  setDialogState(() => pendingIndex = index);
-                                },
-                                itemBuilder: (ctx, index) {
-                                  if (index < 0 || index >= options.length) {
-                                    return null;
-                                  }
-                                  final option = options[index];
-                                  return Center(
-                                    child: Text(
-                                      option.isEmpty
-                                          ? L10n.translate(ctx, 'No key')
-                                          : projectKeyDisplayLabel(option),
-                                      style: const TextStyle(
-                                        fontFamily: 'Pretendard',
-                                        color: Color(0xFFF4F4F4),
-                                        fontSize: 18,
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
-                                  );
-                                },
-                                childCount: options.length,
+                              child: const Icon(
+                                Icons.music_note_rounded,
+                                color: Color(0xFFE7E9EE),
+                                size: 18,
                               ),
                             ),
-                          ),
-                          const SizedBox(height: 16),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: TextButton(
-                                  style: TextButton.styleFrom(
-                                    foregroundColor: Colors.white.withValues(
-                                      alpha: 0.72,
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Text(
+                                L10n.translate(ctx, 'Project Key'),
+                                style: const TextStyle(
+                                  color: Color(0xFFF4F4F4),
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w800,
+                                  height: 1.08,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 14),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(16),
+                          clipBehavior: Clip.antiAlias,
+                          child: Container(
+                            height: 156,
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.045),
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(
+                                color: Colors.white.withValues(alpha: 0.08),
+                                strokeAlign: BorderSide.strokeAlignInside,
+                              ),
+                            ),
+                            child: CupertinoPicker.builder(
+                              scrollController: controller,
+                              itemExtent: 34,
+                              magnification: 1.08,
+                              squeeze: 1.12,
+                              useMagnifier: true,
+                              backgroundColor: Colors.transparent,
+                              selectionOverlay: Container(
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withValues(alpha: 0.08),
+                                  border: Border(
+                                    top: BorderSide(
+                                      color: Colors.white.withValues(
+                                        alpha: 0.12,
+                                      ),
                                     ),
-                                    textStyle: const TextStyle(
+                                    bottom: BorderSide(
+                                      color: Colors.white.withValues(
+                                        alpha: 0.12,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              onSelectedItemChanged: (index) {
+                                setDialogState(() => pendingIndex = index);
+                              },
+                              itemBuilder: (ctx, index) {
+                                if (index < 0 || index >= options.length) {
+                                  return null;
+                                }
+                                final option = options[index];
+                                return Center(
+                                  child: Text(
+                                    option.isEmpty
+                                        ? L10n.translate(ctx, 'No key')
+                                        : projectKeyDisplayLabel(option),
+                                    style: const TextStyle(
                                       fontFamily: 'Pretendard',
+                                      color: Color(0xFFF4F4F4),
+                                      fontSize: 18,
                                       fontWeight: FontWeight.w700,
                                     ),
                                   ),
-                                  onPressed: () => Navigator.pop(ctx),
-                                  child: Text(L10n.translate(ctx, 'Cancel')),
-                                ),
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: FilledButton(
-                                  style: FilledButton.styleFrom(
-                                    backgroundColor: const Color(0xFF6E7683),
-                                    foregroundColor: Colors.white,
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(14),
-                                    ),
-                                    textStyle: const TextStyle(
-                                      fontFamily: 'Pretendard',
-                                      fontWeight: FontWeight.w800,
-                                    ),
-                                  ),
-                                  onPressed: () =>
-                                      Navigator.pop(ctx, options[pendingIndex]),
-                                  child: Text(L10n.translate(ctx, 'Done')),
-                                ),
-                              ),
-                            ],
+                                );
+                              },
+                              childCount: options.length,
+                            ),
                           ),
-                        ],
-                      ),
+                        ),
+                        const SizedBox(height: 16),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: EditorPopupButton(
+                                onPressed: () => Navigator.pop(ctx),
+                                child: Text(L10n.translate(ctx, 'Cancel')),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: EditorPopupButton(
+                                onPressed: () =>
+                                    Navigator.pop(ctx, options[pendingIndex]),
+                                child: Text(L10n.translate(ctx, 'Done')),
+                                primary: true,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                     ),
                   ),
                 ),
@@ -31828,7 +31803,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _promptTempoInput() async {
-    final raw = await showDialog<String>(
+    final raw = await showEditorGlassDialog<String>(
       context: context,
       builder: (ctx) =>
           _TempoInputDialog(initialValue: _formatTempoBpm(_tempo)),
@@ -31838,7 +31813,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if (parsed == null || parsed < 20.0 || parsed > 999.0) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
+        buildAppSnackBar(
           content: Text(L10n.translate(context, 'Enter 20.0 to 999.0 BPM')),
         ),
       );
@@ -31853,7 +31828,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if (audioClips.isEmpty) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
+          buildAppSnackBar(
             content: Text(
               L10n.translate(
                 context,
@@ -31869,7 +31844,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     setState(() => _projectTempoDetectionInFlight = true);
     try {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
+        buildAppSnackBar(
           content: Text(L10n.translate(context, 'Detecting project BPM...')),
         ),
       );
@@ -31932,7 +31907,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       if (!mounted) return;
       if (detected == null || !detected.isFinite) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
+          buildAppSnackBar(
             content: Text(
               L10n.translate(context, 'Could not detect project BPM.'),
             ),
@@ -31945,7 +31920,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       await _applyProjectTempoChange(projectBpm, recordUndo: true);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
+        buildAppSnackBar(
           content: Text(
             '${L10n.translate(context, 'Project BPM detected and set to')} ${_formatTempoBpm(projectBpm)} BPM.',
           ),
@@ -31957,81 +31932,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _showTempoModeInfoDialog() async {
-    await showDialog<void>(
+    await showEditorGlassDialog<void>(
       context: context,
-      builder: (ctx) => Dialog(
-        backgroundColor: Colors.transparent,
-        surfaceTintColor: Colors.transparent,
-        shadowColor: Colors.transparent,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
-        clipBehavior: Clip.antiAlias,
-        insetPadding: const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 340),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(22),
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-              child: Container(
-                padding: const EdgeInsets.fromLTRB(16, 13, 16, 10),
-                decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: <Color>[
-                      Color.fromRGBO(101, 111, 121, 0.96),
-                      Color.fromRGBO(63, 72, 82, 0.96),
-                    ],
-                  ),
-                  borderRadius: BorderRadius.circular(22),
-                  border: Border.all(
-                    color: Colors.white.withValues(alpha: 0.14),
-                  ),
-                ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Center(
-                      child: Text(
-                        L10n.translate(ctx, 'Tempo Mode'),
-                        style: const TextStyle(
-                          fontFamily: 'Pretendard',
-                          color: Color(0xFFF4F4F4),
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                          height: 1.0,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 9),
-                    Text(
-                      L10n.translate(
-                        ctx,
-                        'Off: Clips ignore project tempo.\nResample: Clips follow tempo and shift pitch.\nStretch: Clips follow tempo and keep pitch.',
-                      ),
-                      style: TextStyle(
-                        fontFamily: 'Pretendard',
-                        color: Colors.white.withValues(alpha: 0.84),
-                        fontSize: 12.5,
-                        height: 1.32,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: TextButton(
-                        onPressed: () => Navigator.pop(ctx),
-                        child: Text(L10n.translate(ctx, 'Close')),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
+      builder: (ctx) => buildTempoModeHelp(ctx, () => Navigator.pop(ctx)),
     );
   }
 
@@ -33229,7 +33132,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           debugPrint('Retry open export dialog failed: $retryError');
           if (!mounted) return;
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
+            buildAppSnackBar(
               content: Text(
                 L10n.translate(context, 'Could not open export options.'),
               ),
@@ -33336,7 +33239,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       );
       final failStr = L10n.translate(context, 'Export canceled or failed.');
       ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(failStr)));
+          .showSnackBar(buildAppSnackBar(content: Text(failStr)));
       return;
     }
 
@@ -33385,7 +33288,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         );
         if (!canAccessSavedMedia) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
+            buildAppSnackBar(
               content: Text(
                 L10n.translate(
                   context,
@@ -33467,7 +33370,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       }
       final fail_str = L10n.translate(context, 'Export canceled or failed.');
       ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(fail_str)));
+          .showSnackBar(buildAppSnackBar(content: Text(fail_str)));
     }
   }
 
@@ -33528,7 +33431,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if (!File(filePath).existsSync()) {
       if (!mounted) return false;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
+        buildAppSnackBar(
           content: Text(L10n.translate(context, 'File is unavailable.')),
         ),
       );
@@ -33594,7 +33497,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if (!File(filePath).existsSync()) {
       if (!mounted) return false;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
+        buildAppSnackBar(
           content: Text(L10n.translate(context, 'File is unavailable.')),
         ),
       );
@@ -33868,10 +33771,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
     if (!mounted) return false;
     final openSettingsRequested =
-        await showDialog<bool>(
+        await showEditorGlassDialog<bool>(
           context: context,
           builder: (ctx) {
-            return AlertDialog(
+            return EditorGlassAlertDialog(
               title: Text(L10n.translate(ctx, 'Allow media access')),
               content: Text(
                 L10n.translate(
@@ -34012,7 +33915,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
     if (requested.isPermanentlyDenied || requested.isRestricted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
+        buildAppSnackBar(
           content: Text(
             'Microphone access is blocked. Open app settings to enable recording.',
           ),
@@ -35695,6 +35598,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     setState(() {
       _sampleBrowserVisible = true;
       _showAddActionsPanel = false;
+      // The collapsed phone window leaves no file-list space in landscape.
+      // Start with the existing expanded view; its toggle remains available.
+      if (!_usesTabletDesktopDawShell(context) &&
+          MediaQuery.sizeOf(context).height < 480) {
+        _sampleBrowserExpanded = true;
+      }
       _chatExpanded = false;
       _chatInputActive = false;
       _suppressSampleBrowserReopenAfterDrop = false;
@@ -35890,7 +35799,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         _samplePreviewPlaying = false;
       });
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
+        buildAppSnackBar(
           content: Text(
             '${L10n.translate(context, 'Failed to preview sample')}: $e',
           ),
@@ -35920,7 +35829,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     setState(() {
       _showAddActionsPanel = false;
       _activeAddActionId = null;
-      _addButtonPressed = false;
     });
     _setDawPanelVisible('add_actions', false);
   }
@@ -36020,74 +35928,17 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     ];
   }
 
-  Color _instrumentPickerAccent(String category) {
-    switch (category) {
-      case 'Tools':
-        return const Color(0xFF66E0C2);
-      case 'On Device':
-        return const Color(0xFF7CCBFF);
-      case 'Keys':
-        return const Color(0xFF53A8FF);
-      case 'Guitars':
-        return const Color(0xFF67A6FF);
-      case 'Strings':
-        return const Color(0xFF67A6FF);
-      case 'Woodwinds':
-        return const Color(0xFF4CC5AB);
-      case 'Percussion':
-        return const Color(0xFFF8B65E);
-      case 'Pads':
-        return const Color(0xFF4BC9B6);
-      case 'Leads':
-        return const Color(0xFFFFA749);
-      case 'Bass':
-        return const Color(0xFF5FD36A);
-      case 'Plucks':
-        return const Color(0xFFDF7EFF);
-      case 'Synths':
-        return const Color(0xFF7FA5FF);
-      case 'Brass':
-        return const Color(0xFFF2C14E);
-      case 'Drums':
-        return const Color(0xFFFF6E6E);
-      default:
-        return const Color(0xFFA1B1C5);
-    }
-  }
+  IconData _instrumentPickerIcon(String category) =>
+      instrumentIconForCategory(category);
 
-  IconData _instrumentPickerIcon(String category) {
-    switch (category) {
-      case 'Tools':
-        return Icons.auto_graph_rounded;
-      case 'On Device':
-        return Icons.developer_board_rounded;
-      case 'Keys':
-        return Icons.piano_outlined;
-      case 'Guitars':
-        return CupertinoIcons.guitars;
-      case 'Strings':
-        return Icons.multitrack_audio_rounded;
-      case 'Woodwinds':
-        return Icons.air_rounded;
-      case 'Percussion':
-        return Icons.music_note_outlined;
-      case 'Pads':
-        return Icons.waves_rounded;
-      case 'Leads':
-        return Icons.bolt_rounded;
-      case 'Bass':
-        return Icons.graphic_eq_rounded;
-      case 'Plucks':
-        return Icons.tune_rounded;
-      case 'Synths':
-        return Icons.music_note_rounded;
-      case 'Brass':
-        return Icons.campaign_outlined;
-      case 'Drums':
-        return Icons.album_outlined;
-      default:
-        return Icons.music_note_rounded;
-    }
+  IconData _instrumentIconForTrackRow(TimelineRow row) {
+    final spec = _findInstrumentSpecById(row.instrumentId);
+    return spec == null
+        ? instrumentIconForValues(
+            instrumentId: row.instrumentId,
+            instrumentName: row.instrumentName,
+          )
+        : _instrumentPickerIcon(_instrumentPickerCategory(spec));
   }
 
   Widget _buildInstrumentPickerRow({
@@ -36096,86 +35947,18 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     required VoidCallback onTap,
   }) {
     final category = _instrumentPickerCategory(spec);
-    final accent = _instrumentPickerAccent(category);
-    final name = (spec['name'] as String?) ?? 'Instrument';
-    return Opacity(
-      opacity: isLocked ? 0.46 : 1.0,
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(12),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-            child: Row(
-              children: [
-                Container(
-                  width: 32,
-                  height: 32,
-                  decoration: BoxDecoration(
-                    color: accent.withValues(alpha: 0.16),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Icon(
-                    _instrumentPickerIcon(category),
-                    color: accent,
-                    size: 17,
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Color(0xFFF4F4F4),
-                          fontSize: 13.6,
-                          fontWeight: FontWeight.w700,
-                          fontFamily: 'Pretendard',
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        isLocked
-                            ? L10n.translate(context, 'Upgrade plan')
-                            : instrumentPickerRowSubtitle(
-                                categoryLabel: _instrumentPickerCategoryLabel(
-                                  context,
-                                  category,
-                                ),
-                                isExternalPlugin:
-                                    spec['isExternalPlugin'] == true,
-                                format: spec['format'] as String?,
-                              ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: const Color(0xFFF4F4F4)
-                              .withValues(alpha: 0.62),
-                          fontSize: 11,
-                          fontWeight: FontWeight.w500,
-                          fontFamily: 'Pretendard',
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Icon(
-                  isLocked ? Icons.lock_rounded : Icons.chevron_right_rounded,
-                  size: isLocked ? 16 : 18,
-                  color: const Color(0xFFF4F4F4).withValues(alpha: 0.36),
-                ),
-              ],
+    return EditorInstrumentPickerRow(
+      name: (spec['name'] as String?) ?? 'Instrument',
+      categoryLabel: isLocked
+          ? L10n.translate(context, 'Upgrade plan')
+          : instrumentPickerRowSubtitle(
+              categoryLabel: _instrumentPickerCategoryLabel(context, category),
+              isExternalPlugin: spec['isExternalPlugin'] == true,
+              format: spec['format'] as String?,
             ),
-          ),
-        ),
-      ),
+      icon: _instrumentPickerIcon(category),
+      isLocked: isLocked,
+      onTap: onTap,
     );
   }
 
@@ -36213,69 +35996,14 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(4, 2, 4, 8),
-      child: SizedBox(
-        height: 34,
-        child: TextField(
-          controller: controller,
-          focusNode: focusNode,
-          onChanged: onChanged,
-          style: const TextStyle(
-            color: Colors.white,
-            fontSize: 12.5,
-            fontWeight: FontWeight.w600,
-            fontFamily: 'Pretendard',
-          ),
-          cursorColor: Colors.white,
-          textInputAction: TextInputAction.search,
-          decoration: InputDecoration(
-            hintText: L10n.translate(context, 'Search instruments'),
-            hintStyle: TextStyle(
-              color: Colors.white.withValues(alpha: 0.46),
-              fontSize: 12.5,
-              fontWeight: FontWeight.w600,
-              fontFamily: 'Pretendard',
-            ),
-            prefixIcon: Icon(
-              Icons.search_rounded,
-              size: 17,
-              color: Colors.white.withValues(alpha: 0.62),
-            ),
-            suffixIcon: hasSearch
-                ? IconButton(
-                    tooltip: L10n.translate(context, 'Clear search'),
-                    icon: const Icon(Icons.close_rounded, size: 16),
-                    color: Colors.white.withValues(alpha: 0.70),
-                    splashRadius: 16,
-                    onPressed: onClear,
-                  )
-                : null,
-            isDense: true,
-            filled: true,
-            fillColor: Colors.black.withValues(alpha: 0.14),
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: 10,
-              vertical: 8,
-            ),
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
-              borderSide: BorderSide(
-                color: Colors.white.withValues(alpha: 0.08),
-              ),
-            ),
-            enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
-              borderSide: BorderSide(
-                color: Colors.white.withValues(alpha: 0.08),
-              ),
-            ),
-            focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
-              borderSide: BorderSide(
-                color: const Color(0xFF66E0C2).withValues(alpha: 0.72),
-              ),
-            ),
-          ),
-        ),
+      child: EditorInstrumentSearchField(
+        controller: controller,
+        focusNode: focusNode,
+        hint: L10n.translate(context, 'Search instruments'),
+        clearLabel: L10n.translate(context, 'Clear search'),
+        hasSearch: hasSearch,
+        onChanged: onChanged,
+        onClear: onClear,
       ),
     );
   }
@@ -36305,7 +36033,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
     Map<String, dynamic>? selected;
     try {
-      selected = await showDialog<Map<String, dynamic>>(
+      selected = await showEditorGlassDialog<Map<String, dynamic>>(
         context: context,
         builder: (ctx) {
           return StatefulBuilder(
@@ -36320,9 +36048,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               }
               final viewport = MediaQuery.of(ctx).size;
               final dialogWidth = math.min(560.0, viewport.width - 48.0);
+              final availableHeight = math.max(
+                0.0,
+                viewport.height - MediaQuery.viewInsetsOf(ctx).bottom - 78,
+              );
               final dialogHeight = math.min(
-                500.0,
-                math.max(340.0, viewport.height * 0.70),
+                availableHeight,
+                math.min(500.0, math.max(340.0, viewport.height * 0.70)),
               );
               final dialogRadius = BorderRadius.circular(24);
               final normalizedQuery = searchQuery.trim().toLowerCase();
@@ -36358,250 +36090,186 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                   color: Colors.transparent,
                   child: SizedBox(
                     width: dialogWidth,
-                    child: _buildDawConnectedSurface(
-                      borderRadius: dialogRadius,
-                      active: true,
-                      showOverlay: false,
+                    child: EditorPopupSurface(
+                      radius: 24,
                       padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
                       child: SizedBox(
                         height: dialogHeight,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    L10n.translate(ctx, 'Choose Instrument'),
-                                    style: const TextStyle(
-                                      fontFamily: 'Pretendard',
-                                      color: Color(0xFFF4F4F4),
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w600,
-                                      letterSpacing: -0.2,
+                        child: EditorBrowserDialogViewport(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      L10n.translate(ctx, 'Choose Instrument'),
+                                      style: EditorBrowserStyle.title,
                                     ),
                                   ),
-                                ),
-                                IconButton(
-                                  visualDensity: VisualDensity.compact,
-                                  constraints: const BoxConstraints.tightFor(
+                                  EditorBrowserIconButton(
                                     width: 30,
                                     height: 30,
+                                    iconSize: 16,
+                                    label: L10n.translate(ctx, 'Close'),
+                                    icon: Icons.close_rounded,
+                                    onTap: () => Navigator.pop(ctx),
                                   ),
-                                  padding: EdgeInsets.zero,
-                                  splashRadius: 14,
-                                  onPressed: () => Navigator.pop(ctx),
-                                  icon: const Icon(
-                                    Icons.close_rounded,
-                                    size: 16,
-                                    color: Color(0xB8F4F4F4),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 10),
-                            if (isDesktop) ...[
-                              _buildInstrumentPickerSearchField(
-                                controller: searchController,
-                                focusNode: searchFocusNode,
-                                hasSearch: hasSearch,
-                                onChanged: (value) =>
-                                    setModalState(() => searchQuery = value),
-                                onClear: () => setModalState(() {
-                                  searchController.clear();
-                                  searchQuery = '';
-                                }),
+                                ],
                               ),
-                              const SizedBox(height: 2),
-                            ],
-                            SizedBox(
-                              height: 36,
-                              child: ListView.separated(
-                                scrollDirection: Axis.horizontal,
-                                itemCount: categories.length,
-                                separatorBuilder: (_, __) =>
-                                    const SizedBox(width: 7),
-                                itemBuilder: (context, index) {
-                                  final category = categories[index];
-                                  final selected = category == selectedCategory;
-                                  final accent = _instrumentPickerAccent(
-                                    category,
-                                  );
-                                  return InkWell(
-                                    onTap: () => setModalState(
-                                      () => selectedCategory = category,
-                                    ),
-                                    borderRadius: BorderRadius.circular(999),
-                                    child: AnimatedContainer(
-                                      duration: const Duration(
-                                        milliseconds: 120,
-                                      ),
+                              const SizedBox(height: 10),
+                              if (isDesktop) ...[
+                                _buildInstrumentPickerSearchField(
+                                  controller: searchController,
+                                  focusNode: searchFocusNode,
+                                  hasSearch: hasSearch,
+                                  onChanged: (value) =>
+                                      setModalState(() => searchQuery = value),
+                                  onClear: () => setModalState(() {
+                                    searchController.clear();
+                                    searchQuery = '';
+                                  }),
+                                ),
+                                const SizedBox(height: 2),
+                              ],
+                              SizedBox(
+                                height: EditorControlDensity.extent(ctx, 36),
+                                child: ListView.separated(
+                                  scrollDirection: Axis.horizontal,
+                                  itemCount: categories.length,
+                                  separatorBuilder: (_, __) =>
+                                      const SizedBox(width: 7),
+                                  itemBuilder: (context, index) {
+                                    final category = categories[index];
+                                    final selected =
+                                        category == selectedCategory;
+                                    return ConstrainedBox(
                                       constraints: const BoxConstraints(
-                                        minHeight: 30,
                                         minWidth: 74,
                                       ),
-                                      alignment: Alignment.center,
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 10,
-                                        vertical: 4,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: selected
-                                            ? const Color.fromRGBO(
-                                                244,
-                                                244,
-                                                244,
-                                                0.20,
-                                              )
-                                            : const Color.fromRGBO(
-                                                80,
-                                                91,
-                                                107,
-                                                0.24,
-                                              ),
-                                        borderRadius: BorderRadius.circular(
-                                          999,
-                                        ),
-                                        border: Border.all(
-                                          color: selected
-                                              ? Colors.white.withValues(
-                                                  alpha: 0.20,
-                                                )
-                                              : Colors.white.withValues(
-                                                  alpha: 0.10,
-                                                ),
-                                        ),
-                                      ),
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Icon(
-                                            _instrumentPickerIcon(category),
-                                            size: 12.4,
-                                            color: selected
-                                                ? accent
-                                                : const Color(0xB8F4F4F4),
-                                          ),
-                                          const SizedBox(width: 5),
-                                          Text(
-                                            _instrumentPickerCategoryLabel(
-                                              ctx,
-                                              category,
-                                            ),
-                                            textAlign: TextAlign.center,
-                                            style: TextStyle(
-                                              color: selected
-                                                  ? const Color(0xFFF4F4F4)
-                                                  : const Color(0xB8F4F4F4),
-                                              fontSize: 11.1,
-                                              fontWeight: FontWeight.w700,
-                                              height: 1.0,
-                                              fontFamily: 'Pretendard',
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  );
-                                },
-                              ),
-                            ),
-                            const SizedBox(height: 10),
-                            Expanded(
-                              child: filtered.isEmpty
-                                  ? Center(
-                                      child: Text(
-                                        L10n.translate(
+                                      child: EditorBrowserChoice(
+                                        height: 36,
+                                        fontSize: 11.1,
+                                        iconSize: 12.4,
+                                        horizontalPadding: 10,
+                                        gap: 5,
+                                        fontWeight: FontWeight.w700,
+                                        textHeight: 1,
+                                        label: _instrumentPickerCategoryLabel(
                                           ctx,
-                                          hasSearch
-                                              ? 'No instruments match your search.'
-                                              : 'No instruments in this category.',
+                                          category,
                                         ),
-                                        style: TextStyle(
-                                          color: const Color(0xFFF4F4F4)
-                                              .withValues(alpha: 0.66),
-                                          fontSize: 13,
-                                          fontFamily: 'Pretendard',
+                                        icon: _instrumentPickerIcon(category),
+                                        selected: selected,
+                                        onTap: () => setModalState(
+                                          () => selectedCategory = category,
                                         ),
                                       ),
-                                    )
-                                  : ListView.separated(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 6,
-                                        vertical: 6,
-                                      ),
-                                      itemCount: filtered.length,
-                                      separatorBuilder: (_, __) => Padding(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 8,
-                                        ),
-                                        child: Divider(
-                                          height: 1,
-                                          thickness: 1,
-                                          color: Colors.white.withValues(
-                                            alpha: 0.07,
+                                    );
+                                  },
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                              Expanded(
+                                child: filtered.isEmpty
+                                    ? Center(
+                                        child: Text(
+                                          L10n.translate(
+                                            ctx,
+                                            hasSearch
+                                                ? 'No instruments match your search.'
+                                                : 'No instruments in this category.',
+                                          ),
+                                          style: TextStyle(
+                                            color: const Color(0xFFF4F4F4)
+                                                .withValues(alpha: 0.66),
+                                            fontSize: 13,
+                                            fontFamily: 'Pretendard',
                                           ),
                                         ),
-                                      ),
-                                      itemBuilder: (_, index) {
-                                        final spec = filtered[index];
-                                        final id = (spec['id'] as String? ?? '')
-                                            .trim();
-                                        final isLocked =
-                                            !_canUseInstrumentForCurrentPlan(
-                                              id,
-                                            );
-                                        return _buildInstrumentPickerRow(
-                                          spec: spec,
-                                          isLocked: isLocked,
-                                          onTap: () {
-                                            if (!isLocked) {
-                                              Navigator.pop(ctx, spec);
-                                              return;
-                                            }
-                                            unawaited(
-                                              showAppUpgradeDialog(
-                                                context: context,
-                                                title: L10n.translateWithParams(
-                                                  context,
-                                                  'Upgrade to use {name}',
-                                                  <String, String>{
-                                                    'name': L10n.translate(
-                                                      context,
-                                                      (spec['name']
-                                                                  as String? ??
-                                                              '')
-                                                          .trim(),
-                                                    ),
-                                                  },
+                                      )
+                                    : ListView.separated(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 6,
+                                          vertical: 6,
+                                        ),
+                                        itemCount: filtered.length,
+                                        separatorBuilder: (_, __) => Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 8,
+                                          ),
+                                          child: Divider(
+                                            height: 1,
+                                            thickness: 1,
+                                            color: EditorBrowserStyle.divider,
+                                          ),
+                                        ),
+                                        itemBuilder: (_, index) {
+                                          final spec = filtered[index];
+                                          final id =
+                                              (spec['id'] as String? ?? '')
+                                                  .trim();
+                                          final isLocked =
+                                              !_canUseInstrumentForCurrentPlan(
+                                                id,
+                                              );
+                                          return _buildInstrumentPickerRow(
+                                            spec: spec,
+                                            isLocked: isLocked,
+                                            onTap: () {
+                                              if (!isLocked) {
+                                                Navigator.pop(ctx, spec);
+                                                return;
+                                              }
+                                              unawaited(
+                                                showAppUpgradeDialog(
+                                                  context: context,
+                                                  title: L10n.translateWithParams(
+                                                    context,
+                                                    'Upgrade to use {name}',
+                                                    <String, String>{
+                                                      'name': L10n.translate(
+                                                        context,
+                                                        (spec['name']
+                                                                    as String? ??
+                                                                '')
+                                                            .trim(),
+                                                      ),
+                                                    },
+                                                  ),
+                                                  message: 'Additional Mixroom instruments are available on Starter and higher plans.',
+                                                  icon: Icons.piano_rounded,
+                                                  onUpgrade:
+                                                      widget.onUpgradeRequested,
                                                 ),
-                                                message: 'Additional Mixroom instruments are available on Starter and higher plans.',
-                                                icon: Icons.piano_rounded,
-                                                onUpgrade:
-                                                    widget.onUpgradeRequested,
-                                              ),
-                                            );
-                                          },
-                                        );
-                                      },
+                                              );
+                                            },
+                                          );
+                                        },
+                                      ),
+                              ),
+                              const SizedBox(height: 8),
+                              Align(
+                                alignment: Alignment.centerRight,
+                                child: TextButton(
+                                  onPressed: () => Navigator.pop(ctx),
+                                  style: TextButton.styleFrom(
+                                    foregroundColor:
+                                        EditorBrowserStyle.foreground,
+                                    textStyle: const TextStyle(
+                                      fontFamily: 'Pretendard',
+                                      fontWeight: FontWeight.w600,
                                     ),
-                            ),
-                            const SizedBox(height: 8),
-                            Align(
-                              alignment: Alignment.centerRight,
-                              child: TextButton(
-                                onPressed: () => Navigator.pop(ctx),
-                                style: TextButton.styleFrom(
-                                  foregroundColor: const Color(0xFFF4F4F4),
-                                  textStyle: const TextStyle(
-                                    fontFamily: 'Pretendard',
-                                    fontWeight: FontWeight.w600,
+                                  ),
+                                  child: Center(
+                                    widthFactor: 1,
+                                    heightFactor: 1,
+                                    child: Text(L10n.translate(ctx, 'Cancel')),
                                   ),
                                 ),
-                                child: Text(L10n.translate(ctx, 'Cancel')),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
                     ),
@@ -37365,49 +37033,24 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   Widget _buildRowGroupingAddButtonBadge() {
     final count = _validRowGroupingSelection().length;
     final visible = _rowGroupingSelectionMode && count > 0;
+    final reducedMotion = MediaQuery.disableAnimationsOf(context);
     return Positioned(
       right: -4,
       top: -5,
       child: IgnorePointer(
         child: AnimatedScale(
-          duration: const Duration(milliseconds: 140),
+          duration: reducedMotion ? Duration.zero : const Duration(milliseconds: 140),
           curve: Curves.easeOutBack,
-          scale: visible ? 1.0 : 0.72,
+          scale: visible || reducedMotion ? 1.0 : 0.72,
           child: AnimatedOpacity(
-            duration: const Duration(milliseconds: 120),
+            duration: reducedMotion ? Duration.zero : EditorTrackStyle.transition,
             opacity: visible ? 1.0 : 0.0,
-            child: Container(
-              constraints: const BoxConstraints(minWidth: 24),
+            child: EditorGroupingCountBadge(
+              label: count.toString(),
+              minWidth: 24,
               height: 24,
-              padding: const EdgeInsets.symmetric(horizontal: 7),
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: const Color(0xFFE8AA62),
-                borderRadius: BorderRadius.circular(999),
-                border: Border.all(
-                  color: Colors.white.withValues(alpha: 0.70),
-                  width: 1.1,
-                ),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.28),
-                    blurRadius: 9,
-                    offset: const Offset(0, 3),
-                  ),
-                ],
-              ),
-              child: Text(
-                count.toString(),
-                maxLines: 1,
-                softWrap: false,
-                style: const TextStyle(
-                  fontFamily: 'Pretendard',
-                  color: Color(0xFF232A32),
-                  fontSize: 12,
-                  fontWeight: FontWeight.w800,
-                  height: 1,
-                ),
-              ),
+              horizontalPadding: 7,
+              fontSize: 12,
             ),
           ),
         ),
@@ -37440,98 +37083,18 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     required VoidCallback onTap,
   }) {
     final selected = _activeAddActionId == id;
-    Widget tile = Padding(
-      padding: EdgeInsets.fromLTRB(
-        plainSurface ? 4 : 10,
-        topPadding,
-        plainSurface ? 4 : 10,
-        bottomPadding,
-      ),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 120),
-        decoration: BoxDecoration(
-          color: plainSurface
-              ? (selected
-                    ? Colors.white.withValues(alpha: 0.10)
-                    : Colors.transparent)
-              : (selected
-                    ? Colors.white.withValues(alpha: 0.12)
-                    : Colors.transparent),
-          borderRadius: BorderRadius.circular(18),
-          border: plainSurface
-              ? null
-              : selected
-              ? Border.all(color: Colors.white.withValues(alpha: 0.12))
-              : null,
-        ),
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            borderRadius: BorderRadius.circular(18),
-            onTap: enabled ? onTap : null,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              child: Row(
-                crossAxisAlignment: subtitle == null
-                    ? CrossAxisAlignment.center
-                    : CrossAxisAlignment.start,
-                children: [
-                  Padding(
-                    padding: EdgeInsets.only(top: subtitle == null ? 0 : 2),
-                    child: Icon(
-                      icon,
-                      size: 19,
-                      color: enabled
-                          ? Colors.white
-                          : Colors.white.withValues(alpha: 0.38),
-                    ),
-                  ),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          title,
-                          style: TextStyle(
-                            fontFamily: 'Pretendard',
-                            color: enabled
-                                ? Colors.white
-                                : Colors.white.withValues(alpha: 0.42),
-                            fontSize: 15,
-                            fontWeight: FontWeight.w500,
-                            letterSpacing: -0.15,
-                          ),
-                        ),
-                        if (subtitle != null) ...[
-                          const SizedBox(height: 3),
-                          Text(
-                            subtitle,
-                            style: TextStyle(
-                              fontFamily: 'Pretendard',
-                              color: Colors.white.withValues(
-                                alpha: enabled ? 0.44 : 0.30,
-                              ),
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w400,
-                              height: 1.15,
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                  if (trailing != null) ...[
-                    const SizedBox(width: 10),
-                    trailing,
-                  ],
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
+    Widget tile = EditorAddMenuAction(
+      key: ValueKey<String>('editor_add_action_$id'),
+      icon: icon,
+      title: title,
+      subtitle: subtitle,
+      trailing: trailing,
+      selected: selected,
+      enabled: enabled,
+      horizontalInset: plainSurface ? 4 : 10,
+      topPadding: topPadding,
+      bottomPadding: bottomPadding,
+      onTap: onTap,
     );
     if (id == 'audio' || id == 'audio_row' || id == 'instrument') {
       tile = MultiHalo(
@@ -37550,39 +37113,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     return tile;
   }
 
-  Widget _buildAddActionCountPill(int count, {required bool active}) {
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 120),
-      curve: Curves.easeOutCubic,
-      constraints: const BoxConstraints(minWidth: 30),
-      height: 24,
-      padding: const EdgeInsets.symmetric(horizontal: 8),
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        color: active
-            ? const Color(0xFFE8AA62)
-            : Colors.white.withValues(alpha: 0.10),
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(
-          color: active
-              ? Colors.white.withValues(alpha: 0.54)
-              : Colors.white.withValues(alpha: 0.14),
-        ),
-      ),
-      child: Text(
-        count.toString(),
-        maxLines: 1,
-        softWrap: false,
-        style: TextStyle(
-          fontFamily: 'Pretendard',
-          color: active ? const Color(0xFF232A32) : Colors.white,
-          fontSize: 12,
-          fontWeight: FontWeight.w800,
-          height: 1,
-        ),
-      ),
-    );
-  }
+  Widget _buildAddActionCountPill(int count, {required bool active}) =>
+      EditorAddMenuCount(count: count, active: active);
 
   Future<void> _snapshotFxBypassState() async {
     _rowFxBypassSnapshot.clear();
@@ -37700,123 +37232,105 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     return Positioned(
       top: popupLayout.top,
       left: popupLayout.left,
-      child: AnimatedOpacity(
-        duration: const Duration(milliseconds: 180),
-        opacity: _showMasterRack ? 1 : 0,
-        child: AnimatedSlide(
-          duration: const Duration(milliseconds: 180),
-          offset: _showMasterRack ? Offset.zero : const Offset(0, -0.05),
-          child: Center(
-            child: Material(
-              color: Colors.transparent,
-              child: TweenAnimationBuilder<double>(
-                duration: const Duration(milliseconds: 180),
-                curve: Curves.easeOutCubic,
-                tween: Tween<double>(
-                  begin: 0.965,
-                  end: _showMasterRack ? 1.0 : 0.965,
-                ),
-                builder: (context, value, child) {
-                  return Transform.scale(
-                    scale: value,
-                    alignment: Alignment.topCenter,
-                    child: child,
-                  );
-                },
-                child: _buildConnectedTopPopupFrame(
-                  child: SizedBox(
-                    key: _masterRackKey,
-                    width: popupLayout.width,
-                    child: _buildDawConnectedSurface(
-                      borderRadius: BorderRadius.circular(29),
-                      active: true,
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
+      width: popupLayout.width,
+      // Keep the anchored panel on screen in short phone viewports. The rack
+      // retains its normal 450px cap and scrolls within the remaining height.
+      bottom: MediaQuery.viewInsetsOf(context).bottom + 16,
+      child: Align(
+        alignment: Alignment.topCenter,
+        child: Material(
+          color: Colors.transparent,
+          child: _buildConnectedTopPopupFrame(
+            child: SizedBox(
+              key: _masterRackKey,
+              width: popupLayout.width,
+              child: EditorPopupSurface(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Text(
-                                  L10n.translate(context, 'Master Bus'),
-                                  style: const TextStyle(
-                                    fontFamily: 'Pretendard',
-                                    color: Color(0xFFF4F4F4),
-                                    fontWeight: FontWeight.w600,
-                                    letterSpacing: -0.2,
-                                    fontSize: 15,
-                                  ),
-                                ),
-                                const Spacer(),
-                                Row(
-                                  children: [
-                                    Text(
-                                      L10n.translate(context, 'FX Bypass'),
-                                      style: const TextStyle(
-                                        fontFamily: 'Pretendard',
-                                        color: Color(0xB8F4F4F4),
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w500,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Switch(
-                                      value: _globalFxBypass,
-                                      activeColor: Colors.orangeAccent,
-                                      materialTapTargetSize:
-                                          MaterialTapTargetSize.shrinkWrap,
-                                      onChanged: (v) async {
-                                        await _toggleGlobalFxBypass(v);
-                                      },
-                                    ),
-                                  ],
-                                ),
-                              ],
+                          Text(
+                            L10n.translate(context, 'Master Bus'),
+                            style: const TextStyle(
+                              fontFamily: 'Pretendard',
+                              color: Color(0xFFF4F4F4),
+                              fontWeight: FontWeight.w600,
+                              letterSpacing: -0.2,
+                              fontSize: 15,
                             ),
                           ),
-                          Container(
-                            height: 1,
-                            color: Colors.white.withValues(alpha: 0.08),
-                          ),
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
-                            child: Container(
-                              height: 26,
-                              decoration: BoxDecoration(
-                                color: const Color.fromRGBO(80, 91, 107, 0.28),
-                                borderRadius: BorderRadius.circular(12),
-                                border: Border.all(
-                                  color: Colors.white.withValues(alpha: 0.08),
+                          const Spacer(),
+                          Row(
+                            children: [
+                              Text(
+                                L10n.translate(context, 'FX Bypass'),
+                                style: const TextStyle(
+                                  fontFamily: 'Pretendard',
+                                  color: Color(0xB8F4F4F4),
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w500,
                                 ),
                               ),
-                              child: Center(
-                                child: AnimatedBuilder(
-                                  animation: _meters,
-                                  builder: (_, __) {
-                                    return MiniStereoMeterHorizontal(
-                                      frame: _meters.master,
-                                      width: 222,
-                                      height: 14,
-                                    );
-                                  },
-                                ),
+                              const SizedBox(width: 8),
+                              Switch(
+                                value: _globalFxBypass,
+                                activeColor: Colors.orangeAccent,
+                                materialTapTargetSize:
+                                    MaterialTapTargetSize.shrinkWrap,
+                                onChanged: (v) async {
+                                  await _toggleGlobalFxBypass(v);
+                                },
                               ),
-                            ),
-                          ),
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(10, 10, 10, 10),
-                            child: DynamicRackContent(
-                              key: _masterRackContentKey,
-                              volumePage: _buildMasterVolumePage(),
-                              effectsPage: _buildMasterEffectsPage(),
-                              tutorialHighlighter: _mixHighlighter,
-                            ),
+                            ],
                           ),
                         ],
                       ),
                     ),
-                  ),
+                    Container(
+                      height: 1,
+                      color: Colors.white.withValues(alpha: 0.08),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
+                      child: Container(
+                        height: 26,
+                        decoration: BoxDecoration(
+                          color: const Color.fromRGBO(80, 91, 107, 0.28),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.08),
+                          ),
+                        ),
+                        child: Center(
+                          child: AnimatedBuilder(
+                            animation: _meters,
+                            builder: (_, __) {
+                              return MiniStereoMeterHorizontal(
+                                frame: _meters.master,
+                                width: 222,
+                                height: 14,
+                              );
+                            },
+                          ),
+                        ),
+                      ),
+                    ),
+                    Flexible(
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(10, 10, 10, 10),
+                        child: DynamicRackContent(
+                          key: _masterRackContentKey,
+                          volumePage: _buildMasterVolumePage(),
+                          effectsPage: _buildMasterEffectsPage(),
+                          tutorialHighlighter: _mixHighlighter,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -37834,13 +37348,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       availableWidth,
       collapsed: _tabletRightPanelCollapsed,
     );
-    final masterPanelActive =
-        _masterMeterExpanded &&
-        _tabletRightPanelTab != 'export' &&
-        _containedExportPanelStage != _ContainedExportPanelStage.exporting;
-    final surface = masterPanelActive
-        ? Color.lerp(_kTabletDawPanelFill, const Color(0xFF123D62), 0.26)!
-        : _kTabletDawPanelFill;
     final rowCount = math.min(_rowCount, 6);
 
     if (_tabletRightPanelCollapsed) {
@@ -37885,7 +37392,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               return Row(
                 children: [
                   if (showSelector) ...[
-                    Expanded(child: _buildTabletRightPanelSelector()),
+                    Expanded(child: _buildTabletRightPanelSelector(width: selectorWidth)),
                     SizedBox(width: gap),
                   ],
                   _buildTopCircleButtonShell(
@@ -37917,11 +37424,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                       }
                       _openTabletExportPanel();
                     },
-                    active:
-                        _isExportSheetOpen ||
-                        _tabletRightPanelTab == 'export' ||
-                        _containedExportPanelStage !=
-                            _ContainedExportPanelStage.idle,
+                    active: _isTabletExportControlActive,
                     size: exportButtonSize,
                     child: Center(child: _buildDawTopShareIcon()),
                   ),
@@ -37933,23 +37436,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       );
     }
 
-    BoxDecoration panelCardDecoration({Color? accent, double alpha = 0.74}) {
-      final base = accent == null
-          ? surface.withValues(alpha: alpha)
-          : Color.lerp(surface, accent, 0.12)!.withValues(alpha: alpha);
-      return BoxDecoration(
-        color: base,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
-        boxShadow: <BoxShadow>[
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.12),
-            blurRadius: 12,
-            offset: const Offset(0, 6),
-          ),
-        ],
-      );
-    }
+    BoxDecoration panelCardDecoration({Color? accent, double alpha = 0.74}) =>
+        EditorPanelStyle.sectionDecoration(accent: accent);
 
     Widget rowPanel(int row) {
       final group = _trackGroupForLeadRowIndex(row);
@@ -38074,7 +37562,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         button: true,
         label: expanded ? 'Collapse $rowName mixer' : 'Expand $rowName mixer',
         child: AnimatedSize(
-          duration: const Duration(milliseconds: 170),
+          duration: EditorPanelStyle.duration(context),
           curve: Curves.easeOutCubic,
           alignment: Alignment.topCenter,
           clipBehavior: Clip.hardEdge,
@@ -38186,18 +37674,14 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     Widget panelLabel(String label, String value) {
       return Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        decoration: BoxDecoration(
-          color: Colors.black.withValues(alpha: 0.18),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: Colors.white.withValues(alpha: 0.07)),
-        ),
+        decoration: EditorPanelStyle.insetDecoration(),
         child: Row(
           children: [
             Text(
               L10n.translate(context, label),
               style: TextStyle(
                 fontFamily: 'Pretendard',
-                color: Colors.white.withValues(alpha: 0.62),
+                color: EditorPanelStyle.secondary,
                 fontSize: 11,
                 fontWeight: FontWeight.w600,
               ),
@@ -38206,14 +37690,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             Expanded(
               child: Text(
                 value,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
                 textAlign: TextAlign.right,
                 style: const TextStyle(
                   fontFamily: 'Pretendard',
                   color: Color(0xFFF4F4F4),
                   fontSize: 12,
-                  fontWeight: FontWeight.w800,
+                  fontWeight: FontWeight.w600,
                 ),
               ),
             ),
@@ -38265,155 +37747,85 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       required String label,
       required IconData icon,
       required VoidCallback onTap,
-    }) {
-      return Material(
-        color: Colors.transparent,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(999),
-          onTap: onTap,
-          child: Ink(
-            height: 34,
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.14),
-              borderRadius: BorderRadius.circular(999),
-              border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(icon, size: 15, color: const Color(0xFFF4F4F4)),
-                const SizedBox(width: 6),
-                Flexible(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontFamily: 'Pretendard',
-                      color: Color(0xFFF4F4F4),
-                      fontSize: 11,
-                      fontWeight: FontWeight.w800,
-                      height: 1.0,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
+    }) => EditorPanelAction(
+      label: L10n.translate(context, label),
+      onTap: onTap,
+      height: EditorControlDensity.textHeight(context, 34,
+          fontSize: EditorControlDensity.fontSize(context, 11)),
+      radius: 22,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon, size: 15, color: EditorPanelStyle.foreground),
+            const SizedBox(width: 6),
+            Flexible(child: Text(L10n.translate(context, label),
+                style: TextStyle(
+                    fontSize: EditorControlDensity.fontSize(context, 11),
+                    height: 1),
+                maxLines: 1, overflow: TextOverflow.ellipsis)),
+          ],
         ),
-      );
-    }
+      ),
+    );
 
     Widget clipPanelActionPill({
       required String label,
       required IconData icon,
       required VoidCallback? onTap,
       Color color = const Color(0xFFF4F4F4),
-    }) {
-      final enabled = onTap != null;
-      return Opacity(
-        opacity: enabled ? 1.0 : 0.45,
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            borderRadius: BorderRadius.circular(13),
-            onTap: onTap,
-            child: Ink(
-              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.075),
-                borderRadius: BorderRadius.circular(13),
-                border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(icon, size: 15, color: color.withValues(alpha: 0.92)),
-                  const SizedBox(width: 7),
-                  Text(
-                    L10n.translate(context, label),
-                    style: TextStyle(
-                      fontFamily: 'Pretendard',
-                      color: color.withValues(alpha: 0.94),
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
-                      height: 1.0,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
+    }) => EditorPanelAction(
+      label: L10n.translate(context, label),
+      onTap: onTap,
+      height: EditorControlDensity.textHeight(context, 33,
+          fontSize: EditorControlDensity.fontSize(context, 11.5)),
+      radius: 13,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 11),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 15, color: color),
+            const SizedBox(width: 7),
+            Text(L10n.translate(context, label), style: TextStyle(color: color,
+                fontSize: EditorControlDensity.fontSize(context, 11.5), height: 1)),
+          ],
         ),
-      );
-    }
+      ),
+    );
 
     Widget clipTempoModeButton({
       required String label,
       required bool selected,
       required VoidCallback onTap,
-    }) {
-      return Expanded(
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: onTap,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 130),
-            curve: Curves.easeOutCubic,
-            margin: const EdgeInsets.all(2),
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: selected
-                  ? Colors.white.withValues(alpha: 0.20)
-                  : Colors.transparent,
-              borderRadius: BorderRadius.circular(11),
-              border: selected
-                  ? Border.all(color: Colors.white.withValues(alpha: 0.13))
-                  : null,
-            ),
-            child: Text(
-              L10n.translate(context, label),
-              maxLines: 1,
-              overflow: TextOverflow.fade,
-              softWrap: false,
-              style: TextStyle(
-                fontFamily: 'Pretendard',
-                color: selected
-                    ? const Color(0xFFF4F4F4)
-                    : Colors.white.withValues(alpha: 0.66),
-                fontSize: 10.5,
-                fontWeight: FontWeight.w800,
-                height: 1.0,
-              ),
-            ),
-          ),
-        ),
-      );
-    }
+    }) => Expanded(
+      child: EditorPanelAction(
+        label: L10n.translate(context, label),
+        onTap: onTap,
+        selected: selected,
+        height: EditorControlDensity.textHeight(context, 40,
+            fontSize: EditorControlDensity.fontSize(context, 10.5)),
+        radius: 11,
+        child: Text(L10n.translate(context, label),
+            style: TextStyle(
+                fontSize: EditorControlDensity.fontSize(context, 10.5), height: 1),
+            maxLines: 1, overflow: TextOverflow.fade, softWrap: false),
+      ),
+    );
 
     Widget clipStepButton({
       required IconData icon,
       required VoidCallback onTap,
-    }) {
-      return Material(
-        color: Colors.transparent,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(10),
-          onTap: onTap,
-          child: Ink(
-            width: 30,
-            height: 30,
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.075),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
-            ),
-            child: Icon(icon, size: 16, color: const Color(0xFFF4F4F4)),
-          ),
-        ),
-      );
-    }
+    }) => EditorPanelAction(
+      label: L10n.translate(context,
+          icon == Icons.remove_rounded ? 'Decrease pitch' : 'Increase pitch'),
+      onTap: onTap,
+      width: EditorControlDensity.extent(context, 30),
+      height: EditorControlDensity.extent(context, 30),
+      radius: 10,
+      child: Icon(icon, size: 16, color: EditorPanelStyle.foreground),
+    );
 
     Widget selectedAudioClipOptions() {
       final clipIndex = _tabletAudioClipOptionsIndex();
@@ -38520,28 +37932,14 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                         ),
                       ),
                     ),
-                    Material(
-                      color: Colors.transparent,
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(12),
-                        onTap: _closeTabletAudioClipOptions,
-                        child: Ink(
-                          width: 32,
-                          height: 32,
-                          decoration: BoxDecoration(
-                            color: Colors.white.withValues(alpha: 0.08),
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(
-                              color: Colors.white.withValues(alpha: 0.10),
-                            ),
-                          ),
-                          child: const Icon(
-                            Icons.close_rounded,
-                            color: Color(0xFFF4F4F4),
-                            size: 17,
-                          ),
-                        ),
-                      ),
+                    EditorPanelAction(
+                      label: L10n.translate(context, 'Close'),
+                      onTap: _closeTabletAudioClipOptions,
+                      width: EditorControlDensity.extent(context, 32),
+                      height: EditorControlDensity.extent(context, 32),
+                      radius: 12,
+                      child: const Icon(Icons.close_rounded,
+                          color: EditorPanelStyle.foreground, size: 17),
                     ),
                   ],
                 ),
@@ -38842,14 +38240,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Container(
-                        height: 40,
-                        decoration: BoxDecoration(
-                          color: Colors.black.withValues(alpha: 0.16),
-                          borderRadius: BorderRadius.circular(13),
-                          border: Border.all(
-                            color: Colors.white.withValues(alpha: 0.08),
-                          ),
-                        ),
+                        height: EditorControlDensity.textHeight(context, 40,
+                            fontSize: EditorControlDensity.fontSize(context, 10.5)),
+                        decoration: EditorPanelStyle.insetDecoration(radius: 13),
                         child: Row(
                           children: [
                             clipTempoModeButton(
@@ -38960,10 +38353,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             children: [
               panelSectionTitle('ROW ACTIONS'),
               const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    child: compactPillButton(
+              EditorPanelActionPair(
+                  first: compactPillButton(
                       label: 'Show Row',
                       icon: Icons.open_in_full_rounded,
                       onTap: () => _timelineController.ensureRowExpanded(
@@ -38971,16 +38362,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                         tab: _tabletRowDetailTab,
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: compactPillButton(
+                  second: compactPillButton(
                       label: 'Collapse',
                       icon: Icons.unfold_less_rounded,
                       onTap: _timelineController.collapseExpandedRows,
                     ),
-                  ),
-                ],
               ),
             ],
           ),
@@ -39339,53 +38725,21 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       required String label,
       required VoidCallback onTap,
       bool primary = false,
-    }) {
-      return SizedBox(
-        height: 38,
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            borderRadius: BorderRadius.circular(19),
-            onTap: onTap,
-            child: Ink(
-              decoration: BoxDecoration(
-                color: primary
-                    ? const Color(0xFFF4F4F4).withValues(alpha: 0.84)
-                    : const Color(0xFFF4F4F4).withValues(alpha: 0.20),
-                borderRadius: BorderRadius.circular(19),
-                border: Border.all(
-                  color: Colors.white.withValues(alpha: primary ? 0.0 : 0.12),
-                ),
-                boxShadow: <BoxShadow>[
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.18),
-                    blurRadius: 10,
-                    offset: const Offset(0, 4),
-                  ),
-                ],
-              ),
-              child: Center(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontFamily: 'Pretendard',
-                    color: primary
-                        ? const Color(0xFF15436C)
-                        : const Color(0xFFF4F4F4),
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w800,
-                    height: 1.0,
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-    }
+    }) => EditorPanelAction(
+      label: label,
+      onTap: onTap,
+      height: EditorControlDensity.textHeight(context, 38,
+          fontSize: EditorControlDensity.fontSize(context, 12.5)),
+      primary: primary,
+      radius: 19,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+                fontSize: EditorControlDensity.fontSize(context, 12.5), height: 1),
+            textAlign: TextAlign.center),
+      ),
+    );
 
     Widget containedExportProgressPanel() {
       final progress = _containedExportProgress.clamp(0.0, 1.0).toDouble();
@@ -39731,7 +39085,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                     }
                   },
             child: AnimatedContainer(
-              duration: const Duration(milliseconds: 140),
+              duration: EditorPanelStyle.duration(context),
               height: 44,
               decoration: BoxDecoration(
                 color: selected
@@ -39849,7 +39203,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         final isWav =
             settings.format == _ExportAudioFormat.wav || nativeWavOnly;
         return AnimatedSize(
-          duration: const Duration(milliseconds: 220),
+          duration: EditorPanelStyle.duration(context),
           curve: Curves.easeOutCubic,
           alignment: Alignment.topCenter,
           child: ClipRect(
@@ -39859,7 +39213,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               child: IgnorePointer(
                 ignoring: !_tabletExportAdvancedOpen,
                 child: AnimatedOpacity(
-                  duration: const Duration(milliseconds: 160),
+                  duration: EditorPanelStyle.duration(context),
                   opacity: _tabletExportAdvancedOpen ? 1.0 : 0.0,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -40197,7 +39551,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                   const Spacer(),
                   AnimatedRotation(
                     turns: _tabletExportAdvancedOpen ? 0.5 : 0.0,
-                    duration: const Duration(milliseconds: 180),
+                    duration: EditorPanelStyle.duration(context),
                     curve: Curves.easeOutCubic,
                     child: Icon(Icons.keyboard_arrow_down, color: mutedText),
                   ),
@@ -40239,27 +39593,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         child: Container(
           constraints: const BoxConstraints(minHeight: 58),
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: <Color>[
-                const Color(0xFF123D62).withValues(alpha: 0.78),
-                const Color(0xFF163246).withValues(alpha: 0.70),
-              ],
-            ),
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(
-              color: const Color(0xFF62D8FF).withValues(alpha: 0.20),
-            ),
-            boxShadow: <BoxShadow>[
-              BoxShadow(
-                color: const Color(0xFF06243A).withValues(alpha: 0.28),
-                blurRadius: 18,
-                offset: const Offset(0, 8),
-              ),
-            ],
-          ),
+          decoration: EditorPanelStyle.sectionDecoration(radius: 18),
           child: Row(
             children: [
               Container(
@@ -40324,273 +39658,19 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       required bool expanded,
       required VoidCallback onToggle,
       bool compact = false,
-    }) {
-      final levelLabel = _technicalLevelLabel(peakDb);
-      final levelColor = _technicalLevelColor(peakDb);
-      return LayoutBuilder(
-        builder: (context, constraints) {
-          final narrow =
-              constraints.maxWidth.isFinite && constraints.maxWidth < 250.0;
-          final tight =
-              constraints.maxWidth.isFinite && constraints.maxWidth < 190.0;
-          final horizontalPad = narrow ? 8.0 : 12.0;
-          final iconSize = tight ? 24.0 : (compact ? 26.0 : 30.0);
-          final gap = narrow ? 6.0 : 8.0;
-          final toggleLabel = L10n.translate(
-            context,
-            expanded ? 'Collapse Master Rack' : 'Expand Master Rack',
-          );
-          var hovered = false;
-          var pressed = false;
-
-          return StatefulBuilder(
-            builder: (context, setFooterState) {
-              void setHovered(bool value) {
-                if (hovered == value) return;
-                setFooterState(() {
-                  hovered = value;
-                });
-              }
-
-              void setPressed(bool value) {
-                if (pressed == value) return;
-                setFooterState(() {
-                  pressed = value;
-                });
-              }
-
-              final hoveredOrPressed = hovered || pressed;
-              final surfaceAlpha = expanded
-                  ? (hoveredOrPressed ? 0.32 : 0.28)
-                  : (hoveredOrPressed ? 0.31 : 0.24);
-              final borderColor = expanded
-                  ? const Color(0xFF1194FF)
-                        .withValues(alpha: hoveredOrPressed ? 0.44 : 0.34)
-                  : Colors.white.withValues(
-                      alpha: hoveredOrPressed ? 0.18 : 0.10,
-                    );
-
-              return Semantics(
-                button: true,
-                toggled: expanded,
-                label: toggleLabel,
-                child: MouseRegion(
-                  cursor: SystemMouseCursors.click,
-                  onEnter: (_) => setHovered(true),
-                  onExit: (_) {
-                    setHovered(false);
-                    setPressed(false);
-                  },
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTapDown: (_) => setPressed(true),
-                    onTapUp: (_) => setPressed(false),
-                    onTapCancel: () => setPressed(false),
-                    onTap: onToggle,
-                    onVerticalDragEnd: (_) => setPressed(false),
-                    onVerticalDragCancel: () => setPressed(false),
-                    onVerticalDragUpdate: (details) {
-                      if (details.delta.dy < -2.0 && !expanded) {
-                        onToggle();
-                      } else if (details.delta.dy > 3.0 && expanded) {
-                        onToggle();
-                      }
-                    },
-                    child: AnimatedScale(
-                      duration: const Duration(milliseconds: 100),
-                      curve: Curves.easeOutCubic,
-                      scale: pressed ? 0.992 : 1.0,
-                      child: Stack(
-                        clipBehavior: Clip.none,
-                        children: [
-                          AnimatedContainer(
-                            duration: const Duration(milliseconds: 180),
-                            curve: Curves.easeOutCubic,
-                            padding: EdgeInsets.fromLTRB(
-                              horizontalPad,
-                              compact ? 18 : 20,
-                              horizontalPad,
-                              11,
-                            ),
-                            decoration: BoxDecoration(
-                              color: Color.fromRGBO(95, 108, 126, surfaceAlpha),
-                              borderRadius: BorderRadius.circular(16),
-                              border: Border.all(color: borderColor),
-                              boxShadow: <BoxShadow>[
-                                BoxShadow(
-                                  color: Colors.black.withValues(
-                                    alpha: expanded
-                                        ? 0.28
-                                        : hoveredOrPressed
-                                        ? 0.22
-                                        : 0.18,
-                                  ),
-                                  blurRadius: expanded
-                                      ? 18
-                                      : hoveredOrPressed
-                                      ? 15
-                                      : 12,
-                                  offset: Offset(0, hoveredOrPressed ? 7 : 6),
-                                ),
-                              ],
-                            ),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Row(
-                                  children: [
-                                    if (!tight) ...[
-                                      Container(
-                                        width: iconSize,
-                                        height: iconSize,
-                                        decoration: BoxDecoration(
-                                          color: Colors.white.withValues(
-                                            alpha: hoveredOrPressed
-                                                ? 0.14
-                                                : 0.10,
-                                          ),
-                                          borderRadius: BorderRadius.circular(
-                                            10,
-                                          ),
-                                        ),
-                                        child: Icon(
-                                          Icons.surround_sound_outlined,
-                                          size: compact ? 16 : 18,
-                                          color: Colors.white.withValues(
-                                            alpha: 0.90,
-                                          ),
-                                        ),
-                                      ),
-                                      SizedBox(width: gap),
-                                    ],
-                                    Expanded(
-                                      child: Text(
-                                        L10n.translate(context, 'Master'),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontFamily: 'Pretendard',
-                                          color: Colors.white.withValues(
-                                            alpha: 0.92,
-                                          ),
-                                          fontSize: compact ? 12 : 13,
-                                          fontWeight: FontWeight.w800,
-                                          height: 1.0,
-                                        ),
-                                      ),
-                                    ),
-                                    SizedBox(width: gap),
-                                    Container(
-                                      padding: EdgeInsets.symmetric(
-                                        horizontal: narrow ? 7 : 9,
-                                        vertical: 3.5,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: levelColor.withValues(
-                                          alpha: 0.17,
-                                        ),
-                                        borderRadius: BorderRadius.circular(
-                                          999,
-                                        ),
-                                        border: Border.all(
-                                          color: levelColor.withValues(
-                                            alpha: 0.48,
-                                          ),
-                                        ),
-                                      ),
-                                      child: Text(
-                                        levelLabel,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.fade,
-                                        softWrap: false,
-                                        style: TextStyle(
-                                          fontFamily: 'Pretendard',
-                                          color: levelColor,
-                                          fontSize: compact ? 10.5 : 11,
-                                          fontWeight: FontWeight.w800,
-                                          height: 1.0,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 8),
-                                SizedBox(
-                                  width: double.infinity,
-                                  height: compact ? 26 : 30,
-                                  child: TrackGainStagingDbMeter(
-                                    frame: _meters.master,
-                                    showClipIndicator: false,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          Positioned(
-                            top: -12,
-                            left: 0,
-                            right: 0,
-                            child: Center(
-                              child: Tooltip(
-                                message: toggleLabel,
-                                waitDuration: const Duration(milliseconds: 450),
-                                child: Container(
-                                  width: 36,
-                                  height: 28,
-                                  alignment: Alignment.center,
-                                  decoration: BoxDecoration(
-                                    color: expanded
-                                        ? const Color(0xFFF4F4F4)
-                                              .withValues(alpha: 0.90)
-                                        : const Color.fromRGBO(
-                                            63,
-                                            84,
-                                            104,
-                                            0.96,
-                                          ),
-                                    borderRadius: BorderRadius.circular(999),
-                                    border: Border.all(
-                                      color: expanded
-                                          ? const Color(0xFF1194FF)
-                                                .withValues(alpha: 0.30)
-                                          : Colors.white.withValues(
-                                              alpha: 0.16,
-                                            ),
-                                    ),
-                                    boxShadow: <BoxShadow>[
-                                      BoxShadow(
-                                        color: Colors.black.withValues(
-                                          alpha: 0.24,
-                                        ),
-                                        blurRadius: 10,
-                                        offset: const Offset(0, 4),
-                                      ),
-                                    ],
-                                  ),
-                                  child: Icon(
-                                    expanded
-                                        ? Icons.keyboard_arrow_down_rounded
-                                        : Icons.keyboard_arrow_up_rounded,
-                                    color: expanded
-                                        ? const Color(0xFF15436C)
-                                        : Colors.white.withValues(alpha: 0.88),
-                                    size: 23,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              );
-            },
-          );
-        },
-      );
-    }
+    }) => EditorPanelMasterMeter(
+      title: L10n.translate(context, 'Master'),
+      toggleLabel: L10n.translate(context,
+          expanded ? 'Collapse Master Rack' : 'Expand Master Rack'),
+      levelLabel: _technicalLevelLabel(peakDb),
+      levelColor: _technicalLevelColor(peakDb),
+      expanded: expanded,
+      onToggle: onToggle,
+      meter: TrackGainStagingDbMeter(
+        frame: _meters.master,
+        showClipIndicator: false,
+      ),
+    );
 
     Widget masterRackControlsCard() {
       return Padding(
@@ -40803,43 +39883,18 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           ? 'master'
           : '${_tabletRightPanelTab}_${_containedExportPanelStage.name}';
       return AnimatedSwitcher(
-        duration: const Duration(milliseconds: 220),
-        reverseDuration: const Duration(milliseconds: 190),
-        switchInCurve: Curves.easeOutCubic,
-        switchOutCurve: Curves.easeInCubic,
-        layoutBuilder: (currentChild, previousChildren) {
-          return Stack(
-            fit: StackFit.expand,
-            alignment: Alignment.topCenter,
-            children: <Widget>[
-              ...previousChildren,
-              if (currentChild != null) currentChild,
-            ],
-          );
-        },
-        transitionBuilder: (child, animation) {
-          final curved = CurvedAnimation(
-            parent: animation,
-            curve: Curves.easeOutCubic,
-            reverseCurve: Curves.easeInCubic,
-          );
-          return ClipRect(
-            child: FadeTransition(
-              opacity: curved,
-              child: SizeTransition(
-                sizeFactor: curved,
-                alignment: const AlignmentDirectional(-1.0, -1.0),
-                child: SlideTransition(
-                  position: Tween<Offset>(
-                    begin: const Offset(0, -0.03),
-                    end: Offset.zero,
-                  ).animate(curved),
-                  child: child,
-                ),
-              ),
-            ),
-          );
-        },
+        duration: EditorPanelStyle.duration(context),
+        reverseDuration: EditorPanelStyle.duration(context),
+        switchInCurve: Curves.easeOut,
+        switchOutCurve: Curves.easeIn,
+        layoutBuilder: (currentChild, previousChildren) => Stack(
+          fit: StackFit.expand,
+          alignment: Alignment.topCenter,
+          children: [
+            ...previousChildren,
+            if (currentChild != null) currentChild,
+          ],
+        ),
         child: KeyedSubtree(key: ValueKey<String>(bodyKey), child: panelBody()),
       );
     }
@@ -40990,7 +40045,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               child: Align(
                 alignment: Alignment.centerLeft,
                 child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 90),
+                  duration: EditorPanelStyle.duration(context),
                   curve: Curves.easeOutCubic,
                   width: dragging ? 35 : 34,
                   height: dragging ? 78 : 76,
@@ -41032,80 +40087,19 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               top: 0,
               right: 0,
               bottom: 0,
-              child: Padding(
-                padding: const EdgeInsets.only(right: 0),
-                child: ClipRRect(
-                  borderRadius: const BorderRadius.only(
-                    topLeft: Radius.circular(34),
-                    bottomLeft: Radius.circular(34),
-                  ),
-                  child: BackdropFilter(
-                    filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: surface,
-                        borderRadius: const BorderRadius.only(
-                          topLeft: Radius.circular(34),
-                          bottomLeft: Radius.circular(34),
-                        ),
-                        border: Border(
-                          left: BorderSide(
-                            color: Colors.white.withValues(alpha: 0.10),
-                          ),
-                        ),
-                        boxShadow: const <BoxShadow>[
-                          BoxShadow(
-                            color: Color.fromRGBO(0, 0, 0, 0.25),
-                            blurRadius: 15,
-                            spreadRadius: 8,
-                            offset: Offset.zero,
-                          ),
-                        ],
-                      ),
-                      child: Material(
-                        type: MaterialType.transparency,
-                        child: Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            if (masterPanelActive)
-                              IgnorePointer(
-                                child: DecoratedBox(
-                                  decoration: BoxDecoration(
-                                    gradient: LinearGradient(
-                                      begin: Alignment.topCenter,
-                                      end: Alignment.bottomCenter,
-                                      colors: <Color>[
-                                        const Color(0xFF0E4D72)
-                                            .withValues(alpha: 0.20),
-                                        const Color(0xFF071B2A)
-                                            .withValues(alpha: 0.10),
-                                        Colors.transparent,
-                                      ],
-                                      stops: const <double>[0.0, 0.46, 1.0],
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            Column(
-                              children: [
-                                panelHeader(),
-                                panelSecondaryStrip(),
-                                Expanded(
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 2,
-                                    ),
-                                    child: animatedPanelBody(),
-                                  ),
-                                ),
-                                masterMeterFooter(),
-                              ],
-                            ),
-                          ],
-                        ),
+              child: EditorRightPanelSurface(
+                child: Column(
+                  children: [
+                    panelHeader(),
+                    panelSecondaryStrip(),
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 2),
+                        child: animatedPanelBody(),
                       ),
                     ),
-                  ),
+                    masterMeterFooter(),
+                  ],
                 ),
               ),
             ),
@@ -41718,20 +40712,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     );
   }
 
-  BoxDecoration _dawConnectedShellDecoration({
-    required BorderRadius borderRadius,
-    bool active = false,
-    double inactiveAlpha = 0.16,
-  }) {
-    return BoxDecoration(
-      borderRadius: borderRadius,
-      color: Color.fromRGBO(244, 244, 244, active ? 0.20 : inactiveAlpha),
-      border: Border.all(
-        color: Colors.white.withValues(alpha: active ? 0.14 : 0.10),
-      ),
-    );
-  }
-
   Widget _buildDawConnectedSurface({
     required Widget child,
     required BorderRadius borderRadius,
@@ -41743,39 +40723,22 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }) {
     return ClipRRect(
       borderRadius: borderRadius,
-      clipBehavior: Clip.antiAlias,
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: blur, sigmaY: blur),
-        child: Container(
+      child: EditorWindowDragExclusion(
+        child: GlassContainer(
+          quality: GlassQuality.standard,
+          useOwnLayer: true,
+          clipBehavior: Clip.antiAlias,
+          shape: LiquidRoundedRectangle(borderRadius: borderRadius.topLeft.x),
+          settings: LiquidGlassSettings(
+            glassColor: Color.fromRGBO(
+              244,
+              244,
+              244,
+              active ? .20 : inactiveAlpha,
+            ),
+          ),
           padding: padding,
-          decoration: _dawConnectedShellDecoration(
-            borderRadius: borderRadius,
-            active: active,
-            inactiveAlpha: inactiveAlpha,
-          ),
-          child: Stack(
-            children: [
-              if (showOverlay)
-                Positioned.fill(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: <Color>[
-                          Colors.white.withValues(alpha: active ? 0.10 : 0.07),
-                          Colors.white.withValues(alpha: 0.04),
-                          Colors.transparent,
-                          Colors.black.withValues(alpha: 0.04),
-                        ],
-                        stops: const <double>[0.0, 0.22, 0.72, 1.0],
-                      ),
-                    ),
-                  ),
-                ),
-              Material(type: MaterialType.transparency, child: child),
-            ],
-          ),
+          child: Material(type: MaterialType.transparency, child: child),
         ),
       ),
     );
@@ -41784,10 +40747,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   Widget _buildConnectedTopPopupFrame({
     required Widget child,
     double topInset = 0,
+    bool compactMotion = false,
   }) {
     return Padding(
       padding: EdgeInsets.only(top: topInset),
-      child: child,
+      child: EditorPopupReveal(compactMotion: compactMotion, child: child),
     );
   }
 
@@ -41795,6 +40759,14 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if (!_chatWarm || !_chatExpanded) {
       return const SizedBox.shrink();
     }
+
+    return EditorOverlayAnchorLayout(
+      anchors: [_bottomChatBarAnchorKey, _editorContentStackKey],
+      builder: (_) => _buildAnchoredChatHistoryOverlay(),
+    );
+  }
+
+  Widget _buildAnchoredChatHistoryOverlay() {
 
     final overlayContext = context;
     final tabletDaw = _usesTabletDesktopDawShell(overlayContext);
@@ -41872,22 +40844,36 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         : _kChatHistoryHeight;
     final resizableChatHistory =
         tabletDaw || PlatformCapabilities.current.isDesktop;
+    // A phone's landscape keyboard can leave less space than the normal
+    // history height. Keep its header/Close on screen and let messages scroll
+    // instead of lifting the whole panel above the viewport.
+    final phoneChatHistoryAvailableHeight = math.max(
+      0.0,
+      (stackSize?.height ?? mediaHeight) -
+          chatHistoryBaseBottom - keyboardLift - 8.0,
+    );
     final chatHistoryHeight = resizableChatHistory
         ? (_desktopChatHistoryHeight ?? defaultChatHistoryHeight)
               .clamp(chatHistoryMinHeight, chatHistoryMaxHeight)
               .toDouble()
-        : defaultChatHistoryHeight;
+        : math.min(defaultChatHistoryHeight, phoneChatHistoryAvailableHeight)
+              .toDouble();
     final canClearChatHistory =
         !_isThinking && _chatController.messages.isNotEmpty;
     final canCopyChatHistory = _chatController.messages
         .whereType<TextMessage>()
         .any((message) => message.text.trim().isNotEmpty);
     final compactChatHeaderActions =
-        !PlatformCapabilities.current.isDesktop && !tabletDaw;
+        (!PlatformCapabilities.current.isDesktop && !tabletDaw) ||
+        (useChatBarAnchor && anchoredChatBarRect.width < 480.0) ||
+        MediaQuery.textScalerOf(context).scale(12) > 18;
     final chatHeaderActionGap = compactChatHeaderActions ? 5.0 : 8.0;
 
     return AnimatedPositioned(
-      duration: const Duration(milliseconds: 190),
+      duration: editorChatPositionDuration(
+        context,
+        isDesktop: PlatformCapabilities.current.isDesktop,
+      ),
       curve: Curves.easeOutCubic,
       left: useChatBarAnchor
           ? anchoredChatBarRect.left
@@ -41906,37 +40892,15 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           child: SizedBox(
             height: chatHistoryHeight,
             child: AnimatedContainer(
-              duration: const Duration(milliseconds: 170),
+              duration: MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero : const Duration(milliseconds: 170),
               curve: Curves.easeOutCubic,
               margin: EdgeInsets.symmetric(
                 horizontal: PlatformCapabilities.current.isDesktop || tabletDaw
                     ? 0.0
                     : 12.0,
               ),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(29),
-                child: BackdropFilter(
-                  filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-                  child: Container(
-                    decoration: BoxDecoration(
-                      color: const Color.fromRGBO(
-                        232,
-                        232,
-                        232,
-                        _kChatChromeOpacity,
-                      ),
-                      borderRadius: BorderRadius.circular(29),
-                      border: Border.all(
-                        color: Colors.white.withValues(alpha: 0.12),
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.22),
-                          blurRadius: 18,
-                          offset: const Offset(0, 10),
-                        ),
-                      ],
-                    ),
+              child: EditorChatSurface(
                     child: Column(
                       children: [
                         if (resizableChatHistory)
@@ -41994,7 +40958,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                     fontSize: 13,
                                     fontWeight: FontWeight.w700,
                                     letterSpacing: 0.3,
-                                    color: Colors.white70,
+                                    color: EditorPanelStyle.foreground,
                                   ),
                                 ),
                               ),
@@ -42559,8 +41523,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                         ),
                       ],
                     ),
-                  ),
-                ),
               ),
             ),
           ),
@@ -42583,12 +41545,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     return _isChatTypingActive;
   }
 
-  bool _tabletChatKeyboardBackdropActive(BuildContext overlayContext) {
-    return mixroomUsesTabletLandscapeShell(overlayContext) &&
-        MediaQuery.viewInsetsOf(overlayContext).bottom > 0.0 &&
-        _chatExpanded &&
-        (_chatInputActive || _chatFocusNode.hasFocus);
-  }
 
   static const double _kTabletChatKeyboardGap = 4.0;
 
@@ -42690,7 +41646,24 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }) {
     final BorderRadius buttonRadius = BorderRadius.circular(size / 2);
     final isExportButton = semanticIdentifier == 'daw.export';
+    if (isExportButton && _usesTabletDesktopDawShell(context)) {
+      return EditorToolbarCircle(
+        key: key,
+        label: semanticLabel ?? 'Export',
+        identifier: semanticIdentifier,
+        onTap: onTap,
+        size: size,
+        hitSize: size,
+        selected: active,
+        child: SvgPicture.asset(
+          'assets/daw/editor_export.svg',
+          width: EditorToolbarStyle.exportIconSize,
+          height: EditorToolbarStyle.exportIconSize * (19.995 / 20),
+        ),
+      );
+    }
     final isBackButton = semanticIdentifier == 'daw.navigation.back';
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
     final effectivePressed =
         pressed || (isExportButton && _exportButtonPressed);
     final hoverShadowVisible =
@@ -42705,7 +41678,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           )
         : SizedBox(width: size, height: size, child: child);
     final Widget body = AnimatedContainer(
-      duration: const Duration(milliseconds: 140),
+      duration: _editorMotionDuration(context, 140),
       curve: Curves.easeOutCubic,
       width: size,
       height: size,
@@ -42728,11 +41701,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             : const <BoxShadow>[],
       ),
       child: AnimatedScale(
-        duration: const Duration(milliseconds: 110),
+        duration: _editorMotionDuration(context, 110),
         curve: Curves.easeOutCubic,
-        scale: effectivePressed ? 0.93 : 1.0,
+        scale: effectivePressed && !reduceMotion ? 0.93 : 1.0,
         child: AnimatedOpacity(
-          duration: const Duration(milliseconds: 110),
+          duration: _editorMotionDuration(context, 110),
           curve: Curves.easeOutCubic,
           opacity: effectivePressed ? 0.82 : 1.0,
           child: shell,
@@ -42792,196 +41765,17 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     );
   }
 
-  Widget _buildMacDawBackPill({
-    required double width,
-    required double height,
-    required bool compact,
-  }) {
-    final borderRadius = BorderRadius.circular(height / 2.0);
-    final pressed = _backButtonPressed || _backButtonTapFeedbackActive;
-    final body = _buildDawConnectedSurface(
-      borderRadius: borderRadius,
-      active: false,
-      child: SizedBox(
-        width: width,
-        height: height,
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            SvgPicture.asset(
-              kMixroomDawTopBackIconAsset,
-              width: compact ? 8.0 : 8.5,
-              height: compact ? 13.0 : 14.0,
-            ),
-            if (!compact) ...[
-              const SizedBox(width: 6),
-              Text(
-                L10n.translate(context, 'Back'),
-                style: TextStyle(
-                  fontFamily: 'Pretendard',
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w700,
-                  color: const Color(0xFFF4F4F4).withValues(alpha: 0.88),
-                  height: 1.0,
-                ),
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-    return Semantics(
-      identifier: 'daw.navigation.back',
-      label: L10n.translate(context, 'Back'),
-      button: true,
-      enabled: true,
-      child: Material(
-        type: MaterialType.transparency,
-        child: InkWell(
-          key: _editorBackButtonKey,
-          onTap: _handleBackButtonTap,
-          borderRadius: borderRadius,
-          splashColor: Colors.white.withValues(alpha: 0.18),
-          highlightColor: Colors.white.withValues(alpha: 0.10),
-          hoverColor: Colors.white.withValues(alpha: 0.08),
-          onHover: (hovered) {
-            if (!mounted || _backButtonHovered == hovered) return;
-            setState(() {
-              _backButtonHovered = hovered;
-            });
-          },
-          onHighlightChanged: (value) {
-            if (!mounted || _backButtonPressed == value) return;
-            setState(() {
-              _backButtonPressed = value;
-            });
-          },
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 110),
-            curve: Curves.easeOutCubic,
-            decoration: BoxDecoration(
-              borderRadius: borderRadius,
-              boxShadow: _backButtonHovered
-                  ? <BoxShadow>[
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.24),
-                        blurRadius: 16,
-                        spreadRadius: 2,
-                        offset: const Offset(0, 5),
-                      ),
-                      BoxShadow(
-                        color: Colors.white.withValues(alpha: 0.12),
-                        blurRadius: 10,
-                        spreadRadius: 0,
-                      ),
-                    ]
-                  : const <BoxShadow>[],
-            ),
-            child: AnimatedScale(
-              duration: const Duration(milliseconds: 110),
-              curve: Curves.easeOutCubic,
-              scale: pressed ? 0.97 : 1.0,
-              child: AnimatedOpacity(
-                duration: const Duration(milliseconds: 110),
-                curve: Curves.easeOutCubic,
-                opacity: pressed ? 0.86 : 1.0,
-                child: body,
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildDesktopBackButtonShell(_EditorLayoutSpec layoutSpec) {
-    final BorderRadius borderRadius = BorderRadius.circular(999);
-    final Widget body = _buildDawConnectedSurface(
-      borderRadius: borderRadius,
-      active: false,
-      child: SizedBox(
-        width: 108,
-        height: 34,
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            SvgPicture.asset(
-              kMixroomDawTopBackIconAsset,
-              width: 10,
-              height: 16,
-            ),
-            const SizedBox(width: 8),
-            const Text(
-              'Back',
-              style: TextStyle(
-                fontFamily: 'Pretendard',
-                fontSize: 13.5,
-                fontWeight: FontWeight.w600,
-                color: Color(0xFFF4F4F4),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-    return Semantics(
-      button: true,
-      enabled: true,
-      child: Material(
-        type: MaterialType.transparency,
-        child: InkWell(
-          key: _editorBackButtonKey,
-          onTap: _handleBackButtonTap,
-          borderRadius: borderRadius,
-          splashColor: Colors.white.withValues(alpha: 0.18),
-          highlightColor: Colors.white.withValues(alpha: 0.10),
-          hoverColor: Colors.white.withValues(alpha: 0.08),
-          onHover: (hovered) {
-            if (!mounted || _backButtonHovered == hovered) return;
-            setState(() {
-              _backButtonHovered = hovered;
-            });
-          },
-          onHighlightChanged: (pressed) {
-            if (!mounted || _backButtonPressed == pressed) return;
-            setState(() {
-              _backButtonPressed = pressed;
-            });
-          },
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 110),
-            curve: Curves.easeOutCubic,
-            decoration: BoxDecoration(
-              borderRadius: borderRadius,
-              boxShadow: _backButtonHovered
-                  ? <BoxShadow>[
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.24),
-                        blurRadius: 16,
-                        spreadRadius: 2,
-                        offset: const Offset(0, 5),
-                      ),
-                      BoxShadow(
-                        color: Colors.white.withValues(alpha: 0.12),
-                        blurRadius: 10,
-                        spreadRadius: 0,
-                      ),
-                    ]
-                  : const <BoxShadow>[],
-            ),
-            child: AnimatedScale(
-              duration: const Duration(milliseconds: 110),
-              curve: Curves.easeOutCubic,
-              scale: _backButtonPressed || _backButtonTapFeedbackActive
-                  ? 0.97
-                  : 1.0,
-              child: body,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
+  Widget _buildEditorBackButton() => EditorBackButton(
+    key: _editorBackButtonKey,
+    label: L10n.translate(context, 'Back'),
+    onTap: _handleBackButtonTap,
+    visualSize: !kIsWeb && Platform.isMacOS
+        ? _kMacTopCircleSize
+        : EditorBackButton.size,
+    hitSize: !kIsWeb && Platform.isMacOS
+        ? _kMacTopControlHitHeight
+        : EditorBackButton.size,
+  );
 
   Widget _buildDawTopShareIcon({double size = 16.0}) {
     return SizedBox.square(
@@ -43255,145 +42049,34 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     final panelWidth = _tabletExpandedRightPanelWidthFor(
       MediaQuery.sizeOf(context).width,
     );
-    final compact = TabletDawPanelLayout.usesCompactRightPanelHeader(
-      panelWidth,
-    );
+    final compact = TabletDawPanelLayout.usesCompactRightPanelHeader(panelWidth);
     final selectorWidth =
         width ??
         TabletDawPanelLayout.rightPanelHeaderSelectorWidth(
           panelWidth: panelWidth,
           compact: compact,
         );
-    Widget segment(
-      String label,
-      String tabId, {
-      int flex = 1,
-      required BorderRadius selectedRadius,
-    }) {
-      final selected =
-          !_tabletRightPanelCollapsed && _tabletRightPanelTab == tabId;
-      final translatedLabel = L10n.translate(context, label);
-      final semanticLabel = selected
-          ? 'Hide $translatedLabel panel'
-          : 'Show $translatedLabel panel';
-      return Expanded(
-        flex: flex,
-        child: Semantics(
-          button: true,
-          selected: selected,
-          label: semanticLabel,
-          child: Material(
-            color: Colors.transparent,
-            borderRadius: selectedRadius,
-            clipBehavior: Clip.antiAlias,
-            child: InkWell(
-              borderRadius: selectedRadius,
-              hoverColor: const Color(0xFFF4F4F4).withValues(alpha: 0.13),
-              highlightColor: Colors.white.withValues(alpha: 0.08),
-              splashColor: Colors.white.withValues(alpha: 0.12),
-              onTap: () {
-                if (selected) {
-                  setState(() {
-                    _tabletRightPanelCollapsed = true;
-                    _setMasterMeterExpandedState(false);
-                  });
-                  return;
-                }
-                _selectTabletRightPanelTab(tabId);
-              },
-              child: SizedBox.expand(
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 150),
-                  curve: Curves.easeOutCubic,
-                  margin: EdgeInsets.zero,
-                  decoration: BoxDecoration(
-                    color: selected
-                        ? const Color(0xFFF4F4F4).withValues(alpha: 0.54)
-                        : Colors.transparent,
-                    borderRadius: selectedRadius,
-                    border: selected
-                        ? Border.all(
-                            color: Colors.white.withValues(alpha: 0.26),
-                          )
-                        : null,
-                    boxShadow: selected
-                        ? <BoxShadow>[
-                            BoxShadow(
-                              color: Colors.black.withValues(alpha: 0.12),
-                              blurRadius: 8,
-                              offset: const Offset(0, 2),
-                            ),
-                          ]
-                        : const <BoxShadow>[],
-                  ),
-                  alignment: Alignment.center,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 6),
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Text(
-                        translatedLabel,
-                        maxLines: 1,
-                        softWrap: false,
-                        style: TextStyle(
-                          fontFamily: 'Pretendard',
-                          color: selected
-                              ? const Color(0xFF15436C)
-                              : const Color(0xFFF4F4F4).withValues(alpha: 0.78),
-                          fontSize: compact ? 10.5 : 11.5,
-                          fontWeight: selected
-                              ? FontWeight.w900
-                              : FontWeight.w700,
-                          height: 1.0,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-    }
-
-    return _buildDawConnectedSurface(
-      borderRadius: BorderRadius.circular(24),
-      child: SizedBox(
-        width: selectorWidth,
-        height: 48,
-        child: Row(
-          children: [
-            segment(
-              'Track',
-              'inspector',
-              selectedRadius: const BorderRadius.only(
-                topLeft: Radius.circular(22),
-                bottomLeft: Radius.circular(22),
-              ),
-            ),
-            Container(
-              width: 1,
-              height: 32,
-              color: Colors.white.withValues(alpha: 0.16),
-            ),
-            segment('FX', 'fx', selectedRadius: BorderRadius.zero),
-            Container(
-              width: 1,
-              height: 32,
-              color: Colors.white.withValues(alpha: 0.16),
-            ),
-            segment(
-              'Mix',
-              'mixer',
-              selectedRadius: const BorderRadius.only(
-                topRight: Radius.circular(22),
-                bottomRight: Radius.circular(22),
-              ),
-            ),
-          ],
-        ),
-      ),
+    const tabIds = ['inspector', 'fx', 'mixer'];
+    final selectedIndex = _tabletRightPanelCollapsed
+        ? -1 : tabIds.indexOf(_tabletRightPanelTab);
+    return EditorToolbarPanelTabs(
+      width: selectorWidth,
+      labels: [
+        L10n.translate(context, 'Track'),
+        L10n.translate(context, 'FX'),
+        L10n.translate(context, 'Mix'),
+      ],
+      selectedIndex: selectedIndex < 0 ? null : selectedIndex,
+      onTap: (index) {
+        if (index == selectedIndex) {
+          setState(() {
+            _tabletRightPanelCollapsed = true;
+            _setMasterMeterExpandedState(false);
+          });
+        } else {
+          _selectTabletRightPanelTab(tabIds[index]);
+        }
+      },
     );
   }
 
@@ -43402,173 +42085,51 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         ? 'Untitled Project'
         : _projectName;
     final compact = width < 236.0;
-    final macDesktop = _usesMacNativeWindowControlsInset;
-    const headerHeight = 48.0;
-    final actionSize = compact ? 40.0 : 48.0;
-    final actionSlotWidth = actionSize;
-    final settingsSize = compact ? 40.0 : 48.0;
-    final gap = compact ? 6.0 : 9.0;
-    final trailingInset = compact ? 0.0 : 10.0;
-    final titleSurfaceWidth = math.max(
-      0.0,
-      width - actionSlotWidth - gap - trailingInset,
-    );
-    final titleInset = compact ? 8.0 : 12.0;
-    final macBackPillDownNudge = macDesktop
-        ? ((headerHeight - _kMacDawBackPillHeight) *
-                  _kMacDawBackPillDownNudgeFraction)
-              .clamp(0.0, 5.0)
-              .toDouble()
-        : 0.0;
+    final macDesktop = !kIsWeb && Platform.isMacOS;
+    // macOS already reserves its trailing clearance in the leading header.
+    // Avoid adding another inset when the native-controls slot collapses.
+    final trailingInset = macDesktop || compact ? 0.0 : 10.0;
     return SizedBox(
       width: width,
-      height: headerHeight,
-      child: Row(
-        children: [
-          SizedBox(
-            width: actionSlotWidth,
-            height: headerHeight,
-            child: Align(
-              alignment: Alignment.center,
-              child: macDesktop
-                  ? Transform.translate(
-                      offset: Offset(
-                        _kMacDawBackPillHorizontalNudge,
-                        macBackPillDownNudge,
-                      ),
-                      child: _buildMacDawBackPill(
-                        width: _kMacDawBackPillWidth,
-                        height: _kMacDawBackPillHeight,
-                        compact: true,
-                      ),
-                    )
-                  : _buildTopCircleButtonShell(
-                      key: _editorBackButtonKey,
-                      semanticLabel: L10n.translate(context, 'Back'),
-                      semanticIdentifier: 'daw.navigation.back',
-                      onTap: _handleBackButtonTap,
-                      active: false,
-                      size: actionSize,
-                      showPressFeedback: true,
-                      pressed:
-                          _backButtonPressed || _backButtonTapFeedbackActive,
-                      onHighlightChanged: (pressed) {
-                        if (!mounted || _backButtonPressed == pressed) return;
-                        setState(() {
-                          _backButtonPressed = pressed;
-                        });
-                      },
-                      child: Center(
-                        child: SvgPicture.asset(
-                          kMixroomDawTopBackIconAsset,
-                          width: compact ? 9 : 10,
-                          height: compact ? 16 : 18,
-                        ),
-                      ),
-                    ),
-            ),
-          ),
-          SizedBox(width: gap),
-          SizedBox(
+      height: _tabletDesktopTopBarContentHeight,
+      child: Padding(
+        padding: EdgeInsets.only(right: trailingInset),
+        child: Center(
+          child: EditorProjectHeader(
             key: _projectNamePillKey,
-            width: titleSurfaceWidth,
-            height: headerHeight,
-            child: _buildDawConnectedSurface(
-              borderRadius: BorderRadius.circular(24),
-              active: _isProjectSettingsOpen,
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Padding(
-                      padding: EdgeInsets.only(
-                        left: titleInset,
-                        right: compact ? 4.0 : 6.0,
-                      ),
-                      child: Text(
-                        title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontFamily: 'Pretendard',
-                          color: const Color(0xFFF4F4F4),
-                          fontSize: compact ? 10.6 : 11.6,
-                          fontWeight: FontWeight.w700,
-                          height: 1.0,
-                        ),
-                      ),
-                    ),
-                  ),
-                  Semantics(
-                    identifier: 'daw.project_settings',
-                    label: L10n.translate(context, 'Project Settings'),
-                    button: true,
-                    child: Material(
-                      color: Colors.transparent,
-                      child: InkWell(
-                        key: _projectSettingsButtonKey,
-                        borderRadius: BorderRadius.circular(24),
-                        onTap: () {
-                          _trackUiClick(
-                            controlId: 'project_settings_button',
-                            surface: 'top_bar',
-                            controlType: 'toggle',
-                            value: !_isProjectSettingsOpen,
-                          );
-                          if (_isProjectSettingsOpen) {
-                            unawaited(_closeProjectSettings());
-                            return;
-                          }
-                          _openProjectSettings();
-                        },
-                        child: SizedBox(
-                          width: settingsSize,
-                          height: headerHeight,
-                          child: Center(
-                            child: SvgPicture.asset(
-                              kMixroomDawTopSettingsIconAsset,
-                              width: compact ? 15 : 17,
-                              height: compact ? 15 : 17,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
+            width: math.max(0, width - trailingInset),
+            height: _topControlSurfaceHeight,
+            macOS: macDesktop,
+            // Tablet and desktop share the circular Back + project/settings
+            // hierarchy; native window chrome remains macOS-only.
+            separateBack: true,
+            title: title,
+            backKey: _editorBackButtonKey,
+            settingsKey: _projectSettingsButtonKey,
+            backLabel: L10n.translate(context, 'Back'),
+            settingsLabel: L10n.translate(context, 'Project Settings'),
+            onBack: _handleBackButtonTap,
+            onSettings: () {
+              _trackUiClick(
+                controlId: 'project_settings_button',
+                surface: 'top_bar',
+                controlType: 'toggle',
+                value: !_isProjectSettingsOpen,
+              );
+              if (_isProjectSettingsOpen) {
+                unawaited(_closeProjectSettings());
+                return;
+              }
+              _openProjectSettings();
+            },
           ),
-          if (trailingInset > 0.0) SizedBox(width: trailingInset),
-        ],
+        ),
       ),
     );
   }
 
   Widget _buildTabletLeftDawBackdrop({required double width}) {
-    return IgnorePointer(
-      child: ClipRRect(
-        borderRadius: const BorderRadius.only(
-          topRight: Radius.circular(34),
-          bottomRight: Radius.circular(34),
-        ),
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: _kTabletDawPanelFill,
-            border: Border(
-              right: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
-            ),
-            boxShadow: const <BoxShadow>[
-              BoxShadow(
-                color: Color.fromRGBO(0, 0, 0, 0.25),
-                blurRadius: 15,
-                spreadRadius: 8,
-              ),
-            ],
-          ),
-          child: SizedBox(width: width, height: double.infinity),
-        ),
-      ),
-    );
+    return EditorLeftPanelBackdrop(width: width);
   }
 
   Widget _buildTabletDesktopTopControlPill({
@@ -43586,24 +42147,27 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           compactTablet: compactTablet,
         );
     final pillHeight = heightOverride ?? 48.0;
-    final pillRadius = BorderRadius.circular(embedded ? 0 : pillHeight / 2.0);
+    final toolsInset = embedded && !kIsWeb && Platform.isMacOS
+        ? EditorToolbarStyle.macEmbeddedToolsInset : 0.0;
+    final magnetSlotPadding = embedded && !kIsWeb && Platform.isMacOS
+        ? EditorToolbarStyle.macEmbeddedMagnetSlotPadding(
+            toolbarHeight: EditorToolbarStyle.surfaceHeight(
+              MediaQuery.textScalerOf(context), macOS: true))
+        : EdgeInsets.zero;
     final segmentBasisWidth = math.max(0.0, pillWidth - 2.0);
-    final magnetWidth = TabletDawPanelLayout.topControlMagnetWidth(
-      segmentBasisWidth,
-    );
-    final toolWidth = TabletDawPanelLayout.topControlToolWidth(
-      segmentBasisWidth,
-    );
-    final quantizeWidth = TabletDawPanelLayout.topControlQuantizeWidth(
-      segmentBasisWidth,
-    );
-    Widget divider() {
-      return Container(
-        width: 1,
-        height: compactTablet ? 28 : 30,
-        color: Colors.white.withValues(alpha: 0.14),
-      );
-    }
+    final magnetWidth = embedded
+        ? !kIsWeb && Platform.isMacOS
+            ? EditorToolbarStyle.macEmbeddedMagnetWidth
+            : TabletDawPanelLayout.topControlMagnetWidth(segmentBasisWidth)
+        : compactTablet ? 44.0 : 48.0;
+    final quantizeWidth = embedded
+        ? EditorToolbarStyle.embeddedGridWidth(
+            railWidth: pillWidth, macOS: !kIsWeb && Platform.isMacOS)
+        : 64.0;
+    // Reserve Magnet's clear divider gap outside its interactive surface.
+    // Tool/grid menu anchors remain on the actual controls.
+    final toolWidth = pillWidth - toolsInset * 2 - magnetWidth -
+        magnetSlotPadding.horizontal - quantizeWidth - 2.0;
 
     return AnimatedBuilder(
       animation: Listenable.merge(<Listenable>[
@@ -43613,8 +42177,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       builder: (context, _) {
         final controls = _timelineController.topControlsState;
         final pianoRollGrid = _activePianoRollGridResolution.value;
-        final pianoRollDivisions =
-            _showPianoRoll && controls.gridMode == TimelineGridMode.adaptive
+        final pianoRollDivisions = _showPianoRoll &&
+                controls.gridMode == TimelineGridMode.adaptive
             ? pianoRollGrid?.divisionsPerBar
             : null;
         final rawQuantizeLabel = pianoRollDivisions != null
@@ -43630,197 +42194,185 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             : quantizePrimary.contains('/') || quantizePrimary.contains('T')
             ? 'Beat'
             : '';
-        return Container(
+        return SizedBox(
           width: pillWidth,
           height: pillHeight,
-          clipBehavior: Clip.antiAlias,
-          decoration: BoxDecoration(
-            color: embedded
-                ? const Color(0xFF485660).withValues(alpha: 0.88)
-                : const Color.fromRGBO(244, 244, 244, 0.10),
-            borderRadius: pillRadius,
-            border: embedded
-                ? Border(
-                    right: BorderSide(
-                      color: Colors.white.withValues(alpha: 0.08),
-                    ),
-                    bottom: BorderSide(
-                      color: Colors.white.withValues(alpha: 0.08),
-                    ),
-                  )
-                : Border.all(
-                    color: Colors.white.withValues(
-                      alpha: embedded ? 0.09 : 0.12,
-                    ),
-                  ),
-            boxShadow: embedded
-                ? const <BoxShadow>[]
-                : [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.25),
-                      blurRadius: 15,
-                      spreadRadius: 8,
-                      offset: Offset.zero,
-                    ),
-                  ],
-          ),
-          child: Row(
-            children: [
-              _buildTabletDesktopTopControlButton(
-                height: pillHeight,
-                width: magnetWidth,
-                semanticLabel: L10n.translate(context, 'Snap to grid'),
-                active: controls.magnetEnabled,
-                embedded: embedded,
-                onTap: _timelineController.toggleMagnet,
-                child: SvgPicture.asset(
-                  'assets/magnet-solid-full.svg',
-                  width: 17,
-                  height: 17,
-                  colorFilter: ColorFilter.mode(
-                    controls.magnetEnabled
-                        ? Colors.white.withValues(alpha: 0.90)
-                        : Colors.white.withValues(alpha: 0.78),
-                    BlendMode.srcIn,
-                  ),
-                ),
-              ),
-              divider(),
-              _buildTabletDesktopTopControlButton(
-                key: _tabletTopToolButtonKey,
-                height: pillHeight,
-                width: toolWidth,
-                semanticLabel: L10n.translate(context, 'Timeline tool'),
-                embedded: embedded,
-                onTap: () {
-                  _timelineController.showToolMenu(
-                    anchorRect: _globalAnchorRect(_tabletTopToolButtonKey),
-                  );
-                },
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Transform(
-                      alignment: Alignment.center,
-                      transform: controls.toolIconFlipHorizontally
-                          ? Matrix4.diagonal3Values(-1.0, 1.0, 1.0)
-                          : Matrix4.identity(),
-                      child: Icon(
-                        controls.toolIcon,
-                        color: Colors.white.withValues(alpha: 0.86),
-                        size: 16,
+          child: EditorEditingToolsSurface(
+            embedded: embedded,
+            height: pillHeight,
+            child: Padding(
+              padding: EdgeInsets.symmetric(horizontal: toolsInset),
+              child: Row(
+              children: [
+                Padding(
+                  padding: magnetSlotPadding,
+                  child: _buildTabletDesktopTopControlButton(
+                    height: pillHeight,
+                    width: magnetWidth,
+                    semanticLabel: L10n.translate(context, 'Snap to grid'),
+                    active: controls.magnetEnabled,
+                    leading: true,
+                    embedded: embedded,
+                    onTap: _timelineController.toggleMagnet,
+                    child: SvgPicture.asset(
+                      EditorToolbarStyle.magnetAsset,
+                      width: EditorToolbarStyle.magnetIconSize,
+                      height: EditorToolbarStyle.magnetIconSize,
+                      colorFilter: ColorFilter.mode(
+                        controls.magnetEnabled
+                            ? EditorToolbarStyle.selectedForeground
+                            : Colors.white.withValues(alpha: 0.78),
+                        BlendMode.srcIn,
                       ),
                     ),
-                    const SizedBox(width: 6),
-                    Flexible(
-                      child: Text(
-                        L10n.translate(context, controls.toolLabel),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontFamily: 'Pretendard',
-                          color: Colors.white.withValues(alpha: 0.86),
-                          fontSize: compactTablet ? 11.5 : 12,
-                          fontWeight: FontWeight.w800,
-                          height: 1.0,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 3),
-                    Icon(
-                      Icons.keyboard_arrow_down_rounded,
-                      size: 16,
-                      color: Colors.white.withValues(alpha: 0.58),
-                    ),
-                  ],
-                ),
-              ),
-              divider(),
-              _buildTabletDesktopTopControlButton(
-                key: _tabletTopQuantizeButtonKey,
-                height: pillHeight,
-                width: quantizeWidth,
-                semanticLabel: L10n.translate(context, 'Quantize'),
-                embedded: embedded,
-                onTap: () {
-                  _timelineController.showQuantizeMenu(
-                    anchorRect: _globalAnchorRect(_tabletTopQuantizeButtonKey),
-                  );
-                },
-                child: Padding(
-                  padding: EdgeInsets.only(
-                    left: compactTablet || embedded ? 3 : 5,
-                    right: compactTablet || embedded ? 1 : 3,
                   ),
+                ),
+                EditorEditingToolsDivider(rowHeight: pillHeight),
+                _buildTabletDesktopTopControlButton(
+                  key: _tabletTopToolButtonKey,
+                  height: pillHeight,
+                  width: toolWidth,
+                  semanticLabel: L10n.translate(context, 'Timeline tool'),
+                  embedded: embedded,
+                  onTap: () {
+                    _timelineController.showToolMenu(
+                      anchorRect: _globalAnchorRect(_tabletTopToolButtonKey),
+                    );
+                  },
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Expanded(
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            FittedBox(
-                              fit: BoxFit.scaleDown,
-                              child: Text(
-                                quantizePrimary.isEmpty
-                                    ? rawQuantizeLabel
-                                    : quantizePrimary,
-                                maxLines: 1,
-                                overflow: TextOverflow.visible,
-                                softWrap: false,
-                                style: TextStyle(
-                                  fontFamily: 'Pretendard',
-                                  color: const Color(0xFFF4F4F4),
-                                  fontSize: embedded
-                                      ? 11.5
-                                      : compactTablet
-                                      ? 12.5
-                                      : 13,
-                                  fontWeight: FontWeight.w900,
-                                  height: 1.0,
-                                  fontFeatures: <FontFeature>[
-                                    FontFeature.tabularFigures(),
-                                  ],
-                                ),
-                              ),
-                            ),
-                            if (quantizeSecondary.isNotEmpty) ...[
-                              SizedBox(height: embedded ? 1 : 2),
+                      Transform(
+                        alignment: Alignment.center,
+                        transform: controls.toolIconFlipHorizontally
+                            ? Matrix4.diagonal3Values(-1.0, 1.0, 1.0)
+                            : Matrix4.identity(),
+                        child: Icon(
+                          controls.toolIcon,
+                          color: Colors.white.withValues(alpha: 0.86),
+                          size: 16,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          L10n.translate(context, controls.toolLabel),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontFamily: 'Pretendard',
+                            color: Colors.white.withValues(alpha: 0.86),
+                            fontSize: embedded
+                                ? compactTablet ? 11.5 : 12
+                                : compactTablet ? 13 : 14,
+                            fontWeight: FontWeight.w600,
+                            height: 1.0,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 3),
+                      Icon(
+                        Icons.keyboard_arrow_down_rounded,
+                        size: 16,
+                        color: Colors.white.withValues(alpha: 0.58),
+                      ),
+                    ],
+                  ),
+                ),
+                EditorEditingToolsDivider(rowHeight: pillHeight),
+                _buildTabletDesktopTopControlButton(
+                  key: _tabletTopQuantizeButtonKey,
+                  height: pillHeight,
+                  width: quantizeWidth,
+                  semanticLabel: L10n.translate(context, 'Quantize'),
+                  embedded: embedded,
+                  onTap: () {
+                    _timelineController.showQuantizeMenu(
+                      anchorRect: _globalAnchorRect(_tabletTopQuantizeButtonKey),
+                    );
+                  },
+                  child: embedded && !kIsWeb && Platform.isMacOS
+                      ? EditorToolbarGridValue(
+                          primary: quantizePrimary.isEmpty
+                              ? rawQuantizeLabel : quantizePrimary,
+                          secondary: quantizeSecondary,
+                        )
+                      : Padding(
+                    padding: EdgeInsets.only(
+                      left: compactTablet || embedded ? 3 : 5,
+                      right: compactTablet || embedded ? 1 : 3,
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Expanded(
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
                               FittedBox(
                                 fit: BoxFit.scaleDown,
                                 child: Text(
-                                  quantizeSecondary,
+                                  quantizePrimary.isEmpty
+                                      ? rawQuantizeLabel
+                                      : quantizePrimary,
                                   maxLines: 1,
                                   overflow: TextOverflow.visible,
                                   softWrap: false,
                                   style: TextStyle(
                                     fontFamily: 'Pretendard',
-                                    color: Colors.white.withValues(alpha: 0.58),
+                                    color: const Color(0xFFF4F4F4),
                                     fontSize: embedded
-                                        ? 8.2
+                                        ? 11.5
                                         : compactTablet
-                                        ? 9
-                                        : 9.5,
-                                    fontWeight: FontWeight.w800,
+                                        ? 13
+                                        : 14,
+                                    fontWeight: FontWeight.w600,
                                     height: 1.0,
+                                    fontFeatures: <FontFeature>[
+                                      FontFeature.tabularFigures(),
+                                    ],
                                   ),
                                 ),
                               ),
+                              if (quantizeSecondary.isNotEmpty) ...[
+                                SizedBox(height: embedded ? 1 : 2),
+                                FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text(
+                                    quantizeSecondary,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.visible,
+                                    softWrap: false,
+                                    style: TextStyle(
+                                      fontFamily: 'Pretendard',
+                                      color: Colors.white.withValues(alpha: 0.70),
+                                      fontSize: embedded
+                                          ? 8.2
+                                          : compactTablet
+                                          ? 9
+                                          : 9.5,
+                                      fontWeight: FontWeight.w400,
+                                      height: 1.0,
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ],
-                          ],
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 1),
-                      Icon(
-                        Icons.keyboard_arrow_down_rounded,
-                        size: compactTablet ? 14 : 15,
-                        color: Colors.white.withValues(alpha: 0.62),
-                      ),
-                    ],
+                        const SizedBox(width: 1),
+                        Icon(
+                          Icons.keyboard_arrow_down_rounded,
+                          size: compactTablet ? 14 : 15,
+                          color: Colors.white.withValues(alpha: 0.62),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
+              ],
               ),
-            ],
+            ),
           ),
         );
       },
@@ -43836,6 +42388,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     required VoidCallback onTap,
     bool active = false,
     bool embedded = false,
+    bool leading = false,
   }) {
     final themedChild = IconTheme.merge(
       data: IconThemeData(
@@ -43852,13 +42405,27 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         child: child,
       ),
     );
-    return _TabletDesktopTopControlButtonShell(
+    return EditorToolbarSegment(
       key: key,
       width: width,
       height: height,
-      semanticLabel: semanticLabel,
-      active: active,
-      embedded: embedded,
+      label: semanticLabel,
+      selected: active,
+      radius: !embedded && leading
+          ? BorderRadius.horizontal(
+              left: Radius.circular(height / 2),
+              right: const Radius.circular(10),
+            )
+          : BorderRadius.circular(embedded
+              ? leading ? EditorToolbarStyle.embeddedMagnetRadius : 3
+              : 12),
+      interactionRadius: embedded
+          ? leading ? EditorToolbarStyle.embeddedMagnetRadius : 0
+          : 12,
+      contentInset: embedded ? 3 : 4,
+      contentPadding: embedded && leading
+          ? EditorToolbarStyle.embeddedMagnetPadding
+          : null,
       onTap: onTap,
       child: themedChild,
     );
@@ -43869,87 +42436,18 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     required String total,
     required Size analyzerSize,
   }) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final availableWidth = constraints.maxWidth;
-        final compact = TabletDawPanelLayout.usesCompactTopBar(availableWidth);
-        final gap = TabletDawPanelLayout.topBarGap(compact: compact);
-        final showControlPill = !_usesTabletDesktopDawShell(context);
-        final compactTablet =
-            _usesTabletDesktopDawShell(context) &&
-            MediaQuery.sizeOf(context).width < 1100.0;
-        final controlPillWidth = TabletDawPanelLayout.topBarControlPillWidth(
-          compactTablet: compactTablet,
-        );
-        final tempoPillWidth = TabletDawPanelLayout.topBarTempoPillWidth(
-          compactTablet: compactTablet,
-        );
-        final minAnalyzerWidth = TabletDawPanelLayout.topBarMinAnalyzerWidth(
-          compact: compact,
-        );
-        final fixedWithoutAnalyzer =
-            (showControlPill ? controlPillWidth + gap : 0.0) + tempoPillWidth;
-        final analyzerCanFit =
-            !availableWidth.isFinite ||
-            availableWidth >= fixedWithoutAnalyzer + gap + minAnalyzerWidth;
-        final showAnalyzer =
-            PlatformCapabilities.current.isDesktop || analyzerCanFit;
-        final requiredFixedWidth =
-            fixedWithoutAnalyzer + (showAnalyzer ? gap : 0);
-        final pillScale = !availableWidth.isFinite || requiredFixedWidth <= 0
-            ? 1.0
-            : math.min(1.0, availableWidth / requiredFixedWidth);
-        final fixedPillScale =
-            analyzerCanFit || PlatformCapabilities.current.isDesktop
-            ? 1.0
-            : pillScale;
-        final fixedGap = gap * fixedPillScale;
-        return Row(
-          children: [
-            if (showControlPill) ...[
-              SizedBox(
-                width: controlPillWidth * fixedPillScale,
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: _buildTabletDesktopTopControlPill(),
-                  ),
-                ),
-              ),
-              SizedBox(width: fixedGap),
-            ],
-            SizedBox(
-              width: tempoPillWidth * fixedPillScale,
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: _buildTabletCenterTempoPill(
-                    current: current,
-                    total: total,
-                  ),
-                ),
-              ),
-            ),
-            if (showAnalyzer) ...[
-              SizedBox(width: fixedGap),
-              Expanded(
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(
-                    minWidth: minAnalyzerWidth,
-                    maxHeight: analyzerSize.height,
-                  ),
-                  child: SizedBox(
-                    height: analyzerSize.height,
-                    child: _TopBarMasterVisualizer(meters: _meters),
-                  ),
-                ),
-              ),
-            ],
-          ],
-        );
-      },
+    return EditorToolbarMonitorGroup(
+      compactTablet: MediaQuery.sizeOf(context).width < 1100.0,
+      height: analyzerSize.height,
+      analyzer: EditorMasterOutputVisualizer(
+        meters: _meters,
+        active: _isPlaying || _isRecording || _isMidiClipRecording,
+      ),
+      tempoBuilder: (compact, _) => _buildTabletCenterTempoPill(
+        current: current,
+        total: total,
+        compactOverride: compact,
+      ),
     );
   }
 
@@ -43959,6 +42457,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }) {
     final pillWidth = math.max(0.0, panelWidth).toDouble();
     if (pillWidth <= 0.0) return const SizedBox.shrink();
+    // The tools and ruler share one compact row, with no empty strip below.
     final pillHeight = _tabletTimelineRulerHeight;
     const pillLeft = 0.0;
     final pillTop = topBarReservedHeight;
@@ -43980,13 +42479,14 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   Widget _buildTabletCenterTempoPill({
     required String current,
     required String total,
+    bool? compactOverride,
   }) {
     final keyLabel = _projectKey.isEmpty
         ? L10n.translate(context, 'No key')
         : projectKeyShortLabel(_projectKey);
-    final compactTablet =
-        _usesTabletDesktopDawShell(context) &&
-        MediaQuery.sizeOf(context).width < 1100.0;
+    final compactTablet = compactOverride ??
+        (_usesTabletDesktopDawShell(context) &&
+            MediaQuery.sizeOf(context).width < 1100.0);
     final pillWidth = TabletDawPanelLayout.topBarTempoPillWidth(
       compactTablet: compactTablet,
     );
@@ -43999,69 +42499,32 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       required double width,
       bool emphasize = false,
     }) {
-      return SizedBox(
+      return EditorToolbarValue(
+        primary: primary,
+        secondary: secondary,
         width: width,
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            FittedBox(
-              fit: BoxFit.scaleDown,
-              child: SizedBox(
-                width: math.max(0.0, width - 10.0),
-                child: Text(
-                  primary,
-                  maxLines: 1,
-                  overflow: TextOverflow.visible,
-                  softWrap: false,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontFamily: 'Pretendard',
-                    color: const Color(0xFFF4F4F4),
-                    fontSize: emphasize ? 17 : 16,
-                    fontWeight: FontWeight.w800,
-                    height: 1.0,
-                    fontFeatures: const <FontFeature>[
-                      FontFeature.tabularFigures(),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(height: 3),
-            FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text(
-                secondary,
-                maxLines: 1,
-                style: TextStyle(
-                  fontFamily: 'Pretendard',
-                  color: Colors.white.withValues(alpha: 0.58),
-                  fontSize: 10.5,
-                  fontWeight: FontWeight.w600,
-                  height: 1.0,
-                ),
-              ),
-            ),
-          ],
-        ),
+        height: 48,
+        primarySize: emphasize ? 17 : 16,
+        secondarySize: 10.5,
       );
     }
 
-    Widget divider() {
-      return Container(
-        width: 1,
-        height: 34,
-        color: Colors.white.withValues(alpha: 0.16),
-      );
-    }
+    Widget divider() => const SizedBox(
+      width: 1,
+      height: 34,
+      child: ColoredBox(color: Color.fromRGBO(255, 255, 255, .16)),
+    );
 
     return Semantics(
       identifier: 'daw.tempo_settings',
       label: L10n.translate(context, 'Tempo and time settings'),
       button: true,
-      child: GestureDetector(
+      child: EditorToolbarAction(
         key: _tempoButtonKey,
-        behavior: HitTestBehavior.opaque,
+        label: L10n.translate(context, 'Tempo and time settings'),
+        width: pillWidth,
+        height: 48,
+        radius: 24,
         onTap: () {
           final willOpen = _activeTopPopup != _TopPopupType.tempo;
           _trackUiClick(
@@ -44073,11 +42536,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           _toggleTopPopup(_TopPopupType.tempo);
         },
         onLongPress: _promptTempoInput,
-        child: _buildDawConnectedSurface(
-          borderRadius: BorderRadius.circular(24),
-          active: _showTempoRollDown,
-          inactiveAlpha: 0.20,
-          child: SizedBox(
+        child: SizedBox(
             key: _toolbarPillKey,
             width: pillWidth,
             height: 48,
@@ -44105,7 +42564,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               ],
             ),
           ),
-        ),
       ),
     );
   }
@@ -44119,12 +42577,15 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     final usesTabletDawLayout = _usesTabletDesktopDawShell(context);
     final usesTabletDesktopDawLayout = usesTabletDawLayout;
     final availableWidth = MediaQuery.sizeOf(context).width;
-    final tabletSidePanelWidth = TabletDawPanelLayout.expandedLeftPanelWidth(
-      availableWidth: availableWidth,
-    );
+    final tabletSidePanelWidth = _tabletLeftPanelWidthFor(availableWidth);
+    final projectHeaderLeftShift = isMacDesktop && usesTabletDawLayout
+        ? EditorToolbarStyle.macProjectHeaderLeftShift
+        : 0.0;
     final topBarPadding = usesTabletDawLayout
         ? EdgeInsets.fromLTRB(
-            12.0,
+            // Traffic lights are above the toolbar now; retain a normal inset
+            // instead of the old vertical-native-slot compensation.
+            isMacDesktop ? EditorToolbarStyle.macProjectControlGap : 12.0,
             _tabletDesktopTopBarTopInset,
             layoutSpec.topBarPadding.right,
             TabletDawPanelLayout.topBarTabletBottomInset,
@@ -44132,12 +42593,15 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         : layoutSpec.topBarPadding;
     final showMasterAnalyzer =
         PlatformCapabilities.current.isDesktop || usesTabletDawLayout;
-    final analyzerSize = PlatformCapabilities.current.isDesktop
+    final analyzerSize = isMacDesktop
+        ? const Size(276, _kMacTopControlHeight)
+        : PlatformCapabilities.current.isDesktop
         ? const Size(276, 58)
         : const Size(252, 48);
     final tabletProjectHeaderWidth = math.max(
       0.0,
-      tabletSidePanelWidth - topBarPadding.left,
+      // Preserve the tile width while moving its right edge off the rail edge.
+      tabletSidePanelWidth - topBarPadding.left - projectHeaderLeftShift,
     );
     final currentLabel = _formatDuration(currentClock);
     final totalLabel = _formatDuration(_audioOnlyOverallDuration);
@@ -44153,44 +42617,20 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               : CrossAxisAlignment.center,
           children: [
             usesTabletDawLayout
-                ? _buildTabletProjectHeader(width: tabletProjectHeaderWidth)
-                : isMacDesktop
-                ? Padding(
-                    padding: const EdgeInsets.only(top: 18),
-                    child: SizedBox(
-                      width: 116,
-                      child: Align(
-                        alignment: Alignment.topLeft,
-                        child: _buildDesktopBackButtonShell(layoutSpec),
-                      ),
-                    ),
+                ? EditorLeadingHeader(
+                    width: tabletProjectHeaderWidth,
+                    height: _tabletDesktopTopBarContentHeight,
+                    centerFromTop: topBarPadding.top +
+                        (_tabletDesktopTopBarContentHeight / 2),
+                    // Native controls now live in the separate macOS strip.
+                    showNativeControls: false,
+                    headerBuilder: (width) =>
+                        _buildTabletProjectHeader(width: width),
                   )
-                : _buildTopCircleButtonShell(
-                    key: _editorBackButtonKey,
-                    semanticLabel: L10n.translate(context, 'Back'),
-                    semanticIdentifier: 'daw.navigation.back',
-                    onTap: _handleBackButtonTap,
-                    active: false,
-                    size: layoutSpec.topBarActionButtonSize,
-                    showPressFeedback: true,
-                    pressed: _backButtonPressed || _backButtonTapFeedbackActive,
-                    onHighlightChanged: (pressed) {
-                      if (!mounted || _backButtonPressed == pressed) return;
-                      setState(() {
-                        _backButtonPressed = pressed;
-                      });
-                    },
-                    child: Center(
-                      child: SvgPicture.asset(
-                        kMixroomDawTopBackIconAsset,
-                        width: 10,
-                        height: 18,
-                      ),
-                    ),
-                  ),
+                : _buildEditorBackButton(),
             SizedBox(
               width: usesTabletDawLayout
-                  ? TabletDawPanelLayout.topBarProjectGap
+                  ? TabletDawPanelLayout.topBarProjectGap + projectHeaderLeftShift
                   : layoutSpec.topBarClusterGap,
             ),
             Expanded(
@@ -44221,14 +42661,18 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                           SizedBox(
                             width: analyzerSize.width,
                             height: analyzerSize.height,
-                            child: _TopBarMasterVisualizer(meters: _meters),
+                            child: EditorMasterOutputVisualizer(
+                              meters: _meters,
+                              active: _isPlaying || _isRecording || _isMidiClipRecording,
+                            ),
                           ),
                         ],
                       ],
                     ),
             ),
             if (!usesTabletDawLayout || _tabletRightPanelCollapsed)
-              SizedBox(width: layoutSpec.topBarClusterGap * 0.8),
+              SizedBox(width: usesTabletDawLayout
+                  ? TabletDawPanelLayout.topBarTrailingGap : layoutSpec.topBarClusterGap * 0.8),
             if (!usesTabletDawLayout || _tabletRightPanelCollapsed)
               FittedBox(
                 fit: BoxFit.scaleDown,
@@ -44273,11 +42717,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                             }
                             _openTabletExportPanel();
                           },
-                          active:
-                              _isExportSheetOpen ||
-                              _tabletRightPanelTab == 'export' ||
-                              _containedExportPanelStage !=
-                                  _ContainedExportPanelStage.idle,
+                          active: _isTabletExportControlActive,
                           size: layoutSpec.topBarActionButtonSize,
                           child: Center(child: _buildDawTopShareIcon()),
                         ),
@@ -44360,27 +42800,23 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           clearGapAboveTimeline: _timelineScrollbarClearGap,
         );
         if (lane.height <= 0.0) return const SizedBox.shrink();
-        final thumbHeight = math.min(state.thumbHeight, lane.height);
-        final trackHeight = math.min(state.trackHeight, lane.height);
-        final thumbTop = (lane.height - thumbHeight) / 2.0;
-        final trackTop = (lane.height - trackHeight) / 2.0;
-        final active = state.dragging;
-        final resizing = state.resizeStartActive || state.resizeEndActive;
-        final thumbColor = const Color(0xFFE4E7EA)
-            .withValues(alpha: active ? 0.72 : 0.40);
-        final activeColor = const Color(0xFF7FC9E5);
-        final resizeColor = const Color(0xFFFFC66D);
-        final stateColor = resizing ? resizeColor : activeColor;
-        final borderColor = active
-            ? stateColor.withValues(alpha: resizing ? 0.66 : 0.52)
-            : Colors.white.withValues(alpha: 0.08);
         final semanticStep = math.max(48.0, state.viewportWidth * 0.12);
+        final semanticTravel = math.max(
+          0.0,
+          state.viewportWidth - state.endInset - state.trailingInset - state.thumbWidth,
+        );
+        final semanticPosition = semanticTravel == 0
+            ? 0
+            : ((state.thumbLeft - state.endInset) / semanticTravel * 100)
+                .clamp(0.0, 100.0).round();
+        final hitHeight = lane.height;
         bool thumbContains(double localX) {
           return localX >= state.thumbLeft &&
               localX <= state.thumbLeft + state.thumbWidth;
         }
 
         return Positioned(
+          key: const ValueKey('editor_horizontal_scrollbar_overlay'),
           left: state.headerWidth,
           right: rightInset,
           top: lane.top,
@@ -44388,6 +42824,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           child: Semantics(
             slider: true,
             label: L10n.translate(context, 'Timeline scrollbar'),
+            value: '$semanticPosition%',
             increasedValue: L10n.translate(context, 'Scroll timeline right'),
             decreasedValue: L10n.translate(context, 'Scroll timeline left'),
             onIncrease: () {
@@ -44456,88 +42893,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                   _timelineHorizontalScrollbarPointerCaptured = false;
                   _timelineController.endHorizontalScrollbarDrag();
                 },
-                child: Stack(
-                  alignment: Alignment.centerLeft,
-                  clipBehavior: Clip.hardEdge,
-                  children: [
-                    Positioned(
-                      left: state.endInset,
-                      right: state.endInset,
-                      top: trackTop,
-                      height: trackHeight,
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: active
-                              ? stateColor.withValues(alpha: 0.12)
-                              : const Color(0xFF0A1521).withValues(alpha: 0.17),
-                          borderRadius: BorderRadius.circular(999),
-                          border: Border.all(
-                            color: active
-                                ? stateColor.withValues(alpha: 0.20)
-                                : Colors.white.withValues(alpha: 0.06),
-                            width: 0.8,
-                          ),
-                        ),
-                      ),
-                    ),
-                    Positioned(
-                      left: state.thumbLeft,
-                      top: thumbTop,
-                      width: state.thumbWidth,
-                      height: thumbHeight,
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 110),
-                        decoration: BoxDecoration(
-                          color: thumbColor,
-                          borderRadius: BorderRadius.circular(24),
-                          border: Border.all(
-                            color: borderColor,
-                            width: active ? 1.0 : 0.6,
-                          ),
-                          boxShadow: <BoxShadow>[
-                            BoxShadow(
-                              color: active
-                                  ? stateColor.withValues(
-                                      alpha: resizing ? 0.24 : 0.16,
-                                    )
-                                  : Colors.black.withValues(alpha: 0.14),
-                              blurRadius: resizing ? 15 : (active ? 11 : 4),
-                              offset: const Offset(0, 1),
-                            ),
-                          ],
-                        ),
-                        child: Row(
-                          children: [
-                            _TimelineHorizontalScrollbarEndCap(
-                              active: state.resizeStartActive,
-                              resizing: resizing,
-                            ),
-                            Expanded(
-                              child: Center(
-                                child: Container(
-                                  width: math.max(
-                                    12.0,
-                                    state.thumbWidth * 0.34,
-                                  ),
-                                  height: 2,
-                                  decoration: BoxDecoration(
-                                    color: const Color(
-                                      0xFF15436C,
-                                    ).withValues(alpha: active ? 0.34 : 0.20),
-                                    borderRadius: BorderRadius.circular(99),
-                                  ),
-                                ),
-                              ),
-                            ),
-                            _TimelineHorizontalScrollbarEndCap(
-                              active: state.resizeEndActive,
-                              resizing: resizing,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
+                child: EditorTimelineScrollbar(
+                  thumbLeft: state.thumbLeft,
+                  thumbWidth: state.thumbWidth,
+                  endInset: state.endInset,
+                  trailingInset: state.trailingInset,
+                  hitHeight: hitHeight,
+                  active: state.dragging,
                 ),
               ),
             ),
@@ -44577,18 +42939,22 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       );
       overlayChild = AnimatedSlide(
         offset: retracted ? const Offset(0, 1) : Offset.zero,
-        duration: kSampleBrowserDragRetractDuration,
+        duration: MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : kSampleBrowserDragRetractDuration,
         curve: Curves.easeOutCubic,
         child: AnimatedOpacity(
           opacity: retracted ? 0 : 1,
-          duration: kSampleBrowserDragRetractDuration,
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : kSampleBrowserDragRetractDuration,
           curve: Curves.easeOutCubic,
           child: overlayChild,
         ),
       );
     }
     return AnimatedPositioned(
-      duration: const Duration(milliseconds: 190),
+      duration: _editorMotionDuration(context, 190),
       curve: Curves.easeOutCubic,
       left: _kOverlayPanelHorizontalInset,
       right: _kOverlayPanelHorizontalInset,
@@ -44603,7 +42969,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     required bool usesTabletDawLayout,
     required double keyboardLift,
   }) {
-    if (!usesTabletDawLayout) return const SizedBox.shrink();
+    if (!usesTabletDawLayout && !_sampleBrowserVisible) {
+      return const SizedBox.shrink();
+    }
 
     final mediaSize = MediaQuery.sizeOf(overlayContext);
     final desktopEdgeInset = PlatformCapabilities.current.isDesktop ? 8.0 : 0.0;
@@ -44727,7 +43095,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                     },
                   ),
                 ),
-        if (_showPianoRoll)
+        if (_showPianoRoll && usesTabletDawLayout)
           Builder(
             builder: (panelContext) {
               final idx = _activeMidiClipEditorIndex();
@@ -44923,7 +43291,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             ),
           ),
           Expanded(
-            child: GestureDetector(
+            child: Semantics(
+              identifier: 'daw.tempo_settings',
+              label: L10n.translate(context, 'Tempo and time settings'),
+              button: true,
+              child: GestureDetector(
               key: _tempoButtonKey,
               behavior: HitTestBehavior.opaque,
               onTap: () {
@@ -45011,6 +43383,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                 ),
               ),
             ),
+            ),
           ),
           Container(
             width: 1,
@@ -45030,7 +43403,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               HaloKey('tutorial:master_button'),
             ],
             borderRadius: BorderRadius.circular(24),
-            child: Material(
+            child: Semantics(
+              identifier: 'daw.master_settings',
+              label: L10n.translate(context, 'Master effects'),
+              button: true,
+              child: Material(
               color: Colors.transparent,
               child: InkWell(
                 key: _masterPluginsButtonKey,
@@ -45076,6 +43453,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                 ),
               ),
             ),
+            ),
           ),
         ],
       ),
@@ -45107,7 +43485,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     final showAudioRouting =
         PlatformCapabilities.current.isDesktop ||
         mixroomUsesTabletLandscapeShell(context);
-    setState(() {
+    _refreshAudioEditorView(() {
       _projectSettingsDraftName = _projectName;
       _setActiveTopPopup(_TopPopupType.projectSettings);
     });
@@ -45135,7 +43513,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     await _commitProjectSettingsName();
     _projectSettingsStateSetter = null;
     if (!mounted) return;
-    setState(() {
+    _refreshAudioEditorView(() {
       if (_isProjectSettingsOpen) {
         _setActiveTopPopup(_TopPopupType.none);
       }
@@ -45176,262 +43554,216 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       left: popupLayout.left,
       child: IgnorePointer(
         ignoring: !_isProjectSettingsOpen,
-        child: AnimatedOpacity(
-          duration: const Duration(milliseconds: 140),
-          opacity: _isProjectSettingsOpen ? 1.0 : 0.0,
-          child: AnimatedSlide(
-            duration: const Duration(milliseconds: 160),
-            curve: Curves.easeOutCubic,
-            offset: _isProjectSettingsOpen
-                ? Offset.zero
-                : const Offset(0, -0.04),
-            child: Center(
-              child: TweenAnimationBuilder<double>(
-                duration: const Duration(milliseconds: 170),
-                curve: Curves.easeOutCubic,
-                tween: Tween<double>(
-                  begin: 0.985,
-                  end: _isProjectSettingsOpen ? 1.0 : 0.985,
+        child: Center(
+          child: _buildConnectedTopPopupFrame(
+            compactMotion: true,
+            child: SizedBox(
+              key: _projectSettingsDialogKey,
+              width: popupLayout.width,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: math.min(
+                    428,
+                    math.max(
+                      80,
+                      MediaQuery.sizeOf(context).height -
+                          MediaQuery.viewInsetsOf(context).bottom -
+                          popupLayout.top -
+                          16,
+                    ),
+                  ),
                 ),
-                builder: (context, value, child) {
-                  return Transform.scale(
-                    scale: value,
-                    alignment: Alignment.topCenter,
-                    child: child,
-                  );
-                },
-                child: _buildConnectedTopPopupFrame(
-                  child: SizedBox(
-                    key: _projectSettingsDialogKey,
-                    width: popupLayout.width,
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxHeight: 428),
-                      child: _buildDawConnectedSurface(
-                        borderRadius: BorderRadius.circular(29),
-                        padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
-                        active: true,
-                        showOverlay: false,
-                        child: SingleChildScrollView(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              Text(
-                                L10n.translate(context, 'Project Settings'),
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(
-                                  fontFamily: 'Pretendard',
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w600,
-                                  color: Color(0xFFF4F4F4),
-                                  letterSpacing: -0.2,
+                child: EditorPopupSurface(
+                  child: EditorPopupScrollView(
+                    child: StatefulBuilder(
+                      builder: (context, setPanelState) {
+                        // Device discovery and control edits update only this
+                        // panel, not the timeline and its glass toolbar.
+                        _projectSettingsStateSetter = setPanelState;
+                        return Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Text(
+                              L10n.translate(context, 'Project Settings'),
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                fontFamily: 'Pretendard',
+                                fontSize: 15,
+                                fontWeight: FontWeight.w600,
+                                color: Color(0xFFF4F4F4),
+                                letterSpacing: -0.2,
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            if (PlatformCapabilities.current.isDesktop &&
+                                _compatibilityAudioRequired &&
+                                !_compatibilityAudioCurrent) ...[
+                              _buildCompatibilityVersionLauncher(),
+                              const SizedBox(height: 10),
+                            ],
+                            if (showAudioRoutingLauncher) ...[
+                              _buildAudioRoutingLauncher(),
+                              const SizedBox(height: 10),
+                            ],
+                            TextFormField(
+                              key: _projectSettingsNameFieldKey,
+                              initialValue: _projectSettingsDraftName,
+                              textInputAction: TextInputAction.done,
+                              onChanged: (value) {
+                                _projectSettingsDraftName = value;
+                              },
+                              onFieldSubmitted: (_) {
+                                unawaited(_commitProjectSettingsName());
+                              },
+                              onTapOutside: (_) {
+                                FocusScope.of(context).unfocus();
+                                unawaited(_commitProjectSettingsName());
+                              },
+                              style: const TextStyle(
+                                fontFamily: 'Pretendard',
+                                color: Color(0xFFF4F4F4),
+                                fontSize: 15,
+                                fontWeight: FontWeight.w600,
+                              ),
+                              decoration: _projectSettingsFieldDecoration(
+                                labelText: L10n.translate(
+                                  context,
+                                  'Project Name',
                                 ),
                               ),
-                              const SizedBox(height: 10),
-                              if (PlatformCapabilities.current.isDesktop &&
-                                  _compatibilityAudioRequired &&
-                                  !_compatibilityAudioCurrent) ...[
-                                _buildCompatibilityVersionLauncher(),
-                                const SizedBox(height: 10),
+                            ),
+                            const SizedBox(height: 10),
+                            if (showInlineAudioRouting) ...[
+                              _buildInputSelector(),
+                              if (_shouldShowInputChannelRouteSelector()) ...[
+                                const SizedBox(height: 9),
+                                _buildInputChannelRouteSelector(),
                               ],
-                              if (showAudioRoutingLauncher) ...[
-                                _buildAudioRoutingLauncher(),
-                                const SizedBox(height: 10),
+                              const SizedBox(height: 9),
+                              _buildOutputSelector(),
+                              if (_supportsDawAudioEngineDeviceSettings) ...[
+                                const SizedBox(height: 9),
+                                _buildDawAudioEngineSettingsControls(),
                               ],
-                              TextFormField(
-                                key: _projectSettingsNameFieldKey,
-                                initialValue: _projectSettingsDraftName,
-                                textInputAction: TextInputAction.done,
-                                onChanged: (value) {
-                                  _projectSettingsDraftName = value;
+                              if (_supportsNativeBluetoothMonitorPolicy() &&
+                                  (_audioRouteInfo.isBluetoothOutput ||
+                                      _audioRouteInfo.inputIsBluetoothHeadset ||
+                                      _allowedBluetoothMicKeys.isNotEmpty)) ...[
+                                const SizedBox(height: 9),
+                                _buildBluetoothRecordingPolicyCard(),
+                              ],
+                              const SizedBox(height: 9),
+                            ],
+                            _buildCrossfadeModeSelector(),
+                            const SizedBox(height: 9),
+                            _buildTimelineBehaviorSettings(),
+                            const SizedBox(height: 9),
+                            _buildMetronomeToggle(),
+                            const SizedBox(height: 9),
+                            _buildMetronomeVolumeSlider(),
+                            if (_canShowProducerCaptureUiSetting) ...[
+                              const SizedBox(height: 9),
+                              _buildProducerCaptureUiToggle(),
+                            ],
+                            if (showRecoveryLauncher) ...[
+                              const SizedBox(height: 9),
+                              _buildProjectRecoveryLauncher(),
+                            ],
+                            if (PlatformCapabilities.current.isDesktop) ...[
+                              const SizedBox(height: 9),
+                              _buildDesktopKeyboardMidiToggle(),
+                              const SizedBox(height: 9),
+                              _buildDesktopSpacebarStopToggle(),
+                              const SizedBox(height: 9),
+                              _buildDesktopFollowPlayheadToggle(),
+                              const SizedBox(height: 9),
+                              _buildDesktopFollowPlayheadContinuousToggle(),
+                              const SizedBox(height: 9),
+                              _buildDesktopKeyboardShortcutsLauncher(),
+                              const SizedBox(height: 9),
+                              _buildDesktopPluginManagerLauncher(),
+                              const SizedBox(height: 9),
+                              _buildDesktopDiagnosticsLauncher(),
+                            ],
+                            const SizedBox(height: 12),
+                            const SizedBox(height: 2),
+                            Text(
+                              L10n.translate(context, 'Replay Tutorial'),
+                              style: TextStyle(
+                                color: Color(0xFFF4F4F4),
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              L10n.translate(
+                                context,
+                                'Run the interactive DAW tutorial again to revisit the timeline, tracks, effects, automation, AI, and export flow.',
+                              ),
+                              style: TextStyle(
+                                color: Colors.white.withValues(alpha: 0.76),
+                                fontSize: 12.5,
+                                height: 1.35,
+                              ),
+                            ),
+                            const SizedBox(height: 14),
+                            SizedBox(
+                              width: double.infinity,
+                              child: EditorPopupButton(
+                                onPressed: () {
+                                  unawaited(
+                                    _closeProjectSettings(reopenDawTour: true),
+                                  );
                                 },
-                                onFieldSubmitted: (_) {
-                                  unawaited(_commitProjectSettingsName());
-                                },
-                                onTapOutside: (_) {
-                                  FocusScope.of(context).unfocus();
-                                  unawaited(_commitProjectSettingsName());
-                                },
-                                style: const TextStyle(
-                                  fontFamily: 'Pretendard',
-                                  color: Color(0xFFF4F4F4),
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                                decoration: _projectSettingsFieldDecoration(
-                                  labelText: L10n.translate(
-                                    context,
-                                    'Project Name',
+                                child: Text(
+                                  L10n.translate(context, 'Replay Tutorial'),
+                                  style: TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w700,
                                   ),
                                 ),
+                                primary: true,
                               ),
+                            ),
+                            if (kDebugMode) ...[
                               const SizedBox(height: 10),
-                              if (showInlineAudioRouting) ...[
-                                _buildInputSelector(),
-                                if (_shouldShowInputChannelRouteSelector()) ...[
-                                  const SizedBox(height: 9),
-                                  _buildInputChannelRouteSelector(),
-                                ],
-                                const SizedBox(height: 9),
-                                _buildOutputSelector(),
-                                if (_supportsDawAudioEngineDeviceSettings) ...[
-                                  const SizedBox(height: 9),
-                                  _buildDawAudioEngineSettingsControls(),
-                                ],
-                                if (_supportsNativeBluetoothMonitorPolicy() &&
-                                    (_audioRouteInfo.isBluetoothOutput ||
-                                        _audioRouteInfo
-                                            .inputIsBluetoothHeadset ||
-                                        _allowedBluetoothMicKeys
-                                            .isNotEmpty)) ...[
-                                  const SizedBox(height: 9),
-                                  _buildBluetoothRecordingPolicyCard(),
-                                ],
-                                const SizedBox(height: 9),
-                              ],
-                              _buildCrossfadeModeSelector(),
-                              const SizedBox(height: 9),
-                              _buildTimelineBehaviorSettings(),
-                              const SizedBox(height: 9),
-                              _buildMetronomeToggle(),
-                              const SizedBox(height: 9),
-                              _buildMetronomeVolumeSlider(),
-                              if (_canShowProducerCaptureUiSetting) ...[
-                                const SizedBox(height: 9),
-                                _buildProducerCaptureUiToggle(),
-                              ],
-                              if (showRecoveryLauncher) ...[
-                                const SizedBox(height: 9),
-                                _buildProjectRecoveryLauncher(),
-                              ],
-                              if (PlatformCapabilities.current.isDesktop) ...[
-                                const SizedBox(height: 9),
-                                _buildDesktopKeyboardMidiToggle(),
-                                const SizedBox(height: 9),
-                                _buildDesktopSpacebarStopToggle(),
-                                const SizedBox(height: 9),
-                                _buildDesktopFollowPlayheadToggle(),
-                                const SizedBox(height: 9),
-                                _buildDesktopFollowPlayheadContinuousToggle(),
-                                const SizedBox(height: 9),
-                                _buildDesktopKeyboardShortcutsLauncher(),
-                                const SizedBox(height: 9),
-                                _buildDesktopPluginManagerLauncher(),
-                                const SizedBox(height: 9),
-                                _buildDesktopDiagnosticsLauncher(),
-                              ],
-                              const SizedBox(height: 12),
-                              const SizedBox(height: 2),
-                              Text(
-                                L10n.translate(context, 'Replay Tutorial'),
-                                style: TextStyle(
-                                  color: Color(0xFFF4F4F4),
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              const SizedBox(height: 8),
-                              Text(
-                                L10n.translate(
-                                  context,
-                                  'Run the interactive DAW tutorial again to revisit the timeline, tracks, effects, automation, AI, and export flow.',
-                                ),
-                                style: TextStyle(
-                                  color: Colors.white.withValues(alpha: 0.76),
-                                  fontSize: 12.5,
-                                  height: 1.35,
-                                ),
-                              ),
-                              const SizedBox(height: 14),
                               SizedBox(
                                 width: double.infinity,
-                                child: FilledButton(
+                                child: EditorPopupButton(
                                   onPressed: () {
                                     unawaited(
-                                      _closeProjectSettings(
-                                        reopenDawTour: true,
-                                      ),
+                                      _debugShowDawOnboardingStartDialog(),
                                     );
                                   },
-                                  style: FilledButton.styleFrom(
-                                    backgroundColor: const Color(0xFF258AE6),
-                                    foregroundColor: const Color(0xFFF4F4F4),
-                                    elevation: 0,
-                                    padding: const EdgeInsets.symmetric(
-                                      vertical: 14,
-                                    ),
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(999),
-                                    ),
-                                  ),
                                   child: Text(
-                                    L10n.translate(context, 'Replay Tutorial'),
-                                    style: TextStyle(
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w700,
+                                    L10n.translate(
+                                      context,
+                                      'Debug: Show First-Open Prompt',
+                                    ),
+                                    textAlign: TextAlign.center,
+                                    style: const TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w600,
                                     ),
                                   ),
-                                ),
-                              ),
-                              if (kDebugMode) ...[
-                                const SizedBox(height: 10),
-                                SizedBox(
-                                  width: double.infinity,
-                                  child: OutlinedButton(
-                                    onPressed: () {
-                                      unawaited(
-                                        _debugShowDawOnboardingStartDialog(),
-                                      );
-                                    },
-                                    style: OutlinedButton.styleFrom(
-                                      foregroundColor: const Color(0xFFF4F4F4),
-                                      side: BorderSide(
-                                        color: Colors.white.withValues(
-                                          alpha: 0.18,
-                                        ),
-                                      ),
-                                      padding: const EdgeInsets.symmetric(
-                                        vertical: 14,
-                                      ),
-                                      shape: RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.circular(
-                                          999,
-                                        ),
-                                      ),
-                                    ),
-                                    child: Text(
-                                      L10n.translate(
-                                        context,
-                                        'Debug: Show First-Open Prompt',
-                                      ),
-                                      textAlign: TextAlign.center,
-                                      style: const TextStyle(
-                                        fontSize: 14,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                              const SizedBox(height: 12),
-                              Center(
-                                child: TextButton(
-                                  key: _projectSettingsCloseButtonKey,
-                                  onPressed: () {
-                                    unawaited(_closeProjectSettings());
-                                  },
-                                  style: TextButton.styleFrom(
-                                    foregroundColor: Colors.white.withValues(
-                                      alpha: 0.82,
-                                    ),
-                                  ),
-                                  child: Text(L10n.translate(context, 'Close')),
                                 ),
                               ),
                             ],
-                          ),
-                        ),
-                      ),
+                            const SizedBox(height: 12),
+                            Center(
+                              child: EditorPopupButton(
+                                key: _projectSettingsCloseButtonKey,
+                                onPressed: () {
+                                  unawaited(_closeProjectSettings());
+                                },
+                                child: Text(L10n.translate(context, 'Close')),
+                              ),
+                            ),
+                          ],
+                        );
+                      },
                     ),
                   ),
                 ),
@@ -45749,8 +44081,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                       const SizedBox(height: 2),
                       Text(
                         _projectCrossfadeModeLabel(current),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
                           fontFamily: 'Pretendard',
                           color: Color(0xFFF4F4F4),
@@ -46222,7 +44552,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     }
 
     try {
-      await showDialog<void>(
+      await showEditorGlassDialog<void>(
       context: context,
       barrierDismissible: true,
       builder: (dialogContext) {
@@ -46831,7 +45161,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     JuceEngineDiagnostics diagnostics =
         await JuceAudioEngine.getEngineDiagnostics();
     if (!mounted) return;
-    await showDialog<void>(
+    await showEditorGlassDialog<void>(
       context: context,
       barrierDismissible: true,
       builder: (dialogContext) {
@@ -47105,7 +45435,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   Future<void> _showProjectRecoveryDialog() async {
     if (!mounted) return;
-    await showDialog<void>(
+    await showEditorGlassDialog<void>(
       context: context,
       barrierDismissible: true,
       builder: (dialogContext) {
@@ -47323,167 +45653,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   Future<void> _showCompatibilityVersionInfo() async {
     if (!mounted) return;
-
-    Widget detailRow(IconData icon, String title, String text) {
-      return Padding(
-        padding: const EdgeInsets.only(bottom: 13),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: const EdgeInsets.only(top: 1),
-              child: Icon(icon, size: 17, color: const Color(0xFF9BC9F4)),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    L10n.translate(context, title),
-                    style: const TextStyle(
-                      fontFamily: 'Pretendard',
-                      color: Color(0xFFF0F5FA),
-                      fontSize: 13.2,
-                      fontWeight: FontWeight.w700,
-                      height: 1.2,
-                    ),
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    L10n.translate(context, text),
-                    style: TextStyle(
-                      fontFamily: 'Pretendard',
-                      color: Colors.white.withValues(alpha: 0.70),
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w500,
-                      height: 1.38,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      );
-    }
-
-    await showDialog<void>(
+    await showEditorGlassDialog<void>(
       context: context,
       barrierDismissible: true,
       barrierColor: Colors.black.withValues(alpha: 0.58),
-      builder: (dialogContext) {
-        return Dialog(
-          backgroundColor: Colors.transparent,
-          surfaceTintColor: Colors.transparent,
-          shadowColor: Colors.transparent,
-          elevation: 0,
-          insetPadding: const EdgeInsets.symmetric(horizontal: 18),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(24),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 420),
-            child: MixroomShellSurface(
-              radius: 24,
-              strong: true,
-              color: const Color.fromRGBO(244, 244, 244, 0.14),
-              padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Container(
-                        width: 42,
-                        height: 42,
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF78B5EE)
-                              .withValues(alpha: 0.14),
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        alignment: Alignment.center,
-                        child: const Icon(
-                          Icons.offline_pin_outlined,
-                          color: Color(0xFF9BC9F4),
-                          size: 20,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Text(
-                          L10n.translate(context, 'Compatible version'),
-                          style: const TextStyle(
-                            fontFamily: 'Pretendard',
-                            color: Color(0xFFF4F4F4),
-                            fontSize: 18,
-                            fontWeight: FontWeight.w700,
-                            height: 1.15,
-                          ),
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: L10n.translate(context, 'Close'),
-                        onPressed: () => Navigator.of(dialogContext).pop(),
-                        icon: const Icon(
-                          Icons.close_rounded,
-                          color: Color(0xFFD8E0E8),
-                          size: 20,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 14),
-                  Text(
-                    L10n.translate(
-                      context,
-                      'This project uses third-party plug-ins. Prepare a compatible version so anyone can open it on mobile or another device without those plug-ins.',
-                    ),
-                    style: TextStyle(
-                      fontFamily: 'Pretendard',
-                      color: Colors.white.withValues(alpha: 0.72),
-                      fontSize: 13.2,
-                      fontWeight: FontWeight.w500,
-                      height: 1.4,
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  detailRow(
-                    Icons.tune_rounded,
-                    'Your original stays editable',
-                    'The editable project and its plug-in settings stay bundled and unchanged.',
-                  ),
-                  detailRow(
-                    Icons.graphic_eq_rounded,
-                    'Rendered audio keeps the sound',
-                    'It covers third-party plug-ins and frozen tracks. A rendered Master track is added when needed.',
-                  ),
-                  detailRow(
-                    Icons.call_split_rounded,
-                    'Edits stay separate',
-                    'Editing the compatible version creates a separate normal project.',
-                  ),
-                  Text(
-                    L10n.translate(
-                      context,
-                      'Prepare again after changing affected tracks or the master. Saving and cloud sync still work normally.',
-                    ),
-                    style: TextStyle(
-                      fontFamily: 'Pretendard',
-                      color: Colors.white.withValues(alpha: 0.62),
-                      fontSize: 12.2,
-                      fontWeight: FontWeight.w500,
-                      height: 1.4,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        );
-      },
+      builder: (ctx) => buildCompatibilityHelp(ctx, () => Navigator.pop(ctx)),
     );
   }
 
@@ -48038,7 +46212,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   void _showBluetoothInputBlockedNotice() {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
+      buildAppSnackBar(
         content: Text(
           L10n.translate(
             context,
@@ -48433,7 +46607,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       await _refreshAudioRouteInfo();
       if (!mounted) return false;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
+        buildAppSnackBar(
           content: Text(
             'Using built-in/default mic while Bluetooth output is active.',
           ),
@@ -48456,7 +46630,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       await _refreshAudioRouteInfo();
       if (!mounted) return false;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
+        buildAppSnackBar(
           content: Text(
             'Using built-in/default mic while Bluetooth output is active.',
           ),
@@ -48469,10 +46643,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       return true;
     }
 
-    final decision = await showDialog<String>(
+    final decision = await showEditorGlassDialog<String>(
       context: context,
       builder: (dialogContext) {
-        return AlertDialog(
+        return EditorGlassAlertDialog(
           backgroundColor: const Color(0xFF181B24),
           title: Text(
             L10n.translate(dialogContext, 'Bluetooth headset mic'),
@@ -49324,11 +47498,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       return Semantics(
         identifier: 'daw.input_device',
         label: L10n.translate(context, 'Input Device'),
-        child: DropdownButtonFormField<String>(
+        child: EditorPopupDropdown<String>(
           key: ValueKey<String>('mac-v2-input-$selectedValue'),
           initialValue: selectedValue,
-          isExpanded: true,
-          dropdownColor: kMixroomGlassDropdownMenuColor,
           style: const TextStyle(color: Colors.white),
           selectedItemBuilder: (context) => values
               .map(
@@ -49407,13 +47579,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     final selector = Semantics(
       identifier: 'daw.input_device',
       label: L10n.translate(context, 'Input Device'),
-      child: DropdownButtonFormField<String>(
+      child: EditorPopupDropdown<String>(
         key: ValueKey<String>(
           'input-device-${_selectedDevice ?? ''}-$_inputDeviceSelectorRevision',
         ),
         initialValue: _selectedDevice,
-        isExpanded: true,
-        dropdownColor: kMixroomGlassDropdownMenuColor,
         style: const TextStyle(color: Colors.white),
         selectedItemBuilder: (context) {
           return _inputDevices
@@ -49593,7 +47763,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     }
     if (Platform.isMacOS && _isBluetoothV2Session) {
       final selection = _macSelectedInputChannels;
-      final status = _loadingDevices || !_macInputCapabilitiesLoaded
+      // A background refresh must not replace known channels with a loading
+      // row. Selection remains disabled by _macV2InputSelectionEnabled until
+      // refresh completes; failures still display their unavailable state.
+      final status = !_macInputCapabilitiesLoaded
           ? 'Loading input channels…'
           : _macInputCapabilitiesFailed
           ? 'Input channel information unavailable'
@@ -49653,11 +47826,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     return Semantics(
       identifier: 'daw.input_channel',
       label: L10n.translate(context, 'Input Channel'),
-      child: DropdownButtonFormField<_InputChannelRouteOption>(
+      child: EditorPopupDropdown<_InputChannelRouteOption>(
         key: ValueKey('input-channel:$_numInputChannels:${options.length}'),
         initialValue: selected,
-        isExpanded: true,
-        dropdownColor: kMixroomGlassDropdownMenuColor,
         style: const TextStyle(color: Colors.white),
         decoration: _projectSettingsFieldDecoration(
           labelText: L10n.translate(context, 'Input Channel'),
@@ -49805,7 +47976,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             ),
           )
         else
-          DropdownButtonFormField<int>(
+          EditorPopupDropdown<int>(
             key: ValueKey(
               'daw-sample-rate:${_hasVerifiedDawSampleRate ? _preferredDawSampleRate : 'unavailable'}',
             ),
@@ -49818,8 +47989,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                 _audioEngineSettingsApplying ? 'Applying...' : 'Unavailable',
               ),
             ),
-            isExpanded: true,
-            dropdownColor: kMixroomGlassDropdownMenuColor,
             style: const TextStyle(color: Colors.white),
             decoration: _projectSettingsFieldDecoration(
               labelText: L10n.translate(context, 'Sample Rate'),
@@ -49868,11 +48037,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                   },
           ),
         const SizedBox(height: 9),
-        DropdownButtonFormField<int>(
+        EditorPopupDropdown<int>(
           key: ValueKey('daw-buffer-size:$_preferredDawBufferSize'),
           initialValue: _preferredDawBufferSize,
-          isExpanded: true,
-          dropdownColor: kMixroomGlassDropdownMenuColor,
           style: const TextStyle(color: Colors.white),
           decoration: _projectSettingsFieldDecoration(
             labelText: L10n.translate(context, 'Sample Buffer Size'),
@@ -49912,11 +48079,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                 },
         ),
         const SizedBox(height: 9),
-        DropdownButtonFormField<int>(
+        EditorPopupDropdown<int>(
           key: ValueKey('daw-midi-input-channel:$_midiInputChannelFilter'),
           initialValue: _midiInputChannelFilter,
-          isExpanded: true,
-          dropdownColor: kMixroomGlassDropdownMenuColor,
           style: const TextStyle(color: Colors.white),
           decoration: _projectSettingsFieldDecoration(
             labelText: L10n.translate(context, 'MIDI Input Channel'),
@@ -49944,7 +48109,14 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Widget _buildOutputSelector() {
-    if (_loadingDevices) {
+    // Retain the last resolved macOS field during background refreshes instead
+    // of swapping it for a spinner and shifting the rest of Settings. The
+    // existing route guard still prevents edits while device data is loading.
+    final hasMacV2Snapshot =
+        Platform.isMacOS &&
+        _isBluetoothV2Session &&
+        _macInputCapabilitiesLoaded;
+    if (_loadingDevices && !hasMacV2Snapshot) {
       return const Padding(
         padding: EdgeInsets.all(8),
         child: Center(child: CircularProgressIndicator(color: Colors.white)),
@@ -50056,10 +48228,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         );
       }
 
-      return DropdownButtonFormField<String>(
+      return EditorPopupDropdown<String>(
         initialValue: outputValue,
-        isExpanded: true,
-        dropdownColor: kMixroomGlassDropdownMenuColor,
         style: const TextStyle(color: Colors.white),
         decoration: _projectSettingsFieldDecoration(
           labelText: L10n.translate(context, 'Output Device'),
@@ -50116,10 +48286,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       );
     }
 
-    return DropdownButtonFormField<MediaDeviceInfo>(
-      dropdownColor: kMixroomGlassDropdownMenuColor,
+    return EditorPopupDropdown<MediaDeviceInfo>(
       initialValue: _selectedOutput,
-      isExpanded: true,
       style: const TextStyle(color: Colors.white),
       decoration: _projectSettingsFieldDecoration(
         labelText: L10n.translate(context, 'Output Device'),
@@ -51233,8 +49401,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Widget _buildTempoRollDownPanel() {
-    final panelRadius = BorderRadius.circular(29);
-    final selectedChipColor = const Color(0xFFF4F4F4).withValues(alpha: 0.20);
+    if (!_showTempoRollDown) return const SizedBox.shrink();
+    final selectedChipColor = EditorPopupStyle.selected;
     Widget timeSignatureChip(List<int> option) {
       final numerator = option[0];
       final denominator = option[1];
@@ -51242,43 +49410,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       final selected =
           numerator == _timeSignatureNumerator &&
           denominator == _timeSignatureDenominator;
-      return Semantics(
-        button: true,
+      return EditorTimeSignatureChoice(
+        label: label,
+        semanticLabel: '${L10n.translate(context, 'Time Signature')} $label',
         selected: selected,
-        label: '${L10n.translate(context, 'Time Signature')} $label',
-        child: InkWell(
-          borderRadius: BorderRadius.circular(15),
-          onTap: () => _setProjectTimeSignatureFromUi(numerator, denominator),
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 130),
-            curve: Curves.easeOutCubic,
-            width: 48,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: selected
-                  ? selectedChipColor
-                  : const Color.fromRGBO(244, 244, 244, 0.075),
-              borderRadius: BorderRadius.circular(15),
-              border: Border.all(
-                color: Colors.white.withValues(alpha: selected ? 0.22 : 0.09),
-              ),
-            ),
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.visible,
-              style: TextStyle(
-                fontFamily: 'Pretendard',
-                color: const Color(0xFFF4F4F4)
-                    .withValues(alpha: selected ? 1.0 : 0.74),
-                fontSize: 12,
-                fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
-                height: 1.0,
-                fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
-              ),
-            ),
-          ),
-        ),
+        onPressed: () =>
+            _setProjectTimeSignatureFromUi(numerator, denominator),
       );
     }
 
@@ -51294,444 +49431,408 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       left: popupLayout.left,
       child: IgnorePointer(
         ignoring: !_showTempoRollDown,
-        child: AnimatedOpacity(
-          duration: const Duration(milliseconds: 140),
-          opacity: _showTempoRollDown ? 1.0 : 0.0,
-          child: AnimatedSlide(
-            duration: const Duration(milliseconds: 160),
-            curve: Curves.easeOutCubic,
-            offset: _showTempoRollDown ? Offset.zero : const Offset(0, -0.08),
-            child: Center(
-              child: TweenAnimationBuilder<double>(
-                duration: const Duration(milliseconds: 170),
-                curve: Curves.easeOutCubic,
-                tween: Tween<double>(
-                  begin: 0.96,
-                  end: _showTempoRollDown ? 1.0 : 0.96,
-                ),
-                builder: (context, value, child) {
-                  return Transform.scale(
-                    scale: value,
-                    alignment: Alignment.topCenter,
-                    child: child,
-                  );
-                },
-                child: _buildConnectedTopPopupFrame(
-                  child: SizedBox(
-                    key: _tempoRollDownPanelKey,
-                    width: popupLayout.width,
-                    child: _buildDawConnectedSurface(
-                      borderRadius: panelRadius,
-                      active: true,
-                      showOverlay: false,
-                      padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Row(
-                            children: [
-                              const SizedBox(width: 28),
-                              const Spacer(),
-                              Text(
-                                L10n.translate(context, 'Tempo'),
-                                style: TextStyle(
-                                  fontFamily: 'Pretendard',
-                                  color: Color(0xFFF4F4F4),
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w600,
-                                  letterSpacing: -0.2,
-                                ),
-                              ),
-                              const Spacer(),
-                              IconButton(
-                                visualDensity: VisualDensity.compact,
-                                constraints: const BoxConstraints.tightFor(
-                                  width: 28,
-                                  height: 28,
-                                ),
-                                padding: EdgeInsets.zero,
-                                splashRadius: 14,
-                                color: const Color(0xB8F4F4F4),
-                                onPressed: _promptTempoInput,
-                                icon: const Icon(
-                                  Icons.dialpad_rounded,
-                                  size: 16,
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 10),
-                          Container(
-                            height: 82,
-                            decoration: BoxDecoration(
-                              color: const Color.fromRGBO(244, 244, 244, 0.14),
-                              borderRadius: BorderRadius.circular(22),
-                              border: Border.all(
-                                color: Colors.white.withValues(alpha: 0.12),
+        child: Center(
+          child: _buildConnectedTopPopupFrame(
+            compactMotion: true,
+            child: SizedBox(
+              key: _tempoRollDownPanelKey,
+              width: popupLayout.width,
+              child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxHeight: math.max(
+                      80,
+                      MediaQuery.sizeOf(context).height -
+                          MediaQuery.viewInsetsOf(context).bottom -
+                          popupLayout.top -
+                          16,
+                    ),
+                  ),
+                  child: EditorPopupSurface(
+                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
+                    child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: [
+                            const SizedBox(width: 28),
+                            const Spacer(),
+                            Text(
+                              L10n.translate(context, 'Tempo'),
+                              style: TextStyle(
+                                fontFamily: 'Pretendard',
+                                color: Color(0xFFF4F4F4),
+                                fontSize: 15,
+                                fontWeight: FontWeight.w600,
+                                letterSpacing: -0.2,
                               ),
                             ),
-                            child: Listener(
-                              onPointerSignal: _handleTempoPickerPointerSignal,
-                              child: CupertinoPicker.builder(
-                                scrollController: _tempoPickerController,
-                                itemExtent: 28,
-                                diameterRatio: 1.35,
-                                squeeze: 1.16,
-                                magnification: 1.06,
-                                useMagnifier: true,
-                                backgroundColor: Colors.transparent,
-                                selectionOverlay: Container(
-                                  decoration: BoxDecoration(
-                                    color: Colors.white.withValues(alpha: 0.08),
-                                    border: Border(
-                                      top: BorderSide(
-                                        color: Colors.white.withValues(
-                                          alpha: 0.18,
-                                        ),
+                            const Spacer(),
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              constraints: const BoxConstraints.tightFor(
+                                width: 28,
+                                height: 28,
+                              ),
+                              padding: EdgeInsets.zero,
+                              splashRadius: 14,
+                              color: const Color(0xB8F4F4F4),
+                              onPressed: _promptTempoInput,
+                              icon: const Icon(Icons.dialpad_rounded, size: 16),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        Container(
+                          height: 82,
+                          decoration: BoxDecoration(
+                            color: const Color.fromRGBO(244, 244, 244, 0.14),
+                            borderRadius: BorderRadius.circular(22),
+                            border: Border.all(
+                              color: Colors.white.withValues(alpha: 0.12),
+                            ),
+                          ),
+                          child: Listener(
+                            onPointerSignal: _handleTempoPickerPointerSignal,
+                            child: CupertinoPicker.builder(
+                              scrollController: _tempoPickerController,
+                              itemExtent: 28,
+                              diameterRatio: 1.35,
+                              squeeze: 1.16,
+                              magnification: 1.06,
+                              useMagnifier: true,
+                              backgroundColor: Colors.transparent,
+                              selectionOverlay: Container(
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withValues(alpha: 0.08),
+                                  border: Border(
+                                    top: BorderSide(
+                                      color: Colors.white.withValues(
+                                        alpha: 0.18,
                                       ),
-                                      bottom: BorderSide(
-                                        color: Colors.white.withValues(
-                                          alpha: 0.18,
-                                        ),
+                                    ),
+                                    bottom: BorderSide(
+                                      color: Colors.white.withValues(
+                                        alpha: 0.18,
                                       ),
                                     ),
                                   ),
                                 ),
-                                onSelectedItemChanged: (index) {
-                                  _setProjectTempoFromUi(
-                                    _tempoPickerBpmForItem(index),
-                                  );
-                                },
-                                itemBuilder: (context, index) {
-                                  if (index < 0 ||
-                                      index > _kTempoPickerMaxItem) {
-                                    return null;
-                                  }
-                                  final bpm = _tempoPickerBpmForItem(index)
-                                      .round();
-                                  return Center(
-                                    child: Text(
-                                      '$bpm',
-                                      style: const TextStyle(
-                                        fontFamily: 'Pretendard',
-                                        color: Color(0xFFF4F4F4),
-                                        fontSize: 20,
-                                        fontWeight: FontWeight.w600,
-                                        fontFeatures: [
-                                          FontFeature.tabularFigures(),
-                                        ],
-                                      ),
-                                    ),
-                                  );
-                                },
-                                childCount: 980,
                               ),
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                          SizedBox(
-                            height: 38,
-                            child: OutlinedButton.icon(
-                              onPressed: _projectTempoDetectionInFlight
-                                  ? null
-                                  : _detectAndSetProjectTempo,
-                              icon: const Icon(
-                                Icons.auto_fix_high_rounded,
-                                size: 16,
-                              ),
-                              label: Text(
-                                L10n.translate(
-                                  context,
-                                  'Auto Detect Project BPM',
-                                ),
-                              ),
-                              style: OutlinedButton.styleFrom(
-                                foregroundColor: const Color(0xFFF4F4F4),
-                                side: BorderSide(
-                                  color: Colors.white.withValues(alpha: 0.18),
-                                ),
-                                textStyle: const TextStyle(
-                                  fontFamily: 'Pretendard',
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                          InkWell(
-                            borderRadius: BorderRadius.circular(18),
-                            onTap: _showProjectKeyPicker,
-                            child: Container(
-                              height: 38,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                              ),
-                              decoration: BoxDecoration(
-                                color: const Color.fromRGBO(
-                                  244,
-                                  244,
-                                  244,
-                                  0.12,
-                                ),
-                                borderRadius: BorderRadius.circular(18),
-                                border: Border.all(
-                                  color: Colors.white.withValues(alpha: 0.12),
-                                ),
-                              ),
-                              child: Row(
-                                children: [
-                                  Text(
-                                    L10n.translate(context, 'Project Key'),
-                                    style: const TextStyle(
-                                      fontFamily: 'Pretendard',
-                                      color: Color(0xB8F4F4F4),
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                  const Spacer(),
-                                  Text(
-                                    _projectKeyLabel(context),
+                              onSelectedItemChanged: (index) {
+                                _setProjectTempoFromUi(
+                                  _tempoPickerBpmForItem(index),
+                                );
+                              },
+                              itemBuilder: (context, index) {
+                                if (index < 0 || index > _kTempoPickerMaxItem) {
+                                  return null;
+                                }
+                                final bpm = _tempoPickerBpmForItem(
+                                  index,
+                                ).round();
+                                return Center(
+                                  child: Text(
+                                    '$bpm',
                                     style: const TextStyle(
                                       fontFamily: 'Pretendard',
                                       color: Color(0xFFF4F4F4),
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w700,
+                                      fontSize: 20,
+                                      fontWeight: FontWeight.w600,
+                                      fontFeatures: [
+                                        FontFeature.tabularFigures(),
+                                      ],
                                     ),
                                   ),
-                                  const SizedBox(width: 4),
-                                  const Icon(
-                                    Icons.keyboard_arrow_down_rounded,
-                                    color: Color(0xB8F4F4F4),
-                                    size: 16,
-                                  ),
-                                ],
-                              ),
+                                );
+                              },
+                              childCount: 980,
                             ),
                           ),
-                          const SizedBox(height: 12),
-                          Row(
-                            children: [
-                              Text(
-                                L10n.translate(context, 'Time Signature'),
-                                style: const TextStyle(
-                                  fontFamily: 'Pretendard',
-                                  color: Color(0xB8F4F4F4),
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
+                        ),
+                        const SizedBox(height: 12),
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(minHeight: 44),
+                          child: EditorPopupButton(
+                            onPressed: _projectTempoDetectionInFlight
+                                ? null
+                                : _detectAndSetProjectTempo,
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.auto_fix_high_rounded,
+                                  size: 16,
                                 ),
-                              ),
-                              const Spacer(),
-                              Text(
-                                _timeSignatureLabel(),
-                                style: const TextStyle(
-                                  fontFamily: 'Pretendard',
-                                  color: Color(0xFFF4F4F4),
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w700,
-                                  fontFeatures: <FontFeature>[
-                                    FontFeature.tabularFigures(),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 6),
-                          SizedBox(
-                            height: 34,
-                            child: ListView.separated(
-                              padding: EdgeInsets.zero,
-                              scrollDirection: Axis.horizontal,
-                              physics: const BouncingScrollPhysics(),
-                              itemCount: _kProjectTimeSignatureOptions.length,
-                              separatorBuilder: (context, index) =>
-                                  const SizedBox(width: 6),
-                              itemBuilder: (context, index) =>
-                                  timeSignatureChip(
-                                    _kProjectTimeSignatureOptions[index],
+                                const SizedBox(width: 8),
+                                Flexible(
+                                  child: Text(
+                                    L10n.translate(
+                                      context,
+                                      'Auto Detect Project BPM',
+                                    ),
                                   ),
+                                ),
+                              ],
                             ),
                           ),
-                          const SizedBox(height: 12),
-                          Row(
-                            children: [
-                              Text(
-                                L10n.translate(context, 'Tempo Mode'),
-                                style: const TextStyle(
-                                  fontFamily: 'Pretendard',
-                                  color: Color(0xB8F4F4F4),
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              const SizedBox(width: 6),
-                              IconButton(
-                                visualDensity: VisualDensity.compact,
-                                constraints: const BoxConstraints(
-                                  minWidth: 24,
-                                  minHeight: 24,
-                                ),
-                                padding: EdgeInsets.zero,
-                                splashRadius: 12,
-                                onPressed: _showTempoModeInfoDialog,
-                                icon: const Icon(
-                                  Icons.info_outline_rounded,
-                                  size: 14,
-                                  color: Color(0xB8F4F4F4),
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 4),
-                          Container(
-                            height: 48,
+                        ),
+                        const SizedBox(height: 12),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(18),
+                          onTap: _showProjectKeyPicker,
+                          child: Container(
+                            height: 44,
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
                             decoration: BoxDecoration(
                               color: const Color.fromRGBO(244, 244, 244, 0.12),
-                              borderRadius: BorderRadius.circular(20),
+                              borderRadius: BorderRadius.circular(18),
                               border: Border.all(
                                 color: Colors.white.withValues(alpha: 0.12),
                               ),
                             ),
-                            child: LayoutBuilder(
-                              builder: (context, constraints) {
-                                final selectedIndex = !_tempoStretchEnabled
-                                    ? 0
-                                    : (_tempoStretchPreservePitchDefault
-                                          ? 2
-                                          : 1);
-                                const bubbleMargin = 2.0;
-                                final bubbleWidth =
-                                    (constraints.maxWidth -
-                                        (bubbleMargin * 2.0)) /
-                                    3.0;
+                            child: Row(
+                              children: [
+                                Text(
+                                  L10n.translate(context, 'Project Key'),
+                                  style: const TextStyle(
+                                    fontFamily: 'Pretendard',
+                                    color: Color(0xB8F4F4F4),
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                const Spacer(),
+                                Text(
+                                  _projectKeyLabel(context),
+                                  style: const TextStyle(
+                                    fontFamily: 'Pretendard',
+                                    color: Color(0xFFF4F4F4),
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                const SizedBox(width: 4),
+                                const Icon(
+                                  Icons.keyboard_arrow_down_rounded,
+                                  color: Color(0xB8F4F4F4),
+                                  size: 16,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        Row(
+                          children: [
+                            Text(
+                              L10n.translate(context, 'Time Signature'),
+                              style: const TextStyle(
+                                fontFamily: 'Pretendard',
+                                color: Color(0xB8F4F4F4),
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const Spacer(),
+                            Text(
+                              _timeSignatureLabel(),
+                              style: const TextStyle(
+                                fontFamily: 'Pretendard',
+                                color: Color(0xFFF4F4F4),
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                fontFeatures: <FontFeature>[
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        EditorTimeSignatureChoices(
+                          children: [
+                            for (final option in _kProjectTimeSignatureOptions)
+                              timeSignatureChip(option),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        Row(
+                          children: [
+                            Text(
+                              L10n.translate(context, 'Tempo Mode'),
+                              style: const TextStyle(
+                                fontFamily: 'Pretendard',
+                                color: Color(0xB8F4F4F4),
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              constraints: const BoxConstraints(
+                                minWidth: 24,
+                                minHeight: 24,
+                              ),
+                              padding: EdgeInsets.zero,
+                              splashRadius: 12,
+                              onPressed: _showTempoModeInfoDialog,
+                              icon: const Icon(
+                                Icons.info_outline_rounded,
+                                size: 14,
+                                color: Color(0xB8F4F4F4),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Container(
+                          height: 48,
+                          decoration: BoxDecoration(
+                            color: const Color.fromRGBO(244, 244, 244, 0.12),
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(
+                              color: Colors.white.withValues(alpha: 0.12),
+                            ),
+                          ),
+                          child: LayoutBuilder(
+                            builder: (context, constraints) {
+                              final selectedIndex = !_tempoStretchEnabled
+                                  ? 0
+                                  : (_tempoStretchPreservePitchDefault ? 2 : 1);
+                              const bubbleMargin = 2.0;
+                              final bubbleWidth =
+                                  (constraints.maxWidth -
+                                      (bubbleMargin * 2.0)) /
+                                  3.0;
 
-                                Widget buildModeOption({
-                                  required String label,
-                                  required int optionIndex,
-                                  required VoidCallback onTap,
-                                }) {
-                                  final isSelected =
-                                      selectedIndex == optionIndex;
-                                  return Expanded(
-                                    child: Material(
-                                      color: Colors.transparent,
-                                      child: InkWell(
-                                        borderRadius: BorderRadius.circular(16),
-                                        onTap: onTap,
-                                        splashFactory: NoSplash.splashFactory,
-                                        overlayColor:
-                                            const WidgetStatePropertyAll<Color>(
-                                              Colors.transparent,
+                              Widget buildModeOption({
+                                required String label,
+                                required int optionIndex,
+                                required VoidCallback onTap,
+                              }) {
+                                final isSelected = selectedIndex == optionIndex;
+                                return Expanded(
+                                  child: Material(
+                                    color: Colors.transparent,
+                                    child: InkWell(
+                                      borderRadius: BorderRadius.circular(16),
+                                      onTap: onTap,
+                                      splashFactory: NoSplash.splashFactory,
+                                      overlayColor:
+                                          const WidgetStatePropertyAll<Color>(
+                                            Colors.transparent,
+                                          ),
+                                      splashColor: Colors.transparent,
+                                      highlightColor: Colors.transparent,
+                                      hoverColor: Colors.white.withValues(
+                                        alpha: .10,
+                                      ),
+                                      focusColor: Colors.white.withValues(
+                                        alpha: .12,
+                                      ),
+                                      child: Center(
+                                        child: FittedBox(
+                                          fit: BoxFit.scaleDown,
+                                          child: Padding(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 6,
                                             ),
-                                        splashColor: Colors.transparent,
-                                        highlightColor: Colors.transparent,
-                                        hoverColor: Colors.transparent,
-                                        focusColor: Colors.transparent,
-                                        child: Center(
-                                          child: FittedBox(
-                                            fit: BoxFit.scaleDown,
-                                            child: Padding(
-                                              padding:
-                                                  const EdgeInsets.symmetric(
-                                                    horizontal: 6,
-                                                  ),
-                                              child: Text(
-                                                label,
-                                                maxLines: 1,
-                                                softWrap: false,
-                                                style: TextStyle(
-                                                  color: isSelected
-                                                      ? const Color(0xFFF4F4F4)
-                                                      : const Color(0xB8F4F4F4),
-                                                  fontSize: 14,
-                                                  fontWeight: isSelected
-                                                      ? FontWeight.w600
-                                                      : FontWeight.w500,
-                                                  letterSpacing: -0.15,
-                                                ),
+                                            child: Text(
+                                              label,
+                                              maxLines: 1,
+                                              softWrap: false,
+                                              style: TextStyle(
+                                                color: isSelected
+                                                    ? EditorPopupStyle.selectedForeground
+                                                    : const Color(0xB8F4F4F4),
+                                                fontSize: 14,
+                                                fontWeight: isSelected
+                                                    ? FontWeight.w600
+                                                    : FontWeight.w500,
+                                                letterSpacing: -0.15,
                                               ),
                                             ),
                                           ),
                                         ),
                                       ),
                                     ),
-                                  );
-                                }
-
-                                return Stack(
-                                  children: [
-                                    AnimatedPositioned(
-                                      duration: const Duration(
-                                        milliseconds: 220,
-                                      ),
-                                      curve: Curves.easeOutCubic,
-                                      left:
-                                          bubbleMargin +
-                                          (bubbleWidth * selectedIndex),
-                                      top: bubbleMargin,
-                                      bottom: bubbleMargin,
-                                      width: bubbleWidth,
-                                      child: IgnorePointer(
-                                        child: DecoratedBox(
-                                          decoration: BoxDecoration(
-                                            color: selectedChipColor,
-                                            borderRadius: BorderRadius.circular(
-                                              16,
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                    Row(
-                                      children: [
-                                        buildModeOption(
-                                          label: L10n.translate(context, 'Off'),
-                                          optionIndex: 0,
-                                          onTap: () => unawaited(
-                                            _setTempoStretchUiMode(
-                                              enabled: false,
-                                              preservePitch:
-                                                  _tempoStretchPreservePitchDefault,
-                                            ),
-                                          ),
-                                        ),
-                                        buildModeOption(
-                                          label: L10n.translate(
-                                            context,
-                                            'Resample',
-                                          ),
-                                          optionIndex: 1,
-                                          onTap: () => unawaited(
-                                            _setTempoStretchUiMode(
-                                              enabled: true,
-                                              preservePitch: false,
-                                            ),
-                                          ),
-                                        ),
-                                        buildModeOption(
-                                          label: L10n.translate(
-                                            context,
-                                            'Stretch',
-                                          ),
-                                          optionIndex: 2,
-                                          onTap: () => unawaited(
-                                            _setTempoStretchUiMode(
-                                              enabled: true,
-                                              preservePitch: true,
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ],
+                                  ),
                                 );
-                              },
-                            ),
+                              }
+
+                              return Stack(
+                                children: [
+                                  AnimatedPositioned(
+                                    duration: _editorMotionDuration(context, 220),
+                                    curve: Curves.easeOutCubic,
+                                    left:
+                                        bubbleMargin +
+                                        (bubbleWidth * selectedIndex),
+                                    top: bubbleMargin,
+                                    bottom: bubbleMargin,
+                                    width: bubbleWidth,
+                                    child: IgnorePointer(
+                                      child: DecoratedBox(
+                                        decoration: BoxDecoration(
+                                          color: selectedChipColor,
+                                          borderRadius: BorderRadius.circular(
+                                            16,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  Row(
+                                    children: [
+                                      buildModeOption(
+                                        label: L10n.translate(context, 'Off'),
+                                        optionIndex: 0,
+                                        onTap: () => unawaited(
+                                          _setTempoStretchUiMode(
+                                            enabled: false,
+                                            preservePitch:
+                                                _tempoStretchPreservePitchDefault,
+                                          ),
+                                        ),
+                                      ),
+                                      buildModeOption(
+                                        label: L10n.translate(
+                                          context,
+                                          'Resample',
+                                        ),
+                                        optionIndex: 1,
+                                        onTap: () => unawaited(
+                                          _setTempoStretchUiMode(
+                                            enabled: true,
+                                            preservePitch: false,
+                                          ),
+                                        ),
+                                      ),
+                                      buildModeOption(
+                                        label: L10n.translate(
+                                          context,
+                                          'Stretch',
+                                        ),
+                                        optionIndex: 2,
+                                        onTap: () => unawaited(
+                                          _setTempoStretchUiMode(
+                                            enabled: true,
+                                            preservePitch: true,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              );
+                            },
                           ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
@@ -64983,7 +63084,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       _showSmallNotice('No automatable parameters found for this plugin.');
       return;
     }
-    final selected = await showDialog<Map<String, dynamic>>(
+    final selected = await showEditorGlassDialog<Map<String, dynamic>>(
       context: context,
       builder: (dialogContext) {
         final sorted =
@@ -78781,9 +76882,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                     alignment: Alignment.bottomCenter,
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 430),
-                      child: MixroomShellSurface(
+                      child: MixroomFeedbackSurface(
                         radius: 24,
-                        strong: true,
                         color: const Color.fromRGBO(244, 244, 244, 0.14),
                         padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
                         child: Column(
@@ -78835,8 +76935,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                               ],
                             ),
                           ],
-                        ),
-                      ),
+                        )),
                     ),
                   ),
                 ),
@@ -78983,9 +77082,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                   alignment: Alignment.bottomCenter,
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 430),
-                    child: MixroomShellSurface(
+                    child: MixroomFeedbackSurface(
                       radius: 24,
-                      strong: true,
                       color: const Color.fromRGBO(244, 244, 244, 0.14),
                       padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
                       child: Column(
@@ -79156,8 +77254,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                             ],
                           ),
                         ],
-                      ),
-                    ),
+                      )),
                   ),
                 ),
               ),
@@ -79170,197 +77267,18 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   Future<void> _showChatCapabilitiesDialog() async {
     if (!mounted) return;
-
-    Widget buildBullet({
-      required IconData icon,
-      required String text,
-      required Color iconColor,
-    }) {
-      return Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(top: 1),
-            child: Icon(icon, size: 16, color: iconColor),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              text,
-              style: TextStyle(
-                fontFamily: 'Pretendard',
-                color: Colors.white.withValues(alpha: 0.84),
-                fontSize: 13.5,
-                height: 1.34,
-              ),
-            ),
-          ),
-        ],
-      );
-    }
-
-    await showDialog<void>(
+    await showEditorGlassDialog<void>(
       context: context,
       barrierDismissible: true,
       barrierColor: Colors.black.withValues(alpha: 0.58),
-      builder: (dialogContext) {
-        return Dialog(
-          backgroundColor: Colors.transparent,
-          surfaceTintColor: Colors.transparent,
-          shadowColor: Colors.transparent,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(24),
-          ),
-          clipBehavior: Clip.antiAlias,
-          insetPadding: const EdgeInsets.symmetric(horizontal: 18),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 420),
-            child: MixroomShellSurface(
-              radius: 24,
-              strong: true,
-              color: const Color.fromRGBO(244, 244, 244, 0.14),
-              padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Container(
-                        width: 42,
-                        height: 42,
-                        decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.10),
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        alignment: Alignment.center,
-                        child: const Icon(
-                          Icons.question_mark_rounded,
-                          color: Color(0xFFF4F4F4),
-                          size: 20,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Text(
-                          L10n.translate(context, 'chat_help_title'),
-                          style: const TextStyle(
-                            fontFamily: 'Pretendard',
-                            color: Color(0xFFF4F4F4),
-                            fontSize: 18,
-                            fontWeight: FontWeight.w700,
-                            height: 1.15,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  Text(
-                    L10n.translate(context, 'chat_help_intro'),
-                    style: TextStyle(
-                      fontFamily: 'Pretendard',
-                      color: Colors.white.withValues(alpha: 0.82),
-                      fontSize: 13.5,
-                      height: 1.35,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  Text(
-                    L10n.translate(
-                      context,
-                      'AI requests send your prompt, recent chat context, and project summary to Mixroom and the active AI provider. Current provider: OpenAI. Raw audio is not sent.',
-                    ),
-                    style: TextStyle(
-                      fontFamily: 'Pretendard',
-                      color: Colors.white.withValues(alpha: 0.68),
-                      fontSize: 12.2,
-                      height: 1.35,
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    L10n.translate(context, 'chat_help_can'),
-                    style: const TextStyle(
-                      fontFamily: 'Pretendard',
-                      color: Color(0xFFF4F4F4),
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  buildBullet(
-                    icon: Icons.tune_rounded,
-                    iconColor: const Color(0xFF8FD3FF),
-                    text: L10n.translate(context, 'chat_help_can_mix'),
-                  ),
-                  const SizedBox(height: 8),
-                  buildBullet(
-                    icon: Icons.content_cut_rounded,
-                    iconColor: const Color(0xFF8FD3FF),
-                    text: L10n.translate(context, 'chat_help_can_edit'),
-                  ),
-                  const SizedBox(height: 8),
-                  buildBullet(
-                    icon: Icons.school_rounded,
-                    iconColor: const Color(0xFF8FD3FF),
-                    text: L10n.translate(context, 'chat_help_can_tools'),
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    L10n.translate(context, 'chat_help_examples'),
-                    style: TextStyle(
-                      fontFamily: 'Pretendard',
-                      color: Colors.white.withValues(alpha: 0.66),
-                      fontSize: 12.5,
-                      height: 1.35,
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    L10n.translate(context, 'chat_help_cannot'),
-                    style: const TextStyle(
-                      fontFamily: 'Pretendard',
-                      color: Color(0xFFF4F4F4),
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  buildBullet(
-                    icon: Icons.block_rounded,
-                    iconColor: const Color(0xFFFFB27A),
-                    text: L10n.translate(context, 'chat_help_cannot_generate'),
-                  ),
-                  const SizedBox(height: 8),
-                  buildBullet(
-                    icon: Icons.block_rounded,
-                    iconColor: const Color(0xFFFFB27A),
-                    text: L10n.translate(context, 'chat_help_cannot_empty'),
-                  ),
-                  const SizedBox(height: 14),
-                  Row(
-                    children: [
-                      const Spacer(),
-                      TextButton(
-                        onPressed: () => Navigator.of(dialogContext).pop(),
-                        child: Text(L10n.translate(dialogContext, 'Close')),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
-        );
-      },
+      builder: (ctx) => buildChatCapabilitiesHelp(ctx, () => Navigator.pop(ctx)),
     );
   }
 
   Future<void> _confirmClearChatHistory() async {
     if (_isThinking || _chatController.messages.isEmpty) return;
 
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showEditorGlassDialog<bool>(
       context: context,
       barrierColor: Colors.black.withValues(alpha: 0.58),
       builder: (dialogContext) {
@@ -79375,9 +77293,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           insetPadding: const EdgeInsets.symmetric(horizontal: 18),
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 420),
-            child: MixroomShellSurface(
+            child: MixroomFeedbackSurface(
               radius: 26,
-              strong: true,
               color: const Color.fromRGBO(244, 244, 244, 0.14),
               padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
               child: Column(
@@ -79493,8 +77410,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                     ],
                   ),
                 ],
-              ),
-            ),
+              )),
           ),
         );
       },
@@ -79506,7 +77422,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
+        buildAppSnackBar(
           content: Text(L10n.translate(context, 'Chat history cleared')),
         ),
       );
@@ -79585,7 +77501,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       );
     }
 
-    final accepted = await showDialog<bool>(
+    final accepted = await showEditorGlassDialog<bool>(
       context: context,
       barrierDismissible: false,
       barrierColor: Colors.black.withValues(alpha: 0.58),
@@ -79598,9 +77514,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         insetPadding: const EdgeInsets.symmetric(horizontal: 18),
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 420),
-          child: MixroomShellSurface(
+          child: MixroomFeedbackSurface(
             radius: 24,
-            strong: true,
             color: const Color.fromRGBO(244, 244, 244, 0.14),
             padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
             child: Column(
@@ -79751,8 +77666,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                   ],
                 ),
               ],
-            ),
-          ),
+            )),
         ),
       ),
     );
@@ -79907,7 +77821,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       var producerNotes = '';
       final actionCount =
           ((episode['actions_raw'] as List?) ?? const []).length;
-      final save = await showDialog<bool>(
+      final save = await showEditorGlassDialog<bool>(
         context: context,
         barrierDismissible: true,
         barrierColor: Colors.black.withValues(alpha: 0.58),
@@ -79929,9 +77843,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                 maxWidth: 480,
                 maxHeight: MediaQuery.sizeOf(context).height * 0.86,
               ),
-              child: MixroomShellSurface(
+              child: MixroomFeedbackSurface(
                 radius: 24,
-                strong: true,
                 color: const Color.fromRGBO(244, 244, 244, 0.14),
                 padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
                 child: Column(
@@ -80269,8 +78182,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                       ],
                     ),
                   ],
-                ),
-              ),
+                )),
             ),
           ),
         ),
@@ -81577,7 +79489,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       final visibleReplyMessage = _completedAssistantReplyText(reply.message);
       if (!_chatExpanded && mounted && visibleReplyMessage.isNotEmpty) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
+          buildAppSnackBar(
             content: Text(visibleReplyMessage),
             duration: const Duration(seconds: 4),
           ),
@@ -82319,53 +80231,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     required IconData icon,
     required VoidCallback? onPressed,
     bool iconOnly = false,
-  }) {
-    if (iconOnly) {
-      return Tooltip(
-        message: label,
-        child: IconButton(
-          onPressed: onPressed,
-          tooltip: label,
-          constraints: const BoxConstraints.tightFor(width: 34, height: 34),
-          padding: EdgeInsets.zero,
-          style: IconButton.styleFrom(
-            foregroundColor: Colors.white70,
-            backgroundColor: const Color.fromRGBO(73, 84, 96, 0.56),
-            disabledForegroundColor: Colors.white.withValues(alpha: 0.32),
-            disabledBackgroundColor: const Color.fromRGBO(73, 84, 96, 0.34),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(999),
-              side: BorderSide(color: Colors.white.withValues(alpha: 0.10)),
-            ),
-          ),
-          icon: Icon(icon, size: 16),
-        ),
-      );
-    }
-    return TextButton.icon(
+  }) => EditorChatHeaderAction(
+      label: label,
+      icon: icon,
       onPressed: onPressed,
-      style: TextButton.styleFrom(
-        minimumSize: const Size(0, 34),
-        padding: const EdgeInsets.symmetric(horizontal: 11),
-        foregroundColor: Colors.white70,
-        backgroundColor: const Color.fromRGBO(73, 84, 96, 0.56),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(999),
-          side: BorderSide(color: Colors.white.withValues(alpha: 0.10)),
-        ),
-      ),
-      icon: Icon(icon, size: 15),
-      label: Text(
-        label,
-        style: const TextStyle(
-          fontFamily: 'Pretendard',
-          fontSize: 12,
-          fontWeight: FontWeight.w600,
-          letterSpacing: -0.1,
-        ),
-      ),
+      iconOnly: iconOnly,
     );
-  }
 
   double _androidTransportBottomInset(BuildContext context) {
     if (!Platform.isAndroid) return 0.0;
@@ -82541,790 +80412,108 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     bool includeTransport = true,
     double chatBarKeyboardOffset = 0.0,
   }) {
-    final usesTabletDesktopBottomRow =
-        PlatformCapabilities.current.isDesktop ||
+    final usesTabletDesktopBottomRow = PlatformCapabilities.current.isDesktop ||
         mixroomUsesTabletLandscapeShell(context);
-    final inlineDesktopTransport =
-        PlatformCapabilities.current.isDesktop &&
-        includeTransport &&
-        !usesTabletDesktopBottomRow;
     final effectiveTransportInset = includeTransport
-        ? _androidTransportBottomInset(context)
-        : 0.0;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (usesTabletDesktopBottomRow && includeChatBar)
-          Padding(
-            padding: EdgeInsets.fromLTRB(16, 10, 16, 10),
-            child: _buildTabletDesktopBottomControlRow(
-              includeTransport: includeTransport,
-              chatBarKeyboardOffset: chatBarKeyboardOffset,
-            ),
+        ? _androidTransportBottomInset(context) : 0.0;
+    return Column(mainAxisSize: MainAxisSize.min, children: [
+      if (usesTabletDesktopBottomRow && includeChatBar)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+          child: _buildTabletDesktopBottomControlRow(
+            includeTransport: includeTransport,
+            chatBarKeyboardOffset: chatBarKeyboardOffset,
           ),
-        // === Chat Field Section WITH padding ===
-        // Padding(
-        //   padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
-        //   child: _Glass(
-        //     radius: 22,
-        //     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        //     opacity: 0.10,
-        //     child: Row(
-        //       children: [
-        //         Container(
-        //           width: 28,
-        //           height: 28,
-        //           decoration: BoxDecoration(
-        //             color: Colors.white.withOpacity(0.12),
-        //             borderRadius: BorderRadius.circular(10),
-        //             border: Border.all(color: Colors.white.withOpacity(0.14)),
-        //           ),
-        //           child: const Icon(Icons.chat_bubble_outline, size: 16, color: Colors.white),
-        //         ),
-        //         const SizedBox(width: 10),
-        //         Text(
-        //           'Type...',
-        //           style: TextStyle(
-        //             color: Colors.white.withOpacity(0.72),
-        //             fontSize: 15,
-        //           ),
-        //         ),
-        //       ],
-        //     ),
-        //   ),
-        // ),
-        if (includeChatBar &&
-            !usesTabletDesktopBottomRow &&
-            _rowGroupingSelectionMode)
+        ),
+      if (includeChatBar && !usesTabletDesktopBottomRow) ...[
+        if (_rowGroupingSelectionMode)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
             child: Center(child: _buildMobileRowGroupingActions()),
           ),
-        if (includeChatBar && !usesTabletDesktopBottomRow)
-          Padding(
-            padding: EdgeInsets.only(bottom: chatBarKeyboardOffset),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                if (inlineDesktopTransport)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 10, 0, 10),
-                    child: _buildDesktopInlineTransportBar(),
-                  ),
-                // === GLASS CHAT BAR (fills available space) ===
-                Expanded(
-                  child: Padding(
-                    padding: EdgeInsets.fromLTRB(
-                      (_chatExpanded && (_chatInputActive || _isThinking))
-                          ? 12
-                          : 16,
-                      10,
-                      _rowGroupingSelectionMode
-                          ? 16
-                          : (_chatExpanded && (_chatInputActive || _isThinking))
-                          ? 12
-                          : 10,
-                      10,
-                    ),
-                    child: Builder(
-                      builder: (context) {
-                        final chatBarExpanded =
-                            _chatExpanded && (_chatInputActive || _isThinking);
-                        Widget chatBar = _ChatBar(
-                          expanded: chatBarExpanded,
-                          hasText: _chatHasText,
-                          isThinking: _isThinking,
-                          controller: _chatTextController,
-                          focusNode: _chatFocusNode,
-                          readOnly: _dawTutorialChatPromptLocked,
-                          tutorialHighlighter: _mixHighlighter,
-                          promptRateLimitStatus: _promptRateLimitStatus,
-                          promptRateLimitLoading: _promptRateLimitLoading,
-                          showPromptRateLimitBadge: _shouldShowChatUsageButton,
-                          onShowPromptRateLimits: () {
-                            unawaited(_showPromptRateLimitDialog());
-                          },
-                          onShowCapabilities: () {
-                            unawaited(_showChatCapabilitiesDialog());
-                          },
-                          onTapBar: () {
-                            _trackUiClick(
-                              controlId: 'chat_bar',
-                              surface: 'bottom_bar',
-                              controlType: 'toggle',
-                              value: !_chatExpanded || !_chatInputActive,
-                            );
-                            unawaited(
-                              _refreshPromptRateLimitStatus(silent: true),
-                            );
-                            if (_sampleBrowserVisible) {
-                              unawaited(_stopSampleAudition());
-                            }
-                            final preserveSampleBrowserWindowState =
-                                _usesTabletDesktopDawShell(context);
-                            if (!_chatExpanded) {
-                              setState(() {
-                                _showAddActionsPanel = false;
-                                _sampleBrowserVisible = false;
-                                if (!preserveSampleBrowserWindowState) {
-                                  _sampleBrowserExpanded = false;
-                                }
-                                _sampleDragActive = false;
-                                _reopenSampleBrowserAfterDrag = false;
-                                _reopenSampleBrowserExpanded = false;
-                                _chatExpanded = true;
-                                // Desktop chat should accept hardware keyboard
-                                // immediately on first click.
-                                _chatInputActive = Platform.isMacOS;
-                              });
-                              _setDawPanelVisible('add_actions', false);
-                              _setDawPanelVisible('sample_browser', false);
-                              _setDawPanelVisible('chat_panel', true);
-                              if (Platform.isMacOS) {
-                                _setDawPanelVisible('chat_input', true);
-                              }
-                              _handleDawOnboardingChatOpened();
-                              if (Platform.isMacOS) {
-                                WidgetsBinding.instance.addPostFrameCallback((
-                                  _,
-                                ) {
-                                  if (!mounted) return;
-                                  _chatFocusNode.requestFocus();
-                                });
-                              }
-                              if (!_hasTrackedAiAssistantScreen) {
-                                _hasTrackedAiAssistantScreen = true;
-                                unawaited(
-                                  AnalyticsService.instance.trackScreen(
-                                    AnalyticsScreenNames.aiAssistant,
-                                    properties: <String, Object?>{
-                                      'project_id': _projectId,
-                                    },
-                                  ),
-                                );
-                                unawaited(
-                                  AnalyticsService.instance.track(
-                                    AnalyticsEvents.aiFeatureViewed(
-                                      featureName: 'assistant_chat',
-                                    ),
-                                  ),
-                                );
-                              }
-                              return;
-                            }
-                            if (!_chatInputActive) {
-                              setState(() {
-                                _showAddActionsPanel = false;
-                                _sampleBrowserVisible = false;
-                                if (!preserveSampleBrowserWindowState) {
-                                  _sampleBrowserExpanded = false;
-                                }
-                                _sampleDragActive = false;
-                                _reopenSampleBrowserAfterDrag = false;
-                                _reopenSampleBrowserExpanded = false;
-                                _chatInputActive = true;
-                              });
-                              _setDawPanelVisible('add_actions', false);
-                              _setDawPanelVisible('sample_browser', false);
-                              _setDawPanelVisible('chat_panel', true);
-                              _setDawPanelVisible('chat_input', true);
-                              WidgetsBinding.instance.addPostFrameCallback((_) {
-                                if (!mounted) return;
-                                _chatFocusNode.requestFocus();
-                              });
-                              return;
-                            }
-                            if (!_chatFocusNode.hasFocus) {
-                              WidgetsBinding.instance.addPostFrameCallback((_) {
-                                if (!mounted) return;
-                                _chatFocusNode.requestFocus();
-                              });
-                            }
-                          },
-                          onSubmit: () async {
-                            if (_isThinking) {
-                              _stopActiveChatFlow();
-                              return;
-                            }
-                            final text = _chatTextController.text.trim();
-                            if (text.isEmpty) return;
-                            _chatTextController.clear();
-                            if (mounted) {
-                              setState(() {
-                                _chatInputActive = false;
-                              });
-                            }
-                            _chatFocusNode.unfocus();
-                            await _submitChatPrompt(text);
-                          },
-                          onStop: _stopActiveChatFlow,
-                        );
-                        if (_showDawOnboarding) {
-                          chatBar = Halo(
-                            highlighter: _mixHighlighter,
-                            haloKey: const HaloKey('tutorial:chatbar'),
-                            borderRadius: BorderRadius.circular(18),
-                            child: chatBar,
-                          );
-                        }
-                        return _wrapDesktopChatSurfaceKeyboardHandler(
-                          child: chatBar,
-                        );
-                      },
-                    ),
-                  ),
-                ),
-                if (!_chatInputActive && !_rowGroupingSelectionMode)
-                  Padding(
-                    key: _addButtonAnchorKey,
-                    padding: const EdgeInsets.fromLTRB(0, 10, 16, 10),
-                    child: Halo(
-                      highlighter: _mixHighlighter,
-                      haloKey: const HaloKey('tutorial:add_button'),
-                      borderRadius: BorderRadius.circular(999),
-                      child: Stack(
-                        clipBehavior: Clip.none,
-                        children: [
-                          ClipOval(
-                            child: AnimatedScale(
-                              duration: const Duration(milliseconds: 120),
-                              curve: Curves.easeOutCubic,
-                              scale: _addButtonPressed ? 0.94 : 1.0,
-                              child: AnimatedContainer(
-                                duration: const Duration(milliseconds: 140),
-                                width: 48,
-                                height: 48,
-                                decoration: BoxDecoration(
-                                  gradient: _kChatBarGradient,
-                                  shape: BoxShape.circle,
-                                  boxShadow: const <BoxShadow>[
-                                    BoxShadow(
-                                      color: Color.fromRGBO(0, 0, 0, 0.25),
-                                      blurRadius: 15,
-                                      spreadRadius: 8,
-                                      offset: Offset.zero,
-                                    ),
-                                  ],
-                                ),
-                                child: InkWell(
-                                  customBorder: const CircleBorder(),
-                                  onHighlightChanged: (pressed) {
-                                    if (!mounted) return;
-                                    setState(() {
-                                      _addButtonPressed = pressed;
-                                    });
-                                  },
-                                  onTap: () {
-                                    _trackUiClick(
-                                      controlId: 'add_button',
-                                      surface: 'bottom_bar',
-                                      controlType: 'toggle',
-                                      value:
-                                          !_showAddActionsPanel &&
-                                          !_chatExpanded &&
-                                          !_sampleBrowserVisible,
-                                    );
-                                    if (_chatExpanded) {
-                                      _collapseChatWindow();
-                                      return;
-                                    }
-                                    if (_sampleBrowserVisible) {
-                                      _closeAddActionsPanel();
-                                      unawaited(_closeSampleBrowser());
-                                      return;
-                                    }
-                                    if (_showAddActionsPanel) {
-                                      _closeAddActionsPanel();
-                                    } else {
-                                      _openAddActionsPanel(userInitiated: true);
-                                    }
-                                  },
-                                  child: AnimatedRotation(
-                                    duration: const Duration(milliseconds: 180),
-                                    curve: Curves.easeOutCubic,
-                                    turns:
-                                        (_chatExpanded || _showAddActionsPanel)
-                                        ? 0.125
-                                        : 0.0,
-                                    child: AnimatedScale(
-                                      duration: const Duration(
-                                        milliseconds: 180,
-                                      ),
-                                      curve: Curves.easeOutCubic,
-                                      scale:
-                                          (_chatExpanded ||
-                                              _showAddActionsPanel)
-                                          ? 1.0
-                                          : 0.96,
-                                      child: const Icon(
-                                        Icons.add_rounded,
-                                        color: Color(0xFFF4F4F4),
-                                        size: 22,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                          _buildRowGroupingAddButtonBadge(),
-                        ],
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-
-        // ==== Transport Drawer =============================================
-        if (includeTransport &&
-            !PlatformCapabilities.current.isDesktop &&
-            !usesTabletDesktopBottomRow)
-          Padding(
-            padding: EdgeInsets.zero,
-            child: Halo(
-              highlighter: _mixHighlighter,
-              haloKey: const HaloKey('tutorial:toolbar'),
-              borderRadius: const BorderRadius.vertical(
-                top: Radius.circular(34),
+        Padding(
+          padding: EdgeInsets.only(bottom: chatBarKeyboardOffset),
+          child: Row(children: [
+            Expanded(child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                _chatExpanded && (_chatInputActive || _isThinking) ? 12 : 16,
+                10,
+                _rowGroupingSelectionMode ? 16 :
+                    _chatExpanded && (_chatInputActive || _isThinking) ? 12 : 10,
+                10,
               ),
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxWidth: math.min(
-                      MediaQuery.sizeOf(context).width - 24,
-                      378,
+              child: _buildBottomChatBarSurface(),
+            )),
+            if (!_chatInputActive && !_rowGroupingSelectionMode)
+              Padding(
+                key: _addButtonAnchorKey,
+                padding: const EdgeInsets.fromLTRB(0, 10, 16, 10),
+                child: Stack(clipBehavior: Clip.none, children: [
+                  _buildTabletDesktopRoundButton(
+                    semanticLabel: L10n.translate(context, 'Add'),
+                    haloKey: const HaloKey('tutorial:add_button'),
+                    active: _showAddActionsPanel,
+                    onTap: _handleBottomAddButtonTap,
+                    child: AnimatedRotation(
+                      duration: MediaQuery.disableAnimationsOf(context)
+                          ? Duration.zero : const Duration(milliseconds: 180),
+                      curve: Curves.easeOutCubic,
+                      turns: _chatExpanded || _showAddActionsPanel ? .125 : 0,
+                      child: const EditorBottomIcon(EditorBottomIconKind.add),
                     ),
                   ),
-                  child: Stack(
-                    clipBehavior: Clip.none,
-                    children: [
-                      ClipRRect(
-                        borderRadius: const BorderRadius.vertical(
-                          top: Radius.circular(34),
-                        ),
-                        child: BackdropFilter(
-                          filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-                          child: Container(
-                            height:
-                                _kTransportBarHeight + effectiveTransportInset,
-                            padding: EdgeInsets.fromLTRB(
-                              12,
-                              12,
-                              12,
-                              12 + effectiveTransportInset,
-                            ),
-                            decoration: BoxDecoration(
-                              gradient: const LinearGradient(
-                                begin: Alignment.topCenter,
-                                end: Alignment.bottomCenter,
-                                stops: <double>[0.5625, 1.0],
-                                colors: <Color>[
-                                  Color.fromRGBO(112, 159, 194, 0.22),
-                                  Color.fromRGBO(244, 244, 244, 0.40),
-                                ],
-                              ),
-                              borderRadius: const BorderRadius.vertical(
-                                top: Radius.circular(34),
-                              ),
-                              boxShadow: const <BoxShadow>[
-                                BoxShadow(
-                                  color: Color.fromRGBO(0, 0, 0, 0.17),
-                                  blurRadius: 13,
-                                  spreadRadius: 3,
-                                  offset: Offset(0, 2),
-                                ),
-                              ],
-                            ),
-                            child: LayoutBuilder(
-                              builder: (context, constraints) {
-                                const double baseUndoWidth = 96;
-                                const double baseCenterWidth = 168;
-                                const double baseMixWidth = 96;
-                                const double baseTransportGroupGap = 10;
-                                const double baseTotalWidth =
-                                    baseUndoWidth +
-                                    baseCenterWidth +
-                                    baseMixWidth +
-                                    (baseTransportGroupGap * 2);
-                                final widthScale = constraints.maxWidth <= 0
-                                    ? 1.0
-                                    : math.min(
-                                        1.0,
-                                        constraints.maxWidth / baseTotalWidth,
-                                      );
-                                final undoWidth = baseUndoWidth * widthScale;
-                                final centerWidth =
-                                    baseCenterWidth * widthScale;
-                                final mixWidth = baseMixWidth * widthScale;
-                                final groupGap =
-                                    baseTransportGroupGap * widthScale;
-
-                                return Row(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    AnimatedBuilder(
-                                      animation: _undoManager,
-                                      builder: (context, _) {
-                                        final canUndo =
-                                            _undoManager.canUndo ||
-                                            _pendingTempoUndoBefore != null;
-                                        final canRedo =
-                                            _undoManager.canRedo &&
-                                            _pendingTempoUndoBefore == null;
-                                        return SizedBox(
-                                          width: undoWidth,
-                                          height: 48,
-                                          child: Container(
-                                            decoration: BoxDecoration(
-                                              color: const Color.fromRGBO(
-                                                244,
-                                                244,
-                                                244,
-                                                0.30,
-                                              ),
-                                              borderRadius:
-                                                  BorderRadius.circular(24),
-                                              boxShadow: const <BoxShadow>[
-                                                BoxShadow(
-                                                  color: Color.fromRGBO(
-                                                    0,
-                                                    0,
-                                                    0,
-                                                    0.17,
-                                                  ),
-                                                  blurRadius: 12,
-                                                  spreadRadius: 2,
-                                                  offset: Offset(0, 1),
-                                                ),
-                                              ],
-                                            ),
-                                            child: Row(
-                                              children: [
-                                                _transportSegment(
-                                                  icon: Icons.undo,
-                                                  semanticIdentifier:
-                                                      'daw.transport.undo',
-                                                  semanticLabel: 'Undo',
-                                                  onTap: canUndo
-                                                      ? () => unawaited(
-                                                          _performEditorUndo(),
-                                                        )
-                                                      : null,
-                                                  onLongPress: canUndo
-                                                      ? () =>
-                                                            _showUndoHistorySheet()
-                                                      : null,
-                                                  onSecondaryTap:
-                                                      PlatformCapabilities
-                                                              .current
-                                                              .isDesktop &&
-                                                          canUndo
-                                                      ? () =>
-                                                            _showUndoHistorySheet()
-                                                      : null,
-                                                  radius:
-                                                      const BorderRadius.only(
-                                                        topLeft:
-                                                            Radius.circular(24),
-                                                        bottomLeft:
-                                                            Radius.circular(24),
-                                                      ),
-                                                  iconSize: 20,
-                                                  iconColor: canUndo
-                                                      ? Colors.white
-                                                      : Colors.white.withValues(
-                                                          alpha: 0.32,
-                                                        ),
-                                                ),
-                                                _verticalDivider(48),
-                                                _transportSegment(
-                                                  icon: Icons.redo,
-                                                  semanticIdentifier:
-                                                      'daw.transport.redo',
-                                                  semanticLabel: 'Redo',
-                                                  onTap: canRedo
-                                                      ? () => unawaited(
-                                                          _performEditorRedo(),
-                                                        )
-                                                      : null,
-                                                  onLongPress: canRedo
-                                                      ? () =>
-                                                            _showRedoHistorySheet()
-                                                      : null,
-                                                  onSecondaryTap:
-                                                      PlatformCapabilities
-                                                              .current
-                                                              .isDesktop &&
-                                                          canRedo
-                                                      ? () =>
-                                                            _showRedoHistorySheet()
-                                                      : null,
-                                                  radius:
-                                                      const BorderRadius.only(
-                                                        topRight:
-                                                            Radius.circular(24),
-                                                        bottomRight:
-                                                            Radius.circular(24),
-                                                      ),
-                                                  iconSize: 20,
-                                                  iconColor: canRedo
-                                                      ? Colors.white
-                                                      : Colors.white.withValues(
-                                                          alpha: 0.32,
-                                                        ),
-                                                ),
-                                              ],
-                                            ),
-                                          ),
-                                        );
-                                      },
-                                    ),
-                                    SizedBox(width: groupGap),
-                                    SizedBox(
-                                      width: centerWidth,
-                                      height: 48,
-                                      child: Container(
-                                        decoration: BoxDecoration(
-                                          color: const Color.fromRGBO(
-                                            244,
-                                            244,
-                                            244,
-                                            0.30,
-                                          ),
-                                          borderRadius: BorderRadius.circular(
-                                            24,
-                                          ),
-                                          boxShadow: const <BoxShadow>[
-                                            BoxShadow(
-                                              color: Color.fromRGBO(
-                                                0,
-                                                0,
-                                                0,
-                                                0.17,
-                                              ),
-                                              blurRadius: 12,
-                                              spreadRadius: 2,
-                                              offset: Offset(0, 1),
-                                            ),
-                                          ],
-                                        ),
-                                        child: Row(
-                                          children: [
-                                            _transportSegment(
-                                              icon: Icons.skip_previous,
-                                              semanticIdentifier:
-                                                  'daw.transport.restart',
-                                              semanticLabel: 'Restart',
-                                              onTap: () async {
-                                                if (_recordButtonVisuallyActive) {
-                                                  return;
-                                                }
-                                                await _restartAudio(
-                                                  _safeAudioEditorStateSetter,
-                                                );
-                                              },
-                                              radius: const BorderRadius.only(
-                                                topLeft: Radius.circular(24),
-                                                bottomLeft: Radius.circular(24),
-                                              ),
-                                              iconSize: 21,
-                                              haloKey:
-                                                  'tutorial:transport:restart',
-                                            ),
-                                            _verticalDivider(48),
-                                            _transportSegment(
-                                              icon: _isPlaying
-                                                  ? Icons.pause
-                                                  : Icons.play_arrow,
-                                              semanticIdentifier:
-                                                  'daw.transport.play_pause',
-                                              semanticLabel: _isPlaying
-                                                  ? 'Pause'
-                                                  : 'Play',
-                                              onTap: () async {
-                                                if (_isRecording) {
-                                                  await _stopRecordingJuce(
-                                                    keepPlaying: false,
-                                                  );
-                                                } else {
-                                                  await _togglePlayPause();
-                                                }
-                                              },
-                                              iconSize: 21,
-                                              haloKey:
-                                                  'tutorial:transport:play',
-                                            ),
-                                            _verticalDivider(48),
-                                            _transportSegment(
-                                              icon: _recordButtonVisuallyActive
-                                                  ? Icons.stop_circle
-                                                  : Icons.fiber_manual_record,
-                                              semanticIdentifier:
-                                                  'daw.transport.record',
-                                              semanticLabel:
-                                                  _recordButtonVisuallyActive
-                                                  ? 'Stop recording'
-                                                  : 'Record',
-                                              onTap: _onRecordPressed,
-                                              radius: const BorderRadius.only(
-                                                topRight: Radius.circular(24),
-                                                bottomRight: Radius.circular(
-                                                  24,
-                                                ),
-                                              ),
-                                              iconSize: 19,
-                                              iconColor:
-                                                  _recordButtonVisuallyActive
-                                                  ? Colors.white
-                                                  : const Color(0xFFE53C31),
-                                              backgroundColor:
-                                                  _recordButtonVisuallyActive
-                                                  ? const Color(0x66E53C31)
-                                                  : Colors.transparent,
-                                              haloKey:
-                                                  'tutorial:transport:record',
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                    SizedBox(width: groupGap),
-                                    SizedBox(
-                                      width: mixWidth,
-                                      height: 48,
-                                      child: Builder(
-                                        builder: (mixAnchorContext) => Halo(
-                                          highlighter: _mixHighlighter,
-                                          haloKey: const HaloKey(
-                                            'tutorial:one_button_mix',
-                                          ),
-                                          borderRadius: BorderRadius.circular(
-                                            24,
-                                          ),
-                                          child: Material(
-                                            color: Colors.transparent,
-                                            borderRadius: BorderRadius.circular(
-                                              24,
-                                            ),
-                                            clipBehavior: Clip.antiAlias,
-                                            child: InkWell(
-                                              borderRadius:
-                                                  BorderRadius.circular(24),
-                                              splashFactory:
-                                                  InkRipple.splashFactory,
-                                              splashColor: Colors.white
-                                                  .withValues(alpha: 0.14),
-                                              highlightColor: Colors.white
-                                                  .withValues(alpha: 0.06),
-                                              overlayColor:
-                                                  WidgetStateProperty.resolveWith<
-                                                    Color?
-                                                  >((states) {
-                                                    if (states.contains(
-                                                      WidgetState.pressed,
-                                                    )) {
-                                                      return Colors.white
-                                                          .withValues(
-                                                            alpha: 0.18,
-                                                          );
-                                                    }
-                                                    if (states.contains(
-                                                      WidgetState.hovered,
-                                                    )) {
-                                                      return Colors.white
-                                                          .withValues(
-                                                            alpha: 0.08,
-                                                          );
-                                                    }
-                                                    if (states.contains(
-                                                      WidgetState.focused,
-                                                    )) {
-                                                      return Colors.white
-                                                          .withValues(
-                                                            alpha: 0.10,
-                                                          );
-                                                    }
-                                                    return Colors.transparent;
-                                                  }),
-                                              onTap: () async {
-                                                final run =
-                                                    await _confirmOneButtonMix(
-                                                      anchorContext:
-                                                          mixAnchorContext,
-                                                    );
-                                                if (!run) return;
-
-                                                ScaffoldMessenger.of(context)
-                                                    .showSnackBar(
-                                                      SnackBar(
-                                                        content: Text(
-                                                          L10n.translate(
-                                                            context,
-                                                            'Mixing…',
-                                                          ),
-                                                        ),
-                                                      ),
-                                                    );
-
-                                                await runOneButtonMix();
-
-                                                ScaffoldMessenger.of(
-                                                  context,
-                                                ).showSnackBar(
-                                                  SnackBar(
-                                                    content: Text(
-                                                      L10n.translate(
-                                                        context,
-                                                        'One-Button Mix executed. Open chat for details.',
-                                                      ),
-                                                    ),
-                                                    duration: const Duration(
-                                                      seconds: 3,
-                                                    ),
-                                                  ),
-                                                );
-                                              },
-                                              child: Ink(
-                                                decoration: BoxDecoration(
-                                                  color:
-                                                      _kOneButtonMixAccentColor,
-                                                  borderRadius:
-                                                      BorderRadius.circular(24),
-                                                ),
-                                                child: Center(
-                                                  child: SizedBox(
-                                                    width: 35,
-                                                    height: 22,
-                                                    child: Image.asset(
-                                                      kMixroomDawTransportWaveIconAsset,
-                                                      fit: BoxFit.contain,
-                                                      filterQuality:
-                                                          FilterQuality.high,
-                                                    ),
-                                                  ),
-                                                ),
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                );
-                              },
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+                  _buildRowGroupingAddButtonBadge(),
+                ]),
               ),
-            ),
-          ),
+          ]),
+        ),
       ],
-    );
+      if (includeTransport && !usesTabletDesktopBottomRow)
+        Halo(
+          highlighter: _mixHighlighter,
+          haloKey: const HaloKey('tutorial:toolbar'),
+          borderRadius: BorderRadius.circular(24),
+          child: Center(child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: math.min(MediaQuery.sizeOf(context).width - 24, 378),
+            ),
+            // Layout only: background remains visible between the groups.
+            child: SizedBox(
+              height: _kTransportBarHeight + effectiveTransportInset,
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(12, 12, 12, 12 + effectiveTransportInset),
+                child: LayoutBuilder(builder: (context, constraints) {
+                  final scale = math.min(1.0, constraints.maxWidth / 380);
+                  return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    _buildTabletDesktopUndoRedoPill(width: 96 * scale),
+                    SizedBox(width: 10 * scale),
+                    _buildTabletDesktopTransportPill(width: 168 * scale),
+                    SizedBox(width: 10 * scale),
+                    Builder(builder: (mixAnchorContext) => Halo(
+                      highlighter: _mixHighlighter,
+                      haloKey: const HaloKey('tutorial:one_button_mix'),
+                      borderRadius: BorderRadius.circular(24),
+                      child: EditorBottomGlassControl(
+                        label: L10n.translate(context, 'Mix'),
+                        onTap: () => unawaited(_runOneButtonMixFromBottomBar(
+                          anchorContext: mixAnchorContext,
+                        )),
+                        width: 96 * scale,
+                        color: EditorBottomStyle.primaryColor,
+                        child: Image.asset(
+                          kMixroomDawTransportWaveIconAsset,
+                          width: 35, height: 22, fit: BoxFit.contain,
+                          filterQuality: FilterQuality.high,
+                        ),
+                      ),
+                    )),
+                  ]);
+                }),
+              ),
+            ),
+          )),
+        ),
+    ]);
   }
 
   Future<void> _toggleMetronomeFromBottomBar() async {
@@ -83496,18 +80685,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   Widget _buildBottomChatBarSurface() {
     final chatBarExpanded = _chatExpanded && (_chatInputActive || _isThinking);
-    final useTabletDesktopChrome =
-        mixroomUsesTabletLandscapeShell(context) ||
-        PlatformCapabilities.current.isDesktop;
     Widget chatBar = _ChatBar(
       expanded: chatBarExpanded,
       hasText: _chatHasText,
       isThinking: _isThinking,
       controller: _chatTextController,
       focusNode: _chatFocusNode,
-      barGradient: useTabletDesktopChrome
-          ? _kTabletDawControlFlatGradient
-          : _kChatBarGradient,
       readOnly: _dawTutorialChatPromptLocked,
       tutorialHighlighter: _mixHighlighter,
       promptRateLimitStatus: _promptRateLimitStatus,
@@ -83552,23 +80735,19 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         PlatformCapabilities.current.isDesktop || tabletDaw;
     if (!usesTabletDesktopBottomRow) return baseRect;
 
+    final mixRect = _topPopupAnchorRect(_bottomMixButtonAnchorKey);
+    // Until the dock is laid out, keep the known-safe anchor width. Expansion
+    // must respect the controls and any open right panel, not the window edge.
+    final availableRight = mixRect == null
+        ? baseRect.right
+        : mixRect.left - 10.0;
     final maxWidth = tabletDaw
-        ? TabletDawPanelLayout.bottomTabletChatMaxWidthForScreen(
-            stackSize.width,
-          )
+        ? TabletDawPanelLayout.bottomTabletChatMaxWidthForScreen(stackSize.width)
         : _kDesktopDawChatBarMaxWidth;
-    final rightMargin = tabletDaw ? 16.0 : 12.0;
-    final availableRight = math.max(
-      baseRect.right,
-      stackSize.width - rightMargin,
-    );
-    final targetRight = math.min(availableRight, baseRect.left + maxWidth);
-    final targetWidth = math.max(baseRect.width, targetRight - baseRect.left);
-    return Rect.fromLTWH(
-      baseRect.left,
-      baseRect.top,
-      targetWidth,
-      baseRect.height,
+    return editorExpandedChatBarRect(
+      baseRect: baseRect,
+      availableRight: availableRight,
+      maxWidth: maxWidth,
     );
   }
 
@@ -83617,39 +80796,21 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             stackSize: stackSize,
             overlayContext: context,
           );
-          final tabletChatKeyboardFocused = _tabletChatKeyboardBackdropActive(
-            context,
-          );
           return Stack(
             clipBehavior: Clip.none,
             children: [
               AnimatedPositioned(
-                duration: const Duration(milliseconds: 190),
+                duration: editorChatPositionDuration(
+                  context,
+                  isDesktop: PlatformCapabilities.current.isDesktop,
+                ),
                 curve: Curves.easeOutCubic,
                 left: rect.left,
                 top: rect.top,
                 width: rect.width,
                 height: rect.height,
                 child: RepaintBoundary(
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      if (tabletChatKeyboardFocused)
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(24),
-                          child: BackdropFilter(
-                            filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-                            child: DecoratedBox(
-                              decoration: BoxDecoration(
-                                color: Colors.black.withValues(alpha: 0.0001),
-                                borderRadius: BorderRadius.circular(24),
-                              ),
-                            ),
-                          ),
-                        ),
-                      _buildBottomChatBarSurface(),
-                    ],
-                  ),
+                  child: _buildBottomChatBarSurface(),
                 ),
               ),
             ],
@@ -83689,11 +80850,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if (!run) return;
     ScaffoldMessenger.of(
       context,
-    ).showSnackBar(SnackBar(content: Text(L10n.translate(context, 'Mixing…'))));
+    ).showSnackBar(buildAppSnackBar(content: Text(L10n.translate(context, 'Mixing…'))));
     await runOneButtonMix();
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
+      buildAppSnackBar(
         content: Text(
           L10n.translate(
             context,
@@ -83719,9 +80880,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             ? screenWidth.isFinite && screenWidth < 860.0
             : available.isFinite && available < 860.0;
         final chatMaxWidth = usesTabletDawLayout
-            ? TabletDawPanelLayout.bottomTabletChatMaxWidthForScreen(
-                screenWidth,
-              )
+            ? TabletDawPanelLayout.bottomTabletChatMaxWidthForScreen(screenWidth)
             : _kDesktopDawChatBarMaxWidth;
         final controlGap = compact ? 8.0 : 10.0;
         final transportGap = compact ? 10.0 : 16.0;
@@ -83745,21 +80904,14 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             active: _metronomeEnabled,
             suppressDesktopSpaceActivation: true,
             onTap: () => unawaited(_toggleMetronomeFromBottomBar()),
-            child: const _TabletMetronomeIcon(
-              color: Color(0xFFF4F4F4),
-              size: 24,
-            ),
+            child: const EditorBottomIcon(EditorBottomIconKind.metronome),
           ),
           SizedBox(width: controlGap),
           _buildTabletDesktopRoundButton(
             semanticLabel: _loopEnabled ? 'Disable loop' : 'Enable loop',
             active: _loopEnabled,
             onTap: _toggleLoopFromBottomBar,
-            child: const Icon(
-              Icons.repeat_rounded,
-              color: Color(0xFFF4F4F4),
-              size: 24,
-            ),
+            child: const EditorBottomIcon(EditorBottomIconKind.loop),
           ),
           SizedBox(width: controlGap),
           Expanded(
@@ -83789,6 +80941,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           ),
           SizedBox(width: controlGap),
           Builder(
+            key: _bottomMixButtonAnchorKey,
             builder: (mixAnchorContext) => _buildTabletDesktopRoundButton(
               semanticLabel: 'One-Button Mix',
               active: true,
@@ -83818,23 +80971,14 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                   active: _showAddActionsPanel,
                   haloKey: const HaloKey('tutorial:add_button'),
                   onTap: _handleBottomAddButtonTap,
-                  onHighlightChanged: (pressed) {
-                    if (!mounted) return;
-                    setState(() {
-                      _addButtonPressed = pressed;
-                    });
-                  },
                   child: AnimatedRotation(
-                    duration: const Duration(milliseconds: 180),
+                    duration: MediaQuery.disableAnimationsOf(context)
+                        ? Duration.zero : const Duration(milliseconds: 180),
                     curve: Curves.easeOutCubic,
                     turns: (_chatExpanded || _showAddActionsPanel)
                         ? 0.125
                         : 0.0,
-                    child: const Icon(
-                      Icons.add_rounded,
-                      color: Color(0xFFF4F4F4),
-                      size: 27,
-                    ),
+                    child: const EditorBottomIcon(EditorBottomIconKind.add),
                   ),
                 ),
                 _buildRowGroupingAddButtonBadge(),
@@ -83843,9 +80987,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           ),
         ];
         if (tabletRailTransport) {
-          final leftPanelWidth = TabletDawPanelLayout.expandedLeftPanelWidth(
-            availableWidth: screenWidth,
-          );
+          final leftPanelWidth = _tabletLeftPanelWidthFor(screenWidth);
           final leftLaneWidth = math.max(0.0, leftPanelWidth - 28.0);
           return Row(
             crossAxisAlignment: CrossAxisAlignment.center,
@@ -83878,14 +81020,14 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     );
   }
 
-  Widget _buildTabletDesktopUndoRedoPill() {
+  Widget _buildTabletDesktopUndoRedoPill({double width = 96}) {
     return AnimatedBuilder(
       animation: _undoManager,
       builder: (context, _) {
         final canUndo = _undoManager.canUndo || _pendingTempoUndoBefore != null;
         final canRedo = _undoManager.canRedo && _pendingTempoUndoBefore == null;
         return _buildTabletDesktopPill(
-          width: 96,
+          width: width,
           children: [
             _transportSegment(
               icon: Icons.undo,
@@ -84000,19 +81142,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     return SizedBox(
       width: width,
       height: 48,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: _kTabletDawControlFill,
-          borderRadius: BorderRadius.circular(24),
-          border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
-          boxShadow: const <BoxShadow>[
-            BoxShadow(
-              color: Color.fromRGBO(0, 0, 0, 0.25),
-              blurRadius: 15,
-              spreadRadius: 8,
-            ),
-          ],
-        ),
+      child: EditorBottomGlassSurface(
         child: Row(children: children),
       ),
     );
@@ -84027,41 +81157,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     ValueChanged<bool>? onHighlightChanged,
     bool suppressDesktopSpaceActivation = false,
   }) {
-    Widget button = Semantics(
-      button: true,
+    Widget button = EditorBottomGlassControl(
       label: semanticLabel,
-      child: Material(
-        color: Colors.transparent,
-        borderRadius: BorderRadius.circular(24),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(24),
-          onTap: onTap,
-          onHighlightChanged: onHighlightChanged,
-          splashFactory: InkRipple.splashFactory,
-          splashColor: Colors.white.withValues(alpha: 0.14),
-          highlightColor: Colors.white.withValues(alpha: 0.06),
-          child: Ink(
-            width: 48,
-            height: 48,
-            decoration: BoxDecoration(
-              color: active
-                  ? _kTabletDawControlActiveFill
-                  : _kTabletDawControlFill,
-              borderRadius: BorderRadius.circular(24),
-              border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
-              boxShadow: const <BoxShadow>[
-                BoxShadow(
-                  color: Color.fromRGBO(0, 0, 0, 0.25),
-                  blurRadius: 15,
-                  spreadRadius: 8,
-                ),
-              ],
-            ),
-            child: Center(child: child),
-          ),
-        ),
-      ),
+      onTap: onTap,
+      selected: active,
+      color: active ? EditorBottomStyle.primaryColor : EditorBottomStyle.utilityColor,
+      onPressedChanged: onHighlightChanged,
+      child: Center(child: child),
     );
     if (haloKey != null) {
       button = Halo(
@@ -84077,230 +81179,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     return button;
   }
 
-  Widget _buildDesktopInlineTransportBar() {
-    return ConstrainedBox(
-      constraints: const BoxConstraints(minWidth: 304, maxWidth: 372),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: const Color.fromRGBO(244, 244, 244, 0.14),
-          borderRadius: BorderRadius.circular(26),
-          border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
-          boxShadow: const <BoxShadow>[
-            BoxShadow(
-              color: Color.fromRGBO(0, 0, 0, 0.18),
-              blurRadius: 14,
-              spreadRadius: 1,
-              offset: Offset(0, 3),
-            ),
-          ],
-        ),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              AnimatedBuilder(
-                animation: _undoManager,
-                builder: (context, _) {
-                  final canUndo =
-                      _undoManager.canUndo || _pendingTempoUndoBefore != null;
-                  final canRedo =
-                      _undoManager.canRedo && _pendingTempoUndoBefore == null;
-                  return _buildDesktopTransportGroup(
-                    width: 92,
-                    children: [
-                      _transportSegment(
-                        icon: Icons.undo,
-                        semanticIdentifier: 'daw.transport.undo',
-                        semanticLabel: 'Undo',
-                        onTap: canUndo
-                            ? () => unawaited(_performEditorUndo())
-                            : null,
-                        onLongPress: canUndo
-                            ? () => _showUndoHistorySheet()
-                            : null,
-                        onSecondaryTap:
-                            PlatformCapabilities.current.isDesktop && canUndo
-                            ? () => _showUndoHistorySheet()
-                            : null,
-                        radius: const BorderRadius.only(
-                          topLeft: Radius.circular(18),
-                          bottomLeft: Radius.circular(18),
-                        ),
-                        iconSize: 18,
-                        iconColor: canUndo
-                            ? Colors.white
-                            : Colors.white.withValues(alpha: 0.32),
-                      ),
-                      _verticalDivider(42),
-                      _transportSegment(
-                        icon: Icons.redo,
-                        semanticIdentifier: 'daw.transport.redo',
-                        semanticLabel: 'Redo',
-                        onTap: canRedo
-                            ? () => unawaited(_performEditorRedo())
-                            : null,
-                        onLongPress: canRedo
-                            ? () => _showRedoHistorySheet()
-                            : null,
-                        onSecondaryTap:
-                            PlatformCapabilities.current.isDesktop && canRedo
-                            ? () => _showRedoHistorySheet()
-                            : null,
-                        radius: const BorderRadius.only(
-                          topRight: Radius.circular(18),
-                          bottomRight: Radius.circular(18),
-                        ),
-                        iconSize: 18,
-                        iconColor: canRedo
-                            ? Colors.white
-                            : Colors.white.withValues(alpha: 0.32),
-                      ),
-                    ],
-                  );
-                },
-              ),
-              const SizedBox(width: 8),
-              _buildDesktopTransportGroup(
-                width: 140,
-                children: [
-                  _transportSegment(
-                    icon: Icons.skip_previous,
-                    semanticIdentifier: 'daw.transport.restart',
-                    semanticLabel: 'Restart',
-                    onTap: () async {
-                      if (_recordButtonVisuallyActive) {
-                        return;
-                      }
-                      await _restartAudio(_safeAudioEditorStateSetter);
-                    },
-                    radius: const BorderRadius.only(
-                      topLeft: Radius.circular(18),
-                      bottomLeft: Radius.circular(18),
-                    ),
-                    iconSize: 19,
-                  ),
-                  _verticalDivider(42),
-                  _transportSegment(
-                    icon: _isPlaying ? Icons.pause : Icons.play_arrow,
-                    semanticIdentifier: 'daw.transport.play_pause',
-                    semanticLabel: _isPlaying ? 'Pause' : 'Play',
-                    onTap: () async {
-                      if (_isRecording) {
-                        await _stopRecordingJuce(keepPlaying: false);
-                      } else {
-                        await _togglePlayPause();
-                      }
-                    },
-                    iconSize: 19,
-                  ),
-                  _verticalDivider(42),
-                  _transportSegment(
-                    icon: _recordButtonVisuallyActive
-                        ? Icons.stop_circle
-                        : Icons.fiber_manual_record,
-                    semanticIdentifier: 'daw.transport.record',
-                    semanticLabel: _recordButtonVisuallyActive
-                        ? 'Stop recording'
-                        : 'Record',
-                    onTap: _onRecordPressed,
-                    radius: const BorderRadius.only(
-                      topRight: Radius.circular(18),
-                      bottomRight: Radius.circular(18),
-                    ),
-                    iconSize: 17,
-                    iconColor: _recordButtonVisuallyActive
-                        ? Colors.white
-                        : const Color(0xFFE53C31),
-                    backgroundColor: _recordButtonVisuallyActive
-                        ? const Color(0x66E53C31)
-                        : Colors.transparent,
-                  ),
-                ],
-              ),
-              const SizedBox(width: 8),
-              SizedBox(
-                width: 48,
-                height: 42,
-                child: Builder(
-                  builder: (mixAnchorContext) => Halo(
-                    highlighter: _mixHighlighter,
-                    haloKey: const HaloKey('tutorial:one_button_mix'),
-                    borderRadius: BorderRadius.circular(18),
-                    child: Material(
-                      color: Colors.transparent,
-                      borderRadius: BorderRadius.circular(18),
-                      clipBehavior: Clip.antiAlias,
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(18),
-                        onTap: () async {
-                          final run = await _confirmOneButtonMix(
-                            anchorContext: mixAnchorContext,
-                          );
-                          if (!run) return;
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text(L10n.translate(context, 'Mixing…')),
-                            ),
-                          );
-                          await runOneButtonMix();
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text(
-                                L10n.translate(
-                                  context,
-                                  'One-Button Mix executed. Open chat for details.',
-                                ),
-                              ),
-                              duration: const Duration(seconds: 3),
-                            ),
-                          );
-                        },
-                        child: Ink(
-                          decoration: BoxDecoration(
-                            color: _kOneButtonMixAccentColor,
-                            borderRadius: BorderRadius.circular(18),
-                          ),
-                          child: Center(
-                            child: SizedBox(
-                              width: 28,
-                              height: 18,
-                              child: Image.asset(
-                                kMixroomDawTransportWaveIconAsset,
-                                fit: BoxFit.contain,
-                                filterQuality: FilterQuality.high,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildDesktopTransportGroup({
-    required double width,
-    required List<Widget> children,
-  }) {
-    return SizedBox(
-      width: width,
-      height: 42,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: const Color.fromRGBO(244, 244, 244, 0.18),
-          borderRadius: BorderRadius.circular(18),
-        ),
-        child: Row(children: children),
-      ),
-    );
-  }
 
   Widget _transportSegment({
     required IconData icon,
@@ -84318,34 +81196,18 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     String? semanticLabel,
   }) {
     final resolvedRadius = radius ?? BorderRadius.zero;
-    Widget segmentChild = Material(
-      color: Colors.transparent,
-      borderRadius: resolvedRadius,
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        borderRadius: resolvedRadius,
-        splashFactory: InkRipple.splashFactory,
-        splashColor: Colors.white.withValues(alpha: 0.14),
-        highlightColor: Colors.white.withValues(alpha: 0.06),
-        overlayColor: WidgetStateProperty.resolveWith<Color?>((states) {
-          if (states.contains(WidgetState.pressed)) {
-            return Colors.white.withValues(alpha: 0.18);
-          }
-          if (states.contains(WidgetState.hovered)) {
-            return Colors.white.withValues(alpha: 0.08);
-          }
-          if (states.contains(WidgetState.focused)) {
-            return Colors.white.withValues(alpha: 0.10);
-          }
-          return Colors.transparent;
-        }),
+    Widget segmentChild = LayoutBuilder(builder: (context, constraints) {
+      return EditorBottomGlassControl(
+        label: semanticLabel ?? '',
         onTap: onTap,
         onLongPress: onLongPress,
-        onSecondaryTap: PlatformCapabilities.current.isDesktop
-            ? onSecondaryTap
-            : null,
+        onSecondaryTap: PlatformCapabilities.current.isDesktop ? onSecondaryTap : null,
+        width: constraints.maxWidth,
+        height: constraints.maxHeight,
+        surface: false,
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 120),
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero : const Duration(milliseconds: 120),
           decoration: BoxDecoration(
             color: backgroundColor ?? Colors.transparent,
             borderRadius: resolvedRadius,
@@ -84353,11 +81215,15 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             boxShadow: boxShadow,
           ),
           child: Center(
-            child: Icon(icon, size: iconSize, color: iconColor ?? Colors.white),
+            child: EditorTransportIcon(
+              icon,
+              size: iconSize,
+              color: iconColor ?? Colors.white,
+            ),
           ),
         ),
-      ),
-    );
+      );
+    });
 
     if (haloKey != null && haloKey.isNotEmpty) {
       segmentChild = Halo(
@@ -84677,7 +81543,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
     if (!mounted || !showFeedback) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
+      buildAppSnackBar(
         content: Text(
           preservePitch
               ? 'Clip now follows tempo and preserves pitch.'
@@ -84751,7 +81617,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
+      buildAppSnackBar(
         content: Text(L10n.translate(context, 'Clip tempo mode turned off.')),
       ),
     );
@@ -84962,7 +81828,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
+        buildAppSnackBar(
           content: Text(L10n.translate(context, 'Detecting clip tempo...')),
         ),
       );
@@ -84982,7 +81848,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     double? chosenBpm;
 
     if (mounted) {
-      final action = await showDialog<String>(
+      final action = await showEditorGlassDialog<String>(
         context: context,
         barrierColor: Colors.black.withValues(alpha: 0.58),
         builder: (ctx) {
@@ -85072,7 +81938,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                       ),
                     ),
                     const SizedBox(height: 12),
-                    MixroomShellSurface(
+                    MixroomFeedbackSurface(
                       radius: 16,
                       padding: const EdgeInsets.symmetric(
                         horizontal: 14,
@@ -85108,8 +81974,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                           border: InputBorder.none,
                         ),
                         onSubmitted: (_) => submit(setInnerState, true),
-                      ),
-                    ),
+                      )),
                     const SizedBox(height: 14),
                     Row(
                       children: [
@@ -85180,7 +82045,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
+      buildAppSnackBar(
         content: Text(
           applyProjectTempo
               ? '${L10n.translate(context, 'Clip source set to')} ${manualBpm.toStringAsFixed(1)} BPM. ${L10n.translate(context, 'Project BPM updated.')}'
@@ -87737,37 +84602,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     final messenger = ScaffoldMessenger.of(context);
     messenger.hideCurrentSnackBar();
     messenger.showSnackBar(
-      SnackBar(
-        behavior: SnackBarBehavior.floating,
+      buildAppSnackBar(
         duration: const Duration(seconds: 2),
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-        padding: EdgeInsets.zero,
-        showCloseIcon: false,
-        content: ClipRRect(
-          borderRadius: BorderRadius.circular(16),
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 80, sigmaY: 80),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              decoration: BoxDecoration(
-                color: const Color.fromRGBO(70, 80, 95, 0.97),
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
-              ),
-              child: Text(
-                localizedMessage,
-                style: const TextStyle(
-                  fontFamily: 'Pretendard',
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w500,
-                  height: 1.2,
-                  color: Color(0xFFF4F4F4),
-                  letterSpacing: -0.05,
-                ),
-              ),
-            ),
-          ),
+        content: AppSnackBarContent(
+          message: localizedMessage,
+          onClose: messenger.hideCurrentSnackBar,
         ),
       ),
     );
@@ -89499,10 +86338,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                   (Platform.isAndroid ? _kAndroidOverlayPanelLift : 0.0) +
                   _kSnackBarDockGap;
         final mediaSize = MediaQuery.of(context).size;
-        final tabletSidePanelWidth =
-            TabletDawPanelLayout.expandedLeftPanelWidth(
-              availableWidth: mediaSize.width,
-            );
+        final tabletSidePanelWidth = _tabletLeftPanelWidthFor(mediaSize.width);
         final tabletRightPanelReservedWidth = usesTabletDawLayout
             ? _tabletReservedRightPanelWidthFor(
                 mediaSize.width,
@@ -89531,93 +86367,38 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             keyboardLift;
         return WillPopScope(
           onWillPop: () async {
+            if (_activeTopPopup != _TopPopupType.none) {
+              _closeTopPopup();
+              return false;
+            }
             await _handleBackPressed();
             return false;
           },
           child: RepaintBoundary(
             key: _feedbackScreenshotBoundaryKey,
-            child: Listener(
-              behavior: HitTestBehavior.deferToChild,
-              onPointerDown: _onEditorOutsideRowPointerDown,
-              onPointerUp: _onEditorOutsideRowPointerUp,
-              onPointerCancel: _onEditorOutsideRowPointerCancel,
-              child: Stack(
+            child: EditorMacTitleBar(
+              enabled: !kIsWeb && Platform.isMacOS,
+              projectName: _projectName,
+              child: StatefulBuilder(
+              builder: (context, setLocalState) {
+                _audioEditorStateSetter = setLocalState;
+                return Listener(
+                  behavior: HitTestBehavior.deferToChild,
+                  onPointerDown: _onEditorOutsideRowPointerDown,
+                  onPointerUp: _onEditorOutsideRowPointerUp,
+                  onPointerCancel: _onEditorOutsideRowPointerCancel,
+                  child: Stack(
               clipBehavior: Clip.none,
               children: [
                 Positioned.fill(
                   child: IgnorePointer(
-                    child: DecoratedBox(
-                      decoration: const BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: <Color>[
-                            Color(0xFF060A10),
-                            Color(0xFF0E1E33),
-                            Color(0xFF17456F),
-                          ],
-                          stops: <double>[0.0, 0.58, 1.0],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                Positioned.fill(
-                  child: IgnorePointer(
-                    child: Opacity(
-                      opacity: PlatformCapabilities.current.isDesktop
-                          ? 0.72
-                          : 1.0,
-                      child: Image.asset(
-                        kMixroomDawBackgroundAsset,
-                        fit: BoxFit.cover,
-                        alignment: Alignment.topCenter,
-                        filterQuality: FilterQuality.high,
-                      ),
-                    ),
-                  ),
-                ),
-                Positioned.fill(
-                  child: IgnorePointer(
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: <Color>[
-                            Colors.black.withValues(alpha: 0.16),
-                            Colors.transparent,
-                            const Color(0xFF2D7CC5).withValues(alpha: 0.22),
-                          ],
-                          stops: const <double>[0.0, 0.46, 1.0],
-                        ),
-                      ),
-                    ),
+                    child: const MixroomFigmaHomeBackground(),
                   ),
                 ),
                 // Main app UI (Scaffold)
                 Theme(
                   data: Theme.of(context).copyWith(
-                    snackBarTheme: SnackBarThemeData(
-                      behavior: SnackBarBehavior.floating,
-                      backgroundColor: const Color.fromRGBO(70, 80, 95, 0.97),
-                      elevation: 0,
-                      showCloseIcon: true,
-                      closeIconColor: const Color(0xFFF4F4F4),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16),
-                        side: BorderSide(
-                          color: Colors.white.withValues(alpha: 0.14),
-                        ),
-                      ),
-                      contentTextStyle: const TextStyle(
-                        fontFamily: 'Pretendard',
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w500,
-                        height: 1.2,
-                        color: Color(0xFFF4F4F4),
-                        letterSpacing: -0.05,
-                      ),
+                    snackBarTheme: kAppSnackBarTheme.copyWith(
                       insetPadding: EdgeInsets.fromLTRB(
                         16,
                         0,
@@ -89633,9 +86414,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                     resizeToAvoidBottomInset: false,
                     body: SafeArea(
                       bottom: false,
-                      child: StatefulBuilder(
-                        builder: (BuildContext context, StateSetter setLocalState) {
-                          _audioEditorStateSetter = setLocalState;
+                      child: Builder(
+                        builder: (BuildContext context) {
                           EntitlementService? entitlementService;
                           try {
                             entitlementService = context
@@ -89674,9 +86454,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                     child: Padding(
                                       padding: EdgeInsets.only(
                                         right: tabletRightPanelReservedWidth,
-                                        bottom: usesTabletDawLayout
-                                            ? 68.0 + tabletDawBottomInset
-                                            : 0.0,
+                                        // Floating controls have scroll clearance,
+                                        // not a separate rectangular dock area.
+                                        bottom: 0.0,
                                       ),
                                       child: Halo(
                                         highlighter: _mixHighlighter,
@@ -89689,6 +86469,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                               usesTabletDawLayout,
                                           tabletSidePanelWidth:
                                               tabletSidePanelWidth,
+                                          horizontalScrollbarInsets:
+                                              EdgeInsets.only(
+                                                left: TabletDawPanelLayout
+                                                    .topBarProjectGap,
+                                                right: editorLayoutSpec
+                                                    .topBarPadding.right,
+                                              ),
                                           allPluginsEntitled:
                                               allPluginsEntitled,
                                           onUpgradeRequested:
@@ -90714,6 +87501,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                               _openMidiInstrumentUiForClipIndex,
                                           canOpenInstrumentUi:
                                               _canOpenInstrumentUiForRow,
+                                          instrumentIconForRow:
+                                              _instrumentIconForTrackRow,
                                           onOpenInstrumentUi:
                                               _openInstrumentUiForRow,
                                           onCreateMidiClipInInstrumentLane:
@@ -90893,9 +87682,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                               _handleDawOnboardingEffectOpened,
                                           tutorialHighlighter: _mixHighlighter,
                                           bottomDockInset:
-                                              _kChatBarStackHeight +
-                                              _kTransportBarHeight +
-                                              tabletDawBottomInset,
+                                              usesBottomControlRow
+                                                  ? EditorBottomStyle.dockExtent +
+                                                      tabletDawBottomInset
+                                                  : _kChatBarStackHeight +
+                                                      _kTransportBarHeight +
+                                                      tabletDawBottomInset,
 
                                           mode: _resolvedMode,
                                         ),
@@ -90909,7 +87701,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                   topInset: 0,
                                   availableWidth: mediaSize.width,
                                 ),
-                              Builder(
+                              EditorOverlayAnchorLayout(
+                                anchors: [_addButtonAnchorKey],
+                                active: _showAddActionsPanel,
                                 builder: (overlayContext) {
                                   final keyboardInset = MediaQuery.viewInsetsOf(
                                     overlayContext,
@@ -90949,38 +87743,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                   final mediaSize = MediaQuery.sizeOf(
                                     overlayContext,
                                   );
-                                  final floatingEditorAvailableBounds =
-                                      Rect.fromLTWH(
-                                        _kOverlayPanelHorizontalInset,
-                                        0.0,
-                                        mediaSize.width -
-                                            (_kOverlayPanelHorizontalInset * 2),
-                                        math.max(320.0, mediaSize.height),
-                                      );
                                   final samplePanelBottom =
                                       _desktopBottomPanelInset(
                                         chatLift: chatLift,
                                       );
-                                  final collapsedTop = math.max(
-                                    _kSamplePanelExpandedTop + 24.0,
-                                    mediaSize.height *
-                                        _kSamplePanelCollapsedTopFactor,
-                                  );
-                                  final maxPanelTop = math.max(
-                                    _kSamplePanelExpandedTop,
-                                    mediaSize.height -
-                                        samplePanelBottom -
-                                        120.0,
-                                  );
-                                  final desiredPanelTop = _sampleBrowserExpanded
-                                      ? _kSamplePanelExpandedTop
-                                      : collapsedTop;
-                                  final samplePanelTop = desiredPanelTop
-                                      .clamp(
-                                        _kSamplePanelExpandedTop,
-                                        maxPanelTop,
-                                      )
-                                      .toDouble();
                                   final usesTabletAddMenu =
                                       mixroomUsesTabletLandscapeShell(
                                         overlayContext,
@@ -90988,11 +87754,15 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                   final addMenuUsesAnchoredDesktopStyle =
                                       usesTabletAddMenu ||
                                       PlatformCapabilities.current.isDesktop;
+                                  final mobileAddMenuBottom =
+                                      _desktopBottomPanelInset(chatLift: chatLift);
                                   var addActionsBottom =
-                                      chatLift +
-                                      transportVisualBottomInset +
-                                      _kTransportBarHeight +
-                                      6.0;
+                                      addMenuUsesAnchoredDesktopStyle
+                                      ? chatLift +
+                                            transportVisualBottomInset +
+                                            _kTransportBarHeight +
+                                            6.0
+                                      : mobileAddMenuBottom;
                                   var addActionsRight = 10.0;
                                   if (_showAddActionsPanel) {
                                     final addButtonAnchorObject =
@@ -91019,10 +87789,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                                 transportVisualBottomInset +
                                                 _kTransportBarHeight +
                                                 2.0
-                                          : chatLift +
-                                                transportVisualBottomInset +
-                                                _kTransportBarHeight +
-                                                4.0;
+                                          : mobileAddMenuBottom;
                                       final anchoredBottom =
                                           mediaSize.height -
                                           addButtonRect.top +
@@ -91101,391 +87868,63 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                       Positioned(
                                         right: addActionsRight,
                                         bottom: addActionsBottom,
-                                        child: IgnorePointer(
-                                          ignoring: !_showAddActionsPanel,
-                                          child: TweenAnimationBuilder<double>(
-                                            duration: const Duration(
-                                              milliseconds: 165,
-                                            ),
-                                            curve: _showAddActionsPanel
-                                                ? Curves.easeOutQuart
-                                                : Curves.easeInCubic,
-                                            tween: Tween<double>(
-                                              begin: 0.0,
-                                              end: _showAddActionsPanel
-                                                  ? 1.0
-                                                  : 0.0,
-                                            ),
-                                            builder: (context, t, child) {
-                                              final clampedT = t.clamp(
-                                                0.0,
-                                                1.0,
-                                              );
-                                              final eased = Curves.easeOutQuart
-                                                  .transform(clampedT);
-                                              final verticalReveal = math.max(
-                                                0.0001,
-                                                addMenuUsesAnchoredDesktopStyle
-                                                    ? eased
-                                                    : eased.clamp(0.0, 1.0),
-                                              );
-                                              final widthReveal =
-                                                  addMenuUsesAnchoredDesktopStyle
-                                                  ? math.max(0.0001, eased)
-                                                  : 1.0;
-                                              final scaleX =
-                                                  addMenuUsesAnchoredDesktopStyle
-                                                  ? 0.78 + eased * 0.22
-                                                  : 0.94 + eased * 0.06;
-                                              final scaleY =
-                                                  addMenuUsesAnchoredDesktopStyle
-                                                  ? 0.58 + eased * 0.42
-                                                  : 0.94 + eased * 0.06;
-                                              final slideY =
-                                                  addMenuUsesAnchoredDesktopStyle
-                                                  ? (1 - eased) * 18
-                                                  : (1 - clampedT) * 14;
-                                              return Transform.translate(
-                                                offset: Offset(0, slideY),
-                                                child: Transform(
-                                                  alignment:
-                                                      Alignment.bottomRight,
-                                                  transform:
-                                                      Matrix4.diagonal3Values(
-                                                        scaleX.clamp(0.0, 1.04),
-                                                        scaleY.clamp(0.0, 1.04),
-                                                        1.0,
-                                                      ),
-                                                  child: Opacity(
-                                                    opacity: clampedT,
-                                                    child: ClipRect(
-                                                      child: Align(
-                                                        alignment: Alignment
-                                                            .bottomRight,
-                                                        heightFactor:
-                                                            verticalReveal,
-                                                        widthFactor:
-                                                            addMenuUsesAnchoredDesktopStyle
-                                                            ? widthReveal
-                                                            : 1.0,
-                                                        child: child,
-                                                      ),
+                                        child: EditorAddMenu(
+                                          visible: _showAddActionsPanel,
+                                          width: addActionsWidth,
+                                          maxHeight: math.max(
+                                            0, mediaSize.height - addActionsBottom - 48,
+                                          ).toDouble(),
+                                          child: Column(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              for (var index = 0;
+                                                  index < addMenuActions.length;
+                                                  index++) ...[
+                                                if (index > 0)
+                                                  Container(
+                                                    height: 1,
+                                                    margin: const EdgeInsets.symmetric(
+                                                      horizontal: 16,
                                                     ),
+                                                    color: EditorPopupStyle.divider,
                                                   ),
-                                                ),
-                                              );
-                                            },
-                                            child: Stack(
-                                              clipBehavior: Clip.none,
-                                              children: [
-                                                ClipRRect(
-                                                  borderRadius:
-                                                      BorderRadius.circular(24),
-                                                  child: BackdropFilter(
-                                                    filter: ImageFilter.blur(
-                                                      sigmaX: 16,
-                                                      sigmaY: 16,
-                                                    ),
-                                                    child: Container(
-                                                      width: addActionsWidth,
-                                                      decoration: BoxDecoration(
-                                                        gradient:
-                                                            const LinearGradient(
-                                                              colors: <Color>[
-                                                                Color(
-                                                                  0xFF5F6772,
-                                                                ),
-                                                                Color(
-                                                                  0xFF434D59,
-                                                                ),
-                                                                Color(
-                                                                  0xFF303946,
-                                                                ),
-                                                              ],
-                                                              begin: Alignment
-                                                                  .topCenter,
-                                                              end: Alignment
-                                                                  .bottomCenter,
-                                                            ),
-                                                        color: const Color(
-                                                          0xFF3C4652,
-                                                        ),
-                                                        borderRadius:
-                                                            BorderRadius.circular(
-                                                              24,
-                                                            ),
-                                                        border: Border.all(
-                                                          color: Colors.white
-                                                              .withValues(
-                                                                alpha: 0.14,
-                                                              ),
-                                                        ),
-                                                        boxShadow: [
-                                                          BoxShadow(
-                                                            color: Colors.black
-                                                                .withValues(
-                                                                  alpha: 0.24,
-                                                                ),
-                                                            blurRadius: 24,
-                                                            offset:
-                                                                const Offset(
-                                                                  0,
-                                                                  10,
-                                                                ),
-                                                          ),
-                                                        ],
-                                                      ),
-                                                      child: Column(
-                                                        mainAxisSize:
-                                                            MainAxisSize.min,
-                                                        children: [
-                                                          for (
-                                                            var index = 0;
-                                                            index <
-                                                                addMenuActions
-                                                                    .length;
-                                                            index++
-                                                          ) ...[
-                                                            if (index > 0)
-                                                              Container(
-                                                                height: 1,
-                                                                margin:
-                                                                    const EdgeInsets.symmetric(
-                                                                      horizontal:
-                                                                          16,
-                                                                    ),
-                                                                color: Colors
-                                                                    .white
-                                                                    .withValues(
-                                                                      alpha:
-                                                                          0.08,
-                                                                    ),
-                                                              ),
-                                                            _buildAddActionTile(
-                                                              id: addMenuActions[index]
-                                                                  .id,
-                                                              icon: addMenuActionIcon(
-                                                                addMenuActions[index]
-                                                                    .id,
-                                                              ),
-                                                              title: L10n.translate(
-                                                                context,
-                                                                addMenuActions[index]
-                                                                    .title,
-                                                              ),
-                                                              topPadding:
-                                                                  addMenuActions[index]
-                                                                          .id ==
-                                                                      'sample_browser'
-                                                                  ? 0
-                                                                  : 6,
-                                                              bottomPadding:
-                                                                  addMenuActions[index]
-                                                                          .id ==
-                                                                      'sample_browser'
-                                                                  ? 8
-                                                                  : 0,
-                                                              subtitle:
-                                                                  addMenuActions[index]
-                                                                          .subtitle ==
-                                                                      null
-                                                                  ? null
-                                                                  : L10n.translate(
-                                                                      context,
-                                                                      addMenuActions[index]
-                                                                          .subtitle!,
-                                                                    ),
-                                                              trailing:
-                                                                  addMenuActions[index]
-                                                                      .showSelectedCount
-                                                                  ? _buildAddActionCountPill(
-                                                                      selectedGroupRowCount,
-                                                                      active:
-                                                                          canGroupRows,
-                                                                    )
-                                                                  : null,
-                                                              plainSurface:
-                                                                  addMenuUsesAnchoredDesktopStyle,
-                                                              onTap: () {
-                                                                unawaited(
-                                                                  _handleAddActionSelection(
-                                                                    addMenuActions[index]
-                                                                        .id,
-                                                                  ),
-                                                                );
-                                                              },
-                                                            ),
-                                                          ],
-                                                        ],
-                                                      ),
-                                                    ),
+                                                _buildAddActionTile(
+                                                  id: addMenuActions[index].id,
+                                                  icon: addMenuActionIcon(
+                                                    addMenuActions[index].id,
                                                   ),
+                                                  title: L10n.translate(
+                                                    context, addMenuActions[index].title,
+                                                  ),
+                                                  topPadding: addMenuActions[index].id ==
+                                                      'sample_browser' ? 0 : 6,
+                                                  bottomPadding: addMenuActions[index].id ==
+                                                      'sample_browser' ? 8 : 0,
+                                                  subtitle: addMenuActions[index].subtitle == null
+                                                      ? null
+                                                      : L10n.translate(
+                                                          context, addMenuActions[index].subtitle!,
+                                                        ),
+                                                  trailing: addMenuActions[index].showSelectedCount
+                                                      ? _buildAddActionCountPill(
+                                                          selectedGroupRowCount,
+                                                          active: canGroupRows,
+                                                        )
+                                                      : null,
+                                                  plainSurface: addMenuUsesAnchoredDesktopStyle,
+                                                  onTap: () {
+                                                    unawaited(
+                                                      _handleAddActionSelection(
+                                                        addMenuActions[index].id,
+                                                      ),
+                                                    );
+                                                  },
                                                 ),
                                               ],
-                                            ),
+                                            ],
                                           ),
                                         ),
                                       ),
-                                      if (_sampleBrowserVisible &&
-                                          !usesTabletDawLayout)
-                                        PlatformCapabilities.current.isDesktop
-                                            ? DesktopPanelShell(
-                                                availableBounds:
-                                                    floatingEditorAvailableBounds,
-                                                layout: _desktopWindowLayoutFor(
-                                                  _kDesktopPanelSampleBrowser,
-                                                ),
-                                                fullscreen:
-                                                    _sampleBrowserExpanded,
-                                                onFullscreenChanged:
-                                                    (expanded) {
-                                                      setState(() {
-                                                        _sampleBrowserExpanded =
-                                                            expanded;
-                                                      });
-                                                    },
-                                                onLayoutChanged: (layout) {
-                                                  _updateDesktopWindowLayout(
-                                                    _kDesktopPanelSampleBrowser,
-                                                    layout,
-                                                  );
-                                                },
-                                                onResetLayout: () {
-                                                  _resetDesktopWindowLayout(
-                                                    _kDesktopPanelSampleBrowser,
-                                                  );
-                                                },
-                                                topContextMenuHeight: 52,
-                                                dragHandleHeight: 52,
-                                                dragHandleRightInset: 190,
-                                                outerShadows:
-                                                    _kFloatingEditorWindowShadows,
-                                                minWidth: 360,
-                                                minHeight: 320,
-                                                ignoringPointers:
-                                                    _sampleDragActive,
-                                                ignoringPointersListenable:
-                                                    _sampleDragPassThrough,
-                                                child: SampleBrowserPanel(
-                                                  rootFolders:
-                                                      _sampleBrowserRoots,
-                                                  fixedRootFolders:
-                                                      _fixedSampleBrowserRootFolders,
-                                                  auditioningPath:
-                                                      _auditioningSamplePath,
-                                                  onAuditionTap:
-                                                      _auditionSampleFile,
-                                                  onInsertSample:
-                                                      _insertSampleFromFileBrowser,
-                                                  onAddFolder:
-                                                      _addSampleBrowserRootFolder,
-                                                  onRemoveFolder:
-                                                      _removeSampleBrowserRoot,
-                                                  resolveDuration:
-                                                      _resolveSampleDuration,
-                                                  previewPositionStream:
-                                                      _samplePreviewPlayer
-                                                          .positionStream,
-                                                  previewDurationStream:
-                                                      _samplePreviewPlayer
-                                                          .durationStream,
-                                                  previewPlaying:
-                                                      _samplePreviewPlaying,
-                                                  onPreviewSeek: (pos) =>
-                                                      _samplePreviewPlayer.seek(
-                                                        pos,
-                                                      ),
-                                                  onOpenSystemSettings:
-                                                      _openAppPermissionsSettings,
-                                                  onDragActivityChanged:
-                                                      _setSampleDragActive,
-                                                  initialViewState:
-                                                      _sampleBrowserViewState,
-                                                  onViewStateChanged:
-                                                      _updateSampleBrowserViewState,
-                                                  onClose: () {
-                                                    unawaited(
-                                                      _closeSampleBrowser(),
-                                                    );
-                                                  },
-                                                  expanded:
-                                                      _sampleBrowserExpanded,
-                                                  onExpandedChanged: (expanded) {
-                                                    setState(() {
-                                                      _sampleBrowserExpanded =
-                                                          expanded;
-                                                    });
-                                                  },
-                                                ),
-                                              )
-                                            : _buildMobileOverlayWindow(
-                                                top:
-                                                    usesTabletDawLayout &&
-                                                        _sampleBrowserExpanded
-                                                    ? 0.0
-                                                    : samplePanelTop,
-                                                bottom:
-                                                    usesTabletDawLayout &&
-                                                        _sampleBrowserExpanded
-                                                    ? 0.0
-                                                    : samplePanelBottom,
-                                                ignoringPointers:
-                                                    _sampleDragActive,
-                                                ignoringPointersListenable:
-                                                    _sampleDragPassThrough,
-                                                retractForSampleDrag: true,
-                                                child: SampleBrowserPanel(
-                                                  rootFolders:
-                                                      _sampleBrowserRoots,
-                                                  fixedRootFolders:
-                                                      _fixedSampleBrowserRootFolders,
-                                                  auditioningPath:
-                                                      _auditioningSamplePath,
-                                                  onAuditionTap:
-                                                      _auditionSampleFile,
-                                                  onInsertSample:
-                                                      _insertSampleFromFileBrowser,
-                                                  onAddFolder:
-                                                      _addSampleBrowserRootFolder,
-                                                  onRemoveFolder:
-                                                      _removeSampleBrowserRoot,
-                                                  resolveDuration:
-                                                      _resolveSampleDuration,
-                                                  previewPositionStream:
-                                                      _samplePreviewPlayer
-                                                          .positionStream,
-                                                  previewDurationStream:
-                                                      _samplePreviewPlayer
-                                                          .durationStream,
-                                                  previewPlaying:
-                                                      _samplePreviewPlaying,
-                                                  onPreviewSeek: (pos) =>
-                                                      _samplePreviewPlayer.seek(
-                                                        pos,
-                                                      ),
-                                                  onOpenSystemSettings:
-                                                      _openAppPermissionsSettings,
-                                                  onDragActivityChanged:
-                                                      _setSampleDragActive,
-                                                  initialViewState:
-                                                      _sampleBrowserViewState,
-                                                  onViewStateChanged:
-                                                      _updateSampleBrowserViewState,
-                                                  onClose: () {
-                                                    unawaited(
-                                                      _closeSampleBrowser(),
-                                                    );
-                                                  },
-                                                  expanded:
-                                                      _sampleBrowserExpanded,
-                                                  onExpandedChanged: (expanded) {
-                                                    setState(() {
-                                                      _sampleBrowserExpanded =
-                                                          expanded;
-                                                    });
-                                                  },
-                                                ),
-                                              ),
                                       if (_showCaptureDeck)
                                         PlatformCapabilities.current.isDesktop
                                             ? DesktopPanelShell(
@@ -92100,7 +88539,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                     child: const SizedBox.expand(),
                                   ),
                                 ),
-                              _buildTempoRollDownPanel(),
                               // tap-away closing
                               if (_showMasterRack)
                                 Positioned(
@@ -92136,7 +88574,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                     child: const SizedBox.expand(),
                                   ),
                                 ),
-                              _buildMasterPopup(),
                               Positioned(
                                 top: 0,
                                 left: 0,
@@ -92151,7 +88588,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                 topBarReservedHeight: topBarReservedHeight,
                                 rightInset: tabletRightPanelReservedWidth,
                               ),
-                              _buildProjectSettingsPopup(),
                               _buildExpandedChatHistoryOverlay(),
                             ],
                           );
@@ -92197,10 +88633,41 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                     ),
                   ),
                 _buildFloatingTabletDesktopChatBarOverlay(),
-                _buildHoistedFloatingEditorWindows(
-                  overlayContext: context,
-                  usesTabletDawLayout: usesTabletDawLayout,
-                  keyboardLift: keyboardLift,
+                if (usesTabletDawLayout)
+                  _buildHoistedFloatingEditorWindows(
+                    overlayContext: context,
+                    usesTabletDawLayout: usesTabletDawLayout,
+                    keyboardLift: keyboardLift,
+                  )
+                else
+                  Positioned.fill(
+                    child: Material(
+                      type: MaterialType.transparency,
+                      child: SafeArea(
+                        bottom: false,
+                        child: _buildHoistedFloatingEditorWindows(
+                          overlayContext: context,
+                          usesTabletDawLayout: false,
+                          keyboardLift: keyboardLift,
+                        ),
+                      ),
+                    ),
+                  ),
+                // Compact landscape popups can extend over the floating dock.
+                // Keep their original SafeArea coordinates but paint/hit-test
+                // above all editor chrome so every field and Close is reachable.
+                Positioned.fill(
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: SafeArea(
+                    bottom: false,
+                    child: Stack(children: [
+                      _buildTempoRollDownPanel(),
+                      _buildMasterPopup(),
+                      _buildProjectSettingsPopup(),
+                    ]),
+                  ),
+                  ),
                 ),
                 if (_v3ExecutionInProgress)
                   const Positioned.fill(
@@ -92266,7 +88733,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                 if (_audioStartupFailed)
                   Positioned.fill(child: _buildAudioStartupRecoveryOverlay()),
               ],
-            ),
+              ),
+              );
+              },
+              ),
             ),
           ),
         );
@@ -92451,60 +88921,36 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                 );
 
                 return AnimatedAlign(
-                  duration: const Duration(milliseconds: 150),
+                  duration: _editorMotionDuration(context, 150),
                   curve: Curves.easeOutCubic,
                   alignment: cardAlignment,
                   child: AnimatedPadding(
-                    duration: const Duration(milliseconds: 150),
+                    duration: _editorMotionDuration(context, 150),
                     curve: Curves.easeOutCubic,
                     padding: cardPadding,
                     child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 150),
+                      duration: _editorMotionDuration(context, 150),
                       curve: Curves.easeOutCubic,
                       constraints: BoxConstraints(
                         maxWidth: maxWidth,
                         maxHeight: availableHeight,
                       ),
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(24),
-                        child: BackdropFilter(
-                          filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-                          child: Container(
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                begin: Alignment.topLeft,
-                                end: Alignment.bottomRight,
-                                colors: <Color>[
-                                  const Color(0xFF10203A)
-                                      .withValues(alpha: 0.96),
-                                  const Color(0xFF0B1527)
-                                      .withValues(alpha: 0.96),
-                                ],
-                              ),
-                              borderRadius: BorderRadius.circular(24),
-                              border: Border.all(
-                                color: Colors.white.withValues(alpha: 0.08),
-                              ),
-                              boxShadow: <BoxShadow>[
-                                BoxShadow(
-                                  color: Colors.black.withValues(alpha: 0.22),
-                                  blurRadius: 22,
-                                  offset: const Offset(0, 12),
-                                ),
-                              ],
-                            ),
-                            padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+                      child: MixroomFeedbackSurface(
+                        padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
                             child: SingleChildScrollView(
                               physics: const ClampingScrollPhysics(),
                               child: AnimatedSize(
-                                duration: const Duration(milliseconds: 150),
+                                duration: _editorMotionDuration(context, 150),
                                 curve: Curves.easeOutCubic,
                                 alignment: Alignment.topCenter,
                                 child: AnimatedSwitcher(
-                                  duration: const Duration(milliseconds: 120),
+                                  duration: _editorMotionDuration(context, 120),
                                   switchInCurve: Curves.easeOut,
                                   switchOutCurve: Curves.easeIn,
                                   transitionBuilder: (child, animation) {
+                                    if (MediaQuery.disableAnimationsOf(context)) {
+                                      return child;
+                                    }
                                     final fade = CurvedAnimation(
                                       parent: animation,
                                       curve: Curves.easeOut,
@@ -92587,26 +89033,19 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                       Text(
                                         step.title,
                                         softWrap: true,
-                                        maxLines: 2,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: theme.textTheme.titleLarge
-                                            ?.copyWith(
-                                              color: Colors.white,
-                                              fontWeight: FontWeight.w800,
-                                              height: 1.1,
-                                            ),
+                                        style: const TextStyle(
+                                          fontFamily: 'Pretendard',
+                                          color: Color(0xFFF4F4F4),
+                                          fontSize: 16,
+                                          fontWeight: FontWeight.w600,
+                                          height: 1.25,
+                                        ),
                                       ),
                                       const SizedBox(height: 8),
                                       Text(
                                         step.body,
                                         softWrap: true,
-                                        style: theme.textTheme.bodyMedium
-                                            ?.copyWith(
-                                              color: Colors.white.withValues(
-                                                alpha: 0.82,
-                                              ),
-                                              height: 1.38,
-                                            ),
+                                        style: EditorHelpDialog.bodyStyle,
                                       ),
                                       if (step.helperText != null) ...[
                                         const SizedBox(height: 12),
@@ -92655,9 +89094,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                                 child: Text(
                                                   step.helperText!,
                                                   softWrap: true,
-                                                  maxLines: 3,
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
                                                   style: theme
                                                       .textTheme
                                                       .bodySmall
@@ -92677,34 +89113,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                                       const EdgeInsets.only(
                                                         left: 8,
                                                       ),
-                                                  child: FilledButton(
+                                                  child: EditorPopupButton(
                                                     onPressed: onPrimaryPressed,
-                                                    style: FilledButton.styleFrom(
-                                                      backgroundColor:
-                                                          step.accent,
-                                                      foregroundColor:
-                                                          const Color(
-                                                            0xFF081220,
-                                                          ),
-                                                      padding:
-                                                          const EdgeInsets.symmetric(
-                                                            horizontal: 12,
-                                                            vertical: 8,
-                                                          ),
-                                                      minimumSize: const Size(
-                                                        0,
-                                                        32,
-                                                      ),
-                                                      tapTargetSize:
-                                                          MaterialTapTargetSize
-                                                              .shrinkWrap,
-                                                      shape: RoundedRectangleBorder(
-                                                        borderRadius:
-                                                            BorderRadius.circular(
-                                                              10,
-                                                            ),
-                                                      ),
-                                                    ),
+                                                    primary: true,
                                                     child: Text(
                                                       _dawTutorialText('next'),
                                                       style: const TextStyle(
@@ -92723,23 +89134,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                         const SizedBox(height: 16),
                                         Align(
                                           alignment: Alignment.centerRight,
-                                          child: FilledButton(
+                                          child: EditorPopupButton(
                                             onPressed: onPrimaryPressed,
-                                            style: FilledButton.styleFrom(
-                                              backgroundColor: step.accent,
-                                              foregroundColor: const Color(
-                                                0xFF081220,
-                                              ),
-                                              padding:
-                                                  const EdgeInsets.symmetric(
-                                                    horizontal: 18,
-                                                    vertical: 11,
-                                                  ),
-                                              shape: RoundedRectangleBorder(
-                                                borderRadius:
-                                                    BorderRadius.circular(14),
-                                              ),
-                                            ),
+                                            primary: true,
                                             child: Text(
                                               step.ctaLabel ??
                                                   (step.mode ==
@@ -92750,7 +89147,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                                           'next',
                                                         )),
                                               style: const TextStyle(
-                                                fontWeight: FontWeight.w800,
+                                                fontWeight: FontWeight.w600,
                                               ),
                                             ),
                                           ),
@@ -92761,8 +89158,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                 ),
                               ),
                             ),
-                          ),
-                        ),
                       ),
                     ),
                   ),
@@ -92771,160 +89166,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _TimelineHorizontalScrollbarEndCap extends StatelessWidget {
-  const _TimelineHorizontalScrollbarEndCap({
-    required this.active,
-    required this.resizing,
-  });
-
-  final bool active;
-  final bool resizing;
-
-  @override
-  Widget build(BuildContext context) {
-    final accent = resizing ? const Color(0xFFFFC66D) : const Color(0xFF7FC9E5);
-    final colorAlpha = active
-        ? 0.76
-        : resizing
-        ? 0.46
-        : 0.28;
-    final glowAlpha = active
-        ? 0.46
-        : resizing
-        ? 0.24
-        : 0.0;
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 110),
-      width: active ? 8 : (resizing ? 6 : 5),
-      height: active ? 14 : (resizing ? 12 : 9),
-      margin: const EdgeInsets.symmetric(horizontal: 3),
-      decoration: BoxDecoration(
-        color: resizing
-            ? accent.withValues(alpha: colorAlpha)
-            : const Color(0xFF15436C).withValues(alpha: colorAlpha),
-        borderRadius: BorderRadius.circular(99),
-        border: active || resizing
-            ? Border.all(
-                color: Colors.white.withValues(alpha: active ? 0.56 : 0.34),
-                width: 0.6,
-              )
-            : null,
-        boxShadow: active || resizing
-            ? <BoxShadow>[
-                BoxShadow(
-                  color: accent.withValues(alpha: glowAlpha),
-                  blurRadius: active ? 10 : 7,
-                  spreadRadius: active ? 1.4 : 0.8,
-                ),
-              ]
-            : const <BoxShadow>[],
-      ),
-    );
-  }
-}
-
-class _TabletDesktopTopControlButtonShell extends StatefulWidget {
-  const _TabletDesktopTopControlButtonShell({
-    super.key,
-    required this.width,
-    required this.height,
-    required this.semanticLabel,
-    required this.active,
-    required this.embedded,
-    required this.onTap,
-    required this.child,
-  });
-
-  final double width;
-  final double height;
-  final String semanticLabel;
-  final bool active;
-  final bool embedded;
-  final VoidCallback onTap;
-  final Widget child;
-
-  @override
-  State<_TabletDesktopTopControlButtonShell> createState() =>
-      _TabletDesktopTopControlButtonShellState();
-}
-
-class _TabletDesktopTopControlButtonShellState
-    extends State<_TabletDesktopTopControlButtonShell> {
-  bool _hovered = false;
-  bool _pressed = false;
-
-  void _setHovered(bool value) {
-    if (_hovered == value) return;
-    setState(() {
-      _hovered = value;
-    });
-  }
-
-  void _setPressed(bool value) {
-    if (_pressed == value) return;
-    setState(() {
-      _pressed = value;
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final radius = widget.embedded
-        ? BorderRadius.zero
-        : BorderRadius.circular(12);
-    final hoverActive = _hovered;
-    final pressed = _pressed;
-    final fillColor = widget.active
-        ? Colors.white.withValues(alpha: widget.embedded ? 0.09 : 0.08)
-        : hoverActive
-        ? Colors.white.withValues(alpha: widget.embedded ? 0.07 : 0.06)
-        : Colors.transparent;
-    return Semantics(
-      label: widget.semanticLabel,
-      button: true,
-      selected: widget.active,
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        onEnter: (_) => _setHovered(true),
-        onExit: (_) {
-          _setHovered(false);
-          _setPressed(false);
-        },
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTapDown: (_) => _setPressed(true),
-          onTapUp: (_) => _setPressed(false),
-          onTapCancel: () => _setPressed(false),
-          onTap: widget.onTap,
-          child: AnimatedScale(
-            duration: const Duration(milliseconds: 100),
-            curve: Curves.easeOutCubic,
-            scale: pressed ? 0.996 : 1.0,
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 140),
-              curve: Curves.easeOutCubic,
-              width: widget.width,
-              height: widget.height,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: fillColor,
-                borderRadius: radius,
-                boxShadow: const <BoxShadow>[],
-              ),
-              child: AnimatedOpacity(
-                duration: const Duration(milliseconds: 100),
-                curve: Curves.easeOutCubic,
-                opacity: 1.0,
-                child: widget.child,
-              ),
-            ),
-          ),
-        ),
       ),
     );
   }
@@ -93034,6 +89275,17 @@ class _InlineThinkingLabelState extends State<_InlineThinkingLabel>
   late final AnimationController _controller;
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _controller.stop();
+      _controller.value = 0.5;
+    } else if (!_controller.isAnimating) {
+      _controller.repeat();
+    }
+  }
+
+  @override
   void initState() {
     super.initState();
     _controller = AnimationController(
@@ -93092,6 +89344,17 @@ class _ChatThinkingBubble extends StatefulWidget {
 class _ChatThinkingBubbleState extends State<_ChatThinkingBubble>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _controller.stop();
+      _controller.value = 0.5;
+    } else if (!_controller.isAnimating) {
+      _controller.repeat();
+    }
+  }
 
   @override
   void initState() {
@@ -93190,6 +89453,17 @@ class _DotsLoaderState extends State<DotsLoader>
     with SingleTickerProviderStateMixin {
   late AnimationController _controller;
   late Animation<int> _dotCount;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _controller.stop();
+      _controller.value = 0.75;
+    } else if (!_controller.isAnimating) {
+      _controller.repeat();
+    }
+  }
 
   @override
   void initState() {
@@ -94312,7 +90586,7 @@ class ExportSuccessScreen extends StatelessWidget {
     } catch (e) {
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(L10n.translate(context, 'Failed to share.'))),
+        buildAppSnackBar(content: Text(L10n.translate(context, 'Failed to share.'))),
       );
     }
   }
@@ -94329,7 +90603,7 @@ class ExportSuccessScreen extends StatelessWidget {
 
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
+        buildAppSnackBar(
           content: Text(
             L10n.translate(context, 'Could not open the saved export.'),
           ),
@@ -94357,7 +90631,7 @@ class ExportSuccessScreen extends StatelessWidget {
 
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
+        buildAppSnackBar(
           content: Text(
             L10n.translate(context, 'Could not show the saved export.'),
           ),
@@ -94410,7 +90684,7 @@ class ExportSuccessScreen extends StatelessWidget {
 
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
+      buildAppSnackBar(
         content: Text(
           L10n.translate(context, 'Could not open the saved export.'),
         ),
@@ -94432,7 +90706,7 @@ class ExportSuccessScreen extends StatelessWidget {
 
   void _showUploadComingSoon(BuildContext context) {
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
+      buildAppSnackBar(
         content: Text(L10n.translate(context, 'Platform upload coming soon')),
       ),
     );
@@ -94444,10 +90718,10 @@ class ExportSuccessScreen extends StatelessWidget {
       text: 'Made with Mixroom 🎸🎬',
     );
 
-    return showDialog<Map<String, String>>(
+    return showEditorGlassDialog<Map<String, String>>(
       context: context,
       builder: (context) {
-        return AlertDialog(
+        return EditorGlassAlertDialog(
           title: Text(L10n.translate(context, 'Upload to YouTube')),
           content: Column(
             mainAxisSize: MainAxisSize.min,
@@ -94554,10 +90828,10 @@ class ExportSuccessScreen extends StatelessWidget {
   }
 
   void showQRPopup(BuildContext context, File qrImage) {
-    showDialog(
+    showEditorGlassDialog(
       context: context,
       builder: (_) {
-        return AlertDialog(
+        return EditorGlassAlertDialog(
           title: Text(L10n.translate(context, 'Video Uploaded')),
           content: Column(
             mainAxisSize: MainAxisSize.min,
@@ -94894,7 +91168,7 @@ class QRThumbnailScreen extends StatelessWidget {
     await file.writeAsBytes(byteData!.buffer.asUint8List());
 
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
+      buildAppSnackBar(
         content: Text(
           '${L10n.translate(context, 'Thumbnail saved to ')}${file.path}',
         ),
@@ -96130,10 +92404,9 @@ class _ProjectNameInputDialogState extends State<_ProjectNameInputDialog> {
           color: Colors.transparent,
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 420),
-            child: MixroomShellSurface(
+            child: MixroomFeedbackSurface(
               radius: 24,
-              strong: true,
-              color: const Color.fromRGBO(26, 38, 56, 0.92),
+              color: kMixroomFeedbackTint,
               padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -96173,7 +92446,7 @@ class _ProjectNameInputDialogState extends State<_ProjectNameInputDialog> {
                     ],
                   ),
                   const SizedBox(height: 12),
-                  MixroomShellSurface(
+                  MixroomFeedbackSurface(
                     radius: 16,
                     padding: const EdgeInsets.symmetric(
                       horizontal: 14,
@@ -96215,7 +92488,7 @@ class _ProjectNameInputDialogState extends State<_ProjectNameInputDialog> {
                         child: GestureDetector(
                           behavior: HitTestBehavior.opaque,
                           onTap: () => _close(null),
-                          child: MixroomShellSurface(
+                          child: MixroomFeedbackSurface(
                             radius: 20,
                             padding: const EdgeInsets.symmetric(
                               horizontal: 14,
@@ -96245,14 +92518,13 @@ class _ProjectNameInputDialogState extends State<_ProjectNameInputDialog> {
                         child: GestureDetector(
                           behavior: HitTestBehavior.opaque,
                           onTap: () => _close(_controller.text.trim()),
-                          child: MixroomShellSurface(
+                          child: MixroomFeedbackSurface(
                             radius: 20,
                             padding: const EdgeInsets.symmetric(
                               horizontal: 14,
                               vertical: 11,
                             ),
                             color: const Color.fromRGBO(0, 149, 255, 0.52),
-                            strong: true,
                             child: SizedBox(
                               width: double.infinity,
                               child: Text(
@@ -96334,9 +92606,8 @@ class _TempoInputDialogState extends State<_TempoInputDialog> {
       insetPadding: const EdgeInsets.symmetric(horizontal: 20),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 420),
-        child: MixroomShellSurface(
+        child: MixroomFeedbackSurface(
           radius: 24,
-          strong: true,
           color: const Color.fromRGBO(244, 244, 244, 0.14),
           padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
           child: Column(
@@ -100493,67 +96764,13 @@ AudioTrack? _resolveClip(
   return tracks[index];
 }
 
-Widget _chatHelpButton({
-  required BuildContext context,
-  required VoidCallback onTap,
-  bool busy = false,
-}) {
-  final child = Container(
-    width: 28,
-    height: 28,
-    decoration: BoxDecoration(
-      color: Colors.white.withValues(alpha: 0.10),
-      shape: BoxShape.circle,
-      border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
-    ),
-    alignment: Alignment.center,
-    child: busy
-        ? const SizedBox(
-            width: 14,
-            height: 14,
-            child: CircularProgressIndicator(
-              strokeWidth: 1.8,
-              valueColor: AlwaysStoppedAnimation<Color>(Colors.white70),
-            ),
-          )
-        : const Icon(
-            Icons.question_mark_rounded,
-            size: 16,
-            color: Colors.white,
-          ),
-  );
-  if (busy) {
-    return SizedBox(width: 28, height: 28, child: child);
-  }
-  return Tooltip(
-    message: L10n.translate(context, 'chat_help_tooltip'),
-    child: SizedBox(
-      width: 28,
-      height: 28,
-      child: Material(
-        color: Colors.transparent,
-        shape: const CircleBorder(),
-        child: InkResponse(
-          onTap: onTap,
-          containedInkWell: true,
-          customBorder: const CircleBorder(),
-          radius: 20,
-          splashColor: Colors.white.withValues(alpha: 0.14),
-          highlightColor: Colors.white.withValues(alpha: 0.08),
-          child: child,
-        ),
-      ),
-    ),
-  );
-}
 
-class _ChatBar extends StatefulWidget {
+class _ChatBar extends StatelessWidget {
   final bool expanded;
   final bool hasText;
   final bool isThinking;
   final TextEditingController controller;
   final FocusNode focusNode;
-  final Gradient barGradient;
   final bool readOnly;
   final MixChangeHighlighter? tutorialHighlighter;
   final AiPromptRateLimitStatus? promptRateLimitStatus;
@@ -100572,7 +96789,6 @@ class _ChatBar extends StatefulWidget {
     required this.isThinking,
     required this.controller,
     required this.focusNode,
-    this.barGradient = _AudioEditorScreenState2._kChatBarGradient,
     this.readOnly = false,
     this.tutorialHighlighter,
     required this.promptRateLimitStatus,
@@ -100585,117 +96801,72 @@ class _ChatBar extends StatefulWidget {
     required this.onStop,
   });
 
-  @override
-  State<_ChatBar> createState() => _ChatBarState();
-}
-
-class _ChatBarState extends State<_ChatBar> {
-  bool _pressed = false;
-
-  void _setPressed(bool pressed) {
-    if (_pressed == pressed) return;
-    setState(() {
-      _pressed = pressed;
-    });
-  }
-
-  String _badgeLabel(BuildContext context) => L10n.translate(context, 'Usage');
-
   String _badgeTooltip(BuildContext context) {
-    final status = widget.promptRateLimitStatus;
-    if (status == null) {
-      return L10n.translate(context, 'Show prompt limits');
-    }
-    final daily = status.daily;
-    final weekly = status.weekly;
-    final extraPromptBank = status.extraPromptBank;
-    final extraBankCopy = extraPromptBank.available
+    final status = promptRateLimitStatus;
+    if (status == null) return L10n.translate(context, 'Show prompt limits');
+    final extraBankCopy = status.extraPromptBank.available
         ? ' ${L10n.translate(context, 'Extra bank')}: ${L10n.translate(context, 'used first')}.'
         : '';
     if (status.canSubmit) {
-      return '${L10n.translate(context, 'Daily')} ${daily.remainingPercent}% ${L10n.translate(context, 'left')}, '
-          '${L10n.translate(context, 'Weekly')} ${weekly.remainingPercent}% ${L10n.translate(context, 'left')}.$extraBankCopy';
+      return '${L10n.translate(context, 'Daily')} ${status.daily.remainingPercent}% ${L10n.translate(context, 'left')}, '
+          '${L10n.translate(context, 'Weekly')} ${status.weekly.remainingPercent}% ${L10n.translate(context, 'left')}.$extraBankCopy';
     }
     return '${L10n.translate(context, 'Prompt limit reached. Tap to see reset time.')}$extraBankCopy';
   }
 
   Widget _buildPromptLimitBadge(BuildContext context) {
     Widget badge;
-    if (widget.promptRateLimitLoading && widget.promptRateLimitStatus == null) {
-      badge = Container(
+    if (promptRateLimitLoading && promptRateLimitStatus == null) {
+      badge = const SizedBox(
         width: 26,
         height: 26,
-        decoration: BoxDecoration(
-          color: const Color.fromRGBO(92, 122, 150, 0.38),
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
-        ),
-        alignment: Alignment.center,
-        child: const SizedBox(
-          width: 13,
-          height: 13,
-          child: CircularProgressIndicator(
-            strokeWidth: 1.8,
-            valueColor: AlwaysStoppedAnimation<Color>(Colors.white70),
+        child: Center(
+          child: SizedBox(
+            width: 13,
+            height: 13,
+            child: CircularProgressIndicator(
+              strokeWidth: 1.8,
+              valueColor: AlwaysStoppedAnimation<Color>(Colors.white70),
+            ),
           ),
         ),
       );
     } else {
-      final status = widget.promptRateLimitStatus;
-      final backgroundColor = status == null
-          ? const Color.fromRGBO(98, 128, 156, 0.38)
-          : status.canSubmit
-          ? const Color.fromRGBO(104, 134, 160, 0.40)
-          : const Color.fromRGBO(152, 116, 110, 0.44);
-
-      badge = Semantics(
-        button: true,
+      final restricted = promptRateLimitStatus?.canSubmit == false;
+      badge = EditorBottomGlassControl(
         label: _badgeTooltip(context),
-        child: Tooltip(
-          message: _badgeTooltip(context),
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: widget.onShowPromptRateLimits,
-            child: ExcludeSemantics(
-              child: Container(
-                height: 34,
-                constraints: const BoxConstraints(minWidth: 66),
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                decoration: BoxDecoration(
-                  color: backgroundColor,
-                  borderRadius: BorderRadius.circular(999),
-                  border: Border.all(
-                    color: Colors.white.withValues(alpha: 0.12),
-                  ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.07),
-                      blurRadius: 6,
-                      offset: const Offset(0, 2),
-                    ),
-                  ],
-                ),
-                alignment: Alignment.center,
-                child: Text(
-                  _badgeLabel(context),
-                  style: const TextStyle(
-                    fontFamily: 'Pretendard',
-                    fontSize: 12,
-                    fontWeight: FontWeight.w500,
-                    color: Colors.white,
-                    height: 1.0,
-                  ),
-                ),
-              ),
+        showHoverHint: true,
+        onTap: onShowPromptRateLimits,
+        surface: false,
+        width: null,
+        height: 44,
+        child: Container(
+          height: 34,
+          constraints: const BoxConstraints(minWidth: 66),
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          decoration: BoxDecoration(
+            color: restricted
+                ? const Color.fromRGBO(196, 74, 74, .30)
+                : EditorBottomStyle.insetColor,
+            borderRadius: BorderRadius.circular(17),
+          ),
+          alignment: Alignment.center,
+          child: Text(
+            L10n.translate(context, 'Usage'),
+            style: const TextStyle(
+              fontFamily: 'Pretendard',
+              fontSize: 12,
+              fontWeight: FontWeight.w500,
+              color: Colors.white,
+              height: 1,
             ),
           ),
         ),
       );
     }
-
-    if (widget.tutorialHighlighter != null) {
+    if (tutorialHighlighter != null) {
       badge = Halo(
-        highlighter: widget.tutorialHighlighter!,
+        highlighter: tutorialHighlighter!,
         haloKey: const HaloKey('tutorial:prompt_limits'),
         borderRadius: BorderRadius.circular(999),
         child: badge,
@@ -100704,326 +96875,164 @@ class _ChatBarState extends State<_ChatBar> {
     return badge;
   }
 
+  Widget _helpButton(BuildContext context) => EditorBottomGlassControl(
+    label: L10n.translate(context, 'chat_help_tooltip'),
+    showHoverHint: true,
+    onTap: isThinking ? null : onShowCapabilities,
+    surface: false,
+    width: 44,
+    height: 44,
+    child: Container(
+      width: 34,
+      height: 34,
+      alignment: Alignment.center,
+      decoration: const BoxDecoration(
+        color: EditorBottomStyle.insetColor,
+        shape: BoxShape.circle,
+      ),
+      child: isThinking
+          ? const SizedBox(
+              width: 14,
+              height: 14,
+              child: CircularProgressIndicator(
+                strokeWidth: 1.8,
+                valueColor: AlwaysStoppedAnimation<Color>(Colors.white70),
+              ),
+            )
+          : const Text('?', style: TextStyle(
+              fontFamily: 'Pretendard',
+              fontSize: 18,
+              fontWeight: FontWeight.w600,
+              color: Color(0xFFF4F4F4),
+            )),
+    ),
+  );
+
+  Widget _sendButton(BuildContext context) {
+    final enabled = isThinking || hasText;
+    Widget button = EditorBottomGlassControl(
+      label: L10n.translate(context, isThinking ? 'Stop' : 'Send'),
+      onTap: enabled ? (isThinking ? onStop : onSubmit) : null,
+      surface: false,
+      width: 44,
+      height: 44,
+      child: Container(
+        width: 34,
+        height: 34,
+        decoration: BoxDecoration(
+          color: isThinking
+              ? const Color.fromRGBO(196, 74, 74, .60)
+              : EditorBottomStyle.primaryColor,
+          shape: BoxShape.circle,
+        ),
+        child: Icon(
+          isThinking ? Icons.stop_rounded : Icons.near_me_rounded,
+          color: Colors.white,
+          size: 18,
+        ),
+      ),
+    );
+    if (tutorialHighlighter != null) {
+      button = Halo(
+        highlighter: tutorialHighlighter!,
+        haloKey: const HaloKey('tutorial:chat_send'),
+        borderRadius: BorderRadius.circular(999),
+        child: button,
+      );
+    }
+    return button;
+  }
+
   @override
   Widget build(BuildContext context) {
-    final barHeight = _AudioEditorScreenState2._kChatBarFixedHeight;
     final typeHint = L10n.translate(context, 'Type...');
-    const collapsedTextStyle = TextStyle(
+    const textStyle = TextStyle(
       fontFamily: 'Pretendard',
       fontSize: 15,
       fontWeight: FontWeight.w400,
       height: 1.16,
-      letterSpacing: -0.15,
+      letterSpacing: -.15,
       color: Color(0xFFF4F4F4),
-    );
-    const inputTextStyle = TextStyle(
-      fontFamily: 'Pretendard',
-      fontSize: 15,
-      fontWeight: FontWeight.w400,
-      height: 1.16,
-      letterSpacing: -0.15,
-      color: Color(0xFFF4F4F4),
-    );
-    const hintTextStyle = TextStyle(
-      fontFamily: 'Pretendard',
-      fontSize: 15,
-      fontWeight: FontWeight.w400,
-      height: 1.16,
-      letterSpacing: -0.15,
-      color: Color(0xB8F4F4F4),
     );
     return LayoutBuilder(
       builder: (context, constraints) {
-        final compactCollapsed =
-            !widget.expanded &&
-            constraints.maxWidth.isFinite &&
-            constraints.maxWidth < 190.0;
-        final horizontalPadding = compactCollapsed ? 10.0 : 16.0;
-        final collapsedGap = compactCollapsed ? 6.0 : 8.0;
-        final showTouchdown = _pressed && !widget.expanded;
-
+        final compact = !expanded && constraints.maxWidth < 190;
         return Semantics(
-          button: !widget.expanded,
-          enabled: !widget.expanded,
-          label: widget.expanded
-              ? L10n.translate(context, 'AI prompt')
-              : L10n.translate(context, 'AI help'),
-          child: Material(
-            type: MaterialType.transparency,
-            borderRadius: BorderRadius.circular(24),
-            child: AnimatedSlide(
-              duration: const Duration(milliseconds: 90),
-              curve: Curves.easeOutCubic,
-              offset: showTouchdown ? const Offset(0, 0.018) : Offset.zero,
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 105),
-                curve: Curves.easeOutCubic,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(24),
-                  boxShadow: showTouchdown
-                      ? [
-                          BoxShadow(
-                            color: Colors.white.withValues(alpha: 0.075),
-                            blurRadius: 9,
-                            spreadRadius: 0.1,
-                          ),
-                        ]
-                      : null,
-                ),
-                child: InkWell(
-                  onTap: null,
-                  onHighlightChanged: null,
-                  borderRadius: BorderRadius.circular(24),
-                  splashColor: Colors.white.withValues(alpha: 0.12),
-                  highlightColor: Colors.white.withValues(alpha: 0.08),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(24),
-                    child: BackdropFilter(
-                      filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-                      child: Container(
-                        height: barHeight,
-                        padding: EdgeInsets.symmetric(
-                          horizontal: horizontalPadding,
-                        ),
-                        decoration: BoxDecoration(
-                          gradient: widget.barGradient,
-                          borderRadius: BorderRadius.circular(24),
-                          border: showTouchdown
-                              ? Border.all(
-                                  color: Colors.white.withValues(alpha: 0.09),
-                                )
-                              : null,
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withValues(alpha: 0.25),
-                              blurRadius: 15,
-                              spreadRadius: 8,
-                              offset: Offset.zero,
-                            ),
-                          ],
-                        ),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: !widget.expanded
-                                  ? Row(
-                                      children: [
-                                        if (!compactCollapsed) ...[
-                                          _chatHelpButton(
-                                            context: context,
-                                            onTap: widget.onShowCapabilities,
-                                            busy: widget.isThinking,
-                                          ),
-                                          SizedBox(width: collapsedGap),
-                                        ],
-                                        Expanded(
-                                          child: GestureDetector(
-                                            behavior: HitTestBehavior.opaque,
-                                            onTap: widget.onTapBar,
-                                            onTapDown: (_) => _setPressed(true),
-                                            onTapCancel: () =>
-                                                _setPressed(false),
-                                            onTapUp: (_) => _setPressed(false),
-                                            child: widget.isThinking
-                                                ? const _InlineThinkingLabel(
-                                                    textStyle:
-                                                        collapsedTextStyle,
-                                                  )
-                                                : Text(
-                                                    typeHint,
-                                                    style: collapsedTextStyle,
-                                                    overflow:
-                                                        TextOverflow.ellipsis,
-                                                  ),
-                                          ),
-                                        ),
-                                        if (widget
-                                            .showPromptRateLimitBadge) ...[
-                                          SizedBox(width: collapsedGap),
-                                          _buildPromptLimitBadge(context),
-                                        ],
-                                      ],
-                                    )
-                                  : TextFieldTapRegion(
-                                      child: Material(
-                                        color: Colors.transparent,
-                                        child: Row(
-                                          children: [
-                                            Expanded(
-                                              child: TextField(
-                                                controller: widget.controller,
-                                                focusNode: widget.focusNode,
-                                                readOnly: widget.readOnly,
-                                                onTap: widget.onTapBar,
-                                                style: inputTextStyle,
-                                                cursorColor: Colors.white,
-                                                decoration: InputDecoration(
-                                                  hintText: widget.isThinking
-                                                      ? 'Thinking...'
-                                                      : typeHint,
-                                                  hintStyle: hintTextStyle,
-                                                  border: InputBorder.none,
-                                                  isDense: true,
-                                                  contentPadding:
-                                                      const EdgeInsets.symmetric(
-                                                        vertical: 7,
-                                                      ),
-                                                ),
-                                                textAlignVertical:
-                                                    TextAlignVertical.center,
-                                                textInputAction:
-                                                    widget.isThinking
-                                                    ? TextInputAction.none
-                                                    : TextInputAction.send,
-                                                onSubmitted: widget.isThinking
-                                                    ? null
-                                                    : (_) => widget.onSubmit(),
-                                              ),
-                                            ),
-                                            if (widget
-                                                .showPromptRateLimitBadge) ...[
-                                              const SizedBox(width: 8),
-                                              _buildPromptLimitBadge(context),
-                                              const SizedBox(width: 8),
-                                            ] else
-                                              const SizedBox(width: 8),
-                                            SizedBox(
-                                              width: 34,
-                                              height: 34,
-                                              child: Builder(
-                                                builder: (context) {
-                                                  final sendEnabled =
-                                                      widget.isThinking ||
-                                                      widget.hasText;
-                                                  Widget sendButton = Opacity(
-                                                    opacity: sendEnabled
-                                                        ? 1
-                                                        : 0.32,
-                                                    child: Material(
-                                                      color: Colors.transparent,
-                                                      shape:
-                                                          const CircleBorder(),
-                                                      child: InkResponse(
-                                                        onTap: sendEnabled
-                                                            ? (widget.isThinking
-                                                                  ? widget
-                                                                        .onStop
-                                                                  : widget
-                                                                        .onSubmit)
-                                                            : null,
-                                                        containedInkWell: true,
-                                                        customBorder:
-                                                            const CircleBorder(),
-                                                        radius: 20,
-                                                        splashColor: Colors
-                                                            .white
-                                                            .withValues(
-                                                              alpha: 0.16,
-                                                            ),
-                                                        highlightColor: Colors
-                                                            .white
-                                                            .withValues(
-                                                              alpha: 0.10,
-                                                            ),
-                                                        child: Container(
-                                                          width: 34,
-                                                          height: 34,
-                                                          decoration: BoxDecoration(
-                                                            gradient: LinearGradient(
-                                                              begin: Alignment
-                                                                  .topCenter,
-                                                              end: Alignment
-                                                                  .bottomCenter,
-                                                              colors:
-                                                                  widget
-                                                                      .isThinking
-                                                                  ? const <
-                                                                      Color
-                                                                    >[
-                                                                      Color.fromRGBO(
-                                                                        168,
-                                                                        110,
-                                                                        110,
-                                                                        0.88,
-                                                                      ),
-                                                                      Color.fromRGBO(
-                                                                        112,
-                                                                        66,
-                                                                        66,
-                                                                        0.92,
-                                                                      ),
-                                                                    ]
-                                                                  : const <
-                                                                      Color
-                                                                    >[
-                                                                      Color.fromRGBO(
-                                                                        111,
-                                                                        133,
-                                                                        157,
-                                                                        0.80,
-                                                                      ),
-                                                                      Color.fromRGBO(
-                                                                        72,
-                                                                        92,
-                                                                        113,
-                                                                        0.84,
-                                                                      ),
-                                                                    ],
-                                                            ),
-                                                            shape:
-                                                                BoxShape.circle,
-                                                            border: Border.all(
-                                                              color: Colors
-                                                                  .white
-                                                                  .withValues(
-                                                                    alpha: 0.24,
-                                                                  ),
-                                                            ),
-                                                          ),
-                                                          child: Icon(
-                                                            widget.isThinking
-                                                                ? Icons
-                                                                      .stop_rounded
-                                                                : Icons
-                                                                      .near_me_rounded,
-                                                            color: Colors.white,
-                                                            size: 18,
-                                                          ),
-                                                        ),
-                                                      ),
-                                                    ),
-                                                  );
-                                                  if (widget
-                                                          .tutorialHighlighter !=
-                                                      null) {
-                                                    sendButton = Halo(
-                                                      highlighter: widget
-                                                          .tutorialHighlighter!,
-                                                      haloKey: const HaloKey(
-                                                        'tutorial:chat_send',
-                                                      ),
-                                                      borderRadius:
-                                                          BorderRadius.circular(
-                                                            999,
-                                                          ),
-                                                      child: sendButton,
-                                                    );
-                                                  }
-                                                  return sendButton;
-                                                },
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
+          label: L10n.translate(context, expanded ? 'AI prompt' : 'AI help'),
+          child: EditorBottomGlassSurface(
+            color: EditorBottomStyle.utilityColor,
+            child: SizedBox(
+              height: _AudioEditorScreenState2._kChatBarFixedHeight,
+              child: Padding(
+                padding: EdgeInsets.symmetric(horizontal: compact ? 10 : 6),
+                child: expanded
+                    ? TextFieldTapRegion(
+                        child: Material(
+                          color: Colors.transparent,
+                          child: Row(
+                            children: [
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: TextField(
+                                  controller: controller,
+                                  focusNode: focusNode,
+                                  readOnly: readOnly,
+                                  onTap: onTapBar,
+                                  style: textStyle,
+                                  cursorColor: Colors.white,
+                                  decoration: InputDecoration(
+                                    hintText: isThinking ? 'Thinking...' : typeHint,
+                                    hintStyle: textStyle.copyWith(
+                                      color: const Color(0xB8F4F4F4),
                                     ),
-                            ),
-                          ],
+                                    border: InputBorder.none,
+                                    isDense: true,
+                                    contentPadding: const EdgeInsets.symmetric(vertical: 7),
+                                  ),
+                                  textAlignVertical: TextAlignVertical.center,
+                                  textInputAction: isThinking
+                                      ? TextInputAction.none
+                                      : TextInputAction.send,
+                                  onSubmitted: isThinking ? null : (_) => onSubmit(),
+                                ),
+                              ),
+                              if (showPromptRateLimitBadge) ...[
+                                const SizedBox(width: 6),
+                                _buildPromptLimitBadge(context),
+                              ],
+                              const SizedBox(width: 4),
+                              _sendButton(context),
+                            ],
+                          ),
                         ),
+                      )
+                    : Row(
+                        children: [
+                          if (!compact) _helpButton(context),
+                          Expanded(
+                            child: LayoutBuilder(
+                              builder: (context, constraints) =>
+                                  EditorBottomGlassControl(
+                                    label: L10n.translate(context, 'AI prompt'),
+                                    onTap: onTapBar,
+                                    surface: false,
+                                    width: constraints.maxWidth,
+                                    child: Align(
+                                      alignment: Alignment.centerLeft,
+                                      child: isThinking
+                                          ? const _InlineThinkingLabel(textStyle: textStyle)
+                                          : Text(typeHint, style: textStyle,
+                                              overflow: TextOverflow.ellipsis),
+                                    ),
+                                  ),
+                            ),
+                          ),
+                          if (showPromptRateLimitBadge) ...[
+                            const SizedBox(width: 6),
+                            _buildPromptLimitBadge(context),
+                          ],
+                        ],
                       ),
-                    ),
-                  ),
-                ),
               ),
             ),
           ),
@@ -101243,86 +97252,24 @@ List<Map<String, dynamic>> _toMaps(List<AutomationPoint> points) {
   return points.map((p) => p.toMap()).toList();
 }
 
-class _TabletMetronomeIcon extends StatelessWidget {
-  const _TabletMetronomeIcon({required this.color, required this.size});
 
-  final Color color;
-  final double size;
-
-  @override
-  Widget build(BuildContext context) {
-    return CustomPaint(
-      size: Size.square(size),
-      painter: _TabletMetronomeIconPainter(color),
-    );
-  }
-}
-
-class _TabletMetronomeIconPainter extends CustomPainter {
-  const _TabletMetronomeIconPainter(this.color);
-
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final stroke = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = math.max(1.5, size.width * 0.075)
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round;
-    final fill = Paint()
-      ..color = color.withValues(alpha: 0.18)
-      ..style = PaintingStyle.fill;
-
-    final body = Path()
-      ..moveTo(size.width * 0.34, size.height * 0.88)
-      ..lineTo(size.width * 0.66, size.height * 0.88)
-      ..lineTo(size.width * 0.57, size.height * 0.23)
-      ..quadraticBezierTo(
-        size.width * 0.50,
-        size.height * 0.13,
-        size.width * 0.43,
-        size.height * 0.23,
-      )
-      ..close();
-    canvas.drawPath(body, fill);
-    canvas.drawPath(body, stroke);
-
-    canvas.drawLine(
-      Offset(size.width * 0.50, size.height * 0.24),
-      Offset(size.width * 0.39, size.height * 0.73),
-      stroke,
-    );
-    canvas.drawCircle(
-      Offset(size.width * 0.39, size.height * 0.73),
-      size.width * 0.07,
-      Paint()..color = color,
-    );
-    canvas.drawLine(
-      Offset(size.width * 0.40, size.height * 0.88),
-      Offset(size.width * 0.60, size.height * 0.88),
-      stroke,
-    );
-  }
-
-  @override
-  bool shouldRepaint(covariant _TabletMetronomeIconPainter oldDelegate) {
-    return oldDelegate.color != color;
-  }
-}
-
-class _TopBarMasterVisualizer extends StatefulWidget {
+class EditorMasterOutputVisualizer extends StatefulWidget {
   final MeterBus meters;
+  final bool active;
 
-  const _TopBarMasterVisualizer({required this.meters});
+  const EditorMasterOutputVisualizer({
+    super.key,
+    required this.meters,
+    required this.active,
+  });
 
   @override
-  State<_TopBarMasterVisualizer> createState() =>
+  State<EditorMasterOutputVisualizer> createState() =>
       _TopBarMasterVisualizerState();
 }
 
-class _TopBarMasterVisualizerState extends State<_TopBarMasterVisualizer> {
+class _TopBarMasterVisualizerState extends State<EditorMasterOutputVisualizer>
+    with WidgetsBindingObserver {
   static const int _waveformSampleCount = 2048;
   static const Duration _pollInterval = Duration(milliseconds: 33);
   static const Duration _modeMenuPressDelay = Duration(milliseconds: 240);
@@ -101337,28 +97284,55 @@ class _TopBarMasterVisualizerState extends State<_TopBarMasterVisualizer> {
   Timer? _modeMenuPressTimer;
   bool _pollInFlight = false;
   bool _modeMenuPressTriggered = false;
+  bool _isForeground = true;
+  bool _tickerEnabled = true;
+  List<double> _rawSpectrumDb = const <double>[];
+
+  bool get _shouldPoll =>
+      widget.active &&
+      _isForeground &&
+      _tickerEnabled &&
+      _mode != TopBarVisualizerMode.meter;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _isForeground =
+        WidgetsBinding.instance.lifecycleState == null ||
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
     widget.meters.addListener(_handleMetersChanged);
     _syncFromCurrentMeterFrame();
-    _startSpectrumPolling();
     unawaited(_refreshSampleRate());
   }
 
   @override
-  void didUpdateWidget(covariant _TopBarMasterVisualizer oldWidget) {
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _tickerEnabled = TickerMode.valuesOf(context).enabled;
+    _syncSpectrumPolling();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _isForeground = state == AppLifecycleState.resumed;
+    _syncSpectrumPolling();
+  }
+
+  @override
+  void didUpdateWidget(covariant EditorMasterOutputVisualizer oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.meters, widget.meters)) {
       oldWidget.meters.removeListener(_handleMetersChanged);
       widget.meters.addListener(_handleMetersChanged);
       _syncFromCurrentMeterFrame(forceSetState: true);
     }
+    _syncSpectrumPolling();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _pollTimer?.cancel();
     _modeMenuPressTimer?.cancel();
     widget.meters.removeListener(_handleMetersChanged);
@@ -101374,8 +97348,21 @@ class _TopBarMasterVisualizerState extends State<_TopBarMasterVisualizer> {
     });
   }
 
-  void _startSpectrumPolling() {
-    _pollTimer?.cancel();
+  void _syncSpectrumPolling() {
+    if (!_shouldPoll) {
+      _pollTimer?.cancel();
+      _pollTimer = null;
+      if (!widget.active &&
+          (_stereoWaveformSamples.isNotEmpty || _spectrumDb.isNotEmpty)) {
+        setState(() {
+          _stereoWaveformSamples = const <double>[];
+          _spectrumDb = const <double>[];
+          _rawSpectrumDb = const <double>[];
+        });
+      }
+      return;
+    }
+    if (_pollTimer != null) return;
     _pollTimer = Timer.periodic(_pollInterval, (_) {
       unawaited(_pollSpectrum());
     });
@@ -101383,25 +97370,36 @@ class _TopBarMasterVisualizerState extends State<_TopBarMasterVisualizer> {
   }
 
   Future<void> _pollSpectrum() async {
-    if (!mounted || _pollInFlight) return;
+    if (!mounted || !_shouldPoll || _pollInFlight) return;
     _pollInFlight = true;
     try {
       final stereoWaveform =
           await JuceAudioEngine.getRecentMasterStereoWaveform(
             sampleCount: _waveformSampleCount,
           );
-      if (!mounted) return;
+      if (!mounted || !_shouldPoll) return;
       final waveformSamples = List<double>.from(
         stereoWaveform,
         growable: false,
       );
-      final nextSpectrum = _TopBarSpectrumAnalyzer.computeSpectrumDb(
-        stereoWaveform,
+      final waveformChanged = !listEquals(
+        waveformSamples,
+        _stereoWaveformSamples,
       );
-      final smoothedSpectrum = _TopBarSpectrumAnalyzer.smoothSpectrum(
-        current: _spectrumDb,
-        next: nextSpectrum,
-      );
+      final needsSpectrum =
+          _mode == TopBarVisualizerMode.spectrum ||
+          _mode == TopBarVisualizerMode.bars;
+      if (needsSpectrum && (waveformChanged || _rawSpectrumDb.isEmpty)) {
+        _rawSpectrumDb = _TopBarSpectrumAnalyzer.computeSpectrumDb(
+          stereoWaveform,
+        );
+      }
+      final smoothedSpectrum = needsSpectrum
+          ? _TopBarSpectrumAnalyzer.smoothSpectrum(
+              current: _spectrumDb,
+              next: _rawSpectrumDb,
+            )
+          : const <double>[];
       if (!listEquals(smoothedSpectrum, _spectrumDb) ||
           !listEquals(waveformSamples, _stereoWaveformSamples)) {
         setState(() {
@@ -101441,6 +97439,7 @@ class _TopBarMasterVisualizerState extends State<_TopBarMasterVisualizer> {
     setState(() {
       _mode = _mode.next;
     });
+    _syncSpectrumPolling();
   }
 
   void _startModeMenuPressTimer(BuildContext anchorContext) {
@@ -101494,8 +97493,8 @@ class _TopBarMasterVisualizerState extends State<_TopBarMasterVisualizer> {
       minWidth: 234,
       maxWidth: 292,
       preferredHeight: 262,
-      radius: 18,
-      color: kMixroomGlassDropdownMenuColor,
+      radius: 24,
+      color: EditorPopupStyle.menuTint,
       padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxHeight: 262),
@@ -101606,6 +97605,7 @@ class _TopBarMasterVisualizerState extends State<_TopBarMasterVisualizer> {
     setState(() {
       _mode = selected;
     });
+    _syncSpectrumPolling();
   }
 
   @override
@@ -101619,6 +97619,17 @@ class _TopBarMasterVisualizerState extends State<_TopBarMasterVisualizer> {
       'Hold to choose analyzer.',
     );
     final hint = '$switchToLabel $nextModeLabel. $holdToChooseAnalyzerLabel';
+    final plot = CustomPaint(
+      painter: _TopBarMasterVisualizerPainter(
+        stereoWaveformSamples: _stereoWaveformSamples,
+        spectrumDb: _spectrumDb,
+        analyzerSampleRate: _sampleRate,
+        level: _level,
+        meterFrame: _meterFrame,
+        clipped: _clipped,
+        mode: _mode,
+      ),
+    );
     return Semantics(
       button: true,
       label: label,
@@ -101640,19 +97651,7 @@ class _TopBarMasterVisualizerState extends State<_TopBarMasterVisualizer> {
                 onTapDown: (_) => _startModeMenuPressTimer(anchorContext),
                 onTapUp: (_) => _cancelModeMenuPressTimer(),
                 onTapCancel: _cancelModeMenuPressTimer,
-                child: RepaintBoundary(
-                  child: CustomPaint(
-                    painter: _TopBarMasterVisualizerPainter(
-                      stereoWaveformSamples: _stereoWaveformSamples,
-                      spectrumDb: _spectrumDb,
-                      analyzerSampleRate: _sampleRate,
-                      level: _level,
-                      meterFrame: _meterFrame,
-                      clipped: _clipped,
-                      mode: _mode,
-                    ),
-                  ),
-                ),
+                child: EditorVisualizerSurface(child: plot),
               ),
             );
           },
@@ -101661,7 +97660,6 @@ class _TopBarMasterVisualizerState extends State<_TopBarMasterVisualizer> {
     );
   }
 }
-
 class _TopBarMasterVisualizerPainter extends CustomPainter {
   final List<double> stereoWaveformSamples;
   final List<double> spectrumDb;
@@ -101686,41 +97684,17 @@ class _TopBarMasterVisualizerPainter extends CustomPainter {
     final rect = Offset.zero & size;
     final rrect = BorderRadius.circular(14).toRRect(rect);
 
-    final bgPaint = Paint()
-      ..shader = const LinearGradient(
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-        colors: <Color>[
-          Color(0xFF101820),
-          Color(0xFF152231),
-          Color(0xFF081017),
-        ],
-        stops: <double>[0.0, 0.54, 1.0],
-      ).createShader(rect);
-    canvas.drawRRect(rrect, bgPaint);
-
-    final innerGlow = Paint()
-      ..shader = RadialGradient(
-        center: const Alignment(0.66, -0.72),
-        radius: 1.18,
-        colors: <Color>[
-          const Color(0xFF48C7FF).withValues(alpha: 0.18 + (0.07 * level)),
-          Colors.transparent,
-        ],
-      ).createShader(rect);
-    canvas.drawRRect(rrect, innerGlow);
-
     final plotRect = Rect.fromLTWH(
       8,
       6,
-      size.width - 16,
-      math.max(26, size.height - 12),
+      math.max(1, size.width - 16),
+      math.max(1, size.height - 12),
     );
 
     canvas.save();
     canvas.clipRRect(rrect);
     final gridPaint = Paint()
-      ..color = Colors.white.withValues(alpha: 0.055)
+      ..color = Colors.white.withValues(alpha: .055)
       ..strokeWidth = 1;
 
     for (final fraction in const <double>[0.25, 0.50, 0.75]) {
@@ -101776,12 +97750,6 @@ class _TopBarMasterVisualizerPainter extends CustomPainter {
     }
 
     canvas.restore();
-
-    final borderPaint = Paint()
-      ..color = const Color(0xFFC5EBFF).withValues(alpha: 0.16)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1;
-    canvas.drawRRect(rrect, borderPaint);
   }
 
   void _paintSpectrum(Canvas canvas, Rect drawRect) {
@@ -102290,7 +98258,10 @@ class _TopBarSpectrumAnalyzer {
     for (int i = 0; i < next.length; i++) {
       final rise = next[i] > current[i];
       final alpha = rise ? 0.42 : 0.18;
-      out[i] = current[i] + ((next[i] - current[i]) * alpha);
+      // Snap the imperceptible tail so silence stops scheduling repaints.
+      out[i] = (next[i] - current[i]).abs() < 0.05
+          ? next[i]
+          : current[i] + ((next[i] - current[i]) * alpha);
     }
     return out;
   }

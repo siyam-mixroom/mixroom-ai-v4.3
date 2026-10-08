@@ -8,6 +8,7 @@ import 'package:accessing_security_scoped_resource/accessing_security_scoped_res
 import 'package:mixroom/ffmpeg/ffmpeg.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:mixroom/helpers/app_popup.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:just_audio/just_audio.dart' as ja;
@@ -97,6 +98,9 @@ class _VideoSequencerEditorScreenState
   DateTime? _lastPreviewSyncAt;
   double? _lastAppliedPreviewVolume;
   double? _lastAppliedPreviewSpeed;
+  int _observedContentRevision = 0;
+  Duration _observedPlayhead = Duration.zero;
+  bool _observedPlaying = false;
 
   @override
   void initState() {
@@ -122,6 +126,10 @@ class _VideoSequencerEditorScreenState
     _engine.removeListener(_onEngineChanged);
     _transportTimer?.cancel();
     _saveDebounce?.cancel();
+    // Capture the final playhead and draft before disposing their owners.
+    if (!_loadingProject) {
+      unawaited(_persistProjectState());
+    }
     _timelineScroll.dispose();
     _chatTextController.removeListener(_onChatTextChanged);
     _chatTextController.dispose();
@@ -130,7 +138,7 @@ class _VideoSequencerEditorScreenState
     for (final player in _overlayAudioPlayers.values) {
       unawaited(player.dispose());
     }
-    unawaited(_persistProjectState());
+    _engine.dispose();
     super.dispose();
   }
 
@@ -146,7 +154,7 @@ class _VideoSequencerEditorScreenState
     } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not open the saved export.')),
+        buildAppSnackBar(content: Text('Could not open the saved export.')),
       );
     }
   }
@@ -160,6 +168,7 @@ class _VideoSequencerEditorScreenState
   Future<void> _loadProjectState() async {
     _projectId = await VideoProjectManager.ensureProjectId(widget.projectDir);
     final state = await VideoProjectManager.readState(widget.projectDir);
+    if (!mounted) return;
     final sequencerJson = state['sequencer'];
 
     VideoSequencerSnapshot? snapshot;
@@ -173,7 +182,11 @@ class _VideoSequencerEditorScreenState
     final loadedEngine = VideoSequencerEngine(initial: snapshot);
     loadedEngine.addListener(_onEngineChanged);
     _engine.removeListener(_onEngineChanged);
+    _engine.dispose();
     _engine = loadedEngine;
+    _observedContentRevision = _engine.contentRevision;
+    _observedPlayhead = _engine.playhead;
+    _observedPlaying = _engine.isPlaying;
 
     _chatTextController.text = (state['chatDraft'] as String?) ?? '';
     _chatMessages
@@ -215,18 +228,27 @@ class _VideoSequencerEditorScreenState
   }
 
   void _onEngineChanged() {
+    final contentChanged = _observedContentRevision != _engine.contentRevision;
+    final playheadChanged = _observedPlayhead != _engine.playhead;
+    final playingChanged = _observedPlaying != _engine.isPlaying;
+    _observedContentRevision = _engine.contentRevision;
+    _observedPlayhead = _engine.playhead;
+    _observedPlaying = _engine.isPlaying;
     if (_selectedTransitionId != null &&
         _engine.transitionById(_selectedTransitionId!) == null) {
       _selectedTransitionId = null;
     }
-    _warmAudioWaveforms();
+    if (contentChanged) _warmAudioWaveforms();
     _syncTransportLoop();
-    _scheduleStateSave();
+    if (contentChanged || !_engine.isPlaying || !playheadChanged) {
+      _scheduleStateSave();
+    }
     _schedulePreviewSync();
     if (_autoFollowPlayhead && _engine.isPlaying) {
       _autoScrollTimelineToPlayhead();
     }
     if (!mounted) return;
+    if (playheadChanged && !playingChanged && !contentChanged) return;
     setState(() {});
   }
 
@@ -810,7 +832,7 @@ class _VideoSequencerEditorScreenState
     final ok = _engine.splitSelectedClip();
     if (!ok) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Move playhead inside a clip to split.')),
+        buildAppSnackBar(content: Text('Move playhead inside a clip to split.')),
       );
     }
   }
@@ -819,7 +841,7 @@ class _VideoSequencerEditorScreenState
     final selected = _engine.selectedClip();
     if (selected == null || selected.trackType != SequencerTrackType.video) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Select a video clip first.')),
+        buildAppSnackBar(content: Text('Select a video clip first.')),
       );
       return null;
     }
@@ -830,7 +852,7 @@ class _VideoSequencerEditorScreenState
     final right = next ?? selected;
     if (left == null || right.id == left.id) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Need two adjacent video clips.')),
+        buildAppSnackBar(content: Text('Need two adjacent video clips.')),
       );
       return null;
     }
@@ -843,7 +865,7 @@ class _VideoSequencerEditorScreenState
     );
     if (created == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Unable to add transition here.')),
+        buildAppSnackBar(content: Text('Unable to add transition here.')),
       );
       return null;
     }
@@ -1563,7 +1585,7 @@ class _VideoSequencerEditorScreenState
 
     if (videoClips.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Add at least one video clip to export.')),
+        buildAppSnackBar(content: Text('Add at least one video clip to export.')),
       );
       return;
     }
@@ -1615,12 +1637,12 @@ class _VideoSequencerEditorScreenState
 
       if (savedPath == null) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
+          buildAppSnackBar(
               content: Text('Export created, but save was canceled.')),
         );
       } else {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
+          buildAppSnackBar(
             content: Text('Export saved: ${p.basename(savedPath)}'),
             action: SnackBarAction(
               label: 'Open',
@@ -1634,7 +1656,7 @@ class _VideoSequencerEditorScreenState
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Export failed: $e')),
+        buildAppSnackBar(content: Text('Export failed: $e')),
       );
     } finally {
       if (mounted) {
@@ -2431,14 +2453,17 @@ class _VideoSequencerEditorScreenState
                       crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Text(
-                          '${_formatDuration(_engine.playhead)} / ${_formatDuration(_engine.totalDuration)}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: Colors.white.withValues(alpha: 0.86),
-                            fontSize: 9.8,
-                            fontFeatures: const [FontFeature.tabularFigures()],
+                        ValueListenableBuilder<Duration>(
+                          valueListenable: _engine.playheadChanges,
+                          builder: (context, playhead, _) => Text(
+                            '${_formatDuration(playhead)} / ${_formatDuration(_engine.totalDuration)}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: Colors.white.withValues(alpha: 0.86),
+                              fontSize: 9.8,
+                              fontFeatures: const [FontFeature.tabularFigures()],
+                            ),
                           ),
                         ),
                         const SizedBox(height: 1),
@@ -2540,7 +2565,7 @@ class _VideoSequencerEditorScreenState
     final clip = _engine.selectedClip();
     if (clip == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Select a clip first.')),
+        buildAppSnackBar(content: Text('Select a clip first.')),
       );
       return;
     }
@@ -2800,6 +2825,26 @@ class _VideoSequencerEditorScreenState
     );
   }
 
+  Widget _buildVideoPlayhead({double? width}) {
+    final compact = width != null;
+    return ValueListenableBuilder<Duration>(
+      valueListenable: _engine.playheadChanges,
+      child: Container(
+        width: compact ? 2 : 1.5,
+        color: Colors.white.withValues(alpha: compact ? 0.95 : 0.9),
+      ),
+      builder: (context, playhead, child) {
+        final x = (playhead.inMilliseconds / 1000.0) * _engine.pixelsPerSecond;
+        return Positioned(
+          left: compact ? x.clamp(0.0, width - 2) : x,
+          top: 0,
+          bottom: 0,
+          child: child!,
+        );
+      },
+    );
+  }
+
   Widget _buildTimelineHeader(double width) {
     final secCount = math.max(
       20,
@@ -2819,11 +2864,14 @@ class _VideoSequencerEditorScreenState
               (_timelineScaleBasePps * details.scale).clamp(60.0, 280.0);
           _engine.setPixelsPerSecond(next);
         },
-        child: CustomPaint(
-          painter: _RulerPainter(
-            pixelsPerSecond: _engine.pixelsPerSecond,
-            seconds: secCount,
-            playheadMs: _engine.playhead.inMilliseconds.toDouble(),
+        child: ValueListenableBuilder<Duration>(
+          valueListenable: _engine.playheadChanges,
+          builder: (context, playhead, _) => CustomPaint(
+            painter: _RulerPainter(
+              pixelsPerSecond: _engine.pixelsPerSecond,
+              seconds: secCount,
+              playheadMs: playhead.inMilliseconds.toDouble(),
+            ),
           ),
         ),
       ),
@@ -2921,16 +2969,7 @@ class _VideoSequencerEditorScreenState
               ),
             ),
           for (final clip in track.clips) _buildClipCard(track, clip),
-          Positioned(
-            left: (_engine.playhead.inMilliseconds / 1000.0) *
-                _engine.pixelsPerSecond,
-            top: 0,
-            bottom: 0,
-            child: Container(
-              width: 1.5,
-              color: Colors.white.withValues(alpha: 0.9),
-            ),
-          ),
+          _buildVideoPlayhead(),
         ],
       ),
     );
@@ -3166,16 +3205,7 @@ class _VideoSequencerEditorScreenState
           ),
           for (final transition in transitions)
             _buildTransitionBadge(transition),
-          Positioned(
-            left: (_engine.playhead.inMilliseconds / 1000.0) *
-                _engine.pixelsPerSecond,
-            top: 0,
-            bottom: 0,
-            child: Container(
-              width: 1.5,
-              color: Colors.white.withValues(alpha: 0.9),
-            ),
-          ),
+          _buildVideoPlayhead(),
         ],
       ),
     );
@@ -3486,12 +3516,15 @@ class _VideoSequencerEditorScreenState
                 children: [
                   Row(
                     children: [
-                      Text(
-                        _formatDuration(_engine.playhead),
-                        style: TextStyle(
-                          color: Colors.white.withValues(alpha: 0.82),
-                          fontSize: 9.2,
-                          fontFeatures: const [FontFeature.tabularFigures()],
+                      ValueListenableBuilder<Duration>(
+                        valueListenable: _engine.playheadChanges,
+                        builder: (context, playhead, _) => Text(
+                          _formatDuration(playhead),
+                          style: TextStyle(
+                            color: Colors.white.withValues(alpha: 0.82),
+                            fontSize: 9.2,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
                         ),
                       ),
                       const SizedBox(width: 10),
@@ -3652,9 +3685,6 @@ class _VideoSequencerEditorScreenState
   Widget _buildCompactVideoTrackLane(double width) {
     final track = _engine.videoTrack;
     const laneHeight = 54.0;
-    final playheadX =
-        ((_engine.playhead.inMilliseconds / 1000.0) * _engine.pixelsPerSecond)
-            .clamp(0.0, width - 2);
     return Container(
       width: width,
       height: laneHeight,
@@ -3682,15 +3712,7 @@ class _VideoSequencerEditorScreenState
           for (final clip in track.clips)
             _buildCompactVideoClip(
                 track: track, clip: clip, laneHeight: laneHeight),
-          Positioned(
-            left: playheadX,
-            top: 0,
-            bottom: 0,
-            child: Container(
-              width: 2,
-              color: Colors.white.withValues(alpha: 0.95),
-            ),
-          ),
+          _buildVideoPlayhead(width: width),
         ],
       ),
     );
@@ -3816,9 +3838,6 @@ class _VideoSequencerEditorScreenState
 
   Widget _buildCompactAudioTrackLane(SequencerTrack track, double width) {
     const laneHeight = 44.0;
-    final playheadX =
-        ((_engine.playhead.inMilliseconds / 1000.0) * _engine.pixelsPerSecond)
-            .clamp(0.0, width - 2);
     return Container(
       width: width,
       height: laneHeight,
@@ -3851,15 +3870,7 @@ class _VideoSequencerEditorScreenState
               clip: clip,
               laneHeight: laneHeight,
             ),
-          Positioned(
-            left: playheadX,
-            top: 0,
-            bottom: 0,
-            child: Container(
-              width: 2,
-              color: Colors.white.withValues(alpha: 0.95),
-            ),
-          ),
+          _buildVideoPlayhead(width: width),
         ],
       ),
     );

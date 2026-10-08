@@ -1,14 +1,14 @@
 import 'dart:math' as math;
-import 'dart:ui';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
-import 'package:mixroom/helpers/glass_ui_tokens.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:mixroom/helpers/orientation_policy.dart';
 import 'package:mixroom/helpers/platform_capabilities.dart';
 import 'package:mixroom/l10n/l10n.dart';
 import 'package:mixroom/providers/locale_provider.dart';
+import 'package:mixroom/widgets/mixroom_glass_menu_host.dart';
 import 'package:provider/provider.dart';
 
 const String kMixroomSignInBackgroundAsset =
@@ -20,6 +20,7 @@ const String kMixroomDesktopAuthBackgroundAsset =
 const String kMixroomLaunchBackgroundNoLogoTabletAsset =
     'assets/auth/launch_background_no_logo_tablet.png';
 const String kMixroomLaunchSplashAsset = 'assets/mixroom_launch_screen.webp';
+const String kMixroomLaunchWaveformAsset = 'assets/short_white_splash.png';
 const String kMixroomBrandMarkAsset = 'assets/auth/brand_mark.png';
 const String kMixroomWordmarkAsset = 'assets/auth/wordmark.png';
 const String kMixroomGoogleSocialAsset = 'assets/auth/social_google.png';
@@ -39,6 +40,39 @@ const String kMixroomLocaleFlagJaAsset = 'assets/auth/flag_ja.svg';
 const String kMixroomGoogleSocialIconAsset = 'assets/auth/icon_google.svg';
 const String kMixroomAppleSocialIconAsset = 'assets/auth/icon_apple.svg';
 const String kMixroomKakaoSocialIconAsset = 'assets/auth/icon_kakao.svg';
+// Figma's neutral surfaces inherit their pastel blue from the backdrop.
+const Color kMixroomAuthGlassTint = Color.fromRGBO(244, 244, 244, 0.30);
+const Color kMixroomAuthGlassBorder = Color.fromRGBO(244, 244, 244, 0.20);
+const Color kMixroomAuthButtonGlassTint = Color.fromRGBO(244, 244, 244, 0.20);
+const Color kMixroomAuthSocialGlassTint = Color.fromRGBO(244, 244, 244, 0.20);
+const LiquidGlassSettings kMixroomAuthGlassSettings = LiquidGlassSettings(
+  glassColor: kMixroomAuthGlassTint,
+);
+const LiquidGlassSettings kMixroomAuthButtonGlassSettings = LiquidGlassSettings(
+  glassColor: kMixroomAuthButtonGlassTint,
+);
+const Color kMixroomCreateAccountGlassTint = Color.fromRGBO(0, 149, 255, 0.60);
+const LiquidGlassSettings kMixroomCreateAccountGlassSettings =
+    LiquidGlassSettings(glassColor: kMixroomCreateAccountGlassTint);
+const LiquidGlassSettings kMixroomAuthSocialGlassSettings = LiquidGlassSettings(
+  glassColor: kMixroomAuthSocialGlassTint,
+);
+// Keep the language menu's established material behavior, with the same 20%
+// neutral tint used by its trigger instead of GlassMenu's 12% default veil.
+const LiquidGlassSettings kMixroomAuthLanguageMenuGlassSettings =
+    LiquidGlassSettings(
+      blur: 10,
+      thickness: 10,
+      glassColor: Color.fromRGBO(244, 244, 244, 0.20),
+      lightIntensity: 0.7,
+      ambientStrength: 0.4,
+      saturation: 1.2,
+      refractiveIndex: 0.7,
+      chromaticAberration: 0.0,
+    );
+// The tablet Figma frame is 1387 x 969, with its 1387 x 811.5 background
+// centered vertically inside the black frame.
+const double kMixroomFigmaLandscapeBackgroundHeightFactor = 811.5 / 969;
 
 bool mixroomUseTabletLandscapeAuthLayout(BuildContext context) {
   final platform = PlatformCapabilities.current;
@@ -59,8 +93,8 @@ bool mixroomUseTabletDesktopAuthBackground(BuildContext context) {
   return platform.isDesktop || (platform.isMobile && isTabletLogicalSize(size));
 }
 
-double mixroomAuthCornerBackButtonTopInset() {
-  return !kIsWeb && defaultTargetPlatform == TargetPlatform.macOS ? 42 : 10;
+double mixroomAuthCornerControlTopInset() {
+  return !kIsWeb && defaultTargetPlatform == TargetPlatform.macOS ? 36 : 10;
 }
 
 class MixroomAuthBackground extends StatelessWidget {
@@ -76,9 +110,9 @@ class MixroomAuthBackground extends StatelessWidget {
     final platform = PlatformCapabilities.current;
     final useLaunchBackgroundWithoutLogo =
         assetPath == kMixroomSignInBackgroundAsset &&
-            mixroomUseTabletDesktopAuthBackground(context);
+        mixroomUseTabletDesktopAuthBackground(context);
     if (useLaunchBackgroundWithoutLogo) {
-      return const _MixroomLaunchBackgroundWithoutLogo();
+      return const _MixroomFigmaLandscapeBackground();
     }
 
     final useDesktopSplashFit =
@@ -145,33 +179,33 @@ class _MixroomFullBleedAuthBackground extends StatelessWidget {
           maxWidth: width,
           minHeight: height,
           maxHeight: height,
-          child: const SizedBox.expand(
-            child: MixroomAuthBackground(),
-          ),
+          child: const SizedBox.expand(child: MixroomAuthBackground()),
         );
       },
     );
   }
 }
 
-class _MixroomLaunchBackgroundWithoutLogo extends StatelessWidget {
-  const _MixroomLaunchBackgroundWithoutLogo();
+class _MixroomFigmaLandscapeBackground extends StatelessWidget {
+  const _MixroomFigmaLandscapeBackground();
 
   @override
   Widget build(BuildContext context) {
-    final assetPath = PlatformCapabilities.current.isDesktop
-        ? kMixroomDesktopAuthBackgroundAsset
-        : kMixroomLaunchBackgroundNoLogoTabletAsset;
-
     return ColoredBox(
-      color: const Color(0xFF020402),
-      child: Image.asset(
-        assetPath,
-        fit: BoxFit.cover,
-        width: double.infinity,
-        height: double.infinity,
-        alignment: Alignment.center,
-        filterQuality: FilterQuality.high,
+      color: const Color(0xFF000100),
+      child: Center(
+        child: FractionallySizedBox(
+          widthFactor: 1,
+          heightFactor: kMixroomFigmaLandscapeBackgroundHeightFactor,
+          child: Image.asset(
+            kMixroomDesktopAuthBackgroundAsset,
+            fit: BoxFit.cover,
+            width: double.infinity,
+            height: double.infinity,
+            alignment: Alignment.center,
+            filterQuality: FilterQuality.high,
+          ),
+        ),
       ),
     );
   }
@@ -182,7 +216,58 @@ class MixroomLaunchSplash extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.macOS) {
+      return const Stack(
+        fit: StackFit.expand,
+        children: [
+          _MixroomFigmaLandscapeBackground(),
+          _MixroomLaunchBrandArtwork(),
+        ],
+      );
+    }
     return const ColoredBox(color: Color(0xFF090909));
+  }
+}
+
+class _MixroomLaunchBrandArtwork extends StatelessWidget {
+  const _MixroomLaunchBrandArtwork();
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        final height = constraints.maxHeight;
+
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            Positioned(
+              top: height * 0.36,
+              left: (width - (height * 0.218)) / 2,
+              width: height * 0.218,
+              height: height * 0.137,
+              child: Image.asset(
+                kMixroomLaunchWaveformAsset,
+                fit: BoxFit.fill,
+                alignment: Alignment.center,
+                filterQuality: FilterQuality.high,
+              ),
+            ),
+            Positioned(
+              top: height * 0.497,
+              left: width * 0.4275,
+              width: width * 0.145,
+              child: Image.asset(
+                kMixroomWordmarkAsset,
+                fit: BoxFit.fitWidth,
+                filterQuality: FilterQuality.high,
+              ),
+            ),
+          ],
+        );
+      },
+    );
   }
 }
 
@@ -212,94 +297,104 @@ class MixroomLocaleSelector extends StatelessWidget {
     return Consumer<LocaleProvider>(
       builder: (context, localeProvider, _) {
         final locale = L10n.resolveSupportedLocale(localeProvider.locale);
-        final code = _displayCodes[locale.languageCode] ??
+        final code =
+            MixroomLocaleSelector._displayCodes[locale.languageCode] ??
             locale.languageCode.toUpperCase();
 
-        return PopupMenuButton<Locale>(
-          tooltip: L10n.translate(context, 'Language'),
-          onSelected: (selectedLocale) =>
-              L10n.setLocale(context, selectedLocale),
-          position: PopupMenuPosition.under,
-          offset: const Offset(0, 14),
-          color: kMixroomGlassDropdownMenuColor,
-          surfaceTintColor: Colors.transparent,
-          elevation: 0,
-          shadowColor: const Color.fromRGBO(0, 0, 0, 0.22),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(18),
-            side: const BorderSide(
-              color: Color.fromRGBO(244, 244, 244, 0.12),
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              code,
+              style: const TextStyle(
+                fontFamily: 'Pretendard',
+                color: Color(0xFFF4F4F4),
+                fontSize: 15,
+                height: 22 / 15,
+                decoration: TextDecoration.underline,
+                decorationColor: Color(0xFFF4F4F4),
+                fontWeight: FontWeight.w400,
+              ),
             ),
-          ),
-          constraints: const BoxConstraints(minWidth: 188),
-          padding: const EdgeInsets.symmetric(vertical: 8),
-          itemBuilder: (context) {
-            return L10n.supportedLocales.map((supportedLocale) {
-              final itemCode = _displayCodes[supportedLocale.languageCode] ??
-                  supportedLocale.languageCode.toUpperCase();
-              final itemName = L10n.languageName(supportedLocale);
-              return PopupMenuItem<Locale>(
-                value: supportedLocale,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 2,
-                ),
-                child: Row(
-                  children: [
-                    _MixroomCircularGlassButton(
-                      size: 40,
-                      showShadow: false,
-                      icon: SvgPicture.asset(
-                        _localeFlagAsset(supportedLocale),
-                        width: 21,
-                        height: 21,
+            const SizedBox(width: 10),
+            TooltipVisibility(visible: false, child: Semantics(tooltip: L10n.translate(context, 'Language'), child: Tooltip(
+              message: L10n.translate(context, 'Language'),
+              child: ScrollConfiguration(
+                behavior: ScrollConfiguration.of(context)
+                    .copyWith(scrollbars: false),
+                child: MixroomGlassMenuHost(
+                  builder: (context, controller, reduceMotion) => GlassMenu(
+                    controller: controller,
+                    interactionScale: reduceMotion ? 1 : 1.02,
+                    stretch: reduceMotion ? 0 : 0.5,
+                    menuAlignment: GlassMenuAlignment.topRight,
+                    autoAdjustToScreen: true,
+                    menuPadding: const EdgeInsets.all(12),
+                    menuWidth: 204,
+                    menuBorderRadius: 24,
+                    itemBorderRadius: 18,
+                    quality: GlassQuality.standard,
+                    settings: kMixroomAuthLanguageMenuGlassSettings,
+                    selectionColor: const Color.fromRGBO(244, 244, 244, 0.14),
+                    triggerBuilder: (context, toggle) => InkWell(
+                      onTap: toggle,
+                      borderRadius: BorderRadius.circular(24),
+                      child: Semantics(
+                        button: true,
+                        label: L10n.translate(context, 'Language'),
+                        child: _MixroomCircularGlassButton(
+                          size: 48,
+                          showShadow: false,
+                          icon: SvgPicture.asset(
+                            MixroomLocaleSelector._localeFlagAsset(locale),
+                            width: 25,
+                            height: 25,
+                          ),
+                        ),
                       ),
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Text(
-                        '$itemCode  $itemName',
-                        style: const TextStyle(
+                    items: L10n.supportedLocales.map((supportedLocale) {
+                      final itemCode =
+                          MixroomLocaleSelector._displayCodes[supportedLocale
+                              .languageCode] ??
+                          supportedLocale.languageCode.toUpperCase();
+                      final itemName = L10n.languageName(supportedLocale);
+                      final isSelected =
+                          supportedLocale.languageCode == locale.languageCode;
+
+                      return GlassMenuItem(
+                        title: '$itemCode  $itemName',
+                        height: 52,
+                        isSelected: isSelected,
+                        icon: SvgPicture.asset(
+                          MixroomLocaleSelector._localeFlagAsset(
+                            supportedLocale,
+                          ),
+                          width: 25,
+                          height: 25,
+                        ),
+                        trailing: isSelected
+                            ? const Icon(
+                                Icons.check_rounded,
+                                size: 18,
+                                color: Color.fromRGBO(244, 244, 244, 0.82),
+                              )
+                            : null,
+                        titleStyle: const TextStyle(
                           fontFamily: 'Pretendard',
                           color: Color(0xFFF4F4F4),
                           fontSize: 14,
                           height: 20 / 14,
                           fontWeight: FontWeight.w500,
                         ),
-                      ),
-                    ),
-                  ],
-                ),
-              );
-            }).toList();
-          },
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                code,
-                style: const TextStyle(
-                  fontFamily: 'Pretendard',
-                  color: Color(0xFFF4F4F4),
-                  fontSize: 15,
-                  height: 22 / 15,
-                  decoration: TextDecoration.underline,
-                  decorationColor: Color(0xFFF4F4F4),
-                  fontWeight: FontWeight.w400,
+                        onTap: () => L10n.setLocale(context, supportedLocale),
+                      );
+                    }).toList(),
+                  ),
                 ),
               ),
-              const SizedBox(width: 10),
-              _MixroomCircularGlassButton(
-                size: 48,
-                showShadow: false,
-                icon: SvgPicture.asset(
-                  _localeFlagAsset(locale),
-                  width: 25,
-                  height: 25,
-                ),
-              ),
-            ],
-          ),
+            ))),
+          ],
         );
       },
     );
@@ -325,6 +420,7 @@ class MixroomBrandLockup extends StatelessWidget {
           Image.asset(
             kMixroomBrandMarkAsset,
             width: 100,
+            height: 63,
             fit: BoxFit.contain,
             filterQuality: FilterQuality.high,
           ),
@@ -347,6 +443,7 @@ class MixroomBrandLockup extends StatelessWidget {
         Image.asset(
           kMixroomWordmarkAsset,
           width: 162,
+          height: 23,
           fit: BoxFit.contain,
           filterQuality: FilterQuality.high,
         ),
@@ -368,10 +465,7 @@ class MixroomBrandLockup extends StatelessWidget {
 }
 
 class MixroomAuthTopBar extends StatelessWidget {
-  const MixroomAuthTopBar({
-    super.key,
-    this.onBack,
-  });
+  const MixroomAuthTopBar({super.key, this.onBack});
 
   final VoidCallback? onBack;
 
@@ -386,45 +480,7 @@ class MixroomAuthTopBar extends StatelessWidget {
             alignment: Alignment.centerLeft,
             child: onBack == null
                 ? const SizedBox(width: 48, height: 48)
-                : DecoratedBox(
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      gradient: const LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [
-                          Color.fromRGBO(244, 244, 244, 0.40),
-                          Color.fromRGBO(25, 94, 160, 0.40),
-                        ],
-                        stops: [0.56, 1.0],
-                      ),
-                      boxShadow: const [
-                        BoxShadow(
-                          color: Color.fromRGBO(0, 0, 0, 0.25),
-                          blurRadius: 15,
-                          spreadRadius: 8,
-                        ),
-                      ],
-                    ),
-                    child: Material(
-                      color: Colors.transparent,
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(24),
-                        onTap: onBack,
-                        child: SizedBox(
-                          width: 48,
-                          height: 48,
-                          child: Center(
-                            child: SvgPicture.asset(
-                              kMixroomBackArrowAsset,
-                              width: 10,
-                              height: 18,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
+                : MixroomAuthBackCircleButton(onTap: onBack),
           ),
           IgnorePointer(
             child: Image.asset(
@@ -446,53 +502,36 @@ class MixroomAuthTopBar extends StatelessWidget {
 }
 
 class MixroomAuthBackCircleButton extends StatelessWidget {
-  const MixroomAuthBackCircleButton({
-    super.key,
-    required this.onTap,
-  });
+  const MixroomAuthBackCircleButton({super.key, required this.onTap});
 
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final enabled = onTap != null;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
     return Opacity(
       opacity: enabled ? 1 : 0.45,
-      child: SizedBox(
+      child: GlassButton.custom(
+        label: 'Back',
+        onTap: onTap ?? () {},
+        enabled: enabled,
+        interactionScale: reduceMotion ? 1 : null,
+        stretch: reduceMotion ? 0 : 0.5,
         width: 48,
         height: 48,
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            gradient: const LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [
-                Color.fromRGBO(244, 244, 244, 0.40),
-                Color.fromRGBO(25, 94, 160, 0.40),
-              ],
-              stops: [0.56, 1.0],
-            ),
-            boxShadow: const [
-              BoxShadow(
-                color: Color.fromRGBO(0, 0, 0, 0.25),
-                blurRadius: 15,
-                spreadRadius: 8,
-              ),
-            ],
-          ),
-          child: Material(
-            color: Colors.transparent,
-            child: InkWell(
-              borderRadius: BorderRadius.circular(24),
-              onTap: onTap,
-              child: Center(
-                child: SvgPicture.asset(
-                  kMixroomBackArrowAsset,
-                  width: 10,
-                  height: 18,
-                ),
-              ),
+        useOwnLayer: true,
+        quality: GlassQuality.standard,
+        style: GlassButtonStyle.filled,
+        shape: const LiquidRoundedRectangle(borderRadius: 24),
+        settings: kMixroomAuthButtonGlassSettings,
+        child: Center(
+          child: Transform.translate(
+            offset: const Offset(-1, 0),
+            child: SvgPicture.asset(
+              kMixroomBackArrowAsset,
+              width: 10,
+              height: 18,
             ),
           ),
         ),
@@ -506,7 +545,7 @@ class MixroomGlassPanel extends StatelessWidget {
     super.key,
     required this.child,
     this.radius = 24,
-    this.borderColor = const Color.fromRGBO(244, 244, 244, 0.14),
+    this.borderColor = kMixroomAuthGlassBorder,
   });
 
   final Widget child;
@@ -515,25 +554,27 @@ class MixroomGlassPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(radius),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-        child: Container(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(radius),
-            border: Border.all(color: borderColor),
-            color: const Color.fromRGBO(244, 244, 244, 0.30),
-            boxShadow: const [
-              BoxShadow(
-                color: Color.fromRGBO(0, 0, 0, 0.25),
-                blurRadius: 15,
-                spreadRadius: 8,
-              ),
-            ],
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(radius),
+        boxShadow: const [
+          BoxShadow(
+            color: Color.fromRGBO(0, 0, 0, 0.25),
+            blurRadius: 15,
+            spreadRadius: 8,
           ),
-          child: child,
+        ],
+      ),
+      child: GlassContainer(
+        useOwnLayer: true,
+        quality: GlassQuality.standard,
+        clipBehavior: Clip.antiAlias,
+        shape: LiquidRoundedRectangle(
+          borderRadius: radius,
+          side: BorderSide(color: borderColor),
         ),
+        settings: kMixroomAuthGlassSettings,
+        child: child,
       ),
     );
   }
@@ -612,10 +653,11 @@ class MixroomGlassTextFieldRow extends StatelessWidget {
         decoration: InputDecoration(
           border: InputBorder.none,
           isDense: true,
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: 23,
-            vertical: 16,
-          ),
+          // A single placeholder needs a slight optical downward offset. Once
+          // the label floats, balance the two-line label/value group instead.
+          contentPadding: hasValue
+              ? const EdgeInsets.fromLTRB(23, 18, 23, 18)
+              : const EdgeInsets.fromLTRB(23, 22, 23, 14),
           hintText: hasValue ? null : (hintText ?? label),
           hintStyle: const TextStyle(
             fontFamily: 'Pretendard',
@@ -633,8 +675,10 @@ class MixroomGlassTextFieldRow extends StatelessWidget {
             fontWeight: FontWeight.w400,
           ),
           floatingLabelBehavior: FloatingLabelBehavior.always,
-          suffixIconConstraints:
-              const BoxConstraints(minWidth: 0, minHeight: 0),
+          suffixIconConstraints: const BoxConstraints(
+            minWidth: 0,
+            minHeight: 0,
+          ),
           suffixIcon: _MixroomGlassSuffix(
             trailingText: trailingText,
             suffix: suffix,
@@ -679,7 +723,7 @@ class MixroomSignInFieldsCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final borderColor = hasError
         ? const Color.fromRGBO(255, 126, 136, 0.65)
-        : const Color.fromRGBO(244, 244, 244, 0.14);
+        : Colors.transparent;
     final platform = Theme.of(context).platform;
     final emailAction = platform == TargetPlatform.iOS
         ? TextInputAction.done
@@ -707,13 +751,29 @@ class MixroomSignInFieldsCard extends StatelessWidget {
             textInputAction: TextInputAction.done,
             onChanged: onPasswordChanged,
             onSubmitted: onPasswordSubmitted,
-            suffix: IconButton(
-              onPressed: onTogglePasswordVisibility,
-              splashRadius: 18,
-              icon: SvgPicture.asset(
-                hidePassword ? kMixroomEyeIconAsset : kMixroomEyeOffIconAsset,
-                width: 20,
-                height: 15,
+            suffix: Align(
+              alignment: Alignment.centerRight,
+              child: Padding(
+                padding: const EdgeInsets.only(right: 13),
+                child: SizedBox.square(
+                  dimension: 40,
+                  child: IconButton(
+                    onPressed: onTogglePasswordVisibility,
+                    splashRadius: 18,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints.tightFor(
+                      width: 40,
+                      height: 40,
+                    ),
+                    icon: SvgPicture.asset(
+                      hidePassword
+                          ? kMixroomEyeIconAsset
+                          : kMixroomEyeOffIconAsset,
+                      width: 20,
+                      height: 14,
+                    ),
+                  ),
+                ),
               ),
             ),
           ),
@@ -771,10 +831,7 @@ class _MixroomFieldRow extends StatelessWidget {
         ),
         decoration: InputDecoration(
           border: InputBorder.none,
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: 23,
-            vertical: 18,
-          ),
+          contentPadding: const EdgeInsets.fromLTRB(23, 22, 23, 14),
           isDense: true,
           hintText: hintText,
           hintStyle: const TextStyle(
@@ -784,6 +841,10 @@ class _MixroomFieldRow extends StatelessWidget {
             height: 22 / 15,
             fontWeight: FontWeight.w400,
           ),
+          suffixIconConstraints: const BoxConstraints.tightFor(
+            width: 66,
+            height: 58,
+          ),
           suffixIcon: suffix,
         ),
       ),
@@ -792,10 +853,7 @@ class _MixroomFieldRow extends StatelessWidget {
 }
 
 class _MixroomGlassSuffix extends StatelessWidget {
-  const _MixroomGlassSuffix({
-    required this.trailingText,
-    required this.suffix,
-  });
+  const _MixroomGlassSuffix({required this.trailingText, required this.suffix});
 
   final String? trailingText;
   final Widget? suffix;
@@ -806,6 +864,8 @@ class _MixroomGlassSuffix extends StatelessWidget {
       return const SizedBox.shrink();
     }
     return Padding(
+      // A 20 px glyph centered in a 40 px action lands on the divider's
+      // 23 px end inset with 13 px of outer padding.
       padding: const EdgeInsets.only(right: 13),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -850,6 +910,12 @@ class _MixroomPressFeedback extends StatefulWidget {
 class _MixroomPressFeedbackState extends State<_MixroomPressFeedback> {
   bool _pressed = false;
 
+  @override
+  void didUpdateWidget(_MixroomPressFeedback oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget.enabled) _pressed = false;
+  }
+
   void _setPressed(bool value) {
     if (!widget.enabled) value = false;
     if (_pressed == value) return;
@@ -858,18 +924,23 @@ class _MixroomPressFeedbackState extends State<_MixroomPressFeedback> {
 
   @override
   Widget build(BuildContext context) {
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
     return Listener(
       behavior: HitTestBehavior.translucent,
       onPointerDown: (_) => _setPressed(true),
       onPointerUp: (_) => _setPressed(false),
       onPointerCancel: (_) => _setPressed(false),
       child: AnimatedScale(
-        scale: _pressed ? widget.pressScale : 1,
-        duration: const Duration(milliseconds: 110),
+        scale: !reduceMotion && _pressed ? widget.pressScale : 1,
+        duration: reduceMotion
+            ? Duration.zero
+            : const Duration(milliseconds: 110),
         curve: Curves.easeOutCubic,
         child: AnimatedOpacity(
           opacity: _pressed ? 0.9 : 1,
-          duration: const Duration(milliseconds: 90),
+          duration: reduceMotion
+              ? Duration.zero
+              : const Duration(milliseconds: 90),
           curve: Curves.easeOutCubic,
           child: widget.child,
         ),
@@ -895,6 +966,7 @@ class MixroomAuthConsentRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final enabled = onChanged != null;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
     final textStyle = const TextStyle(
       fontFamily: 'Pretendard',
       color: Color.fromRGBO(244, 244, 244, 0.86),
@@ -906,6 +978,7 @@ class MixroomAuthConsentRow extends StatelessWidget {
     return Semantics(
       button: true,
       checked: value,
+      enabled: enabled,
       child: _MixroomPressFeedback(
         enabled: enabled,
         pressScale: 0.985,
@@ -915,12 +988,14 @@ class MixroomAuthConsentRow extends StatelessWidget {
             borderRadius: BorderRadius.circular(12),
             onTap: enabled ? () => onChanged!(!value) : null,
             child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 5),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
                   AnimatedContainer(
-                    duration: const Duration(milliseconds: 140),
+                    duration: reduceMotion
+                        ? Duration.zero
+                        : const Duration(milliseconds: 140),
                     curve: Curves.easeOutCubic,
                     width: 16,
                     height: 16,
@@ -973,19 +1048,22 @@ class MixroomAuthInlineLink extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return InkWell(
       onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: Text(
-        label,
-        style: const TextStyle(
-          fontFamily: 'Pretendard',
-          color: Color(0xFFF4F4F4),
-          fontSize: 13,
-          height: 18 / 13,
-          fontWeight: FontWeight.w500,
-          decoration: TextDecoration.underline,
-          decorationColor: Color(0xFFF4F4F4),
+      child: Semantics(
+        link: true,
+        enabled: onTap != null,
+        child: Text(
+          label,
+          style: const TextStyle(
+            fontFamily: 'Pretendard',
+            color: Color(0xFFF4F4F4),
+            fontSize: 13,
+            height: 18 / 13,
+            fontWeight: FontWeight.w500,
+            decoration: TextDecoration.underline,
+            decorationColor: Color(0xFFF4F4F4),
+          ),
         ),
       ),
     );
@@ -1021,44 +1099,9 @@ class MixroomFieldActionIconButton extends StatelessWidget {
       width: iconWidth,
       height: iconHeight,
     );
-    return Semantics(
-      button: true,
-      label: semanticLabel,
-      child: _MixroomPressFeedback(
-        enabled: onPressed != null,
-        pressScale: 0.88,
-        child: SizedBox(
-          width: 36,
-          height: 36,
-          child: Material(
-            color: Colors.transparent,
-            child: InkResponse(
-              radius: 19,
-              onTap: onPressed,
-              child: OverflowBox(
-                minWidth: 0,
-                minHeight: 0,
-                maxWidth: 44,
-                maxHeight: 44,
-                child: Center(
-                  child: Transform.translate(
-                    offset: offset,
-                    child: Opacity(
-                      opacity: onPressed == null ? disabledOpacity : 1,
-                      child: turns == 0
-                          ? icon
-                          : Transform.rotate(
-                              angle: turns,
-                              child: icon,
-                            ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
+    return SizedBox.square(
+      dimension: 40,
+      child: TooltipVisibility(visible: false, child: MergeSemantics(child: Semantics(tooltip: semanticLabel, child: IconButton(tooltip: semanticLabel, onPressed: onPressed, splashRadius: 18, padding: EdgeInsets.zero, constraints: const BoxConstraints.tightFor(width: 40, height: 40), icon: Transform.translate(offset: offset, child: Opacity(opacity: onPressed == null ? disabledOpacity : 1, child: turns == 0 ? icon : Transform.rotate(angle: turns, child: icon))))))),
     );
   }
 }
@@ -1079,7 +1122,7 @@ class MixroomPillButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final disabled = onTap == null;
+    final disabled = onTap == null || busy;
     return _MixroomPressFeedback(
       enabled: !disabled && !busy,
       child: SizedBox(
@@ -1114,7 +1157,7 @@ class MixroomPillButton extends StatelessWidget {
             color: Colors.transparent,
             child: InkWell(
               borderRadius: BorderRadius.circular(24),
-              onTap: onTap,
+              onTap: disabled ? null : onTap,
               child: Center(
                 child: busy
                     ? const SizedBox(
@@ -1141,6 +1184,79 @@ class MixroomPillButton extends StatelessWidget {
               ),
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class MixroomGlassPillButton extends StatelessWidget {
+  const MixroomGlassPillButton({
+    super.key,
+    required this.label,
+    required this.onTap,
+    required this.width,
+    this.busy = false,
+    this.settings = kMixroomAuthButtonGlassSettings,
+  });
+
+  final String label;
+  final VoidCallback? onTap;
+  final double width;
+  final bool busy;
+  final LiquidGlassSettings settings;
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = onTap != null && !busy;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(24),
+        boxShadow: const [
+          BoxShadow(
+            color: Color.fromRGBO(0, 0, 0, 0.25),
+            blurRadius: 15,
+            spreadRadius: 8,
+          ),
+        ],
+      ),
+      child: GlassButton.custom(
+        label: label,
+        onTap: onTap ?? () {},
+        enabled: enabled,
+        interactionScale: reduceMotion ? 1 : null,
+        stretch: reduceMotion ? 0 : 0.5,
+        width: width,
+        height: 48,
+        useOwnLayer: true,
+        quality: GlassQuality.standard,
+        style: GlassButtonStyle.filled,
+        shape: const LiquidRoundedRectangle(borderRadius: 24),
+        settings: settings,
+        child: Center(
+          child: busy
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2.4,
+                    valueColor: AlwaysStoppedAnimation<Color>(
+                      Color(0xFFF4F4F4),
+                    ),
+                  ),
+                )
+              : Text(
+                  label,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontFamily: 'Pretendard',
+                    color: Color(0xFFF4F4F4),
+                    fontSize: 18,
+                    height: 22 / 18,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
         ),
       ),
     );
@@ -1209,6 +1325,43 @@ class MixroomSecondaryPillButton extends StatelessWidget {
   }
 }
 
+/// Shared optically centered provider assets for authentication and Account.
+class MixroomSocialProviderIcon extends StatelessWidget {
+  const MixroomSocialProviderIcon({super.key, required this.assetPath});
+  final String assetPath;
+  @override
+  Widget build(BuildContext context) {
+    final iconAsset = switch (assetPath) {
+      kMixroomGoogleSocialAsset => kMixroomGoogleSocialIconAsset,
+      kMixroomAppleSocialAsset => kMixroomAppleSocialIconAsset,
+      kMixroomKakaoSocialAsset => kMixroomKakaoSocialIconAsset,
+      _ => assetPath,
+    };
+    final size = switch (assetPath) {
+      kMixroomGoogleSocialAsset => const Size(21.78, 22.22),
+      kMixroomAppleSocialAsset => const Size(22.26, 24.20),
+      kMixroomKakaoSocialAsset => const Size(24.96, 23.01),
+      _ => const Size(22, 22),
+    };
+    final picture = SvgPicture.asset(
+      iconAsset,
+      width: size.width,
+      height: size.height,
+    );
+    return switch (assetPath) {
+      kMixroomAppleSocialAsset => Transform.translate(
+        offset: const Offset(-1.02, -0.90),
+        child: picture,
+      ),
+      kMixroomKakaoSocialAsset => Transform.translate(
+        offset: const Offset(0.50, 0.50),
+        child: picture,
+      ),
+      _ => picture,
+    };
+  }
+}
+
 class MixroomSocialIconButton extends StatelessWidget {
   const MixroomSocialIconButton({
     super.key,
@@ -1223,63 +1376,38 @@ class MixroomSocialIconButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final iconAsset = switch (assetPath) {
-      kMixroomGoogleSocialAsset => kMixroomGoogleSocialIconAsset,
-      kMixroomAppleSocialAsset => kMixroomAppleSocialIconAsset,
-      kMixroomKakaoSocialAsset => kMixroomKakaoSocialIconAsset,
-      _ => assetPath,
-    };
-    final iconSize = switch (assetPath) {
-      kMixroomGoogleSocialAsset => const Size(21.78, 22.22),
-      kMixroomAppleSocialAsset => const Size(16.11, 23.38),
-      kMixroomKakaoSocialAsset => const Size(24.96, 23.01),
-      _ => const Size(22, 22),
-    };
-    final buttonChild = assetPath == kMixroomAppleSocialAsset
-        ? SizedBox(
-            width: 48,
-            height: 48,
-            child: DecoratedBox(
-              decoration: const BoxDecoration(
-                shape: BoxShape.circle,
-                boxShadow: [
-                  BoxShadow(
-                    color: Color.fromRGBO(0, 0, 0, 0.25),
-                    blurRadius: 15,
-                    spreadRadius: 8,
-                  ),
-                ],
-              ),
-              child: SvgPicture.asset(
-                kMixroomAppleSocialAsset,
-                width: 48,
-                height: 48,
-              ),
-            ),
-          )
-        : _MixroomCircularGlassButton(
-            size: 48,
-            icon: SvgPicture.asset(
-              iconAsset,
-              width: iconSize.width,
-              height: iconSize.height,
-            ),
-          );
+    final icon = MixroomSocialProviderIcon(assetPath: assetPath);
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
     return Semantics(
       button: true,
       label: semanticLabel,
-      child: _MixroomPressFeedback(
-        enabled: onTap != null,
-        pressScale: 0.92,
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            borderRadius: BorderRadius.circular(24),
-            onTap: onTap,
-            child: Opacity(
-              opacity: onTap == null ? 0.45 : 1,
-              child: buttonChild,
+      child: DecoratedBox(
+        decoration: const BoxDecoration(
+          shape: BoxShape.circle,
+          boxShadow: [
+            BoxShadow(
+              color: Color.fromRGBO(0, 0, 0, 0.25),
+              blurRadius: 15,
+              spreadRadius: 8,
             ),
+          ],
+        ),
+        child: GlassButton.custom(
+          label: semanticLabel,
+          onTap: onTap ?? () {},
+          enabled: onTap != null,
+          interactionScale: reduceMotion ? 1 : null,
+          stretch: reduceMotion ? 0 : 0.5,
+          width: 48,
+          height: 48,
+          useOwnLayer: true,
+          quality: GlassQuality.standard,
+          style: GlassButtonStyle.filled,
+          shape: const LiquidRoundedRectangle(borderRadius: 24),
+          settings: kMixroomAuthSocialGlassSettings,
+          child: Opacity(
+            opacity: onTap == null ? 0.45 : 1,
+            child: Center(child: icon),
           ),
         ),
       ),
@@ -1300,31 +1428,27 @@ class _MixroomCircularGlassButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      width: size,
-      height: size,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          gradient: const LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [
-              Color.fromRGBO(244, 244, 244, 0.40),
-              Color.fromRGBO(25, 94, 160, 0.40),
-            ],
-            stops: [0.56, 1.0],
-          ),
-          boxShadow: showShadow
-              ? const [
-                  BoxShadow(
-                    color: Color.fromRGBO(0, 0, 0, 0.25),
-                    blurRadius: 15,
-                    spreadRadius: 8,
-                  ),
-                ]
-              : null,
-        ),
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        boxShadow: showShadow
+            ? const [
+                BoxShadow(
+                  color: Color.fromRGBO(0, 0, 0, 0.25),
+                  blurRadius: 15,
+                  spreadRadius: 8,
+                ),
+              ]
+            : null,
+      ),
+      child: GlassContainer(
+        width: size,
+        height: size,
+        useOwnLayer: true,
+        quality: GlassQuality.standard,
+        clipBehavior: Clip.antiAlias,
+        shape: LiquidRoundedRectangle(borderRadius: size / 2),
+        settings: kMixroomAuthButtonGlassSettings,
         child: Center(child: icon),
       ),
     );

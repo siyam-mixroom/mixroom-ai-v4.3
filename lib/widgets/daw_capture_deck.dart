@@ -113,19 +113,22 @@ class DawCaptureDeck extends StatelessWidget {
           const SizedBox(width: 14),
           SizedBox(
             width: 250,
-            child: _ActionColumn(
-              busy: busy,
-              recording: recording,
-              canBounceSelection: canBounceSelection,
-              canFreezeRow: canFreezeRow,
-              canCleanUpRecording: canCleanUpRecording,
-              onStartRecording: onStartRecording,
-              onStopRecording: onStopRecording,
-              onCaptureMix: onCaptureMix,
-              onOpenExport: onOpenExport,
-              onBounceSelection: onBounceSelection,
-              onFreezeRow: onFreezeRow,
-              onCleanUpRecording: onCleanUpRecording,
+            child: SingleChildScrollView(
+              primary: false,
+              child: _ActionColumn(
+                busy: busy,
+                recording: recording,
+                canBounceSelection: canBounceSelection,
+                canFreezeRow: canFreezeRow,
+                canCleanUpRecording: canCleanUpRecording,
+                onStartRecording: onStartRecording,
+                onStopRecording: onStopRecording,
+                onCaptureMix: onCaptureMix,
+                onOpenExport: onOpenExport,
+                onBounceSelection: onBounceSelection,
+                onFreezeRow: onFreezeRow,
+                onCleanUpRecording: onCleanUpRecording,
+              ),
             ),
           ),
         ],
@@ -304,8 +307,8 @@ class _WaveformPane extends StatelessWidget {
     final clipText = selectedClipCount <= 0
         ? 'No clip selected'
         : selectedClipCount == 1
-            ? selectedClipLabel
-            : '$selectedClipCount clips selected';
+        ? selectedClipLabel
+        : '$selectedClipCount clips selected';
     return Container(
       decoration: BoxDecoration(
         color: const Color(0xFF10161D),
@@ -332,10 +335,10 @@ class _WaveformPane extends StatelessWidget {
                     recording
                         ? 'Recording input'
                         : busy
-                            ? 'Rendering audio'
-                            : playing
-                                ? 'Transport playing'
-                                : 'Ready',
+                        ? 'Rendering audio'
+                        : playing
+                        ? 'Transport playing'
+                        : 'Ready',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
@@ -686,7 +689,8 @@ class _DeckMiniButton extends StatelessWidget {
             Flexible(
               child: Text(
                 label,
-                maxLines: 1,
+                maxLines: 2,
+                textAlign: TextAlign.center,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
                   fontFamily: 'Pretendard',

@@ -54,6 +54,27 @@ class BuildUserProfileFromClaimsTests(unittest.TestCase):
         self.assertIsNone(record["music_profile"])
         self.assertIsNone(record["locale_code"])
 
+    def test_claim_sync_preserves_cloud_avatar_reference(self) -> None:
+        avatar = {
+            "avatar_object_bucket": "profile-images",
+            "avatar_object_key": "profile-avatars/users/user-123/avatar.jpg",
+            "avatar_content_type": "image/jpeg",
+            "avatar_size_bytes": 12345,
+        }
+        existing = {
+            "user_id": "user-123",
+            "email": "old@example.com",
+            "avatar_url": "",
+            **avatar,
+        }
+        updated = build_user_profile_from_claims(
+            {"sub": "user-123", "email": "new@example.com"},
+            existing=existing,
+        )
+        self.assertEqual(updated["email"], "new@example.com")
+        for field, value in avatar.items():
+            self.assertEqual(updated[field], value)
+
     def test_preserves_existing_platform_fields(self) -> None:
         record = build_user_profile_from_claims(
             {

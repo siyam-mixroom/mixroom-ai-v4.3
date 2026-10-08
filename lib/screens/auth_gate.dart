@@ -2,16 +2,19 @@
 
 import 'dart:convert';
 import 'dart:math' as math;
-import 'dart:ui';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:mixroom/helpers/app_popup.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:http/http.dart' as http;
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:mixroom/config/app_api_config.dart';
 import 'package:mixroom/config/legal_config.dart';
 import 'package:mixroom/helpers/app_user_service.dart';
 import 'package:mixroom/helpers/auth_service.dart';
+import 'package:mixroom/helpers/platform_birthdate_picker.dart';
 import 'package:mixroom/l10n/l10n.dart';
 import 'package:mixroom/models/app_user_models.dart';
 import 'package:mixroom/models/auth_user_profile.dart';
@@ -19,7 +22,7 @@ import 'package:mixroom/models/music_profile_option.dart';
 import 'package:mixroom/screens/login.dart';
 import 'package:mixroom/screens/signed_in_shell.dart';
 import 'package:mixroom/widgets/auth_figma_shell.dart';
-import 'package:mixroom/widgets/mixroom_glass_dropdown.dart';
+import 'package:mixroom/widgets/mixroom_glass_menu_host.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -41,10 +44,7 @@ class _AuthGateState extends State<AuthGate> {
   bool get _usesAndroidBackGuard =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
-  bool _needsRequiredProfile(
-    AppUserSnapshot? profile,
-    AppUserService appUser,
-  ) {
+  bool _needsRequiredProfile(AppUserSnapshot? profile, AppUserService appUser) {
     if (!appUser.supportsRemoteProfileEdits || profile == null) {
       return false;
     }
@@ -108,9 +108,10 @@ class _AuthGateState extends State<AuthGate> {
     messenger
       ?..hideCurrentSnackBar()
       ..showSnackBar(
-        SnackBar(
-          content:
-              Text(L10n.translate(context, 'Press back again to exit Mixroom')),
+        buildAppSnackBar(
+          content: Text(
+            L10n.translate(context, 'Press back again to exit Mixroom'),
+          ),
           duration: _androidExitBackInterval,
         ),
       );
@@ -147,24 +148,23 @@ class _AuthGateState extends State<AuthGate> {
             stageKey = 'signed_out_null_user';
           } else if (appUser.isResolvingPostSignIn || !appUser.isInitialized) {
             destination = _SignupCompletionGate(
-              busy: appUser.isResolvingPostSignIn ||
+              busy:
+                  appUser.isResolvingPostSignIn ||
                   appUser.isLoading ||
                   !appUser.isInitialized,
               isResolvingPostSignIn: appUser.isResolvingPostSignIn,
               hasPendingSignupProfileSync: false,
             );
             stageKey = 'profile_loading';
-          } else if (_needsRequiredProfile(
-            appUser.current,
-            appUser,
-          )) {
+          } else if (_needsRequiredProfile(appUser.current, appUser)) {
             Future<void> requiredProfileBackHandler() {
               return _handleRequiredProfileBack(signedInUser);
             }
 
             final requiredProfileBusy = auth.isBusy || appUser.isLoading;
-            stageBackHandler =
-                requiredProfileBusy ? () async {} : requiredProfileBackHandler;
+            stageBackHandler = requiredProfileBusy
+                ? () async {}
+                : requiredProfileBackHandler;
             destination = _RequiredProfileCompletionGate(
               user: signedInUser,
               profile: appUser.current!,
@@ -186,7 +186,8 @@ class _AuthGateState extends State<AuthGate> {
           }
         }
 
-        final showLoginLoadingShell = stageKey == 'profile_loading' &&
+        final showLoginLoadingShell =
+            stageKey == 'profile_loading' &&
             (_lastStageKey == 'signed_out' ||
                 _lastStageKey == 'signed_out_null_user');
         final animatedChild = showLoginLoadingShell
@@ -231,15 +232,13 @@ class _AuthGateState extends State<AuthGate> {
                   parent: animation,
                   curve: Curves.easeOut,
                 ),
-                child: SlideTransition(
-                  position: slide,
-                  child: child,
-                ),
+                child: SlideTransition(position: slide, child: child),
               );
             },
             child: KeyedSubtree(
               key: ValueKey(
-                  showLoginLoadingShell ? 'login_loading_shell' : stageKey),
+                showLoginLoadingShell ? 'login_loading_shell' : stageKey,
+              ),
               child: animatedChild,
             ),
           ),
@@ -294,9 +293,7 @@ class _AuthGateStatusPanel extends StatelessWidget {
             height: compact ? 24 : 26,
             child: const CircularProgressIndicator(
               strokeWidth: 2.6,
-              valueColor: AlwaysStoppedAnimation<Color>(
-                Color(0xFFF4F4F4),
-              ),
+              valueColor: AlwaysStoppedAnimation<Color>(Color(0xFFF4F4F4)),
             ),
           ),
           SizedBox(height: compact ? 18 : 20),
@@ -354,8 +351,9 @@ class _RequiredProfileCompletionGateState
   static const double _tabletProfileContentWidth = 348;
   static final math.Random _usernameRandom = math.Random();
 
-  static final RegExp _usernamePattern =
-      RegExp(r'^[a-z0-9](?:[a-z0-9_-]{0,28}[a-z0-9])?$');
+  static final RegExp _usernamePattern = RegExp(
+    r'^[a-z0-9](?:[a-z0-9_-]{0,28}[a-z0-9])?$',
+  );
   static const Set<String> _reservedUsernames = <String>{
     'about',
     'account',
@@ -400,7 +398,6 @@ class _RequiredProfileCompletionGateState
   String? _musicProfileValue;
   bool _musicProfileMenuOpen = false;
   bool _acceptedLegalTerms = false;
-  bool _requiresProfileConsent = false;
   bool _newsletterOptIn = false;
   String? _inlineError;
   bool _isSubmitting = false;
@@ -409,14 +406,18 @@ class _RequiredProfileCompletionGateState
   void initState() {
     super.initState();
     final existingUsername = (widget.profile.username ?? '').trim();
-    _usernameController.text =
-        existingUsername.isNotEmpty ? existingUsername : _suggestUsername();
+    _usernameController.text = existingUsername.isNotEmpty
+        ? existingUsername
+        : _suggestUsername();
     final rawBirthdate = (widget.profile.birthdate ?? '').trim();
     if (rawBirthdate.isNotEmpty) {
       final parsed = DateTime.tryParse(rawBirthdate)?.toUtc();
       if (parsed != null) {
-        _selectedBirthdateUtc =
-            DateTime.utc(parsed.year, parsed.month, parsed.day);
+        _selectedBirthdateUtc = DateTime.utc(
+          parsed.year,
+          parsed.month,
+          parsed.day,
+        );
         _birthdateController.text = _formatBirthdate(_selectedBirthdateUtc!);
       }
     }
@@ -426,7 +427,6 @@ class _RequiredProfileCompletionGateState
     _bioController.text = (widget.profile.bio ?? '').trim();
     final hasAcceptedLegalTerms = _profileHasAcceptedLegalTerms(widget.profile);
     _acceptedLegalTerms = hasAcceptedLegalTerms;
-    _requiresProfileConsent = !hasAcceptedLegalTerms;
     _newsletterOptIn = widget.profile.newsletterOptIn;
   }
 
@@ -435,6 +435,9 @@ class _RequiredProfileCompletionGateState
         (profile.acceptedPrivacyVersion ?? '').trim().isNotEmpty &&
         profile.acceptedAt != null;
   }
+
+  bool get _requiresProfileConsent =>
+      !_profileHasAcceptedLegalTerms(widget.profile);
 
   String _suggestUsername() {
     final candidates = <String>[
@@ -462,8 +465,10 @@ class _RequiredProfileCompletionGateState
   }
 
   String _generateMixroomUsername() {
-    final suffix =
-        _usernameRandom.nextInt(1000000000).toString().padLeft(9, '0');
+    final suffix = _usernameRandom
+        .nextInt(1000000000)
+        .toString()
+        .padLeft(9, '0');
     return 'mixroom-user$suffix';
   }
 
@@ -489,10 +494,10 @@ class _RequiredProfileCompletionGateState
       final tail = suffix.isNotEmpty
           ? suffix.substring(0, suffix.length.clamp(1, 4))
           : widget.user.userId
-              .toLowerCase()
-              .replaceAll(RegExp(r'[^a-z0-9]'), '')
-              .padRight(4, '0')
-              .substring(0, 4);
+                .toLowerCase()
+                .replaceAll(RegExp(r'[^a-z0-9]'), '')
+                .padRight(4, '0')
+                .substring(0, 4);
       safe = '${safe}_$tail';
     }
 
@@ -510,7 +515,6 @@ class _RequiredProfileCompletionGateState
     super.didUpdateWidget(oldWidget);
     if (!_acceptedLegalTerms && _profileHasAcceptedLegalTerms(widget.profile)) {
       _acceptedLegalTerms = true;
-      _requiresProfileConsent = false;
     }
     if (oldWidget.error != widget.error &&
         (widget.error ?? '').trim().isNotEmpty &&
@@ -570,138 +574,114 @@ class _RequiredProfileCompletionGateState
     final options = kMusicProfileOptions
         .map((option) => MapEntry(option.value, option.label))
         .toList();
-    final useOverlayDropdown = mixroomUseTabletDesktopAuthLayout(context);
-
-    return Builder(
-      builder: (anchorContext) {
-        return ClipRRect(
+    return MixroomGlassMenuHost(
+      builder: (context, controller, reduceMotion) => GlassMenu(
+        controller: controller,
+        menuAlignment: GlassMenuAlignment.topCenter,
+        autoAdjustToScreen: true,
+        menuPadding: const EdgeInsets.all(12),
+        menuWidth: _tabletProfileContentWidth,
+        menuHeight: 300,
+        menuBorderRadius: 24,
+        itemBorderRadius: 18,
+        quality: GlassQuality.standard,
+        selectionColor: const Color.fromRGBO(244, 244, 244, 0.14),
+        onClose: () {
+          if (mounted && _musicProfileMenuOpen) {
+            setState(() => _musicProfileMenuOpen = false);
+          }
+        },
+        triggerBuilder: (context, toggleMenu) => InkWell(
           borderRadius: BorderRadius.circular(24),
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 180),
-              curve: Curves.easeOutCubic,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(24),
-                color: const Color.fromRGBO(244, 244, 244, 0.30),
-                boxShadow: const [
-                  BoxShadow(
-                    color: Color.fromRGBO(0, 0, 0, 0.25),
-                    blurRadius: 15,
-                    spreadRadius: 8,
-                  ),
-                ],
-                border: Border.all(
-                  color: const Color.fromRGBO(244, 244, 244, 0.12),
-                ),
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Material(
-                    color: Colors.transparent,
-                    child: InkWell(
-                      onTap: busy
-                          ? null
-                          : () async {
-                              if (!useOverlayDropdown) {
-                                setState(() {
-                                  _musicProfileMenuOpen =
-                                      !_musicProfileMenuOpen;
-                                });
-                                return;
-                              }
-
-                              setState(() => _musicProfileMenuOpen = true);
-                              final selected =
-                                  await showMixroomGlassDropdown<String>(
-                                anchorContext: anchorContext,
-                                verticalGap: 0,
-                                horizontalInset: 24,
-                                minWidth: _tabletProfileContentWidth,
-                                maxWidth: _tabletProfileContentWidth,
-                                preferredHeight: math.min(
-                                  356.0,
-                                  1.0 + (options.length * 44.0),
-                                ),
-                                radius: 24,
-                                color: const Color.fromRGBO(78, 88, 96, 0.94),
-                                padding: EdgeInsets.zero,
-                                child: _buildMusicProfileDropdownMenu(options),
-                              );
-                              if (!mounted) return;
-                              setState(() {
-                                _musicProfileMenuOpen = false;
-                                if (selected != null) {
-                                  _musicProfileValue = selected;
-                                  _inlineError = null;
-                                }
-                              });
-                            },
-                      child: SizedBox(
-                        height: 48,
-                        child: Padding(
-                          padding: const EdgeInsets.fromLTRB(23, 0, 20, 0),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  triggerText,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontFamily: 'Pretendard',
-                                    color: textColor,
-                                    fontSize: 15,
-                                    height: 22 / 15,
-                                    fontWeight: FontWeight.w400,
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              Opacity(
-                                opacity: busy ? 0.45 : 1,
-                                child: SizedBox(
-                                  width: 11.25,
-                                  height: 11.25,
-                                  child: Center(
-                                    child: Transform.rotate(
-                                      angle:
-                                          _musicProfileMenuOpen ? 0 : math.pi,
-                                      child: SvgPicture.asset(
-                                        kMixroomDropdownIconAsset,
-                                        width: 11.25,
-                                        height: 11.25,
-                                        colorFilter: const ColorFilter.mode(
-                                          Color(0x80F4F4F4),
-                                          BlendMode.srcIn,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ],
+          onTap: busy
+              ? null
+              : () {
+                  setState(() => _musicProfileMenuOpen = true);
+                  toggleMenu();
+                },
+          child: Opacity(
+            opacity: busy ? 0.6 : 1,
+            child: MixroomGlassPanel(
+              child: SizedBox(
+                height: 48,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(23, 0, 20, 0),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          triggerText,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontFamily: 'Pretendard',
+                            color: textColor,
+                            fontSize: 15,
+                            height: 22 / 15,
+                            fontWeight: FontWeight.w400,
                           ),
                         ),
                       ),
-                    ),
+                      const SizedBox(width: 12),
+                      SizedBox(
+                        width: 11.25,
+                        height: 11.25,
+                        child: Center(
+                          child: AnimatedRotation(
+                            turns: _musicProfileMenuOpen ? 0 : 0.5,
+                            duration: reduceMotion
+                                ? Duration.zero
+                                : const Duration(milliseconds: 180),
+                            curve: Curves.easeOutCubic,
+                            child: SvgPicture.asset(
+                              kMixroomDropdownIconAsset,
+                              width: 11.25,
+                              height: 11.25,
+                              colorFilter: const ColorFilter.mode(
+                                Color(0x80F4F4F4),
+                                BlendMode.srcIn,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                  AnimatedSize(
-                    duration: const Duration(milliseconds: 180),
-                    curve: Curves.easeOutCubic,
-                    child: !useOverlayDropdown && _musicProfileMenuOpen
-                        ? _buildInlineMusicProfileDropdownMenu(
-                            options: options,
-                            busy: busy,
-                          )
-                        : const SizedBox.shrink(),
-                  ),
-                ],
+                ),
               ),
             ),
           ),
-        );
-      },
+        ),
+        items: options.map((entry) {
+          final isSelected = _musicProfileValue == entry.key;
+          return GlassMenuItem(
+            title: L10n.translate(context, entry.value),
+            height: 44,
+            isSelected: isSelected,
+            trailing: isSelected
+                ? const Icon(
+                    Icons.check_rounded,
+                    color: Color.fromRGBO(244, 244, 244, 0.82),
+                    size: 16,
+                  )
+                : null,
+            titleStyle: TextStyle(
+              fontFamily: 'Pretendard',
+              color: const Color(0xFFF4F4F4),
+              fontSize: 15,
+              height: 22 / 15,
+              fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400,
+            ),
+            onTap: () {
+              if (!mounted) return;
+              setState(() {
+                _musicProfileValue = entry.key;
+                _inlineError = null;
+                _musicProfileMenuOpen = false;
+              });
+            },
+          );
+        }).toList(),
+      ),
     );
   }
 
@@ -749,8 +729,9 @@ class _RequiredProfileCompletionGateState
                             color: const Color(0xFFF4F4F4),
                             fontSize: 15,
                             height: 22 / 15,
-                            fontWeight:
-                                isSelected ? FontWeight.w600 : FontWeight.w400,
+                            fontWeight: isSelected
+                                ? FontWeight.w600
+                                : FontWeight.w400,
                           ),
                         ),
                       ),
@@ -859,7 +840,7 @@ class _RequiredProfileCompletionGateState
   Future<void> _pickBirthdate() async {
     final initialDate =
         _selectedBirthdateUtc ?? _defaultBirthdateForPickerUtc();
-    final picked = await showDatePicker(
+    final picked = await PlatformBirthdatePicker.show(
       context: context,
       initialDate: initialDate,
       firstDate: _earliestSelectableBirthdateUtc(),
@@ -884,8 +865,9 @@ class _RequiredProfileCompletionGateState
   }
 
   Future<String?> _checkUsernameAvailability(String username) async {
-    final currentUsername =
-        (widget.profile.username ?? '').trim().toLowerCase();
+    final currentUsername = (widget.profile.username ?? '')
+        .trim()
+        .toLowerCase();
     final normalized = username.trim().toLowerCase();
     if (normalized.isEmpty || normalized == currentUsername) {
       return null;
@@ -893,18 +875,17 @@ class _RequiredProfileCompletionGateState
 
     try {
       final base = AppApiConfig.apiBaseUrl.trim();
-      final normalizedBase =
-          base.endsWith('/') ? base.substring(0, base.length - 1) : base;
-      final response = await http.get(
-        Uri.parse('$normalizedBase/v1/users/username-availability').replace(
-          queryParameters: <String, String>{
-            'username': normalized,
-          },
-        ),
-        headers: const <String, String>{
-          'Accept': 'application/json',
-        },
-      ).timeout(Duration(seconds: AppApiConfig.requestTimeoutSeconds));
+      final normalizedBase = base.endsWith('/')
+          ? base.substring(0, base.length - 1)
+          : base;
+      final response = await http
+          .get(
+            Uri.parse('$normalizedBase/v1/users/username-availability').replace(
+              queryParameters: <String, String>{'username': normalized},
+            ),
+            headers: const <String, String>{'Accept': 'application/json'},
+          )
+          .timeout(Duration(seconds: AppApiConfig.requestTimeoutSeconds));
       if (response.statusCode < 200 || response.statusCode >= 300) {
         return null;
       }
@@ -927,6 +908,15 @@ class _RequiredProfileCompletionGateState
 
   Future<void> _submit() async {
     if (_isSubmitting || widget.busy) return;
+    if (!_acceptedLegalTerms) {
+      setState(() {
+        _inlineError = L10n.translate(
+          context,
+          'Please agree to the Terms of Service and Privacy Policy.',
+        );
+      });
+      return;
+    }
     final username = _usernameController.text.trim().toLowerCase();
     final usernameError = _validateUsername(username);
     if (usernameError != null) {
@@ -961,23 +951,6 @@ class _RequiredProfileCompletionGateState
       });
       return;
     }
-    if (!_acceptedLegalTerms) {
-      setState(() {
-        _inlineError = L10n.translate(
-          context,
-          'Please agree to the Terms of Service and Privacy Policy.',
-        );
-      });
-      return;
-    }
-
-    final availabilityError = await _checkUsernameAvailability(username);
-    if (availabilityError != null) {
-      if (!mounted) return;
-      setState(() => _inlineError = availabilityError);
-      return;
-    }
-
     if (!mounted) return;
     final appUser = context.read<AppUserService>();
     final localeCode = Localizations.localeOf(context).languageCode;
@@ -987,6 +960,12 @@ class _RequiredProfileCompletionGateState
     });
 
     try {
+      final availabilityError = await _checkUsernameAvailability(username);
+      if (!mounted) return;
+      if (availabilityError != null) {
+        setState(() => _inlineError = availabilityError);
+        return;
+      }
       await appUser.stageSignupConsents(
         email: widget.user.email,
         username: username,
@@ -1060,13 +1039,7 @@ class _RequiredProfileCompletionGateState
     required bool highlightsConsentSection,
   }) {
     final minHeight = math.max(0.0, constraints.maxHeight - bottomInset);
-    final showConsentRows = _requiresProfileConsent || highlightsConsentSection;
     final contentTop = _tabletProfileContentTop(constraints.maxHeight);
-    final estimatedContentHeight = showConsentRows ? 716.0 : 590.0;
-    final scrollHeight = math.max(
-      minHeight,
-      contentTop + estimatedContentHeight + 36.0,
-    );
 
     return Stack(
       children: [
@@ -1077,37 +1050,32 @@ class _RequiredProfileCompletionGateState
           child: SingleChildScrollView(
             physics: const ClampingScrollPhysics(),
             keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-            padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
-            child: SizedBox(
-              height: scrollHeight,
-              child: Stack(
-                children: [
-                  Positioned(
-                    top: contentTop,
-                    left: 0,
-                    right: 0,
-                    child: Center(
-                      child: SizedBox(
-                        width: _tabletProfileContentWidth,
-                        child: _buildTabletProfileContent(
-                          busy: busy,
-                          errorText: errorText,
-                          legalErrorText: legalErrorText,
-                          musicProfileErrorText: musicProfileErrorText,
-                          bioErrorText: bioErrorText,
-                          highlightsUsernameSection: highlightsUsernameSection,
-                          highlightsConsentSection: highlightsConsentSection,
-                        ),
-                      ),
+            padding: const EdgeInsets.symmetric(horizontal: 24),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minHeight: minHeight),
+              child: Padding(
+                padding: EdgeInsets.only(top: contentTop, bottom: 36),
+                child: Align(
+                  alignment: Alignment.topCenter,
+                  child: SizedBox(
+                    width: _tabletProfileContentWidth,
+                    child: _buildTabletProfileContent(
+                      busy: busy,
+                      errorText: errorText,
+                      legalErrorText: legalErrorText,
+                      musicProfileErrorText: musicProfileErrorText,
+                      bioErrorText: bioErrorText,
+                      highlightsUsernameSection: highlightsUsernameSection,
+                      highlightsConsentSection: highlightsConsentSection,
                     ),
                   ),
-                ],
+                ),
               ),
             ),
           ),
         ),
         Positioned(
-          top: 10,
+          top: mixroomAuthCornerControlTopInset(),
           left: 24,
           child: MixroomAuthBackCircleButton(
             onTap: busy
@@ -1117,10 +1085,10 @@ class _RequiredProfileCompletionGateState
                   },
           ),
         ),
-        const Positioned(
-          top: 14,
+        Positioned(
+          top: mixroomAuthCornerControlTopInset(),
           right: 24,
-          child: MixroomLocaleSelector(),
+          child: const MixroomLocaleSelector(),
         ),
       ],
     );
@@ -1128,6 +1096,27 @@ class _RequiredProfileCompletionGateState
 
   double _tabletProfileContentTop(double availableHeight) {
     return math.min(164.0, math.max(96.0, availableHeight * 0.17));
+  }
+
+  Widget _buildGenerateUsernameButton({required bool busy}) {
+    return Align(
+      alignment: Alignment.centerRight,
+      child: TextButton.icon(
+        onPressed: busy ? null : _generateUsername,
+        icon: const Icon(Icons.autorenew_rounded, size: 16),
+        label: Text(L10n.translate(context, 'Generate username')),
+        style: TextButton.styleFrom(
+          foregroundColor: const Color(0xFFF4F4F4),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          textStyle: const TextStyle(
+            fontFamily: 'Pretendard',
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+          ),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        ),
+      ),
+    );
   }
 
   Widget _buildTabletProfileContent({
@@ -1142,15 +1131,13 @@ class _RequiredProfileCompletionGateState
     final usernameErrorText = highlightsUsernameSection ? errorText : '';
     final musicErrorText = errorText == musicProfileErrorText ? errorText : '';
     final bioInlineErrorText = errorText == bioErrorText ? errorText : '';
-    final legalInlineErrorText = errorText == legalErrorText ? errorText : '';
-    final handledError = usernameErrorText.isNotEmpty ||
+    final handledError =
+        usernameErrorText.isNotEmpty ||
         musicErrorText.isNotEmpty ||
-        bioInlineErrorText.isNotEmpty ||
-        legalInlineErrorText.isNotEmpty;
-    final genericErrorText =
-        errorText.isNotEmpty && !handledError ? errorText : '';
-    final showConsentRows = _requiresProfileConsent || highlightsConsentSection;
-
+        bioInlineErrorText.isNotEmpty;
+    final genericErrorText = errorText.isNotEmpty && !handledError
+        ? errorText
+        : '';
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1197,17 +1184,17 @@ class _RequiredProfileCompletionGateState
                           minHeight: 28,
                         ),
                       ),
-                    GestureDetector(
-                      onTap: busy ? null : _pickBirthdate,
-                      behavior: HitTestBehavior.translucent,
-                      child: Padding(
-                        padding: const EdgeInsets.only(right: 4),
-                        child: SvgPicture.asset(
-                          kMixroomCalendarIconAsset,
-                          width: 18,
-                          height: 20,
-                        ),
-                      ),
+                    MixroomFieldActionIconButton(
+                      key: const ValueKey('profile-birthday-calendar-action'),
+                      assetPath: kMixroomCalendarIconAsset,
+                      semanticLabel: L10n.translate(context, 'Select birthday'),
+                      onPressed: busy ? null : _pickBirthdate,
+                      iconWidth: 18,
+                      iconHeight: 20,
+                      // The 18 px glyph needs a 1 px optical nudge so its
+                      // right edge lands on the divider's 23 px end inset.
+                      offset: const Offset(1, 0),
+                      disabledOpacity: 0.45,
                     ),
                   ],
                 ),
@@ -1218,9 +1205,10 @@ class _RequiredProfileCompletionGateState
         if (usernameErrorText.isNotEmpty) ...[
           const SizedBox(height: 9),
           _TabletProfileInlineError(message: usernameErrorText),
-          const SizedBox(height: 26),
-        ] else
-          const SizedBox(height: 36),
+        ],
+        const SizedBox(height: 18),
+        _buildGenerateUsernameButton(busy: busy),
+        const SizedBox(height: 18),
         Text(
           L10n.translate(context, 'What describes you best?'),
           textAlign: TextAlign.center,
@@ -1253,20 +1241,16 @@ class _RequiredProfileCompletionGateState
         ),
         const SizedBox(height: 14),
         _buildTabletBioPanel(busy: busy),
-        if (bioInlineErrorText.isNotEmpty) ...[
-          const SizedBox(height: 8),
-          _TabletProfileInlineError(message: bioInlineErrorText),
-        ],
-        if (showConsentRows) ...[
+        if (_requiresProfileConsent) ...[
           const SizedBox(height: 18),
           _buildTabletProfileConsentRows(
             busy: busy,
             highlightsConsentSection: highlightsConsentSection,
           ),
-          if (legalInlineErrorText.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            _TabletProfileInlineError(message: legalInlineErrorText),
-          ],
+        ],
+        if (bioInlineErrorText.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          _TabletProfileInlineError(message: bioInlineErrorText),
         ],
         if (genericErrorText.isNotEmpty) ...[
           const SizedBox(height: 14),
@@ -1274,9 +1258,10 @@ class _RequiredProfileCompletionGateState
         ],
         const SizedBox(height: 30),
         Center(
-          child: MixroomPillButton(
+          child: MixroomGlassPillButton(
             label: L10n.translate(context, 'Done'),
             width: 124,
+            settings: kMixroomCreateAccountGlassSettings,
             busy: busy,
             onTap: busy ? null : _submit,
           ),
@@ -1438,7 +1423,8 @@ class _RequiredProfileCompletionGateState
       'Bio must be 160 characters or fewer.',
     );
     final normalizedError = errorText.toLowerCase();
-    final highlightsUsernameSection = errorText.isNotEmpty &&
+    final highlightsUsernameSection =
+        errorText.isNotEmpty &&
         errorText != legalErrorText &&
         errorText != musicProfileErrorText &&
         errorText != bioErrorText &&
@@ -1452,7 +1438,7 @@ class _RequiredProfileCompletionGateState
         child: LayoutBuilder(
           builder: (context, constraints) {
             final bottomInset = MediaQuery.of(context).viewInsets.bottom;
-            if (mixroomUseTabletLandscapeAuthLayout(context)) {
+            if (mixroomUseTabletDesktopAuthLayout(context)) {
               return _buildTabletProfileLayout(
                 busy: busy,
                 constraints: constraints,
@@ -1494,37 +1480,7 @@ class _RequiredProfileCompletionGateState
                         ),
                         const SizedBox(height: 52),
                         const MixroomBrandLockup(showMark: false),
-                        const SizedBox(height: 28),
-                        Text(
-                          L10n.translate(
-                            context,
-                            'Finish your account setup',
-                          ),
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            fontFamily: 'Pretendard',
-                            color: Color(0xFFF4F4F4),
-                            fontSize: 22,
-                            height: 28 / 22,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                        Text(
-                          L10n.translate(
-                            context,
-                            'Add the last few details to start using Mixroom.',
-                          ),
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            fontFamily: 'Pretendard',
-                            color: Color.fromRGBO(244, 244, 244, 0.72),
-                            fontSize: 14,
-                            height: 20 / 14,
-                            fontWeight: FontWeight.w400,
-                          ),
-                        ),
-                        const SizedBox(height: 34),
+                        const SizedBox(height: 74),
                         MixroomGlassPanel(
                           borderColor: highlightsUsernameSection
                               ? const Color.fromRGBO(255, 157, 71, 0.72)
@@ -1557,8 +1513,9 @@ class _RequiredProfileCompletionGateState
                                         .trim()
                                         .isNotEmpty)
                                       IconButton(
-                                        onPressed:
-                                            busy ? null : _clearBirthdate,
+                                        onPressed: busy
+                                            ? null
+                                            : _clearBirthdate,
                                         icon: const Icon(
                                           Icons.close_rounded,
                                           color: Color(0xFFF4F4F4),
@@ -1571,19 +1528,20 @@ class _RequiredProfileCompletionGateState
                                           minHeight: 28,
                                         ),
                                       ),
-                                    GestureDetector(
-                                      onTap: busy ? null : _pickBirthdate,
-                                      behavior: HitTestBehavior.translucent,
-                                      child: Padding(
-                                        padding: const EdgeInsets.only(
-                                          right: 4,
-                                        ),
-                                        child: SvgPicture.asset(
-                                          kMixroomCalendarIconAsset,
-                                          width: 18,
-                                          height: 20,
-                                        ),
+                                    MixroomFieldActionIconButton(
+                                      key: const ValueKey(
+                                        'profile-birthday-calendar-action',
                                       ),
+                                      assetPath: kMixroomCalendarIconAsset,
+                                      semanticLabel: L10n.translate(
+                                        context,
+                                        'Select birthday',
+                                      ),
+                                      onPressed: busy ? null : _pickBirthdate,
+                                      iconWidth: 18,
+                                      iconHeight: 20,
+                                      offset: const Offset(1, 0),
+                                      disabledOpacity: 0.45,
                                     ),
                                   ],
                                 ),
@@ -1592,31 +1550,7 @@ class _RequiredProfileCompletionGateState
                           ),
                         ),
                         const SizedBox(height: 18),
-                        Align(
-                          alignment: Alignment.centerRight,
-                          child: TextButton.icon(
-                            onPressed: busy ? null : _generateUsername,
-                            icon: const Icon(Icons.autorenew_rounded, size: 16),
-                            label: Text(
-                              L10n.translate(context, 'Generate username'),
-                            ),
-                            style: TextButton.styleFrom(
-                              foregroundColor: const Color(0xFFF4F4F4),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 8,
-                              ),
-                              textStyle: const TextStyle(
-                                fontFamily: 'Pretendard',
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                              ),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                            ),
-                          ),
-                        ),
+                        _buildGenerateUsernameButton(busy: busy),
                         const SizedBox(height: 18),
                         Text(
                           L10n.translate(context, 'Bio'),
@@ -1694,10 +1628,7 @@ class _RequiredProfileCompletionGateState
                         ] else
                           const SizedBox(height: 8),
                         Text(
-                          L10n.translate(
-                            context,
-                            'What describes you best?',
-                          ),
+                          L10n.translate(context, 'What describes you best?'),
                           textAlign: TextAlign.center,
                           style: const TextStyle(
                             fontFamily: 'Pretendard',
@@ -1709,169 +1640,21 @@ class _RequiredProfileCompletionGateState
                         ),
                         const SizedBox(height: 14),
                         _buildMusicProfileSelector(busy: busy),
-                        const SizedBox(height: 22),
-                        AnimatedContainer(
-                          duration: const Duration(milliseconds: 160),
-                          curve: Curves.easeOutCubic,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 8,
+                        if (_requiresProfileConsent) ...[
+                          const SizedBox(height: 18),
+                          _buildTabletProfileConsentRows(
+                            busy: busy,
+                            highlightsConsentSection: highlightsConsentSection,
                           ),
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(18),
-                            border: Border.all(
-                              color: highlightsConsentSection
-                                  ? const Color.fromRGBO(
-                                      255,
-                                      157,
-                                      71,
-                                      0.72,
-                                    )
-                                  : Colors.transparent,
-                            ),
-                          ),
-                          child: Column(
-                            children: [
-                              _SignupConsentCheckbox(
-                                value: _acceptedLegalTerms && _newsletterOptIn,
-                                onChanged: busy
-                                    ? null
-                                    : (next) {
-                                        setState(() {
-                                          _acceptedLegalTerms = next;
-                                          _newsletterOptIn = next;
-                                          _inlineError = null;
-                                        });
-                                      },
-                                label: L10n.translate(context, 'Agree to all'),
-                              ),
-                              const SizedBox(height: 6),
-                              _SignupConsentCheckbox(
-                                value: _acceptedLegalTerms,
-                                onChanged: busy
-                                    ? null
-                                    : (next) {
-                                        setState(() {
-                                          _acceptedLegalTerms = next;
-                                          _inlineError = null;
-                                        });
-                                      },
-                                richLabel: Wrap(
-                                  crossAxisAlignment: WrapCrossAlignment.center,
-                                  spacing: 2,
-                                  runSpacing: 2,
-                                  children: [
-                                    Text(
-                                      L10n.translate(
-                                        context,
-                                        'I agree to the',
-                                      ),
-                                      style: const TextStyle(
-                                        fontFamily: 'Pretendard',
-                                        color: Color.fromRGBO(
-                                          244,
-                                          244,
-                                          244,
-                                          0.82,
-                                        ),
-                                        fontSize: 13,
-                                        height: 18 / 13,
-                                        fontWeight: FontWeight.w400,
-                                      ),
-                                    ),
-                                    _ConsentLinkText(
-                                      label: L10n.translate(
-                                        context,
-                                        'Terms of Service',
-                                      ),
-                                      onTap: busy
-                                          ? null
-                                          : () => _openUrl(
-                                                LegalConfig.termsUrl,
-                                              ),
-                                    ),
-                                    Text(
-                                      L10n.translate(context, 'and'),
-                                      style: const TextStyle(
-                                        fontFamily: 'Pretendard',
-                                        color: Color.fromRGBO(
-                                          244,
-                                          244,
-                                          244,
-                                          0.82,
-                                        ),
-                                        fontSize: 13,
-                                        height: 18 / 13,
-                                        fontWeight: FontWeight.w400,
-                                      ),
-                                    ),
-                                    _ConsentLinkText(
-                                      label: L10n.translate(
-                                        context,
-                                        'Privacy Policy',
-                                      ),
-                                      onTap: busy
-                                          ? null
-                                          : () => _openUrl(
-                                                LegalConfig.privacyUrl,
-                                              ),
-                                    ),
-                                    const Text(
-                                      '.',
-                                      style: TextStyle(
-                                        fontFamily: 'Pretendard',
-                                        color: Color.fromRGBO(
-                                          244,
-                                          244,
-                                          244,
-                                          0.82,
-                                        ),
-                                        fontSize: 13,
-                                        height: 18 / 13,
-                                        fontWeight: FontWeight.w400,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(height: 6),
-                              _SignupConsentCheckbox(
-                                value: _newsletterOptIn,
-                                onChanged: busy
-                                    ? null
-                                    : (next) {
-                                        setState(() {
-                                          _newsletterOptIn = next;
-                                          _inlineError = null;
-                                        });
-                                      },
-                                label: L10n.translate(
-                                  context,
-                                  'Receive marketing and update emails',
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 60),
+                        ],
+                        const SizedBox(height: 30),
                         Center(
-                          child: MixroomPillButton(
+                          child: MixroomGlassPillButton(
                             label: L10n.translate(context, 'Done'),
                             width: 124,
+                            settings: kMixroomCreateAccountGlassSettings,
                             busy: busy,
                             onTap: busy ? null : _submit,
-                          ),
-                        ),
-                        const SizedBox(height: 20),
-                        Center(
-                          child: MixroomSecondaryPillButton(
-                            label: L10n.translate(context, 'Back'),
-                            width: 124,
-                            onTap: busy
-                                ? null
-                                : () {
-                                    widget.onBack?.call();
-                                  },
                           ),
                         ),
                       ],
@@ -1915,16 +1698,14 @@ class _SignupConsentCheckbox extends StatelessWidget {
               value: value,
               onChanged: enabled ? (next) => onChanged!(next ?? false) : null,
               activeColor: const Color(0xFF5F96FF),
-              visualDensity: const VisualDensity(
-                horizontal: -4,
-                vertical: -2,
-              ),
+              visualDensity: const VisualDensity(horizontal: -4, vertical: -2),
               materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
               side: BorderSide(color: Colors.white.withValues(alpha: 0.40)),
             ),
             const SizedBox(width: 8),
             Expanded(
-              child: richLabel ??
+              child:
+                  richLabel ??
                   Text(
                     label!,
                     style: const TextStyle(
@@ -1944,9 +1725,7 @@ class _SignupConsentCheckbox extends StatelessWidget {
 }
 
 class _TabletProfileInlineError extends StatelessWidget {
-  const _TabletProfileInlineError({
-    required this.message,
-  });
+  const _TabletProfileInlineError({required this.message});
 
   final String message;
 
@@ -1967,10 +1746,7 @@ class _TabletProfileInlineError extends StatelessWidget {
 }
 
 class _ConsentLinkText extends StatelessWidget {
-  const _ConsentLinkText({
-    required this.label,
-    required this.onTap,
-  });
+  const _ConsentLinkText({required this.label, required this.onTap});
 
   final String label;
   final VoidCallback? onTap;
@@ -2014,14 +1790,14 @@ class _SignupCompletionGate extends StatelessWidget {
         : L10n.translate(context, 'Loading your account');
     final body = hasPendingSignupProfileSync
         ? (busy
-            ? L10n.translate(context, 'Almost there...')
-            : L10n.translate(context, 'Preparing your account...'))
+              ? L10n.translate(context, 'Almost there...')
+              : L10n.translate(context, 'Preparing your account...'))
         : (isResolvingPostSignIn
-            ? L10n.translate(context, 'Checking your sign-in...')
-            : L10n.translate(
-                context,
-                'We are getting everything ready for you.',
-              ));
+              ? L10n.translate(context, 'Checking your sign-in...')
+              : L10n.translate(
+                  context,
+                  'We are getting everything ready for you.',
+                ));
     return MixroomAuthPageScaffold(
       body: SafeArea(
         child: Center(
@@ -2029,10 +1805,7 @@ class _SignupCompletionGate extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 24),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 360),
-              child: _AuthGateStatusPanel(
-                title: title,
-                body: body,
-              ),
+              child: _AuthGateStatusPanel(title: title, body: body),
             ),
           ),
         ),

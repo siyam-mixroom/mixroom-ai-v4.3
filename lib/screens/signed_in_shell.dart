@@ -122,7 +122,7 @@ class _SignedInShellState extends State<SignedInShell> {
         _selectedTab = MixroomMainTab.account;
       });
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
+        buildAppSnackBar(
           content: Text('Education access activated.'),
           duration: Duration(seconds: 4),
         ),
@@ -134,7 +134,7 @@ class _SignedInShellState extends State<SignedInShell> {
         _selectedTab = MixroomMainTab.account;
       });
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
+        buildAppSnackBar(
           content: Text(
             'Could not accept this education invite. Open Plan & Billing to try again.',
           ),
@@ -222,6 +222,12 @@ class _SignedInShellState extends State<SignedInShell> {
           PageRouteBuilder<String>(
             opaque: true,
             barrierDismissible: false,
+            transitionDuration: MediaQuery.disableAnimationsOf(context)
+                ? Duration.zero
+                : const Duration(milliseconds: 300),
+            reverseTransitionDuration: MediaQuery.disableAnimationsOf(context)
+                ? Duration.zero
+                : const Duration(milliseconds: 300),
             pageBuilder: (_, __, ___) => RemoteWelcomeOnboardingScreen(
               onCompleted: () =>
                   Navigator.of(context, rootNavigator: true).pop('primary'),
@@ -579,38 +585,7 @@ class _SignedInShellState extends State<SignedInShell> {
     });
   }
 
-  Future<void> _showRailInfo(double topInset) async {
-    final size = MediaQuery.sizeOf(context);
-    const popupWidth = 310.0;
-    const popupHeight = 362.0;
-    await showMenu<void>(
-      context: context,
-      color: const Color(0xFF0D1621),
-      surfaceTintColor: Colors.transparent,
-      shadowColor: Colors.transparent,
-      elevation: 0,
-      menuPadding: EdgeInsets.zero,
-      clipBehavior: Clip.antiAlias,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
-      constraints: const BoxConstraints.tightFor(width: popupWidth),
-      position: RelativeRect.fromLTRB(
-        kMixroomDesktopRailWidth - 7,
-        topInset,
-        (size.width - kMixroomDesktopRailWidth - popupWidth + 7).clamp(
-          8.0,
-          double.infinity,
-        ),
-        (size.height - topInset - popupHeight).clamp(8.0, double.infinity),
-      ),
-      items: [
-        _RailInfoPopupEntry(
-          child: _MixroomRailInfoPopover(
-            updateService: _appUpdatePromptService,
-            onCheckForUpdates: _checkForDesktopUpdates,
-          ),
-        ),
-      ],
-    );
+  void _refreshDesktopVersionStatus() {
     if (!mounted) return;
     setState(() {
       _desktopVersionStatusFuture = _appUpdatePromptService.getVersionStatus();
@@ -768,6 +743,7 @@ class _SignedInShellState extends State<SignedInShell> {
           scrollToTopSignal: _scrollToTopSignal,
           onUpgradeRequested: _openSubscriptionAccountTab,
           hideDemoProjects: mixroomUsesPhoneLayout(context),
+          showBackground: !mixroomUsesSideRailNavigation(context),
         );
       case MixroomMainTab.account:
         return AccountScreen(
@@ -787,6 +763,8 @@ class _SignedInShellState extends State<SignedInShell> {
       backgroundColor: const Color(0xFF090909),
       body: Stack(
         children: [
+          if (useSideRail && _selectedTab == MixroomMainTab.projects)
+            const Positioned.fill(child: MixroomFigmaHomeBackground()),
           if (useSideRail)
             Positioned.fill(
               child: Row(
@@ -812,8 +790,14 @@ class _SignedInShellState extends State<SignedInShell> {
                               onTabSelected: _setTab,
                               onAddTap: _createMusicProject,
                               creatingProject: _creatingProject,
-                              onBrandTap: () =>
-                                  _showRailInfo(desktopRailTopInset),
+                              brandPopoverBuilder: (context, close) =>
+                                  _MixroomRailInfoPopover(
+                                    updateService: _appUpdatePromptService,
+                                    onCheckForUpdates: _checkForDesktopUpdates,
+                                    onClose: close,
+                                  ),
+                              onBrandPopoverClosed:
+                                  _refreshDesktopVersionStatus,
                               showBrandNotificationDot: showUpdateDot,
                               topContentInset: desktopRailTopInset,
                             );
@@ -918,34 +902,16 @@ class _SignedInShellState extends State<SignedInShell> {
   }
 }
 
-class _RailInfoPopupEntry extends PopupMenuEntry<void> {
-  const _RailInfoPopupEntry({required this.child});
-
-  final Widget child;
-
-  @override
-  double get height => 362;
-
-  @override
-  bool represents(void value) => false;
-
-  @override
-  State<_RailInfoPopupEntry> createState() => _RailInfoPopupEntryState();
-}
-
-class _RailInfoPopupEntryState extends State<_RailInfoPopupEntry> {
-  @override
-  Widget build(BuildContext context) => widget.child;
-}
-
 class _MixroomRailInfoPopover extends StatefulWidget {
   const _MixroomRailInfoPopover({
     required this.updateService,
     required this.onCheckForUpdates,
+    required this.onClose,
   });
 
   final AppUpdatePromptService updateService;
   final Future<void> Function() onCheckForUpdates;
+  final VoidCallback onClose;
 
   @override
   State<_MixroomRailInfoPopover> createState() =>
@@ -968,27 +934,21 @@ class _MixroomRailInfoPopoverState extends State<_MixroomRailInfoPopover> {
   }
 
   Future<void> _openExternal(String rawUrl) async {
-    Navigator.of(context).pop();
+    widget.onClose();
     final uri = Uri.tryParse(rawUrl);
     if (uri == null) return;
     await launchUrl(uri, mode: LaunchMode.externalApplication);
   }
 
   void _checkForDesktopUpdates() {
-    Navigator.of(context).pop();
+    widget.onClose();
     unawaited(widget.onCheckForUpdates());
   }
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: 310,
+    return Padding(
       padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        color: const Color(0xFF0D1621),
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: const Color(0xFF31465D), width: 1),
-      ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1036,13 +996,18 @@ class _MixroomRailInfoPopoverState extends State<_MixroomRailInfoPopover> {
                 ),
               ),
               const SizedBox(width: 8),
-              Tooltip(
-                message: L10n.translate(context, 'Close'),
+              Semantics(
+                button: true,
+                label: L10n.translate(context, 'Close'),
                 child: Material(
                   color: Colors.transparent,
                   child: InkWell(
-                    onTap: () => Navigator.of(context).pop(),
+                    onTap: widget.onClose,
                     customBorder: const CircleBorder(),
+                    splashFactory: NoSplash.splashFactory,
+                    overlayColor: const WidgetStatePropertyAll<Color>(
+                      Colors.transparent,
+                    ),
                     child: Ink(
                       width: 32,
                       height: 32,
@@ -1353,6 +1318,10 @@ class _HomeTabState extends State<_HomeTab> {
 
   void _scrollToTop() {
     if (!_scrollController.hasClients) return;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _scrollController.jumpTo(0);
+      return;
+    }
     unawaited(
       _scrollController.animateTo(
         0,
@@ -1675,6 +1644,18 @@ class _HomeScrollCueState extends State<_HomeScrollCue>
       duration: const Duration(milliseconds: 1500),
     );
     if (!widget.reduceMotion) _controller.repeat(reverse: true);
+  }
+
+  @override
+  void didUpdateWidget(covariant _HomeScrollCue oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.reduceMotion == widget.reduceMotion) return;
+    if (widget.reduceMotion) {
+      _controller.stop();
+      _controller.value = 0;
+    } else {
+      _controller.repeat(reverse: true);
+    }
   }
 
   @override
@@ -2208,6 +2189,30 @@ class _HomeProductMotionSection extends StatefulWidget {
 class _HomeProductMotionSectionState extends State<_HomeProductMotionSection> {
   late final VideoPlayerController _controller;
   bool _ready = false;
+  bool _failed = false;
+  bool _reduceMotion = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    if (_reduceMotion == reduceMotion) return;
+    _reduceMotion = reduceMotion;
+    if (_ready) unawaited(_syncPlayback());
+  }
+
+  Future<void> _syncPlayback() async {
+    if (!mounted) return;
+    try {
+      if (_reduceMotion) {
+        await _controller.pause();
+      } else {
+        await _controller.play();
+      }
+    } catch (_) {
+      if (mounted) setState(() => _failed = true);
+    }
+  }
 
   @override
   void initState() {
@@ -2222,12 +2227,15 @@ class _HomeProductMotionSectionState extends State<_HomeProductMotionSection> {
   Future<void> _prepareVideo() async {
     try {
       await _controller.initialize();
+      if (!mounted) return;
       await _controller.setVolume(0);
+      if (!mounted) return;
       await _controller.setLooping(true);
-      await _controller.play();
-      if (mounted) setState(() => _ready = true);
+      if (!mounted) return;
+      setState(() => _ready = true);
+      await _syncPlayback();
     } catch (_) {
-      // Keep the polished static frame if a platform cannot initialize video.
+      if (mounted) setState(() => _failed = true);
     }
   }
 
@@ -2297,8 +2305,16 @@ class _HomeProductMotionSectionState extends State<_HomeProductMotionSection> {
               child: AspectRatio(
                 aspectRatio: aspectRatio,
                 child: AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 500),
-                  child: _ready
+                  duration: _reduceMotion
+                      ? Duration.zero
+                      : const Duration(milliseconds: 500),
+                  child: _failed || _reduceMotion
+                      ? Image.asset(
+                          'assets/app_shell/home_work.webp',
+                          key: const ValueKey('home-product-static'),
+                          fit: BoxFit.cover,
+                        )
+                      : _ready
                       ? ClipRect(
                           child: Transform.scale(
                             scale: 1.018,
@@ -2639,7 +2655,9 @@ class _HomeFaqRow extends StatelessWidget {
                     const SizedBox(width: 20),
                     AnimatedRotation(
                       turns: expanded ? 0.125 : 0,
-                      duration: const Duration(milliseconds: 220),
+                      duration: MediaQuery.disableAnimationsOf(context)
+                          ? Duration.zero
+                          : const Duration(milliseconds: 220),
                       curve: Curves.easeOutCubic,
                       child: Icon(
                         Icons.add_rounded,
@@ -2654,7 +2672,9 @@ class _HomeFaqRow extends StatelessWidget {
           ),
           ClipRect(
             child: AnimatedSize(
-              duration: const Duration(milliseconds: 280),
+              duration: MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero
+                  : const Duration(milliseconds: 280),
               curve: Curves.easeOutCubic,
               alignment: Alignment.topCenter,
               child: expanded
@@ -2806,6 +2826,10 @@ class _HomePricingSectionState extends State<_HomePricingSection> {
       position.minScrollExtent,
       position.maxScrollExtent,
     );
+    if (widget.reduceMotion) {
+      _controller.jumpTo(target);
+      return;
+    }
     unawaited(
       _controller.animateTo(
         target,
@@ -2818,10 +2842,18 @@ class _HomePricingSectionState extends State<_HomePricingSection> {
   void _snap() {
     if (!_controller.hasClients || _cardStep <= 0) return;
     final position = _controller.position;
-    final target = (position.pixels / _cardStep).round() * _cardStep;
+    final target = ((position.pixels / _cardStep).round() * _cardStep).clamp(
+      position.minScrollExtent,
+      position.maxScrollExtent,
+    );
+    if ((target - position.pixels).abs() < 0.5) return;
+    if (widget.reduceMotion) {
+      _controller.jumpTo(target);
+      return;
+    }
     unawaited(
       _controller.animateTo(
-        target.clamp(position.minScrollExtent, position.maxScrollExtent),
+        target,
         duration: const Duration(milliseconds: 320),
         curve: Curves.easeOutCubic,
       ),

@@ -1,57 +1,39 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mixroom/screens/signed_in_shell.dart';
+import 'package:mixroom/widgets/auth_figma_shell.dart';
+import 'package:mixroom/widgets/remote_welcome_onboarding_screen.dart';
 
 void main() {
-  Future<void> pumpWelcomeDialog(
-    WidgetTester tester, {
-    required Size size,
-  }) async {
-    await tester.binding.setSurfaceSize(size);
-    addTearDown(() async {
-      await tester.binding.setSurfaceSize(null);
+  for (final size in [const Size(320, 568), const Size(360, 640)]) {
+    testWidgets('current onboarding fits $size and completes exactly once', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(size);
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      var completed = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: RemoteWelcomeOnboardingScreen(onCompleted: () => completed++),
+        ),
+      );
+      await tester.pump();
+      for (var page = 0; page < 4; page++) {
+        final primary = find.byKey(const ValueKey('onboarding-primary-button'));
+        expect(tester.getRect(primary).bottom, lessThanOrEqualTo(size.height));
+        expect(tester.getRect(primary).left, greaterThanOrEqualTo(0));
+        expect(tester.getRect(primary).right, lessThanOrEqualTo(size.width));
+        expect(
+          tester.widget<MixroomGlassPillButton>(primary).label,
+          page < 3 ? 'Next' : 'Get Started!',
+        );
+        expect(completed, 0);
+        expect(tester.takeException(), isNull);
+        await tester.tap(primary);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 450));
+      }
+      expect(completed, 1);
+      expect(tester.takeException(), isNull);
     });
-
-    await tester.pumpWidget(
-      buildSignedInShellWelcomeDialogForTest(firstName: 'Jamie'),
-    );
-    await tester.pumpAndSettle();
   }
-
-  testWidgets('welcome dialog fits and closes on a small phone',
-      (tester) async {
-    await pumpWelcomeDialog(
-      tester,
-      size: const Size(320, 568),
-    );
-
-    expect(find.text('Welcome to Mixroom'), findsOneWidget);
-    expect(find.text('A DAW that stays readable.'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-
-    await tester.tap(find.widgetWithText(FilledButton, 'Continue'));
-    await tester.pumpAndSettle();
-    expect(find.text('Your first three moves.'), findsOneWidget);
-
-    await tester.tap(find.widgetWithText(FilledButton, 'Continue'));
-    await tester.pumpAndSettle();
-    expect(find.text('Ask, edit, or learn in plain language.'), findsOneWidget);
-    expect(
-        find.widgetWithText(FilledButton, 'Start Quick Tour'), findsOneWidget);
-
-    await tester.tap(find.widgetWithText(TextButton, 'Skip'));
-    await tester.pumpAndSettle();
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('welcome dialog fits on a wider but short phone', (tester) async {
-    await pumpWelcomeDialog(
-      tester,
-      size: const Size(360, 640),
-    );
-
-    expect(find.text('Welcome to Mixroom'), findsOneWidget);
-    expect(find.text('Continue'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
 }

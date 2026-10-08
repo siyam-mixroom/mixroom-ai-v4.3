@@ -27,8 +27,19 @@ class TabletDawPanelLayout {
   static const double topBarTabletTopInset = 8.0;
   static const double topBarTabletBottomInset = 6.0;
   static const double tabletRulerHeight = 40.0;
+  static const double desktopEditingToolsRowHeight = 35.5;
+  static const double verticalScrollbarTopInset = 10.0;
+  static const double trackContentTopInset = verticalScrollbarTopInset;
+  // Preserve the scrollbar-side clearance independently of the row height.
+  static const double desktopTrackClearance = 4.5;
+  // Visible AppKit circles are 14px (AX bounds include a 1px focus inset).
+  // Keep the native buttons and vertical scrollbar on one shared centerline.
+  static const double macOSTrafficLightLeftInset = 9.0;
+  static const double macOSTrafficLightDiameter = 14.0;
+  static const double macOSTrafficLightCenterX =
+      macOSTrafficLightLeftInset + macOSTrafficLightDiameter / 2;
   static const double topControlMagnetShare = 0.16;
-  static const double topControlQuantizeShare = 0.34;
+  static const double topControlQuantizeShare = 0.24;
   static const double bottomTabletChatMinWidth = 150.0;
   static const double bottomTabletChatOpenMaxWidth = 591.0;
   static const double bottomTabletChatMaxWidth = 760.0;

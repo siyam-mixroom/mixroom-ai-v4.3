@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
@@ -7,6 +9,7 @@ import 'package:flutter_chat_core/flutter_chat_core.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:intl/intl.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:mixroom/helpers/desktop_file_ingress_service.dart';
 import 'package:mixroom/helpers/cloud_open_resolver.dart';
 import 'package:mixroom/helpers/cloud_project_service.dart';
@@ -28,6 +31,8 @@ import 'package:mixroom/helpers/track_row_icons.dart';
 import 'package:mixroom/screens/audio_editor.dart';
 import 'package:mixroom/widgets/app_responsive_body.dart';
 import 'package:mixroom/widgets/app_shell_figma.dart';
+import 'package:mixroom/widgets/editor_window_drag_exclusion.dart';
+import 'package:mixroom/widgets/mixroom_glass_menu_host.dart';
 import 'package:path/path.dart' as p;
 import 'package:provider/provider.dart';
 
@@ -59,6 +64,7 @@ class ProjectsScreen extends StatefulWidget {
     this.demoOnly = false,
     this.hideDemoProjects = false,
     this.cloudProjectService,
+    this.showBackground = true,
   });
 
   final int scrollToTopSignal;
@@ -66,14 +72,62 @@ class ProjectsScreen extends StatefulWidget {
   final bool demoOnly;
   final bool hideDemoProjects;
   final CloudProjectService? cloudProjectService;
+  final bool showBackground;
 
   @override
   State<ProjectsScreen> createState() => _ProjectsScreenState();
 }
 
 const double kActionCardHeight = 72;
-const double _kProjectLibraryPageHorizontalGutter = 8;
+const double _kProjectLibraryPageHorizontalGutter = 11;
 const double _kProjectLibrarySideRailInset = 8;
+const Color _kProjectLibraryGlassTint = Color.fromRGBO(244, 244, 244, 0.30);
+const Color _kProjectLibraryControlGlassTint = Color.fromRGBO(
+  244,
+  244,
+  244,
+  0.20,
+);
+const Color _kProjectLibrarySelectedGlassTint = Color.fromRGBO(
+  244,
+  244,
+  244,
+  0.60,
+);
+const String _kProjectSelectionTrashAsset =
+    'assets/app_shell/project_selection_trash.svg';
+const String _kProjectTileSelectedAsset =
+    'assets/app_shell/project_tile_selected.svg';
+const String _kProjectTileUnselectedAsset =
+    'assets/app_shell/project_tile_unselected.svg';
+const Color _kProjectLibraryMenuGlassTint = Color.fromRGBO(25, 94, 160, 0.20);
+const EdgeInsets _kProjectTilePadding = EdgeInsets.fromLTRB(23, 14, 10, 13);
+const String _kProjectMoreAsset = 'assets/app_shell/project_more.svg';
+
+const LiquidGlassSettings _kProjectTileGlassSettings =
+    LiquidGlassSettings.figma(
+      refraction: 0,
+      depth: 20,
+      dispersion: 0.5,
+      frost: 10,
+      lightAngle: -45,
+      lightIntensity: 80,
+      glassColor: _kProjectLibraryGlassTint,
+    );
+
+const String _kProjectSortRecentAsset =
+    'assets/app_shell/project_sort_recent.svg';
+const String _kProjectSortAlphabeticalAsset =
+    'assets/app_shell/project_sort_alphabetical.svg';
+const String _kProjectSelectAllAsset =
+    'assets/app_shell/project_select_all.svg';
+const String _kProjectSelectionCheckAsset =
+    'assets/app_shell/project_selection_check.svg';
+const String _kProjectSelectionCloseAsset =
+    'assets/app_shell/project_selection_close.svg';
+const LiquidGlassSettings _kProjectToolsMenuGlassSettings = LiquidGlassSettings(
+  glassColor: Color.fromRGBO(244, 244, 244, 0.50),
+);
 
 enum _ProjectSortMode { recent, alphabetical }
 
@@ -85,13 +139,11 @@ enum _FamilyDeleteScope { mix, song }
 
 class _LocalCloudStatusPresentation {
   const _LocalCloudStatusPresentation({
-    required this.label,
     required this.statusLabel,
     required this.icon,
     required this.color,
   });
 
-  final String label;
   final String statusLabel;
   final IconData icon;
   final Color color;
@@ -168,6 +220,25 @@ class _CloudProjectDeleteBatchResult {
 }
 
 class _ProjectsScreenState extends State<ProjectsScreen> {
+  void _showLibrarySnackBar(
+    BuildContext context,
+    String message, {
+    AppPopupTone tone = AppPopupTone.info,
+    Duration duration = const Duration(seconds: 3),
+  }) {
+    final sideRail = mixroomUsesSideRailNavigation(context);
+    final controlsBottom = sideRail
+        ? 28.0
+        : mixroomShellDockBottomInset(context) + kMixroomMainDockHeight + 14;
+    showAppSnackBar(
+      context,
+      message,
+      tone: tone,
+      duration: duration,
+      bottomClearance: controlsBottom + 48,
+    );
+  }
+
   static const Key _projectsScreenKey = Key('projects_screen');
   static const Key _renameDialogKey = ValueKey('projects_rename_dialog');
   static const Key _renameFieldKey = ValueKey('projects_rename_field');
@@ -207,7 +278,6 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
   late final PageController _libraryPageController;
   late final Map<_ProjectLibraryTab, ScrollController>
   _libraryScrollControllers;
-  final GlobalKey _projectToolsButtonKey = GlobalKey();
   final GlobalKey<TooltipState> _cloudSyncTooltipKey =
       GlobalKey<TooltipState>();
   _ProjectSortMode _sortMode = _ProjectSortMode.recent;
@@ -415,6 +485,10 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
   void _scrollCurrentLibraryTabToTop() {
     final controller = _libraryScrollControllers[_libraryTab];
     if (controller == null || !controller.hasClients) return;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      controller.jumpTo(0);
+      return;
+    }
     unawaited(
       controller.animateTo(
         0,
@@ -782,7 +856,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
         Navigator.of(context).pop();
       }
       if (!mounted) return;
-      showAppSnackBar(
+      _showLibrarySnackBar(
         context,
         L10n.translate(
           context,
@@ -867,7 +941,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
         Navigator.of(context).pop();
       }
       if (!mounted) return;
-      showAppSnackBar(
+      _showLibrarySnackBar(
         context,
         '${L10n.translate(context, 'Cloud download failed. Your project was left unchanged')}: ${_cleanCloudError(e)}',
         tone: AppPopupTone.error,
@@ -1010,7 +1084,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
         Navigator.of(context).pop();
       }
       if (!mounted) return;
-      showAppSnackBar(
+      _showLibrarySnackBar(
         context,
         '${L10n.translate(context, 'Cloud download failed')}: ${_cleanCloudError(e)}',
         tone: AppPopupTone.error,
@@ -1074,11 +1148,10 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     }
 
     try {
-      final res = await showDialog<String>(
+      final res = await showMixroomFeedbackDialog<String>(
         context: context,
         barrierColor: Colors.black.withValues(alpha: 0.58),
         builder: (ctx) {
-          final cs = Theme.of(ctx).colorScheme;
           if (!focusScheduled) {
             focusScheduled = true;
             WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1096,175 +1169,162 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
               surfaceTintColor: Colors.transparent,
               shadowColor: Colors.transparent,
               shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(30),
+                borderRadius: BorderRadius.circular(24),
               ),
               clipBehavior: Clip.antiAlias,
               elevation: 0,
               insetPadding: const EdgeInsets.fromLTRB(16, 72, 16, 16),
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 430),
-                child: MixroomShellSurface(
-                  radius: 30,
-                  strong: true,
-                  color: const Color.fromRGBO(244, 244, 244, 0.14),
-                  padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Container(
-                            width: 42,
-                            height: 42,
-                            decoration: BoxDecoration(
-                              color: const Color.fromRGBO(164, 194, 255, 0.16),
-                              borderRadius: BorderRadius.circular(16),
-                            ),
-                            alignment: Alignment.center,
-                            child: const Icon(
-                              Icons.drive_file_rename_outline_rounded,
-                              color: Color(0xFFA4C2FF),
-                              size: 20,
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  L10n.translate(ctx, 'Rename Project'),
-                                  style: const TextStyle(
-                                    fontFamily: 'Pretendard',
-                                    color: Color(0xFFF4F4F4),
-                                    fontSize: 18,
-                                    fontWeight: FontWeight.w700,
-                                  ),
+                child: SingleChildScrollView(
+                  child: MixroomFeedbackSurface(
+                    radius: 24,
+                    color: kMixroomFeedbackTint,
+                    padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Container(
+                              width: 42,
+                              height: 42,
+                              decoration: BoxDecoration(
+                                color: const Color.fromRGBO(
+                                  164,
+                                  194,
+                                  255,
+                                  0.16,
                                 ),
-                                const SizedBox(height: 3),
-                                Text(
-                                  L10n.translate(
-                                    ctx,
-                                    'Update the project title shown in your library.',
-                                  ),
-                                  style: TextStyle(
-                                    fontFamily: 'Pretendard',
-                                    color: Colors.white.withValues(alpha: 0.68),
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w500,
-                                    height: 1.35,
-                                  ),
-                                ),
-                              ],
+                                borderRadius: BorderRadius.circular(16),
+                              ),
+                              alignment: Alignment.center,
+                              child: const Icon(
+                                Icons.drive_file_rename_outline_rounded,
+                                color: Color(0xFFA4C2FF),
+                                size: 20,
+                              ),
                             ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 16),
-                      Container(
-                        decoration: BoxDecoration(
-                          color: const Color.fromRGBO(244, 244, 244, 0.10),
-                          borderRadius: BorderRadius.circular(18),
-                          border: Border.all(
-                            color: Colors.white.withValues(alpha: 0.10),
-                          ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    L10n.translate(ctx, 'Rename Project'),
+                                    style: const TextStyle(
+                                      fontFamily: 'Pretendard',
+                                      color: Color(0xFFF4F4F4),
+                                      fontSize: 18,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    L10n.translate(
+                                      ctx,
+                                      'Update the project title shown in your library.',
+                                    ),
+                                    style: TextStyle(
+                                      fontFamily: 'Pretendard',
+                                      color: Colors.white.withValues(
+                                        alpha: 0.68,
+                                      ),
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w400,
+                                      height: 1.35,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
                         ),
-                        child: TextField(
-                          key: _renameFieldKey,
-                          controller: controller,
-                          focusNode: focusNode,
-                          autofocus: false,
-                          textInputAction: TextInputAction.done,
-                          onSubmitted: (_) {
-                            final value = controller.text.trim();
-                            if (value.isNotEmpty) {
-                              closeWithResult(ctx, value);
-                            }
-                          },
-                          style: const TextStyle(
-                            fontFamily: 'Pretendard',
-                            color: Color(0xFFF4F4F4),
-                            fontSize: 15,
-                            fontWeight: FontWeight.w500,
+                        const SizedBox(height: 16),
+                        GlassContainer(
+                          useOwnLayer: true,
+                          quality: GlassQuality.standard,
+                          clipBehavior: Clip.antiAlias,
+                          shape: const LiquidRoundedRectangle(borderRadius: 18),
+                          settings: const LiquidGlassSettings(
+                            glassColor: Color.fromRGBO(244, 244, 244, 0.12),
                           ),
-                          decoration: InputDecoration(
-                            hintText: L10n.translate(ctx, 'Project name'),
-                            hintStyle: TextStyle(
+                          child: TextField(
+                            key: _renameFieldKey,
+                            controller: controller,
+                            focusNode: focusNode,
+                            autofocus: false,
+                            textInputAction: TextInputAction.done,
+                            onSubmitted: (_) {
+                              final value = controller.text.trim();
+                              if (value.isNotEmpty) {
+                                closeWithResult(ctx, value);
+                              }
+                            },
+                            style: const TextStyle(
                               fontFamily: 'Pretendard',
-                              color: Colors.white.withValues(alpha: 0.46),
+                              color: Color(0xFFF4F4F4),
                               fontSize: 15,
-                              fontWeight: FontWeight.w500,
+                              fontWeight: FontWeight.w400,
                             ),
-                            border: InputBorder.none,
-                            contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 16,
-                              vertical: 14,
-                            ),
-                            prefixIcon: const Icon(
-                              Icons.folder_open_rounded,
-                              size: 18,
-                              color: Color(0xFFA4C2FF),
-                            ),
-                            prefixIconConstraints: const BoxConstraints(
-                              minWidth: 46,
-                              minHeight: 20,
+                            decoration: InputDecoration(
+                              hintText: L10n.translate(ctx, 'Project name'),
+                              hintStyle: TextStyle(
+                                fontFamily: 'Pretendard',
+                                color: Colors.white.withValues(alpha: 0.46),
+                                fontSize: 15,
+                                fontWeight: FontWeight.w400,
+                              ),
+                              border: InputBorder.none,
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 14,
+                              ),
+                              prefixIcon: const Icon(
+                                Icons.folder_open_rounded,
+                                size: 18,
+                                color: Color(0xFFA4C2FF),
+                              ),
+                              prefixIconConstraints: const BoxConstraints(
+                                minWidth: 46,
+                                minHeight: 20,
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                      const SizedBox(height: 16),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: TextButton(
-                              key: _renameCancelKey,
-                              onPressed: () => closeWithResult(ctx, null),
-                              style: TextButton.styleFrom(
-                                foregroundColor: const Color(0xFFF4F4F4),
-                                backgroundColor: const Color.fromRGBO(
+                        const SizedBox(height: 16),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: _ProjectDialogAction(
+                                key: _renameCancelKey,
+                                onPressed: () => closeWithResult(ctx, null),
+                                color: const Color.fromRGBO(
                                   244,
                                   244,
                                   244,
-                                  0.08,
+                                  0.12,
                                 ),
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: 14,
-                                ),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(16),
-                                  side: BorderSide(
-                                    color: Colors.white.withValues(alpha: 0.10),
-                                  ),
-                                ),
+                                child: Text(L10n.translate(ctx, 'Cancel')),
                               ),
-                              child: Text(L10n.translate(ctx, 'Cancel')),
                             ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: FilledButton(
-                              key: _renameSaveKey,
-                              onPressed: () =>
-                                  closeWithResult(ctx, controller.text.trim()),
-                              style: FilledButton.styleFrom(
-                                backgroundColor: cs.primary.withValues(
-                                  alpha: 0.94,
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: _ProjectDialogAction(
+                                key: _renameSaveKey,
+                                onPressed: () => closeWithResult(
+                                  ctx,
+                                  controller.text.trim(),
                                 ),
-                                foregroundColor: cs.onPrimary,
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: 14,
-                                ),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(16),
-                                ),
+                                color: const Color.fromRGBO(0, 149, 255, 0.60),
+                                child: Text(L10n.translate(ctx, 'Save')),
                               ),
-                              child: Text(L10n.translate(ctx, 'Save')),
                             ),
-                          ),
-                        ],
-                      ),
-                    ],
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -1297,14 +1357,14 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
         await _refresh();
 
         if (!mounted) return;
-        showAppSnackBar(
+        _showLibrarySnackBar(
           context,
           L10n.translate(context, 'Project renamed'),
           tone: AppPopupTone.success,
         );
       } catch (e) {
         if (!mounted) return;
-        showAppSnackBar(
+        _showLibrarySnackBar(
           context,
           '${L10n.translate(context, 'Rename failed')}: $e',
           tone: AppPopupTone.error,
@@ -1346,8 +1406,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
   void _showCloudSelectionUnavailable(CloudProjectAccessItem cloud) {
     final String message;
     if (!cloud.canWrite) {
-      message =
-          'This cloud project is read-only. Renew or unlock it to make changes.';
+      message = 'This cloud project is read-only. Renew or unlock it to make changes.';
     } else if (cloud.ownerUserId.trim() != _signedInUserId) {
       message = 'Only the project owner can delete this cloud project.';
     } else {
@@ -1381,9 +1440,9 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
 
   List<ProjectFamilyGroup> _visibleProjectGroups() {
     final query = _searchController.text.trim();
-    final filtered = groupProjectsByFamily(
-      _projects,
-    ).where((group) => group.matchesQuery(query)).toList();
+    final filtered = groupProjectsByFamily(_projects)
+        .where((group) => group.matchesQuery(query))
+        .toList();
     switch (_sortMode) {
       case _ProjectSortMode.alphabetical:
         filtered.sort(
@@ -1651,73 +1710,81 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     final selected = await showModalBottomSheet<_CloudProjectDestination>(
       context: context,
       backgroundColor: Colors.transparent,
+      barrierColor: Colors.black.withValues(alpha: 0.58),
+      isScrollControlled: true,
       builder: (context) {
         return SafeArea(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
-            child: MixroomShellSurface(
-              radius: 28,
-              strong: true,
-              color: const Color.fromRGBO(24, 24, 28, 0.96),
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    L10n.translate(
-                      context,
-                      existing == null ? 'Save project to' : 'Sync project to',
-                    ),
-                    style: const TextStyle(
-                      fontFamily: 'Pretendard',
-                      color: Colors.white,
-                      fontSize: 16,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  for (final destination in destinations)
-                    ListTile(
-                      enabled: destination.canWrite,
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-                      leading: Icon(
-                        destination.icon,
-                        color: destination.canWrite
-                            ? const Color(0xFFA4C2FF)
-                            : Colors.white.withValues(alpha: 0.48),
-                      ),
-                      title: Text(
-                        _localizedCloudDestinationLabel(destination),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: destination.canWrite
-                              ? Colors.white
-                              : Colors.white.withValues(alpha: 0.58),
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      subtitle: Text(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(context).height * 0.85,
+              ),
+              child: SingleChildScrollView(
+                child: MixroomFeedbackSurface(
+                  radius: 24,
+                  color: kMixroomFeedbackTint,
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
                         L10n.translate(
                           context,
-                          _destinationSubtitle(
-                            destination: destination,
-                            existing: existing,
-                            entitlement: entitlement,
-                          ),
+                          existing == null
+                              ? 'Save project to'
+                              : 'Sync project to',
                         ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: Colors.white.withValues(alpha: 0.64),
+                        style: const TextStyle(
+                          fontFamily: 'Pretendard',
+                          color: Colors.white,
+                          fontSize: 18,
+                          fontWeight: FontWeight.w600,
                         ),
                       ),
-                      onTap: destination.canWrite
-                          ? () => Navigator.of(context).pop(destination)
-                          : null,
-                    ),
-                ],
+                      const SizedBox(height: 10),
+                      for (final destination in destinations)
+                        ListTile(
+                          enabled: destination.canWrite,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 4,
+                          ),
+                          leading: Icon(
+                            destination.icon,
+                            color: destination.canWrite
+                                ? const Color(0xFFA4C2FF)
+                                : Colors.white.withValues(alpha: 0.48),
+                          ),
+                          title: Text(
+                            _localizedCloudDestinationLabel(destination),
+                            style: TextStyle(
+                              fontFamily: 'Pretendard',
+                              fontSize: 14,
+                              color: destination.canWrite
+                                  ? Colors.white
+                                  : Colors.white.withValues(alpha: 0.58),
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          subtitle: Text(
+                            L10n.translate(
+                              context,
+                              _destinationSubtitle(
+                                destination: destination,
+                                existing: existing,
+                                entitlement: entitlement,
+                              ),
+                            ),
+                            style: kMixroomFeedbackBodyStyle,
+                          ),
+                          onTap: destination.canWrite
+                              ? () => Navigator.of(context).pop(destination)
+                              : null,
+                        ),
+                    ],
+                  ),
+                ),
               ),
             ),
           ),
@@ -1746,7 +1813,8 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
         child: MixroomShellSurface(
           radius: 22,
           strong: true,
-          color: const Color.fromRGBO(24, 24, 28, 0.96),
+          liquidGlass: true,
+          color: _kProjectLibraryMenuGlassTint,
           padding: const EdgeInsets.fromLTRB(12, 12, 12, 10),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -1882,31 +1950,6 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     return '${safeUserId.substring(0, 8)}…';
   }
 
-  String? _cloudProjectAttributionLine(CloudProjectAccessItem cloud) {
-    if (cloud.workspaceId.trim().isEmpty) return null;
-    final owner = _cloudProjectPersonLabel(
-      cloud.ownerProfile,
-      cloud.ownerUserId,
-    );
-    final editorUserId = cloud.updatedByUserId.trim().isNotEmpty
-        ? cloud.updatedByUserId
-        : cloud.ownerUserId;
-    final editor = _cloudProjectPersonLabel(
-      cloud.updatedByProfile,
-      editorUserId,
-    );
-    if (editorUserId.trim().isNotEmpty && editorUserId == cloud.ownerUserId) {
-      return L10n.translate(
-        context,
-        'Created and edited by {user}',
-      ).replaceAll('{user}', owner);
-    }
-    return L10n.translate(
-      context,
-      'Created by {owner} • Edited by {editor}',
-    ).replaceAll('{owner}', owner).replaceAll('{editor}', editor);
-  }
-
   bool _hasCloudReference(ProjectMeta meta) {
     return (meta.cloudProjectId ?? '').trim().isNotEmpty ||
         _cloudProjectForLocal(meta) != null;
@@ -1957,13 +2000,9 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     CloudProjectAccessItem? cloud, {
     bool syncInProgress = false,
   }) {
-    final location = _localCloudLocationLabel(meta, cloud);
     if (syncInProgress) {
       final baseLabel = L10n.translate(context, 'Syncing to cloud…');
       return _LocalCloudStatusPresentation(
-        label: location == null || location.isEmpty
-            ? baseLabel
-            : '$baseLabel • $location',
         statusLabel: baseLabel,
         icon: Icons.sync_rounded,
         color: const Color(0xFFA4C2FF),
@@ -1980,38 +2019,31 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     switch (freshness) {
       case ProjectCloudFreshness.diverged:
         baseLabel = L10n.translate(context, 'Not synced');
-        icon = Icons.cloud_outlined;
-        color = const Color(0xFFC7B8FF);
+        icon = Icons.cloud_off_rounded;
+        color = const Color(0xFFFFC56E);
       case ProjectCloudFreshness.cloudAhead:
         baseLabel = L10n.translate(context, 'Cloud update available');
         icon = Icons.cloud_download_rounded;
         color = const Color(0xFFFFC56E);
       case ProjectCloudFreshness.localChanges:
         baseLabel = L10n.translate(context, 'Not synced');
-        icon = Icons.cloud_outlined;
-        color = const Color(0xFFC7B8FF);
+        icon = Icons.cloud_off_rounded;
+        color = const Color(0xFFFFC56E);
       case ProjectCloudFreshness.linkedUnknown:
         baseLabel = L10n.translate(context, 'Sync status unknown');
         icon = Icons.cloud_outlined;
-        color = const Color(0xFFC7B8FF);
+        color = const Color.fromRGBO(244, 244, 244, 0.68);
       case ProjectCloudFreshness.synced:
         baseLabel = L10n.translate(context, 'Cloud synced');
         icon = Icons.cloud_done_rounded;
         color = const Color(0xFFA4C2FF);
     }
-    final label = location == null || location.isEmpty
-        ? baseLabel
-        : '$baseLabel • $location';
     return _LocalCloudStatusPresentation(
-      label: label,
       statusLabel: baseLabel,
       icon: icon,
       color: color,
     );
   }
-
-  Widget _buildLocalCloudStatusIcon(_LocalCloudStatusPresentation status) =>
-      Icon(status.icon, color: status.color, size: 18);
 
   bool _cloudScopedDisplayNameAllowed({
     required ProjectMeta original,
@@ -2254,13 +2286,17 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
       _selectedCloudProjectIds.clear();
     });
     if (animatePage && _libraryPageController.hasClients) {
-      unawaited(
-        _libraryPageController.animateToPage(
-          tab.index,
-          duration: const Duration(milliseconds: 190),
-          curve: Curves.easeOutCubic,
-        ),
-      );
+      if (MediaQuery.disableAnimationsOf(context)) {
+        _libraryPageController.jumpToPage(tab.index);
+      } else {
+        unawaited(
+          _libraryPageController.animateToPage(
+            tab.index,
+            duration: const Duration(milliseconds: 190),
+            curve: Curves.easeOutCubic,
+          ),
+        );
+      }
     }
     if (tab == _ProjectLibraryTab.cloudProjects) {
       unawaited(_refreshCloudProjectsForUi());
@@ -2334,9 +2370,8 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     if (context == null) return null;
     final box = context.findRenderObject();
     if (box is! RenderBox || !box.hasSize) return null;
-    final overlay = Navigator.of(
-      this.context,
-    ).overlay?.context.findRenderObject();
+    final overlay = Navigator.of(this.context).overlay?.context
+        .findRenderObject();
     if (overlay is! RenderBox) return null;
     final origin = box.localToGlobal(Offset.zero, ancestor: overlay);
     return origin & box.size;
@@ -2364,6 +2399,10 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     required Widget child,
     required double width,
     required double estimatedHeight,
+    bool alignToAnchorLeft = false,
+    double horizontalOffset = 0,
+    double verticalGap = 10,
+    Alignment transitionAlignment = Alignment.topRight,
   }) {
     final anchor = _anchorRectFor(anchorKey);
     if (anchor == null) {
@@ -2371,38 +2410,68 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     }
     final media = MediaQuery.of(context);
     final screen = media.size;
-    final left = (anchor.right - width).clamp(12.0, screen.width - width - 12);
-    double top = anchor.bottom + 10;
-    final maxTop = screen.height - estimatedHeight - media.padding.bottom - 24;
+    final horizontalInset = math.min(12.0, screen.width / 2);
+    final menuWidth = math.min(width, screen.width - horizontalInset * 2);
+    final viewportBottom =
+        screen.height -
+        math.max(media.padding.bottom, media.viewInsets.bottom) -
+        24;
+    final topInset = math.min(
+      math.max(24.0, media.padding.top + 12),
+      math.max(0.0, viewportBottom - 1),
+    );
+    final menuHeight = math.min(
+      estimatedHeight,
+      math.max(1.0, viewportBottom - topInset),
+    );
+    final preferredLeft = alignToAnchorLeft
+        ? anchor.left + horizontalOffset
+        : anchor.right - menuWidth + horizontalOffset;
+    final left = preferredLeft.clamp(
+      horizontalInset,
+      screen.width - menuWidth - horizontalInset,
+    );
+    double top = anchor.bottom + verticalGap;
+    final maxTop = math.max(topInset, viewportBottom - menuHeight);
     if (top > maxTop) {
-      top = (anchor.top - estimatedHeight - 10).clamp(24.0, maxTop);
+      top = (anchor.top - menuHeight - 10).clamp(topInset, maxTop);
     }
+    top = top.clamp(topInset, maxTop);
+    final reduceMotion = media.disableAnimations;
 
     return showGeneralDialog<T>(
       context: context,
       barrierLabel: 'menu',
       barrierDismissible: true,
       barrierColor: Colors.transparent,
-      transitionDuration: const Duration(milliseconds: 160),
+      transitionDuration: reduceMotion
+          ? Duration.zero
+          : GlassDefaults.materializeDuration,
       pageBuilder: (_, __, ___) {
         return Stack(
           children: [
-            Positioned(left: left, top: top, width: width, child: child),
+            Positioned(
+              left: left,
+              top: top,
+              width: menuWidth,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: menuHeight),
+                child: SingleChildScrollView(
+                  primary: false,
+                  physics: const ClampingScrollPhysics(),
+                  child: child,
+                ),
+              ),
+            ),
           ],
         );
       },
       transitionBuilder: (_, animation, __, child) {
-        final curved = CurvedAnimation(
-          parent: animation,
-          curve: Curves.easeOutCubic,
-        );
-        return FadeTransition(
-          opacity: curved,
-          child: ScaleTransition(
-            scale: Tween<double>(begin: 0.96, end: 1.0).animate(curved),
-            alignment: Alignment.topRight,
-            child: child,
-          ),
+        if (reduceMotion) return child;
+        return GlassMaterializeTransition(
+          animation: animation,
+          alignment: transitionAlignment,
+          child: child,
         );
       },
     );
@@ -2414,7 +2483,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     Key? cancelKey,
     Key? confirmKey,
   }) async {
-    final result = await showDialog<bool>(
+    final result = await showMixroomFeedbackDialog<bool>(
       context: context,
       barrierColor: Colors.black.withValues(alpha: 0.58),
       builder: (dialogContext) {
@@ -2424,134 +2493,115 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
           surfaceTintColor: Colors.transparent,
           shadowColor: Colors.transparent,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(30),
+            borderRadius: BorderRadius.circular(24),
           ),
           clipBehavior: Clip.antiAlias,
           elevation: 0,
           insetPadding: const EdgeInsets.symmetric(horizontal: 16),
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 430),
-            child: MixroomShellSurface(
-              radius: 30,
-              strong: true,
-              color: const Color.fromRGBO(244, 244, 244, 0.14),
-              padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Container(
-                        width: 42,
-                        height: 42,
-                        decoration: BoxDecoration(
-                          color: const Color.fromRGBO(255, 119, 119, 0.16),
-                          borderRadius: BorderRadius.circular(16),
+            child: SingleChildScrollView(
+              child: MixroomFeedbackSurface(
+                radius: 24,
+                color: kMixroomFeedbackTint,
+                padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          width: 42,
+                          height: 42,
+                          decoration: BoxDecoration(
+                            color: const Color.fromRGBO(255, 119, 119, 0.16),
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                          alignment: Alignment.center,
+                          child: const Icon(
+                            Icons.delete_outline_rounded,
+                            color: Color(0xFFFF8D8D),
+                            size: 20,
+                          ),
                         ),
-                        alignment: Alignment.center,
-                        child: const Icon(
-                          Icons.delete_outline_rounded,
-                          color: Color(0xFFFF8D8D),
-                          size: 20,
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                L10n.translate(
+                                  dialogContext,
+                                  'Delete project?',
+                                ),
+                                style: const TextStyle(
+                                  fontFamily: 'Pretendard',
+                                  color: Color(0xFFF4F4F4),
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                L10n.translate(
+                                  dialogContext,
+                                  'This action cannot be undone.',
+                                ),
+                                style: TextStyle(
+                                  fontFamily: 'Pretendard',
+                                  color: Colors.white.withValues(alpha: 0.68),
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w400,
+                                  height: 1.35,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              L10n.translate(dialogContext, 'Delete project?'),
-                              style: const TextStyle(
-                                fontFamily: 'Pretendard',
-                                color: Color(0xFFF4F4F4),
-                                fontSize: 18,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            const SizedBox(height: 3),
-                            Text(
-                              L10n.translate(
-                                dialogContext,
-                                'This action cannot be undone.',
-                              ),
-                              style: TextStyle(
-                                fontFamily: 'Pretendard',
-                                color: Colors.white.withValues(alpha: 0.68),
-                                fontSize: 12,
-                                fontWeight: FontWeight.w500,
-                                height: 1.35,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    message,
-                    style: TextStyle(
-                      fontFamily: 'Pretendard',
-                      color: Colors.white.withValues(alpha: 0.84),
-                      fontSize: 14,
-                      fontWeight: FontWeight.w500,
-                      height: 1.4,
+                      ],
                     ),
-                  ),
-                  const SizedBox(height: 16),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextButton(
-                          key: cancelKey,
-                          onPressed: () =>
-                              Navigator.of(dialogContext).pop(false),
-                          style: TextButton.styleFrom(
-                            foregroundColor: const Color(0xFFF4F4F4),
-                            backgroundColor: const Color.fromRGBO(
-                              244,
-                              244,
-                              244,
-                              0.08,
-                            ),
-                            padding: const EdgeInsets.symmetric(vertical: 14),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(16),
-                              side: BorderSide(
-                                color: Colors.white.withValues(alpha: 0.10),
-                              ),
+                    const SizedBox(height: 16),
+                    Text(
+                      message,
+                      style: TextStyle(
+                        fontFamily: 'Pretendard',
+                        color: Colors.white.withValues(alpha: 0.84),
+                        fontSize: 14,
+                        fontWeight: FontWeight.w400,
+                        height: 1.4,
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _ProjectDialogAction(
+                            key: cancelKey,
+                            onPressed: () =>
+                                Navigator.of(dialogContext).pop(false),
+                            color: const Color.fromRGBO(244, 244, 244, 0.12),
+                            child: Text(
+                              L10n.translate(dialogContext, 'Cancel'),
                             ),
                           ),
-                          child: Text(L10n.translate(dialogContext, 'Cancel')),
                         ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: FilledButton(
-                          key: confirmKey,
-                          onPressed: () =>
-                              Navigator.of(dialogContext).pop(true),
-                          style: FilledButton.styleFrom(
-                            backgroundColor: const Color.fromRGBO(
-                              196,
-                              74,
-                              74,
-                              0.92,
-                            ),
-                            foregroundColor: const Color(0xFFFDF4F4),
-                            padding: const EdgeInsets.symmetric(vertical: 14),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(16),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: _ProjectDialogAction(
+                            key: confirmKey,
+                            onPressed: () =>
+                                Navigator.of(dialogContext).pop(true),
+                            color: const Color.fromRGBO(196, 74, 74, 0.60),
+                            child: Text(
+                              L10n.translate(dialogContext, 'Delete'),
                             ),
                           ),
-                          child: Text(L10n.translate(dialogContext, 'Delete')),
                         ),
-                      ),
-                    ],
-                  ),
-                ],
+                      ],
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -2581,7 +2631,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
             'Whole song ({count} projects)',
           ).replaceAll('{count}', '${frozenMixCount + 1}')
         : L10n.translate(context, 'Whole song');
-    return showDialog<_FamilyDeleteScope>(
+    return showMixroomFeedbackDialog<_FamilyDeleteScope>(
       context: context,
       barrierColor: Colors.black.withValues(alpha: 0.58),
       builder: (dialogContext) {
@@ -2591,156 +2641,118 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
           surfaceTintColor: Colors.transparent,
           shadowColor: Colors.transparent,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(30),
+            borderRadius: BorderRadius.circular(24),
           ),
           clipBehavior: Clip.antiAlias,
           elevation: 0,
           insetPadding: const EdgeInsets.symmetric(horizontal: 16),
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 430),
-            child: MixroomShellSurface(
-              radius: 30,
-              strong: true,
-              color: const Color.fromRGBO(244, 244, 244, 0.14),
-              padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Container(
-                        width: 42,
-                        height: 42,
-                        decoration: BoxDecoration(
-                          color: const Color.fromRGBO(255, 119, 119, 0.16),
-                          borderRadius: BorderRadius.circular(16),
-                        ),
-                        alignment: Alignment.center,
-                        child: const Icon(
-                          Icons.delete_outline_rounded,
-                          color: Color(0xFFFF8D8D),
-                          size: 20,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              L10n.translate(dialogContext, 'Delete song?'),
-                              style: const TextStyle(
-                                fontFamily: 'Pretendard',
-                                color: Color(0xFFF4F4F4),
-                                fontSize: 18,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            const SizedBox(height: 3),
-                            Text(
-                              L10n.translate(
-                                dialogContext,
-                                'This action cannot be undone.',
-                              ),
-                              style: TextStyle(
-                                fontFamily: 'Pretendard',
-                                color: Colors.white.withValues(alpha: 0.68),
-                                fontSize: 12,
-                                fontWeight: FontWeight.w500,
-                                height: 1.35,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    '“$songName”. $question',
-                    style: TextStyle(
-                      fontFamily: 'Pretendard',
-                      color: Colors.white.withValues(alpha: 0.84),
-                      fontSize: 14,
-                      fontWeight: FontWeight.w500,
-                      height: 1.4,
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  SizedBox(
-                    width: double.infinity,
-                    child: TextButton(
-                      key: _deleteCancelKey,
-                      onPressed: () => Navigator.of(dialogContext).pop(),
-                      style: TextButton.styleFrom(
-                        foregroundColor: const Color(0xFFF4F4F4),
-                        backgroundColor: const Color.fromRGBO(
-                          244,
-                          244,
-                          244,
-                          0.08,
-                        ),
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(16),
-                          side: BorderSide(
-                            color: Colors.white.withValues(alpha: 0.10),
+            child: SingleChildScrollView(
+              child: MixroomFeedbackSurface(
+                radius: 24,
+                color: kMixroomFeedbackTint,
+                padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          width: 42,
+                          height: 42,
+                          decoration: BoxDecoration(
+                            color: const Color.fromRGBO(255, 119, 119, 0.16),
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                          alignment: Alignment.center,
+                          child: const Icon(
+                            Icons.delete_outline_rounded,
+                            color: Color(0xFFFF8D8D),
+                            size: 20,
                           ),
                         ),
-                      ),
-                      child: Text(L10n.translate(dialogContext, 'Cancel')),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                L10n.translate(dialogContext, 'Delete song?'),
+                                style: const TextStyle(
+                                  fontFamily: 'Pretendard',
+                                  color: Color(0xFFF4F4F4),
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                L10n.translate(
+                                  dialogContext,
+                                  'This action cannot be undone.',
+                                ),
+                                style: TextStyle(
+                                  fontFamily: 'Pretendard',
+                                  color: Colors.white.withValues(alpha: 0.68),
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w400,
+                                  height: 1.35,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                     ),
-                  ),
-                  const SizedBox(height: 10),
-                  SizedBox(
-                    width: double.infinity,
-                    child: FilledButton(
-                      key: _deleteThisMixKey,
-                      onPressed: () => Navigator.of(
-                        dialogContext,
-                      ).pop(_FamilyDeleteScope.mix),
-                      style: FilledButton.styleFrom(
-                        backgroundColor: const Color.fromRGBO(
-                          244,
-                          244,
-                          244,
-                          0.18,
-                        ),
-                        foregroundColor: const Color(0xFFF4F4F4),
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(16),
-                        ),
+                    const SizedBox(height: 16),
+                    Text(
+                      '“$songName”. $question',
+                      style: TextStyle(
+                        fontFamily: 'Pretendard',
+                        color: Colors.white.withValues(alpha: 0.84),
+                        fontSize: 14,
+                        fontWeight: FontWeight.w400,
+                        height: 1.4,
                       ),
-                      child: Text(L10n.translate(dialogContext, 'This mix')),
                     ),
-                  ),
-                  const SizedBox(height: 10),
-                  SizedBox(
-                    width: double.infinity,
-                    child: FilledButton(
-                      key: _deleteWholeSongKey,
-                      onPressed: () => Navigator.of(
-                        dialogContext,
-                      ).pop(_FamilyDeleteScope.song),
-                      style: FilledButton.styleFrom(
-                        backgroundColor: const Color.fromRGBO(
-                          196,
-                          74,
-                          74,
-                          0.92,
-                        ),
-                        foregroundColor: const Color(0xFFFDF4F4),
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(16),
-                        ),
+                    const SizedBox(height: 16),
+                    SizedBox(
+                      width: double.infinity,
+                      child: _ProjectDialogAction(
+                        key: _deleteCancelKey,
+                        onPressed: () => Navigator.of(dialogContext).pop(),
+                        color: const Color.fromRGBO(244, 244, 244, 0.12),
+                        child: Text(L10n.translate(dialogContext, 'Cancel')),
                       ),
-                      child: Text(wholeSongLabel),
                     ),
-                  ),
-                ],
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      width: double.infinity,
+                      child: _ProjectDialogAction(
+                        key: _deleteThisMixKey,
+                        onPressed: () =>
+                            Navigator.of(dialogContext)
+                                .pop(_FamilyDeleteScope.mix),
+                        color: const Color.fromRGBO(196, 74, 74, 0.40),
+                        child: Text(L10n.translate(dialogContext, 'This mix')),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      width: double.infinity,
+                      child: _ProjectDialogAction(
+                        key: _deleteWholeSongKey,
+                        onPressed: () =>
+                            Navigator.of(dialogContext)
+                                .pop(_FamilyDeleteScope.song),
+                        color: const Color.fromRGBO(196, 74, 74, 0.60),
+                        child: Text(wholeSongLabel),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -2750,7 +2762,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
   }
 
   Future<bool> _showReplaceCloudVersionDialog() async {
-    final result = await showDialog<bool>(
+    final result = await showMixroomFeedbackDialog<bool>(
       context: context,
       barrierColor: Colors.black.withValues(alpha: 0.58),
       builder: (dialogContext) {
@@ -2759,114 +2771,103 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
           surfaceTintColor: Colors.transparent,
           shadowColor: Colors.transparent,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(30),
+            borderRadius: BorderRadius.circular(24),
           ),
           clipBehavior: Clip.antiAlias,
           elevation: 0,
           insetPadding: const EdgeInsets.symmetric(horizontal: 16),
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 430),
-            child: MixroomShellSurface(
-              radius: 30,
-              strong: true,
-              color: const Color.fromRGBO(244, 244, 244, 0.14),
-              padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Container(
-                        width: 42,
-                        height: 42,
-                        decoration: BoxDecoration(
-                          color: const Color.fromRGBO(107, 184, 255, 0.16),
-                          borderRadius: BorderRadius.circular(16),
-                        ),
-                        alignment: Alignment.center,
-                        child: const Icon(
-                          Icons.cloud_upload_outlined,
-                          color: Color(0xFF8CC8FF),
-                          size: 20,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Text(
-                          L10n.translate(
-                            dialogContext,
-                            'Replace cloud version?',
+            child: SingleChildScrollView(
+              child: MixroomFeedbackSurface(
+                radius: 24,
+                color: kMixroomFeedbackTint,
+                padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          width: 42,
+                          height: 42,
+                          decoration: BoxDecoration(
+                            color: const Color.fromRGBO(107, 184, 255, 0.16),
+                            borderRadius: BorderRadius.circular(16),
                           ),
-                          style: const TextStyle(
-                            fontFamily: 'Pretendard',
-                            color: Color(0xFFF4F4F4),
-                            fontSize: 18,
-                            fontWeight: FontWeight.w700,
+                          alignment: Alignment.center,
+                          child: const Icon(
+                            Icons.cloud_upload_outlined,
+                            color: Color(0xFF8CC8FF),
+                            size: 20,
                           ),
                         ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    L10n.translate(
-                      dialogContext,
-                      'The cloud copy changed on another device or account. Replace it with this device\'s version?',
-                    ),
-                    style: TextStyle(
-                      fontFamily: 'Pretendard',
-                      color: Colors.white.withValues(alpha: 0.84),
-                      fontSize: 14,
-                      fontWeight: FontWeight.w500,
-                      height: 1.4,
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextButton(
-                          onPressed: () =>
-                              Navigator.of(dialogContext).pop(false),
-                          style: TextButton.styleFrom(
-                            foregroundColor: const Color(0xFFF4F4F4),
-                            backgroundColor: const Color.fromRGBO(
-                              244,
-                              244,
-                              244,
-                              0.08,
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            L10n.translate(
+                              dialogContext,
+                              'Replace cloud version?',
                             ),
-                            padding: const EdgeInsets.symmetric(vertical: 14),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(16),
-                              side: BorderSide(
-                                color: Colors.white.withValues(alpha: 0.10),
+                            style: const TextStyle(
+                              fontFamily: 'Pretendard',
+                              color: Color(0xFFF4F4F4),
+                              fontSize: 18,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      L10n.translate(
+                        dialogContext,
+                        'The cloud copy changed on another device or account. Replace it with this device\'s version?',
+                      ),
+                      style: TextStyle(
+                        fontFamily: 'Pretendard',
+                        color: Colors.white.withValues(alpha: 0.84),
+                        fontSize: 14,
+                        fontWeight: FontWeight.w400,
+                        height: 1.4,
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: SizedBox(
+                            width: 160,
+                            child: MixroomFeedbackAction(
+                              onPressed: () =>
+                                  Navigator.of(dialogContext).pop(false),
+                              color: kMixroomFeedbackNeutralTint,
+                              child: Text(
+                                L10n.translate(dialogContext, 'Cancel'),
                               ),
                             ),
                           ),
-                          child: Text(L10n.translate(dialogContext, 'Cancel')),
                         ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: FilledButton(
-                          onPressed: () =>
-                              Navigator.of(dialogContext).pop(true),
-                          style: FilledButton.styleFrom(
-                            backgroundColor: const Color(0xFF397DB5),
-                            foregroundColor: const Color(0xFFF4F9FF),
-                            padding: const EdgeInsets.symmetric(vertical: 14),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(16),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: SizedBox(
+                            width: 160,
+                            child: MixroomFeedbackAction(
+                              onPressed: () =>
+                                  Navigator.of(dialogContext).pop(true),
+                              color: kMixroomFeedbackPrimaryTint,
+                              child: Text(
+                                L10n.translate(dialogContext, 'Replace'),
+                              ),
                             ),
                           ),
-                          child: Text(L10n.translate(dialogContext, 'Replace')),
                         ),
-                      ),
-                    ],
-                  ),
-                ],
+                      ],
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -2877,7 +2878,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
   }
 
   Future<_LocalCloudConflictChoice?> _showLocalCloudConflictDialog() {
-    return showDialog<_LocalCloudConflictChoice>(
+    return showMixroomFeedbackDialog<_LocalCloudConflictChoice>(
       context: context,
       barrierColor: Colors.black.withValues(alpha: 0.58),
       builder: (dialogContext) {
@@ -2932,7 +2933,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                               fontFamily: 'Pretendard',
                               color: Color(0xFFF4F4F4),
                               fontSize: 14.5,
-                              fontWeight: FontWeight.w700,
+                              fontWeight: FontWeight.w600,
                             ),
                           ),
                           const SizedBox(height: 3),
@@ -2960,75 +2961,79 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
           surfaceTintColor: Colors.transparent,
           shadowColor: Colors.transparent,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(30),
+            borderRadius: BorderRadius.circular(24),
           ),
           clipBehavior: Clip.antiAlias,
           elevation: 0,
           insetPadding: const EdgeInsets.symmetric(horizontal: 16),
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 430),
-            child: MixroomShellSurface(
-              radius: 30,
-              strong: true,
-              color: const Color.fromRGBO(244, 244, 244, 0.14),
-              padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    L10n.translate(dialogContext, 'Project versions differ'),
-                    style: const TextStyle(
-                      fontFamily: 'Pretendard',
-                      color: Color(0xFFF4F4F4),
-                      fontSize: 18,
-                      fontWeight: FontWeight.w700,
+            child: SingleChildScrollView(
+              child: MixroomFeedbackSurface(
+                radius: 24,
+                color: kMixroomFeedbackTint,
+                padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      L10n.translate(dialogContext, 'Project versions differ'),
+                      style: const TextStyle(
+                        fontFamily: 'Pretendard',
+                        color: Color(0xFFF4F4F4),
+                        fontSize: 18,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 7),
-                  Text(
-                    L10n.translate(
-                      dialogContext,
-                      'This project changed on this device and in the cloud.',
+                    const SizedBox(height: 7),
+                    Text(
+                      L10n.translate(
+                        dialogContext,
+                        'This project changed on this device and in the cloud.',
+                      ),
+                      style: TextStyle(
+                        fontFamily: 'Pretendard',
+                        color: Colors.white.withValues(alpha: 0.70),
+                        fontSize: 13,
+                        height: 1.35,
+                      ),
                     ),
-                    style: TextStyle(
-                      fontFamily: 'Pretendard',
-                      color: Colors.white.withValues(alpha: 0.70),
-                      fontSize: 13,
-                      height: 1.35,
+                    const SizedBox(height: 16),
+                    option(
+                      choice: _LocalCloudConflictChoice.keepDevice,
+                      icon: Icons.phone_iphone_rounded,
+                      title: 'Keep this device',
+                      subtitle: 'Open the copy on this device.',
                     ),
-                  ),
-                  const SizedBox(height: 16),
-                  option(
-                    choice: _LocalCloudConflictChoice.keepDevice,
-                    icon: Icons.phone_iphone_rounded,
-                    title: 'Keep this device',
-                    subtitle: 'Open the copy on this device.',
-                  ),
-                  const SizedBox(height: 10),
-                  option(
-                    choice: _LocalCloudConflictChoice.takeCloud,
-                    icon: Icons.cloud_download_rounded,
-                    title: 'Take the cloud version',
-                    subtitle: 'Replace this copy with the cloud version.',
-                  ),
-                  const SizedBox(height: 10),
-                  option(
-                    choice: _LocalCloudConflictChoice.keepBoth,
-                    icon: Icons.copy_all_rounded,
-                    title: 'Keep both',
-                    subtitle:
-                        'Save this copy as a second project, then open the cloud version.',
-                  ),
-                  const SizedBox(height: 14),
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: TextButton(
-                      onPressed: () => Navigator.of(dialogContext).pop(),
-                      child: Text(L10n.translate(dialogContext, 'Cancel')),
+                    const SizedBox(height: 10),
+                    option(
+                      choice: _LocalCloudConflictChoice.takeCloud,
+                      icon: Icons.cloud_download_rounded,
+                      title: 'Take the cloud version',
+                      subtitle: 'Replace this copy with the cloud version.',
                     ),
-                  ),
-                ],
+                    const SizedBox(height: 10),
+                    option(
+                      choice: _LocalCloudConflictChoice.keepBoth,
+                      icon: Icons.copy_all_rounded,
+                      title: 'Keep both',
+                      subtitle: 'Save this copy as a second project, then open the cloud version.',
+                    ),
+                    const SizedBox(height: 14),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: SizedBox(
+                        width: 160,
+                        child: MixroomFeedbackAction(
+                          onPressed: () => Navigator.of(dialogContext).pop(),
+                          color: kMixroomFeedbackNeutralTint,
+                          child: Text(L10n.translate(dialogContext, 'Cancel')),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -3047,7 +3052,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
   }
 
   Future<BundleAudioMode?> _chooseProjectBundleAudioMode() {
-    return showDialog<BundleAudioMode>(
+    return showMixroomFeedbackDialog<BundleAudioMode>(
       context: context,
       barrierColor: Colors.black.withValues(alpha: 0.58),
       builder: (dialogContext) {
@@ -3102,7 +3107,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                               fontFamily: 'Pretendard',
                               color: Color(0xFFF4F4F4),
                               fontSize: 14.5,
-                              fontWeight: FontWeight.w700,
+                              fontWeight: FontWeight.w600,
                             ),
                           ),
                           const SizedBox(height: 3),
@@ -3130,69 +3135,73 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
           surfaceTintColor: Colors.transparent,
           shadowColor: Colors.transparent,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(30),
+            borderRadius: BorderRadius.circular(24),
           ),
           clipBehavior: Clip.antiAlias,
           elevation: 0,
           insetPadding: const EdgeInsets.symmetric(horizontal: 16),
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 430),
-            child: MixroomShellSurface(
-              radius: 30,
-              strong: true,
-              color: const Color.fromRGBO(244, 244, 244, 0.14),
-              padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    L10n.translate(dialogContext, 'Project bundle format'),
-                    style: const TextStyle(
-                      fontFamily: 'Pretendard',
-                      color: Color(0xFFF4F4F4),
-                      fontSize: 18,
-                      fontWeight: FontWeight.w700,
+            child: SingleChildScrollView(
+              child: MixroomFeedbackSurface(
+                radius: 24,
+                color: kMixroomFeedbackTint,
+                padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      L10n.translate(dialogContext, 'Project bundle format'),
+                      style: const TextStyle(
+                        fontFamily: 'Pretendard',
+                        color: Color(0xFFF4F4F4),
+                        fontSize: 18,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 7),
-                  Text(
-                    L10n.translate(
-                      dialogContext,
-                      'Choose how audio should be packed into the .mixroom file.',
+                    const SizedBox(height: 7),
+                    Text(
+                      L10n.translate(
+                        dialogContext,
+                        'Choose how audio should be packed into the .mixroom file.',
+                      ),
+                      style: TextStyle(
+                        fontFamily: 'Pretendard',
+                        color: Colors.white.withValues(alpha: 0.70),
+                        fontSize: 13,
+                        height: 1.35,
+                      ),
                     ),
-                    style: TextStyle(
-                      fontFamily: 'Pretendard',
-                      color: Colors.white.withValues(alpha: 0.70),
-                      fontSize: 13,
-                      height: 1.35,
+                    const SizedBox(height: 16),
+                    option(
+                      mode: BundleAudioMode.flacLossless,
+                      icon: Icons.compress_rounded,
+                      title: 'Lossless FLAC',
+                      subtitle: 'Smaller file, keeps audio lossless, best for sharing.',
                     ),
-                  ),
-                  const SizedBox(height: 16),
-                  option(
-                    mode: BundleAudioMode.flacLossless,
-                    icon: Icons.compress_rounded,
-                    title: 'Lossless FLAC',
-                    subtitle:
-                        'Smaller file, keeps audio lossless, best for sharing.',
-                  ),
-                  const SizedBox(height: 10),
-                  option(
-                    mode: BundleAudioMode.preserveAsIs,
-                    icon: Icons.folder_copy_outlined,
-                    title: 'Original files',
-                    subtitle:
-                        'Keeps the current audio formats exactly as stored.',
-                  ),
-                  const SizedBox(height: 14),
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: TextButton(
-                      onPressed: () => Navigator.of(dialogContext).pop(),
-                      child: Text(L10n.translate(dialogContext, 'Cancel')),
+                    const SizedBox(height: 10),
+                    option(
+                      mode: BundleAudioMode.preserveAsIs,
+                      icon: Icons.folder_copy_outlined,
+                      title: 'Original files',
+                      subtitle:
+                          'Keeps the current audio formats exactly as stored.',
                     ),
-                  ),
-                ],
+                    const SizedBox(height: 14),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: SizedBox(
+                        width: 160,
+                        child: MixroomFeedbackAction(
+                          onPressed: () => Navigator.of(dialogContext).pop(),
+                          color: kMixroomFeedbackNeutralTint,
+                          child: Text(L10n.translate(dialogContext, 'Cancel')),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -3236,17 +3245,16 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     return _deleteSelectedProjects();
   }
 
-  Future<void> _showProjectTools() async {
-    final visibleEntries = _visibleEntries();
-    final selectableVisibleEntries = visibleEntries
-        .where((entry) {
-          if (!entry.isCloudProject) return true;
-          return _canSelectCloudProject(entry.cloudProject!);
-        })
+  bool _allVisibleProjectsSelected() {
+    final visibleEntries = _visibleEntries()
+        .where(
+          (entry) =>
+              !entry.isCloudProject ||
+              _canSelectCloudProject(entry.cloudProject!),
+        )
         .toList(growable: false);
-    final allVisibleSelected =
-        selectableVisibleEntries.isNotEmpty &&
-        selectableVisibleEntries.every((entry) {
+    return visibleEntries.isNotEmpty &&
+        visibleEntries.every((entry) {
           if (entry.isBundledDemo) {
             return _selectedBundledDemoAssetPaths.contains(
               entry.bundledDemo!.assetPath,
@@ -3263,222 +3271,132 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
             (project) => _selectedProjectPaths.contains(project.dir.path),
           );
         });
-    final selected = await _showAnchoredShellMenu<String>(
-      anchorKey: _projectToolsButtonKey,
-      width: 228,
-      estimatedHeight: 204,
-      child: Material(
-        color: Colors.transparent,
-        child: MixroomShellSurface(
-          radius: 28,
-          strong: true,
-          color: const Color.fromRGBO(244, 244, 244, 0.16),
-          padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                L10n.translate(context, 'Projects'),
-                style: const TextStyle(
-                  fontFamily: 'Pretendard',
-                  color: Colors.white,
-                  fontSize: 15,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(height: 8),
-              _ProjectToolAction(
-                icon: Icons.schedule_rounded,
-                label: L10n.translate(context, 'Sort by recent'),
-                onTap: () => Navigator.of(context).pop('sort_recent'),
-              ),
-              const SizedBox(height: 4),
-              _ProjectToolAction(
-                icon: Icons.sort_by_alpha_rounded,
-                label: L10n.translate(context, 'Sort alphabetically'),
-                onTap: () => Navigator.of(context).pop('sort_alpha'),
-              ),
-              const SizedBox(height: 4),
-              _ProjectToolAction(
-                icon: allVisibleSelected
-                    ? Icons.deselect_rounded
-                    : Icons.select_all_rounded,
-                label: L10n.translate(
-                  context,
-                  allVisibleSelected ? 'Clear selection' : 'Select all',
-                ),
-                onTap: selectableVisibleEntries.isEmpty
-                    ? null
-                    : () => Navigator.of(
-                        context,
-                      ).pop(allVisibleSelected ? 'clear' : 'select_all'),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-    switch (selected) {
-      case 'sort_recent':
-        setState(() => _sortMode = _ProjectSortMode.recent);
-        return;
-      case 'sort_alpha':
-        setState(() => _sortMode = _ProjectSortMode.alphabetical);
-        return;
-      case 'clear':
-        _clearSelection();
-        return;
-      case 'select_all':
-        _selectAllVisible();
-        return;
-    }
   }
 
-  Future<void> _showProjectItemMenu({
-    required GlobalKey anchorKey,
+  Widget _buildProjectItemMenu({
+    required Key key,
     required ProjectMeta project,
-  }) async {
-    final selected = await _showAnchoredShellMenu<String>(
-      anchorKey: anchorKey,
-      width: 216,
-      estimatedHeight: 332,
-      child: Material(
-        color: Colors.transparent,
-        child: MixroomShellSurface(
-          radius: 28,
-          strong: true,
-          color: const Color.fromRGBO(244, 244, 244, 0.16),
-          padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _ProjectToolAction(
-                icon: Icons.drive_file_rename_outline_rounded,
-                label: L10n.translate(context, 'Rename'),
-                onTap: () => Navigator.of(context).pop('rename'),
-              ),
-              const SizedBox(height: 4),
-              _ProjectToolAction(
-                icon: Icons.content_copy_rounded,
-                label: L10n.translate(context, 'Duplicate'),
-                onTap: () => Navigator.of(context).pop('duplicate'),
-              ),
-              const SizedBox(height: 4),
-              _ProjectToolAction(
-                icon: Icons.delete_outline_rounded,
-                label: L10n.translate(
-                  context,
-                  _cloudProjectForLocal(project) == null
-                      ? 'Delete'
-                      : 'Delete from Device',
-                ),
-                onTap: () => Navigator.of(context).pop('delete'),
-              ),
-              const SizedBox(height: 4),
-              _ProjectToolAction(
-                icon: Icons.history_rounded,
-                label: L10n.translate(context, 'Version History'),
-                onTap: () => Navigator.of(context).pop('version_history'),
-              ),
-              if (_cloudProjectsFeatureEnabled &&
-                  !projectIsFrozenMix(project)) ...[
-                const SizedBox(height: 4),
-                _ProjectToolAction(
-                  icon: Icons.cloud_upload_rounded,
-                  label: L10n.translate(
-                    context,
-                    !_hasCloudReference(project) ? 'Sync to Cloud' : 'Sync Now',
-                  ),
-                  onTap: () => Navigator.of(context).pop('sync_cloud'),
-                ),
-              ],
-              const SizedBox(height: 4),
-              _ProjectToolAction(
-                icon: Icons.download_rounded,
-                label: L10n.translate(context, 'Save (.mixroom)'),
-                onTap: () => Navigator.of(context).pop('save_mixroom'),
-              ),
-              const SizedBox(height: 4),
-              _ProjectToolAction(
-                icon: Icons.ios_share_rounded,
-                label: L10n.translate(context, 'Share (.mixroom)'),
-                onTap: () => Navigator.of(context).pop('share_mixroom'),
-              ),
-              const SizedBox(height: 4),
-              _ProjectToolAction(
-                icon: Icons.audio_file_outlined,
-                label: L10n.translate(context, 'Export to Audio'),
-                onTap: () => Navigator.of(context).pop('export_audio'),
-              ),
-            ],
-          ),
+  }) {
+    return _buildProjectOptionsMenu(
+      key: key,
+      actions: [
+        (
+          Icons.drive_file_rename_outline_rounded,
+          'Rename',
+          () => _handleCompactProjectMenuAction('rename', project),
         ),
-      ),
+        (
+          Icons.content_copy_rounded,
+          'Duplicate',
+          () => _handleCompactProjectMenuAction('duplicate', project),
+        ),
+        (
+          Icons.delete_outline_rounded,
+          _cloudProjectForLocal(project) == null
+              ? 'Delete'
+              : 'Delete from Device',
+          () => _handleCompactProjectMenuAction('delete', project),
+        ),
+        (
+          Icons.history_rounded,
+          'Version History',
+          () => _handleCompactProjectMenuAction('version_history', project),
+        ),
+        if (_cloudProjectsFeatureEnabled && !projectIsFrozenMix(project))
+          (
+            Icons.cloud_upload_rounded,
+            !_hasCloudReference(project) ? 'Sync to Cloud' : 'Sync Now',
+            () => _handleCompactProjectMenuAction('sync_cloud', project),
+          ),
+        (
+          Icons.download_rounded,
+          'Save (.mixroom)',
+          () => _handleCompactProjectMenuAction('save_mixroom', project),
+        ),
+        (
+          Icons.ios_share_rounded,
+          'Share (.mixroom)',
+          () => _handleCompactProjectMenuAction('share_mixroom', project),
+        ),
+        (
+          Icons.audio_file_outlined,
+          'Export to Audio',
+          () => _handleCompactProjectMenuAction('export_audio', project),
+        ),
+      ],
     );
-    if (selected == null) return;
-    await _handleCompactProjectMenuAction(selected, project);
   }
 
-  Future<void> _showCloudProjectItemMenu({
-    required GlobalKey anchorKey,
+  Widget _buildCloudProjectItemMenu({
+    required Key key,
     required CloudProjectAccessItem project,
-  }) async {
+  }) {
     final local = _localProjectForCloud(project);
-    final selected = await _showAnchoredShellMenu<String>(
-      anchorKey: anchorKey,
-      width: 228,
-      estimatedHeight: 196,
-      child: Material(
-        color: Colors.transparent,
-        child: MixroomShellSurface(
-          radius: 28,
-          strong: true,
-          color: const Color.fromRGBO(244, 244, 244, 0.16),
-          padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _ProjectToolAction(
-                icon: Icons.info_outline_rounded,
-                label: L10n.translate(context, 'View Details'),
-                onTap: () => Navigator.of(context).pop('details'),
-              ),
-              const SizedBox(height: 4),
-              _ProjectToolAction(
-                icon: local == null
-                    ? Icons.cloud_download_rounded
-                    : Icons.folder_open_rounded,
-                label: L10n.translate(
-                  context,
-                  local == null ? 'Download & Open' : 'Open',
-                ),
-                onTap: () => Navigator.of(context).pop('open'),
-              ),
-              if (_canDeleteCloudProject(project)) ...[
-                const SizedBox(height: 4),
-                _ProjectToolAction(
-                  icon: Icons.delete_outline_rounded,
-                  label: L10n.translate(context, 'Delete from Cloud'),
-                  onTap: () => Navigator.of(context).pop('delete_cloud'),
-                ),
-              ],
-            ],
-          ),
+    return _buildProjectOptionsMenu(
+      key: key,
+      actions: [
+        (
+          Icons.info_outline_rounded,
+          'View Details',
+          () => _showCloudProjectDetails(project),
         ),
+        (
+          local == null
+              ? Icons.cloud_download_rounded
+              : Icons.folder_open_rounded,
+          local == null ? 'Download & Open' : 'Open',
+          () => _openCloudProject(project),
+        ),
+        if (_canDeleteCloudProject(project))
+          (
+            Icons.delete_outline_rounded,
+            'Delete from Cloud',
+            () => _deleteCloudProject(project),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildProjectOptionsMenu({
+    required Key key,
+    required List<(IconData, String, Future<void> Function())> actions,
+  }) {
+    final desktop = MediaQuery.sizeOf(context).width >= 700;
+    return MixroomGlassMenuHost(
+      key: ValueKey<Key>(key),
+      builder: (context, controller, reduceMotion) => GlassMenu(
+        controller: controller,
+        interactionScale: reduceMotion ? 1 : 1.02,
+        stretch: reduceMotion ? 0 : 0.5,
+        key: key,
+        menuWidth: desktop ? 240 : 216,
+        quality: GlassQuality.standard,
+        menuBorderRadius: 24,
+        menuAlignment: GlassMenuAlignment.topRight,
+        autoAdjustToScreen: true,
+        menuPadding: const EdgeInsets.all(12),
+        settings: _kProjectToolsMenuGlassSettings,
+        triggerBuilder: (context, toggleMenu) =>
+            _ProjectMoreButton(onTap: toggleMenu),
+        items: [
+          for (final action in actions)
+            GlassMenuItem(
+              title: L10n.translate(context, action.$2),
+              icon: Icon(action.$1),
+              height: desktop ? 44 : 36,
+              iconSize: desktop ? 20 : 18,
+              iconColor: const Color(0xFFF4F4F4),
+              titleStyle: TextStyle(
+                fontFamily: 'Pretendard',
+                color: const Color(0xFFF4F4F4),
+                fontSize: desktop ? 14 : 12,
+                fontWeight: FontWeight.w400,
+              ),
+              onTap: () => unawaited(action.$3()),
+            ),
+        ],
       ),
     );
-    switch (selected) {
-      case 'details':
-        await _showCloudProjectDetails(project);
-        return;
-      case 'open':
-        await _openCloudProject(project);
-        return;
-      case 'delete_cloud':
-        await _deleteCloudProject(project);
-        return;
-    }
   }
 
   Future<void> _showCloudProjectDetails(CloudProjectAccessItem project) async {
@@ -3508,6 +3426,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     await showModalBottomSheet<void>(
       context: context,
       backgroundColor: Colors.transparent,
+      barrierColor: Colors.black.withValues(alpha: 0.58),
       isScrollControlled: true,
       builder: (sheetContext) {
         final bottomInset = MediaQuery.of(sheetContext).viewInsets.bottom;
@@ -3522,10 +3441,9 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                   maxWidth: 520,
                   maxHeight: 640,
                 ),
-                child: MixroomShellSurface(
-                  radius: 28,
-                  strong: true,
-                  color: const Color.fromRGBO(244, 244, 244, 0.16),
+                child: MixroomFeedbackSurface(
+                  radius: 24,
+                  color: kMixroomFeedbackTint,
                   padding: const EdgeInsets.fromLTRB(16, 16, 16, 18),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
@@ -3548,7 +3466,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                                 fontFamily: 'Pretendard',
                                 color: Colors.white,
                                 fontSize: 18,
-                                fontWeight: FontWeight.w700,
+                                fontWeight: FontWeight.w600,
                               ),
                             ),
                           ),
@@ -3556,6 +3474,8 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                           MixroomShellRoundButton(
                             size: 34,
                             iconExtent: 18,
+                            liquidGlass: true,
+                            fillColor: _kProjectLibraryControlGlassTint,
                             icon: const Icon(
                               Icons.close_rounded,
                               color: Colors.white,
@@ -3692,14 +3612,14 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
       await ProjectManager.duplicateProject(meta.dir);
       await _refresh();
       if (!mounted) return;
-      showAppSnackBar(
+      _showLibrarySnackBar(
         context,
         L10n.translate(context, 'Project duplicated'),
         tone: AppPopupTone.success,
       );
     } catch (e) {
       if (!mounted) return;
-      showAppSnackBar(
+      _showLibrarySnackBar(
         context,
         '${L10n.translate(context, 'Duplicate failed')}: $e',
         tone: AppPopupTone.error,
@@ -3725,7 +3645,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
         Navigator.of(context).pop();
       }
       if (!mounted) return;
-      showAppSnackBar(
+      _showLibrarySnackBar(
         context,
         '${L10n.translate(context, 'Export failed')}: $e',
         tone: AppPopupTone.error,
@@ -3749,7 +3669,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
       );
       if (!mounted || savedPath == null || savedPath.isEmpty) return;
 
-      showAppSnackBar(
+      _showLibrarySnackBar(
         context,
         L10n.translate(context, 'Project bundle saved'),
         tone: AppPopupTone.success,
@@ -3759,7 +3679,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
         Navigator.of(context).pop();
       }
       if (!mounted) return;
-      showAppSnackBar(
+      _showLibrarySnackBar(
         context,
         '${L10n.translate(context, 'Export failed')}: $e',
         tone: AppPopupTone.error,
@@ -3789,7 +3709,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
 
   Future<void> _syncProjectToCloud(ProjectMeta meta) async {
     if (projectIsFrozenMix(meta)) {
-      showAppSnackBar(
+      _showLibrarySnackBar(
         context,
         L10n.translate(
           context,
@@ -3802,7 +3722,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     final auth = context.read<AuthService>();
     final entitlement = context.read<EntitlementService>();
     if (!entitlement.areCloudProjectsEnabled) {
-      showAppSnackBar(
+      _showLibrarySnackBar(
         context,
         L10n.translate(context, 'Cloud projects are not available.'),
         tone: AppPopupTone.warning,
@@ -3810,7 +3730,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
       return;
     }
     if (!auth.isSignedIn) {
-      showAppSnackBar(
+      _showLibrarySnackBar(
         context,
         L10n.translate(context, 'Sign in to use cloud projects.'),
         tone: AppPopupTone.warning,
@@ -3820,8 +3740,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     if (!entitlement.canUseCapability(SubscriptionCapability.cloudProjects)) {
       _showUpgradeRequired(
         title: 'Upgrade to use cloud projects',
-        message:
-            'Cloud projects are available on Starter and higher plans. Upgrade to sync this project across devices.',
+        message: 'Cloud projects are available on Starter and higher plans. Upgrade to sync this project across devices.',
         icon: Icons.cloud_upload_outlined,
       );
       return;
@@ -3842,7 +3761,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     if (destination == null) return;
     if (!mounted) return;
     if (!destination.canWrite) {
-      showAppSnackBar(
+      _showLibrarySnackBar(
         context,
         L10n.translate(
           context,
@@ -3883,8 +3802,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
           title: quotaError.contains('storage')
               ? 'Upgrade for more cloud storage'
               : 'Upgrade for more cloud projects',
-          message:
-              'Your current plan has reached its cloud limit. Upgrade to Starter or higher for more cloud capacity.',
+          message: 'Your current plan has reached its cloud limit. Upgrade to Starter or higher for more cloud capacity.',
           icon: Icons.cloud_off_outlined,
         );
         return;
@@ -3898,7 +3816,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
           loadingOpen = false;
         }
         if (!mounted) return;
-        showAppSnackBar(
+        _showLibrarySnackBar(
           context,
           L10n.translate(
             context,
@@ -4017,14 +3935,14 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
       await entitlement.refreshAccountSurface(force: true);
       await _refresh(includeCloud: true);
       if (!mounted) return;
-      showAppSnackBar(
+      _showLibrarySnackBar(
         context,
         '${L10n.translate(context, 'Project synced to cloud')} • ${_localizedCloudDestinationLabel(destination)}',
         tone: AppPopupTone.success,
       );
     } catch (e) {
       if (!mounted) return;
-      showAppSnackBar(
+      _showLibrarySnackBar(
         context,
         '${L10n.translate(context, 'Cloud sync failed')}: ${_cleanCloudError(e)}',
         tone: AppPopupTone.error,
@@ -4043,7 +3961,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
 
   Future<void> _openCloudProject(CloudProjectAccessItem cloud) async {
     if (!_cloudProjectsFeatureEnabled) {
-      showAppSnackBar(
+      _showLibrarySnackBar(
         context,
         L10n.translate(context, 'Cloud projects are not available.'),
         tone: AppPopupTone.warning,
@@ -4114,7 +4032,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
 
   Future<void> _importAudioFileAsNewProject(File audioFile) async {
     if (!await audioFile.exists()) {
-      showAppSnackBar(
+      _showLibrarySnackBar(
         context,
         L10n.translate(context, 'File is unavailable.'),
         tone: AppPopupTone.error,
@@ -4197,7 +4115,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
         Navigator.of(context).pop();
       }
       if (!mounted) return;
-      showAppSnackBar(
+      _showLibrarySnackBar(
         context,
         '${L10n.translate(context, 'Import failed')}: $error',
         tone: AppPopupTone.error,
@@ -4208,7 +4126,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
   Future<void> _importProjectFromFile(String path) async {
     try {
       if (!path.toLowerCase().endsWith('.mixroom')) {
-        showAppSnackBar(
+        _showLibrarySnackBar(
           context,
           L10n.translate(context, 'Please select a .mixroom project file'),
           tone: AppPopupTone.warning,
@@ -4251,7 +4169,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
         Navigator.of(context).pop();
       }
       if (!mounted) return;
-      showAppSnackBar(
+      _showLibrarySnackBar(
         context,
         '${L10n.translate(context, 'Import failed')}: $e',
         tone: AppPopupTone.error,
@@ -4303,7 +4221,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
         Navigator.of(context).pop();
       }
       if (!mounted) return;
-      showAppSnackBar(
+      _showLibrarySnackBar(
         context,
         '${L10n.translate(context, 'Import failed')}: $e',
         tone: AppPopupTone.error,
@@ -4412,8 +4330,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     final confirmationMessage = _translatedCountMessage(
       '{count} cloud projects will be deleted from cloud storage. Local copies on this device will remain.',
       selectedProjects.length,
-      singularKey:
-          '1 cloud project will be deleted from cloud storage. Local copies on this device will remain.',
+      singularKey: '1 cloud project will be deleted from cloud storage. Local copies on this device will remain.',
     );
     final ok = await _showDeleteProjectsDialog(
       message: confirmationMessage,
@@ -4513,7 +4430,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
 
   Future<void> _deleteCloudProject(CloudProjectAccessItem cloud) async {
     if (!_cloudProjectsFeatureEnabled) {
-      showAppSnackBar(
+      _showLibrarySnackBar(
         context,
         L10n.translate(context, 'Cloud projects are not available.'),
         tone: AppPopupTone.warning,
@@ -4579,7 +4496,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
   }
 
   String _formatLastOpened(DateTime dateTime) {
-    return DateFormat('MMM d, h:mm a').format(dateTime.toLocal());
+    return DateFormat('yyyy.MM.dd HH:mm').format(dateTime.toLocal());
   }
 
   String _formatBytes(int bytes) {
@@ -4754,14 +4671,11 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
   Future<void> _showProjectVersionHistory(ProjectMeta project) async {
     final versions = await _projectVersionStore.listVersions(project.dir);
     if (!mounted) return;
-    if (versions.isEmpty) {
-      showAppSnackBar(context, L10n.translate(context, 'No versions yet.'));
-      return;
-    }
 
     await showModalBottomSheet<void>(
       context: context,
       backgroundColor: Colors.transparent,
+      barrierColor: Colors.black.withValues(alpha: 0.58),
       isScrollControlled: true,
       builder: (sheetContext) {
         final bottomInset = MediaQuery.of(sheetContext).viewInsets.bottom;
@@ -4776,10 +4690,9 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                   maxWidth: 520,
                   maxHeight: 560,
                 ),
-                child: MixroomShellSurface(
-                  radius: 28,
-                  strong: true,
-                  color: const Color.fromRGBO(244, 244, 244, 0.16),
+                child: MixroomFeedbackSurface(
+                  radius: 24,
+                  color: kMixroomFeedbackTint,
                   padding: const EdgeInsets.fromLTRB(16, 16, 16, 18),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
@@ -4800,7 +4713,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                                 fontFamily: 'Pretendard',
                                 color: Colors.white,
                                 fontSize: 18,
-                                fontWeight: FontWeight.w700,
+                                fontWeight: FontWeight.w600,
                               ),
                             ),
                           ),
@@ -4808,6 +4721,8 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                           MixroomShellRoundButton(
                             size: 34,
                             iconExtent: 18,
+                            liquidGlass: true,
+                            fillColor: _kProjectLibraryControlGlassTint,
                             icon: const Icon(
                               Icons.close_rounded,
                               color: Colors.white,
@@ -4819,44 +4734,64 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                       ),
                       const SizedBox(height: 12),
                       Flexible(
-                        child: ListView.separated(
-                          shrinkWrap: true,
-                          itemCount: versions.length + 1,
-                          separatorBuilder: (_, __) =>
-                              const SizedBox(height: 8),
-                          itemBuilder: (context, index) {
-                            if (index == 0) {
-                              return _ProjectVersionHistoryRow(
-                                title: L10n.translate(sheetContext, 'Current'),
-                                subtitle:
-                                    '${L10n.translate(sheetContext, 'Current project')} • ${_formatCurrentProjectTimestamp(project)}',
-                                actionLabel: L10n.translate(
-                                  sheetContext,
-                                  'Current',
+                        child: versions.isEmpty
+                            ? Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 24,
                                 ),
-                                onAction: null,
-                              );
-                            }
-                            final version = versions[index - 1];
-                            return _ProjectVersionHistoryRow(
-                              title: _formatProjectVersionTimestamp(
-                                version.createdAt,
+                                child: Text(
+                                  L10n.translate(
+                                    sheetContext,
+                                    'No versions yet.',
+                                  ),
+                                  textAlign: TextAlign.center,
+                                  style: kMixroomFeedbackBodyStyle,
+                                ),
+                              )
+                            : ListView.separated(
+                                shrinkWrap: true,
+                                itemCount: versions.length + 1,
+                                separatorBuilder: (_, __) =>
+                                    const SizedBox(height: 8),
+                                itemBuilder: (context, index) {
+                                  if (index == 0) {
+                                    return _ProjectVersionHistoryRow(
+                                      title: L10n.translate(
+                                        sheetContext,
+                                        'Current',
+                                      ),
+                                      subtitle:
+                                          '${L10n.translate(sheetContext, 'Current project')} • ${_formatCurrentProjectTimestamp(project)}',
+                                      actionLabel: L10n.translate(
+                                        sheetContext,
+                                        'Current',
+                                      ),
+                                      onAction: null,
+                                    );
+                                  }
+                                  final version = versions[index - 1];
+                                  return _ProjectVersionHistoryRow(
+                                    title: _formatProjectVersionTimestamp(
+                                      version.createdAt,
+                                    ),
+                                    subtitle:
+                                        '${_formatProjectVersionReason(version.reason)} • ${_formatBytes(version.sizeBytes)}',
+                                    actionLabel: L10n.translate(
+                                      sheetContext,
+                                      'Restore Copy',
+                                    ),
+                                    onAction: () {
+                                      Navigator.of(sheetContext).pop();
+                                      unawaited(
+                                        _restoreProjectVersion(
+                                          project,
+                                          version,
+                                        ),
+                                      );
+                                    },
+                                  );
+                                },
                               ),
-                              subtitle:
-                                  '${_formatProjectVersionReason(version.reason)} • ${_formatBytes(version.sizeBytes)}',
-                              actionLabel: L10n.translate(
-                                sheetContext,
-                                'Restore Copy',
-                              ),
-                              onAction: () {
-                                Navigator.of(sheetContext).pop();
-                                unawaited(
-                                  _restoreProjectVersion(project, version),
-                                );
-                              },
-                            );
-                          },
-                        ),
                       ),
                     ],
                   ),
@@ -4894,7 +4829,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
       }
       await _refresh(showBlockingLoader: false);
       if (!mounted) return;
-      showAppSnackBar(
+      _showLibrarySnackBar(
         context,
         L10n.translate(context, 'Restored project copy created.'),
       );
@@ -4903,7 +4838,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
       if (Navigator.of(context).canPop()) {
         Navigator.of(context).pop();
       }
-      showAppSnackBar(
+      _showLibrarySnackBar(
         context,
         '${L10n.translate(context, 'Restore failed')}: $error',
         tone: AppPopupTone.error,
@@ -4981,11 +4916,23 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     final cloudStatus = cloudLinked
         ? _localCloudStatus(project, cloud, syncInProgress: cloudInFlight)
         : null;
-    final localSubtitle = expandable
-        ? L10n.translate(context, 'Original · Frozen mix')
-        : '${L10n.translate(context, 'Last opened')} : ${_formatLastOpened(project.lastOpenedAt)}';
-    final openedSubtitle =
-        '${L10n.translate(context, 'Last opened')} : ${_formatLastOpened(group.sortOpenedAt)}';
+    final cloudLocation = cloudLinked
+        ? _localCloudLocationLabel(project, cloud)
+        : null;
+    final lastOpenedSubtitle =
+        '${L10n.translate(context, 'Last opened')} : ${_formatLastOpened(project.lastOpenedAt)}';
+    final tileStatus = cloudStatus == null
+        ? null
+        : _ProjectTileStatus(
+            label: cloudStatus.statusLabel,
+            icon: cloudStatus.icon,
+            color: cloudStatus.color.withValues(alpha: 0.88),
+          );
+    final accessibilitySubtitle = <String>[
+      lastOpenedSubtitle,
+      if (tileStatus != null) tileStatus.label,
+      if (cloudLocation != null && cloudLocation.isNotEmpty) cloudLocation,
+    ].join(' • ');
     final keyToken = _projectActionKeyToken(
       '${project.name}_${project.projectId}',
     );
@@ -5009,14 +4956,14 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     return Semantics(
       button: true,
       enabled: true,
-      label:
-          'Open project ${project.name}, $localSubtitle${cloudLinked ? ', ${cloudStatus!.label}' : ''}',
+      label: 'Open project ${project.name}, $accessibilitySubtitle',
       child: ExcludeSemantics(
         child: Material(
           color: Colors.transparent,
           borderRadius: BorderRadius.circular(24),
-          clipBehavior: Clip.antiAlias,
+          clipBehavior: Clip.none,
           child: InkWell(
+            borderRadius: BorderRadius.circular(24),
             onLongPress: () => _toggleFamilySelection(group),
             onTap: handleTileTap,
             splashFactory: InkRipple.splashFactory,
@@ -5025,11 +4972,11 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
             overlayColor: WidgetStateProperty.resolveWith<Color?>(
               _projectTileOverlayColor,
             ),
-            child: MixroomShellSurface(
-              padding: const EdgeInsets.fromLTRB(18, 16, 12, 16),
+            child: _ProjectTileGlassSurface(
+              padding: _kProjectTilePadding,
               color: selected
-                  ? const Color.fromRGBO(193, 221, 249, 0.34)
-                  : const Color.fromRGBO(244, 244, 244, 0.30),
+                  ? _kProjectLibrarySelectedGlassTint
+                  : _kProjectLibraryGlassTint,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -5040,97 +4987,40 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    project.name,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontFamily: 'Pretendard',
-                                      color: Color(0xFFF4F4F4),
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w600,
-                                      height: 22 / 15,
-                                    ),
-                                  ),
-                                ),
-                                if (cloudLinked) ...[
-                                  const SizedBox(width: 8),
-                                  _buildLocalCloudStatusIcon(cloudStatus!),
-                                ],
-                              ],
+                            _ProjectTileHeader(
+                              title: project.name,
+                              status: tileStatus,
                             ),
-                            const SizedBox(height: 8),
+                            const SizedBox(height: 4),
                             Container(
                               height: 1,
-                              color: Colors.white.withValues(alpha: 0.22),
+                              color: Colors.white.withValues(alpha: 0.20),
                             ),
-                            const SizedBox(height: 8),
-                            Text(
-                              localSubtitle,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontFamily: 'Pretendard',
-                                color: Colors.white.withValues(alpha: 0.80),
-                                fontSize: 12,
-                                height: 22 / 12,
-                              ),
+                            const SizedBox(height: 4),
+                            _ProjectTileMetadata(
+                              primary: lastOpenedSubtitle,
+                              trailing: cloudLocation,
                             ),
-                            if (expandable) ...[
-                              const SizedBox(height: 2),
-                              Text(
-                                openedSubtitle,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontFamily: 'Pretendard',
-                                  color: Colors.white.withValues(alpha: 0.62),
-                                  fontSize: 11,
-                                  height: 17 / 11,
-                                ),
-                              ),
-                            ],
-                            if (cloudLinked) ...[
-                              const SizedBox(height: 2),
-                              Text(
-                                cloudStatus!.label,
-                                softWrap: true,
-                                style: TextStyle(
-                                  fontFamily: 'Pretendard',
-                                  color: Colors.white.withValues(alpha: 0.62),
-                                  fontSize: 11,
-                                  height: 17 / 11,
-                                ),
-                              ),
-                            ],
                           ],
                         ),
                       ),
                       const SizedBox(width: 8),
                       if (_selectionMode)
                         Padding(
-                          padding: const EdgeInsets.only(top: 12),
-                          child: selected
-                              ? SvgPicture.asset(
-                                  kMixroomShellCheckboxCheckedAsset,
-                                  width: 22,
-                                  height: 22,
-                                )
-                              : Container(
-                                  width: 22,
-                                  height: 22,
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    border: Border.all(
-                                      color: Colors.white.withValues(
-                                        alpha: 0.6,
-                                      ),
-                                    ),
-                                  ),
-                                ),
+                          padding: const EdgeInsets.only(top: 5),
+                          child: SizedBox(
+                            width: 40,
+                            height: 40,
+                            child: Center(
+                              child: SvgPicture.asset(
+                                selected
+                                    ? _kProjectTileSelectedAsset
+                                    : _kProjectTileUnselectedAsset,
+                                width: 23,
+                                height: 23,
+                              ),
+                            ),
+                          ),
                         )
                       else if (cloudInFlight)
                         const Padding(
@@ -5149,6 +5039,8 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                               MixroomShellRoundButton(
                                 size: 40,
                                 iconExtent: 18,
+                                liquidGlass: true,
+                                fillColor: _kProjectLibraryControlGlassTint,
                                 icon: AnimatedRotation(
                                   turns: expanded ? 0.5 : 0,
                                   duration: expandDuration,
@@ -5286,30 +5178,8 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     required String keyToken,
     required bool compact,
   }) {
-    if (compact) {
-      final anchorKey = GlobalObjectKey('project_actions_$keyToken');
-      return MixroomShellRoundButton(
-        key: anchorKey,
-        size: 40,
-        iconExtent: 18,
-        icon: const Icon(
-          Icons.more_horiz_rounded,
-          color: Colors.white,
-          size: 22,
-        ),
-        onTap: () =>
-            _showProjectItemMenu(anchorKey: anchorKey, project: project),
-      );
-    }
-
     final anchorKey = GlobalObjectKey('project_actions_$keyToken');
-    return MixroomShellRoundButton(
-      key: anchorKey,
-      size: 40,
-      iconExtent: 18,
-      icon: const Icon(Icons.more_horiz_rounded, color: Colors.white, size: 22),
-      onTap: () => _showProjectItemMenu(anchorKey: anchorKey, project: project),
-    );
+    return _buildProjectItemMenu(key: anchorKey, project: project);
   }
 
   void _showProjectLimitDialog() {
@@ -5319,8 +5189,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
         showAppUpgradeDialog(
           context: context,
           title: 'Upgrade for more projects',
-          message:
-              'Free includes 10 local projects. Export or delete one, or upgrade for more.',
+          message: 'Free includes 10 local projects. Export or delete one, or upgrade for more.',
           icon: Icons.folder_off_outlined,
           onUpgrade: widget.onUpgradeRequested,
         ),
@@ -5437,7 +5306,9 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
               borderRadius: BorderRadius.circular(10),
               onTap: () => _setCloudSyncMode(mode),
               child: AnimatedContainer(
-                duration: const Duration(milliseconds: 160),
+                duration: MediaQuery.disableAnimationsOf(context)
+                    ? Duration.zero
+                    : const Duration(milliseconds: 160),
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
                   color: selected
@@ -5577,7 +5448,8 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     return MixroomShellSurface(
       radius: 20,
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      color: const Color.fromRGBO(244, 244, 244, 0.16),
+      liquidGlass: true,
+      color: _kProjectLibraryControlGlassTint,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -5640,8 +5512,9 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                       const SizedBox(height: 3),
                       Text(
                         _cloudError!,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                        // Recovery instructions must remain readable on phones
+                        // and at larger text scales, not end in an ellipsis.
+                        softWrap: true,
                         style: TextStyle(
                           fontFamily: 'Pretendard',
                           color: Colors.white.withValues(alpha: 0.68),
@@ -5739,14 +5612,29 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     final canCreate = _projects.length < _localProjectLimit();
     final hasSearchQuery = _searchController.text.trim().isNotEmpty;
     final searchFocused = _searchFocusNode.hasFocus;
+    final reduceSelectionMotion = MediaQuery.disableAnimationsOf(context);
     final showSearchClear = searchFocused || hasSearchQuery;
     final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
     final useSideRail = mixroomUsesSideRailNavigation(context);
+    final useDesktopProjectToolsSizing =
+        Platform.isMacOS || Platform.isWindows || Platform.isLinux;
+    final projectToolsMenuWidth = useDesktopProjectToolsSizing ? 216.0 : 194.0;
+    final projectToolsMenuRadius = useDesktopProjectToolsSizing ? 28.0 : 24.0;
+    final projectToolsItemHeight = useDesktopProjectToolsSizing ? 38.0 : 32.0;
+    final projectToolsIconSize = useDesktopProjectToolsSizing ? 18.0 : 16.0;
+    final projectToolsTextStyle = TextStyle(
+      fontFamily: 'Pretendard',
+      color: const Color(0xFFF4F4F4),
+      fontSize: useDesktopProjectToolsSizing ? 14 : 12,
+      fontWeight: FontWeight.w400,
+      height: useDesktopProjectToolsSizing ? 18 / 14 : 15 / 12,
+    );
     final dockOverlayBottom = useSideRail
         ? 0.0
         : mixroomShellDockBottomInset(context) + kMixroomMainDockHeight;
-    final listBottomBaseline = dockOverlayBottom + (useSideRail ? 28 : 14);
     final floatingControlsBottom = dockOverlayBottom + (useSideRail ? 28 : 14);
+    const floatingControlsHeight = 48.0;
+    const floatingControlsGap = 16.0;
     final pageMaxWidth = useSideRail ? 940.0 : 980.0;
     final pageHorizontalPadding = useSideRail
         ? _kProjectLibrarySideRailInset
@@ -5762,7 +5650,8 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
       backgroundColor: Colors.transparent,
       body: Stack(
         children: [
-          const Positioned.fill(child: MixroomShellBackground()),
+          if (widget.showBackground)
+            const Positioned.fill(child: MixroomFigmaHomeBackground()),
           SafeArea(
             bottom: false,
             child: AppResponsiveBody(
@@ -5772,7 +5661,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                 pageHorizontalPadding,
                 pageTopPadding,
                 pageHorizontalPadding,
-                listBottomBaseline + 64,
+                widget.demoOnly ? 0 : floatingControlsBottom,
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -5788,8 +5677,12 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                           child: MixroomShellRoundButton(
                             key: const ValueKey('demo_view_toggle'),
                             size: 44,
+                            liquidGlass: true,
+                            fillColor: _kProjectLibraryControlGlassTint,
                             icon: AnimatedSwitcher(
-                              duration: const Duration(milliseconds: 180),
+                              duration: reduceSelectionMotion
+                                  ? Duration.zero
+                                  : const Duration(milliseconds: 180),
                               child: Icon(
                                 _demoTileView
                                     ? Icons.view_list_rounded
@@ -5848,94 +5741,327 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                       ],
                     )
                   else
-                    Row(
-                      children: [
-                        MixroomShellRoundButton(
-                          key: _projectToolsButtonKey,
-                          size: 44,
-                          iconExtent: 17,
-                          assetPath: kMixroomShellFilterAsset,
-                          onTap: _showProjectTools,
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: MixroomShellSegmentedControl<int>(
-                            value: selectedLibraryTab.index,
-                            options: visibleLibraryOptions,
-                            labelBuilder: (value) => L10n.translate(
-                              context,
-                              value == 0
-                                  ? 'On Device'
-                                  : value == 1
-                                  ? 'Cloud'
-                                  : 'Demo Projects',
-                            ),
-                            onChanged: (value) => _setLibraryTab(
-                              value == 0
-                                  ? _ProjectLibraryTab.yourProjects
-                                  : value == 1
-                                  ? _ProjectLibraryTab.cloudProjects
-                                  : _ProjectLibraryTab.demoProjects,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        MixroomShellRoundButton(
-                          key: const ValueKey('projects_selection_toggle'),
-                          size: 44,
-                          active: _selectionMode,
-                          icon: Icon(
-                            _selectionMode
-                                ? Icons.close_rounded
-                                : Icons.checklist_rounded,
-                            color: const Color(0xFFF4F4F4),
-                            size: _selectionMode ? 22 : 21,
-                          ),
-                          onTap: _toggleSelectionMode,
-                        ),
-                      ],
-                    ),
-                  if (_selectionMode) ...[
-                    const SizedBox(height: 12),
-                    MixroomShellSurface(
-                      radius: 24,
+                    Padding(
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 12,
+                        horizontal: _kProjectLibraryPageHorizontalGutter,
                       ),
-                      color: const Color.fromRGBO(244, 244, 244, 0.18),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              '$_selectedEntryCount ${L10n.translate(context, 'Projects')}',
-                              style: const TextStyle(
-                                fontFamily: 'Pretendard',
-                                color: Color(0xFFF4F4F4),
-                                fontSize: 15,
-                                fontWeight: FontWeight.w600,
+                      // The toolbar (including the morphing sort menu) is app
+                      // content, not native titlebar drag space.
+                      child: EditorWindowDragExclusion(
+                        child: Row(
+                          children: [
+                            MixroomGlassMenuHost(
+                              builder: (context, controller, reduceMotion) =>
+                                  GlassMenu(
+                                    controller: controller,
+                                    interactionScale: reduceMotion ? 1 : 1.02,
+                                    stretch: reduceMotion ? 0 : 0.5,
+                                    menuWidth: projectToolsMenuWidth,
+                                    menuBorderRadius: projectToolsMenuRadius,
+                                    menuAlignment: GlassMenuAlignment.topLeft,
+                                    autoAdjustToScreen: true,
+                                    menuPadding: const EdgeInsets.all(12),
+                                    settings: _kProjectToolsMenuGlassSettings,
+                                    triggerBuilder: (context, toggleMenu) =>
+                                        Semantics(
+                                          button: true,
+                                          label: L10n.translate(
+                                            context,
+                                            'Project options',
+                                          ),
+                                          child: MixroomShellRoundButton(
+                                            key: const ValueKey(
+                                              'project-tools-button',
+                                            ),
+                                            assetPath: kMixroomShellFilterAsset,
+                                            size: 48,
+                                            icon: SvgPicture.asset(
+                                              kMixroomShellFilterAsset,
+                                              width: 18,
+                                              height: 12,
+                                            ),
+                                            liquidGlass: true,
+                                            fillColor:
+                                                _kProjectLibraryControlGlassTint,
+                                            onTap: toggleMenu,
+                                          ),
+                                        ),
+                                    items: [
+                                      GlassMenuItem(
+                                        key: const ValueKey(
+                                          'project-sort-recent',
+                                        ),
+                                        title: L10n.translate(
+                                          context,
+                                          'Sort by recent',
+                                        ),
+                                        icon: SvgPicture.asset(
+                                          _kProjectSortRecentAsset,
+                                          width: projectToolsIconSize,
+                                          height: projectToolsIconSize,
+                                        ),
+                                        height: projectToolsItemHeight,
+                                        iconSize: projectToolsIconSize,
+                                        iconColor: const Color(0xFFF4F4F4),
+                                        titleStyle: projectToolsTextStyle,
+                                        onTap: () => setState(
+                                          () => _sortMode =
+                                              _ProjectSortMode.recent,
+                                        ),
+                                      ),
+                                      GlassMenuItem(
+                                        key: const ValueKey(
+                                          'project-sort-alphabetical',
+                                        ),
+                                        title: L10n.translate(
+                                          context,
+                                          'Sort alphabetically',
+                                        ),
+                                        icon: SvgPicture.asset(
+                                          _kProjectSortAlphabeticalAsset,
+                                          width: projectToolsIconSize,
+                                          height:
+                                              projectToolsIconSize *
+                                              17.2308 /
+                                              16,
+                                        ),
+                                        height: projectToolsItemHeight,
+                                        iconSize: projectToolsIconSize,
+                                        iconColor: const Color(0xFFF4F4F4),
+                                        titleStyle: projectToolsTextStyle,
+                                        onTap: () => setState(
+                                          () => _sortMode =
+                                              _ProjectSortMode.alphabetical,
+                                        ),
+                                      ),
+                                      GlassMenuItem(
+                                        key: const ValueKey(
+                                          'project-select-all',
+                                        ),
+                                        title: L10n.translate(
+                                          context,
+                                          _allVisibleProjectsSelected()
+                                              ? 'Clear selection'
+                                              : 'Select all',
+                                        ),
+                                        icon: SvgPicture.asset(
+                                          _kProjectSelectAllAsset,
+                                          width: projectToolsIconSize,
+                                          height: projectToolsIconSize,
+                                        ),
+                                        height: projectToolsItemHeight,
+                                        iconSize: projectToolsIconSize,
+                                        iconColor: const Color(0xFFF4F4F4),
+                                        titleStyle: projectToolsTextStyle,
+                                        onTap: _allVisibleProjectsSelected()
+                                            ? _clearSelection
+                                            : _selectAllVisible,
+                                      ),
+                                    ],
+                                  ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: MixroomShellSegmentedControl<int>(
+                                value: selectedLibraryTab.index,
+                                options: visibleLibraryOptions,
+                                labelBuilder: (value) => L10n.translate(
+                                  context,
+                                  value == 0
+                                      ? 'On Device'
+                                      : value == 1
+                                      ? 'Cloud'
+                                      : 'Demo Projects',
+                                ),
+                                onChanged: (value) => _setLibraryTab(
+                                  value == 0
+                                      ? _ProjectLibraryTab.yourProjects
+                                      : value == 1
+                                      ? _ProjectLibraryTab.cloudProjects
+                                      : _ProjectLibraryTab.demoProjects,
+                                ),
+                                liquidGlass: true,
                               ),
                             ),
-                          ),
-                          TextButton(
-                            key: const ValueKey('projects_selection_cancel'),
-                            onPressed: _clearSelection,
-                            child: Text(L10n.translate(context, 'Cancel')),
-                          ),
-                          const SizedBox(width: 4),
-                          ElevatedButton(
-                            key: const ValueKey('projects_selection_delete'),
-                            onPressed: _deleteSelectedEntries,
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: const Color(0xFF56708F),
-                              foregroundColor: Colors.white,
+                            const SizedBox(width: 10),
+                            TooltipVisibility(
+                              visible: false,
+                              child: Semantics(
+                                tooltip: L10n.translate(
+                                  context,
+                                  _selectionMode ? 'Cancel' : 'Select',
+                                ),
+                                child: Tooltip(
+                                  message: L10n.translate(
+                                    context,
+                                    _selectionMode ? 'Cancel' : 'Select',
+                                  ),
+                                  child: TweenAnimationBuilder<Color?>(
+                                    tween: ColorTween(
+                                      end: _selectionMode
+                                          ? const Color.fromRGBO(
+                                              244,
+                                              244,
+                                              244,
+                                              0.60,
+                                            )
+                                          : const Color.fromRGBO(
+                                              244,
+                                              244,
+                                              244,
+                                              0.20,
+                                            ),
+                                    ),
+                                    duration: reduceSelectionMotion
+                                        ? Duration.zero
+                                        : const Duration(milliseconds: 180),
+                                    curve: Curves.easeOutCubic,
+                                    builder: (context, fillColor, _) => DecoratedBox(
+                                      position: DecorationPosition.foreground,
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        border: Border.all(
+                                          color: _selectionMode
+                                              ? const Color.fromRGBO(
+                                                  244,
+                                                  244,
+                                                  244,
+                                                  0.22,
+                                                )
+                                              : Colors.transparent,
+                                          width: 0.8,
+                                        ),
+                                      ),
+                                      child: MixroomShellRoundButton(
+                                        key: ValueKey(
+                                          _selectionMode
+                                              ? 'projects_selection_cancel'
+                                              : 'projects_selection_toggle',
+                                        ),
+                                        size: 48,
+                                        active: _selectionMode,
+                                        liquidGlass: true,
+                                        fillColor: fillColor,
+                                        icon: AnimatedSwitcher(
+                                          duration: reduceSelectionMotion
+                                              ? Duration.zero
+                                              : const Duration(
+                                                  milliseconds: 180,
+                                                ),
+                                          switchInCurve: Curves.easeOutCubic,
+                                          switchOutCurve: Curves.easeInCubic,
+                                          transitionBuilder:
+                                              (child, animation) =>
+                                                  FadeTransition(
+                                                    opacity: animation,
+                                                    child: ScaleTransition(
+                                                      scale: Tween<double>(
+                                                        begin: 0.88,
+                                                        end: 1,
+                                                      ).animate(animation),
+                                                      child: child,
+                                                    ),
+                                                  ),
+                                          child: _selectionMode
+                                              ? Transform.rotate(
+                                                  key: const ValueKey(
+                                                    'project-selection-cancel',
+                                                  ),
+                                                  angle: 0.7853981633974483,
+                                                  child: SvgPicture.asset(
+                                                    _kProjectSelectionCloseAsset,
+                                                    width: 21.7993,
+                                                    height: 21.7993,
+                                                  ),
+                                                )
+                                              : SvgPicture.asset(
+                                                  _kProjectSelectionCheckAsset,
+                                                  key: const ValueKey(
+                                                    'project-selection-enter',
+                                                  ),
+                                                  width: 20,
+                                                  height: 15,
+                                                ),
+                                        ),
+                                        onTap: _toggleSelectionMode,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
                             ),
-                            child: Text(L10n.translate(context, 'Delete')),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
-                  ],
+                  AnimatedSwitcher(
+                    duration: reduceSelectionMotion
+                        ? Duration.zero
+                        : const Duration(milliseconds: 200),
+                    switchInCurve: Curves.easeOutCubic,
+                    switchOutCurve: Curves.easeInCubic,
+                    transitionBuilder: (child, animation) => SizeTransition(
+                      sizeFactor: animation,
+                      alignment: Alignment.topCenter,
+                      child: FadeTransition(opacity: animation, child: child),
+                    ),
+                    child: _selectionMode
+                        ? Padding(
+                            key: const ValueKey('project-selection-actions'),
+                            padding: const EdgeInsets.only(top: 20),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal:
+                                    _kProjectLibraryPageHorizontalGutter,
+                              ),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: MixroomShellSurface(
+                                      radius: 24,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 23,
+                                        vertical: 13,
+                                      ),
+                                      liquidGlass: true,
+                                      color: _kProjectLibraryControlGlassTint,
+                                      child: Text(
+                                        '$_selectedEntryCount ${L10n.translate(context, 'Projects')}',
+                                        style: const TextStyle(
+                                          fontFamily: 'Pretendard',
+                                          color: Color(0xFFF4F4F4),
+                                          fontSize: 15,
+                                          fontWeight: FontWeight.w400,
+                                          height: 22 / 15,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  TooltipVisibility(visible: false, child: Semantics(tooltip: L10n.translate(context, 'Delete'), child: Tooltip(
+                                    message: L10n.translate(context, 'Delete'),
+                                    child: MixroomShellRoundButton(
+                                      key: const ValueKey(
+                                        'projects_selection_delete',
+                                      ),
+                                      assetPath: _kProjectSelectionTrashAsset,
+                                      iconExtent: 18,
+                                      liquidGlass: true,
+                                      fillColor:
+                                          _kProjectLibraryControlGlassTint,
+                                      onTap: _selectedEntryCount == 0
+                                          ? null
+                                          : _deleteSelectedEntries,
+                                    ),
+                                  ))),
+                                ],
+                              ),
+                            ),
+                          )
+                        : const SizedBox.shrink(
+                            key: ValueKey('project-selection-actions-hidden'),
+                          ),
+                  ),
                   Expanded(
                     child: PageView.builder(
                       controller: _libraryPageController,
@@ -6018,729 +6144,529 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                                 builder: (context, constraints) {
                                   final useCompactProjectMenus =
                                       constraints.maxWidth < 520;
-                                  return _ProjectListBottomFade(
-                                    controller: _libraryScrollControllers[tab]!,
-                                    child: ListView.separated(
-                                      key: ValueKey<String>(
-                                        'projects_list_${tab.name}',
-                                      ),
-                                      controller:
-                                          _libraryScrollControllers[tab],
-                                      itemCount: visibleEntries.length,
-                                      separatorBuilder: (_, __) =>
-                                          const SizedBox(height: 14),
-                                      itemBuilder: (_, i) {
-                                        final entry = visibleEntries[i];
-                                        if (entry.isBundledDemo) {
-                                          final demo = entry.bundledDemo!;
-                                          final selected =
-                                              _isBundledDemoSelected(demo);
-                                          if (widget.demoOnly &&
-                                              _demoTileView) {
-                                            return _DemoProjectTile(
-                                              demo: demo,
-                                              onTap: () =>
-                                                  _importBundledDemoAndOpen(
-                                                    demo,
-                                                  ),
-                                            );
-                                          }
-                                          return Semantics(
-                                            button: true,
-                                            enabled: true,
-                                            label:
-                                                'Open demo project ${demo.name}',
-                                            child: ExcludeSemantics(
-                                              child: Material(
-                                                color: Colors.transparent,
+                                  // Non-overlapping tiles can reuse one blur
+                                  // input; floating controls stay outside.
+                                  return BackdropGroup(child: ListView.separated(
+                                    padding: const EdgeInsets.only(
+                                      bottom:
+                                          floatingControlsHeight +
+                                          floatingControlsGap,
+                                    ),
+                                    key: ValueKey<String>(
+                                      'projects_list_${tab.name}',
+                                    ),
+                                    controller: _libraryScrollControllers[tab],
+                                    itemCount: visibleEntries.length,
+                                    separatorBuilder: (_, __) =>
+                                        const SizedBox(height: 10),
+                                    itemBuilder: (_, i) {
+                                      final entry = visibleEntries[i];
+                                      if (entry.isBundledDemo) {
+                                        final demo = entry.bundledDemo!;
+                                        final selected = _isBundledDemoSelected(
+                                          demo,
+                                        );
+                                        if (widget.demoOnly && _demoTileView) {
+                                          return _DemoProjectTile(
+                                            demo: demo,
+                                            onTap: () =>
+                                                _importBundledDemoAndOpen(demo),
+                                          );
+                                        }
+                                        return Semantics(
+                                          button: true,
+                                          enabled: true,
+                                          label:
+                                              'Open demo project ${demo.name}',
+                                          child: ExcludeSemantics(
+                                            child: Material(
+                                              color: Colors.transparent,
+                                              borderRadius:
+                                                  BorderRadius.circular(24),
+                                              clipBehavior: Clip.none,
+                                              child: InkWell(
                                                 borderRadius:
                                                     BorderRadius.circular(24),
-                                                clipBehavior: Clip.antiAlias,
-                                                child: InkWell(
-                                                  onLongPress: () =>
-                                                      _toggleBundledDemoSelection(
-                                                        demo,
-                                                      ),
-                                                  onTap: () {
-                                                    if (_selectionMode) {
-                                                      _toggleBundledDemoSelection(
-                                                        demo,
-                                                      );
-                                                      return;
-                                                    }
-                                                    _importBundledDemoAndOpen(
+                                                onLongPress: () =>
+                                                    _toggleBundledDemoSelection(
+                                                      demo,
+                                                    ),
+                                                onTap: () {
+                                                  if (_selectionMode) {
+                                                    _toggleBundledDemoSelection(
                                                       demo,
                                                     );
-                                                  },
-                                                  splashFactory:
-                                                      InkRipple.splashFactory,
-                                                  splashColor: Colors.white
-                                                      .withValues(alpha: 0.12),
-                                                  highlightColor: Colors.white
-                                                      .withValues(alpha: 0.04),
-                                                  overlayColor:
-                                                      WidgetStateProperty.resolveWith<
-                                                        Color?
-                                                      >((states) {
-                                                        if (states.contains(
-                                                          WidgetState.pressed,
-                                                        )) {
-                                                          return Colors.white
-                                                              .withValues(
-                                                                alpha: 0.14,
-                                                              );
-                                                        }
-                                                        if (states.contains(
-                                                          WidgetState.hovered,
-                                                        )) {
-                                                          return Colors.white
-                                                              .withValues(
-                                                                alpha: 0.08,
-                                                              );
-                                                        }
-                                                        if (states.contains(
-                                                          WidgetState.focused,
-                                                        )) {
-                                                          return Colors.white
-                                                              .withValues(
-                                                                alpha: 0.10,
-                                                              );
-                                                        }
-                                                        return Colors
-                                                            .transparent;
-                                                      }),
-                                                  child: MixroomShellSurface(
-                                                    padding:
-                                                        const EdgeInsets.fromLTRB(
-                                                          18,
-                                                          16,
-                                                          12,
-                                                          16,
-                                                        ),
-                                                    color: selected
-                                                        ? const Color.fromRGBO(
-                                                            193,
-                                                            221,
-                                                            249,
-                                                            0.34,
-                                                          )
-                                                        : const Color.fromRGBO(
-                                                            244,
-                                                            244,
-                                                            244,
-                                                            0.30,
-                                                          ),
-                                                    child: Row(
-                                                      crossAxisAlignment:
-                                                          CrossAxisAlignment
-                                                              .start,
-                                                      children: [
-                                                        Expanded(
-                                                          child: Column(
-                                                            crossAxisAlignment:
-                                                                CrossAxisAlignment
-                                                                    .start,
-                                                            children: [
-                                                              Text(
-                                                                demo.name,
-                                                                maxLines: 1,
-                                                                overflow:
-                                                                    TextOverflow
-                                                                        .ellipsis,
-                                                                style: const TextStyle(
-                                                                  fontFamily:
-                                                                      'Pretendard',
-                                                                  color: Color(
-                                                                    0xFFF4F4F4,
-                                                                  ),
-                                                                  fontSize: 15,
-                                                                  fontWeight:
-                                                                      FontWeight
-                                                                          .w600,
-                                                                  height:
-                                                                      22 / 15,
+                                                    return;
+                                                  }
+                                                  _importBundledDemoAndOpen(
+                                                    demo,
+                                                  );
+                                                },
+                                                splashFactory:
+                                                    InkRipple.splashFactory,
+                                                splashColor: Colors.white
+                                                    .withValues(alpha: 0.12),
+                                                highlightColor: Colors.white
+                                                    .withValues(alpha: 0.04),
+                                                overlayColor:
+                                                    WidgetStateProperty.resolveWith<
+                                                      Color?
+                                                    >((states) {
+                                                      if (states.contains(
+                                                        WidgetState.pressed,
+                                                      )) {
+                                                        return Colors.white
+                                                            .withValues(
+                                                              alpha: 0.14,
+                                                            );
+                                                      }
+                                                      if (states.contains(
+                                                        WidgetState.hovered,
+                                                      )) {
+                                                        return Colors.white
+                                                            .withValues(
+                                                              alpha: 0.08,
+                                                            );
+                                                      }
+                                                      if (states.contains(
+                                                        WidgetState.focused,
+                                                      )) {
+                                                        return Colors.white
+                                                            .withValues(
+                                                              alpha: 0.10,
+                                                            );
+                                                      }
+                                                      return Colors.transparent;
+                                                    }),
+                                                child: _ProjectTileGlassSurface(
+                                                  padding: _kProjectTilePadding,
+                                                  color: selected
+                                                      ? _kProjectLibrarySelectedGlassTint
+                                                      : _kProjectLibraryGlassTint,
+                                                  child: Row(
+                                                    crossAxisAlignment:
+                                                        CrossAxisAlignment
+                                                            .start,
+                                                    children: [
+                                                      Expanded(
+                                                        child: Column(
+                                                          crossAxisAlignment:
+                                                              CrossAxisAlignment
+                                                                  .start,
+                                                          children: [
+                                                            Text(
+                                                              demo.name,
+                                                              maxLines: 1,
+                                                              overflow:
+                                                                  TextOverflow
+                                                                      .ellipsis,
+                                                              style: const TextStyle(
+                                                                fontFamily: 'Pretendard',
+                                                                color: Color(
+                                                                  0xFFF4F4F4,
                                                                 ),
+                                                                fontSize: 15,
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .w600,
+                                                                height: 22 / 15,
                                                               ),
-                                                              const SizedBox(
-                                                                height: 8,
+                                                            ),
+                                                            const SizedBox(
+                                                              height: 4,
+                                                            ),
+                                                            Container(
+                                                              height: 1,
+                                                              color: Colors
+                                                                  .white
+                                                                  .withValues(
+                                                                    alpha: 0.20,
+                                                                  ),
+                                                            ),
+                                                            const SizedBox(
+                                                              height: 4,
+                                                            ),
+                                                            Text(
+                                                              L10n.translate(
+                                                                context,
+                                                                'Tap to import demo project',
                                                               ),
-                                                              Container(
-                                                                height: 1,
+                                                              style: TextStyle(
+                                                                fontFamily: 'Pretendard',
                                                                 color: Colors
                                                                     .white
                                                                     .withValues(
                                                                       alpha:
-                                                                          0.22,
+                                                                          0.80,
                                                                     ),
+                                                                fontSize: 12,
+                                                                height: 22 / 12,
                                                               ),
-                                                              const SizedBox(
-                                                                height: 8,
-                                                              ),
-                                                              Text(
-                                                                L10n.translate(
-                                                                  context,
-                                                                  'Tap to import demo project',
-                                                                ),
-                                                                style: TextStyle(
-                                                                  fontFamily:
-                                                                      'Pretendard',
-                                                                  color: Colors
-                                                                      .white
-                                                                      .withValues(
-                                                                        alpha:
-                                                                            0.80,
-                                                                      ),
-                                                                  fontSize: 12,
-                                                                  height:
-                                                                      22 / 12,
-                                                                ),
-                                                              ),
-                                                            ],
-                                                          ),
-                                                        ),
-                                                        const SizedBox(
-                                                          width: 8,
-                                                        ),
-                                                        if (_selectionMode)
-                                                          Padding(
-                                                            padding:
-                                                                const EdgeInsets.only(
-                                                                  top: 12,
-                                                                ),
-                                                            child: selected
-                                                                ? SvgPicture.asset(
-                                                                    kMixroomShellCheckboxCheckedAsset,
-                                                                    width: 22,
-                                                                    height: 22,
-                                                                  )
-                                                                : Container(
-                                                                    width: 22,
-                                                                    height: 22,
-                                                                    decoration: BoxDecoration(
-                                                                      shape: BoxShape
-                                                                          .circle,
-                                                                      border: Border.all(
-                                                                        color: Colors
-                                                                            .white
-                                                                            .withValues(
-                                                                              alpha: 0.6,
-                                                                            ),
-                                                                      ),
-                                                                    ),
-                                                                  ),
-                                                          )
-                                                        else
-                                                          MixroomShellRoundButton(
-                                                            size: 40,
-                                                            iconExtent: 18,
-                                                            icon: const Icon(
-                                                              Icons
-                                                                  .file_download_outlined,
-                                                              color:
-                                                                  Colors.white,
-                                                              size: 20,
                                                             ),
-                                                            onTap: () =>
-                                                                _importBundledDemoAndOpen(
-                                                                  demo,
-                                                                ),
+                                                          ],
+                                                        ),
+                                                      ),
+                                                      const SizedBox(width: 8),
+                                                      if (_selectionMode)
+                                                        Padding(
+                                                          padding:
+                                                              const EdgeInsets.only(
+                                                                top: 5,
+                                                              ),
+                                                          child: SizedBox(
+                                                            width: 40,
+                                                            height: 40,
+                                                            child: Center(
+                                                              child: SvgPicture.asset(
+                                                                selected
+                                                                    ? _kProjectTileSelectedAsset
+                                                                    : _kProjectTileUnselectedAsset,
+                                                                width: 23,
+                                                                height: 23,
+                                                              ),
+                                                            ),
                                                           ),
-                                                      ],
-                                                    ),
+                                                        )
+                                                      else
+                                                        MixroomShellRoundButton(
+                                                          size: 40,
+                                                          iconExtent: 18,
+                                                          liquidGlass: true,
+                                                          fillColor:
+                                                              _kProjectLibraryControlGlassTint,
+                                                          icon: const Icon(
+                                                            Icons
+                                                                .file_download_outlined,
+                                                            color: Colors.white,
+                                                            size: 20,
+                                                          ),
+                                                          onTap: () =>
+                                                              _importBundledDemoAndOpen(
+                                                                demo,
+                                                              ),
+                                                        ),
+                                                    ],
                                                   ),
                                                 ),
                                               ),
                                             ),
-                                          );
-                                        }
+                                          ),
+                                        );
+                                      }
 
-                                        if (entry.isCloudProject) {
-                                          final cloud = entry.cloudProject!;
-                                          final local = _localProjectForCloud(
-                                            cloud,
-                                          );
-                                          final inFlight = _cloudProjectIsBusy(
-                                            cloud,
-                                          );
-                                          final selectable =
-                                              _canSelectCloudProject(cloud);
-                                          final selected =
-                                              _isCloudProjectSelected(cloud);
-                                          final frozenMix =
-                                              localFrozenMixSibling(
-                                                projects: _projects,
-                                                localProject: local,
-                                              );
-                                          final localCloudStatus = local == null
-                                              ? null
-                                              : _localCloudStatus(
-                                                  local,
-                                                  cloud,
-                                                  syncInProgress: inFlight,
-                                                );
-                                          final updated = cloud.updatedAt;
-                                          final anchorKey = GlobalObjectKey(
-                                            'cloud_project_actions_${cloud.projectId}',
-                                          );
-                                          final availabilityLabel =
-                                              local != null
-                                              ? L10n.translate(
-                                                  context,
-                                                  'On this device',
-                                                )
-                                              : L10n.translate(
-                                                  context,
-                                                  'Available in cloud',
-                                                );
-                                          final locationLabel =
-                                              _cloudProjectLocationLabel(cloud);
-                                          final updatedLabel = updated == null
-                                              ? null
-                                              : _formatLastUpdatedLabel(
-                                                  updated,
-                                                );
-                                          final attributionLine =
-                                              _cloudProjectAttributionLine(
+                                      if (entry.isCloudProject) {
+                                        final cloud = entry.cloudProject!;
+                                        final local = _localProjectForCloud(
+                                          cloud,
+                                        );
+                                        final selectable =
+                                            _canSelectCloudProject(cloud);
+                                        final selected =
+                                            _isCloudProjectSelected(cloud);
+                                        final frozenMix = localFrozenMixSibling(
+                                          projects: _projects,
+                                          localProject: local,
+                                        );
+                                        final inFlight = _cloudProjectIsBusy(
+                                          cloud,
+                                        );
+                                        final localCloudStatus = local == null
+                                            ? null
+                                            : _localCloudStatus(
+                                                local,
                                                 cloud,
+                                                syncInProgress: inFlight,
                                               );
-                                          final primaryDetailLine = [
-                                            if (updatedLabel != null)
-                                              updatedLabel,
-                                            _formatBytes(
-                                              cloud.documentSizeBytes,
-                                            ),
-                                          ].join(' • ');
-                                          final secondaryDetailLine = [
-                                            if (!cloud.canWrite)
-                                              L10n.translate(
+                                        final updated = cloud.updatedAt;
+                                        final anchorKey = GlobalObjectKey(
+                                          'cloud_project_actions_${cloud.projectId}',
+                                        );
+                                        final availabilityLabel = local != null
+                                            ? L10n.translate(
                                                 context,
-                                                'Read-only',
-                                              ),
-                                            if (localCloudStatus != null)
-                                              localCloudStatus.statusLabel,
-                                            attributionLine ??
-                                                (localCloudStatus == null
-                                                    ? '$availabilityLabel • $locationLabel'
-                                                    : locationLabel),
-                                          ].join(' • ');
-                                          final semanticLabel = L10n.translate(
-                                            context,
-                                            _selectionMode
-                                                ? selected
-                                                      ? 'Deselect cloud project {name}'
-                                                      : selectable
-                                                      ? 'Select cloud project {name}'
-                                                      : 'Cloud project {name} cannot be selected for deletion'
-                                                : 'Open cloud project {name}',
-                                          ).replaceAll('{name}', cloud.name);
-                                          return Semantics(
-                                            key: ValueKey(
-                                              'cloud_project_card_${cloud.projectId}',
-                                            ),
-                                            button: true,
-                                            enabled:
-                                                _selectionMode || !inFlight,
-                                            selected: _selectionMode
-                                                ? selected
-                                                : null,
-                                            label: semanticLabel,
-                                            child: ExcludeSemantics(
-                                              child: Material(
-                                                color: Colors.transparent,
+                                                'On this device',
+                                              )
+                                            : L10n.translate(
+                                                context,
+                                                'Available in cloud',
+                                              );
+                                        final locationLabel =
+                                            _cloudProjectLocationLabel(cloud);
+                                        final updatedLabel = updated == null
+                                            ? null
+                                            : _formatLastUpdatedLabel(updated);
+                                        final primaryDetailLine =
+                                            updatedLabel ?? availabilityLabel;
+                                        final tileStatus = !cloud.canWrite
+                                            ? _ProjectTileStatus(
+                                                label: L10n.translate(
+                                                  context,
+                                                  'Read-only',
+                                                ),
+                                                icon: Icons.lock_rounded,
+                                                color: Colors.white.withValues(
+                                                  alpha: 0.72,
+                                                ),
+                                              )
+                                            : localCloudStatus != null
+                                            ? _ProjectTileStatus(
+                                                label: localCloudStatus
+                                                    .statusLabel,
+                                                icon: localCloudStatus.icon,
+                                                color: localCloudStatus.color
+                                                    .withValues(alpha: 0.88),
+                                              )
+                                            : _ProjectTileStatus(
+                                                label: availabilityLabel,
+                                                icon: Icons
+                                                    .cloud_download_rounded,
+                                                color: const Color.fromRGBO(
+                                                  164,
+                                                  194,
+                                                  255,
+                                                  0.88,
+                                                ),
+                                              );
+                                        final metadataSummary = <String>[
+                                          primaryDetailLine,
+                                          tileStatus.label,
+                                          locationLabel,
+                                        ].join(' • ');
+                                        return Semantics(
+                                          key: ValueKey(
+                                            'cloud_project_card_${cloud.projectId}',
+                                          ),
+                                          button: true,
+                                          selected: _selectionMode
+                                              ? selected
+                                              : null,
+                                          enabled: _selectionMode || !inFlight,
+                                          label:
+                                              'Open cloud project ${cloud.name}, $metadataSummary',
+                                          child: ExcludeSemantics(
+                                            child: Material(
+                                              color: Colors.transparent,
+                                              borderRadius:
+                                                  BorderRadius.circular(24),
+                                              clipBehavior: Clip.none,
+                                              child: InkWell(
                                                 borderRadius:
                                                     BorderRadius.circular(24),
-                                                clipBehavior: Clip.antiAlias,
-                                                child: InkWell(
-                                                  onLongPress: () {
-                                                    if (selectable) {
-                                                      _toggleCloudProjectSelection(
-                                                        cloud,
-                                                      );
-                                                    } else {
-                                                      _showCloudSelectionUnavailable(
-                                                        cloud,
-                                                      );
-                                                    }
-                                                  },
-                                                  onTap:
-                                                      inFlight &&
-                                                          !_selectionMode
-                                                      ? null
-                                                      : () {
-                                                          if (_selectionMode) {
-                                                            if (selectable) {
-                                                              _toggleCloudProjectSelection(
-                                                                cloud,
-                                                              );
-                                                            } else {
-                                                              _showCloudSelectionUnavailable(
-                                                                cloud,
-                                                              );
-                                                            }
-                                                            return;
-                                                          }
+                                                onLongPress: () =>
+                                                    _toggleCloudProjectSelection(
+                                                      cloud,
+                                                    ),
+                                                onTap:
+                                                    inFlight && !_selectionMode
+                                                    ? null
+                                                    : () {
+                                                        if (_selectionMode) {
+                                                          _toggleCloudProjectSelection(
+                                                            cloud,
+                                                          );
+                                                        } else {
                                                           _openCloudProject(
                                                             cloud,
                                                           );
-                                                        },
-                                                  splashFactory:
-                                                      InkRipple.splashFactory,
-                                                  splashColor: Colors.white
-                                                      .withValues(alpha: 0.12),
-                                                  highlightColor: Colors.white
-                                                      .withValues(alpha: 0.04),
-                                                  child: MixroomShellSurface(
-                                                    padding:
-                                                        const EdgeInsets.fromLTRB(
-                                                          18,
-                                                          16,
-                                                          12,
-                                                          16,
-                                                        ),
-                                                    color: selected
-                                                        ? const Color.fromRGBO(
-                                                            193,
-                                                            221,
-                                                            249,
-                                                            0.34,
-                                                          )
-                                                        : const Color.fromRGBO(
-                                                            244,
-                                                            244,
-                                                            244,
-                                                            0.30,
-                                                          ),
-                                                    child: Row(
-                                                      crossAxisAlignment:
-                                                          CrossAxisAlignment
-                                                              .start,
-                                                      children: [
-                                                        Expanded(
-                                                          child: Column(
-                                                            crossAxisAlignment:
-                                                                CrossAxisAlignment
-                                                                    .start,
-                                                            children: [
-                                                              Row(
-                                                                children: [
-                                                                  Expanded(
-                                                                    child: Text(
-                                                                      cloud
-                                                                          .name,
-                                                                      maxLines:
-                                                                          1,
-                                                                      overflow:
-                                                                          TextOverflow
-                                                                              .ellipsis,
-                                                                      style: const TextStyle(
-                                                                        fontFamily:
-                                                                            'Pretendard',
-                                                                        color: Color(
-                                                                          0xFFF4F4F4,
+                                                        }
+                                                      },
+                                                splashFactory:
+                                                    InkRipple.splashFactory,
+                                                splashColor: Colors.white
+                                                    .withValues(alpha: 0.12),
+                                                highlightColor: Colors.white
+                                                    .withValues(alpha: 0.04),
+                                                child: _ProjectTileGlassSurface(
+                                                  padding: _kProjectTilePadding,
+                                                  color: selected
+                                                      ? _kProjectLibrarySelectedGlassTint
+                                                      : _kProjectLibraryGlassTint,
+                                                  child: Row(
+                                                    crossAxisAlignment:
+                                                        CrossAxisAlignment
+                                                            .start,
+                                                    children: [
+                                                      Expanded(
+                                                        child: Column(
+                                                          crossAxisAlignment:
+                                                              CrossAxisAlignment
+                                                                  .start,
+                                                          children: [
+                                                            _ProjectTileHeader(
+                                                              title: cloud.name,
+                                                              status:
+                                                                  tileStatus,
+                                                            ),
+                                                            const SizedBox(
+                                                              height: 4,
+                                                            ),
+                                                            Container(
+                                                              height: 1,
+                                                              color: Colors
+                                                                  .white
+                                                                  .withValues(
+                                                                    alpha: 0.20,
+                                                                  ),
+                                                            ),
+                                                            const SizedBox(
+                                                              height: 4,
+                                                            ),
+                                                            Column(
+                                                              crossAxisAlignment:
+                                                                  CrossAxisAlignment
+                                                                      .start,
+                                                              children: [
+                                                                _ProjectTileMetadata(
+                                                                  primary:
+                                                                      primaryDetailLine,
+                                                                  trailing:
+                                                                      locationLabel,
+                                                                ),
+                                                                if (frozenMix !=
+                                                                    null) ...[
+                                                                  const SizedBox(
+                                                                    height: 8,
+                                                                  ),
+                                                                  Material(
+                                                                    color: Colors
+                                                                        .transparent,
+                                                                    borderRadius:
+                                                                        BorderRadius.circular(
+                                                                          14,
                                                                         ),
-                                                                        fontSize:
-                                                                            15,
-                                                                        fontWeight:
-                                                                            FontWeight.w600,
-                                                                        height:
-                                                                            22 /
-                                                                            15,
+                                                                    clipBehavior:
+                                                                        Clip.antiAlias,
+                                                                    child: InkWell(
+                                                                      onTap: () => _openProject(
+                                                                        frozenMix
+                                                                            .dir,
+                                                                      ),
+                                                                      splashFactory:
+                                                                          InkRipple
+                                                                              .splashFactory,
+                                                                      splashColor: Colors
+                                                                          .white
+                                                                          .withValues(
+                                                                            alpha:
+                                                                                0.12,
+                                                                          ),
+                                                                      child: Padding(
+                                                                        padding: const EdgeInsets.symmetric(
+                                                                          vertical:
+                                                                              6,
+                                                                        ),
+                                                                        child: Row(
+                                                                          children: [
+                                                                            Expanded(
+                                                                              child: Text(
+                                                                                L10n.translate(
+                                                                                  context,
+                                                                                  'Frozen mix',
+                                                                                ),
+                                                                                maxLines: 1,
+                                                                                overflow: TextOverflow.ellipsis,
+                                                                                style: TextStyle(
+                                                                                  fontFamily: 'Pretendard',
+                                                                                  color: Colors.white.withValues(alpha: 0.86),
+                                                                                  fontSize: 12,
+                                                                                  fontWeight: FontWeight.w600,
+                                                                                  height: 18 / 12,
+                                                                                ),
+                                                                              ),
+                                                                            ),
+                                                                            Icon(
+                                                                              Icons.chevron_right_rounded,
+                                                                              size: 18,
+                                                                              color: Colors.white.withValues(
+                                                                                alpha: 0.64,
+                                                                              ),
+                                                                            ),
+                                                                          ],
+                                                                        ),
                                                                       ),
                                                                     ),
                                                                   ),
-                                                                  const SizedBox(
-                                                                    width: 8,
-                                                                  ),
-                                                                  if (!cloud
-                                                                      .canWrite)
-                                                                    Icon(
+                                                                ],
+                                                              ],
+                                                            ),
+                                                          ],
+                                                        ),
+                                                      ),
+                                                      const SizedBox(width: 8),
+                                                      if (_selectionMode &&
+                                                          !inFlight)
+                                                        Padding(
+                                                          padding:
+                                                              const EdgeInsets.only(
+                                                                top: 5,
+                                                              ),
+                                                          child: SizedBox(
+                                                            width: 40,
+                                                            height: 40,
+                                                            child: Center(
+                                                              child: selectable
+                                                                  ? SvgPicture.asset(
+                                                                      selected
+                                                                          ? _kProjectTileSelectedAsset
+                                                                          : _kProjectTileUnselectedAsset,
+                                                                      width: 23,
+                                                                      height:
+                                                                          23,
+                                                                    )
+                                                                  : Icon(
                                                                       Icons
                                                                           .lock_rounded,
                                                                       color: Colors
                                                                           .white
                                                                           .withValues(
                                                                             alpha:
-                                                                                0.64,
+                                                                                0.46,
                                                                           ),
-                                                                      size: 18,
-                                                                    )
-                                                                  else if (localCloudStatus !=
-                                                                      null)
-                                                                    _buildLocalCloudStatusIcon(
-                                                                      localCloudStatus,
-                                                                    )
-                                                                  else
-                                                                    const Icon(
-                                                                      Icons
-                                                                          .cloud_download_rounded,
-                                                                      color: Color(
-                                                                        0xFFA4C2FF,
-                                                                      ),
-                                                                      size: 18,
+                                                                      size: 22,
                                                                     ),
-                                                                ],
-                                                              ),
-                                                              const SizedBox(
-                                                                height: 8,
-                                                              ),
-                                                              Container(
-                                                                height: 1,
-                                                                color: Colors
-                                                                    .white
-                                                                    .withValues(
-                                                                      alpha:
-                                                                          0.22,
-                                                                    ),
-                                                              ),
-                                                              const SizedBox(
-                                                                height: 8,
-                                                              ),
-                                                              Column(
-                                                                crossAxisAlignment:
-                                                                    CrossAxisAlignment
-                                                                        .start,
-                                                                children: [
-                                                                  Text(
-                                                                    primaryDetailLine,
-                                                                    maxLines: 1,
-                                                                    overflow:
-                                                                        TextOverflow
-                                                                            .ellipsis,
-                                                                    style: TextStyle(
-                                                                      fontFamily:
-                                                                          'Pretendard',
-                                                                      color: Colors
-                                                                          .white
-                                                                          .withValues(
-                                                                            alpha:
-                                                                                0.80,
-                                                                          ),
-                                                                      fontSize:
-                                                                          12,
-                                                                      height:
-                                                                          18 /
-                                                                          12,
-                                                                    ),
-                                                                  ),
-                                                                  const SizedBox(
-                                                                    height: 2,
-                                                                  ),
-                                                                  Text(
-                                                                    secondaryDetailLine,
-                                                                    maxLines: 1,
-                                                                    overflow:
-                                                                        TextOverflow
-                                                                            .ellipsis,
-                                                                    style: TextStyle(
-                                                                      fontFamily:
-                                                                          'Pretendard',
-                                                                      color: Colors
-                                                                          .white
-                                                                          .withValues(
-                                                                            alpha:
-                                                                                0.62,
-                                                                          ),
-                                                                      fontSize:
-                                                                          11,
-                                                                      height:
-                                                                          17 /
-                                                                          11,
-                                                                    ),
-                                                                  ),
-                                                                  if (frozenMix !=
-                                                                      null) ...[
-                                                                    const SizedBox(
-                                                                      height: 8,
-                                                                    ),
-                                                                    Material(
-                                                                      color: Colors
-                                                                          .transparent,
-                                                                      borderRadius:
-                                                                          BorderRadius.circular(
-                                                                            14,
-                                                                          ),
-                                                                      clipBehavior:
-                                                                          Clip.antiAlias,
-                                                                      child: InkWell(
-                                                                        onTap: () => _openProject(
-                                                                          frozenMix
-                                                                              .dir,
-                                                                        ),
-                                                                        splashFactory:
-                                                                            InkRipple.splashFactory,
-                                                                        splashColor: Colors
-                                                                            .white
-                                                                            .withValues(
-                                                                              alpha: 0.12,
-                                                                            ),
-                                                                        child: Padding(
-                                                                          padding: const EdgeInsets.symmetric(
-                                                                            vertical:
-                                                                                6,
-                                                                          ),
-                                                                          child: Row(
-                                                                            children: [
-                                                                              Expanded(
-                                                                                child: Text(
-                                                                                  L10n.translate(
-                                                                                    context,
-                                                                                    'Frozen mix',
-                                                                                  ),
-                                                                                  maxLines: 1,
-                                                                                  overflow: TextOverflow.ellipsis,
-                                                                                  style: TextStyle(
-                                                                                    fontFamily: 'Pretendard',
-                                                                                    color: Colors.white.withValues(
-                                                                                      alpha: 0.86,
-                                                                                    ),
-                                                                                    fontSize: 12,
-                                                                                    fontWeight: FontWeight.w600,
-                                                                                    height:
-                                                                                        18 /
-                                                                                        12,
-                                                                                  ),
-                                                                                ),
-                                                                              ),
-                                                                              Icon(
-                                                                                Icons.chevron_right_rounded,
-                                                                                size: 18,
-                                                                                color: Colors.white.withValues(
-                                                                                  alpha: 0.64,
-                                                                                ),
-                                                                              ),
-                                                                            ],
-                                                                          ),
-                                                                        ),
-                                                                      ),
-                                                                    ),
-                                                                  ],
-                                                                ],
-                                                              ),
-                                                            ],
+                                                            ),
                                                           ),
-                                                        ),
-                                                        const SizedBox(
-                                                          width: 8,
-                                                        ),
-                                                        if (_selectionMode &&
-                                                            inFlight)
-                                                          const Padding(
-                                                            padding:
-                                                                EdgeInsets.only(
-                                                                  top: 10,
-                                                                ),
-                                                            child: SizedBox(
-                                                              width: 22,
-                                                              height: 22,
-                                                              child:
-                                                                  CircularProgressIndicator(
-                                                                    strokeWidth:
-                                                                        2,
-                                                                  ),
-                                                            ),
-                                                          )
-                                                        else if (_selectionMode &&
-                                                            selectable)
-                                                          Padding(
-                                                            padding:
-                                                                const EdgeInsets.only(
-                                                                  top: 12,
-                                                                ),
-                                                            child: selected
-                                                                ? SvgPicture.asset(
-                                                                    kMixroomShellCheckboxCheckedAsset,
-                                                                    width: 22,
-                                                                    height: 22,
-                                                                  )
-                                                                : Container(
-                                                                    width: 22,
-                                                                    height: 22,
-                                                                    decoration: BoxDecoration(
-                                                                      shape: BoxShape
-                                                                          .circle,
-                                                                      border: Border.all(
-                                                                        color: Colors
-                                                                            .white
-                                                                            .withValues(
-                                                                              alpha: 0.6,
-                                                                            ),
-                                                                      ),
-                                                                    ),
-                                                                  ),
-                                                          )
-                                                        else if (_selectionMode)
-                                                          Padding(
-                                                            padding:
-                                                                const EdgeInsets.only(
-                                                                  top: 11,
-                                                                ),
-                                                            child: Icon(
-                                                              Icons
-                                                                  .lock_rounded,
-                                                              color: Colors
-                                                                  .white
-                                                                  .withValues(
-                                                                    alpha: 0.46,
-                                                                  ),
-                                                              size: 22,
-                                                            ),
-                                                          )
-                                                        else if (inFlight)
-                                                          const Padding(
-                                                            padding:
-                                                                EdgeInsets.only(
-                                                                  top: 10,
-                                                                ),
-                                                            child: SizedBox(
-                                                              width: 22,
-                                                              height: 22,
-                                                              child:
-                                                                  CircularProgressIndicator(
-                                                                    strokeWidth:
-                                                                        2,
-                                                                  ),
-                                                            ),
-                                                          )
-                                                        else
-                                                          MixroomShellRoundButton(
-                                                            key: anchorKey,
-                                                            size: 40,
-                                                            iconExtent: 18,
-                                                            icon: const Icon(
-                                                              Icons
-                                                                  .more_horiz_rounded,
-                                                              color:
-                                                                  Colors.white,
-                                                              size: 22,
-                                                            ),
-                                                            onTap: () =>
-                                                                _showCloudProjectItemMenu(
-                                                                  anchorKey:
-                                                                      anchorKey,
-                                                                  project:
-                                                                      cloud,
+                                                        )
+                                                      else if (inFlight)
+                                                        const Padding(
+                                                          padding:
+                                                              EdgeInsets.only(
+                                                                top: 10,
+                                                              ),
+                                                          child: SizedBox(
+                                                            width: 22,
+                                                            height: 22,
+                                                            child:
+                                                                CircularProgressIndicator(
+                                                                  strokeWidth:
+                                                                      2,
                                                                 ),
                                                           ),
-                                                      ],
-                                                    ),
+                                                        )
+                                                      else
+                                                        _buildCloudProjectItemMenu(
+                                                          key: anchorKey,
+                                                          project: cloud,
+                                                        ),
+                                                    ],
                                                   ),
                                                 ),
                                               ),
                                             ),
-                                          );
-                                        }
+                                          ),
+                                        );
+                                      }
 
-                                        final family = entry.family;
-                                        if (family != null) {
-                                          return _buildOnDeviceFamilyTile(
-                                            group: family,
-                                            compact: useCompactProjectMenus,
-                                          );
-                                        }
-                                        return const SizedBox.shrink();
-                                      },
-                                    ),
-                                  );
+                                      final family = entry.family;
+                                      if (family != null) {
+                                        return _buildOnDeviceFamilyTile(
+                                          group: family,
+                                          compact: useCompactProjectMenus,
+                                        );
+                                      }
+                                      return const SizedBox.shrink();
+                                    },
+                                  ));
                                 },
                               );
                         return Padding(
@@ -6757,7 +6683,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                                 ),
                                 const SizedBox(height: 10),
                               ] else
-                                const SizedBox(height: 18),
+                                const SizedBox(height: 20),
                               Expanded(child: tabBody),
                             ],
                           ),
@@ -6774,29 +6700,22 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
               left: 27,
               right: 85,
               bottom: searchBarBottom,
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(24),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 18,
-                    vertical: 13,
-                  ),
-                  decoration: const BoxDecoration(
-                    color: Color.fromRGBO(244, 244, 244, 0.28),
-                    borderRadius: BorderRadius.all(Radius.circular(24)),
-                    boxShadow: <BoxShadow>[
-                      BoxShadow(
-                        color: Color.fromRGBO(0, 0, 0, 0.25),
-                        blurRadius: 15,
-                        spreadRadius: 8,
-                        offset: Offset.zero,
-                      ),
-                    ],
-                  ),
+              child: MixroomShellSurface(
+                radius: 24,
+                liquidGlass: true,
+                color: _kProjectLibraryGlassTint,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 23,
+                  vertical: 13,
+                ),
+                child: SizedBox(
+                  height: 22,
                   child: Row(
                     children: [
                       AnimatedSwitcher(
-                        duration: const Duration(milliseconds: 140),
+                        duration: reduceSelectionMotion
+                            ? Duration.zero
+                            : const Duration(milliseconds: 140),
                         switchInCurve: Curves.easeOutCubic,
                         switchOutCurve: Curves.easeInCubic,
                         transitionBuilder: (child, animation) {
@@ -6868,18 +6787,8 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                                   ),
                                 ),
                               )
-                            : Padding(
-                                key: const ValueKey('search-icon-visible'),
-                                padding: const EdgeInsets.only(right: 8),
-                                child: SizedBox(
-                                  width: 20,
-                                  height: 20,
-                                  child: Icon(
-                                    Icons.search_rounded,
-                                    size: 18,
-                                    color: Colors.white.withValues(alpha: 0.78),
-                                  ),
-                                ),
+                            : const SizedBox.shrink(
+                                key: ValueKey('search-icon-hidden'),
                               ),
                       ),
                       Expanded(
@@ -6892,7 +6801,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                             fontFamily: 'Pretendard',
                             color: Color(0xFFF4F4F4),
                             fontSize: 15,
-                            fontWeight: FontWeight.w500,
+                            fontWeight: FontWeight.w400,
                           ),
                           decoration: InputDecoration(
                             border: InputBorder.none,
@@ -6902,7 +6811,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                               fontFamily: 'Pretendard',
                               color: Colors.white.withValues(alpha: 0.68),
                               fontSize: 15,
-                              fontWeight: FontWeight.w500,
+                              fontWeight: FontWeight.w400,
                             ),
                           ),
                         ),
@@ -6917,9 +6826,10 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
               right: 27,
               bottom: floatingControlsBottom,
               child: MixroomShellRoundButton(
-                iconExtent: 17,
                 assetPath: kMixroomShellImportAsset,
-                fillColor: const Color.fromRGBO(244, 244, 244, 0.28),
+                iconExtent: 20,
+                liquidGlass: true,
+                fillColor: _kProjectLibraryControlGlassTint,
                 onTap: () async {
                   if (!canCreate) {
                     _showProjectLimitDialog();
@@ -6939,6 +6849,220 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
             ),
         ],
       ),
+    );
+  }
+}
+
+class _ProjectTileStatus {
+  const _ProjectTileStatus({
+    required this.label,
+    required this.icon,
+    required this.color,
+  });
+
+  final String label;
+  final IconData icon;
+  final Color color;
+}
+
+class _ProjectTileHeader extends StatelessWidget {
+  const _ProjectTileHeader({required this.title, this.status});
+
+  final String title;
+  final _ProjectTileStatus? status;
+
+  @override
+  Widget build(BuildContext context) {
+    final reduceMotion =
+        MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+    return Row(
+      children: [
+        Expanded(
+          child: Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontFamily: 'Pretendard',
+              color: Color(0xFFF4F4F4),
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
+              height: 22 / 15,
+            ),
+          ),
+        ),
+        if (status case final _ProjectTileStatus value) ...[
+          const SizedBox(width: 10),
+          AnimatedSwitcher(
+            duration: reduceMotion
+                ? Duration.zero
+                : const Duration(milliseconds: 160),
+            switchInCurve: Curves.easeOutCubic,
+            switchOutCurve: Curves.easeInCubic,
+            transitionBuilder: (child, animation) =>
+                FadeTransition(opacity: animation, child: child),
+            child: _ProjectTileStatusView(
+              key: ValueKey('${value.icon.codePoint}:${value.label}'),
+              status: value,
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _ProjectTileStatusView extends StatelessWidget {
+  const _ProjectTileStatusView({super.key, required this.status});
+
+  final _ProjectTileStatus status;
+
+  @override
+  Widget build(BuildContext context) {
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 180),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(status.icon, size: 14, color: status.color),
+          const SizedBox(width: 4),
+          Flexible(
+            child: Text(
+              status.label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontFamily: 'Pretendard',
+                color: status.color,
+                fontSize: 12,
+                fontWeight: FontWeight.w500,
+                height: 22 / 12,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ProjectTileMetadata extends StatelessWidget {
+  const _ProjectTileMetadata({required this.primary, this.trailing});
+
+  final String primary;
+  final String? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final trailingLabel = trailing?.trim() ?? '';
+    final primaryStyle = TextStyle(
+      fontFamily: 'Pretendard',
+      color: Colors.white.withValues(alpha: 0.80),
+      fontSize: 12,
+      height: 22 / 12,
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final showTrailing =
+            trailingLabel.isNotEmpty && constraints.maxWidth >= 300;
+        final proportionalWidth = constraints.maxWidth * 0.34;
+        final trailingWidth = proportionalWidth < 112
+            ? proportionalWidth
+            : 112.0;
+        return Row(
+          children: [
+            Expanded(
+              child: Text(
+                primary,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: primaryStyle,
+              ),
+            ),
+            if (showTrailing) ...[
+              const SizedBox(width: 12),
+              ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: trailingWidth),
+                child: Text(
+                  trailingLabel,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.end,
+                  style: primaryStyle.copyWith(
+                    color: Colors.white.withValues(alpha: 0.62),
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+            ],
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _ProjectTileGlassSurface extends StatelessWidget {
+  const _ProjectTileGlassSurface({
+    required this.child,
+    required this.color,
+    this.padding = _kProjectTilePadding,
+  });
+
+  final Widget child;
+  final Color color;
+  final EdgeInsetsGeometry padding;
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(24),
+        boxShadow: const <BoxShadow>[
+          BoxShadow(
+            color: Color.fromRGBO(0, 0, 0, 0.18),
+            blurRadius: 12,
+            offset: Offset(0, 3),
+          ),
+        ],
+      ),
+      // Clip the entire glass layer, not just its child/shape, so its backdrop
+      // and shader cannot leave a rectangular halo on the brighter artwork.
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(24),
+        child: GlassContainer(
+          padding: padding,
+          useOwnLayer: true,
+          quality: GlassQuality.standard,
+          clipBehavior: Clip.antiAlias,
+          shape: const LiquidRoundedRectangle(borderRadius: 24),
+          settings: _kProjectTileGlassSettings.copyWith(glassColor: color),
+          child: child,
+        ),
+      ),
+    );
+  }
+}
+
+class _ProjectDialogAction extends MixroomFeedbackAction {
+  const _ProjectDialogAction({
+    super.key,
+    required super.onPressed,
+    required super.color,
+    required super.child,
+  });
+}
+
+class _ProjectMoreButton extends StatelessWidget {
+  const _ProjectMoreButton({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: TooltipVisibility(visible: false, child: MergeSemantics(child: Semantics(tooltip: L10n.translate(context, 'Project options'), child: IconButton(tooltip: L10n.translate(context, 'Project options'), onPressed: onTap, padding: EdgeInsets.zero, constraints: const BoxConstraints.tightFor(width: 40, height: 40), style: ButtonStyle(minimumSize: const WidgetStatePropertyAll<Size>(Size(40, 40)), maximumSize: const WidgetStatePropertyAll<Size>(Size(40, 40)), padding: const WidgetStatePropertyAll<EdgeInsetsGeometry>(EdgeInsets.zero), backgroundColor: const WidgetStatePropertyAll<Color>(Colors.transparent), overlayColor: WidgetStateProperty.resolveWith<Color?>((states) {if (states.contains(WidgetState.pressed)) {return Colors.white.withValues(alpha: 0.10);} if (states.contains(WidgetState.hovered) || states.contains(WidgetState.focused)) {return Colors.white.withValues(alpha: 0.06);} return Colors.transparent;}), shape: WidgetStatePropertyAll<OutlinedBorder>(RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)))), icon: SvgPicture.asset(_kProjectMoreAsset, width: 18, height: 4))))),
     );
   }
 }
@@ -6965,7 +7089,8 @@ class _DemoProjectTile extends StatelessWidget {
           child: MixroomShellSurface(
             radius: 24,
             padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
-            color: const Color.fromRGBO(244, 244, 244, 0.30),
+            liquidGlass: true,
+            color: _kProjectLibraryGlassTint,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -7191,56 +7316,6 @@ class _DemoTimelineRowPainter extends CustomPainter {
   }
 }
 
-class _ProjectToolAction extends StatelessWidget {
-  const _ProjectToolAction({
-    required this.icon,
-    required this.label,
-    required this.onTap,
-  });
-
-  final IconData icon;
-  final String label;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final enabled = onTap != null;
-    return Semantics(
-      enabled: enabled,
-      child: Opacity(
-        opacity: enabled ? 1 : 0.45,
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            borderRadius: BorderRadius.circular(22),
-            onTap: onTap,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
-              child: Row(
-                children: [
-                  Icon(icon, color: Colors.white, size: 17),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      label,
-                      style: TextStyle(
-                        fontFamily: 'Pretendard',
-                        color: Colors.white,
-                        fontSize: 14,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class _ProjectVersionHistoryRow extends StatelessWidget {
   const _ProjectVersionHistoryRow({
     required this.title,
@@ -7279,33 +7354,25 @@ class _ProjectVersionHistoryRow extends StatelessWidget {
                     fontFamily: 'Pretendard',
                     color: Color(0xFFF4F4F4),
                     fontSize: 14,
-                    fontWeight: FontWeight.w700,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
                 const SizedBox(height: 3),
-                Text(
-                  subtitle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontFamily: 'Pretendard',
-                    color: Colors.white.withValues(alpha: 0.70),
-                    fontSize: 12,
-                  ),
-                ),
+                Text(subtitle, style: kMixroomFeedbackBodyStyle),
               ],
             ),
           ),
           const SizedBox(width: 10),
-          TextButton(
-            onPressed: onAction,
-            style: TextButton.styleFrom(
-              foregroundColor: enabled
-                  ? const Color(0xFFA4C2FF)
-                  : Colors.white.withValues(alpha: 0.44),
-            ),
-            child: Text(actionLabel),
-          ),
+          if (enabled)
+            SizedBox(
+              width: 124,
+              child: MixroomFeedbackAction(
+                onPressed: onAction!,
+                child: Text(actionLabel),
+              ),
+            )
+          else
+            Text(actionLabel, style: kMixroomFeedbackBodyStyle),
         ],
       ),
     );
@@ -7344,29 +7411,16 @@ class _CloudProjectDetailRow extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontFamily: 'Pretendard',
-                    color: Colors.white.withValues(alpha: 0.62),
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
+                Text(label, style: kMixroomFeedbackBodyStyle),
                 const SizedBox(height: 3),
                 Text(
                   value,
-                  maxLines: maxValueLines,
-                  overflow: maxValueLines > 6
-                      ? TextOverflow.visible
-                      : TextOverflow.ellipsis,
                   style: const TextStyle(
                     fontFamily: 'Pretendard',
                     color: Color(0xFFF4F4F4),
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
+                    fontSize: 14,
+                    height: 1.4,
+                    fontWeight: FontWeight.w400,
                   ),
                 ),
               ],
@@ -7378,129 +7432,48 @@ class _CloudProjectDetailRow extends StatelessWidget {
   }
 }
 
-class _ProjectListBottomFade extends StatefulWidget {
-  const _ProjectListBottomFade({required this.controller, required this.child});
-
-  final ScrollController controller;
-  final Widget child;
-
-  @override
-  State<_ProjectListBottomFade> createState() => _ProjectListBottomFadeState();
-}
-
-class _ProjectListBottomFadeState extends State<_ProjectListBottomFade> {
-  bool _hasMoreBelow = true;
-
-  @override
-  void initState() {
-    super.initState();
-    widget.controller.addListener(_updateExtent);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _updateExtent());
-  }
-
-  @override
-  void didUpdateWidget(covariant _ProjectListBottomFade oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.controller != widget.controller) {
-      oldWidget.controller.removeListener(_updateExtent);
-      widget.controller.addListener(_updateExtent);
-    }
-    WidgetsBinding.instance.addPostFrameCallback((_) => _updateExtent());
-  }
-
-  @override
-  void dispose() {
-    widget.controller.removeListener(_updateExtent);
-    super.dispose();
-  }
-
-  void _updateExtent() {
-    if (!mounted || !widget.controller.hasClients) return;
-    final hasMoreBelow = widget.controller.position.extentAfter > 2;
-    if (hasMoreBelow == _hasMoreBelow) return;
-    setState(() => _hasMoreBelow = hasMoreBelow);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return ShaderMask(
-      shaderCallback: (Rect bounds) {
-        if (!_hasMoreBelow) {
-          return const LinearGradient(
-            colors: <Color>[Color(0xFFFFFFFF), Color(0xFFFFFFFF)],
-          ).createShader(bounds);
-        }
-        const fadeHeight = 28.0;
-        final fadeStart =
-            ((bounds.height - fadeHeight)
-                .clamp(0.0, bounds.height)
-                .toDouble()) /
-            bounds.height;
-        return LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: const <Color>[
-            Color(0xFFFFFFFF),
-            Color(0xFFFFFFFF),
-            Color(0x00FFFFFF),
-          ],
-          stops: <double>[0.0, fadeStart, 1.0],
-        ).createShader(bounds);
-      },
-      blendMode: BlendMode.dstIn,
-      child: widget.child,
-    );
-  }
-}
-
 Future<void> showLoadingDialog(
   BuildContext context, {
   String message = 'Loading…',
 }) async {
-  final colors = Theme.of(context).colorScheme;
-  return showDialog(
+  return showMixroomFeedbackDialog<void>(
     context: context,
     barrierDismissible: false,
-    barrierColor: Colors.black.withValues(alpha: 0.55),
-    builder: (_) {
-      return Center(
+    builder: (dialogContext) => Center(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 320),
-          child: MixroomShellSurface(
-            radius: 28,
-            strong: true,
-            color: const Color.fromRGBO(244, 244, 244, 0.16),
-            padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 18),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                SizedBox(
-                  width: 24,
-                  height: 24,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2.8,
-                    valueColor: AlwaysStoppedAnimation<Color>(colors.primary),
-                  ),
-                ),
-                const SizedBox(width: 14),
-                Flexible(
-                  child: Text(
-                    L10n.translate(context, message),
-                    maxLines: 2,
-                    style: const TextStyle(
-                      fontFamily: 'Pretendard',
-                      color: Colors.white,
-                      fontSize: 15,
-                      fontWeight: FontWeight.w500,
-                      decoration: TextDecoration.none,
+          child: SingleChildScrollView(
+            child: MixroomFeedbackSurface(
+              padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 18),
+              child: Semantics(
+                liveRegion: true,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const SizedBox(
+                      width: 24,
+                      height: 24,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2.8,
+                        color: Color(0xFFF4F4F4),
+                      ),
                     ),
-                  ),
+                    const SizedBox(width: 14),
+                    Flexible(
+                      child: Text(
+                        L10n.translate(dialogContext, message),
+                        style: kMixroomFeedbackBodyStyle,
+                      ),
+                    ),
+                  ],
                 ),
-              ],
+              ),
             ),
           ),
         ),
-      );
-    },
+      ),
+    ),
   );
 }

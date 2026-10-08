@@ -129,7 +129,7 @@ void main() {
     );
     expect(selector, contains("L10n.translate(context, 'System Default')"));
     expect(selector, contains('_selectMacV2InputDevice'));
-    expect(selector, contains('DropdownButtonFormField<String>'));
+    expect(selector, contains('EditorPopupDropdown<String>'));
     expect(
       selector.indexOf('if (_isBluetoothV2Session && Platform.isMacOS)'),
       lessThan(selector.indexOf('JuceAudioEngine.selectInputDevice(name)')),

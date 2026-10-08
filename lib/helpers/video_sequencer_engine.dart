@@ -275,6 +275,7 @@ class VideoSequencerEngine extends ChangeNotifier {
     }
     _sortAllTracks();
     _sanitizeTransitions();
+    _playheadChanges = ValueNotifier<Duration>(_playhead);
   }
 
   late List<SequencerTrack> _tracks;
@@ -284,6 +285,29 @@ class VideoSequencerEngine extends ChangeNotifier {
   double _pixelsPerSecond = 120.0;
   String? _selectedClipId;
   int _idCounter = 0;
+  int _contentRevision = 0;
+  late final ValueNotifier<Duration> _playheadChanges;
+
+  ValueListenable<Duration> get playheadChanges => _playheadChanges;
+  int get contentRevision => _contentRevision;
+
+  @override
+  void notifyListeners() {
+    _contentRevision++;
+    _notifyTransportChanged();
+  }
+
+  void _notifyTransportChanged() {
+    _playheadChanges.value = _playhead;
+    // Retain the original listener contract for existing consumers.
+    super.notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _playheadChanges.dispose();
+    super.dispose();
+  }
 
   List<SequencerTrack> get tracks => _tracks;
   List<SequencerTrack> get videoTracks => _tracks
@@ -342,13 +366,13 @@ class VideoSequencerEngine extends ChangeNotifier {
     final next = value.clamp(40.0, 360.0);
     if ((_pixelsPerSecond - next).abs() < 0.01) return;
     _pixelsPerSecond = next;
-    notifyListeners();
+    super.notifyListeners();
   }
 
   void setSelectedClip(String? clipId) {
     if (_selectedClipId == clipId) return;
     _selectedClipId = clipId;
-    notifyListeners();
+    super.notifyListeners();
   }
 
   void seek(Duration value) {
@@ -357,25 +381,25 @@ class VideoSequencerEngine extends ChangeNotifier {
     final next = Duration(milliseconds: ms);
     if (next == _playhead) return;
     _playhead = next;
-    notifyListeners();
+    _notifyTransportChanged();
   }
 
   void restart() {
     _playhead = Duration.zero;
     _isPlaying = false;
-    notifyListeners();
+    _notifyTransportChanged();
   }
 
   void play() {
     if (_isPlaying) return;
     _isPlaying = true;
-    notifyListeners();
+    _notifyTransportChanged();
   }
 
   void pause() {
     if (!_isPlaying) return;
     _isPlaying = false;
-    notifyListeners();
+    _notifyTransportChanged();
   }
 
   void advanceBy(Duration delta) {
@@ -386,11 +410,11 @@ class VideoSequencerEngine extends ChangeNotifier {
     if (next >= max) {
       _playhead = max;
       _isPlaying = false;
-      notifyListeners();
+      _notifyTransportChanged();
       return;
     }
     _playhead = next;
-    notifyListeners();
+    _notifyTransportChanged();
   }
 
   SequencerClip addClip({

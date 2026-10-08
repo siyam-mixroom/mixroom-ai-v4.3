@@ -6,15 +6,21 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:mixroom/helpers/app_popup.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:mixroom/ai/assistant_action_utils.dart';
 import 'package:mixroom/helpers/platform_capabilities.dart';
 import 'package:mixroom/helpers/instrument_picker_categories.dart';
+import 'package:mixroom/helpers/instrument_icons.dart';
 import 'package:mixroom/helpers/piano_roll_playhead.dart';
 import 'package:mixroom/helpers/timeline_grid_policy.dart';
 import 'package:mixroom/l10n/l10n.dart';
+import 'package:mixroom/widgets/editor_popup_ui.dart';
+import 'package:mixroom/widgets/editor_help_content.dart';
+import 'package:mixroom/widgets/editor_control_density.dart';
+import 'package:mixroom/widgets/editor_piano_ui.dart';
 import 'package:mixroom/models/models.dart';
 import 'package:mixroom/widgets/desktop_scrollable_slider.dart';
 
@@ -43,34 +49,11 @@ typedef PianoRollGridResolutionChanged = void Function(
 
 const Color _kPianoShellText = Color(0xFFF4F4F4);
 const Color _kPianoShellMutedText = Color(0xB8F4F4F4);
-const Color _kPianoShellBorder = Color.fromRGBO(255, 255, 255, 0.12);
 const Color _kPianoShellFill = Color.fromRGBO(244, 244, 244, 0.08);
 const Color _kPianoShellFillStrong = Color.fromRGBO(244, 244, 244, 0.14);
 const Color _kPianoWarmStart = Color(0xFF9D6833);
 const Color _kPianoWarmEnd = Color(0xFF704821);
 const Color _kPianoWarmBorder = Color(0xFFE0B27F);
-
-BoxDecoration _mixroomPianoSurfaceDecoration({double radius = 24}) {
-  return BoxDecoration(
-    borderRadius: BorderRadius.circular(radius),
-    gradient: const LinearGradient(
-      begin: Alignment.topCenter,
-      end: Alignment.bottomCenter,
-      colors: <Color>[
-        Color.fromRGBO(87, 96, 106, 0.96),
-        Color.fromRGBO(49, 58, 68, 0.96),
-      ],
-    ),
-    border: Border.all(color: _kPianoShellBorder),
-    boxShadow: const <BoxShadow>[
-      BoxShadow(
-        color: Color.fromRGBO(0, 0, 0, 0.30),
-        blurRadius: 20,
-        offset: Offset(0, 8),
-      ),
-    ],
-  );
-}
 
 BoxDecoration _mixroomPianoInsetDecoration({
   double radius = 18,
@@ -215,10 +198,12 @@ class _PianoRollEditorState extends State<PianoRollEditor>
   final GlobalKey _rollViewportKey = GlobalKey();
   final GlobalKey _gridViewportKey = GlobalKey();
 
-  late final TabController _tabController;
+  late TabController _tabController;
   late final Ticker _followViewportTicker;
   late final Ticker _playheadVisualTicker;
   late final Listenable _playheadAndHorizontalScroll;
+  late final Listenable _noteViewportScrolls;
+  late final Listenable _followingNoteViewport;
   final ValueNotifier<double> _visualPlayheadBeat = ValueNotifier<double>(0.0);
   final ValueNotifier<double> _midiVisualPlayheadBeat = ValueNotifier<double>(
     0.0,
@@ -254,6 +239,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
   bool _initialNoteViewportSyncPending = false;
   int _initialNoteViewportSyncAttempts = 0;
   double _rollViewportWidth = 0.0;
+  double _rollViewportHeight = 0.0;
   bool _followScrubUserActive = false;
 
   late List<MidiNote> _notes;
@@ -346,6 +332,14 @@ class _PianoRollEditorState extends State<PianoRollEditor>
       _midiVisualPlayheadBeat,
       _horizontalController,
     ]);
+    _noteViewportScrolls = Listenable.merge([
+      _horizontalController,
+      _gridVerticalController,
+    ]);
+    _followingNoteViewport = Listenable.merge([
+      _noteViewportScrolls,
+      _midiVisualPlayheadBeat,
+    ]);
     _playheadVisualTicker = createTicker(_tickVisualPlayhead);
     _loadFromClip(resetPitchRange: true);
     _refreshPlayablePitches();
@@ -356,6 +350,25 @@ class _PianoRollEditorState extends State<PianoRollEditor>
     HardwareKeyboard.instance.addHandler(_handleGlobalKeyEvent);
     _scheduleInitialNoteViewportSync();
     _publishEffectiveGridResolutionIfChanged();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final duration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : kTabScrollDuration;
+    if (_tabController.animationDuration == duration) return;
+    final index = _tabController.index;
+    _tabController.removeListener(_handleTabChanged);
+    _tabController.dispose();
+    _tabController = TabController(
+      length: 3,
+      initialIndex: index,
+      animationDuration: duration,
+      vsync: this,
+    );
+    _tabController.addListener(_handleTabChanged);
   }
 
   @override
@@ -377,7 +390,9 @@ class _PianoRollEditorState extends State<PianoRollEditor>
       if (_tabController.index != requestedTab) {
         _tabController.animateTo(
           requestedTab,
-          duration: const Duration(milliseconds: 160),
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 160),
           curve: Curves.easeOutCubic,
         );
       }
@@ -2977,7 +2992,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
     final messenger = ScaffoldMessenger.maybeOf(context);
     if (messenger == null) return;
     messenger.showSnackBar(
-      SnackBar(content: Text(L10n.translate(context, message))),
+      buildAppSnackBar(content: Text(L10n.translate(context, message))),
     );
   }
 
@@ -3114,9 +3129,8 @@ class _PianoRollEditorState extends State<PianoRollEditor>
   Future<void> _showPianoRollPopup({
     required Widget Function(BuildContext popupContext) builder,
   }) {
-    return showDialog<void>(
+    return showEditorGlassDialog<void>(
       context: context,
-      barrierColor: Colors.black.withValues(alpha: 0.28),
       builder: (dialogContext) => Material(
         type: MaterialType.transparency,
         child: SafeArea(
@@ -3140,75 +3154,69 @@ class _PianoRollEditorState extends State<PianoRollEditor>
     VoidCallback? onClose,
   }) {
     return ConstrainedBox(
-      constraints: BoxConstraints(maxWidth: width),
+      constraints: BoxConstraints(
+        maxWidth: width,
+        maxHeight: math.max(
+          80,
+          MediaQuery.sizeOf(context).height -
+              MediaQuery.viewInsetsOf(context).bottom -
+              86,
+        ),
+      ),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(20),
-        child: Container(
-          decoration: _mixroomPianoSurfaceDecoration(radius: 20),
+        borderRadius: BorderRadius.circular(24),
+        child: EditorPopupSurface(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      child: Text(
-                        title,
-                        style: const TextStyle(
-                          color: _kPianoShellText,
-                          fontFamily: 'Pretendard',
-                          fontSize: 14,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                    if (onClose != null) ...[
-                      const SizedBox(width: 10),
-                      Material(
-                        color: Colors.transparent,
-                        child: InkWell(
-                          onTap: onClose,
-                          borderRadius: BorderRadius.circular(10),
-                          child: Container(
-                            width: 28,
-                            height: 28,
-                            decoration: BoxDecoration(
-                              color: Colors.white.withValues(alpha: 0.06),
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(
-                                color: Colors.white.withValues(alpha: 0.12),
-                              ),
-                            ),
-                            child: const Icon(
-                              Icons.close_rounded,
-                              size: 16,
-                              color: _kPianoShellText,
-                            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          title,
+                          style: const TextStyle(
+                            color: _kPianoShellText,
+                            fontFamily: 'Pretendard',
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
                           ),
                         ),
                       ),
+                      if (onClose != null) ...[
+                        const SizedBox(width: 10),
+                        EditorPopupButton(
+                          onPressed: onClose,
+                          width: EditorControlDensity.extent(context, 28),
+                          height: EditorControlDensity.extent(context, 28),
+                          transparent: true,
+                          padding: EdgeInsets.zero,
+                          child: const Icon(Icons.close_rounded, size: 16),
+                        ),
+                      ],
                     ],
-                  ],
-                ),
-                if (subtitle != null) ...[
-                  const SizedBox(height: 4),
-                  Text(
-                    subtitle,
-                    style: const TextStyle(
-                      color: _kPianoShellMutedText,
-                      fontFamily: 'Pretendard',
-                      fontSize: 11.8,
-                      fontWeight: FontWeight.w500,
-                      height: 1.34,
-                    ),
                   ),
+                  if (subtitle != null) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      subtitle,
+                      style: const TextStyle(
+                        color: _kPianoShellMutedText,
+                        fontFamily: 'Pretendard',
+                        fontSize: 11.8,
+                        fontWeight: FontWeight.w500,
+                        height: 1.34,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 10),
+                  child,
                 ],
-                const SizedBox(height: 10),
-                child,
-              ],
+              ),
             ),
           ),
         ),
@@ -3224,63 +3232,62 @@ class _PianoRollEditorState extends State<PianoRollEditor>
     bool danger = false,
     bool showsChevron = false,
   }) {
-    final enabled = onTap != null;
-    final accent = danger ? const Color(0xFFFF9C9C) : _kPianoWarmBorder;
-    return Opacity(
-      opacity: enabled ? 1.0 : 0.42,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(12),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 10),
-          child: Row(
-            children: [
-              Container(
-                width: 30,
-                height: 30,
-                decoration: BoxDecoration(
-                  color: accent.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: accent.withValues(alpha: 0.20)),
-                ),
-                child: Icon(icon, size: 16, color: accent),
+    final accent = danger ? const Color(0xFFFF9C9C) : _kPianoShellText;
+    return PianoRollControl(
+      label: '$title. $subtitle',
+      height: null,
+      width: double.infinity,
+      radius: 12,
+      filled: false,
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 10),
+        child: Row(
+          children: [
+            Container(
+              width: 30,
+              height: 30,
+              decoration: BoxDecoration(
+                color: accent.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(10),
               ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
-                      style: const TextStyle(
-                        color: _kPianoShellText,
-                        fontFamily: 'Pretendard',
-                        fontSize: 12.4,
-                        fontWeight: FontWeight.w700,
-                      ),
+              child: Icon(icon, size: 16, color: accent),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      color: _kPianoShellText,
+                      fontFamily: 'Pretendard',
+                      fontSize: 12.4,
+                      fontWeight: FontWeight.w700,
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      subtitle,
-                      style: const TextStyle(
-                        color: _kPianoShellMutedText,
-                        fontFamily: 'Pretendard',
-                        fontSize: 11.2,
-                        fontWeight: FontWeight.w500,
-                        height: 1.28,
-                      ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitle,
+                    style: const TextStyle(
+                      color: _kPianoShellMutedText,
+                      fontFamily: 'Pretendard',
+                      fontSize: 11.2,
+                      fontWeight: FontWeight.w500,
+                      height: 1.28,
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
-              if (showsChevron)
-                const Icon(
-                  Icons.chevron_right_rounded,
-                  size: 18,
-                  color: _kPianoShellMutedText,
-                ),
-            ],
-          ),
+            ),
+            if (showsChevron)
+              const Icon(
+                Icons.chevron_right_rounded,
+                size: 18,
+                color: _kPianoShellMutedText,
+              ),
+          ],
         ),
       ),
     );
@@ -3598,220 +3605,9 @@ class _PianoRollEditorState extends State<PianoRollEditor>
   }
 
   Future<void> _showMidiHelpDialog() async {
-    Widget tipRow({
-      required IconData icon,
-      required Color accent,
-      required String title,
-      required String body,
-      bool showDivider = true,
-    }) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 2),
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 10),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Container(
-                    width: 32,
-                    height: 32,
-                    decoration: BoxDecoration(
-                      color: accent.withValues(alpha: 0.16),
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: accent.withValues(alpha: 0.22)),
-                    ),
-                    child: Icon(icon, color: accent, size: 17),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          title,
-                          style: const TextStyle(
-                            color: _kPianoShellText,
-                            fontFamily: 'Pretendard',
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: -0.1,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          body,
-                          style: TextStyle(
-                            color: _kPianoShellMutedText,
-                            fontFamily: 'Pretendard',
-                            fontSize: 12.2,
-                            fontWeight: FontWeight.w500,
-                            height: 1.34,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            if (showDivider)
-              Divider(
-                height: 1,
-                thickness: 1,
-                color: Colors.white.withValues(alpha: 0.08),
-              ),
-          ],
-        ),
-      );
-    }
-
-    await showDialog<void>(
+    await showEditorGlassDialog<void>(
       context: context,
-      barrierColor: Colors.black.withValues(alpha: 0.62),
-      builder: (ctx) => Material(
-        type: MaterialType.transparency,
-        child: Center(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 18),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(24),
-              child: Container(
-                constraints: const BoxConstraints(maxWidth: 420),
-                decoration: _mixroomPianoSurfaceDecoration(radius: 24),
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(18, 16, 18, 14),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Container(
-                            width: 34,
-                            height: 34,
-                            decoration: BoxDecoration(
-                              color: _kPianoWarmBorder.withValues(alpha: 0.14),
-                              borderRadius: BorderRadius.circular(11),
-                              border: Border.all(
-                                color: _kPianoWarmBorder.withValues(
-                                  alpha: 0.28,
-                                ),
-                              ),
-                            ),
-                            child: const Icon(
-                              Icons.help_outline_rounded,
-                              size: 18,
-                              color: _kPianoWarmBorder,
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Text(
-                              L10n.translate(ctx, 'Piano Roll Quick Guide'),
-                              style: const TextStyle(
-                                color: _kPianoShellText,
-                                fontFamily: 'Pretendard',
-                                fontSize: 16,
-                                fontWeight: FontWeight.w700,
-                                letterSpacing: -0.2,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        L10n.translate(
-                          ctx,
-                          'A few gestures that make editing faster.',
-                        ),
-                        style: TextStyle(
-                          color: _kPianoShellMutedText,
-                          fontFamily: 'Pretendard',
-                          fontSize: 12.2,
-                          fontWeight: FontWeight.w500,
-                          height: 1.32,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      Divider(
-                        height: 1,
-                        thickness: 1,
-                        color: Colors.white.withValues(alpha: 0.10),
-                      ),
-                      tipRow(
-                        icon: Icons.touch_app_rounded,
-                        accent: const Color(0xFF7DB4FF),
-                        title: L10n.translate(ctx, 'Create + shape notes'),
-                        body: L10n.translate(
-                          ctx,
-                          'Tap empty grid to add. Drag to move. Pull right edge to resize.',
-                        ),
-                      ),
-                      tipRow(
-                        icon: Icons.select_all_rounded,
-                        accent: const Color(0xFF83D4B9),
-                        title: L10n.translate(ctx, 'Select groups quickly'),
-                        body: L10n.translate(
-                          ctx,
-                          'Hold empty space and drag a box to multi-select notes.',
-                        ),
-                      ),
-                      tipRow(
-                        icon: Icons.pinch_rounded,
-                        accent: const Color(0xFFF7C56D),
-                        title: L10n.translate(ctx, 'Zoom + edit faster'),
-                        body: L10n.translate(
-                          ctx,
-                          'Pinch with two fingers or use +/- buttons to zoom in time and pitch.',
-                        ),
-                      ),
-                      tipRow(
-                        icon: Icons.tune_rounded,
-                        accent: const Color(0xFFE78CF3),
-                        title: L10n.translate(ctx, 'Use the bottom tray'),
-                        body: L10n.translate(
-                          ctx,
-                          'Duplicate, delete, and adjust length/velocity for selected notes.',
-                        ),
-                        showDivider: false,
-                      ),
-                      const SizedBox(height: 12),
-                      Align(
-                        alignment: Alignment.centerRight,
-                        child: TextButton(
-                          onPressed: () => Navigator.pop(ctx),
-                          style: TextButton.styleFrom(
-                            minimumSize: const Size(0, 38),
-                            padding: const EdgeInsets.symmetric(horizontal: 14),
-                            foregroundColor: _kPianoShellText,
-                            backgroundColor: _kPianoShellFillStrong,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(999),
-                              side: BorderSide(
-                                color: Colors.white.withValues(alpha: 0.14),
-                              ),
-                            ),
-                          ),
-                          child: Text(
-                            L10n.translate(ctx, 'Got it'),
-                            style: const TextStyle(
-                              fontFamily: 'Pretendard',
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
+      builder: (ctx) => buildPianoRollHelp(ctx, () => Navigator.pop(ctx)),
     );
   }
 
@@ -3821,8 +3617,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
 
     return Material(
       color: Colors.transparent,
-      child: Container(
-        decoration: _mixroomPianoSurfaceDecoration(radius: 24),
+      child: EditorPopupSurface(
         child: SafeArea(
           top: widget.fullscreen,
           bottom: false,
@@ -3849,6 +3644,11 @@ class _PianoRollEditorState extends State<PianoRollEditor>
   }
 
   Widget _sequencerTabForStack({required bool visible}) {
+    // Large clips can contain tens of thousands of sequencer cells. Don't
+    // allocate that hidden tree until its tab is first opened; retain it after.
+    if (!visible && _sequencerTabChild == null && _notes.length > 256) {
+      return const SizedBox.shrink();
+    }
     // IndexedStack retains the hidden tab's element tree. Reuse its widget too
     // while hidden, so MIDI edits do not rebuild every sequencer step. A fresh
     // widget on opening the tab synchronizes it with the latest notes.
@@ -3967,20 +3767,15 @@ class _PianoRollEditorState extends State<PianoRollEditor>
           child: TabBar(
             controller: _tabController,
             indicator: BoxDecoration(
-              gradient: const LinearGradient(
-                colors: <Color>[_kPianoWarmStart, _kPianoWarmEnd],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              ),
+              color: EditorPopupStyle.selected,
               borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: _kPianoWarmBorder),
             ),
             indicatorPadding: const EdgeInsets.symmetric(
               horizontal: 2,
               vertical: 2,
             ),
             indicatorSize: TabBarIndicatorSize.tab,
-            labelColor: _kPianoShellText,
+            labelColor: EditorPopupStyle.selectedForeground,
             labelStyle: const TextStyle(
               fontFamily: 'Pretendard',
               fontSize: 11.6,
@@ -4045,6 +3840,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
                 child: LayoutBuilder(
                   builder: (context, constraints) {
                     _rollViewportWidth = constraints.maxWidth;
+                    _rollViewportHeight = constraints.maxHeight;
                     return _buildRollGrid();
                   },
                 ),
@@ -4148,9 +3944,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
                                     ScrollbarOrientation.bottom,
                                 thickness: 3.5,
                                 radius: const Radius.circular(999),
-                                thumbColor: _kPianoWarmBorder.withValues(
-                                  alpha: 0.70,
-                                ),
+                                thumbColor: PianoRollSequencerStyle.scrollbar,
                                 child: _hideDesktopScrollbars(
                                   SingleChildScrollView(
                                     key: const ValueKey<String>(
@@ -4291,9 +4085,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
                                     ScrollbarOrientation.bottom,
                                 thickness: 3.5,
                                 radius: const Radius.circular(999),
-                                thumbColor: _kPianoWarmBorder.withValues(
-                                  alpha: 0.70,
-                                ),
+                                thumbColor: PianoRollSequencerStyle.scrollbar,
                                 child: _hideDesktopScrollbars(
                                   SingleChildScrollView(
                                     key: const ValueKey<String>(
@@ -4526,85 +4318,78 @@ class _PianoRollEditorState extends State<PianoRollEditor>
     final hitCount = _sequencerHitCountForPitch(lane.pitch);
     return Padding(
       padding: const EdgeInsets.fromLTRB(7, 4, 4, 4),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          key: ValueKey<String>('sequencer_lane_${lane.pitch}'),
-          borderRadius: BorderRadius.circular(8),
-          onTap: widget.isRecording
-              ? null
-              : () {
-                  setState(() {
-                    _activeSequencerPitch = lane.pitch;
-                  });
-                  _previewPianoKey(lane.pitch);
-                  Future<void>.delayed(const Duration(milliseconds: 80), () {
-                    if (!mounted) return;
-                    _releasePianoKey(lane.pitch);
-                  });
-                },
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-            decoration: BoxDecoration(
-              color: selected
-                  ? _kPianoWarmBorder.withValues(alpha: 0.20)
-                  : Colors.white.withValues(alpha: 0.055),
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(
-                color: selected
-                    ? _kPianoWarmBorder
-                    : Colors.white.withValues(alpha: 0.10),
-              ),
-            ),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  lane.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: selected ? _kPianoShellText : _kPianoShellMutedText,
-                    fontFamily: 'Pretendard',
-                    fontSize: 11,
-                    fontWeight: selected ? FontWeight.w800 : FontWeight.w700,
-                  ),
+      child: PianoRollControl(
+        label: '${lane.label}, $noteName, $hitCount hits',
+        height: null,
+        selected: selected,
+        key: ValueKey<String>('sequencer_lane_${lane.pitch}'),
+        onTap: widget.isRecording
+            ? null
+            : () {
+                setState(() {
+                  _activeSequencerPitch = lane.pitch;
+                });
+                _previewPianoKey(lane.pitch);
+                Future<void>.delayed(const Duration(milliseconds: 80), () {
+                  if (!mounted) return;
+                  _releasePianoKey(lane.pitch);
+                });
+              },
+        child: Padding(
+          // Preserve the original border's 1px content inset.
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                lane.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: selected
+                      ? EditorPopupStyle.selectedForeground
+                      : _kPianoShellMutedText,
+                  fontFamily: 'Pretendard',
+                  fontSize: 11,
+                  fontWeight: selected ? FontWeight.w800 : FontWeight.w700,
                 ),
-                const SizedBox(height: 1),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        noteName,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: Colors.white.withValues(
-                            alpha: selected ? 0.72 : 0.50,
-                          ),
-                          fontFamily: 'Pretendard',
-                          fontSize: 9.5,
-                          fontWeight: FontWeight.w700,
-                        ),
+              ),
+              const SizedBox(height: 1),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      noteName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: selected
+                            ? EditorPopupStyle.selectedForeground.withValues(
+                                alpha: 0.72,
+                              )
+                            : Colors.white.withValues(alpha: 0.50),
+                        fontFamily: 'Pretendard',
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
-                    if (hitCount > 0)
-                      Text(
-                        '$hitCount',
-                        style: TextStyle(
-                          color: selected
-                              ? _kPianoWarmBorder
-                              : Colors.white.withValues(alpha: 0.52),
-                          fontFamily: 'Pretendard',
-                          fontSize: 9.5,
-                          fontWeight: FontWeight.w900,
-                        ),
+                  ),
+                  if (hitCount > 0)
+                    Text(
+                      '$hitCount',
+                      style: TextStyle(
+                        color: selected
+                            ? EditorPopupStyle.selectedForeground
+                            : Colors.white.withValues(alpha: 0.52),
+                        fontFamily: 'Pretendard',
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w900,
                       ),
-                  ],
-                ),
-              ],
-            ),
+                    ),
+                ],
+              ),
+            ],
           ),
         ),
       ),
@@ -4618,11 +4403,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
       padding: const EdgeInsets.fromLTRB(7, 4, 4, 4),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-        decoration: BoxDecoration(
-          color: _kPianoWarmBorder.withValues(alpha: 0.18),
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: _kPianoWarmBorder.withValues(alpha: 0.72)),
-        ),
+        decoration: PianoRollSequencerStyle.lane(selected: true),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -4632,7 +4413,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(
-                color: _kPianoShellText,
+                color: EditorPopupStyle.selectedForeground,
                 fontFamily: 'Pretendard',
                 fontSize: 12,
                 fontWeight: FontWeight.w900,
@@ -4644,7 +4425,9 @@ class _PianoRollEditorState extends State<PianoRollEditor>
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                color: Colors.white.withValues(alpha: 0.62),
+                color: EditorPopupStyle.selectedForeground.withValues(
+                  alpha: 0.72,
+                ),
                 fontFamily: 'Pretendard',
                 fontSize: 9.5,
                 fontWeight: FontWeight.w700,
@@ -4678,13 +4461,6 @@ class _PianoRollEditorState extends State<PianoRollEditor>
                         decoration: BoxDecoration(
                           color: const Color(0xFFFFD45A),
                           borderRadius: BorderRadius.circular(999),
-                          boxShadow: const <BoxShadow>[
-                            BoxShadow(
-                              color: Color(0x66FFD45A),
-                              blurRadius: 10,
-                              spreadRadius: 1,
-                            ),
-                          ],
                         ),
                         child: Center(
                           child: step % _sequencerStepsPerBar == 0
@@ -4780,21 +4556,13 @@ class _PianoRollEditorState extends State<PianoRollEditor>
     final selectedLane = lane.pitch == _effectiveSequencerEditPitch;
     final strongBeat = step % 4 == 0;
     final barStart = step % _sequencerStepsPerBar == 0;
-    final activeColor =
-        strongBeat ? const Color(0xFFFFC66E) : const Color(0xFF79DCA7);
-    final inactiveAlpha = barStart ? 0.16 : (strongBeat ? 0.115 : 0.070);
-    final baseColor = enabled
-        ? activeColor.withValues(alpha: selectedLane ? 0.92 : 0.72)
-        : Colors.white.withValues(alpha: inactiveAlpha);
-    final playheadColor = enabled
-        ? Color.alphaBlend(
-            const Color(0xFFFFD45A).withValues(alpha: 0.34),
-            baseColor,
-          )
-        : const Color(0xFFFFD45A).withValues(alpha: 0.24);
+    final duration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 95);
 
     return Semantics(
       button: true,
+      enabled: !widget.isRecording,
       selected: enabled,
       label: '${lane.label} step ${step + 1}',
       child: GestureDetector(
@@ -4804,56 +4572,26 @@ class _PianoRollEditorState extends State<PianoRollEditor>
             ? null
             : () => _toggleSequencerStep(pitch: lane.pitch, step: step),
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 95),
+          duration: duration,
           curve: Curves.easeOutCubic,
           width: width,
           height: double.infinity,
-          decoration: BoxDecoration(
-            color: playheadActive ? playheadColor : baseColor,
-            borderRadius: BorderRadius.circular(7),
-            border: Border.all(
-              color: playheadActive
-                  ? const Color(0xFFFFD45A)
-                  : (enabled
-                      ? Colors.white.withValues(alpha: 0.44)
-                      : Colors.white.withValues(alpha: 0.10)),
-              width: playheadActive ? 2.0 : 1.0,
-            ),
-            boxShadow: enabled && selectedLane
-                ? <BoxShadow>[
-                    BoxShadow(
-                      color: activeColor.withValues(alpha: 0.24),
-                      blurRadius: 8,
-                      offset: const Offset(0, 0),
-                    ),
-                    if (playheadActive)
-                      const BoxShadow(
-                        color: Color(0x66FFD45A),
-                        blurRadius: 14,
-                        spreadRadius: 1,
-                      ),
-                  ]
-                : playheadActive
-                    ? const <BoxShadow>[
-                        BoxShadow(
-                          color: Color(0x44FFD45A),
-                          blurRadius: 12,
-                          spreadRadius: 1,
-                        ),
-                      ]
-                    : null,
+          decoration: PianoRollSequencerStyle.step(
+            on: enabled,
+            selectedLane: selectedLane,
+            strongBeat: strongBeat,
+            barStart: barStart,
+            playing: playheadActive,
           ),
           child: enabled
               ? Center(
                   child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 95),
+                    duration: duration,
                     curve: Curves.easeOutCubic,
                     width: selectedLane ? 8 : 6,
                     height: selectedLane ? 8 : 6,
                     decoration: BoxDecoration(
-                      color: Colors.white.withValues(
-                        alpha: selectedLane ? 0.88 : 0.62,
-                      ),
+                      color: PianoRollSequencerStyle.activeDot,
                       shape: BoxShape.circle,
                     ),
                   ),
@@ -4897,7 +4635,9 @@ class _PianoRollEditorState extends State<PianoRollEditor>
             children: [
               if (_velocityPanelOpen)
                 AnimatedContainer(
-                  duration: const Duration(milliseconds: 120),
+                  duration: MediaQuery.disableAnimationsOf(context)
+                      ? Duration.zero
+                      : const Duration(milliseconds: 120),
                   curve: Curves.easeOutCubic,
                   margin: const EdgeInsets.fromLTRB(6, 0, 6, 4),
                   padding: const EdgeInsets.symmetric(
@@ -4963,7 +4703,9 @@ class _PianoRollEditorState extends State<PianoRollEditor>
                   ),
                 ),
               AnimatedContainer(
-                duration: const Duration(milliseconds: 120),
+                duration: MediaQuery.disableAnimationsOf(context)
+                    ? Duration.zero
+                    : const Duration(milliseconds: 120),
                 curve: Curves.easeOutCubic,
                 margin: const EdgeInsets.fromLTRB(6, 0, 6, 6),
                 padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 4),
@@ -5044,31 +4786,17 @@ class _PianoRollEditorState extends State<PianoRollEditor>
     VoidCallback onTap, {
     bool active = false,
   }) {
-    return InkWell(
+    return PianoRollControl(
+      label: label,
       onTap: onTap,
-      borderRadius: BorderRadius.circular(8),
-      child: Container(
-        height: 22,
-        padding: const EdgeInsets.symmetric(horizontal: 5),
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: active
-              ? Colors.white.withValues(alpha: 0.16)
-              : Colors.white.withValues(alpha: 0.07),
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(
-            color: active
-                ? Colors.white.withValues(alpha: 0.24)
-                : Colors.white.withValues(alpha: 0.12),
-          ),
-        ),
-        child: Text(
-          label,
-          style: const TextStyle(
-            color: Colors.white,
-            fontSize: 8.4,
-            fontWeight: FontWeight.w600,
-          ),
+      height: 22,
+      padding: const EdgeInsets.symmetric(horizontal: 5),
+      selected: active,
+      child: Text(
+        label,
+        style: const TextStyle(
+          fontSize: 8.4,
+          fontWeight: FontWeight.w600,
         ),
       ),
     );
@@ -5081,39 +4809,20 @@ class _PianoRollEditorState extends State<PianoRollEditor>
     required VoidCallback onTap,
     bool danger = false,
   }) {
-    return Tooltip(
-      message: tooltip,
-      child: InkWell(
-        onTap: enabled ? onTap : null,
-        borderRadius: BorderRadius.circular(8),
-        child: Opacity(
-          opacity: enabled ? 1.0 : 0.35,
-          child: Container(
-            width: 22,
-            height: 22,
-            decoration: BoxDecoration(
-              color: danger
-                  ? const Color(0x40CF4B4B)
-                  : Colors.white.withValues(alpha: 0.07),
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(
-                color: danger
-                    ? const Color(0x66E56F6F)
-                    : Colors.white.withValues(alpha: 0.12),
-              ),
-            ),
-            child: Icon(
-              icon,
-              color: danger ? const Color(0xFFFFB4B4) : Colors.white,
-              size: 13,
-            ),
-          ),
-        ),
-      ),
+    return PianoRollControl(
+      label: tooltip,
+      showHoverHint: true,
+      onTap: enabled ? onTap : null,
+      width: 22,
+      height: 22,
+      danger: danger,
+      child: Icon(icon, size: 13),
     );
   }
 
   String _instrumentVisualCategory() {
+    final spec = _instrumentSpecForId(_instrumentId);
+    if (spec != null) return _instrumentCategoryForSpec(spec);
     return instrumentPickerCategoryForValues(
       instrumentId: _instrumentId,
       instrumentName: _instrumentName,
@@ -5153,38 +4862,8 @@ class _PianoRollEditorState extends State<PianoRollEditor>
     }
   }
 
-  IconData _instrumentVisualIcon(String category) {
-    switch (category) {
-      case 'On Device':
-        return Icons.developer_board_rounded;
-      case 'Guitars':
-        return CupertinoIcons.guitars;
-      case 'Strings':
-        return Icons.multitrack_audio_rounded;
-      case 'Woodwinds':
-        return Icons.air_rounded;
-      case 'Percussion':
-        return Icons.music_note_outlined;
-      case 'Drums':
-        return Icons.album_rounded;
-      case 'Bass':
-        return Icons.graphic_eq_rounded;
-      case 'Pads':
-        return Icons.waves_rounded;
-      case 'Plucks':
-        return Icons.auto_awesome_rounded;
-      case 'Synths':
-        return Icons.music_note_rounded;
-      case 'Brass':
-        return Icons.campaign_outlined;
-      case 'Keys':
-        return Icons.piano_rounded;
-      case 'Leads':
-        return Icons.bolt_rounded;
-      default:
-        return Icons.music_note_rounded;
-    }
-  }
+  IconData _instrumentVisualIcon(String category) =>
+      instrumentIconForCategory(category);
 
   String _instrumentCategoryLabel(String category) {
     return L10n.translate(context, category);
@@ -5206,10 +4885,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
           Container(
             width: double.infinity,
             padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-            decoration: _mixroomPianoInsetDecoration(
-              radius: 18,
-              selected: true,
-            ),
+            decoration: PianoRollInstrumentStyle.group(radius: 18),
             child: Row(
               children: [
                 Container(
@@ -5258,43 +4934,30 @@ class _PianoRollEditorState extends State<PianoRollEditor>
                 if (externalPlugin && widget.onOpenCurrentInstrumentUi != null)
                   Padding(
                     padding: const EdgeInsets.only(right: 8),
-                    child: InkWell(
+                    child: PianoRollControl(
+                      label: L10n.translate(context, 'Open UI'),
                       onTap: () {
                         unawaited(widget.onOpenCurrentInstrumentUi!.call());
                       },
-                      borderRadius: BorderRadius.circular(999),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 6,
-                        ),
-                        decoration: BoxDecoration(
-                          color: _kPianoShellFillStrong,
-                          borderRadius: BorderRadius.circular(999),
-                          border: Border.all(
-                            color: Colors.white.withValues(alpha: 0.12),
+                      height: null,
+                      radius: 999,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 11,
+                        vertical: 7,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.open_in_new_rounded, size: 13),
+                          const SizedBox(width: 5),
+                          Text(
+                            L10n.translate(context, 'Open UI'),
+                            style: const TextStyle(
+                              fontSize: 10.8,
+                              fontWeight: FontWeight.w700,
+                            ),
                           ),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              Icons.open_in_new_rounded,
-                              size: 13,
-                              color: accent,
-                            ),
-                            const SizedBox(width: 5),
-                            Text(
-                              L10n.translate(context, 'Open UI'),
-                              style: TextStyle(
-                                color: _kPianoShellText,
-                                fontFamily: 'Pretendard',
-                                fontSize: 10.8,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ],
-                        ),
+                        ],
                       ),
                     ),
                   ),
@@ -5302,43 +4965,30 @@ class _PianoRollEditorState extends State<PianoRollEditor>
                     widget.onReplaceSamplerSource != null)
                   Padding(
                     padding: const EdgeInsets.only(right: 8),
-                    child: InkWell(
+                    child: PianoRollControl(
+                      label: L10n.translate(context, 'Replace source'),
                       onTap: () {
                         unawaited(widget.onReplaceSamplerSource!.call());
                       },
-                      borderRadius: BorderRadius.circular(999),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 6,
-                        ),
-                        decoration: BoxDecoration(
-                          color: _kPianoShellFillStrong,
-                          borderRadius: BorderRadius.circular(999),
-                          border: Border.all(
-                            color: Colors.white.withValues(alpha: 0.12),
+                      height: null,
+                      radius: 999,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 11,
+                        vertical: 7,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.find_replace_rounded, size: 13),
+                          const SizedBox(width: 5),
+                          Text(
+                            L10n.translate(context, 'Replace source'),
+                            style: const TextStyle(
+                              fontSize: 10.8,
+                              fontWeight: FontWeight.w700,
+                            ),
                           ),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              Icons.find_replace_rounded,
-                              size: 13,
-                              color: accent,
-                            ),
-                            const SizedBox(width: 5),
-                            Text(
-                              L10n.translate(context, 'Replace source'),
-                              style: TextStyle(
-                                color: _kPianoShellText,
-                                fontFamily: 'Pretendard',
-                                fontSize: 10.8,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ],
-                        ),
+                        ],
                       ),
                     ),
                   ),
@@ -5377,60 +5027,39 @@ class _PianoRollEditorState extends State<PianoRollEditor>
               itemBuilder: (_, i) {
                 final c = categories[i];
                 final selected = c == _instrumentBrowserCategory;
-                final chipAccent = _instrumentVisualAccent(
-                  c == 'All' ? category : c,
-                );
-                return InkWell(
+                return PianoRollControl(
+                  key: ValueKey<String>('instrument_category_$c'),
+                  label: _instrumentCategoryLabel(c),
                   onTap: () => setState(() => _instrumentBrowserCategory = c),
-                  borderRadius: BorderRadius.circular(999),
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 120),
-                    constraints: const BoxConstraints(
-                      minHeight: 30,
-                      minWidth: 72,
-                    ),
-                    alignment: Alignment.center,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
-                      color:
-                          selected ? _kPianoShellFillStrong : _kPianoShellFill,
-                      borderRadius: BorderRadius.circular(999),
-                      border: Border.all(
-                        color: selected
-                            ? _kPianoWarmBorder
-                            : Colors.white.withValues(alpha: 0.14),
+                  height: 34,
+                  minWidth: 72,
+                  radius: 999,
+                  selected: selected,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 11,
+                    vertical: 4,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        _instrumentVisualIcon(c == 'All' ? category : c),
+                        size: 12.2,
+                        color: selected ? null : _kPianoShellMutedText,
                       ),
-                    ),
-                    child: Center(
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(
-                            _instrumentVisualIcon(c == 'All' ? category : c),
-                            size: 12.2,
-                            color: selected ? chipAccent : Colors.white70,
-                          ),
-                          const SizedBox(width: 5),
-                          Text(
-                            _instrumentCategoryLabel(c),
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              color: selected
-                                  ? _kPianoShellText
-                                  : _kPianoShellMutedText,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                              height: 1.0,
-                              fontFamily: 'Pretendard',
-                            ),
-                          ),
-                        ],
+                      const SizedBox(width: 5),
+                      Text(
+                        _instrumentCategoryLabel(c),
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: selected ? null : _kPianoShellMutedText,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          height: 1.0,
+                        ),
                       ),
-                    ),
+                    ],
                   ),
                 );
               },
@@ -5440,7 +5069,8 @@ class _PianoRollEditorState extends State<PianoRollEditor>
           Container(
             width: double.infinity,
             constraints: const BoxConstraints(maxHeight: 210),
-            decoration: _mixroomPianoInsetDecoration(radius: 18),
+            clipBehavior: Clip.antiAlias,
+            decoration: PianoRollInstrumentStyle.group(radius: 18),
             child: instruments.isEmpty
                 ? Center(
                     child: Text(
@@ -5467,9 +5097,6 @@ class _PianoRollEditorState extends State<PianoRollEditor>
                       final id = (spec['id'] as String?) ?? '';
                       final selected = id == _instrumentId;
                       final name = (spec['name'] as String?) ?? id;
-                      final rowAccent = _instrumentVisualAccent(
-                        _instrumentCategoryForSpec(spec),
-                      );
                       final formatSubtitle =
                           spec['isExternalPlugin'] == true
                           ? instrumentPickerRowSubtitle(
@@ -5480,86 +5107,61 @@ class _PianoRollEditorState extends State<PianoRollEditor>
                               format: spec['format'] as String?,
                             )
                           : null;
-                      return Material(
-                        color: Colors.transparent,
-                        child: InkWell(
-                          onTap: () => _setInstrumentFromSpec(spec),
-                          child: Container(
-                            padding: const EdgeInsets.fromLTRB(10, 9, 10, 9),
-                            decoration: BoxDecoration(
-                              color: selected
-                                  ? _kPianoShellFillStrong
-                                  : Colors.transparent,
-                              border: selected
-                                  ? Border(
-                                      left: BorderSide(
-                                        color: _kPianoWarmBorder,
-                                        width: 2.0,
-                                      ),
-                                    )
-                                  : null,
+                      return PianoRollControl(
+                        key: ValueKey<String>('instrument_preset_$id'),
+                        label: name,
+                        height: null,
+                        width: double.infinity,
+                        radius: 0,
+                        selected: selected,
+                        filled: false,
+                        padding: EdgeInsets.fromLTRB(
+                          selected ? 12 : 10, 9, 10, 9,
+                        ),
+                        onTap: () => _setInstrumentFromSpec(spec),
+                        child: Row(
+                          children: [
+                            Icon(
+                              _instrumentVisualIcon(
+                                _instrumentCategoryForSpec(spec),
+                              ),
+                              size: 14,
+                              color: selected ? null : _kPianoShellMutedText,
                             ),
-                            child: Row(
-                              children: [
-                                Icon(
-                                  _instrumentVisualIcon(
-                                    _instrumentCategoryForSpec(spec),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 12.2,
+                                      fontWeight: selected
+                                          ? FontWeight.w800
+                                          : FontWeight.w600,
+                                    ),
                                   ),
-                                  size: 14,
-                                  color: selected ? rowAccent : Colors.white54,
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Text(
-                                        name,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          color: Colors.white,
-                                          fontFamily: 'Pretendard',
-                                          fontSize: 12.2,
-                                          fontWeight: selected
-                                              ? FontWeight.w800
-                                              : FontWeight.w600,
-                                        ),
+                                  if (formatSubtitle != null)
+                                    Text(
+                                      formatSubtitle,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: selected ? null : _kPianoShellMutedText,
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w500,
                                       ),
-                                      if (formatSubtitle != null &&
-                                          shortPluginFormatLabel(
-                                                spec['format'] as String?,
-                                              )
-                                              .isNotEmpty) ...[
-                                        const SizedBox(height: 2),
-                                        Text(
-                                          formatSubtitle,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            color: Colors.white.withValues(
-                                              alpha: 0.62,
-                                            ),
-                                            fontFamily: 'Pretendard',
-                                            fontSize: 10.5,
-                                            fontWeight: FontWeight.w500,
-                                          ),
-                                        ),
-                                      ],
-                                    ],
-                                  ),
-                                ),
-                                if (selected)
-                                  Icon(
-                                    Icons.check_circle_rounded,
-                                    size: 15,
-                                    color: _kPianoWarmBorder,
-                                  ),
-                              ],
+                                    ),
+                                ],
+                              ),
                             ),
-                          ),
+                            if (selected)
+                              const Icon(Icons.check_circle_rounded, size: 15),
+                          ],
                         ),
                       );
                     },
@@ -5718,43 +5320,32 @@ class _PianoRollEditorState extends State<PianoRollEditor>
     required Color accent,
   }) {
     final selected = _oscillatorIndex() == index;
-    return InkWell(
+    return PianoRollControl(
+      key: ValueKey<String>('instrument_oscillator_$index'),
+      label: _oscillatorLabel(index),
       onTap: () {
         setState(() => _params['oscillator'] = index.toDouble());
         _queueCommit();
       },
-      borderRadius: BorderRadius.circular(10),
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        decoration: BoxDecoration(
-          color: selected ? _kPianoShellFillStrong : _kPianoShellFill,
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(
-            color: selected
-                ? _kPianoWarmBorder
-                : Colors.white.withValues(alpha: 0.12),
+      height: null,
+      width: double.infinity,
+      radius: 10,
+      selected: selected,
+      padding: const EdgeInsets.symmetric(vertical: 9),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 16, color: selected ? null : _kPianoShellMutedText),
+          const SizedBox(height: 2),
+          Text(
+            _oscillatorLabel(index),
+            style: TextStyle(
+              color: selected ? null : _kPianoShellMutedText,
+              fontSize: 10.2,
+              fontWeight: FontWeight.w700,
+            ),
           ),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              icon,
-              color: selected ? _kPianoShellText : _kPianoShellMutedText,
-              size: 16,
-            ),
-            const SizedBox(height: 2),
-            Text(
-              _oscillatorLabel(index),
-              style: TextStyle(
-                color: selected ? _kPianoShellText : _kPianoShellMutedText,
-                fontSize: 10.2,
-                fontWeight: FontWeight.w700,
-                fontFamily: 'Pretendard',
-              ),
-            ),
-          ],
-        ),
+        ],
       ),
     );
   }
@@ -5880,11 +5471,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.fromLTRB(12, 11, 12, 12),
-      decoration: BoxDecoration(
-        color: _kPianoShellFill,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.11)),
-      ),
+      decoration: PianoRollInstrumentStyle.group(radius: 14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -6403,49 +5990,32 @@ class _PianoRollEditorState extends State<PianoRollEditor>
     required Color accent,
     required VoidCallback onTap,
   }) {
-    return Tooltip(
-      message: label,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(10),
-        onTap: onTap,
-        child: Container(
-          height: 34,
-          padding: const EdgeInsets.symmetric(horizontal: 9),
-          decoration: BoxDecoration(
-            color: selected
-                ? accent.withValues(alpha: 0.18)
-                : Colors.white.withValues(alpha: 0.055),
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(
-              color: selected
-                  ? accent.withValues(alpha: 0.36)
-                  : Colors.white.withValues(alpha: 0.09),
+    return PianoRollControl(
+      key: ValueKey<String>('instrument_toggle_$label'),
+      label: label,
+      onTap: onTap,
+      height: 34,
+      width: double.infinity,
+      radius: 10,
+      selected: selected,
+      padding: const EdgeInsets.symmetric(horizontal: 9),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(icon, size: 15, color: selected ? null : _kPianoShellMutedText),
+          const SizedBox(width: 5),
+          Flexible(
+            child: Text(
+              label,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: selected ? null : _kPianoShellMutedText,
+                fontSize: 10.8,
+                fontWeight: FontWeight.w800,
+              ),
             ),
           ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(
-                icon,
-                size: 15,
-                color: selected ? accent : _kPianoShellMutedText,
-              ),
-              const SizedBox(width: 5),
-              Flexible(
-                child: Text(
-                  label,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: selected ? _kPianoShellText : _kPianoShellMutedText,
-                    fontFamily: 'Pretendard',
-                    fontSize: 10.8,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
+        ],
       ),
     );
   }
@@ -6459,38 +6029,26 @@ class _PianoRollEditorState extends State<PianoRollEditor>
     return Container(
       height: 34,
       padding: const EdgeInsets.all(3),
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.055),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.09)),
-      ),
+      decoration: PianoRollInstrumentStyle.group(radius: 10),
       child: Row(
         children: [
           for (int i = 0; i < labels.length; i++)
             Expanded(
-              child: InkWell(
-                borderRadius: BorderRadius.circular(8),
+              child: PianoRollControl(
+                key: ValueKey<String>('instrument_segment_${labels[i]}'),
+                label: labels[i],
+                height: 26,
+                width: double.infinity,
+                selected: selectedIndex == i,
+                filled: false,
                 onTap: () => onSelected(i),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 120),
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: selectedIndex == i
-                        ? accent.withValues(alpha: 0.22)
-                        : Colors.transparent,
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text(
-                    labels[i],
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: selectedIndex == i
-                          ? _kPianoShellText
-                          : _kPianoShellMutedText,
-                      fontFamily: 'Pretendard',
-                      fontSize: 10.6,
-                      fontWeight: FontWeight.w800,
-                    ),
+                child: Text(
+                  labels[i],
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: selectedIndex == i ? null : _kPianoShellMutedText,
+                    fontSize: 10.6,
+                    fontWeight: FontWeight.w800,
                   ),
                 ),
               ),
@@ -6509,6 +6067,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
   }) {
     final displayValue = valueLabelBuilder?.call(value) ?? '$value';
     return Container(
+      key: ValueKey<String>('instrument_stepper_$label'),
       height: 34,
       padding: const EdgeInsets.symmetric(horizontal: 6),
       decoration: BoxDecoration(
@@ -6564,17 +6123,17 @@ class _PianoRollEditorState extends State<PianoRollEditor>
     required IconData icon,
     required VoidCallback onTap,
   }) {
-    return Tooltip(
-      message: icon == Icons.add_rounded ? 'Increase' : 'Decrease',
-      child: InkWell(
-        borderRadius: BorderRadius.circular(6),
-        onTap: onTap,
-        child: SizedBox(
-          width: 19,
-          height: 26,
-          child: Icon(icon, size: 15, color: _kPianoShellMutedText),
-        ),
+    return PianoRollControl(
+      label: L10n.translate(
+        context,
+        icon == Icons.add_rounded ? 'Increase' : 'Decrease',
       ),
+      onTap: onTap,
+      width: 19,
+      height: 26,
+      radius: 6,
+      filled: false,
+      child: Icon(icon, size: 15, color: _kPianoShellMutedText),
     );
   }
 
@@ -6739,11 +6298,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
   }) {
     return Container(
       padding: const EdgeInsets.fromLTRB(10, 9, 10, 8),
-      decoration: BoxDecoration(
-        color: _kPianoShellFill,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
-      ),
+      decoration: PianoRollInstrumentStyle.group(radius: 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -6799,11 +6354,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.fromLTRB(10, 9, 10, 9),
-      decoration: BoxDecoration(
-        color: _kPianoShellFill,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
-      ),
+      decoration: PianoRollInstrumentStyle.group(radius: 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -7135,8 +6686,24 @@ class _PianoRollEditorState extends State<PianoRollEditor>
                                                     ),
                                                   ),
                                                 ),
-                                              for (final note in _displayNotes)
-                                                _buildNoteWidget(note),
+                                              if (_displayNotes.length <= 256)
+                                                for (final note in _displayNotes)
+                                                  _buildNoteWidget(note)
+                                              else
+                                                Positioned.fill(
+                                                  child: AnimatedBuilder(
+                                                    animation: _followPlayhead
+                                                        ? _followingNoteViewport
+                                                        : _noteViewportScrolls,
+                                                    builder: (_, __) => Stack(
+                                                      clipBehavior: Clip.none,
+                                                      children: [
+                                                        for (final note in _viewportNotes)
+                                                          _buildNoteWidget(note),
+                                                      ],
+                                                    ),
+                                                  ),
+                                                ),
                                               if (_currentSelectionRect != null)
                                                 Positioned.fromRect(
                                                   rect: _currentSelectionRect!,
@@ -7292,6 +6859,36 @@ class _PianoRollEditorState extends State<PianoRollEditor>
     );
   }
 
+  Iterable<MidiNote> get _viewportNotes sync* {
+    final notes = _displayNotes;
+    // Small clips are already cheap and keep their original mount lifecycle.
+    if (notes.length <= 256) {
+      yield* notes;
+      return;
+    }
+    final horizontal = _horizontalController.hasClients
+        ? _horizontalController.offset
+        : 0.0;
+    final vertical = _gridVerticalController.hasClients
+        ? _gridVerticalController.offset
+        : 0.0;
+    final shift = _followPlayhead ? _followVisualShift : 0.0;
+    final bar = widget.beatsPerBar * _pxPerBeat;
+    final viewport = Rect.fromLTWH(horizontal - shift - bar,
+        vertical - _rowHeight, _rollViewportWidth + 2 * bar,
+        _rollViewportHeight + 2 * _rowHeight);
+    final selected = _effectiveSelectedIds;
+    for (final note in notes) {
+      if (selected.contains(note.id) || note.id == _activeDragNoteId ||
+          (_dragStartNotesById?.containsKey(note.id) ?? false) ||
+          viewport.overlaps(Rect.fromLTWH(_xForBeat(note.startBeat),
+              _yForPitch(note.pitch), math.max(10.0, note.lengthBeats * _pxPerBeat),
+              _rowHeight))) {
+        yield note;
+      }
+    }
+  }
+
   Widget _buildNoteWidget(MidiNote note) {
     final selected = _effectiveSelectedIds.contains(note.id);
     final paddedLeft = _xForBeat(note.startBeat);
@@ -7307,6 +6904,9 @@ class _PianoRollEditorState extends State<PianoRollEditor>
         selected && !dragging && labelUsableWidth >= 24.0 && _rowHeight >= 15;
 
     return Positioned(
+      key: _notes.length > 256
+          ? ValueKey('piano_note_position_${note.id}')
+          : null,
       left: paddedLeft,
       top: top + 1,
       width: width,
@@ -7501,35 +7101,12 @@ class _PianoRollEditorState extends State<PianoRollEditor>
     required VoidCallback? onTap,
     bool active = false,
   }) {
-    return Tooltip(
-      message: tooltip,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(8),
-        child: Opacity(
-          opacity: onTap == null ? 0.35 : 1.0,
-          child: Container(
-            width: 28,
-            height: 28,
-            decoration: BoxDecoration(
-              color: active
-                  ? _kPianoShellFillStrong
-                  : Colors.white.withValues(alpha: 0.06),
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(
-                color: active
-                    ? _kPianoWarmBorder
-                    : Colors.white.withValues(alpha: 0.12),
-              ),
-            ),
-            child: Icon(
-              icon,
-              color: active ? _kPianoWarmBorder : Colors.white,
-              size: 17,
-            ),
-          ),
-        ),
-      ),
+    return PianoRollControl(
+      label: tooltip,
+      onTap: onTap,
+      width: 28,
+      selected: active,
+      child: Icon(icon, size: 17),
     );
   }
 
@@ -7540,26 +7117,14 @@ class _PianoRollEditorState extends State<PianoRollEditor>
     required bool enabled,
     required VoidCallback onTap,
   }) {
-    return Tooltip(
-      message: tooltip,
-      child: InkWell(
-        key: key,
-        onTap: enabled ? onTap : null,
-        borderRadius: BorderRadius.circular(8),
-        child: Opacity(
-          opacity: enabled ? 1.0 : 0.35,
-          child: Container(
-            width: 30,
-            height: 30,
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.07),
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
-            ),
-            child: Icon(icon, color: _kPianoShellText, size: 17),
-          ),
-        ),
-      ),
+    return PianoRollControl(
+      key: key,
+      label: tooltip,
+      showHoverHint: true,
+      onTap: enabled ? onTap : null,
+      width: 30,
+      height: 30,
+      child: Icon(icon, size: 17),
     );
   }
 
@@ -7596,39 +7161,21 @@ class _PianoRollEditorState extends State<PianoRollEditor>
     required bool enabled,
     required VoidCallback onTap,
   }) {
-    return Tooltip(
-      message: tooltip,
-      child: InkWell(
-        key: key,
-        onTap: enabled ? onTap : null,
-        borderRadius: BorderRadius.circular(8),
-        child: Opacity(
-          opacity: enabled ? 1.0 : 0.35,
-          child: Container(
-            height: 26,
-            constraints: const BoxConstraints(minWidth: 34),
-            padding: const EdgeInsets.symmetric(horizontal: 7),
-            decoration: BoxDecoration(
-              color: _kPianoWarmBorder.withValues(alpha: 0.16),
-              borderRadius: BorderRadius.circular(6),
-              border: Border.all(
-                color: _kPianoWarmBorder.withValues(alpha: 0.45),
-              ),
-            ),
-            child: Center(
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.clip,
-                style: const TextStyle(
-                  color: _kPianoShellText,
-                  fontFamily: 'Pretendard',
-                  fontSize: 10.5,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-            ),
-          ),
+    return PianoRollControl(
+      key: key,
+      label: tooltip,
+      onTap: enabled ? onTap : null,
+      height: 26,
+      minWidth: 34,
+      radius: 6,
+      padding: const EdgeInsets.symmetric(horizontal: 7),
+      child: Text(
+        label,
+        maxLines: 1,
+        overflow: TextOverflow.clip,
+        style: const TextStyle(
+          fontSize: 10.5,
+          fontWeight: FontWeight.w800,
         ),
       ),
     );

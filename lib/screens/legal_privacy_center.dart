@@ -9,6 +9,7 @@ import 'package:mixroom/helpers/auth_service.dart';
 import 'package:mixroom/l10n/l10n.dart';
 import 'package:mixroom/widgets/app_responsive_body.dart';
 import 'package:mixroom/widgets/app_shell_figma.dart';
+import 'package:mixroom/helpers/app_popup.dart';
 import 'package:mixroom/widgets/account_glass_ui.dart';
 import 'package:mixroom/widgets/delete_account_sheet.dart';
 import 'package:provider/provider.dart';
@@ -19,13 +20,17 @@ class LegalPrivacyCenterScreen extends StatefulWidget {
   const LegalPrivacyCenterScreen({super.key});
 
   @override
-  State<LegalPrivacyCenterScreen> createState() => _LegalPrivacyCenterScreenState();
+  State<LegalPrivacyCenterScreen> createState() =>
+      _LegalPrivacyCenterScreenState();
 }
 
 class _LegalPrivacyCenterScreenState extends State<LegalPrivacyCenterScreen> {
-  static const String _analyticsPrefKey = PrivacyPreferences.analyticsAndCrashDiagnosticsKey;
-  static const String _recommendationsPrefKey = 'mixroom.privacy.personalized_recommendations.v1';
-  static const String _productEmailsPrefKey = 'mixroom.privacy.product_emails.v1';
+  static const String _analyticsPrefKey =
+      PrivacyPreferences.analyticsAndCrashDiagnosticsKey;
+  static const String _recommendationsPrefKey =
+      'mixroom.privacy.personalized_recommendations.v1';
+  static const String _productEmailsPrefKey =
+      'mixroom.privacy.product_emails.v1';
 
   static const String _privacyEmail = 'privacy@mixroom.ai';
   static const String _supportEmail = 'support@mixroom.ai';
@@ -60,9 +65,13 @@ class _LegalPrivacyCenterScreenState extends State<LegalPrivacyCenterScreen> {
     final producerTrainingEnabled = await ProducerTrainingConsent.isAccepted();
     if (!mounted) return;
     setState(() {
-      _analyticsEnabled = appUser.current?.telemetryEnabled ?? (prefs.getBool(_analyticsPrefKey) ?? true);
+      _analyticsEnabled =
+          appUser.current?.telemetryEnabled ??
+          (prefs.getBool(_analyticsPrefKey) ?? true);
       _recommendationsEnabled = prefs.getBool(_recommendationsPrefKey) ?? false;
-      _productEmailsEnabled = appUser.current?.newsletterOptIn ?? (prefs.getBool(_productEmailsPrefKey) ?? false);
+      _productEmailsEnabled =
+          appUser.current?.newsletterOptIn ??
+          (prefs.getBool(_productEmailsPrefKey) ?? false);
       _producerTrainingEnabled = producerTrainingEnabled;
       _loadingPreferences = false;
     });
@@ -79,7 +88,9 @@ class _LegalPrivacyCenterScreenState extends State<LegalPrivacyCenterScreen> {
     } catch (_) {
       if (!mounted) return;
       setState(() => _producerTrainingEnabled = !value);
-      _showMessage(L10n.translate(context, 'Could not save preference. Please retry.'));
+      _showMessage(
+        L10n.translate(context, 'Could not save preference. Please retry.'),
+      );
     }
   }
 
@@ -99,7 +110,9 @@ class _LegalPrivacyCenterScreenState extends State<LegalPrivacyCenterScreen> {
     } catch (_) {
       if (!mounted) return;
       setState(() => applyLocalValue(!value));
-      _showMessage(L10n.translate(context, 'Could not save preference. Please retry.'));
+      _showMessage(
+        L10n.translate(context, 'Could not save preference. Please retry.'),
+      );
     }
   }
 
@@ -128,7 +141,12 @@ class _LegalPrivacyCenterScreenState extends State<LegalPrivacyCenterScreen> {
       setState(() {
         _analyticsEnabled = previousValue;
       });
-      _showMessage(L10n.translate(context, 'Could not update telemetry preference. Please retry.'));
+      _showMessage(
+        L10n.translate(
+          context,
+          'Could not update telemetry preference. Please retry.',
+        ),
+      );
     }
   }
 
@@ -160,7 +178,12 @@ class _LegalPrivacyCenterScreenState extends State<LegalPrivacyCenterScreen> {
       setState(() {
         _productEmailsEnabled = previousValue;
       });
-      _showMessage(L10n.translate(context, 'Could not update marketing email preference. Please retry.'));
+      _showMessage(
+        L10n.translate(
+          context,
+          'Could not update marketing email preference. Please retry.',
+        ),
+      );
     } finally {
       if (mounted) {
         setState(() {
@@ -170,15 +193,31 @@ class _LegalPrivacyCenterScreenState extends State<LegalPrivacyCenterScreen> {
     }
   }
 
-  Future<void> _launchUri(Uri uri, {LaunchMode mode = LaunchMode.externalApplication}) async {
+  Future<void> _launchUri(
+    Uri uri, {
+    LaunchMode mode = LaunchMode.externalApplication,
+  }) async {
     final launched = await launchUrl(uri, mode: mode);
     if (!launched && mounted) {
-      _showMessage(L10n.translate(context, 'Could not open this link on your device right now.'));
+      _showMessage(
+        L10n.translate(
+          context,
+          'Could not open this link on your device right now.',
+        ),
+      );
     }
   }
 
-  Future<void> _openEmail({required String to, required String subject, required String body}) {
-    final uri = Uri(scheme: 'mailto', path: to, queryParameters: <String, String>{'subject': subject, 'body': body});
+  Future<void> _openEmail({
+    required String to,
+    required String subject,
+    required String body,
+  }) {
+    final uri = Uri(
+      scheme: 'mailto',
+      path: to,
+      queryParameters: <String, String>{'subject': subject, 'body': body},
+    );
     return _launchUri(uri, mode: LaunchMode.platformDefault);
   }
 
@@ -213,7 +252,10 @@ class _LegalPrivacyCenterScreenState extends State<LegalPrivacyCenterScreen> {
   }
 
   Future<void> _confirmDeleteAccount() async {
-    final ok = await showDeleteAccountSheet(context, auth: context.read<AuthService>());
+    final ok = await showDeleteAccountSheet(
+      context,
+      auth: context.read<AuthService>(),
+    );
 
     if (ok != true || !mounted) return;
     Navigator.of(context).popUntil((route) => route.isFirst);
@@ -221,7 +263,7 @@ class _LegalPrivacyCenterScreenState extends State<LegalPrivacyCenterScreen> {
 
   void _showMessage(String text) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+    showAppSnackBar(context, text);
   }
 
   @override
@@ -229,12 +271,16 @@ class _LegalPrivacyCenterScreenState extends State<LegalPrivacyCenterScreen> {
     final auth = context.watch<AuthService>();
     final appUser = context.watch<AppUserService>();
     final effectiveProductEmailsEnabled =
-        !_savingProductEmails && auth.isSignedIn && appUser.supportsRemoteProfileEdits && appUser.current != null
+        !_savingProductEmails &&
+            auth.isSignedIn &&
+            appUser.supportsRemoteProfileEdits &&
+            appUser.current != null
         ? appUser.current!.newsletterOptIn
         : _productEmailsEnabled;
     final isBusy = auth.isBusy || appUser.isLoading || _savingProductEmails;
     final media = MediaQuery.of(context);
-    final bottomInset = media.viewPadding.bottom > media.systemGestureInsets.bottom
+    final bottomInset =
+        media.viewPadding.bottom > media.systemGestureInsets.bottom
         ? media.viewPadding.bottom
         : media.systemGestureInsets.bottom;
 
@@ -253,12 +299,15 @@ class _LegalPrivacyCenterScreenState extends State<LegalPrivacyCenterScreen> {
                 children: [
                   _ShellPageTopBar(
                     title: L10n.translate(context, 'Legal & Privacy'),
-                    subtitle: L10n.translate(context, 'Controls, documents, and requests'),
+                    subtitle: L10n.translate(
+                      context,
+                      'Controls, documents, and requests',
+                    ),
                   ),
                   const SizedBox(height: 12),
-                  Container(
+                  AccountGlassSurface(
                     padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
-                    decoration: accountGlassDecoration(radius: 24),
+                    radius: 24,
                     child: Text(
                       L10n.translate(
                         context,
@@ -266,9 +315,9 @@ class _LegalPrivacyCenterScreenState extends State<LegalPrivacyCenterScreen> {
                       ),
                       style: TextStyle(
                         fontFamily: 'Pretendard',
-                        color: Colors.white.withValues(alpha: 0.78),
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w500,
+                        color: kAccountGlassMutedText,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w400,
                         height: 1.4,
                       ),
                     ),
@@ -286,10 +335,10 @@ class _LegalPrivacyCenterScreenState extends State<LegalPrivacyCenterScreen> {
                           ),
                           style: TextStyle(
                             fontFamily: 'Pretendard',
-                            color: Colors.white.withValues(alpha: 0.72),
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w500,
-                            height: 1.38,
+                            color: kAccountGlassMutedText,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w400,
+                            height: 1.4,
                           ),
                         ),
                       ),
@@ -302,14 +351,22 @@ class _LegalPrivacyCenterScreenState extends State<LegalPrivacyCenterScreen> {
                       _ActionItem(
                         icon: Icons.privacy_tip_outlined,
                         title: L10n.translate(context, 'Privacy Policy'),
-                        subtitle: L10n.translate(context, 'How Mixroom collects, uses, and shares information.'),
-                        onTap: () => _launchUri(Uri.parse(LegalConfig.privacyUrl)),
+                        subtitle: L10n.translate(
+                          context,
+                          'How Mixroom collects, uses, and shares information.',
+                        ),
+                        onTap: () =>
+                            _launchUri(Uri.parse(LegalConfig.privacyUrl)),
                       ),
                       _ActionItem(
                         icon: Icons.description_outlined,
                         title: L10n.translate(context, 'Terms of Service'),
-                        subtitle: L10n.translate(context, 'Rules for using Mixroom and user content.'),
-                        onTap: () => _launchUri(Uri.parse(LegalConfig.termsUrl)),
+                        subtitle: L10n.translate(
+                          context,
+                          'Rules for using Mixroom and user content.',
+                        ),
+                        onTap: () =>
+                            _launchUri(Uri.parse(LegalConfig.termsUrl)),
                       ),
                       _ActionItem(
                         icon: Icons.groups_outlined,
@@ -319,17 +376,26 @@ class _LegalPrivacyCenterScreenState extends State<LegalPrivacyCenterScreen> {
                           'See third-party service providers that process data on Mixroom\'s behalf.',
                         ),
                         onTap: () {
-                          Navigator.of(
-                            context,
-                          ).push(MaterialPageRoute(builder: (_) => const SubprocessorsDocumentScreen()));
+                          Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) =>
+                                  const SubprocessorsDocumentScreen(),
+                            ),
+                          );
                         },
                       ),
                       _ActionItem(
                         icon: Icons.integration_instructions_outlined,
                         title: L10n.translate(context, 'Open-source licenses'),
-                        subtitle: L10n.translate(context, 'View software licenses used by this app.'),
+                        subtitle: L10n.translate(
+                          context,
+                          'View software licenses used by this app.',
+                        ),
                         onTap: () {
-                          showLicensePage(context: context, applicationName: 'Mixroom');
+                          showLicensePage(
+                            context: context,
+                            applicationName: 'Mixroom',
+                          );
                         },
                       ),
                     ],
@@ -338,11 +404,17 @@ class _LegalPrivacyCenterScreenState extends State<LegalPrivacyCenterScreen> {
                   _SectionCard(
                     title: L10n.translate(context, 'Privacy Controls'),
                     strong: true,
-                    subtitle: L10n.translate(context, 'You can change these preferences at any time from this screen.'),
+                    subtitle: L10n.translate(
+                      context,
+                      'You can change these preferences at any time from this screen.',
+                    ),
                     children: [
                       _ToggleItem(
                         icon: Icons.analytics_outlined,
-                        title: L10n.translate(context, 'Optional analytics and diagnostics'),
+                        title: L10n.translate(
+                          context,
+                          'Optional analytics and diagnostics',
+                        ),
                         subtitle: L10n.translate(
                           context,
                           'Share app interaction events and diagnostics to help improve Mixroom quality and product decisions.',
@@ -353,28 +425,47 @@ class _LegalPrivacyCenterScreenState extends State<LegalPrivacyCenterScreen> {
                       ),
                       _ToggleItem(
                         icon: Icons.auto_awesome_outlined,
-                        title: L10n.translate(context, 'Personalized recommendations'),
-                        subtitle: L10n.translate(context, 'Uses activity signals to tailor tips and suggestions.'),
+                        title: L10n.translate(
+                          context,
+                          'Personalized recommendations',
+                        ),
+                        subtitle: L10n.translate(
+                          context,
+                          'Uses activity signals to tailor tips and suggestions.',
+                        ),
                         value: _recommendationsEnabled,
                         enabled: !_loadingPreferences && !isBusy,
                         onChanged: (next) => _saveToggle(
                           key: _recommendationsPrefKey,
                           value: next,
-                          applyLocalValue: (value) => _recommendationsEnabled = value,
+                          applyLocalValue: (value) =>
+                              _recommendationsEnabled = value,
                         ),
                       ),
                       _ToggleItem(
                         icon: Icons.science_outlined,
-                        title: L10n.translate(context, 'producer_training_consent_setting'),
-                        subtitle: L10n.translate(context, 'producer_training_consent_setting_body'),
+                        title: L10n.translate(
+                          context,
+                          'producer_training_consent_setting',
+                        ),
+                        subtitle: L10n.translate(
+                          context,
+                          'producer_training_consent_setting_body',
+                        ),
                         value: _producerTrainingEnabled,
                         enabled: !_loadingPreferences && !isBusy,
                         onChanged: _saveProducerTrainingToggle,
                       ),
                       _ToggleItem(
                         icon: Icons.mark_email_read_outlined,
-                        title: L10n.translate(context, 'Product updates and marketing email'),
-                        subtitle: L10n.translate(context, 'Receive release notes, offers, and feature announcements.'),
+                        title: L10n.translate(
+                          context,
+                          'Product updates and marketing email',
+                        ),
+                        subtitle: L10n.translate(
+                          context,
+                          'Receive release notes, offers, and feature announcements.',
+                        ),
                         value: effectiveProductEmailsEnabled,
                         enabled: !_loadingPreferences && !isBusy,
                         onChanged: _saveProductEmailsToggle,
@@ -387,14 +478,26 @@ class _LegalPrivacyCenterScreenState extends State<LegalPrivacyCenterScreen> {
                     children: [
                       _ActionItem(
                         icon: Icons.inventory_2_outlined,
-                        title: L10n.translate(context, 'Request my data export'),
-                        subtitle: L10n.translate(context, 'Email request for a copy of your data.'),
+                        title: L10n.translate(
+                          context,
+                          'Request my data export',
+                        ),
+                        subtitle: L10n.translate(
+                          context,
+                          'Email request for a copy of your data.',
+                        ),
                         onTap: _requestDataExport,
                       ),
                       _ActionItem(
                         icon: Icons.edit_note_outlined,
-                        title: L10n.translate(context, 'Request data correction or deletion'),
-                        subtitle: L10n.translate(context, 'Email request for correction or erasure.'),
+                        title: L10n.translate(
+                          context,
+                          'Request data correction or deletion',
+                        ),
+                        subtitle: L10n.translate(
+                          context,
+                          'Email request for correction or erasure.',
+                        ),
                         onTap: _requestDataCorrectionOrDeletion,
                       ),
                     ],
@@ -410,7 +513,10 @@ class _LegalPrivacyCenterScreenState extends State<LegalPrivacyCenterScreen> {
                         onTap: () => _openEmail(
                           to: _privacyEmail,
                           subject: L10n.translate(context, 'Privacy inquiry'),
-                          body: L10n.translate(context, 'Hello Mixroom Privacy Team,\n\n'),
+                          body: L10n.translate(
+                            context,
+                            'Hello Mixroom Privacy Team,\n\n',
+                          ),
                         ),
                       ),
                       _ActionItem(
@@ -420,7 +526,10 @@ class _LegalPrivacyCenterScreenState extends State<LegalPrivacyCenterScreen> {
                         onTap: () => _openEmail(
                           to: _supportEmail,
                           subject: L10n.translate(context, 'Support request'),
-                          body: L10n.translate(context, 'Hello Mixroom Support,\n\n'),
+                          body: L10n.translate(
+                            context,
+                            'Hello Mixroom Support,\n\n',
+                          ),
                         ),
                       ),
                     ],
@@ -432,8 +541,14 @@ class _LegalPrivacyCenterScreenState extends State<LegalPrivacyCenterScreen> {
                     children: [
                       _ActionItem(
                         icon: Icons.delete_forever_outlined,
-                        title: L10n.translate(context, 'Delete account permanently'),
-                        subtitle: L10n.translate(context, 'Removes your account and signs you out.'),
+                        title: L10n.translate(
+                          context,
+                          'Delete account permanently',
+                        ),
+                        subtitle: L10n.translate(
+                          context,
+                          'Removes your account and signs you out.',
+                        ),
                         iconColor: const Color(0xFFFFA4A4),
                         titleColor: const Color(0xFFFFD4D4),
                         onTap: isBusy ? null : _confirmDeleteAccount,
@@ -452,57 +567,55 @@ class _LegalPrivacyCenterScreenState extends State<LegalPrivacyCenterScreen> {
 
 class _ShellPageTopBar extends StatelessWidget {
   const _ShellPageTopBar({required this.title, required this.subtitle});
-
-  final String title;
-  final String subtitle;
-
+  final String title, subtitle;
   @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      height: 92,
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          Column(
-            mainAxisAlignment: MainAxisAlignment.center,
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 16),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SizedBox(width: 48),
+        Expanded(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
               Text(
                 title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
                 style: const TextStyle(
                   fontFamily: 'Pretendard',
-                  color: Color(0xFFF4F4F4),
-                  fontSize: 19,
-                  fontWeight: FontWeight.w800,
+                  color: kAccountGlassText,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w600,
+                  height: 1.4,
                 ),
               ),
-              const SizedBox(height: 3),
+              const SizedBox(height: 4),
               Text(
                 subtitle,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontFamily: 'Pretendard',
-                  color: Colors.white.withValues(alpha: 0.62),
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w500,
-                ),
+                textAlign: TextAlign.center,
+                style: kAccountBodyStyle,
               ),
             ],
           ),
-          Align(
-            alignment: Alignment.topRight,
-            child: MixroomShellRoundButton(
-              size: 48,
-              icon: const Icon(Icons.close_rounded, size: 28, color: Colors.white),
-              onTap: () => Navigator.of(context).maybePop(),
+        ),
+        TooltipVisibility(visible: false, child: Semantics(tooltip: L10n.translate(context, 'Close'), child: Tooltip(
+          message: L10n.translate(context, 'Close'),
+          child: MixroomShellRoundButton(
+            size: 48,
+            liquidGlass: true,
+            fillColor: kAccountGlassTint,
+            icon: const Icon(
+              Icons.close_rounded,
+              size: 24,
+              color: kAccountGlassText,
             ),
+            onTap: () => Navigator.of(context).maybePop(),
           ),
-        ],
-      ),
-    );
-  }
+        ))),
+      ],
+    ),
+  );
 }
 
 class _SectionCard extends StatelessWidget {
@@ -522,9 +635,11 @@ class _SectionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    return AccountGlassSurface(
       padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
-      decoration: accountGlassDecoration(radius: 24, strong: strong, danger: danger),
+      radius: 24,
+      strong: strong,
+      danger: danger,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -534,7 +649,7 @@ class _SectionCard extends StatelessWidget {
               fontFamily: 'Pretendard',
               color: Color(0xFFF4F4F4),
               fontSize: 18,
-              fontWeight: FontWeight.w800,
+              fontWeight: FontWeight.w600,
             ),
           ),
           if (subtitle != null) ...[
@@ -543,10 +658,10 @@ class _SectionCard extends StatelessWidget {
               subtitle!,
               style: TextStyle(
                 fontFamily: 'Pretendard',
-                color: Colors.white.withValues(alpha: 0.68),
-                fontSize: 12,
-                fontWeight: FontWeight.w500,
-                height: 1.35,
+                color: kAccountGlassMutedText,
+                fontSize: 14,
+                fontWeight: FontWeight.w400,
+                height: 1.4,
               ),
             ),
           ],
@@ -566,7 +681,7 @@ class _SectionCard extends StatelessWidget {
         output.add(
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 2),
-            child: Container(height: 1, color: Colors.white.withValues(alpha: 0.34)),
+            child: const AccountGlassDivider(),
           ),
         );
       }
@@ -608,7 +723,11 @@ class _ActionItem extends StatelessWidget {
                 width: 38,
                 height: 38,
                 alignment: Alignment.center,
-                child: Icon(icon, size: 22, color: disabled ? Colors.white38 : iconColor),
+                child: Icon(
+                  icon,
+                  size: 22,
+                  color: disabled ? Colors.white38 : iconColor,
+                ),
               ),
               const SizedBox(width: 10),
               Expanded(
@@ -620,8 +739,8 @@ class _ActionItem extends StatelessWidget {
                       style: TextStyle(
                         fontFamily: 'Pretendard',
                         color: disabled ? Colors.white38 : titleColor,
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w600,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w400,
                       ),
                     ),
                     if (subtitle != null) ...[
@@ -630,10 +749,12 @@ class _ActionItem extends StatelessWidget {
                         subtitle!,
                         style: TextStyle(
                           fontFamily: 'Pretendard',
-                          color: disabled ? Colors.white30 : Colors.white.withValues(alpha: 0.66),
-                          fontSize: 12,
-                          fontWeight: FontWeight.w500,
-                          height: 1.35,
+                          color: disabled
+                              ? Colors.white30
+                              : kAccountGlassMutedText,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w400,
+                          height: 1.4,
                         ),
                       ),
                     ],
@@ -644,7 +765,9 @@ class _ActionItem extends StatelessWidget {
               Icon(
                 Icons.chevron_right_rounded,
                 size: 22,
-                color: disabled ? Colors.white.withValues(alpha: 0.34) : Colors.white.withValues(alpha: 0.68),
+                color: disabled
+                    ? Colors.white.withValues(alpha: 0.34)
+                    : kAccountGlassMutedText,
               ),
             ],
           ),
@@ -681,7 +804,11 @@ class _ToggleItem extends StatelessWidget {
             width: 38,
             height: 38,
             alignment: Alignment.center,
-            child: Icon(icon, size: 22, color: enabled ? kAccountGlassText : Colors.white30),
+            child: Icon(
+              icon,
+              size: 22,
+              color: enabled ? kAccountGlassText : Colors.white30,
+            ),
           ),
           const SizedBox(width: 10),
           Expanded(
@@ -693,8 +820,8 @@ class _ToggleItem extends StatelessWidget {
                   style: TextStyle(
                     fontFamily: 'Pretendard',
                     color: enabled ? Colors.white : Colors.white38,
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w600,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w400,
                   ),
                 ),
                 const SizedBox(height: 3),
@@ -702,10 +829,10 @@ class _ToggleItem extends StatelessWidget {
                   subtitle,
                   style: TextStyle(
                     fontFamily: 'Pretendard',
-                    color: enabled ? Colors.white.withValues(alpha: 0.66) : Colors.white30,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w500,
-                    height: 1.35,
+                    color: enabled ? kAccountGlassMutedText : Colors.white30,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w400,
+                    height: 1.4,
                   ),
                 ),
               ],
@@ -717,7 +844,9 @@ class _ToggleItem extends StatelessWidget {
               switchTheme: SwitchThemeData(
                 thumbColor: WidgetStateProperty.resolveWith((states) {
                   if (!enabled) return Colors.white38;
-                  return states.contains(WidgetState.selected) ? const Color(0xFFF4F4F4) : const Color(0xFFCCD7E5);
+                  return states.contains(WidgetState.selected)
+                      ? const Color(0xFFF4F4F4)
+                      : const Color(0xFFCCD7E5);
                 }),
                 trackColor: WidgetStateProperty.resolveWith((states) {
                   if (!enabled) return Colors.white12;
@@ -728,7 +857,10 @@ class _ToggleItem extends StatelessWidget {
                 trackOutlineColor: WidgetStateProperty.all(Colors.transparent),
               ),
             ),
-            child: Switch.adaptive(value: value, onChanged: enabled ? onChanged : null),
+            child: Switch.adaptive(
+              value: value,
+              onChanged: enabled ? onChanged : null,
+            ),
           ),
         ],
       ),
@@ -748,33 +880,27 @@ class PrivacyPolicyDocumentScreen extends StatelessWidget {
       sections: const [
         _LegalSection(
           heading: '1. Information We Collect',
-          body:
-              'We may collect account information (such as email and profile details), usage analytics, crash diagnostics, and content metadata needed to operate features.',
+          body: 'We may collect account information (such as email and profile details), usage analytics, crash diagnostics, and content metadata needed to operate features.',
         ),
         _LegalSection(
           heading: '2. How We Use Data',
-          body:
-              'Data is used to operate core app functionality, secure accounts, improve product quality, personalize user experience, and communicate essential service updates.',
+          body: 'Data is used to operate core app functionality, secure accounts, improve product quality, personalize user experience, and communicate essential service updates.',
         ),
         _LegalSection(
           heading: '3. Sharing and Processors',
-          body:
-              'We may share data with trusted service providers that process data on our behalf (for example authentication, storage, analytics, or support tooling), subject to contractual safeguards.',
+          body: 'We may share data with trusted service providers that process data on our behalf (for example authentication, storage, analytics, or support tooling), subject to contractual safeguards.',
         ),
         _LegalSection(
           heading: '4. Retention',
-          body:
-              'We keep data only as long as needed for business and legal purposes. Retention periods may differ by data type, including backups and security logs.',
+          body: 'We keep data only as long as needed for business and legal purposes. Retention periods may differ by data type, including backups and security logs.',
         ),
         _LegalSection(
           heading: '5. Your Rights and Choices',
-          body:
-              'Depending on your region, you may have rights to access, export, correct, delete, or limit use of your personal data. You can submit a request from the Legal & Privacy Center.',
+          body: 'Depending on your region, you may have rights to access, export, correct, delete, or limit use of your personal data. You can submit a request from the Legal & Privacy Center.',
         ),
         _LegalSection(
           heading: '6. Children',
-          body:
-              'Mixroom is not directed to children under the minimum age required by applicable law without appropriate parental consent and controls.',
+          body: 'Mixroom is not directed to children under the minimum age required by applicable law without appropriate parental consent and controls.',
         ),
         _LegalSection(
           heading: '7. Contact',
@@ -801,28 +927,23 @@ class TermsOfServiceDocumentScreen extends StatelessWidget {
         ),
         _LegalSection(
           heading: '2. Accounts',
-          body:
-              'You are responsible for your account credentials and activity. Keep login details secure and notify us of unauthorized use.',
+          body: 'You are responsible for your account credentials and activity. Keep login details secure and notify us of unauthorized use.',
         ),
         _LegalSection(
           heading: '3. User Content',
-          body:
-              'You retain ownership of your content. You grant Mixroom a limited license to host, process, and transmit content solely to provide and improve the service.',
+          body: 'You retain ownership of your content. You grant Mixroom a limited license to host, process, and transmit content solely to provide and improve the service.',
         ),
         _LegalSection(
           heading: '4. Acceptable Use',
-          body:
-              'You agree not to abuse the service, violate intellectual property rights, distribute malicious content, or use Mixroom in unlawful ways.',
+          body: 'You agree not to abuse the service, violate intellectual property rights, distribute malicious content, or use Mixroom in unlawful ways.',
         ),
         _LegalSection(
           heading: '5. Termination',
-          body:
-              'We may suspend or terminate accounts for violations, fraud, abuse, or legal requirements. You may stop using the service at any time.',
+          body: 'We may suspend or terminate accounts for violations, fraud, abuse, or legal requirements. You may stop using the service at any time.',
         ),
         _LegalSection(
           heading: '6. Disclaimers and Liability',
-          body:
-              'Services are provided on an as-is basis to the extent allowed by law. Liability is limited as described in the full legal agreement between you and Mixroom.',
+          body: 'Services are provided on an as-is basis to the extent allowed by law. Liability is limited as described in the full legal agreement between you and Mixroom.',
         ),
         _LegalSection(
           heading: '7. Contact',
@@ -841,48 +962,39 @@ class SubprocessorsDocumentScreen extends StatelessWidget {
     return _LegalDocumentScreen(
       title: L10n.translate(context, 'Subprocessors'),
       updatedAt: '2026-03-25',
-      intro:
-          'Mixroom uses third-party service providers to operate core app features. These providers process data on our behalf under contractual controls.',
+      intro: 'Mixroom uses third-party service providers to operate core app features. These providers process data on our behalf under contractual controls.',
       sections: const [
         _LegalSection(
           heading: 'Amazon Web Services (AWS)',
-          body:
-              'Purpose: account/authentication infrastructure, APIs, and application hosting. Typical data categories: account identifiers, authentication metadata, service logs, and app data required to deliver Mixroom features.',
+          body: 'Purpose: account/authentication infrastructure, APIs, and application hosting. Typical data categories: account identifiers, authentication metadata, service logs, and app data required to deliver Mixroom features.',
         ),
         _LegalSection(
           heading: 'Google (Google Sign-In)',
-          body:
-              'Purpose: social sign-in and account identity verification when users choose Google login. Typical data categories: basic profile identifiers (such as email and account subject ID) returned by Google authentication flows.',
+          body: 'Purpose: social sign-in and account identity verification when users choose Google login. Typical data categories: basic profile identifiers (such as email and account subject ID) returned by Google authentication flows.',
         ),
         _LegalSection(
           heading: 'Apple (Sign in with Apple)',
-          body:
-              'Purpose: social sign-in and account identity verification when users choose Apple login. Typical data categories: Apple account subject identifier and email relay/associated account email data provided by Apple auth.',
+          body: 'Purpose: social sign-in and account identity verification when users choose Apple login. Typical data categories: Apple account subject identifier and email relay/associated account email data provided by Apple auth.',
         ),
         _LegalSection(
           heading: 'Kakao (Kakao Login)',
-          body:
-              'Purpose: social sign-in and account identity verification when users choose Kakao login. Typical data categories: Kakao account identifier and profile/email fields provided through Kakao authorization.',
+          body: 'Purpose: social sign-in and account identity verification when users choose Kakao login. Typical data categories: Kakao account identifier and profile/email fields provided through Kakao authorization.',
         ),
         _LegalSection(
           heading: 'PostHog',
-          body:
-              'Purpose: product analytics and event telemetry, subject to user privacy toggle settings in-app. Typical data categories: app interaction events, device/app metadata, and aggregated usage signals.',
+          body: 'Purpose: product analytics and event telemetry, subject to user privacy toggle settings in-app. Typical data categories: app interaction events, device/app metadata, and aggregated usage signals.',
         ),
         _LegalSection(
           heading: 'Sentry',
-          body:
-              'Purpose: crash reporting and diagnostics, subject to user privacy toggle settings in-app. Typical data categories: crash stack traces, runtime diagnostics, and device/app version metadata.',
+          body: 'Purpose: crash reporting and diagnostics, subject to user privacy toggle settings in-app. Typical data categories: crash stack traces, runtime diagnostics, and device/app version metadata.',
         ),
         _LegalSection(
           heading: 'OpenAI',
-          body:
-              'Purpose: AI assistant and model-inference features. Typical data categories: prompts/instructions and related context needed to generate assistant responses.',
+          body: 'Purpose: AI assistant and model-inference features. Typical data categories: prompts/instructions and related context needed to generate assistant responses.',
         ),
         _LegalSection(
           heading: 'Updates',
-          body:
-              'This list may change as Mixroom adds or removes service providers. Material updates are reflected in-app and in Mixroom privacy documentation.',
+          body: 'This list may change as Mixroom adds or removes service providers. Material updates are reflected in-app and in Mixroom privacy documentation.',
         ),
       ],
     );
@@ -919,8 +1031,8 @@ class _LegalDocumentScreen extends StatelessWidget {
                 style: const TextStyle(
                   fontFamily: 'Pretendard',
                   color: Color(0xFFF4F4F4),
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w700,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w400,
                 ),
               ),
               const SizedBox(height: 8),
@@ -928,10 +1040,10 @@ class _LegalDocumentScreen extends StatelessWidget {
                 L10n.translate(context, section.body),
                 style: TextStyle(
                   fontFamily: 'Pretendard',
-                  color: Colors.white.withValues(alpha: 0.72),
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w500,
-                  height: 1.42,
+                  color: kAccountGlassMutedText,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w400,
+                  height: 1.4,
                 ),
               ),
             ],
@@ -939,7 +1051,9 @@ class _LegalDocumentScreen extends StatelessWidget {
         ),
       );
       if (i != sections.length - 1) {
-        output.add(Container(height: 1, color: Colors.white.withValues(alpha: 0.34)));
+        output.add(
+          Container(height: 1, color: Colors.white.withValues(alpha: 0.34)),
+        );
       }
     }
     return output;
@@ -948,7 +1062,8 @@ class _LegalDocumentScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final media = MediaQuery.of(context);
-    final bottomInset = media.viewPadding.bottom > media.systemGestureInsets.bottom
+    final bottomInset =
+        media.viewPadding.bottom > media.systemGestureInsets.bottom
         ? media.viewPadding.bottom
         : media.systemGestureInsets.bottom;
 
@@ -967,12 +1082,16 @@ class _LegalDocumentScreen extends StatelessWidget {
                 children: [
                   _ShellPageTopBar(
                     title: title,
-                    subtitle: L10n.translate(context, 'Legal details and supporting information'),
+                    subtitle: L10n.translate(
+                      context,
+                      'Legal details and supporting information',
+                    ),
                   ),
                   const SizedBox(height: 12),
-                  Container(
+                  AccountGlassSurface(
                     padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
-                    decoration: accountGlassDecoration(radius: 24, strong: true),
+                    radius: 24,
+                    strong: true,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -982,17 +1101,20 @@ class _LegalDocumentScreen extends StatelessWidget {
                             fontFamily: 'Pretendard',
                             color: Color(0xFFF4F4F4),
                             fontSize: 18,
-                            fontWeight: FontWeight.w700,
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          L10n.translate(context, 'Last updated: {date}').replaceAll('{date}', updatedAt),
+                          L10n.translate(
+                            context,
+                            'Last updated: {date}',
+                          ).replaceAll('{date}', updatedAt),
                           style: TextStyle(
                             fontFamily: 'Pretendard',
-                            color: Colors.white.withValues(alpha: 0.64),
-                            fontSize: 12,
-                            fontWeight: FontWeight.w500,
+                            color: kAccountGlassMutedText,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w400,
                           ),
                         ),
                         const SizedBox(height: 10),
@@ -1000,9 +1122,9 @@ class _LegalDocumentScreen extends StatelessWidget {
                           L10n.translate(context, intro),
                           style: TextStyle(
                             fontFamily: 'Pretendard',
-                            color: Colors.white.withValues(alpha: 0.76),
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w500,
+                            color: kAccountGlassMutedText,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w400,
                             height: 1.4,
                           ),
                         ),
@@ -1010,9 +1132,9 @@ class _LegalDocumentScreen extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: 12),
-                  Container(
+                  AccountGlassSurface(
                     padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
-                    decoration: accountGlassDecoration(radius: 24),
+                    radius: 24,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: _buildDocumentSections(context),

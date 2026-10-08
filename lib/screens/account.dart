@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:intl/intl.dart';
 import 'package:mixroom/ai/cloud_llm_service.dart';
 import 'package:mixroom/config/llm_config.dart';
@@ -15,6 +16,8 @@ import 'package:mixroom/helpers/feedback_service.dart';
 import 'package:mixroom/helpers/entitlement_service.dart';
 import 'package:mixroom/helpers/iap_service.dart';
 import 'package:mixroom/helpers/password_policy.dart';
+import 'package:mixroom/helpers/platform_birthdate_picker.dart';
+import 'package:mixroom/widgets/editor_window_drag_exclusion.dart';
 import 'package:mixroom/helpers/app_popup.dart';
 import 'package:mixroom/helpers/profile_avatar_codec.dart';
 import 'package:mixroom/helpers/profile_avatar_picker.dart';
@@ -35,10 +38,21 @@ import 'package:mixroom/widgets/account_glass_ui.dart';
 import 'package:mixroom/widgets/email_verification_sheet.dart';
 import 'package:mixroom/widgets/language_selector.dart';
 import 'package:mixroom/widgets/mixroom_glass_dropdown.dart';
+import 'package:mixroom/widgets/mixroom_glass_menu_host.dart';
 import 'package:mixroom/widgets/mixroom_profile_avatar.dart';
 import 'package:mixroom/widgets/remote_welcome_onboarding_screen.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
+
+// Desktop forms should stop at their boundaries so footer actions stay put.
+// Preserve the existing touch scrolling on phones and tablets.
+ScrollPhysics _accountScrollPhysics(BuildContext context) =>
+    switch (Theme.of(context).platform) {
+      TargetPlatform.macOS ||
+      TargetPlatform.windows ||
+      TargetPlatform.linux => const ClampingScrollPhysics(),
+      _ => const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
+    };
 
 class AccountScreen extends StatelessWidget {
   const AccountScreen({
@@ -60,7 +74,7 @@ class AccountScreen extends StatelessWidget {
     final user = auth.signedInUser;
 
     return Scaffold(
-      resizeToAvoidBottomInset: false,
+      resizeToAvoidBottomInset: true,
       backgroundColor: Colors.transparent,
       appBar: showTopBar
           ? const PreferredSize(
@@ -136,30 +150,29 @@ class _AccountTopBar extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
         child: Row(
           children: [
-            IconButton(
-              tooltip: L10n.translate(context, 'Back'),
-              onPressed: () => Navigator.of(context).maybePop(),
-              style: IconButton.styleFrom(
-                backgroundColor: Colors.white.withOpacity(0.08),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  side: BorderSide(color: Colors.white.withOpacity(0.10)),
+            TooltipVisibility(visible: false, child: Semantics(tooltip: L10n.translate(context, 'Back'), child: Tooltip(
+              message: L10n.translate(context, 'Back'),
+              child: MixroomShellRoundButton(
+                size: 48,
+                liquidGlass: true,
+                fillColor: kAccountGlassTint,
+                onTap: () => Navigator.of(context).maybePop(),
+                icon: const Icon(
+                  Icons.arrow_back_ios_new_rounded,
+                  color: Colors.white,
+                  size: 18,
                 ),
               ),
-              icon: const Icon(
-                Icons.arrow_back_ios_new_rounded,
-                color: Colors.white,
-                size: 18,
-              ),
-            ),
+            ))),
             const SizedBox(width: 10),
             Expanded(
               child: Text(
                 L10n.translate(context, 'Account'),
                 style: const TextStyle(
+                  fontFamily: 'Pretendard',
                   color: Colors.white,
-                  fontSize: 20,
-                  fontWeight: FontWeight.w700,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w600,
                 ),
               ),
             ),
@@ -241,6 +254,10 @@ class _AccountBodyState extends State<_AccountBody> {
 
   void _scrollToTop() {
     if (!_scrollController.hasClients) return;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _scrollController.jumpTo(0);
+      return;
+    }
     unawaited(
       _scrollController.animateTo(
         0,
@@ -325,7 +342,7 @@ class _AccountBodyState extends State<_AccountBody> {
   Future<void> _pickBirthdate() async {
     final initialDate =
         _selectedBirthdateUtc ?? _defaultBirthdateForPickerUtc();
-    final picked = await showDatePicker(
+    final picked = await PlatformBirthdatePicker.show(
       context: context,
       initialDate: initialDate,
       firstDate: _earliestSelectableBirthdateUtc(),
@@ -566,13 +583,14 @@ class _AccountBodyState extends State<_AccountBody> {
 
   Future<void> _openFeedbackComposer() async {
     final authService = context.read<AuthService>();
-    await showDialog<void>(
+    await showMixroomFeedbackDialog<void>(
       context: context,
-      barrierColor: Colors.black.withValues(alpha: 0.78),
+      barrierColor: Colors.black.withValues(alpha: 0.58),
       builder: (dialogContext) {
-        return MediaQuery.removeViewInsets(
-          context: dialogContext,
-          removeBottom: true,
+        return Padding(
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.viewInsetsOf(dialogContext).bottom,
+          ),
           child: Center(
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
@@ -583,23 +601,9 @@ class _AccountBodyState extends State<_AccountBody> {
                 ),
                 child: Material(
                   color: Colors.transparent,
-                  child: Container(
+                  child: MixroomFeedbackSurface(
                     padding: const EdgeInsets.fromLTRB(18, 18, 18, 22),
-                    decoration: BoxDecoration(
-                      color: const Color.fromRGBO(29, 33, 36, 0.96),
-                      borderRadius: BorderRadius.circular(30),
-                      border: Border.all(
-                        color: Colors.white.withValues(alpha: 0.30),
-                        width: 0.8,
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.56),
-                          blurRadius: 36,
-                          offset: const Offset(0, 18),
-                        ),
-                      ],
-                    ),
+
                     child: Stack(
                       children: [
                         SingleChildScrollView(
@@ -623,13 +627,15 @@ class _AccountBodyState extends State<_AccountBody> {
                           top: 0,
                           right: 0,
                           child: MixroomShellRoundButton(
-                            size: 42,
+                            size: 44,
                             icon: const Icon(
                               Icons.close_rounded,
                               size: 18,
                               color: Colors.white,
                             ),
                             onTap: () => Navigator.of(dialogContext).pop(),
+                            liquidGlass: true,
+                            fillColor: kAccountGlassTint,
                           ),
                         ),
                       ],
@@ -662,7 +668,7 @@ class _AccountBodyState extends State<_AccountBody> {
         : _formatStoredBirthdateForDisplay(context, widget.appUser?.birthdate);
     final usernameValue = (widget.appUser?.username ?? '').trim();
     final musicProfileLabelText = musicProfileLabel(
-      widget.appUser?.musicProfile,
+      _isEditing ? _musicProfileValue : widget.appUser?.musicProfile,
     );
     final musicProfileValue = musicProfileLabelText.isEmpty
         ? ''
@@ -673,154 +679,156 @@ class _AccountBodyState extends State<_AccountBody> {
 
     final horizontalPadding = widget.embeddedMode ? 27.0 : 16.0;
 
-    return ListView(
+    // This is a finite form with uneven section heights, not a growing list.
+    // Measure it together to avoid changing scroll estimates/thumb size.
+    return SingleChildScrollView(
+      key: const ValueKey('account-page-scroll'),
       controller: _scrollController,
-      physics: const BouncingScrollPhysics(
-        parent: AlwaysScrollableScrollPhysics(),
-      ),
+      physics: _accountScrollPhysics(context),
       padding: EdgeInsets.fromLTRB(
         horizontalPadding,
         widget.embeddedMode ? 10 : 14,
         horizontalPadding,
         widget.embeddedMode ? mixroomShellBottomPadding(context) : 20,
       ),
-      children: [
-        if (widget.embeddedMode)
-          _EmbeddedAccountChrome(
-            isEditing: _isEditing,
-            onEditToggle: _handleEditToggle,
-            onOpenSettings: _openSettings,
-            avatarUrl: _avatarUrl,
-            isAvatarBusy: _isAvatarBusy,
-            onAvatarTap: _onAvatarTap,
-          )
-        else
-          _ProfileHero(
-            user: widget.user,
-            username: _usernameController.text,
-            overrideName: _nameController.text,
-            isEditing: _isEditing,
-            onEditToggle: _handleEditToggle,
-            avatarUrl: _avatarUrl,
-            isAvatarBusy: _isAvatarBusy,
-            onAvatarTap: _onAvatarTap,
-          ),
-        if (needsEmailVerification) ...[
-          const SizedBox(height: 10),
-          _EmailVerificationBanner(
-            busy: auth.isBusy,
-            onVerifyNow: () async {
-              await showEmailVerificationSheet(
-                context,
-                auth: context.read<AuthService>(),
-              );
-            },
-            onResend: () async {
-              try {
-                await context.read<AuthService>().resendEmailVerification(
-                  localeCode: Localizations.localeOf(context).languageCode,
-                );
-                if (!context.mounted) return;
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(
-                      L10n.translate(context, 'Verification email sent.'),
-                    ),
-                  ),
-                );
-              } catch (e) {
-                if (!context.mounted) return;
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(e.toString().replaceFirst('Bad state: ', '')),
-                  ),
-                );
-              }
-            },
-          ),
-        ],
-        const SizedBox(height: 10),
-        Align(
-          alignment: Alignment.center,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 560),
-            child: _ReferenceProfileDetails(
-              email: widget.user.email,
-              username: usernameValue,
-              nameController: _nameController,
-              usernameController: _usernameController,
-              bioController: _bioController,
-              birthdayValue: birthdayValue,
-              musicProfileValue: musicProfileValue,
-              selectedMusicProfile: _musicProfileValue,
-              joinedAt: joinedAt,
+      // Cards occupy separate form rows. Share only their backdrop blur, not
+      // layout/scroll measurement or overlay material.
+      child: BackdropGroup(child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (widget.embeddedMode)
+            _EmbeddedAccountChrome(
               isEditing: _isEditing,
-              canEditAppProfile: widget.canEditAppProfile,
-              onPickBirthdate: _pickBirthdate,
-              onMusicProfileChanged: (next) {
-                setState(() => _musicProfileValue = next);
+              onEditToggle: _handleEditToggle,
+              onOpenSettings: _openSettings,
+              avatarUrl: _avatarUrl,
+              isAvatarBusy: _isAvatarBusy,
+              onAvatarTap: _onAvatarTap,
+            )
+          else
+            _ProfileHero(
+              user: widget.user,
+              username: _usernameController.text,
+              overrideName: _nameController.text,
+              avatarUrl: _avatarUrl,
+              isAvatarBusy: _isAvatarBusy,
+              onAvatarTap: _onAvatarTap,
+              isEditing: _isEditing,
+              onEditToggle: _handleEditToggle,
+            ),
+          if (needsEmailVerification) ...[
+            const SizedBox(height: 10),
+            _EmailVerificationBanner(
+              busy: auth.isBusy,
+              onVerifyNow: () async {
+                await showEmailVerificationSheet(
+                  context,
+                  auth: context.read<AuthService>(),
+                );
+              },
+              onResend: () async {
+                try {
+                  await context.read<AuthService>().resendEmailVerification(
+                    localeCode: Localizations.localeOf(context).languageCode,
+                  );
+                  if (!context.mounted) return;
+                  showAppSnackBar(
+                    context,
+                    L10n.translate(context, 'Verification email sent.'),
+                  );
+                } catch (e) {
+                  if (!context.mounted) return;
+                  showAppSnackBar(
+                    context,
+                    e.toString().replaceFirst('Bad state: ', ''),
+                  );
+                }
               },
             ),
-          ),
-        ),
-        if (widget.embeddedMode && _isEditing) ...[
-          const SizedBox(height: 12),
-          _ReferenceProfileDoneButton(
-            isBusy: _isSaving || auth.isBusy || appUserService.isLoading,
-            onPressed: _handleEditToggle,
-          ),
-        ],
-        if (widget.embeddedMode) ...[
-          SizedBox(height: _isEditing ? 32 : 64),
-          const _AccountDetailsHeading(),
-          const SizedBox(height: 14),
-        ] else
-          const SizedBox(height: 12),
-        const _SubscriptionEntitlementCard(),
-        const SizedBox(height: 28),
-        AccountSectionHeading(
-          title: L10n.translate(context, 'Sign-In | Password'),
-          subtitle: L10n.translate(
-            context,
-            'Authentication methods and account security',
-          ),
-        ),
-        const SizedBox(height: 12),
-        _SignInMethodsCard(user: widget.user),
-        const SizedBox(height: 12),
-        _SecurityAccessCard(user: widget.user, auth: auth),
-        const SizedBox(height: 28),
-        AccountSectionHeading(
-          title: L10n.translate(context, 'Help & Privacy'),
-          subtitle: L10n.translate(
-            context,
-            'Feedback, documents, privacy controls, and data rights',
-          ),
-        ),
-        const SizedBox(height: 12),
-        _FeedbackEntryCard(onOpen: _openFeedbackComposer),
-        const SizedBox(height: 12),
-        _LegalPrivacyEntryCard(
-          onOpen: () {
-            Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (_) => const LegalPrivacyCenterScreen(),
+          ],
+          const SizedBox(height: 10),
+          Align(
+            alignment: Alignment.center,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 560),
+              child: _ReferenceProfileDetails(
+                email: widget.user.email,
+                username: usernameValue,
+                nameController: _nameController,
+                usernameController: _usernameController,
+                bioController: _bioController,
+                birthdayValue: birthdayValue,
+                musicProfileValue: musicProfileValue,
+                selectedMusicProfile: _musicProfileValue,
+                joinedAt: joinedAt,
+                isEditing: _isEditing,
+                canEditAppProfile: widget.canEditAppProfile,
+                onPickBirthdate: _pickBirthdate,
+                onMusicProfileChanged: (next) {
+                  setState(() => _musicProfileValue = next);
+                },
               ),
-            );
-          },
-        ),
-        if (kDebugMode) ...[
-          const SizedBox(height: 12),
-          const _DebugOnboardingCard(),
-        ],
-        if (widget.embeddedMode) ...[
-          const SizedBox(height: 16),
-          _EmbeddedLogoutButton(
-            isBusy: auth.isBusy,
-            onSignOut: widget.onSignOut,
+            ),
           ),
+          if (widget.embeddedMode && _isEditing) ...[
+            const SizedBox(height: 12),
+            _ReferenceProfileDoneButton(
+              isBusy: _isSaving || auth.isBusy || appUserService.isLoading,
+              onPressed: _handleEditToggle,
+            ),
+          ],
+          if (widget.embeddedMode) ...[
+            SizedBox(height: _isEditing ? 32 : 64),
+            const _AccountDetailsHeading(),
+            const SizedBox(height: 14),
+          ] else
+            const SizedBox(height: 12),
+          const _SubscriptionEntitlementCard(),
+          const SizedBox(height: 28),
+          AccountSectionHeading(
+            title: L10n.translate(context, 'Sign-In | Password'),
+            subtitle: L10n.translate(
+              context,
+              'Authentication methods and account security',
+            ),
+          ),
+          const SizedBox(height: 12),
+          _SignInMethodsCard(user: widget.user),
+          const SizedBox(height: 12),
+          _SecurityAccessCard(user: widget.user, auth: auth),
+          const SizedBox(height: 28),
+          AccountSectionHeading(
+            title: L10n.translate(context, 'Help & Privacy'),
+            subtitle: L10n.translate(
+              context,
+              'Feedback, documents, privacy controls, and data rights',
+            ),
+          ),
+          const SizedBox(height: 12),
+          _FeedbackEntryCard(onOpen: _openFeedbackComposer),
+          const SizedBox(height: 12),
+          _LegalPrivacyEntryCard(
+            onOpen: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => const LegalPrivacyCenterScreen(),
+                ),
+              );
+            },
+          ),
+          if (kDebugMode) ...[
+            const SizedBox(height: 12),
+            const _DebugOnboardingCard(),
+          ],
+          if (widget.embeddedMode) ...[
+            const SizedBox(height: 16),
+            _EmbeddedLogoutButton(
+              isBusy: auth.isBusy,
+              onSignOut: widget.onSignOut,
+            ),
+          ],
         ],
-      ],
+      )),
     );
   }
 }
@@ -833,6 +841,12 @@ class _DebugOnboardingCard extends StatelessWidget {
       PageRouteBuilder<void>(
         opaque: true,
         barrierDismissible: false,
+        transitionDuration: MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : const Duration(milliseconds: 300),
+        reverseTransitionDuration: MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : const Duration(milliseconds: 300),
         pageBuilder: (_, __, ___) => RemoteWelcomeOnboardingScreen(
           onCompleted: () => Navigator.of(context, rootNavigator: true).pop(),
         ),
@@ -855,37 +869,35 @@ class _DebugOnboardingCard extends StatelessWidget {
           const Text(
             'Debug Onboarding',
             style: TextStyle(
+              fontFamily: 'Pretendard',
               color: Color(0xFFF4F4F4),
               fontSize: 15,
-              fontWeight: FontWeight.w700,
+              fontWeight: FontWeight.w600,
             ),
           ),
           const SizedBox(height: 8),
           Text(
             'Visible only in debug builds. Opens onboarding flows without resetting stored state.',
             style: TextStyle(
-              color: Colors.white.withValues(alpha: 0.74),
-              fontSize: 12.5,
-              height: 1.35,
+              fontFamily: 'Pretendard',
+              color: kAccountGlassMutedText,
+              fontSize: 14,
+              height: 1.4,
             ),
           ),
           const SizedBox(height: 14),
           SizedBox(
             width: double.infinity,
-            child: FilledButton(
+            child: AccountGlassAction(
               onPressed: () => _openWelcomeOnboarding(context),
-              style: FilledButton.styleFrom(
-                backgroundColor: const Color(0xFF54708F),
-                foregroundColor: const Color(0xFFF4F4F4),
-                elevation: 0,
-                padding: const EdgeInsets.symmetric(vertical: 14),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(999),
-                ),
-              ),
+              primary: true,
               child: const Text(
                 'Open Welcome Onboarding',
-                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                style: TextStyle(
+                  fontFamily: 'Pretendard',
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
           ),
@@ -916,37 +928,41 @@ class _EmbeddedAccountChrome extends StatelessWidget {
   Widget build(BuildContext context) {
     return Column(
       children: [
-        SizedBox(
-          height: 56,
-          child: Stack(
-            alignment: Alignment.center,
-            children: [
-              const Align(
-                alignment: Alignment.centerLeft,
-                child: _AccountLocaleButton(),
-              ),
-              Text(
-                L10n.translate(context, 'My Profile'),
-                style: const TextStyle(
-                  fontFamily: 'Pretendard',
-                  color: Color(0xFFF4F4F4),
-                  fontSize: 18,
-                  fontWeight: FontWeight.w800,
+        EditorWindowDragExclusion(
+          child: SizedBox(
+            height: 56,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                const Align(
+                  alignment: Alignment.centerLeft,
+                  child: _AccountLocaleButton(),
                 ),
-              ),
-              Align(
-                alignment: Alignment.centerRight,
-                child: MixroomShellRoundButton(
-                  size: 48,
-                  icon: const Icon(
-                    Icons.settings_rounded,
-                    size: 24,
+                Text(
+                  L10n.translate(context, 'My Profile'),
+                  style: const TextStyle(
+                    fontFamily: 'Pretendard',
                     color: Color(0xFFF4F4F4),
+                    fontSize: 18,
+                    fontWeight: FontWeight.w600,
                   ),
-                  onTap: onOpenSettings,
                 ),
-              ),
-            ],
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: MixroomShellRoundButton(
+                    size: 48,
+                    icon: const Icon(
+                      Icons.settings_rounded,
+                      size: 24,
+                      color: Color(0xFFF4F4F4),
+                    ),
+                    onTap: onOpenSettings,
+                    liquidGlass: true,
+                    fillColor: kAccountGlassTint,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
         const SizedBox(height: 10),
@@ -959,18 +975,26 @@ class _EmbeddedAccountChrome extends StatelessWidget {
               children: [
                 Positioned(
                   left: 4,
-                  top: 4,
-                  child: MixroomProfileAvatar(
-                    size: 104,
-                    avatarUrl: avatarUrl,
-                    isBusy: isAvatarBusy,
-                    onTap: onAvatarTap,
-                    backgroundColor: const Color(0xFF4A4E50),
-                    emptyChild: Center(
-                      child: SvgPicture.asset(
-                        kMixroomShellAccountProfileHeadAsset,
-                        width: 54,
-                        height: 54,
+                  child: AccountGlassSurface(
+                    width: 104,
+                    height: 104,
+                    radius: 52,
+                    editing: isEditing,
+                    padding: EdgeInsets.zero,
+                    child: MixroomProfileAvatar(
+                      size: 104,
+                      showCameraBadge: false,
+                      avatarUrl: avatarUrl,
+                      isBusy: isAvatarBusy,
+                      onTap: onAvatarTap,
+                      backgroundColor: Colors.transparent,
+                      borderColor: Colors.transparent,
+                      emptyChild: Center(
+                        child: SvgPicture.asset(
+                          kMixroomShellAccountProfileHeadAsset,
+                          width: 54,
+                          height: 54,
+                        ),
                       ),
                     ),
                   ),
@@ -983,6 +1007,8 @@ class _EmbeddedAccountChrome extends StatelessWidget {
                     assetPath: kMixroomShellAccountEditPencilAsset,
                     iconExtent: 19,
                     onTap: isEditing ? null : onEditToggle,
+                    liquidGlass: true,
+                    fillColor: kAccountGlassTint,
                   ),
                 ),
               ],
@@ -997,60 +1023,63 @@ class _EmbeddedAccountChrome extends StatelessWidget {
 
 class _AccountLocaleButton extends StatelessWidget {
   const _AccountLocaleButton();
-
   @override
   Widget build(BuildContext context) {
-    final localeProvider = context.watch<LocaleProvider>();
-    final locale = L10n.resolveSupportedLocale(localeProvider.locale);
-    final asset = switch (locale.languageCode) {
+    final locale = L10n.resolveSupportedLocale(
+      context.watch<LocaleProvider>().locale,
+    );
+    String flag(Locale locale) => switch (locale.languageCode) {
       'ko' => kMixroomLocaleFlagKoAsset,
       'ja' => kMixroomLocaleFlagJaAsset,
       _ => kMixroomLocaleFlagEnAsset,
     };
-    return PopupMenuButton<Locale>(
-      tooltip: L10n.translate(context, 'Language'),
-      position: PopupMenuPosition.under,
-      offset: const Offset(0, 10),
-      color: const Color(0xFF303638),
-      surfaceTintColor: Colors.transparent,
-      onSelected: (selected) => L10n.setLocale(context, selected),
-      itemBuilder: (context) => L10n.supportedLocales
-          .map(
-            (supported) => PopupMenuItem<Locale>(
-              value: supported,
-              child: Text(
-                '${L10n.languageFlag(supported)}  ${L10n.languageName(supported)}',
-                style: const TextStyle(
-                  fontFamily: 'Pretendard',
-                  color: Color(0xFFF4F4F4),
-                  fontSize: 14,
-                ),
+    return TooltipVisibility(visible: false, child: Semantics(tooltip: L10n.translate(context, 'Language'), child: Tooltip(
+      message: L10n.translate(context, 'Language'),
+      child: MixroomGlassMenuHost(
+        builder: (context, controller, reduceMotion) => GlassMenu(
+          controller: controller,
+          interactionScale: reduceMotion ? 1 : 1.02,
+          stretch: reduceMotion ? 0 : 0.5,
+          quality: GlassQuality.standard,
+          settings: kMixroomAuthLanguageMenuGlassSettings,
+          menuWidth: 204,
+          menuBorderRadius: 24,
+          itemBorderRadius: 18,
+          triggerBuilder: (context, toggle) => InkWell(
+            onTap: toggle,
+            borderRadius: BorderRadius.circular(24),
+            child: Semantics(
+              button: true,
+              label: L10n.translate(context, 'Language'),
+              child: AccountGlassSurface(
+                width: 48,
+                height: 48,
+                radius: 24,
+                padding: EdgeInsets.zero,
+                alignment: Alignment.center,
+                child: SvgPicture.asset(flag(locale), width: 25, height: 25),
               ),
             ),
-          )
-          .toList(growable: false),
-      child: Container(
-        width: 48,
-        height: 48,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: const Color.fromRGBO(100, 100, 100, 0.62),
-          shape: BoxShape.circle,
-          border: Border.all(
-            color: Colors.white.withValues(alpha: 0.32),
-            width: 0.8,
           ),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.34),
-              blurRadius: 14,
-              offset: const Offset(0, 6),
-            ),
-          ],
+          items: L10n.supportedLocales
+              .map(
+                (supported) => GlassMenuItem(
+                  title: L10n.languageName(supported),
+                  height: 52,
+                  isSelected: locale.languageCode == supported.languageCode,
+                  icon: SvgPicture.asset(
+                    flag(supported),
+                    width: 25,
+                    height: 25,
+                  ),
+                  titleStyle: kAccountValueStyle,
+                  onTap: () => L10n.setLocale(context, supported),
+                ),
+              )
+              .toList(),
         ),
-        child: SvgPicture.asset(asset, width: 25, height: 25),
       ),
-    );
+    )));
   }
 }
 
@@ -1092,6 +1121,7 @@ class _ReferenceProfileDetails extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _ReferenceGlassCard(
+          editing: isEditing,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -1112,6 +1142,7 @@ class _ReferenceProfileDetails extends StatelessWidget {
         ),
         const SizedBox(height: 10),
         _ReferenceGlassCard(
+          editing: isEditing,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -1155,16 +1186,19 @@ class _ReferenceProfileDetails extends StatelessWidget {
 }
 
 class _ReferenceGlassCard extends StatelessWidget {
-  const _ReferenceGlassCard({required this.child});
+  const _ReferenceGlassCard({required this.child, this.editing = false});
+  final bool editing;
 
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    return AccountGlassSurface(
+      editing: editing,
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 5),
-      decoration: accountGlassDecoration(radius: 24, strong: true),
+      padding: const EdgeInsets.symmetric(horizontal: 22),
+      radius: 24,
+      strong: true,
       child: child,
     );
   }
@@ -1175,7 +1209,7 @@ class _ReferenceProfileDivider extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(height: 0.8, color: Colors.white.withValues(alpha: 0.48));
+    return const AccountGlassDivider();
   }
 }
 
@@ -1189,76 +1223,22 @@ class _ReferenceProfileField extends StatelessWidget {
     this.inputFormatters,
     this.maxLength,
   });
-
-  final String label;
-  final String value;
+  final String label, value;
   final TextEditingController? controller;
   final bool editing;
   final VoidCallback? onTap;
   final List<TextInputFormatter>? inputFormatters;
   final int? maxLength;
-
   @override
-  Widget build(BuildContext context) {
-    const valueStyle = TextStyle(
-      fontFamily: 'Pretendard',
-      color: Color(0xFFF4F4F4),
-      fontSize: 15.5,
-      fontWeight: FontWeight.w400,
-      height: 1.15,
-    );
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(10),
-      child: SizedBox(
-        height: 52,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Text(
-              L10n.translate(context, label),
-              style: TextStyle(
-                fontFamily: 'Pretendard',
-                color: Colors.white.withValues(alpha: 0.56),
-                fontSize: 11.5,
-                height: 1,
-              ),
-            ),
-            const SizedBox(height: 3),
-            if (editing && controller != null)
-              SizedBox(
-                height: 22,
-                child: TextField(
-                  controller: controller,
-                  inputFormatters: inputFormatters,
-                  maxLength: maxLength,
-                  style: valueStyle,
-                  cursorColor: const Color(0xFFF4F4F4),
-                  textInputAction: TextInputAction.done,
-                  onTapOutside: (_) => FocusScope.of(context).unfocus(),
-                  decoration: const InputDecoration(
-                    isDense: true,
-                    border: InputBorder.none,
-                    enabledBorder: InputBorder.none,
-                    focusedBorder: InputBorder.none,
-                    counterText: '',
-                    contentPadding: EdgeInsets.zero,
-                  ),
-                ),
-              )
-            else
-              Text(
-                value,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: valueStyle,
-              ),
-          ],
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => AccountProfileField(
+    label: L10n.translate(context, label),
+    value: value,
+    controller: controller,
+    editing: editing,
+    onTap: onTap,
+    inputFormatters: inputFormatters,
+    maxLength: maxLength,
+  );
 }
 
 class _ReferenceMusicProfileField extends StatelessWidget {
@@ -1275,75 +1255,64 @@ class _ReferenceMusicProfileField extends StatelessWidget {
   final ValueChanged<String?> onChanged;
 
   @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      height: 52,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Text(
-            L10n.translate(context, 'Using Mixroom for'),
-            style: TextStyle(
-              fontFamily: 'Pretendard',
-              color: Colors.white.withValues(alpha: 0.56),
-              fontSize: 11.5,
-              height: 1,
+  Widget build(BuildContext context) => Builder(
+    builder: (anchorContext) {
+      Future<void> open() async {
+        final selected = await showMixroomGlassDropdown<String>(
+          anchorContext: anchorContext,
+          color: const Color.fromRGBO(244, 244, 244, 0.50),
+          preferredHeight: (kMusicProfileOptions.length + 1) * 56.0,
+          child: Material(
+            type: MaterialType.transparency,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final option in kMusicProfileOptions)
+                    ListTile(
+                      title: Text(
+                        L10n.translate(context, option.label),
+                        style: kAccountValueStyle.copyWith(
+                          color: kAccountEditingInk,
+                        ),
+                      ),
+                      trailing: selectedValue == option.value
+                          ? const Icon(
+                              Icons.check_rounded,
+                              color: kAccountEditingInk,
+                            )
+                          : null,
+                      onTap: () =>
+                          Navigator.of(anchorContext).pop(option.value),
+                    ),
+                  ListTile(
+                    title: Text(
+                      L10n.translate(context, 'Not set'),
+                      style: kAccountValueStyle.copyWith(
+                        color: kAccountEditingInk,
+                      ),
+                    ),
+                    onTap: () =>
+                        Navigator.of(anchorContext)
+                            .pop(_kMusicProfileUnsetMenuValue),
+                  ),
+                ],
+              ),
             ),
           ),
-          const SizedBox(height: 2),
-          if (editing)
-            SizedBox(
-              height: 24,
-              child: DropdownButtonHideUnderline(
-                child: DropdownButton<String>(
-                  value:
-                      kMusicProfileOptions.any(
-                        (option) => option.value == selectedValue,
-                      )
-                      ? selectedValue
-                      : null,
-                  isDense: true,
-                  isExpanded: true,
-                  dropdownColor: const Color(0xFF3E4447),
-                  iconEnabledColor: Colors.white70,
-                  hint: Text(
-                    L10n.translate(context, 'Not set'),
-                    style: const TextStyle(color: Color(0xFFF4F4F4)),
-                  ),
-                  style: const TextStyle(
-                    fontFamily: 'Pretendard',
-                    color: Color(0xFFF4F4F4),
-                    fontSize: 15.5,
-                  ),
-                  items: kMusicProfileOptions
-                      .map(
-                        (option) => DropdownMenuItem<String>(
-                          value: option.value,
-                          child: Text(L10n.translate(context, option.label)),
-                        ),
-                      )
-                      .toList(growable: false),
-                  onChanged: onChanged,
-                ),
-              ),
-            )
-          else
-            Text(
-              value,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontFamily: 'Pretendard',
-                color: Color(0xFFF4F4F4),
-                fontSize: 15.5,
-                height: 1.15,
-              ),
-            ),
-        ],
-      ),
-    );
-  }
+        );
+        if (selected != null && anchorContext.mounted) {
+          onChanged(selected == _kMusicProfileUnsetMenuValue ? null : selected);
+        }
+      }
+
+      return AccountProfileField(
+        label: L10n.translate(context, 'Using Mixroom for'),
+        value: value,
+        onTap: editing ? open : null,
+      );
+    },
+  );
 }
 
 class _ReferenceProfileDoneButton extends StatelessWidget {
@@ -1360,25 +1329,13 @@ class _ReferenceProfileDoneButton extends StatelessWidget {
     return Center(
       child: SizedBox(
         width: 124,
-        height: 48,
-        child: FilledButton(
+        child: AccountGlassAction(
           onPressed: isBusy ? null : onPressed,
-          style: FilledButton.styleFrom(
-            backgroundColor: const Color.fromRGBO(89, 111, 128, 0.94),
-            disabledBackgroundColor: const Color.fromRGBO(89, 111, 128, 0.58),
-            foregroundColor: const Color(0xFFF4F4F4),
-            elevation: 8,
-            shadowColor: Colors.black.withValues(alpha: 0.34),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(28),
-              side: BorderSide(
-                color: Colors.white.withValues(alpha: 0.38),
-                width: 0.8,
-              ),
-            ),
-          ),
+          primary: true,
           child: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 160),
+            duration: MediaQuery.disableAnimationsOf(context)
+                ? Duration.zero
+                : const Duration(milliseconds: 160),
             child: isBusy
                 ? const SizedBox(
                     key: ValueKey<String>('profile-saving'),
@@ -1395,7 +1352,7 @@ class _ReferenceProfileDoneButton extends StatelessWidget {
                     style: const TextStyle(
                       fontFamily: 'Pretendard',
                       fontSize: 16,
-                      fontWeight: FontWeight.w700,
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
           ),
@@ -1415,8 +1372,8 @@ class _AccountDetailsHeading extends StatelessWidget {
       style: const TextStyle(
         fontFamily: 'Pretendard',
         color: Color(0xFFF4F4F4),
-        fontSize: 22,
-        fontWeight: FontWeight.w800,
+        fontSize: 18,
+        fontWeight: FontWeight.w600,
       ),
     );
   }
@@ -1424,86 +1381,34 @@ class _AccountDetailsHeading extends StatelessWidget {
 
 class _EmbeddedLogoutButton extends StatelessWidget {
   const _EmbeddedLogoutButton({required this.isBusy, required this.onSignOut});
-
   final bool isBusy;
   final Future<void> Function()? onSignOut;
-
   @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 212),
-        child: Container(
-          decoration: accountGlassDecoration(
-            radius: 24,
-            strong: true,
-          ),
-          child: Material(
-            color: Colors.transparent,
-            borderRadius: BorderRadius.circular(24),
-            clipBehavior: Clip.antiAlias,
-            child: InkWell(
-              onTap: isBusy ? null : onSignOut,
-              borderRadius: BorderRadius.circular(24),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 20,
-                  vertical: 13,
+  Widget build(BuildContext context) => Center(
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 212),
+      child: AccountGlassAction(
+        onPressed: isBusy ? null : onSignOut,
+        child: isBusy
+            ? const SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: kAccountGlassText,
                 ),
-                child: SizedBox(
-                  width: double.infinity,
-                  child: AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 180),
-                    switchInCurve: Curves.easeOutCubic,
-                    switchOutCurve: Curves.easeInCubic,
-                    child: isBusy
-                        ? const SizedBox(
-                            key: ValueKey('logout_spinner_embedded'),
-                            height: 22,
-                            child: Center(
-                              child: SizedBox(
-                                width: 16,
-                                height: 16,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  valueColor: AlwaysStoppedAnimation<Color>(
-                                    kAccountGlassText,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          )
-                        : Row(
-                            key: const ValueKey('logout_text_embedded'),
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              const Icon(
-                                Icons.logout_rounded,
-                                size: 18,
-                                color: kAccountGlassText,
-                              ),
-                              const SizedBox(width: 8),
-                              Text(
-                                L10n.translate(context, 'Log Out'),
-                                style: const TextStyle(
-                                  fontFamily: 'Pretendard',
-                                  color: kAccountGlassText,
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w700,
-                                  height: 22 / 15,
-                                ),
-                              ),
-                            ],
-                          ),
-                  ),
-                ),
+              )
+            : Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.logout_rounded),
+                  const SizedBox(width: 8),
+                  Flexible(child: Text(L10n.translate(context, 'Log Out'))),
+                ],
               ),
-            ),
-          ),
-        ),
       ),
-    );
-  }
+    ),
+  );
 }
 
 class _EmailVerificationBanner extends StatelessWidget {
@@ -1519,13 +1424,9 @@ class _EmailVerificationBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    return AccountGlassSurface(
       padding: const EdgeInsets.fromLTRB(12, 12, 12, 10),
-      decoration: BoxDecoration(
-        color: const Color(0xFF2B2A1A).withOpacity(0.45),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0xFFE8C86D).withOpacity(0.45)),
-      ),
+
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -1542,9 +1443,10 @@ class _EmailVerificationBanner extends StatelessWidget {
                 Text(
                   L10n.translate(context, 'Email not verified'),
                   style: const TextStyle(
+                    fontFamily: 'Pretendard',
                     color: Colors.white,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w400,
                   ),
                 ),
                 const SizedBox(height: 2),
@@ -1554,9 +1456,10 @@ class _EmailVerificationBanner extends StatelessWidget {
                     'Please verify your email for better account security.',
                   ),
                   style: const TextStyle(
-                    color: Colors.white70,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w500,
+                    fontFamily: 'Pretendard',
+                    color: kAccountGlassMutedText,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w400,
                   ),
                 ),
                 const SizedBox(height: 8),
@@ -1564,27 +1467,20 @@ class _EmailVerificationBanner extends StatelessWidget {
                   spacing: 14,
                   runSpacing: 4,
                   children: [
-                    TextButton(
+                    AccountGlassAction(
                       onPressed: busy ? null : onVerifyNow,
-                      style: TextButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(horizontal: 0),
-                        minimumSize: const Size(0, 34),
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        foregroundColor: const Color(0xFFFFD774),
-                      ),
+                      primary: false,
                       child: Text(
                         L10n.translate(context, 'Verify now'),
-                        style: const TextStyle(fontWeight: FontWeight.w700),
+                        style: const TextStyle(
+                          fontFamily: 'Pretendard',
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ),
-                    TextButton(
+                    AccountGlassAction(
                       onPressed: busy ? null : onResend,
-                      style: TextButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(horizontal: 0),
-                        minimumSize: const Size(0, 34),
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        foregroundColor: const Color(0xFFFFD774),
-                      ),
+                      primary: false,
                       child: Text(
                         busy
                             ? L10n.translate(context, 'Sending...')
@@ -1592,7 +1488,10 @@ class _EmailVerificationBanner extends StatelessWidget {
                                 context,
                                 'Resend verification email',
                               ),
-                        style: const TextStyle(fontWeight: FontWeight.w700),
+                        style: const TextStyle(
+                          fontFamily: 'Pretendard',
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ),
                   ],
@@ -1613,18 +1512,20 @@ class _SignInMethodsCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    return AccountGlassSurface(
       padding: const EdgeInsets.fromLTRB(22, 18, 22, 18),
-      decoration: accountGlassDecoration(radius: 24, strong: true),
+      radius: 24,
+      strong: true,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
             L10n.translate(context, 'Sign-In Methods'),
             style: const TextStyle(
+              fontFamily: 'Pretendard',
               color: Colors.white,
               fontSize: 18,
-              fontWeight: FontWeight.w800,
+              fontWeight: FontWeight.w600,
             ),
           ),
           const SizedBox(height: 12),
@@ -1635,7 +1536,7 @@ class _SignInMethodsCard extends StatelessWidget {
                 : 'Optional later',
             active: user.provider == AuthProviderType.email,
           ),
-          const AccountGlassDivider(indent: 42),
+          const AccountGlassDivider(indent: 44),
           _SignInMethodRow(
             provider: AuthProviderType.google,
             stateLabel: user.provider == AuthProviderType.google
@@ -1643,7 +1544,7 @@ class _SignInMethodsCard extends StatelessWidget {
                 : 'Not linked',
             active: user.provider == AuthProviderType.google,
           ),
-          const AccountGlassDivider(indent: 42),
+          const AccountGlassDivider(indent: 44),
           _SignInMethodRow(
             provider: AuthProviderType.apple,
             stateLabel: user.provider == AuthProviderType.apple
@@ -1651,7 +1552,7 @@ class _SignInMethodsCard extends StatelessWidget {
                 : 'Not linked',
             active: user.provider == AuthProviderType.apple,
           ),
-          const AccountGlassDivider(indent: 42),
+          const AccountGlassDivider(indent: 44),
           _SignInMethodRow(
             provider: AuthProviderType.kakao,
             stateLabel: user.provider == AuthProviderType.kakao
@@ -1666,10 +1567,11 @@ class _SignInMethodsCard extends StatelessWidget {
               'This page shows your current sign-in method. More linking options can come later.',
             ),
             style: const TextStyle(
-              color: Colors.white70,
-              fontSize: 12,
-              fontWeight: FontWeight.w500,
-              height: 1.35,
+              fontFamily: 'Pretendard',
+              color: kAccountGlassMutedText,
+              fontSize: 14,
+              fontWeight: FontWeight.w400,
+              height: 1.4,
             ),
           ),
         ],
@@ -1693,46 +1595,48 @@ class _SignInMethodRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final providerLabel = L10n.translate(context, provider.label);
     final icon = switch (provider) {
-      AuthProviderType.email => Icons.mail_outline_rounded,
-      AuthProviderType.apple => Icons.apple,
-      AuthProviderType.kakao => Icons.chat_bubble_rounded,
-      _ => null,
+      AuthProviderType.email => const Icon(
+        Icons.mail_outline_rounded,
+        color: kAccountGlassText,
+        size: 25,
+      ),
+      AuthProviderType.google => const MixroomSocialProviderIcon(
+        assetPath: kMixroomGoogleSocialAsset,
+      ),
+      AuthProviderType.apple => const MixroomSocialProviderIcon(
+        assetPath: kMixroomAppleSocialAsset,
+      ),
+      AuthProviderType.kakao => const MixroomSocialProviderIcon(
+        assetPath: kMixroomKakaoSocialAsset,
+      ),
     };
-    return SizedBox(
-      height: 56,
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 12),
       child: Row(
         children: [
-          SizedBox(
-            width: 32,
-            child: icon == null
-                ? const Text(
-                    'G',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: kAccountGlassText,
-                      fontSize: 23,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  )
-                : Icon(icon, color: kAccountGlassText, size: 25),
-          ),
+          SizedBox(width: 32, child: Center(child: icon)),
           const SizedBox(width: 12),
           Expanded(
             child: Text(
               providerLabel,
               style: const TextStyle(
+                fontFamily: 'Pretendard',
                 color: Colors.white,
                 fontSize: 14.5,
-                fontWeight: FontWeight.w600,
+                fontWeight: FontWeight.w400,
               ),
             ),
           ),
-          Text(
-            L10n.translate(context, stateLabel),
-            style: TextStyle(
-              color: active ? kAccountGlassText : kAccountGlassSubtleText,
-              fontSize: 13,
-              fontWeight: FontWeight.w700,
+          Expanded(
+            child: Text(
+              L10n.translate(context, stateLabel),
+              textAlign: TextAlign.end,
+              style: TextStyle(
+                fontFamily: 'Pretendard',
+                color: active ? kAccountGlassText : kAccountGlassSubtleText,
+                fontSize: 14,
+                fontWeight: FontWeight.w400,
+              ),
             ),
           ),
         ],
@@ -1769,39 +1673,35 @@ class _ProfileHero extends StatelessWidget {
         : overrideName;
     final safeUsername = username.trim().toLowerCase();
 
-    return Container(
+    return AccountGlassSurface(
       padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(20),
-        gradient: const LinearGradient(
-          colors: [Color(0xFF2B63D8), Color(0xFF3F8EFF)],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: const Color(0xFF3573EC).withOpacity(0.36),
-            blurRadius: 24,
-            offset: const Offset(0, 10),
-          ),
-        ],
-      ),
+      editing: isEditing,
+      radius: 24,
       child: Row(
         children: [
           Padding(
             padding: const EdgeInsets.only(right: 6, top: 2, bottom: 2),
-            child: MixroomProfileAvatar(
-              size: 60,
-              avatarUrl: avatarUrl,
-              initials: _initials(displayName),
-              isBusy: isAvatarBusy,
-              onTap: onAvatarTap,
-              backgroundColor: Colors.white.withValues(alpha: 0.20),
-              borderColor: Colors.white.withValues(alpha: 0.42),
-              initialsStyle: const TextStyle(
-                color: Colors.white,
-                fontSize: 22,
-                fontWeight: FontWeight.w800,
+            child: AccountGlassSurface(
+              width: 60,
+              height: 60,
+              radius: 30,
+              editing: isEditing,
+              padding: EdgeInsets.zero,
+              child: MixroomProfileAvatar(
+                size: 60,
+                showCameraBadge: false,
+                avatarUrl: avatarUrl,
+                initials: _initials(displayName),
+                isBusy: isAvatarBusy,
+                onTap: onAvatarTap,
+                backgroundColor: Colors.transparent,
+                borderColor: Colors.transparent,
+                initialsStyle: const TextStyle(
+                  fontFamily: 'Pretendard',
+                  color: Colors.white,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
           ),
@@ -1815,9 +1715,10 @@ class _ProfileHero extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
+                    fontFamily: 'Pretendard',
                     color: Colors.white,
-                    fontSize: 19,
-                    fontWeight: FontWeight.w700,
+                    fontSize: 18,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
                 const SizedBox(height: 2),
@@ -1827,9 +1728,10 @@ class _ProfileHero extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
+                      fontFamily: 'Pretendard',
                       color: Colors.white,
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w700,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w400,
                     ),
                   ),
                   const SizedBox(height: 2),
@@ -1839,27 +1741,30 @@ class _ProfileHero extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
-                    color: Colors.white70,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w500,
+                    fontFamily: 'Pretendard',
+                    color: kAccountGlassMutedText,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w400,
                   ),
                 ),
               ],
             ),
           ),
-          IconButton(
-            tooltip: isEditing
+          TooltipVisibility(visible: false, child: Semantics(tooltip: isEditing ? L10n.translate(context, 'Done') : L10n.translate(context, 'Edit'), child: Tooltip(
+            message: isEditing
                 ? L10n.translate(context, 'Done')
                 : L10n.translate(context, 'Edit'),
-            onPressed: onEditToggle,
-            style: IconButton.styleFrom(
-              backgroundColor: Colors.white.withOpacity(0.16),
+            child: MixroomShellRoundButton(
+              size: 48,
+              liquidGlass: true,
+              fillColor: kAccountGlassTint,
+              onTap: onEditToggle,
+              icon: Icon(
+                isEditing ? Icons.close_rounded : Icons.edit_rounded,
+                color: Colors.white,
+              ),
             ),
-            icon: Icon(
-              isEditing ? Icons.close_rounded : Icons.edit_rounded,
-              color: Colors.white,
-            ),
-          ),
+          ))),
         ],
       ),
     );
@@ -1885,9 +1790,10 @@ class _ReadonlyRow extends StatelessWidget {
             child: Text(
               value,
               style: const TextStyle(
+                fontFamily: 'Pretendard',
                 color: Colors.white,
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
+                fontSize: 14,
+                fontWeight: FontWeight.w400,
               ),
             ),
           ),
@@ -1921,20 +1827,29 @@ class _EditableNameRow extends StatelessWidget {
               textInputAction: TextInputAction.done,
               onSubmitted: (_) => FocusScope.of(context).unfocus(),
               onTapOutside: (_) => FocusScope.of(context).unfocus(),
-              style: const TextStyle(color: Colors.white, fontSize: 13),
+              style: const TextStyle(
+                fontFamily: 'Pretendard',
+                color: Colors.white,
+                fontSize: 14,
+              ),
               decoration: InputDecoration(
                 isDense: true,
                 hintText: L10n.translate(context, 'Your name'),
-                hintStyle: TextStyle(color: Colors.white.withOpacity(0.45)),
+                hintStyle: TextStyle(
+                  fontFamily: 'Pretendard',
+                  color: Colors.white.withValues(alpha: 0.45),
+                ),
                 filled: true,
-                fillColor: Colors.white.withOpacity(0.06),
+                fillColor: Colors.white.withValues(alpha: 0.06),
                 contentPadding: const EdgeInsets.symmetric(
                   horizontal: 10,
                   vertical: 10,
                 ),
                 enabledBorder: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(10),
-                  borderSide: BorderSide(color: Colors.white.withOpacity(0.12)),
+                  borderSide: BorderSide(
+                    color: Colors.white.withValues(alpha: 0.12),
+                  ),
                 ),
                 focusedBorder: const OutlineInputBorder(
                   borderRadius: BorderRadius.all(Radius.circular(10)),
@@ -1991,13 +1906,22 @@ class _EditableUsernameRow extends StatelessWidget {
                     FilteringTextInputFormatter.allow(RegExp(r'[A-Za-z0-9_-]')),
                     LengthLimitingTextInputFormatter(30),
                   ],
-                  style: const TextStyle(color: Colors.white, fontSize: 13),
+                  style: const TextStyle(
+                    fontFamily: 'Pretendard',
+                    color: Colors.white,
+                    fontSize: 14,
+                  ),
                   decoration: InputDecoration(
                     isDense: true,
                     hintText: L10n.translate(context, 'your_username'),
-                    hintStyle: TextStyle(color: Colors.white.withOpacity(0.45)),
+                    hintStyle: TextStyle(
+                      fontFamily: 'Pretendard',
+                      color: Colors.white.withValues(alpha: 0.45),
+                    ),
                     filled: true,
-                    fillColor: Colors.white.withOpacity(enabled ? 0.06 : 0.03),
+                    fillColor: Colors.white.withValues(
+                      alpha: enabled ? 0.06 : 0.03,
+                    ),
                     contentPadding: const EdgeInsets.symmetric(
                       horizontal: 10,
                       vertical: 10,
@@ -2005,13 +1929,13 @@ class _EditableUsernameRow extends StatelessWidget {
                     enabledBorder: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(10),
                       borderSide: BorderSide(
-                        color: Colors.white.withOpacity(0.12),
+                        color: Colors.white.withValues(alpha: 0.12),
                       ),
                     ),
                     disabledBorder: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(10),
                       borderSide: BorderSide(
-                        color: Colors.white.withOpacity(0.08),
+                        color: Colors.white.withValues(alpha: 0.08),
                       ),
                     ),
                     focusedBorder: const OutlineInputBorder(
@@ -2035,9 +1959,10 @@ class _EditableUsernameRow extends StatelessWidget {
                           'Available after the account backend is deployed.',
                         ),
                   style: const TextStyle(
+                    fontFamily: 'Pretendard',
                     color: Colors.white60,
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w500,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w400,
                   ),
                 ),
               ],
@@ -2085,31 +2010,45 @@ class _EditableBioRow extends StatelessWidget {
               minLines: 2,
               maxLines: 3,
               maxLength: 160,
-              style: const TextStyle(color: Colors.white, fontSize: 13),
+              style: const TextStyle(
+                fontFamily: 'Pretendard',
+                color: Colors.white,
+                fontSize: 14,
+              ),
               decoration: InputDecoration(
                 isDense: true,
                 counterStyle: const TextStyle(
+                  fontFamily: 'Pretendard',
                   color: Colors.white54,
-                  fontSize: 11,
+                  fontSize: 14,
                 ),
                 hintText: L10n.translate(
                   context,
                   'Tell listeners what you make.',
                 ),
-                hintStyle: TextStyle(color: Colors.white.withOpacity(0.45)),
+                hintStyle: TextStyle(
+                  fontFamily: 'Pretendard',
+                  color: Colors.white.withValues(alpha: 0.45),
+                ),
                 filled: true,
-                fillColor: Colors.white.withOpacity(enabled ? 0.06 : 0.03),
+                fillColor: Colors.white.withValues(
+                  alpha: enabled ? 0.06 : 0.03,
+                ),
                 contentPadding: const EdgeInsets.symmetric(
                   horizontal: 10,
                   vertical: 10,
                 ),
                 enabledBorder: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(10),
-                  borderSide: BorderSide(color: Colors.white.withOpacity(0.12)),
+                  borderSide: BorderSide(
+                    color: Colors.white.withValues(alpha: 0.12),
+                  ),
                 ),
                 disabledBorder: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(10),
-                  borderSide: BorderSide(color: Colors.white.withOpacity(0.08)),
+                  borderSide: BorderSide(
+                    color: Colors.white.withValues(alpha: 0.08),
+                  ),
                 ),
                 focusedBorder: const OutlineInputBorder(
                   borderRadius: BorderRadius.all(Radius.circular(10)),
@@ -2164,13 +2103,22 @@ class _EditableBirthdayRow extends StatelessWidget {
                   readOnly: true,
                   onTap: enabled ? onPick : null,
                   onTapOutside: (_) => FocusScope.of(context).unfocus(),
-                  style: const TextStyle(color: Colors.white, fontSize: 13),
+                  style: const TextStyle(
+                    fontFamily: 'Pretendard',
+                    color: Colors.white,
+                    fontSize: 14,
+                  ),
                   decoration: InputDecoration(
                     isDense: true,
                     hintText: L10n.translate(context, 'Select birthday'),
-                    hintStyle: TextStyle(color: Colors.white.withOpacity(0.45)),
+                    hintStyle: TextStyle(
+                      fontFamily: 'Pretendard',
+                      color: Colors.white.withValues(alpha: 0.45),
+                    ),
                     filled: true,
-                    fillColor: Colors.white.withOpacity(enabled ? 0.06 : 0.03),
+                    fillColor: Colors.white.withValues(
+                      alpha: enabled ? 0.06 : 0.03,
+                    ),
                     contentPadding: const EdgeInsets.symmetric(
                       horizontal: 10,
                       vertical: 10,
@@ -2178,13 +2126,13 @@ class _EditableBirthdayRow extends StatelessWidget {
                     enabledBorder: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(10),
                       borderSide: BorderSide(
-                        color: Colors.white.withOpacity(0.12),
+                        color: Colors.white.withValues(alpha: 0.12),
                       ),
                     ),
                     disabledBorder: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(10),
                       borderSide: BorderSide(
-                        color: Colors.white.withOpacity(0.08),
+                        color: Colors.white.withValues(alpha: 0.08),
                       ),
                     ),
                     focusedBorder: const OutlineInputBorder(
@@ -2202,14 +2150,14 @@ class _EditableBirthdayRow extends StatelessWidget {
                             onPressed: enabled ? onClear : null,
                             icon: const Icon(
                               Icons.close_rounded,
-                              color: Colors.white70,
+                              color: kAccountGlassMutedText,
                             ),
                           ),
                         IconButton(
                           onPressed: enabled ? onPick : null,
                           icon: const Icon(
                             Icons.calendar_month_rounded,
-                            color: Colors.white70,
+                            color: kAccountGlassMutedText,
                           ),
                         ),
                       ],
@@ -2225,9 +2173,10 @@ class _EditableBirthdayRow extends StatelessWidget {
                       'Available after the account backend is deployed.',
                     ),
                     style: const TextStyle(
+                      fontFamily: 'Pretendard',
                       color: Colors.white60,
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w500,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w400,
                     ),
                   ),
                 ],
@@ -2290,9 +2239,10 @@ class _AccountFieldLabel extends StatelessWidget {
         maxLines: 2,
         overflow: TextOverflow.ellipsis,
         style: const TextStyle(
-          color: Colors.white70,
-          fontSize: 13,
-          fontWeight: FontWeight.w600,
+          fontFamily: 'Pretendard',
+          color: kAccountGlassMutedText,
+          fontSize: 14,
+          fontWeight: FontWeight.w400,
         ),
       ),
     );
@@ -2384,8 +2334,8 @@ class _MusicProfileDropdown extends StatelessWidget {
                 children: menuOptions
                     .map((option) {
                       final isSelected = option.value == selectedMenuValue;
-                      return GestureDetector(
-                        behavior: HitTestBehavior.opaque,
+                      return InkWell(
+                        borderRadius: BorderRadius.circular(13),
                         onTap: () => Navigator.pop(menuContext, option.value),
                         child: Container(
                           padding: const EdgeInsets.symmetric(
@@ -2414,11 +2364,9 @@ class _MusicProfileDropdown extends StatelessWidget {
                                     fontFamily: 'Pretendard',
                                     color: isSelected
                                         ? Colors.white
-                                        : Colors.white.withValues(alpha: 0.76),
-                                    fontSize: 13,
-                                    fontWeight: isSelected
-                                        ? FontWeight.w700
-                                        : FontWeight.w600,
+                                        : kAccountGlassMutedText,
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w400,
                                   ),
                                 ),
                               ),
@@ -2447,8 +2395,8 @@ class _MusicProfileDropdown extends StatelessWidget {
 
     return Builder(
       builder: (anchorContext) {
-        return GestureDetector(
-          behavior: HitTestBehavior.opaque,
+        return InkWell(
+          borderRadius: BorderRadius.circular(10),
           onTap: enabled ? () => showProfileMenu(anchorContext) : null,
           child: Container(
             width: double.infinity,
@@ -2472,8 +2420,8 @@ class _MusicProfileDropdown extends StatelessWidget {
                       color: enabled
                           ? Colors.white
                           : Colors.white.withValues(alpha: 0.48),
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w400,
                     ),
                   ),
                 ),
@@ -2495,7 +2443,7 @@ class _MusicProfileDropdown extends StatelessWidget {
 class _DividerLine extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
-    return Divider(height: 1, color: Colors.white.withOpacity(0.08));
+    return Divider(height: 1, color: Colors.white.withValues(alpha: 0.08));
   }
 }
 
@@ -2775,109 +2723,103 @@ class _SubscriptionEntitlementCardState
             context,
             'Your subscription is active and Mixroom has applied your new access.',
           );
-    return showDialog<bool>(
+    return showMixroomFeedbackDialog<bool>(
       context: context,
       barrierColor: Colors.black.withValues(alpha: 0.58),
       builder: (dialogContext) {
-        return AlertDialog(
-          backgroundColor: const Color(0xFF5F666D),
-          surfaceTintColor: Colors.transparent,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(24),
-            side: BorderSide(color: Colors.white.withValues(alpha: 0.14)),
-          ),
-          titlePadding: const EdgeInsets.fromLTRB(22, 22, 22, 8),
-          contentPadding: const EdgeInsets.fromLTRB(22, 0, 22, 8),
-          actionsPadding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
-          title: Row(
-            children: [
-              Container(
-                width: 34,
-                height: 34,
-                decoration: BoxDecoration(
-                  color: const Color(0xFF67E8A5).withValues(alpha: 0.15),
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    color: const Color(0xFF67E8A5).withValues(alpha: 0.26),
-                  ),
-                ),
-                child: const Icon(
-                  Icons.check_rounded,
-                  color: Color(0xFFB9FFD8),
-                  size: 20,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  L10n.translate(context, 'Plan activated'),
-                  style: const TextStyle(
-                    fontFamily: 'Pretendard',
-                    color: Color(0xFFF4F4F4),
-                    fontSize: 18,
-                    fontWeight: FontWeight.w800,
-                    height: 1.15,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          content: Column(
+        return MixroomShellDialog(
+          child: Column(
             mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(
-                '${L10n.translate(context, 'You are now on')} $localizedPlanLabel.',
-                style: const TextStyle(
-                  fontFamily: 'Pretendard',
-                  color: Color(0xFFF4F4F4),
-                  fontSize: 14.5,
-                  fontWeight: FontWeight.w800,
-                  height: 1.25,
-                ),
+              Row(
+                children: [
+                  Container(
+                    width: 34,
+                    height: 34,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF67E8A5).withValues(alpha: 0.15),
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: const Color(0xFF67E8A5).withValues(alpha: 0.26),
+                      ),
+                    ),
+                    child: const Icon(
+                      Icons.check_rounded,
+                      color: Color(0xFFB9FFD8),
+                      size: 20,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      L10n.translate(context, 'Plan activated'),
+                      style: const TextStyle(
+                        fontFamily: 'Pretendard',
+                        color: Color(0xFFF4F4F4),
+                        fontSize: 18,
+                        fontWeight: FontWeight.w600,
+                        height: 1.4,
+                      ),
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(height: 8),
-              Text(
-                detail,
-                style: TextStyle(
-                  fontFamily: 'Pretendard',
-                  color: Colors.white.withValues(alpha: 0.78),
-                  fontSize: 13.2,
-                  fontWeight: FontWeight.w500,
-                  height: 1.35,
-                ),
+              const SizedBox(height: 12),
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${L10n.translate(context, 'You are now on')} $localizedPlanLabel.',
+                    style: const TextStyle(
+                      fontFamily: 'Pretendard',
+                      color: Color(0xFFF4F4F4),
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w400,
+                      height: 1.4,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    detail,
+                    style: TextStyle(
+                      fontFamily: 'Pretendard',
+                      color: kAccountGlassMutedText,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w400,
+                      height: 1.4,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 20),
+              Wrap(
+                alignment: WrapAlignment.end,
+                spacing: 10,
+                runSpacing: 10,
+                children: [
+                  AccountGlassAction(
+                    onPressed: () => Navigator.of(dialogContext).pop(true),
+                    primary: false,
+                    child: Text(
+                      storeLabel,
+                      style: TextStyle(
+                        fontFamily: 'Pretendard',
+                        color: kAccountGlassMutedText,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  AccountGlassAction(
+                    onPressed: () => Navigator.of(dialogContext).pop(false),
+                    primary: true,
+                    child: Text(L10n.translate(context, 'Done')),
+                  ),
+                ],
               ),
             ],
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: Text(
-                storeLabel,
-                style: TextStyle(
-                  fontFamily: 'Pretendard',
-                  color: Colors.white.withValues(alpha: 0.72),
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
-            FilledButton(
-              style: FilledButton.styleFrom(
-                backgroundColor: const Color(0xFF258AE6),
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(18),
-                ),
-                textStyle: const TextStyle(
-                  fontFamily: 'Pretendard',
-                  fontSize: 13,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-              onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: Text(L10n.translate(context, 'Done')),
-            ),
-          ],
         );
       },
     );
@@ -3474,9 +3416,10 @@ class _SubscriptionComingSoonCard extends StatelessWidget {
     final planLabel = entitlement.effectivePlanLabel.trim().isEmpty
         ? 'Free'
         : entitlement.effectivePlanLabel;
-    return Container(
+    return AccountGlassSurface(
       padding: const EdgeInsets.fromLTRB(14, 14, 12, 14),
-      decoration: accountGlassDecoration(radius: 24, strong: true),
+      radius: 24,
+      strong: true,
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -3489,9 +3432,10 @@ class _SubscriptionComingSoonCard extends StatelessWidget {
                 Text(
                   L10n.translate(context, 'Subscription'),
                   style: const TextStyle(
+                    fontFamily: 'Pretendard',
                     color: Colors.white,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w400,
                   ),
                 ),
                 const SizedBox(height: 2),
@@ -3501,49 +3445,47 @@ class _SubscriptionComingSoonCard extends StatelessWidget {
                     'Plan and billing management is coming soon.',
                   ),
                   style: const TextStyle(
-                    color: Colors.white70,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w500,
+                    fontFamily: 'Pretendard',
+                    color: kAccountGlassMutedText,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w400,
                   ),
                 ),
                 const SizedBox(height: 8),
                 Text(
                   '${L10n.translate(context, 'Current access')}: ${L10n.translate(context, planLabel)}',
                   style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.58),
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w600,
+                    fontFamily: 'Pretendard',
+                    color: kAccountGlassMutedText,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w400,
                   ),
                 ),
               ],
             ),
           ),
           const SizedBox(width: 8),
-          IconButton(
-            tooltip: L10n.translate(context, 'Refresh'),
-            onPressed: onRefresh,
-            style: IconButton.styleFrom(
-              backgroundColor: Colors.white.withValues(alpha: 0.08),
-              foregroundColor: Colors.white,
-              disabledForegroundColor: Colors.white38,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-                side: BorderSide(color: Colors.white.withValues(alpha: 0.10)),
-              ),
-            ),
-            icon: isLoading
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      valueColor: AlwaysStoppedAnimation<Color>(
-                        Color(0xFFF4F4F4),
+          TooltipVisibility(visible: false, child: Semantics(tooltip: L10n.translate(context, 'Refresh'), child: Tooltip(
+            message: L10n.translate(context, 'Refresh'),
+            child: MixroomShellRoundButton(
+              size: 44,
+              onTap: onRefresh,
+              liquidGlass: true,
+              fillColor: kAccountGlassTint,
+              icon: isLoading
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        valueColor: AlwaysStoppedAnimation<Color>(
+                          Color(0xFFF4F4F4),
+                        ),
                       ),
-                    ),
-                  )
-                : const Icon(Icons.refresh_rounded, size: 18),
-          ),
+                    )
+                  : const Icon(Icons.refresh_rounded, size: 18),
+            ),
+          ))),
         ],
       ),
     );
@@ -3557,9 +3499,10 @@ class _LegalPrivacyEntryCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    return AccountGlassSurface(
       padding: const EdgeInsets.fromLTRB(14, 14, 12, 14),
-      decoration: accountGlassDecoration(radius: 24, strong: true),
+      radius: 24,
+      strong: true,
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -3572,9 +3515,10 @@ class _LegalPrivacyEntryCard extends StatelessWidget {
                 Text(
                   L10n.translate(context, 'Legal & Privacy'),
                   style: const TextStyle(
+                    fontFamily: 'Pretendard',
                     color: Colors.white,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w400,
                   ),
                 ),
                 const SizedBox(height: 2),
@@ -3584,21 +3528,19 @@ class _LegalPrivacyEntryCard extends StatelessWidget {
                     'Manage privacy controls, legal documents, and data requests.',
                   ),
                   style: const TextStyle(
-                    color: Colors.white70,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w500,
+                    fontFamily: 'Pretendard',
+                    color: kAccountGlassMutedText,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w400,
                   ),
                 ),
               ],
             ),
           ),
           const SizedBox(width: 8),
-          TextButton(
+          AccountGlassAction(
             onPressed: onOpen,
-            style: TextButton.styleFrom(
-              foregroundColor: kAccountGlassText,
-              minimumSize: const Size(0, 34),
-            ),
+            primary: false,
             child: Text(L10n.translate(context, 'Open')),
           ),
         ],
@@ -3656,9 +3598,7 @@ class _AccountSettingsScreenState extends State<_AccountSettingsScreen> {
               maxWidth: 920,
               expandToHeight: true,
               child: ListView(
-                physics: const BouncingScrollPhysics(
-                  parent: AlwaysScrollableScrollPhysics(),
-                ),
+                physics: _accountScrollPhysics(context),
                 padding: EdgeInsets.fromLTRB(
                   27,
                   8,
@@ -3666,57 +3606,60 @@ class _AccountSettingsScreenState extends State<_AccountSettingsScreen> {
                   mixroomShellBottomPadding(context),
                 ),
                 children: [
-                  SizedBox(
-                    height: 92,
-                    child: Stack(
-                      alignment: Alignment.center,
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 16),
+                    child: Row(
                       children: [
-                        Align(
-                          alignment: Alignment.centerLeft,
-                          child: MixroomShellRoundButton(
-                            size: 48,
-                            icon: const Icon(
-                              Icons.arrow_back_ios_new_rounded,
-                              size: 22,
-                              color: Colors.white,
-                            ),
-                            onTap: () => Navigator.of(context).maybePop(),
+                        MixroomShellRoundButton(
+                          size: 48,
+                          icon: const Icon(
+                            Icons.arrow_back_ios_new_rounded,
+                            size: 22,
+                            color: Colors.white,
+                          ),
+                          onTap: () => Navigator.of(context).maybePop(),
+                          liquidGlass: true,
+                          fillColor: kAccountGlassTint,
+                        ),
+                        Expanded(
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Text(
+                                L10n.translate(context, 'Settings'),
+                                style: const TextStyle(
+                                  fontFamily: 'Pretendard',
+                                  color: Color(0xFFF4F4F4),
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                L10n.translate(
+                                  context,
+                                  'Local app preferences',
+                                ),
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontFamily: 'Pretendard',
+                                  color: kAccountGlassMutedText,
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w400,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                        Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Text(
-                              L10n.translate(context, 'Settings'),
-                              style: const TextStyle(
-                                fontFamily: 'Pretendard',
-                                color: Color(0xFFF4F4F4),
-                                fontSize: 19,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                            const SizedBox(height: 3),
-                            Text(
-                              L10n.translate(context, 'Local app preferences'),
-                              style: TextStyle(
-                                fontFamily: 'Pretendard',
-                                color: Colors.white.withValues(alpha: 0.62),
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                          ],
-                        ),
+                        const SizedBox(width: 48),
                       ],
                     ),
                   ),
                   const SizedBox(height: 12),
-                  Container(
+                  AccountGlassSurface(
                     padding: const EdgeInsets.fromLTRB(20, 16, 14, 16),
-                    decoration: accountGlassDecoration(
-                      radius: 24,
-                      strong: true,
-                    ),
+                    radius: 24,
+                    strong: true,
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -3733,9 +3676,10 @@ class _AccountSettingsScreenState extends State<_AccountSettingsScreen> {
                               Text(
                                 L10n.translate(context, 'Version History'),
                                 style: const TextStyle(
+                                  fontFamily: 'Pretendard',
                                   color: Colors.white,
                                   fontSize: 15,
-                                  fontWeight: FontWeight.w700,
+                                  fontWeight: FontWeight.w600,
                                 ),
                               ),
                               const SizedBox(height: 2),
@@ -3745,10 +3689,11 @@ class _AccountSettingsScreenState extends State<_AccountSettingsScreen> {
                                   'Keep lightweight local project snapshots so older saves can be restored as copies.',
                                 ),
                                 style: const TextStyle(
-                                  color: Colors.white70,
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w500,
-                                  height: 1.35,
+                                  fontFamily: 'Pretendard',
+                                  color: kAccountGlassMutedText,
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w400,
+                                  height: 1.4,
                                 ),
                               ),
                               const SizedBox(height: 6),
@@ -3758,9 +3703,10 @@ class _AccountSettingsScreenState extends State<_AccountSettingsScreen> {
                                   'Cloud sync stores only the latest project.',
                                 ),
                                 style: const TextStyle(
+                                  fontFamily: 'Pretendard',
                                   color: Colors.white54,
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w500,
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w400,
                                 ),
                               ),
                             ],
@@ -3794,9 +3740,10 @@ class _FeedbackEntryCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    return AccountGlassSurface(
       padding: const EdgeInsets.fromLTRB(14, 14, 12, 14),
-      decoration: accountGlassDecoration(radius: 24, strong: true),
+      radius: 24,
+      strong: true,
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -3809,9 +3756,10 @@ class _FeedbackEntryCard extends StatelessWidget {
                 Text(
                   L10n.translate(context, 'Feedback / bug report'),
                   style: const TextStyle(
+                    fontFamily: 'Pretendard',
                     color: Colors.white,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w400,
                   ),
                 ),
                 const SizedBox(height: 2),
@@ -3821,22 +3769,20 @@ class _FeedbackEntryCard extends StatelessWidget {
                     'Tell us what is working, what is broken, or what you want to see next.',
                   ),
                   style: const TextStyle(
-                    color: Colors.white70,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w500,
-                    height: 1.35,
+                    fontFamily: 'Pretendard',
+                    color: kAccountGlassMutedText,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w400,
+                    height: 1.4,
                   ),
                 ),
               ],
             ),
           ),
           const SizedBox(width: 8),
-          TextButton(
+          AccountGlassAction(
             onPressed: () => onOpen(),
-            style: TextButton.styleFrom(
-              foregroundColor: kAccountGlassText,
-              minimumSize: const Size(0, 34),
-            ),
+            primary: false,
             child: Text(L10n.translate(context, 'Open')),
           ),
         ],
@@ -3892,9 +3838,10 @@ class _SecurityAccessCard extends StatelessWidget {
             'If you want to add a password later, sign out and use Forgot password with that email on the sign-in screen.',
           );
 
-    return Container(
+    return AccountGlassSurface(
       padding: const EdgeInsets.fromLTRB(14, 14, 12, 14),
-      decoration: accountGlassDecoration(radius: 24, strong: true),
+      radius: 24,
+      strong: true,
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -3907,9 +3854,10 @@ class _SecurityAccessCard extends StatelessWidget {
                 Text(
                   L10n.translate(context, 'Password'),
                   style: const TextStyle(
+                    fontFamily: 'Pretendard',
                     color: Colors.white,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w400,
                   ),
                 ),
                 const SizedBox(height: 2),
@@ -3921,10 +3869,11 @@ class _SecurityAccessCard extends StatelessWidget {
                         )
                       : socialDescription,
                   style: const TextStyle(
-                    color: Colors.white70,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w500,
-                    height: 1.35,
+                    fontFamily: 'Pretendard',
+                    color: kAccountGlassMutedText,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w400,
+                    height: 1.4,
                   ),
                 ),
                 if (!isEmailAccount) ...[
@@ -3932,10 +3881,11 @@ class _SecurityAccessCard extends StatelessWidget {
                   Text(
                     socialSupportingText,
                     style: const TextStyle(
+                      fontFamily: 'Pretendard',
                       color: Colors.white54,
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w500,
-                      height: 1.35,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w400,
+                      height: 1.4,
                     ),
                   ),
                 ],
@@ -3944,7 +3894,7 @@ class _SecurityAccessCard extends StatelessWidget {
           ),
           const SizedBox(width: 8),
           if (isEmailAccount)
-            TextButton(
+            AccountGlassAction(
               onPressed: auth.isBusy
                   ? null
                   : () async {
@@ -3952,13 +3902,11 @@ class _SecurityAccessCard extends StatelessWidget {
                         context: context,
                         isScrollControlled: true,
                         backgroundColor: Colors.transparent,
+                        barrierColor: Colors.black.withValues(alpha: 0.58),
                         builder: (_) => _ChangePasswordSheet(auth: auth),
                       );
                     },
-              style: TextButton.styleFrom(
-                foregroundColor: kAccountGlassText,
-                minimumSize: const Size(0, 34),
-              ),
+              primary: false,
               child: Text(L10n.translate(context, 'Change')),
             ),
         ],
@@ -4033,12 +3981,9 @@ class _ChangePasswordSheetState extends State<_ChangePasswordSheet> {
       );
       if (!mounted) return;
       Navigator.of(context).pop();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            L10n.translate(context, 'Password updated successfully.'),
-          ),
-        ),
+      showAppSnackBar(
+        context,
+        L10n.translate(context, 'Password updated successfully.'),
       );
     } catch (e) {
       if (!mounted) return;
@@ -4047,9 +3992,7 @@ class _ChangePasswordSheetState extends State<_ChangePasswordSheet> {
   }
 
   void _showSnack(String message) {
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(L10n.translate(context, message))));
+    showAppSnackBar(context, L10n.translate(context, message));
   }
 
   @override
@@ -4064,108 +4007,115 @@ class _ChangePasswordSheetState extends State<_ChangePasswordSheet> {
           padding: EdgeInsets.only(bottom: insets.bottom),
           child: SafeArea(
             top: false,
-            child: Container(
-              decoration: BoxDecoration(
-                gradient: const LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: <Color>[Color(0xF05F6263), Color(0xF043484A)],
-                ),
-                borderRadius: const BorderRadius.vertical(
-                  top: Radius.circular(30),
-                ),
-                border: Border.all(
-                  color: Colors.white.withValues(alpha: 0.38),
-                  width: 0.8,
-                ),
-              ),
+            child: MixroomFeedbackSurface(
               padding: const EdgeInsets.fromLTRB(22, 14, 22, 22),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Center(
-                    child: Container(
-                      width: 44,
-                      height: 4,
-                      decoration: BoxDecoration(
-                        color: Colors.white.withOpacity(0.30),
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  Text(
-                    L10n.translate(context, 'Change Password'),
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 18,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    L10n.translate(
-                      context,
-                      PasswordPolicy.requirementsTextLocalized(context),
-                    ),
-                    style: const TextStyle(
-                      color: Colors.white70,
-                      fontSize: 13,
-                      height: 1.35,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  _PasswordField(
-                    label: 'Current Password',
-                    hint: 'Enter current password',
-                    controller: _currentPasswordController,
-                    obscureText: _hideCurrentPassword,
-                    onToggleVisibility: () => setState(
-                      () => _hideCurrentPassword = !_hideCurrentPassword,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  _PasswordField(
-                    label: 'New Password',
-                    hint: 'At least 8 characters',
-                    controller: _newPasswordController,
-                    obscureText: _hideNewPassword,
-                    onToggleVisibility: () =>
-                        setState(() => _hideNewPassword = !_hideNewPassword),
-                  ),
-                  const SizedBox(height: 10),
-                  _PasswordField(
-                    label: 'Confirm New Password',
-                    hint: 'Re-enter password',
-                    controller: _confirmPasswordController,
-                    obscureText: _hideConfirmPassword,
-                    onToggleVisibility: () => setState(
-                      () => _hideConfirmPassword = !_hideConfirmPassword,
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  SizedBox(
-                    height: 48,
-                    child: ElevatedButton(
-                      onPressed: busy ? null : _submit,
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: kAccountGlassBlue,
-                        foregroundColor: Colors.white,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(24),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight:
+                      (MediaQuery.sizeOf(context).height -
+                              insets.bottom -
+                              MediaQuery.paddingOf(context).vertical -
+                              80)
+                          .clamp(80.0, double.infinity),
+                ),
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Center(
+                        child: Container(
+                          width: 44,
+                          height: 4,
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.30),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
                         ),
                       ),
-                      child: Text(
+                      const SizedBox(height: 14),
+                      Text(
+                        L10n.translate(context, 'Change Password'),
+                        style: const TextStyle(
+                          fontFamily: 'Pretendard',
+                          color: Colors.white,
+                          fontSize: 18,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
                         L10n.translate(
                           context,
-                          busy ? 'Updating...' : 'Update Password',
+                          PasswordPolicy.requirementsTextLocalized(context),
                         ),
-                        style: const TextStyle(fontWeight: FontWeight.w700),
+                        style: const TextStyle(
+                          fontFamily: 'Pretendard',
+                          color: kAccountGlassMutedText,
+                          fontSize: 14,
+                          height: 1.4,
+                        ),
                       ),
-                    ),
+                      const SizedBox(height: 12),
+                      AccountGlassSurface(
+                        padding: const EdgeInsets.symmetric(horizontal: 22),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            _PasswordField(
+                              label: 'Current Password',
+                              hint: 'Enter current password',
+                              controller: _currentPasswordController,
+                              obscureText: _hideCurrentPassword,
+                              onToggleVisibility: () => setState(
+                                () => _hideCurrentPassword =
+                                    !_hideCurrentPassword,
+                              ),
+                            ),
+                            const AccountGlassDivider(),
+                            _PasswordField(
+                              label: 'New Password',
+                              hint: 'At least 8 characters',
+                              controller: _newPasswordController,
+                              obscureText: _hideNewPassword,
+                              onToggleVisibility: () => setState(
+                                () => _hideNewPassword = !_hideNewPassword,
+                              ),
+                            ),
+                            const AccountGlassDivider(),
+                            _PasswordField(
+                              label: 'Confirm New Password',
+                              hint: 'Re-enter password',
+                              controller: _confirmPasswordController,
+                              obscureText: _hideConfirmPassword,
+                              onToggleVisibility: () => setState(
+                                () => _hideConfirmPassword =
+                                    !_hideConfirmPassword,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      SizedBox(
+                        child: AccountGlassAction(
+                          onPressed: busy ? null : _submit,
+                          primary: true,
+                          child: Text(
+                            L10n.translate(
+                              context,
+                              busy ? 'Updating...' : 'Update Password',
+                            ),
+                            style: const TextStyle(
+                              fontFamily: 'Pretendard',
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                ],
+                ),
               ),
             ),
           ),
@@ -4191,52 +4141,17 @@ class _PasswordField extends StatelessWidget {
   final VoidCallback onToggleVisibility;
 
   @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          L10n.translate(context, label),
-          style: const TextStyle(
-            color: Colors.white70,
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-        const SizedBox(height: 6),
-        TextField(
-          controller: controller,
-          obscureText: obscureText,
-          style: const TextStyle(color: Colors.white),
-          decoration: InputDecoration(
-            hintText: L10n.translate(context, hint),
-            hintStyle: const TextStyle(color: Colors.white38),
-            filled: true,
-            fillColor: Colors.black.withValues(alpha: 0.16),
-            suffixIcon: IconButton(
-              onPressed: onToggleVisibility,
-              icon: Icon(
-                obscureText
-                    ? Icons.visibility_off_rounded
-                    : Icons.visibility_rounded,
-                color: Colors.white70,
-              ),
-            ),
-            enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(18),
-              borderSide: BorderSide(
-                color: Colors.white.withValues(alpha: 0.26),
-              ),
-            ),
-            focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(18),
-              borderSide: const BorderSide(color: kAccountGlassBlue),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
+  Widget build(BuildContext context) => AccountPasswordField(
+    label: L10n.translate(context, label),
+    hint: L10n.translate(context, hint),
+    controller: controller,
+    obscureText: obscureText,
+    onToggleVisibility: onToggleVisibility,
+    visibilityLabel: L10n.translate(
+      context,
+      obscureText ? 'Show password' : 'Hide password',
+    ),
+  );
 }
 
 class _AccountActions extends StatelessWidget {
@@ -4258,27 +4173,23 @@ class _AccountActions extends StatelessWidget {
               L10n.translate(context, 'Project files are stored locally.'),
               textAlign: TextAlign.center,
               style: const TextStyle(
+                fontFamily: 'Pretendard',
                 color: Colors.white60,
-                fontSize: 11.5,
-                fontWeight: FontWeight.w500,
-                height: 1.35,
+                fontSize: 14,
+                fontWeight: FontWeight.w400,
+                height: 1.4,
               ),
             ),
           ),
           SizedBox(
             width: double.infinity,
-            height: 50,
-            child: ElevatedButton(
+            child: AccountGlassAction(
               onPressed: isBusy ? null : onSignOut,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFFBE3E3E),
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-              ),
+              primary: false,
               child: AnimatedSwitcher(
-                duration: const Duration(milliseconds: 180),
+                duration: MediaQuery.disableAnimationsOf(context)
+                    ? Duration.zero
+                    : const Duration(milliseconds: 180),
                 switchInCurve: Curves.easeOutCubic,
                 switchOutCurve: Curves.easeInCubic,
                 child: isBusy
@@ -4301,7 +4212,10 @@ class _AccountActions extends StatelessWidget {
                           const SizedBox(width: 8),
                           Text(
                             L10n.translate(context, 'Log Out'),
-                            style: const TextStyle(fontWeight: FontWeight.w700),
+                            style: const TextStyle(
+                              fontFamily: 'Pretendard',
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
                         ],
                       ),

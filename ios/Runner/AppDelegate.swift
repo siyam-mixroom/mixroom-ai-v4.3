@@ -32,7 +32,9 @@ import AVFAudio
     _ engineBridge: FlutterImplicitEngineBridge
   ) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
-    bindChannelsIfNeeded()
+    // The root view controller may not exist yet. Register on the engine that
+    // was just created, rather than looking it up through the app's window.
+    bindChannelsIfNeeded(registry: engineBridge.pluginRegistry)
   }
 
   override func application(
@@ -150,8 +152,8 @@ import AVFAudio
 
   private func setSystemGestureDeferral(enabled: Bool) {
     DispatchQueue.main.async {
-      guard let vc = self.currentEdgeDeferringFlutterViewController() else { return }
-      vc.setSystemGestureDeferralEnabled(enabled)
+      EdgeDeferringFlutterViewController.defersSystemEdges = enabled
+      self.currentEdgeDeferringFlutterViewController()?.refreshSystemGestureDeferral()
     }
   }
 
@@ -182,9 +184,9 @@ import AVFAudio
     return currentFlutterViewController() as? EdgeDeferringFlutterViewController
   }
 
-  private func bindChannelsIfNeeded() {
+  private func bindChannelsIfNeeded(registry: FlutterPluginRegistry? = nil) {
     if channelsInitialized { return }
-    guard let registrar = self.registrar(forPlugin: "mixroom_app_delegate_channels") else {
+    guard let registrar = (registry ?? self).registrar(forPlugin: "mixroom_app_delegate_channels") else {
       return
     }
     let messenger = registrar.messenger()

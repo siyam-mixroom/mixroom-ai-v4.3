@@ -11,6 +11,7 @@ import 'package:mixroom/models/app_user_models.dart';
 import 'package:mixroom/l10n/l10n.dart';
 import 'package:mixroom/models/auth_user_profile.dart';
 import 'package:mixroom/providers/locale_provider.dart';
+import 'package:mixroom/widgets/system_safe_viewport.dart';
 import 'package:provider/provider.dart';
 
 class IntegrationTestAuthService extends AuthService {
@@ -74,9 +75,8 @@ class IntegrationTestEntitlementService extends EntitlementService {
 
 class IntegrationTestAppUserService extends AppUserService {
   IntegrationTestAppUserService()
-      : _current =
-            AppUserSnapshot.fromAuthUser(IntegrationTestAuthService._user),
-        super();
+    : _current = AppUserSnapshot.fromAuthUser(IntegrationTestAuthService._user),
+      super();
 
   final AppUserSnapshot _current;
 
@@ -105,16 +105,17 @@ class IntegrationTestAppUserService extends AppUserService {
 Widget buildIntegrationTestApp({
   required Widget home,
   AuthService? authServiceOverride,
+  AppUserService? appUserServiceOverride,
+  ThemeData? theme,
 }) {
   final authService = authServiceOverride ?? IntegrationTestAuthService();
   final entitlementService = IntegrationTestEntitlementService();
-  final appUserService = IntegrationTestAppUserService();
+  final appUserService =
+      appUserServiceOverride ?? IntegrationTestAppUserService();
 
   return MultiProvider(
     providers: [
-      ChangeNotifierProvider<LocaleProvider>(
-        create: (_) => LocaleProvider(),
-      ),
+      ChangeNotifierProvider<LocaleProvider>(create: (_) => LocaleProvider()),
       ChangeNotifierProvider<AuthService>.value(value: authService),
       ChangeNotifierProvider<AppUserService>.value(value: appUserService),
       ChangeNotifierProvider<EntitlementService>.value(
@@ -123,6 +124,9 @@ Widget buildIntegrationTestApp({
     ],
     child: MaterialApp(
       debugShowCheckedModeBanner: false,
+      theme: theme,
+      builder: (context, child) =>
+          MixroomSystemSafeViewport(child: child ?? const SizedBox.shrink()),
       locale: const Locale('en'),
       supportedLocales: L10n.supportedLocales,
       localizationsDelegates: const <LocalizationsDelegate<dynamic>>[

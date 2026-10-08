@@ -8,21 +8,30 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:http/http.dart' as http;
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:mixroom/config/app_api_config.dart';
 import 'package:mixroom/config/legal_config.dart';
 import 'package:mixroom/config/cognito_config.dart';
 import 'package:mixroom/config/dev_flags.dart';
 import 'package:mixroom/helpers/app_user_service.dart';
+import 'package:mixroom/helpers/app_popup.dart';
 import 'package:mixroom/helpers/auth_service.dart';
 import 'package:mixroom/helpers/password_policy.dart';
+import 'package:mixroom/helpers/platform_birthdate_picker.dart';
 import 'package:mixroom/l10n/l10n.dart';
 import 'package:mixroom/models/auth_user_profile.dart';
 import 'package:mixroom/widgets/auth_figma_shell.dart';
+import 'package:mixroom/widgets/app_shell_figma.dart';
 import 'package:mixroom/widgets/email_verification_sheet.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 enum LoginEntryMode { signIn, createAccount }
+
+Duration _authMotionDuration(BuildContext context, int milliseconds) =>
+    MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : Duration(milliseconds: milliseconds);
 
 enum _RegisterStep { account, profile }
 
@@ -48,6 +57,9 @@ class _LoginScreenState extends State<LoginScreen> {
   static const int _confirmationCodeLength = 6;
   static const Duration _confirmationCodeExpiry = Duration(minutes: 20);
   static const double _tabletAuthTargetContentWidth = 348;
+  // Aligns the painted glass surface; the renderer adds 22 px of trailing
+  // refraction padding to the credential card's layout bounds.
+  static const double _tabletSignInPanelCenterWithinFlow = 258.5;
   static final math.Random _usernameRandom = math.Random();
 
   final TextEditingController _emailController = TextEditingController();
@@ -228,11 +240,13 @@ class _LoginScreenState extends State<LoginScreen> {
     final password = _passwordController.text;
     final confirm = _confirmPasswordController.text;
 
-    final emailError =
-        _isLikelyEmail(email) ? null : 'Please enter a valid email address.';
+    final emailError = _isLikelyEmail(email)
+        ? null
+        : 'Please enter a valid email address.';
     final passwordIssues = PasswordPolicy.validateIssues(password);
-    final passwordError =
-        passwordIssues.isEmpty ? null : passwordIssues.join('\n');
+    final passwordError = passwordIssues.isEmpty
+        ? null
+        : passwordIssues.join('\n');
     final confirmError = password == confirm ? null : 'Passwords do not match.';
 
     setState(() {
@@ -271,8 +285,10 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   String _generateMixroomUsername() {
-    final suffix =
-        _usernameRandom.nextInt(1000000000).toString().padLeft(9, '0');
+    final suffix = _usernameRandom
+        .nextInt(1000000000)
+        .toString()
+        .padLeft(9, '0');
     return 'mixroom-user$suffix';
   }
 
@@ -359,7 +375,7 @@ class _LoginScreenState extends State<LoginScreen> {
   Future<void> _pickBirthdate() async {
     final initialDate =
         _selectedBirthdateUtc ?? _defaultBirthdateForPickerUtc();
-    final picked = await showDatePicker(
+    final picked = await PlatformBirthdatePicker.show(
       context: context,
       initialDate: initialDate,
       firstDate: _earliestSelectableBirthdateUtc(),
@@ -419,9 +435,7 @@ class _LoginScreenState extends State<LoginScreen> {
     _reportedVisibleBackAction = action;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      widget.onVisibleBackHandlerChanged?.call(
-        _visibleBackHandler(busy: busy),
-      );
+      widget.onVisibleBackHandlerChanged?.call(_visibleBackHandler(busy: busy));
     });
   }
 
@@ -500,34 +514,38 @@ class _LoginScreenState extends State<LoginScreen> {
     if (remaining.isNegative) {
       return '00:00';
     }
-    final minutes =
-        remaining.inMinutes.remainder(60).toString().padLeft(2, '0');
-    final seconds =
-        remaining.inSeconds.remainder(60).toString().padLeft(2, '0');
+    final minutes = remaining.inMinutes
+        .remainder(60)
+        .toString()
+        .padLeft(2, '0');
+    final seconds = remaining.inSeconds
+        .remainder(60)
+        .toString()
+        .padLeft(2, '0');
     return '$minutes:$seconds';
   }
 
-  bool _validateCreateAccountStep({
-    required bool requiresCode,
-  }) {
+  bool _validateCreateAccountStep({required bool requiresCode}) {
     final email = _emailController.text.trim();
     final password = _passwordController.text;
     final confirm = _confirmPasswordController.text;
     final code = _confirmationCodeController.text.trim();
 
-    final emailError =
-        _isLikelyEmail(email) ? null : 'Please enter a valid email address.';
+    final emailError = _isLikelyEmail(email)
+        ? null
+        : 'Please enter a valid email address.';
     final codeError = requiresCode && code.isEmpty
         ? 'Please enter the confirmation code.'
         : null;
     final passwordIssues = PasswordPolicy.validateIssues(password);
-    final passwordError =
-        passwordIssues.isEmpty ? null : passwordIssues.join('\n');
+    final passwordError = passwordIssues.isEmpty
+        ? null
+        : passwordIssues.join('\n');
     final confirmError = password == confirm ? null : 'Passwords do not match.';
     final consentError =
         mixroomUseTabletLandscapeAuthLayout(context) && !_acceptedLegalTerms
-            ? 'Please agree to the Terms of Service and Privacy Policy.'
-            : null;
+        ? 'Please agree to the Terms of Service and Privacy Policy.'
+        : null;
 
     setState(() {
       _registerEmailError = emailError;
@@ -575,7 +593,7 @@ class _LoginScreenState extends State<LoginScreen> {
     );
     if (!launched && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not open this link right now.')),
+        buildAppSnackBar(content: Text('Could not open this link right now.')),
       );
     }
   }
@@ -588,13 +606,15 @@ class _LoginScreenState extends State<LoginScreen> {
     final existingProvider = conflict.existingProvider;
     final existingProviderLabel =
         conflict.existingProviderLabel?.trim().isNotEmpty == true
-            ? conflict.existingProviderLabel!.trim()
-            : existingProvider?.label ?? 'Email';
-    final canVerifyPendingEmail = auth.hasPendingEmailVerification &&
+        ? conflict.existingProviderLabel!.trim()
+        : existingProvider?.label ?? 'Email';
+    final canVerifyPendingEmail =
+        auth.hasPendingEmailVerification &&
         (auth.currentUser?.email.trim().toLowerCase() ?? '') == safeEmail;
     final shouldOfferVerification =
         conflict.verificationRequired && canVerifyPendingEmail;
-    final shouldOfferPasswordReset = conflict.passwordResetAvailable &&
+    final shouldOfferPasswordReset =
+        conflict.passwordResetAvailable &&
         existingProvider == AuthProviderType.email;
     final primaryActionLabel = _socialConflictPrimaryActionLabel(
       existingProvider,
@@ -614,107 +634,102 @@ class _LoginScreenState extends State<LoginScreen> {
     if (!mounted) return;
     await showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (sheetContext) {
-        return SafeArea(
-          top: false,
-          child: Container(
-            decoration: BoxDecoration(
-              color: const Color(0xFF0F2038),
-              borderRadius:
-                  const BorderRadius.vertical(top: Radius.circular(22)),
-              border: Border.all(color: Colors.white.withOpacity(0.10)),
-            ),
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 18),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  L10n.translate(context, 'Account already exists'),
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 18,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  L10n.translate(
-                    context,
-                    description,
-                  ),
-                  style: const TextStyle(
-                    color: Colors.white70,
-                    fontSize: 13,
-                    height: 1.45,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  L10n.translate(
-                    context,
-                    guidance,
-                  ),
-                  style: const TextStyle(
-                    color: Colors.white60,
-                    fontSize: 12,
-                    height: 1.4,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-                const SizedBox(height: 14),
-                _PrimaryButton(
-                  label: primaryActionLabel,
-                  onTap: () async {
-                    Navigator.of(sheetContext).pop();
-                    await _handleSocialConflictPrimaryAction(
-                      auth,
-                      conflict,
-                      safeEmail: safeEmail,
-                    );
-                  },
-                ),
-                if (shouldOfferVerification) ...[
-                  const SizedBox(height: 10),
-                  OutlinedButton(
-                    onPressed: () async {
-                      Navigator.of(sheetContext).pop();
-                      await _openEmailVerificationFlow(auth);
-                    },
-                    style: OutlinedButton.styleFrom(
-                      side: BorderSide(color: Colors.white.withOpacity(0.14)),
-                      foregroundColor: Colors.white,
+        return Padding(
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.viewInsetsOf(sheetContext).bottom,
+          ),
+          child: SafeArea(
+            top: false,
+            child: MixroomFeedbackSurface(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 18),
+              child: SingleChildScrollView(
+                primary: false,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      L10n.translate(context, 'Account already exists'),
+                      style: const TextStyle(
+                        fontFamily: 'Pretendard',
+                        color: Color(0xFFF4F4F4),
+                        fontSize: 18,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
-                    child: Text(L10n.translate(context, 'Verify Email')),
-                  ),
-                ],
-                if (shouldOfferPasswordReset) ...[
-                  const SizedBox(height: 10),
-                  OutlinedButton(
-                    onPressed: () async {
-                      Navigator.of(sheetContext).pop();
-                      setState(() {
-                        _mode = LoginEntryMode.signIn;
-                        _emailController.text = safeEmail;
-                        _passwordController.clear();
-                      });
-                      await _openForgotPasswordFlow(auth);
-                    },
-                    style: OutlinedButton.styleFrom(
-                      side: BorderSide(color: Colors.white.withOpacity(0.14)),
-                      foregroundColor: Colors.white,
+                    const SizedBox(height: 8),
+                    Text(
+                      L10n.translate(context, description),
+                      style: kMixroomFeedbackBodyStyle.copyWith(
+                        fontSize: 13,
+                        height: 1.45,
+                      ),
                     ),
-                    child: Text(L10n.translate(context, 'Forgot Password')),
-                  ),
-                ],
-                const SizedBox(height: 8),
-                TextButton(
-                  onPressed: () => Navigator.of(sheetContext).pop(),
-                  child: Text(L10n.translate(context, 'Close')),
+                    const SizedBox(height: 8),
+                    Text(
+                      L10n.translate(context, guidance),
+                      style: kMixroomFeedbackBodyStyle.copyWith(
+                        fontSize: 12,
+                        height: 1.4,
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 50),
+                      child: MixroomFeedbackAction(
+                        color: kMixroomFeedbackPrimaryTint,
+                        onPressed: () async {
+                          Navigator.of(sheetContext).pop();
+                          await _handleSocialConflictPrimaryAction(
+                            auth,
+                            conflict,
+                            safeEmail: safeEmail,
+                          );
+                        },
+                        child: Text(
+                          L10n.translate(context, primaryActionLabel),
+                        ),
+                      ),
+                    ),
+                    if (shouldOfferVerification) ...[
+                      const SizedBox(height: 10),
+                      MixroomFeedbackAction(
+                        onPressed: () async {
+                          Navigator.of(sheetContext).pop();
+                          await _openEmailVerificationFlow(auth);
+                        },
+                        child: Text(L10n.translate(context, 'Verify Email')),
+                      ),
+                    ],
+                    if (shouldOfferPasswordReset) ...[
+                      const SizedBox(height: 10),
+                      MixroomFeedbackAction(
+                        onPressed: () async {
+                          Navigator.of(sheetContext).pop();
+                          setState(() {
+                            _mode = LoginEntryMode.signIn;
+                            _emailController.text = safeEmail;
+                            _passwordController.clear();
+                          });
+                          await _openForgotPasswordFlow(auth);
+                        },
+                        child: Text(L10n.translate(context, 'Forgot Password')),
+                      ),
+                    ],
+                    const SizedBox(height: 8),
+                    TextButton(
+                      onPressed: () => Navigator.of(sheetContext).pop(),
+                      style: TextButton.styleFrom(
+                        foregroundColor: const Color(0xFFF4F4F4),
+                      ),
+                      child: Text(L10n.translate(context, 'Close')),
+                    ),
+                  ],
                 ),
-              ],
+              ),
             ),
           ),
         );
@@ -900,8 +915,10 @@ class _LoginScreenState extends State<LoginScreen> {
       _startConfirmationCodeCountdown();
       setState(() {
         _registerInlineError = null;
-        _registerInlineInfo =
-            L10n.translate(context, 'Confirmation code sent!');
+        _registerInlineInfo = L10n.translate(
+          context,
+          'Confirmation code sent!',
+        );
       });
     } catch (e) {
       if (!mounted) return;
@@ -950,8 +967,10 @@ class _LoginScreenState extends State<LoginScreen> {
       _startConfirmationCodeCountdown();
       setState(() {
         _registerInlineError = null;
-        _registerInlineInfo =
-            L10n.translate(context, 'Confirmation code sent!');
+        _registerInlineInfo = L10n.translate(
+          context,
+          'Confirmation code sent!',
+        );
       });
     } catch (e) {
       if (!mounted) return;
@@ -979,8 +998,10 @@ class _LoginScreenState extends State<LoginScreen> {
       _startConfirmationCodeCountdown();
       setState(() {
         _registerInlineError = null;
-        _registerInlineInfo =
-            L10n.translate(context, 'Confirmation code sent!');
+        _registerInlineInfo = L10n.translate(
+          context,
+          'Confirmation code sent!',
+        );
       });
     } catch (e) {
       if (!mounted) return;
@@ -995,28 +1016,26 @@ class _LoginScreenState extends State<LoginScreen> {
       return null;
     }
 
-    final normalizedUsername =
-        _signupUsernameController.text.trim().toLowerCase();
+    final normalizedUsername = _signupUsernameController.text
+        .trim()
+        .toLowerCase();
     if (normalizedUsername.isEmpty) {
       return null;
     }
 
     try {
       final base = AppApiConfig.apiBaseUrl.trim();
-      final normalizedBase =
-          base.endsWith('/') ? base.substring(0, base.length - 1) : base;
-      final response = await http.get(
-        Uri.parse(
-          '$normalizedBase/v1/users/username-availability',
-        ).replace(
-          queryParameters: <String, String>{
-            'username': normalizedUsername,
-          },
-        ),
-        headers: const <String, String>{
-          'Accept': 'application/json',
-        },
-      ).timeout(Duration(seconds: AppApiConfig.requestTimeoutSeconds));
+      final normalizedBase = base.endsWith('/')
+          ? base.substring(0, base.length - 1)
+          : base;
+      final response = await http
+          .get(
+            Uri.parse('$normalizedBase/v1/users/username-availability').replace(
+              queryParameters: <String, String>{'username': normalizedUsername},
+            ),
+            headers: const <String, String>{'Accept': 'application/json'},
+          )
+          .timeout(Duration(seconds: AppApiConfig.requestTimeoutSeconds));
       if (response.statusCode < 200 || response.statusCode >= 300) {
         if (response.statusCode == 429) {
           return 'Too many username checks right now. Please wait a moment and try again.';
@@ -1040,8 +1059,11 @@ class _LoginScreenState extends State<LoginScreen> {
     }
   }
 
-  Future<void> _submitSocial(AuthService auth, Future<void> Function() action,
-      {required String providerLabel}) async {
+  Future<void> _submitSocial(
+    AuthService auth,
+    Future<void> Function() action, {
+    required String providerLabel,
+  }) async {
     final appUserService = context.read<AppUserService>();
     if (!mounted) return;
     FocusScope.of(context).unfocus();
@@ -1127,6 +1149,7 @@ class _LoginScreenState extends State<LoginScreen> {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
+      barrierColor: const Color.fromRGBO(0, 0, 0, 0.58),
       builder: (_) {
         return _ForgotPasswordSheet(
           auth: auth,
@@ -1156,10 +1179,10 @@ class _LoginScreenState extends State<LoginScreen> {
         _signInEmailError = identifier.isEmpty
             ? 'Please provide a dev login email/username.'
             : null;
-        _signInPasswordError =
-            password.isEmpty ? 'Please provide a dev login password.' : null;
-        _signInInlineError =
-            'Dev Login needs real credentials. Set DEV_LOGIN_EMAIL and DEV_LOGIN_PASSWORD via --dart-define, or type them above.';
+        _signInPasswordError = password.isEmpty
+            ? 'Please provide a dev login password.'
+            : null;
+        _signInInlineError = 'Dev Login needs real credentials. Set DEV_LOGIN_EMAIL and DEV_LOGIN_PASSWORD via --dart-define, or type them above.';
       });
       return;
     }
@@ -1191,18 +1214,14 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Widget _slideFadeTransition(Widget child, Animation<double> animation) {
+    if (MediaQuery.disableAnimationsOf(context)) return child;
     final offset = Tween<Offset>(
       begin: const Offset(0.05, 0),
       end: Offset.zero,
-    ).animate(
-      CurvedAnimation(parent: animation, curve: Curves.easeOutCubic),
-    );
+    ).animate(CurvedAnimation(parent: animation, curve: Curves.easeOutCubic));
     return FadeTransition(
       opacity: animation,
-      child: SlideTransition(
-        position: offset,
-        child: child,
-      ),
+      child: SlideTransition(position: offset, child: child),
     );
   }
 
@@ -1212,12 +1231,14 @@ class _LoginScreenState extends State<LoginScreen> {
     final busy = auth.isBusy;
     _reportVisibleBackHandlerAfterFrame(busy: busy);
 
-    final supportsSocialSignIn = !kIsWeb &&
+    final supportsSocialSignIn =
+        !kIsWeb &&
         (defaultTargetPlatform == TargetPlatform.android ||
             defaultTargetPlatform == TargetPlatform.iOS ||
             defaultTargetPlatform == TargetPlatform.macOS);
     final showGoogle = supportsSocialSignIn && CognitoConfig.enableGoogleSignIn;
-    final showApple = supportsSocialSignIn &&
+    final showApple =
+        supportsSocialSignIn &&
         (defaultTargetPlatform == TargetPlatform.iOS ||
             defaultTargetPlatform == TargetPlatform.macOS) &&
         CognitoConfig.enableAppleSignIn;
@@ -1248,7 +1269,7 @@ class _LoginScreenState extends State<LoginScreen> {
             );
 
             return AnimatedPadding(
-              duration: const Duration(milliseconds: 220),
+              duration: _authMotionDuration(context, 220),
               curve: Curves.easeOutCubic,
               padding: EdgeInsets.only(bottom: bottomInset),
               child: SingleChildScrollView(
@@ -1263,10 +1284,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       minHeight: minHeight,
                     ),
                     child: _isRegisterMode
-                        ? _buildRegisterStage(
-                            auth: auth,
-                            busy: busy,
-                          )
+                        ? _buildRegisterStage(auth: auth, busy: busy)
                         : _buildSignInFlow(
                             auth: auth,
                             busy: busy,
@@ -1299,78 +1317,72 @@ class _LoginScreenState extends State<LoginScreen> {
     final horizontalPadding = constraints.maxWidth < 720 ? 18.0 : 24.0;
     final contentWidth = _tabletAuthContentWidth(constraints.maxWidth);
     final contentTop = _tabletAuthContentTop(
-      constraints.maxHeight,
+      _isRegisterMode
+          ? constraints.maxHeight
+          : MediaQuery.sizeOf(context).height,
       registerMode: _isRegisterMode,
     );
-    final estimatedContentHeight = _isRegisterMode ? 660.0 : 612.0;
-    final scrollHeight = math.max(
-      minHeight,
-      contentTop + estimatedContentHeight + 36.0,
-    );
+    // Keep the final action fully clear of the viewport edge when the window
+    // is compact. This protects the glass glow without shifting the normal
+    // top-aligned layout.
+    const bottomReserve = 36.0;
 
     return Stack(
       children: [
         AnimatedPadding(
-          duration: const Duration(milliseconds: 220),
+          duration: _authMotionDuration(context, 220),
           curve: Curves.easeOutCubic,
           padding: EdgeInsets.only(bottom: bottomInset),
           child: SingleChildScrollView(
+            // Clamping physics has no movement when the measured content fits,
+            // but automatically exposes scroll extent when validation,
+            // registration, a keyboard, or a smaller window adds overflow.
             physics: const ClampingScrollPhysics(),
             keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-            padding: EdgeInsets.fromLTRB(
-              horizontalPadding,
-              0,
-              horizontalPadding,
-              24,
-            ),
-            child: SizedBox(
-              height: scrollHeight,
-              child: Stack(
-                children: [
-                  Positioned(
-                    top: contentTop,
-                    left: 0,
-                    right: 0,
-                    child: Center(
-                      child: SizedBox(
-                        width: contentWidth,
-                        child: AnimatedSwitcher(
-                          duration: const Duration(milliseconds: 220),
-                          switchInCurve: Curves.easeOutCubic,
-                          switchOutCurve: Curves.easeInCubic,
-                          transitionBuilder: _slideFadeTransition,
-                          child: _isRegisterMode
-                              ? _buildTabletRegisterStage(
-                                  auth: auth,
-                                  busy: busy,
-                                )
-                              : _buildTabletSignInFlow(
-                                  auth: auth,
-                                  busy: busy,
-                                  showGoogle: showGoogle,
-                                  showApple: showApple,
-                                  showKakao: showKakao,
-                                  showAnySocial: showAnySocial,
-                                ),
-                        ),
-                      ),
+            padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minHeight: minHeight),
+              child: Padding(
+                padding: EdgeInsets.only(
+                  top: contentTop,
+                  bottom: bottomReserve,
+                ),
+                child: Align(
+                  alignment: Alignment.topCenter,
+                  child: SizedBox(
+                    width: contentWidth,
+                    child: AnimatedSwitcher(
+                      duration: _authMotionDuration(context, 220),
+                      switchInCurve: Curves.easeOutCubic,
+                      switchOutCurve: Curves.easeInCubic,
+                      transitionBuilder: _slideFadeTransition,
+                      child: _isRegisterMode
+                          ? _buildTabletRegisterStage(auth: auth, busy: busy)
+                          : _buildTabletSignInFlow(
+                              auth: auth,
+                              busy: busy,
+                              showGoogle: showGoogle,
+                              showApple: showApple,
+                              showKakao: showKakao,
+                              showAnySocial: showAnySocial,
+                            ),
                     ),
                   ),
-                ],
+                ),
               ),
             ),
           ),
         ),
         if (_isRegisterMode)
           Positioned(
-            top: mixroomAuthCornerBackButtonTopInset(),
+            top: mixroomAuthCornerControlTopInset(),
             left: horizontalPadding,
             child: MixroomAuthBackCircleButton(
               onTap: busy ? null : () => _switchMode(LoginEntryMode.signIn),
             ),
           ),
         Positioned(
-          top: 14,
+          top: mixroomAuthCornerControlTopInset(),
           right: horizontalPadding,
           child: const MixroomLocaleSelector(),
         ),
@@ -1385,7 +1397,10 @@ class _LoginScreenState extends State<LoginScreen> {
     if (registerMode) {
       return math.min(154.0, math.max(96.0, availableHeight * 0.17));
     }
-    return math.min(156.0, math.max(96.0, availableHeight * 0.18));
+    return math.max(
+      96.0,
+      (availableHeight / 2) - _tabletSignInPanelCenterWithinFlow,
+    );
   }
 
   double _tabletAuthContentWidth(double availableWidth) {
@@ -1443,7 +1458,9 @@ class _LoginScreenState extends State<LoginScreen> {
             });
           },
         ),
-        const SizedBox(height: 6),
+        // The glass shader's visible bottom edge extends beyond its layout
+        // surface. Five logical pixels here reproduces Figma's rendered gap.
+        const SizedBox(height: 5),
         TextButton(
           onPressed: busy ? null : () => _openForgotPasswordFlow(auth),
           style: TextButton.styleFrom(
@@ -1463,12 +1480,15 @@ class _LoginScreenState extends State<LoginScreen> {
           child: Text(L10n.translate(context, 'Forgot password?')),
         ),
         AnimatedSize(
-          duration: const Duration(milliseconds: 180),
+          duration: _authMotionDuration(context, 180),
           curve: Curves.easeOutCubic,
           child: _buildSignInMessages(auth: auth, busy: busy),
         ),
-        const SizedBox(height: 14),
-        MixroomPillButton(
+        // Figma keeps 37 px between the rendered forgot-password text center
+        // and the top of the sign-in button. Pretendard sits 4 px below the
+        // center of Material's tap target, so this rendered gap is 25 px.
+        const SizedBox(height: 25),
+        MixroomGlassPillButton(
           label: busy
               ? L10n.translate(context, 'Signing In...')
               : L10n.translate(context, 'Sign In'),
@@ -1477,7 +1497,10 @@ class _LoginScreenState extends State<LoginScreen> {
           onTap: busy ? null : () => _submitSignIn(auth),
         ),
         if (showAnySocial) ...[
-          const SizedBox(height: 30),
+          // Figma keeps the same 37 px rhythm from the sign-in button's
+          // bottom edge to the center of this label. Its Flutter line box is
+          // 22 px tall, so the explicit gap is 26 px.
+          const SizedBox(height: 26),
           Text(
             L10n.translate(context, 'Or continue with'),
             textAlign: TextAlign.center,
@@ -1489,7 +1512,8 @@ class _LoginScreenState extends State<LoginScreen> {
               fontWeight: FontWeight.w400,
             ),
           ),
-          const SizedBox(height: 12),
+          // The social buttons begin 17 px below the label center in Figma.
+          const SizedBox(height: 6),
           _buildTabletSocialButtons(
             auth: auth,
             busy: busy,
@@ -1499,9 +1523,10 @@ class _LoginScreenState extends State<LoginScreen> {
           ),
         ],
         const SizedBox(height: 30),
-        MixroomPillButton(
+        MixroomGlassPillButton(
           label: L10n.translate(context, 'Create account'),
-          width: 164,
+          width: 172,
+          settings: kMixroomCreateAccountGlassSettings,
           onTap: busy ? null : () => _switchMode(LoginEntryMode.createAccount),
         ),
         if (isDevLoginButtonEnabled) ...[
@@ -1528,22 +1553,27 @@ class _LoginScreenState extends State<LoginScreen> {
     required bool busy,
   }) {
     final awaitingCode = _isAwaitingCreateAccountCode(auth);
-    final passwordIssues =
-        PasswordPolicy.validateIssues(_passwordController.text);
-    final hasPasswordInteraction = _passwordController.text.isNotEmpty ||
+    final passwordIssues = PasswordPolicy.validateIssues(
+      _passwordController.text,
+    );
+    final hasPasswordInteraction =
+        _passwordController.text.isNotEmpty ||
         _confirmPasswordController.text.isNotEmpty;
-    final confirmMismatch = _confirmPasswordController.text.isNotEmpty &&
+    final confirmMismatch =
+        _confirmPasswordController.text.isNotEmpty &&
         _passwordController.text != _confirmPasswordController.text;
-    final emailCardHasError = _registerEmailError != null ||
+    final emailCardHasError =
+        _registerEmailError != null ||
         (awaitingCode && _registerCodeError != null);
     final passwordCardHasError =
         _registerPasswordError != null || _registerConfirmPasswordError != null;
-    final showPasswordRequirementAccent = passwordCardHasError ||
+    final showPasswordRequirementAccent =
+        passwordCardHasError ||
         (hasPasswordInteraction &&
             (passwordIssues.isNotEmpty || confirmMismatch));
     final codeStatusText = awaitingCode
         ? (_registerInlineInfo ??
-            L10n.translate(context, 'Confirmation code sent!'))
+              L10n.translate(context, 'Confirmation code sent!'))
         : L10n.translate(
             context,
             'Confirmation code will be sent to your email inbox.',
@@ -1560,7 +1590,7 @@ class _LoginScreenState extends State<LoginScreen> {
         MixroomGlassPanel(
           borderColor: emailCardHasError
               ? const Color.fromRGBO(255, 157, 71, 0.72)
-              : const Color.fromRGBO(244, 244, 244, 0.14),
+              : Colors.transparent,
           child: Column(
             children: [
               MixroomGlassTextFieldRow(
@@ -1580,8 +1610,9 @@ class _LoginScreenState extends State<LoginScreen> {
                     ? MixroomFieldActionIconButton(
                         assetPath: kMixroomResendIconAsset,
                         semanticLabel: L10n.translate(context, 'Resend code'),
-                        onPressed:
-                            busy ? null : () => _resendCreateAccountCode(auth),
+                        onPressed: busy
+                            ? null
+                            : () => _resendCreateAccountCode(auth),
                         iconWidth: 20,
                         iconHeight: 20,
                         disabledOpacity: 0.45,
@@ -1628,7 +1659,7 @@ class _LoginScreenState extends State<LoginScreen> {
         MixroomGlassPanel(
           borderColor: passwordCardHasError
               ? const Color.fromRGBO(255, 157, 71, 0.72)
-              : const Color.fromRGBO(244, 244, 244, 0.14),
+              : Colors.transparent,
           child: Column(
             children: [
               MixroomGlassTextFieldRow(
@@ -1643,19 +1674,27 @@ class _LoginScreenState extends State<LoginScreen> {
                     _registerInlineInfo = null;
                   });
                 },
-                suffix: IconButton(
-                  onPressed: () {
-                    setState(() {
-                      _hidePassword = !_hidePassword;
-                    });
-                  },
-                  splashRadius: 18,
-                  icon: SvgPicture.asset(
-                    _hidePassword
-                        ? kMixroomEyeIconAsset
-                        : kMixroomEyeOffIconAsset,
-                    width: 20,
-                    height: 15,
+                suffix: SizedBox.square(
+                  dimension: 40,
+                  child: IconButton(
+                    onPressed: () {
+                      setState(() {
+                        _hidePassword = !_hidePassword;
+                      });
+                    },
+                    splashRadius: 18,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints.tightFor(
+                      width: 40,
+                      height: 40,
+                    ),
+                    icon: SvgPicture.asset(
+                      _hidePassword
+                          ? kMixroomEyeIconAsset
+                          : kMixroomEyeOffIconAsset,
+                      width: 20,
+                      height: 15,
+                    ),
                   ),
                 ),
               ),
@@ -1680,19 +1719,27 @@ class _LoginScreenState extends State<LoginScreen> {
                     _sendCreateAccountCode(auth);
                   }
                 },
-                suffix: IconButton(
-                  onPressed: () {
-                    setState(() {
-                      _hideConfirmPassword = !_hideConfirmPassword;
-                    });
-                  },
-                  splashRadius: 18,
-                  icon: SvgPicture.asset(
-                    _hideConfirmPassword
-                        ? kMixroomEyeIconAsset
-                        : kMixroomEyeOffIconAsset,
-                    width: 20,
-                    height: 15,
+                suffix: SizedBox.square(
+                  dimension: 40,
+                  child: IconButton(
+                    onPressed: () {
+                      setState(() {
+                        _hideConfirmPassword = !_hideConfirmPassword;
+                      });
+                    },
+                    splashRadius: 18,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints.tightFor(
+                      width: 40,
+                      height: 40,
+                    ),
+                    icon: SvgPicture.asset(
+                      _hideConfirmPassword
+                          ? kMixroomEyeIconAsset
+                          : kMixroomEyeOffIconAsset,
+                      width: 20,
+                      height: 15,
+                    ),
                   ),
                 ),
               ),
@@ -1714,7 +1761,7 @@ class _LoginScreenState extends State<LoginScreen> {
           ),
         ),
         AnimatedSize(
-          duration: const Duration(milliseconds: 180),
+          duration: _authMotionDuration(context, 180),
           curve: Curves.easeOutCubic,
           child: _buildCreateAccountMessages(),
         ),
@@ -1722,9 +1769,10 @@ class _LoginScreenState extends State<LoginScreen> {
         _buildTabletCreateAccountConsentRows(busy: busy),
         const SizedBox(height: 28),
         Center(
-          child: MixroomPillButton(
+          child: MixroomGlassPillButton(
             label: L10n.translate(context, 'Next'),
             width: 124,
+            settings: kMixroomCreateAccountGlassSettings,
             busy: busy,
             onTap: busy
                 ? null
@@ -1743,10 +1791,7 @@ class _LoginScreenState extends State<LoginScreen> {
             alignment: Alignment.centerRight,
             child: TextButton.icon(
               onPressed: busy ? null : () => _devRealLogin(auth),
-              icon: const Icon(
-                Icons.developer_mode_rounded,
-                size: 16,
-              ),
+              icon: const Icon(Icons.developer_mode_rounded, size: 16),
               label: Text(
                 hasConfiguredDevLoginCredentials
                     ? 'Dev Login (Real)'
@@ -1779,10 +1824,10 @@ class _LoginScreenState extends State<LoginScreen> {
             onTap: busy
                 ? null
                 : () => _submitSocial(
-                      auth,
-                      auth.signInWithGoogle,
-                      providerLabel: AuthProviderType.google.label,
-                    ),
+                    auth,
+                    auth.signInWithGoogle,
+                    providerLabel: AuthProviderType.google.label,
+                  ),
           ),
         if (showApple) ...[
           if (showGoogle) const SizedBox(width: 10),
@@ -1792,10 +1837,10 @@ class _LoginScreenState extends State<LoginScreen> {
             onTap: busy
                 ? null
                 : () => _submitSocial(
-                      auth,
-                      auth.signInWithApple,
-                      providerLabel: AuthProviderType.apple.label,
-                    ),
+                    auth,
+                    auth.signInWithApple,
+                    providerLabel: AuthProviderType.apple.label,
+                  ),
           ),
         ],
         if (showKakao) ...[
@@ -1806,10 +1851,10 @@ class _LoginScreenState extends State<LoginScreen> {
             onTap: busy
                 ? null
                 : () => _submitSocial(
-                      auth,
-                      auth.signInWithKakao,
-                      providerLabel: AuthProviderType.kakao.label,
-                    ),
+                    auth,
+                    auth.signInWithKakao,
+                    providerLabel: AuthProviderType.kakao.label,
+                  ),
           ),
         ],
       ],
@@ -1874,7 +1919,7 @@ class _LoginScreenState extends State<LoginScreen> {
           Align(
             alignment: Alignment.center,
             child: SizedBox(
-              width: 136,
+              width: 120,
               child: MixroomAuthConsentRow(
                 value: _acceptedLegalTerms && _newsletterOptIn,
                 onChanged: busy
@@ -1896,27 +1941,29 @@ class _LoginScreenState extends State<LoginScreen> {
     );
   }
 
-  Widget _buildRegisterStage({
-    required AuthService auth,
-    required bool busy,
-  }) {
+  Widget _buildRegisterStage({required AuthService auth, required bool busy}) {
     final awaitingCode = _isAwaitingCreateAccountCode(auth);
-    final passwordIssues =
-        PasswordPolicy.validateIssues(_passwordController.text);
-    final hasPasswordInteraction = _passwordController.text.isNotEmpty ||
+    final passwordIssues = PasswordPolicy.validateIssues(
+      _passwordController.text,
+    );
+    final hasPasswordInteraction =
+        _passwordController.text.isNotEmpty ||
         _confirmPasswordController.text.isNotEmpty;
-    final confirmMismatch = _confirmPasswordController.text.isNotEmpty &&
+    final confirmMismatch =
+        _confirmPasswordController.text.isNotEmpty &&
         _passwordController.text != _confirmPasswordController.text;
-    final emailCardHasError = _registerEmailError != null ||
+    final emailCardHasError =
+        _registerEmailError != null ||
         (awaitingCode && _registerCodeError != null);
     final passwordCardHasError =
         _registerPasswordError != null || _registerConfirmPasswordError != null;
-    final showPasswordRequirementAccent = passwordCardHasError ||
+    final showPasswordRequirementAccent =
+        passwordCardHasError ||
         (hasPasswordInteraction &&
             (passwordIssues.isNotEmpty || confirmMismatch));
     final codeStatusText = awaitingCode
         ? (_registerInlineInfo ??
-            L10n.translate(context, 'Confirmation code sent!'))
+              L10n.translate(context, 'Confirmation code sent!'))
         : L10n.translate(
             context,
             'Confirmation code will be sent to your email inbox.',
@@ -1937,7 +1984,7 @@ class _LoginScreenState extends State<LoginScreen> {
         MixroomGlassPanel(
           borderColor: emailCardHasError
               ? const Color.fromRGBO(255, 157, 71, 0.72)
-              : const Color.fromRGBO(244, 244, 244, 0.14),
+              : Colors.transparent,
           child: Column(
             children: [
               SizedBox(
@@ -2020,7 +2067,7 @@ class _LoginScreenState extends State<LoginScreen> {
         MixroomGlassPanel(
           borderColor: passwordCardHasError
               ? const Color.fromRGBO(255, 157, 71, 0.72)
-              : const Color.fromRGBO(244, 244, 244, 0.14),
+              : Colors.transparent,
           child: Column(
             children: [
               MixroomGlassTextFieldRow(
@@ -2035,19 +2082,27 @@ class _LoginScreenState extends State<LoginScreen> {
                     _registerInlineInfo = null;
                   });
                 },
-                suffix: IconButton(
-                  onPressed: () {
-                    setState(() {
-                      _hidePassword = !_hidePassword;
-                    });
-                  },
-                  splashRadius: 18,
-                  icon: SvgPicture.asset(
-                    _hidePassword
-                        ? kMixroomEyeIconAsset
-                        : kMixroomEyeOffIconAsset,
-                    width: 20,
-                    height: 15,
+                suffix: SizedBox.square(
+                  dimension: 40,
+                  child: IconButton(
+                    onPressed: () {
+                      setState(() {
+                        _hidePassword = !_hidePassword;
+                      });
+                    },
+                    splashRadius: 18,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints.tightFor(
+                      width: 40,
+                      height: 40,
+                    ),
+                    icon: SvgPicture.asset(
+                      _hidePassword
+                          ? kMixroomEyeIconAsset
+                          : kMixroomEyeOffIconAsset,
+                      width: 20,
+                      height: 15,
+                    ),
                   ),
                 ),
               ),
@@ -2072,19 +2127,27 @@ class _LoginScreenState extends State<LoginScreen> {
                     _sendCreateAccountCode(auth);
                   }
                 },
-                suffix: IconButton(
-                  onPressed: () {
-                    setState(() {
-                      _hideConfirmPassword = !_hideConfirmPassword;
-                    });
-                  },
-                  splashRadius: 18,
-                  icon: SvgPicture.asset(
-                    _hideConfirmPassword
-                        ? kMixroomEyeIconAsset
-                        : kMixroomEyeOffIconAsset,
-                    width: 20,
-                    height: 15,
+                suffix: SizedBox.square(
+                  dimension: 40,
+                  child: IconButton(
+                    onPressed: () {
+                      setState(() {
+                        _hideConfirmPassword = !_hideConfirmPassword;
+                      });
+                    },
+                    splashRadius: 18,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints.tightFor(
+                      width: 40,
+                      height: 40,
+                    ),
+                    icon: SvgPicture.asset(
+                      _hideConfirmPassword
+                          ? kMixroomEyeIconAsset
+                          : kMixroomEyeOffIconAsset,
+                      width: 20,
+                      height: 15,
+                    ),
                   ),
                 ),
               ),
@@ -2106,15 +2169,16 @@ class _LoginScreenState extends State<LoginScreen> {
           ),
         ),
         AnimatedSize(
-          duration: const Duration(milliseconds: 180),
+          duration: _authMotionDuration(context, 180),
           curve: Curves.easeOutCubic,
           child: _buildCreateAccountMessages(),
         ),
         const SizedBox(height: 36),
         Center(
-          child: MixroomPillButton(
+          child: MixroomGlassPillButton(
             label: L10n.translate(context, 'Next'),
             width: 124,
+            settings: kMixroomCreateAccountGlassSettings,
             busy: busy,
             onTap: busy
                 ? null
@@ -2133,10 +2197,7 @@ class _LoginScreenState extends State<LoginScreen> {
             alignment: Alignment.centerRight,
             child: TextButton.icon(
               onPressed: busy ? null : () => _devRealLogin(auth),
-              icon: const Icon(
-                Icons.developer_mode_rounded,
-                size: 16,
-              ),
+              icon: const Icon(Icons.developer_mode_rounded, size: 16),
               label: Text(
                 hasConfiguredDevLoginCredentials
                     ? 'Dev Login (Real)'
@@ -2222,12 +2283,12 @@ class _LoginScreenState extends State<LoginScreen> {
           child: Text(L10n.translate(context, 'Forgot password?')),
         ),
         AnimatedSize(
-          duration: const Duration(milliseconds: 180),
+          duration: _authMotionDuration(context, 180),
           curve: Curves.easeOutCubic,
           child: _buildSignInMessages(auth: auth, busy: busy),
         ),
         const SizedBox(height: 16),
-        MixroomPillButton(
+        MixroomGlassPillButton(
           label: busy
               ? L10n.translate(context, 'Signing In...')
               : L10n.translate(context, 'Sign In'),
@@ -2259,10 +2320,10 @@ class _LoginScreenState extends State<LoginScreen> {
                   onTap: busy
                       ? null
                       : () => _submitSocial(
-                            auth,
-                            auth.signInWithGoogle,
-                            providerLabel: AuthProviderType.google.label,
-                          ),
+                          auth,
+                          auth.signInWithGoogle,
+                          providerLabel: AuthProviderType.google.label,
+                        ),
                 ),
               if (showApple) ...[
                 if (showGoogle) const SizedBox(width: 10),
@@ -2272,10 +2333,10 @@ class _LoginScreenState extends State<LoginScreen> {
                   onTap: busy
                       ? null
                       : () => _submitSocial(
-                            auth,
-                            auth.signInWithApple,
-                            providerLabel: AuthProviderType.apple.label,
-                          ),
+                          auth,
+                          auth.signInWithApple,
+                          providerLabel: AuthProviderType.apple.label,
+                        ),
                 ),
               ],
               if (showKakao) ...[
@@ -2286,19 +2347,20 @@ class _LoginScreenState extends State<LoginScreen> {
                   onTap: busy
                       ? null
                       : () => _submitSocial(
-                            auth,
-                            auth.signInWithKakao,
-                            providerLabel: AuthProviderType.kakao.label,
-                          ),
+                          auth,
+                          auth.signInWithKakao,
+                          providerLabel: AuthProviderType.kakao.label,
+                        ),
                 ),
               ],
             ],
           ),
         ],
         const SizedBox(height: 28),
-        MixroomPillButton(
+        MixroomGlassPillButton(
           label: L10n.translate(context, 'Create account'),
-          width: 164,
+          width: 172,
+          settings: kMixroomCreateAccountGlassSettings,
           onTap: busy ? null : () => _switchMode(LoginEntryMode.createAccount),
         ),
         if (isDevLoginButtonEnabled) ...[
@@ -2320,10 +2382,7 @@ class _LoginScreenState extends State<LoginScreen> {
     );
   }
 
-  Widget _buildSignInMessages({
-    required AuthService auth,
-    required bool busy,
-  }) {
+  Widget _buildSignInMessages({required AuthService auth, required bool busy}) {
     final children = <Widget>[];
     if (_signInEmailError != null) {
       children.add(_InlineErrorBanner(message: _signInEmailError!));
@@ -2422,12 +2481,12 @@ class _LoginScreenState extends State<LoginScreen> {
         _StepIndicator(step: _registerStep),
         const SizedBox(height: 14),
         AnimatedSize(
-          duration: const Duration(milliseconds: 220),
+          duration: _authMotionDuration(context, 220),
           curve: Curves.easeOutCubic,
           alignment: Alignment.topCenter,
           clipBehavior: Clip.hardEdge,
           child: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 220),
+            duration: _authMotionDuration(context, 220),
             switchInCurve: Curves.easeOutCubic,
             switchOutCurve: Curves.easeInCubic,
             transitionBuilder: _slideFadeTransition,
@@ -2442,9 +2501,7 @@ class _LoginScreenState extends State<LoginScreen> {
               onPressed: busy ? null : _goBackRegisterStep,
               icon: const Icon(Icons.arrow_back_rounded, size: 18),
               label: Text(L10n.translate(context, 'Back')),
-              style: TextButton.styleFrom(
-                foregroundColor: Colors.white70,
-              ),
+              style: TextButton.styleFrom(foregroundColor: Colors.white70),
             ),
           ),
         if (_registerInlineError != null) ...[
@@ -2481,8 +2538,8 @@ class _LoginScreenState extends State<LoginScreen> {
         _PrimaryButton(
           label: _registerStep == _RegisterStep.profile
               ? (busy
-                  ? L10n.translate(context, 'Creating...')
-                  : L10n.translate(context, 'Create Account'))
+                    ? L10n.translate(context, 'Creating...')
+                    : L10n.translate(context, 'Create Account'))
               : L10n.translate(context, 'Continue'),
           busy: busy && _registerStep == _RegisterStep.profile,
           onTap: busy
@@ -2613,8 +2670,7 @@ class _LoginScreenState extends State<LoginScreen> {
               hint: 'your_username',
               controller: _signupUsernameController,
               errorText: _registerUsernameError,
-              helperText:
-                  'Used for your username and sign-in. Leave blank to get an auto-generated mixroom-user name.',
+              helperText: 'Used for your username and sign-in. Leave blank to get an auto-generated mixroom-user name.',
               onChanged: (_) {
                 setState(() {
                   _registerUsernameError = null;
@@ -2687,9 +2743,7 @@ class _SignupLegalNotice extends StatelessWidget {
     );
     if (!launched && context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Could not open this link right now.'),
-        ),
+        buildAppSnackBar(content: Text('Could not open this link right now.')),
       );
     }
   }
@@ -2752,10 +2806,7 @@ class _SignupLegalNotice extends StatelessWidget {
 }
 
 class _NewsletterCheckbox extends StatelessWidget {
-  const _NewsletterCheckbox({
-    required this.value,
-    required this.onChanged,
-  });
+  const _NewsletterCheckbox({required this.value, required this.onChanged});
 
   final bool value;
   final ValueChanged<bool> onChanged;
@@ -2893,12 +2944,8 @@ class _ForgotPasswordSheetState extends State<_ForgotPasswordSheet> {
       );
       if (!mounted) return;
       Navigator.of(context).pop();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(L10n.translate(
-              context, 'Password updated. You can sign in now.')),
-        ),
-      );
+      showAppSnackBar(context, 'Password updated. You can sign in now.',
+          tone: AppPopupTone.success);
     } catch (e) {
       if (!mounted) return;
       _showSnack(e.toString().replaceFirst('Bad state: ', ''));
@@ -2906,8 +2953,7 @@ class _ForgotPasswordSheetState extends State<_ForgotPasswordSheet> {
   }
 
   void _showSnack(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(L10n.translate(context, message))));
+    showAppSnackBar(context, message);
   }
 
   @override
@@ -2922,15 +2968,11 @@ class _ForgotPasswordSheetState extends State<_ForgotPasswordSheet> {
           padding: EdgeInsets.only(bottom: insets.bottom),
           child: SafeArea(
             top: false,
-            child: Container(
-              decoration: BoxDecoration(
-                color: const Color(0xFF0F2038),
-                borderRadius:
-                    const BorderRadius.vertical(top: Radius.circular(22)),
-                border: Border.all(color: Colors.white.withOpacity(0.10)),
-              ),
+            child: MixroomFeedbackSurface(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 18),
-              child: Column(
+              child: SingleChildScrollView(
+                primary: false,
+                child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -2952,17 +2994,21 @@ class _ForgotPasswordSheetState extends State<_ForgotPasswordSheet> {
                     style: const TextStyle(
                       color: Colors.white,
                       fontSize: 18,
-                      fontWeight: FontWeight.w700,
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
                   const SizedBox(height: 4),
                   Text(
                     _step == _ResetStep.requestCode
-                        ? L10n.translate(context,
-                            'We will send a verification code to your email.')
-                        : L10n.translate(context,
-                            'Use the code from email and set a new password.'),
-                    style: const TextStyle(color: Colors.white70, fontSize: 13),
+                        ? L10n.translate(
+                            context,
+                            'We will send a verification code to your email.',
+                          )
+                        : L10n.translate(
+                            context,
+                            'Use the code from email and set a new password.',
+                          ),
+                    style: kMixroomFeedbackBodyStyle,
                   ),
                   const SizedBox(height: 12),
                   _Field(
@@ -2991,7 +3037,8 @@ class _ForgotPasswordSheetState extends State<_ForgotPasswordSheet> {
                       obscureText: _hideNewPassword,
                       suffix: IconButton(
                         onPressed: () => setState(
-                            () => _hideNewPassword = !_hideNewPassword),
+                          () => _hideNewPassword = !_hideNewPassword,
+                        ),
                         icon: Icon(
                           _hideNewPassword
                               ? Icons.visibility_off_rounded
@@ -3008,7 +3055,8 @@ class _ForgotPasswordSheetState extends State<_ForgotPasswordSheet> {
                       obscureText: _hideConfirmPassword,
                       suffix: IconButton(
                         onPressed: () => setState(
-                            () => _hideConfirmPassword = !_hideConfirmPassword),
+                          () => _hideConfirmPassword = !_hideConfirmPassword,
+                        ),
                         icon: Icon(
                           _hideConfirmPassword
                               ? Icons.visibility_off_rounded
@@ -3020,34 +3068,58 @@ class _ForgotPasswordSheetState extends State<_ForgotPasswordSheet> {
                     Align(
                       alignment: Alignment.centerRight,
                       child: TextButton(
+                        style: TextButton.styleFrom(
+                          foregroundColor: const Color(0xFFF4F4F4),
+                          disabledForegroundColor: const Color(0x61F4F4F4),
+                        ),
                         onPressed: busy ? null : _requestCode,
                         child: Text(L10n.translate(context, 'Resend code')),
                       ),
                     ),
                   ],
                   const SizedBox(height: 6),
-                  _PrimaryButton(
-                    label: _step == _ResetStep.requestCode
-                        ? 'Send Reset Code'
-                        : 'Update Password',
-                    busy: busy,
-                    onTap: busy
-                        ? null
-                        : () {
-                            if (_step == _ResetStep.requestCode) {
-                              _requestCode();
-                            } else {
-                              _confirmReset();
-                            }
-                          },
+                  IgnorePointer(
+                    ignoring: busy,
+                    child: Opacity(
+                      opacity: busy ? 0.6 : 1,
+                      child: MixroomFeedbackAction(
+                        color: kMixroomFeedbackPrimaryTint,
+                        onPressed: () {
+                          if (busy) return;
+                          if (_step == _ResetStep.requestCode) {
+                            _requestCode();
+                          } else {
+                            _confirmReset();
+                          }
+                        },
+                        child: busy
+                            ? const SizedBox.square(
+                                dimension: 18,
+                                child: CircularProgressIndicator(strokeWidth: 2.4),
+                              )
+                            : Text(
+                                L10n.translate(
+                                  context,
+                                  _step == _ResetStep.requestCode
+                                      ? 'Send Reset Code'
+                                      : 'Update Password',
+                                ),
+                              ),
+                      ),
+                    ),
                   ),
                   const SizedBox(height: 8),
                   TextButton(
+                    style: TextButton.styleFrom(
+                      foregroundColor: const Color(0xFFF4F4F4),
+                      disabledForegroundColor: const Color(0x61F4F4F4),
+                    ),
                     onPressed: busy ? null : () => Navigator.of(context).pop(),
                     child: Text(L10n.translate(context, 'Cancel')),
                   ),
                 ],
               ),
+            ),
             ),
           ),
         );
@@ -3086,10 +3158,7 @@ class _AuthCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _ModeSwitcher(
-            mode: mode,
-            onChanged: onModeChanged,
-          ),
+          _ModeSwitcher(mode: mode, onChanged: onModeChanged),
           const SizedBox(height: 14),
           child,
         ],
@@ -3174,10 +3243,7 @@ class _SocialCard extends StatelessWidget {
 }
 
 class _ModeSwitcher extends StatelessWidget {
-  const _ModeSwitcher({
-    required this.mode,
-    required this.onChanged,
-  });
+  const _ModeSwitcher({required this.mode, required this.onChanged});
 
   final LoginEntryMode mode;
   final ValueChanged<LoginEntryMode>? onChanged;
@@ -3236,7 +3302,7 @@ class _ModeTab extends StatelessWidget {
       borderRadius: BorderRadius.circular(10),
       onTap: onTap,
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
+        duration: _authMotionDuration(context, 180),
         alignment: Alignment.center,
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(10),
@@ -3267,9 +3333,10 @@ class _StepIndicator extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final idx = step.index;
-    final stepLabel = L10n.translate(context, 'Step {current} of {total}')
-        .replaceAll('{current}', '${idx + 1}')
-        .replaceAll('{total}', '2');
+    final stepLabel = L10n.translate(
+      context,
+      'Step {current} of {total}',
+    ).replaceAll('{current}', '${idx + 1}').replaceAll('{total}', '2');
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -3279,7 +3346,7 @@ class _StepIndicator extends StatelessWidget {
             for (var i = 0; i < 2; i++) ...[
               Expanded(
                 child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 180),
+                  duration: _authMotionDuration(context, 180),
                   height: 4,
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(999),
@@ -3290,7 +3357,7 @@ class _StepIndicator extends StatelessWidget {
                 ),
               ),
               if (i != 1) const SizedBox(width: 8),
-            ]
+            ],
           ],
         ),
         const SizedBox(height: 10),
@@ -3359,10 +3426,12 @@ class _Field extends StatelessWidget {
         labelText: L10n.translate(context, label),
         hintText: L10n.translate(context, hint),
         suffixIcon: suffix,
-        errorText:
-            errorText == null ? null : L10n.translate(context, errorText!),
-        helperText:
-            helperText == null ? null : L10n.translate(context, helperText!),
+        errorText: errorText == null
+            ? null
+            : L10n.translate(context, errorText!),
+        helperText: helperText == null
+            ? null
+            : L10n.translate(context, helperText!),
         helperMaxLines: 6,
         errorMaxLines: 8,
         labelStyle: TextStyle(
@@ -3386,8 +3455,10 @@ class _Field extends StatelessWidget {
         ),
         filled: true,
         fillColor: Colors.white.withOpacity(0.06),
-        contentPadding:
-            const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 14,
+          vertical: 14,
+        ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12),
           borderSide: BorderSide(color: Colors.white.withOpacity(0.11)),
@@ -3476,36 +3547,55 @@ class _InlineErrorBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(
-        color: const Color(0xFFFF6E78).withOpacity(0.14),
-        borderRadius: BorderRadius.circular(11),
-        border: Border.all(color: const Color(0xFFFF8D96).withOpacity(0.7)),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Padding(
-            padding: EdgeInsets.only(top: 1.5),
-            child: Icon(
-              Icons.error_outline_rounded,
-              size: 16,
-              color: Color(0xFFFFAFB5),
+    final translatedMessage = L10n.translate(context, message);
+
+    return Semantics(
+      liveRegion: true,
+      label: translatedMessage,
+      excludeSemantics: true,
+      child: GlassContainer(
+        useOwnLayer: true,
+        quality: GlassQuality.standard,
+        clipBehavior: Clip.antiAlias,
+        shape: const LiquidRoundedRectangle(borderRadius: 16),
+        settings: const LiquidGlassSettings(
+          glassColor: Color.fromRGBO(255, 110, 120, 0.24),
+          bodyMode: GlassBodyMode.clear,
+        ),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: const Color.fromRGBO(255, 141, 150, 0.24),
             ),
           ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              L10n.translate(context, message),
-              style: const TextStyle(
-                color: Color(0xFFFFD7DA),
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-              ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                const Icon(
+                  Icons.error_outline_rounded,
+                  size: 17,
+                  color: Color(0xFFFFB7BD),
+                ),
+                const SizedBox(width: 9),
+                Expanded(
+                  child: Text(
+                    translatedMessage,
+                    style: const TextStyle(
+                      fontFamily: 'Pretendard',
+                      color: Color(0xFFFFD7DA),
+                      fontSize: 13,
+                      height: 18 / 13,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
-        ],
+        ),
       ),
     );
   }

@@ -924,6 +924,36 @@ class NativeAuthFlowTests(unittest.TestCase):
         self.assertEqual(result["tokens"]["refreshToken"], "rt_session-upgraded_secret")
         self.assertEqual(len(repo.sessions), 1)
 
+    def test_social_sign_in_preserves_uploaded_cloud_avatar(self) -> None:
+        repo = _FakeRepo()
+        avatar = {
+            "avatar_object_bucket": "profile-images",
+            "avatar_object_key": "profile-avatars/users/social-user/avatar.jpg",
+            "avatar_content_type": "image/jpeg",
+            "avatar_size_bytes": 12345,
+        }
+        repo.profiles["social-user"] = {
+            "user_id": "social-user",
+            "email": "social@example.com",
+            "email_lc": "social@example.com",
+            "display_name": "Social User",
+            "auth_provider": "google",
+            "avatar_url": "",
+            **avatar,
+        }
+        for _ in range(2):
+            native_auth.upsert_social_account(
+                repo,
+                provider="google",
+                subject="google-subject-1",
+                email="social@example.com",
+                email_verified=True,
+                display_name="Social User",
+            )
+            profile = repo.get_user_profile("social-user")
+            for field, value in avatar.items():
+                self.assertEqual(profile[field], value)
+
     def test_social_sign_in_reuses_existing_profile_user_id(self) -> None:
         repo = _FakeRepo()
         repo.profiles["legacy-social-user"] = {

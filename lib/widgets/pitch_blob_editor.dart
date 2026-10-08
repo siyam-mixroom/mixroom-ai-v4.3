@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:mixroom/l10n/l10n.dart';
 import 'package:mixroom/models/models.dart';
+import 'editor_help_ui.dart';
 
 const Color _kPitchLabText = Color(0xFFF4F4F4);
 const Color _kPitchLabMutedText = Color(0xB8F4F4F4);
@@ -122,6 +123,7 @@ class _PitchBlobEditorState extends State<PitchBlobEditor> {
 
   final ScrollController _horizontalController = ScrollController();
   final ScrollController _verticalController = ScrollController();
+  late final Listenable _noteViewportScrolls;
   final Set<String> _selectedIds = <String>{};
 
   late List<MidiNote> _notes;
@@ -160,6 +162,10 @@ class _PitchBlobEditorState extends State<PitchBlobEditor> {
   @override
   void initState() {
     super.initState();
+    _noteViewportScrolls = Listenable.merge([
+      _horizontalController,
+      _verticalController,
+    ]);
     _syncFromClip();
   }
 
@@ -448,90 +454,21 @@ class _PitchBlobEditorState extends State<PitchBlobEditor> {
             child: Material(
               color: Colors.transparent,
               child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 292),
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF3A444E),
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(
-                      color: Colors.white.withValues(alpha: 0.10),
-                    ),
-                    boxShadow: <BoxShadow>[
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.36),
-                        blurRadius: 16,
-                        offset: const Offset(0, 8),
-                      ),
-                    ],
+                constraints: BoxConstraints(
+                  maxWidth: math.min(292, math.max(0, overlayBox.size.width - 24)),
+                  maxHeight: math.max(
+                    0,
+                    overlayBox.size.height -
+                        math.max(0, panelTopLeft.dy + 42) -
+                        MediaQuery.viewInsetsOf(context).bottom -
+                        12,
                   ),
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 10, 8, 12),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        Row(
-                          children: <Widget>[
-                            Container(
-                              width: 22,
-                              height: 22,
-                              decoration: BoxDecoration(
-                                color: _kPitchLabAccent.withValues(alpha: 0.12),
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                              child: Icon(
-                                Icons.info_outline_rounded,
-                                size: 14,
-                                color: _kPitchLabAccent,
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                _t('Pitch Lab'),
-                                style: const TextStyle(
-                                  fontFamily: 'Pretendard',
-                                  color: _kPitchLabText,
-                                  fontSize: 12.25,
-                                  fontWeight: FontWeight.w800,
-                                  height: 1.1,
-                                ),
-                              ),
-                            ),
-                            IconButton(
-                              visualDensity: VisualDensity.compact,
-                              padding: EdgeInsets.zero,
-                              constraints: const BoxConstraints.tightFor(
-                                width: 24,
-                                height: 24,
-                              ),
-                              splashRadius: 13,
-                              onPressed: _hideHelpPopover,
-                              icon: Icon(
-                                Icons.close_rounded,
-                                color: Colors.white.withValues(alpha: 0.58),
-                                size: 16,
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 9),
-                        Padding(
-                          padding: const EdgeInsets.only(right: 4),
-                          child: Text(
-                            body,
-                            style: TextStyle(
-                              fontFamily: 'Pretendard',
-                              color: Colors.white.withValues(alpha: 0.76),
-                              fontSize: 11.8,
-                              fontWeight: FontWeight.w600,
-                              height: 1.36,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
+                ),
+                child: EditorHelpPopover(
+                  title: _t('Pitch Lab'),
+                  body: body,
+                  closeLabel: _t('Close'),
+                  onClose: _hideHelpPopover,
                 ),
               ),
             ),
@@ -1516,7 +1453,21 @@ class _PitchBlobEditorState extends State<PitchBlobEditor> {
                         child: Stack(
                           children: <Widget>[
                             Positioned.fill(child: _buildGridPaint()),
-                            for (final note in _notes) _buildBlob(note),
+                            if (_notes.length <= 256)
+                              for (final note in _notes) _buildBlob(note)
+                            else
+                              Positioned.fill(
+                                child: AnimatedBuilder(
+                                  animation: _noteViewportScrolls,
+                                  builder: (_, __) => Stack(
+                                    clipBehavior: Clip.none,
+                                    children: [
+                                      for (final note in _viewportNotes)
+                                        _buildBlob(note),
+                                    ],
+                                  ),
+                                ),
+                              ),
                             _buildNotePreviewAction(
                                 contentWidth, contentHeight),
                             if (_notes.isEmpty)
@@ -1611,6 +1562,34 @@ class _PitchBlobEditorState extends State<PitchBlobEditor> {
     return localMs / (60000.0 / _safeTempo);
   }
 
+  Iterable<MidiNote> get _viewportNotes sync* {
+    if (_notes.length <= 256) {
+      yield* _notes;
+      return;
+    }
+    final horizontal = _horizontalController.hasClients
+        ? _horizontalController.offset : 0.0;
+    final vertical = _verticalController.hasClients
+        ? _verticalController.offset : 0.0;
+    // Pitch Lab's existing grid is in quarter-note beats (four per bar).
+    final bar = 4 * _pixelsPerBeat;
+    final viewport = Rect.fromLTWH(horizontal - bar,
+        vertical - _rowHeight, _editorViewportSize.width + 2 * bar,
+        _editorViewportSize.height + 2 * _rowHeight);
+    final range = _pitchRange;
+    for (final note in _notes) {
+      if (_selectedIds.contains(note.id) || note.id == _dragAnchorId ||
+          note.id == _notePreviewActionId ||
+          (_dragStartNotesById?.containsKey(note.id) ?? false) ||
+          viewport.overlaps(Rect.fromLTWH(
+            _keyboardWidth + note.startBeat * _pixelsPerBeat,
+            (range.max - note.pitch) * _rowHeight,
+            math.max(26.0, note.lengthBeats * _pixelsPerBeat), _rowHeight))) {
+        yield note;
+      }
+    }
+  }
+
   Widget _buildBlob(MidiNote note) {
     final rect = _rectForNote(note);
     final selected = _selectedIds.contains(note.id);
@@ -1623,6 +1602,9 @@ class _PitchBlobEditorState extends State<PitchBlobEditor> {
     final hitLeft = math.max(_keyboardWidth, rect.left - _blobHitInset);
     final hitTop = math.max(0.0, rect.top - _blobHitInset);
     return Positioned(
+      key: _notes.length > 256
+          ? ValueKey('pitch_blob_position_${note.id}')
+          : null,
       left: hitLeft,
       top: hitTop,
       width: rect.width + hitLeftInset + _blobHitInset,

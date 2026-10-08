@@ -1,14 +1,19 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
-import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:mixroom/ffmpeg/ffmpeg.dart';
 import 'package:mixroom/helpers/platform_capabilities.dart';
+import 'package:mixroom/helpers/sample_preview_store.dart';
 import 'package:mixroom/l10n/l10n.dart';
+import 'package:mixroom/widgets/editor_popup_ui.dart';
+import 'package:mixroom/widgets/editor_help_content.dart';
+import 'package:mixroom/widgets/editor_browser_ui.dart';
+import 'package:mixroom/widgets/editor_control_density.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
@@ -93,8 +98,9 @@ Widget buildSampleFileDraggable({
   );
 }
 
-typedef SampleBrowserDirectoryReader =
-    Future<List<FileSystemEntity>> Function(String directoryPath);
+typedef SampleBrowserDirectoryReader = Future<List<FileSystemEntity>> Function(
+  String directoryPath,
+);
 
 class SampleBrowserPanelViewState {
   final String? selectedRoot;
@@ -168,13 +174,8 @@ class SampleBrowserPanel extends StatefulWidget {
 
 class _SampleBrowserPanelState extends State<SampleBrowserPanel>
     with WidgetsBindingObserver {
-  static const Color _kPanelText = Color(0xFFF4F4F4);
   static const Color _kPanelMutedText = Color(0xB8F4F4F4);
-  static const Color _kPanelBorder = Color.fromRGBO(255, 255, 255, 0.12);
-  static const Color _kPanelFill = Color.fromRGBO(244, 244, 244, 0.08);
-  static const Color _kPanelFillStrong = Color.fromRGBO(244, 244, 244, 0.14);
   static const Color _kPanelAccent = Color(0xFF78D9FF);
-  static const Color _kHelpWarmBorder = Color(0xFFE0B27F);
   static const double _kDesktopTreeHorizontalInset = 12.0;
   static const Duration _kFolderHoldDelay = Duration(milliseconds: 180);
   static const List<Duration> _kEmptyDirectoryRetryDelays = <Duration>[
@@ -205,10 +206,14 @@ class _SampleBrowserPanelState extends State<SampleBrowserPanel>
   final Map<String, List<FileSystemEntity>> _childrenByDir =
       <String, List<FileSystemEntity>>{};
   final Map<String, String> _dirErrors = <String, String>{};
-  final Map<String, Duration?> _durationByFile = <String, Duration?>{};
-  final Set<String> _durationLoading = <String>{};
-  final Map<String, List<double>> _waveformByFile = <String, List<double>>{};
-  final Set<String> _waveformLoading = <String>{};
+  late final SamplePreviewStore _previews;
+  bool _previewRebuildScheduled = false;
+  int _directoryRevision = 0;
+  int _cachedDirectoryRevision = -1;
+  String? _cachedTreeRoot;
+  String? _cachedTreeFilter;
+  Set<String> _cachedExpandedDirs = {};
+  List<_TreeLine> _cachedTreeLines = const [];
   final FocusNode _treeFocusNode = FocusNode(debugLabel: 'sample_browser_tree');
   late final ScrollController _treeScrollController;
   final Map<String, GlobalKey> _treeRowKeys = <String, GlobalKey>{};
@@ -228,6 +233,10 @@ class _SampleBrowserPanelState extends State<SampleBrowserPanel>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _previews = SamplePreviewStore(
+      loadWaveform: _extractWaveformWithFfmpeg,
+      loadDuration: (path) => widget.resolveDuration(path),
+    )..addListener(_previewChanged);
     final initialViewState = widget.initialViewState;
     if (initialViewState != null) {
       _selectedRoot = initialViewState.selectedRoot;
@@ -290,6 +299,7 @@ class _SampleBrowserPanelState extends State<SampleBrowserPanel>
   void dispose() {
     _folderHoldTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
+    _previews.dispose();
     _notifyViewState();
     _treeScrollController.removeListener(_notifyViewState);
     _treeFocusNode.dispose();
@@ -304,9 +314,29 @@ class _SampleBrowserPanelState extends State<SampleBrowserPanel>
   }
 
   void _refreshExpandedDirectories() {
+    _previews.refresh();
     for (final dirPath in _expandedDirs.toList(growable: false)) {
       unawaited(_ensureDirectoryLoaded(dirPath, force: true));
     }
+  }
+
+  void _previewChanged() {
+    if (!mounted || _previewRebuildScheduled) return;
+    if (SchedulerBinding.instance.schedulerPhase != SchedulerPhase.persistentCallbacks) {
+      setState(() {
+        if (_sampleFilter != 'all') _directoryRevision++;
+      });
+      return;
+    }
+    _previewRebuildScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _previewRebuildScheduled = false;
+      if (!mounted) return;
+      setState(() {
+        if (_sampleFilter != 'all') _directoryRevision++;
+      });
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   void _notifyViewState() {
@@ -407,13 +437,12 @@ class _SampleBrowserPanelState extends State<SampleBrowserPanel>
   bool _sampleMatchesFilter(String path) {
     if (_sampleFilter == 'all') return true;
     final label = p.basenameWithoutExtension(path).toLowerCase();
-    final duration = _durationByFile[path];
+    final duration = _previews.duration(path);
     final shortOneShot = duration != null && duration.inMilliseconds <= 1800;
     final loopLike =
         label.contains('loop') ||
-        RegExp(
-          r'(^|[^0-9])([6-9][0-9]|1[0-9]{2}|2[0-4][0-9])\s?bpm',
-        ).hasMatch(label) ||
+        RegExp(r'(^|[^0-9])([6-9][0-9]|1[0-9]{2}|2[0-4][0-9])\s?bpm')
+            .hasMatch(label) ||
         (duration != null && duration.inMilliseconds >= 1800);
     switch (_sampleFilter) {
       case 'loops':
@@ -531,9 +560,9 @@ class _SampleBrowserPanelState extends State<SampleBrowserPanel>
           final aDir = a is Directory;
           final bDir = b is Directory;
           if (aDir != bDir) return aDir ? -1 : 1;
-          return _displayNameForPath(
-            a.path,
-          ).toLowerCase().compareTo(_displayNameForPath(b.path).toLowerCase());
+          return _displayNameForPath(a.path)
+              .toLowerCase()
+              .compareTo(_displayNameForPath(b.path).toLowerCase());
         });
         if (visible.isNotEmpty) {
           return visible;
@@ -586,6 +615,7 @@ class _SampleBrowserPanelState extends State<SampleBrowserPanel>
       if (!mounted) return;
       setState(() {
         _childrenByDir[dirPath] = visible;
+        _directoryRevision++;
         _dirErrors.remove(dirPath);
       });
       _restorePendingTreeScrollOffset();
@@ -664,7 +694,9 @@ class _SampleBrowserPanelState extends State<SampleBrowserPanel>
       Scrollable.ensureVisible(
         context,
         alignment: 0.35,
-        duration: const Duration(milliseconds: 90),
+        duration: MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : const Duration(milliseconds: 90),
         curve: Curves.easeOutCubic,
       );
     });
@@ -822,44 +854,7 @@ class _SampleBrowserPanelState extends State<SampleBrowserPanel>
     return KeyEventResult.handled;
   }
 
-  Future<void> _ensureWaveformForFile(String filePath) async {
-    final cached = _waveformByFile[filePath];
-    if (cached != null && cached.length >= _kPreviewWaveformMaxBars) return;
-    if (_waveformLoading.contains(filePath)) return;
-    _waveformLoading.add(filePath);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      setState(() {});
-    });
-    try {
-      final raw = await _extractWaveformWithFfmpeg(filePath);
-      if (!mounted) return;
-      if (raw.isEmpty) {
-        setState(() {
-          _waveformLoading.remove(filePath);
-        });
-        return;
-      }
-      final abs = raw.map((e) => e.abs()).toList();
-      final maxVal = abs.reduce(math.max);
-      if (maxVal <= 0) {
-        setState(() {
-          _waveformLoading.remove(filePath);
-        });
-        return;
-      }
-      final normalized = abs.map((v) => (v / maxVal).clamp(0.0, 1.0)).toList();
-      setState(() {
-        _waveformByFile[filePath] = normalized;
-        _waveformLoading.remove(filePath);
-      });
-    } catch (_) {
-      if (!mounted) return;
-      setState(() {
-        _waveformLoading.remove(filePath);
-      });
-    }
-  }
+  void _ensureWaveformForFile(String filePath) => _previews.requestWaveform(filePath);
 
   Future<List<double>> _extractWaveformWithFfmpeg(String filePath) async {
     final tmpDir = await getTemporaryDirectory();
@@ -868,55 +863,13 @@ class _SampleBrowserPanelState extends State<SampleBrowserPanel>
       'sample_preview_${filePath.hashCode}_${DateTime.now().microsecondsSinceEpoch}.raw',
     );
     try {
-      await FFmpegKit.execute(
+      final session = await FFmpegKit.execute(
         '-v error -i "$filePath" -ac 1 -ar $_kPreviewWaveformPcmRate -f s16le -y "$rawPath"',
       );
-
-      final rawFile = File(rawPath);
-      if (!await rawFile.exists()) {
-        return const <double>[];
+      if (!ReturnCode.isSuccess(await session.getReturnCode())) {
+        throw const FormatException('Sample preview decoding failed.');
       }
-      final bytes = await rawFile.readAsBytes();
-      if (bytes.length < 2) {
-        return const <double>[];
-      }
-
-      final totalSamples = bytes.length ~/ 2;
-      if (totalSamples <= 0) {
-        return const <double>[];
-      }
-
-      final out = List<double>.filled(
-        _kPreviewWaveformMaxBars,
-        0.0,
-        growable: false,
-      );
-      for (int i = 0; i < _kPreviewWaveformMaxBars; i++) {
-        int start = (i * totalSamples / _kPreviewWaveformMaxBars).floor();
-        int end = ((i + 1) * totalSamples / _kPreviewWaveformMaxBars).floor();
-        start = start.clamp(0, totalSamples);
-        end = end.clamp(0, totalSamples);
-        if (end <= start) {
-          continue;
-        }
-
-        double sumSq = 0.0;
-        int count = 0;
-        for (int s = start; s < end; s++) {
-          final bi = s * 2;
-          int v = bytes[bi] | (bytes[bi + 1] << 8);
-          if ((v & 0x8000) != 0) {
-            v -= 0x10000;
-          }
-          final sample = v / 32768.0;
-          sumSq += sample * sample;
-          count++;
-        }
-        if (count > 0) {
-          out[i] = math.sqrt(sumSq / count).clamp(0.0, 1.0);
-        }
-      }
-      return _amplifyAndCapWaveform(out);
+      return await readSamplePreviewPcm(rawPath, _kPreviewWaveformMaxBars);
     } finally {
       try {
         final rawFile = File(rawPath);
@@ -925,17 +878,6 @@ class _SampleBrowserPanelState extends State<SampleBrowserPanel>
         }
       } catch (_) {}
     }
-  }
-
-  List<double> _amplifyAndCapWaveform(List<double> data) {
-    if (data.isEmpty) return const <double>[];
-    return data
-        .map((v) {
-          if (v > 1.0) return 1.0;
-          if (v < 0.0) return 0.0;
-          return v;
-        })
-        .toList(growable: false);
   }
 
   int _previewWaveformBarCountForWidth(double width) {
@@ -951,30 +893,7 @@ class _SampleBrowserPanelState extends State<SampleBrowserPanel>
         .toInt();
   }
 
-  void _ensureDuration(String filePath) {
-    if (_durationByFile.containsKey(filePath)) return;
-    if (_durationLoading.contains(filePath)) return;
-    _durationLoading.add(filePath);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      setState(() {});
-    });
-    widget
-        .resolveDuration(filePath)
-        .then((duration) {
-          if (!mounted) return;
-          setState(() {
-            _durationByFile[filePath] = duration;
-            _durationLoading.remove(filePath);
-          });
-        })
-        .catchError((_) {
-          if (!mounted) return;
-          setState(() {
-            _durationLoading.remove(filePath);
-          });
-        });
-  }
+  void _ensureDuration(String filePath) => _previews.requestDuration(filePath);
 
   String _formatDuration(Duration duration) {
     final minutes = duration.inMinutes;
@@ -984,8 +903,10 @@ class _SampleBrowserPanelState extends State<SampleBrowserPanel>
 
   String _durationLabel(String filePath) {
     _ensureDuration(filePath);
-    if (_durationLoading.contains(filePath)) return '...';
-    final duration = _durationByFile[filePath];
+    if (_previews.durationStatus(filePath) == SamplePreviewStatus.loading) {
+      return '...';
+    }
+    final duration = _previews.duration(filePath);
     if (duration == null) return '--:--';
     return _formatDuration(duration);
   }
@@ -993,9 +914,20 @@ class _SampleBrowserPanelState extends State<SampleBrowserPanel>
   List<_TreeLine> _buildTreeLines() {
     final root = _selectedRoot;
     if (root == null) return const <_TreeLine>[];
+    if (_cachedTreeRoot == root && _cachedTreeFilter == _sampleFilter &&
+        _cachedDirectoryRevision == _directoryRevision &&
+        setEquals(_cachedExpandedDirs, _expandedDirs)) {
+      return _cachedTreeLines;
+    }
     final lines = <_TreeLine>[];
     _appendChildren(root, 0, lines);
-    return lines;
+    _cachedTreeRoot = root;
+    _cachedTreeFilter = _sampleFilter;
+    _cachedDirectoryRevision = _directoryRevision;
+    _cachedExpandedDirs = Set.of(_expandedDirs);
+    _cachedTreeLines = lines;
+    _pruneTreeRowKeys(lines);
+    return _cachedTreeLines;
   }
 
   void _appendChildren(String dirPath, int depth, List<_TreeLine> lines) {
@@ -1023,7 +955,7 @@ class _SampleBrowserPanelState extends State<SampleBrowserPanel>
 
   Widget _buildRootSelector() {
     return SizedBox(
-      height: 40,
+      height: EditorControlDensity.extent(context, 40),
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -1043,36 +975,17 @@ class _SampleBrowserPanelState extends State<SampleBrowserPanel>
                 : (event) => _updateFolderHoldMove(event.position),
             onPointerUp: fixed ? null : (_) => _endFolderHold(),
             onPointerCancel: fixed ? null : (_) => _endFolderHold(),
-            child: InputChip(
-              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              visualDensity: const VisualDensity(horizontal: -3, vertical: -3),
+            child: EditorBrowserChoice(
+              height: 40,
+              fontSize: 11.2,
+              iconSize: 14,
+              horizontalPadding: 8,
+              label: label,
+              icon: fixed
+                  ? Icons.folder_special_outlined
+                  : Icons.folder_outlined,
               selected: selected,
-              showCheckmark: false,
-              avatar: Icon(
-                fixed ? Icons.folder_special_outlined : Icons.folder_outlined,
-                size: 14,
-                color: Colors.white.withOpacity(selected ? 0.95 : 0.75),
-              ),
-              label: Text(
-                label,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: Colors.white.withOpacity(selected ? 1.0 : 0.85),
-                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                  fontSize: 11.2,
-                ),
-              ),
-              selectedColor: _kPanelFillStrong,
-              backgroundColor: _kPanelFill,
-              side: BorderSide(
-                color: selected
-                    ? _kPanelAccent.withOpacity(0.34)
-                    : Colors.white.withOpacity(0.16),
-              ),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(999),
-              ),
-              onSelected: (_) => _selectRoot(root),
+              onTap: () => _selectRoot(root),
             ),
           );
         },
@@ -1090,10 +1003,8 @@ class _SampleBrowserPanelState extends State<SampleBrowserPanel>
     final overlay =
         Overlay.of(context).context.findRenderObject() as RenderBox?;
     if (overlay == null) return;
-    final selected = await showMenu<String>(
+    final selected = await showEditorGlassMenu<String>(
       context: context,
-      color: const Color(0xFF2F3A45),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
       position: RelativeRect.fromLTRB(
         globalPosition.dx,
         math.max(0, globalPosition.dy - 36),
@@ -1130,182 +1041,9 @@ class _SampleBrowserPanelState extends State<SampleBrowserPanel>
 
   Future<void> _showUsageInfo() async {
     if (!mounted) return;
-    await showDialog<void>(
+    await showEditorGlassDialog<void>(
       context: context,
-      barrierColor: Colors.black.withValues(alpha: 0.62),
-      builder: (ctx) => Material(
-        type: MaterialType.transparency,
-        child: Center(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 18),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(24),
-              child: Container(
-                constraints: const BoxConstraints(maxWidth: 420),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(24),
-                  gradient: const LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: <Color>[
-                      Color.fromRGBO(87, 96, 106, 0.96),
-                      Color.fromRGBO(49, 58, 68, 0.96),
-                    ],
-                  ),
-                  border: Border.all(color: _kPanelBorder),
-                  boxShadow: const <BoxShadow>[
-                    BoxShadow(
-                      color: Color.fromRGBO(0, 0, 0, 0.30),
-                      blurRadius: 20,
-                      offset: Offset(0, 8),
-                    ),
-                  ],
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(18, 16, 18, 14),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Container(
-                            width: 34,
-                            height: 34,
-                            decoration: BoxDecoration(
-                              color: _kHelpWarmBorder.withValues(alpha: 0.14),
-                              borderRadius: BorderRadius.circular(11),
-                              border: Border.all(
-                                color: _kHelpWarmBorder.withValues(alpha: 0.28),
-                              ),
-                            ),
-                            child: const Icon(
-                              Icons.help_outline_rounded,
-                              color: _kHelpWarmBorder,
-                              size: 18,
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Text(
-                              L10n.translate(ctx, 'File Browser Help'),
-                              style: const TextStyle(
-                                color: _kPanelText,
-                                fontFamily: 'Pretendard',
-                                fontSize: 16,
-                                fontWeight: FontWeight.w700,
-                                letterSpacing: -0.2,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        L10n.translate(
-                          ctx,
-                          'A few gestures that make browsing samples faster.',
-                        ),
-                        style: const TextStyle(
-                          color: _kPanelMutedText,
-                          fontFamily: 'Pretendard',
-                          fontSize: 12.2,
-                          fontWeight: FontWeight.w500,
-                          height: 1.32,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      Divider(
-                        height: 1,
-                        thickness: 1,
-                        color: Colors.white.withValues(alpha: 0.10),
-                      ),
-                      _HelpRow(
-                        icon: Icons.create_new_folder_outlined,
-                        accent: const Color(0xFF7DB4FF),
-                        title: L10n.translate(ctx, 'Add folders'),
-                        body: L10n.translate(
-                          ctx,
-                          'Load a folder into the browser.',
-                        ),
-                      ),
-                      _HelpRow(
-                        icon: Icons.folder_open_outlined,
-                        accent: const Color(0xFF83D4B9),
-                        title: L10n.translate(ctx, 'Switch folder roots'),
-                        body: L10n.translate(
-                          ctx,
-                          'Tap a folder button to switch the current folder.',
-                        ),
-                      ),
-                      _HelpRow(
-                        icon: Icons.play_circle_outline,
-                        accent: const Color(0xFFF7C56D),
-                        title: L10n.translate(ctx, 'Preview samples'),
-                        body: L10n.translate(ctx, 'Preview an audio file.'),
-                      ),
-                      _HelpRow(
-                        icon: Icons.pan_tool_alt_outlined,
-                        accent: const Color(0xFFE78CF3),
-                        title: L10n.translate(ctx, 'Drag into timeline'),
-                        body: L10n.translate(
-                          ctx,
-                          'Hold and drag a file into the timeline.',
-                        ),
-                      ),
-                      _HelpRow(
-                        icon: Icons.delete_outline,
-                        accent: const Color(0xFFFF9A7D),
-                        title: L10n.translate(ctx, 'Remove folder roots'),
-                        body: L10n.translate(
-                          ctx,
-                          'Hold a folder button to remove it.',
-                        ),
-                      ),
-                      _HelpRow(
-                        icon: Icons.multitrack_audio_outlined,
-                        accent: const Color(0xFF78D9FF),
-                        title: L10n.translate(ctx, 'Scrub preview'),
-                        body: L10n.translate(
-                          ctx,
-                          'Use the bottom waveform to seek preview playback.',
-                        ),
-                        showDivider: false,
-                      ),
-                      const SizedBox(height: 12),
-                      Align(
-                        alignment: Alignment.centerRight,
-                        child: TextButton(
-                          onPressed: () => Navigator.pop(ctx),
-                          style: TextButton.styleFrom(
-                            minimumSize: const Size(0, 38),
-                            padding: const EdgeInsets.symmetric(horizontal: 14),
-                            foregroundColor: _kPanelText,
-                            backgroundColor: _kPanelFillStrong,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(999),
-                              side: BorderSide(
-                                color: Colors.white.withValues(alpha: 0.14),
-                              ),
-                            ),
-                          ),
-                          child: Text(
-                            L10n.translate(ctx, 'Got it'),
-                            style: const TextStyle(
-                              fontFamily: 'Pretendard',
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
+      builder: (ctx) => buildFileBrowserHelp(ctx, () => Navigator.pop(ctx)),
     );
   }
 
@@ -1331,18 +1069,8 @@ class _SampleBrowserPanelState extends State<SampleBrowserPanel>
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 3, horizontal: 4),
           child: AnimatedContainer(
-            duration: const Duration(milliseconds: 120),
-            decoration: BoxDecoration(
-              color: isSelected
-                  ? Colors.white.withOpacity(0.105)
-                  : Colors.transparent,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(
-                color: isSelected
-                    ? Colors.white.withOpacity(0.26)
-                    : Colors.transparent,
-              ),
-            ),
+            duration: EditorBrowserStyle.duration(context),
+            decoration: EditorBrowserStyle.row(selected: isSelected),
             child: Row(
               children: [
                 SizedBox(width: indent),
@@ -1368,10 +1096,11 @@ class _SampleBrowserPanelState extends State<SampleBrowserPanel>
                     title,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: Colors.white.withOpacity(0.96),
+                    style: const TextStyle(
+                      fontFamily: 'Pretendard',
                       fontSize: 12.7,
                       fontWeight: FontWeight.w600,
+                      color: EditorBrowserStyle.foreground,
                     ),
                   ),
                 ),
@@ -1431,21 +1160,10 @@ class _SampleBrowserPanelState extends State<SampleBrowserPanel>
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 3, horizontal: 4),
             child: AnimatedContainer(
-              duration: const Duration(milliseconds: 130),
-              decoration: BoxDecoration(
-                color: isAuditioning
-                    ? _kPanelAccent.withOpacity(0.15)
-                    : isSelected
-                    ? Colors.white.withOpacity(0.105)
-                    : Colors.white.withOpacity(0.035),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(
-                  color: isAuditioning
-                      ? _kPanelAccent.withOpacity(0.50)
-                      : isSelected
-                      ? Colors.white.withOpacity(0.26)
-                      : Colors.white.withOpacity(0.04),
-                ),
+              duration: EditorBrowserStyle.duration(context),
+              decoration: EditorBrowserStyle.row(
+                selected: isSelected,
+                playing: isAuditioning,
               ),
               child: Row(
                 children: [
@@ -1463,9 +1181,10 @@ class _SampleBrowserPanelState extends State<SampleBrowserPanel>
                       fileName,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: Colors.white.withOpacity(0.94),
+                      style: const TextStyle(
+                        fontFamily: 'Pretendard',
                         fontSize: 11.8,
+                        color: EditorBrowserStyle.foreground,
                       ),
                     ),
                   ),
@@ -1487,24 +1206,13 @@ class _SampleBrowserPanelState extends State<SampleBrowserPanel>
                   if (showDuration && showInsertButton)
                     const SizedBox(width: 6),
                   if (showInsertButton)
-                    IconButton(
-                      tooltip: L10n.translate(context, 'Insert at playhead'),
-                      constraints: const BoxConstraints(
-                        minWidth: 20,
-                        minHeight: 20,
-                      ),
-                      padding: EdgeInsets.zero,
-                      visualDensity: const VisualDensity(
-                        horizontal: -4,
-                        vertical: -4,
-                      ),
-                      icon: const Icon(
-                        Icons.add_circle_outline,
-                        size: 14,
-                        color: Colors.white70,
-                      ),
-                      color: Colors.white70,
-                      onPressed: () => widget.onInsertSample(filePath),
+                    EditorBrowserIconButton(
+                      width: 20,
+                      height: 20,
+                      iconSize: 14,
+                      label: L10n.translate(context, 'Insert at playhead'),
+                      icon: Icons.add_circle_outline,
+                      onTap: () => widget.onInsertSample(filePath),
                     ),
                   if (!showInsertButton) const SizedBox(width: 2),
                 ],
@@ -1518,33 +1226,31 @@ class _SampleBrowserPanelState extends State<SampleBrowserPanel>
     final dragData = SampleDragData(
       filePath: filePath,
       label: p.basenameWithoutExtension(fileName),
-      duration: _durationByFile[filePath],
+      duration: _previews.duration(filePath),
     );
     final dragFeedback = RepaintBoundary(
       child: Material(
         color: Colors.transparent,
-        child: Container(
+        child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 220),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          decoration: BoxDecoration(
-            color: const Color(0xFF7C7872).withOpacity(0.96),
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: Colors.white24),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(Icons.music_note, color: Colors.white, size: 16),
-              const SizedBox(width: 8),
-              Flexible(
-                child: Text(
-                  fileName,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: Colors.white, fontSize: 12),
+          child: EditorPopupSurface(
+            radius: 14,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.music_note, color: Colors.white, size: 16),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    fileName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white, fontSize: 12),
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -1597,6 +1303,12 @@ class _SampleBrowserPanelState extends State<SampleBrowserPanel>
   }
 
   Widget _buildSampleFilterChips() {
+    // Preserve compact desktop density while giving touch controls 44px;
+    // grow further when accessibility scaling needs extra label room.
+    final chipHeight = math.max(
+      EditorControlDensity.extent(context, 28),
+      MediaQuery.textScalerOf(context).scale(11) * 1.4 + 8,
+    );
     const filters = <MapEntry<String, IconData>>[
       MapEntry('all', Icons.apps_rounded),
       MapEntry('loops', Icons.repeat_rounded),
@@ -1626,7 +1338,7 @@ class _SampleBrowserPanelState extends State<SampleBrowserPanel>
     }
 
     return SizedBox(
-      height: 36,
+      height: chipHeight + 8,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
@@ -1635,32 +1347,15 @@ class _SampleBrowserPanelState extends State<SampleBrowserPanel>
         itemBuilder: (context, index) {
           final entry = filters[index];
           final selected = _sampleFilter == entry.key;
-          return FilterChip(
+          return EditorBrowserChoice(
+            height: chipHeight,
+            fontSize: 11,
+            iconSize: 13,
+            horizontalPadding: 8,
+            label: labelFor(entry.key),
+            icon: entry.value,
             selected: selected,
-            showCheckmark: false,
-            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            visualDensity: const VisualDensity(horizontal: -4, vertical: -4),
-            avatar: Icon(
-              entry.value,
-              size: 13,
-              color: selected ? Colors.black87 : Colors.white70,
-            ),
-            label: Text(
-              labelFor(entry.key),
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
-                color: selected ? Colors.black87 : Colors.white70,
-              ),
-            ),
-            selectedColor: _kPanelAccent,
-            backgroundColor: _kPanelFill,
-            side: BorderSide(
-              color: selected
-                  ? _kPanelAccent.withOpacity(0.6)
-                  : Colors.white.withOpacity(0.12),
-            ),
-            onSelected: (_) {
+            onTap: () {
               setState(() {
                 _sampleFilter = entry.key;
               });
@@ -1676,35 +1371,31 @@ class _SampleBrowserPanelState extends State<SampleBrowserPanel>
     final root = _selectedRoot;
     if (root == null) {
       return Center(
-        child: TextButton.icon(
+        child: EditorPopupButton(
           onPressed: widget.onAddFolder,
-          icon: const Icon(Icons.create_new_folder_outlined),
-          label: Text(L10n.translate(context, 'Add a sample folder')),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: Text(L10n.translate(context, 'Add a sample folder')),
+          ),
         ),
       );
     }
 
     final rootError = _dirErrors[root];
-    final rootExists = Directory(root).existsSync();
     final showSettingsCta =
         _isPermissionErrorMessage(rootError) &&
         widget.onOpenSystemSettings != null;
-    if (!rootExists || rootError != null) {
+    if (rootError != null) {
       return Center(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(20),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               const Icon(Icons.folder_off_outlined, color: Colors.white54),
               const SizedBox(height: 8),
               Text(
-                rootError == null
-                    ? L10n.translate(
-                        context,
-                        'This folder is currently unavailable.',
-                      )
-                    : rootError,
+                rootError,
                 style: const TextStyle(color: Colors.white70),
                 textAlign: TextAlign.center,
               ),
@@ -1724,19 +1415,20 @@ class _SampleBrowserPanelState extends State<SampleBrowserPanel>
                 alignment: WrapAlignment.center,
                 children: [
                   if (showSettingsCta)
-                    OutlinedButton(
+                    EditorPopupButton(
                       onPressed: widget.onOpenSystemSettings,
                       child: Text(L10n.translate(context, 'Open settings')),
                     ),
-                  OutlinedButton(
+                  EditorPopupButton(
                     onPressed: widget.onAddFolder,
                     child: Text(L10n.translate(context, 'Pick folder')),
                   ),
-                  OutlinedButton(
+                  EditorPopupButton(
                     onPressed: () => _ensureDirectoryLoaded(root, force: true),
                     child: Text(L10n.translate(context, 'Retry')),
                   ),
-                  TextButton(
+                  EditorPopupButton(
+                    danger: true,
                     onPressed: () => widget.onRemoveFolder(root),
                     child: Text(L10n.translate(context, 'Remove folder')),
                   ),
@@ -1767,19 +1459,13 @@ class _SampleBrowserPanelState extends State<SampleBrowserPanel>
       );
     }
 
-    _pruneTreeRowKeys(lines);
     _restorePendingTreeScrollOffset();
     final horizontalInset = PlatformCapabilities.current.isDesktop
         ? _kDesktopTreeHorizontalInset
         : 0.0;
     return ListView.builder(
       controller: _treeScrollController,
-      padding: EdgeInsets.fromLTRB(
-        horizontalInset,
-        2,
-        horizontalInset,
-        4,
-      ),
+      padding: EdgeInsets.fromLTRB(horizontalInset, 2, horizontalInset, 4),
       itemCount: lines.length,
       itemBuilder: (context, index) {
         final line = lines[index];
@@ -1802,25 +1488,13 @@ class _SampleBrowserPanelState extends State<SampleBrowserPanel>
     if (filePath == null || filePath.isEmpty) {
       return const SizedBox.shrink();
     }
-    _ensureWaveformForFile(filePath);
-    final waveform = _waveformByFile[filePath] ?? const <double>[];
-    final loading = _waveformLoading.contains(filePath);
+    final waveform = _previews.waveform(filePath);
+    final loading = _previews.waveformStatus(filePath) == SamplePreviewStatus.loading;
 
     return Container(
       margin: const EdgeInsets.fromLTRB(8, 0, 8, 4),
       padding: const EdgeInsets.fromLTRB(10, 6, 10, 6),
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          colors: <Color>[
-            Color.fromRGBO(87, 96, 106, 0.78),
-            Color.fromRGBO(49, 58, 68, 0.78),
-          ],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: _kPanelBorder),
-      ),
+      decoration: EditorBrowserStyle.row(),
       child: StreamBuilder<Duration?>(
         stream: widget.previewDurationStream,
         builder: (context, durationSnap) {
@@ -1928,173 +1602,111 @@ class _SampleBrowserPanelState extends State<SampleBrowserPanel>
           color: Colors.transparent,
           child: ClipRRect(
             borderRadius: BorderRadius.circular(24),
-            child: Container(
-              clipBehavior: Clip.antiAlias,
-              decoration: BoxDecoration(
-                gradient: const LinearGradient(
-                  colors: <Color>[
-                    Color.fromRGBO(87, 96, 106, 0.96),
-                    Color.fromRGBO(49, 58, 68, 0.96),
-                  ],
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                ),
-                borderRadius: BorderRadius.circular(24),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withOpacity(0.35),
-                    blurRadius: 28,
-                    offset: const Offset(0, -10),
-                  ),
-                ],
-              ),
-              foregroundDecoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(24),
-                border: Border.all(color: _kPanelBorder),
-              ),
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  IgnorePointer(
-                    child: BackdropFilter(
-                      filter: ui.ImageFilter.blur(sigmaX: 8, sigmaY: 8),
-                      child: const SizedBox.expand(),
-                    ),
-                  ),
-                  Material(
-                    type: MaterialType.transparency,
-                    child: Column(
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(14, 8, 8, 2),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  L10n.translate(context, 'File Browser'),
-                                  style: const TextStyle(
-                                    color: _kPanelText,
-                                    fontWeight: FontWeight.w700,
-                                    fontSize: 15,
-                                  ),
+            child: EditorPopupSurface(
+              child: Material(
+                type: MaterialType.transparency,
+                child: Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 8, 8, 2),
+                      child: LayoutBuilder(
+                        builder: (context, box) {
+                          final actions = <Widget>[
+                            EditorBrowserIconButton(
+                              width: 36,
+                              height: 34,
+                              label: L10n.translate(context, 'How to use'),
+                              icon: Icons.info_outline,
+                              onTap: _showUsageInfo,
+                            ),
+                            EditorBrowserIconButton(
+                              width: 36,
+                              height: 34,
+                              label: L10n.translate(context, 'Add folder'),
+                              icon: Icons.create_new_folder_outlined,
+                              onTap: widget.onAddFolder,
+                            ),
+                            if (selectedRoot != null) ...[
+                              EditorBrowserIconButton(
+                                width: 36,
+                                height: 34,
+                                label: L10n.translate(
+                                  context,
+                                  'Refresh folder',
                                 ),
+                                icon: Icons.refresh,
+                                onTap: () {
+                                  _previews.refresh();
+                                  _ensureDirectoryLoaded(selectedRoot, force: true);
+                                },
                               ),
-                              IconButton(
-                                tooltip: L10n.translate(context, 'How to use'),
-                                onPressed: _showUsageInfo,
-                                padding: EdgeInsets.zero,
-                                visualDensity: const VisualDensity(
-                                  horizontal: -2,
-                                  vertical: -2,
+                              EditorBrowserIconButton(
+                                width: 36,
+                                height: 34,
+                                label: L10n.translate(
+                                  context,
+                                  widget.expanded
+                                      ? 'Collapse panel'
+                                      : 'Expand panel',
                                 ),
-                                constraints: const BoxConstraints.tightFor(
-                                  width: 36,
-                                  height: 34,
-                                ),
-                                icon: const Icon(
-                                  Icons.info_outline,
-                                  color: Colors.white70,
-                                  size: 19,
-                                ),
-                              ),
-                              IconButton(
-                                tooltip: L10n.translate(context, 'Add folder'),
-                                onPressed: widget.onAddFolder,
-                                padding: EdgeInsets.zero,
-                                visualDensity: const VisualDensity(
-                                  horizontal: -2,
-                                  vertical: -2,
-                                ),
-                                constraints: const BoxConstraints.tightFor(
-                                  width: 36,
-                                  height: 34,
-                                ),
-                                icon: const Icon(
-                                  Icons.create_new_folder_outlined,
-                                  color: Colors.white70,
-                                  size: 19,
-                                ),
-                              ),
-                              if (selectedRoot != null)
-                                IconButton(
-                                  tooltip: L10n.translate(
-                                    context,
-                                    'Refresh folder',
-                                  ),
-                                  onPressed: () => _ensureDirectoryLoaded(
-                                    selectedRoot,
-                                    force: true,
-                                  ),
-                                  padding: EdgeInsets.zero,
-                                  visualDensity: const VisualDensity(
-                                    horizontal: -2,
-                                    vertical: -2,
-                                  ),
-                                  constraints: const BoxConstraints.tightFor(
-                                    width: 36,
-                                    height: 34,
-                                  ),
-                                  icon: const Icon(
-                                    Icons.refresh,
-                                    color: Colors.white70,
-                                    size: 19,
-                                  ),
-                                ),
-                              if (selectedRoot != null)
-                                IconButton(
-                                  tooltip: widget.expanded
-                                      ? L10n.translate(
-                                          context,
-                                          'Collapse panel',
-                                        )
-                                      : L10n.translate(context, 'Expand panel'),
-                                  onPressed: () => widget.onExpandedChanged(
-                                    !widget.expanded,
-                                  ),
-                                  padding: EdgeInsets.zero,
-                                  visualDensity: const VisualDensity(
-                                    horizontal: -2,
-                                    vertical: -2,
-                                  ),
-                                  constraints: const BoxConstraints.tightFor(
-                                    width: 36,
-                                    height: 34,
-                                  ),
-                                  icon: Icon(
-                                    widget.expanded
-                                        ? Icons.fullscreen_exit_outlined
-                                        : Icons.fullscreen_outlined,
-                                    color: Colors.white70,
-                                    size: 19,
-                                  ),
-                                ),
-                              IconButton(
-                                tooltip: L10n.translate(context, 'Close'),
-                                onPressed: widget.onClose,
-                                padding: EdgeInsets.zero,
-                                visualDensity: VisualDensity.standard,
-                                constraints: const BoxConstraints.tightFor(
-                                  width: 44,
-                                  height: 44,
-                                ),
-                                icon: const Icon(
-                                  Icons.close,
-                                  color: Colors.white70,
-                                  size: 19,
-                                ),
+                                icon: widget.expanded
+                                    ? Icons.fullscreen_exit_outlined
+                                    : Icons.fullscreen_outlined,
+                                onTap: () =>
+                                    widget.onExpandedChanged(!widget.expanded),
                               ),
                             ],
-                          ),
-                        ),
-                        if (widget.rootFolders.isNotEmpty) _buildRootSelector(),
-                        if (widget.rootFolders.isNotEmpty)
-                          _buildSampleFilterChips(),
-                        Expanded(child: _buildTree()),
-                        _buildPreviewStrip(),
-                      ],
+                          ];
+                          final close = EditorBrowserIconButton(
+                            label: L10n.translate(context, 'Close'),
+                            icon: Icons.close,
+                            onTap: widget.onClose,
+                          );
+                          final title = Text(
+                            L10n.translate(context, 'File Browser'),
+                            style: const TextStyle(
+                              fontFamily: 'Pretendard',
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                              color: EditorBrowserStyle.foreground,
+                            ),
+                          );
+                          if (box.maxWidth < 270 ||
+                              MediaQuery.textScalerOf(context).scale(15) > 21) {
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Expanded(child: title),
+                                    close,
+                                  ],
+                                ),
+                                Wrap(
+                                  spacing: 4,
+                                  runSpacing: 4,
+                                  children: actions,
+                                ),
+                              ],
+                            );
+                          }
+                          return Row(
+                            children: [
+                              Expanded(child: title),
+                              ...actions,
+                              close,
+                            ],
+                          );
+                        },
+                      ),
                     ),
-                  ),
-                ],
+                    if (widget.rootFolders.isNotEmpty) _buildRootSelector(),
+                    if (widget.rootFolders.isNotEmpty)
+                      _buildSampleFilterChips(),
+                    Expanded(child: _buildTree()),
+                    _buildPreviewStrip(),
+                  ],
+                ),
               ),
             ),
           ),
@@ -2190,86 +1802,6 @@ class _WaveformPreviewPainter extends CustomPainter {
         oldDelegate.progress != progress ||
         oldDelegate.active != active ||
         oldDelegate.targetBarCount != targetBarCount;
-  }
-}
-
-class _HelpRow extends StatelessWidget {
-  final IconData icon;
-  final Color accent;
-  final String title;
-  final String body;
-  final bool showDivider;
-
-  const _HelpRow({
-    required this.icon,
-    required this.accent,
-    required this.title,
-    required this.body,
-    this.showDivider = true,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 2),
-      child: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 10),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(
-                  width: 32,
-                  height: 32,
-                  decoration: BoxDecoration(
-                    color: accent.withValues(alpha: 0.16),
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: accent.withValues(alpha: 0.22)),
-                  ),
-                  child: Icon(icon, color: accent, size: 17),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        title,
-                        style: const TextStyle(
-                          color: _SampleBrowserPanelState._kPanelText,
-                          fontFamily: 'Pretendard',
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: -0.1,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        body,
-                        style: const TextStyle(
-                          color: _SampleBrowserPanelState._kPanelMutedText,
-                          fontFamily: 'Pretendard',
-                          fontSize: 12.2,
-                          fontWeight: FontWeight.w500,
-                          height: 1.34,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-          if (showDivider)
-            Divider(
-              height: 1,
-              thickness: 1,
-              color: Colors.white.withValues(alpha: 0.08),
-            ),
-        ],
-      ),
-    );
   }
 }
 

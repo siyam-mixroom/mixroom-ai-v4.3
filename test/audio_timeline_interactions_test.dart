@@ -4,11 +4,18 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'support/control_finders.dart';
+
 import 'package:mixroom/ai/ai_gain_units.dart';
 import 'package:mixroom/helpers/platform_capabilities.dart';
+import 'package:mixroom/helpers/app_popup.dart';
+import 'package:mixroom/helpers/instrument_icons.dart';
+import 'package:mixroom/helpers/instrument_picker_categories.dart';
 import 'package:mixroom/helpers/tablet_daw_panel_layout.dart';
 import 'package:mixroom/helpers/timeline_grid_policy.dart';
 import 'package:mixroom/helpers/trackpad_touch_count.dart';
@@ -16,6 +23,10 @@ import 'package:mixroom/helpers/waveform_detail.dart';
 import 'package:mixroom/models/models.dart';
 import 'package:mixroom/screens/audio_timeline_pro.dart';
 import 'package:mixroom/widgets/effects_panel.dart';
+import 'package:mixroom/widgets/editor_track_ui.dart';
+import 'package:mixroom/widgets/editor_timeline_ui.dart';
+import 'package:mixroom/widgets/editor_left_panel_ui.dart';
+import 'package:mixroom/widgets/editor_panel_ui.dart';
 import 'package:mixroom/widgets/sample_browser_panel.dart';
 
 const double _kTestTimelineWidth = 800.0;
@@ -170,10 +181,7 @@ Offset _clipLeftHandle(WidgetTester tester, {double additionalDx = 0.0}) {
 Offset _laneCenter(WidgetTester tester, {int row = 0}) {
   final topLeft = tester.getTopLeft(find.byType(AudioCanvasTimeline));
   return topLeft +
-      Offset(
-        _kHeaderWidth + 240.0,
-        _kRulerHeight + (row * 80.0) + 40.0,
-      );
+      Offset(_kHeaderWidth + 240.0, _kRulerHeight + (row * 80.0) + 40.0);
 }
 
 Offset _magnetButtonCenter(WidgetTester tester) {
@@ -210,11 +218,8 @@ Future<void> _openRowHeaderMenu(WidgetTester tester, int row) async {
 List<TimelineRow> _namedTrackRows(int count) {
   return List<TimelineRow>.generate(
     count,
-    (index) => TimelineRow(
-      rowId: index + 1,
-      name: 'Track ${index + 1}',
-      iconId: 0,
-    ),
+    (index) =>
+        TimelineRow(rowId: index + 1, name: 'Track ${index + 1}', iconId: 0),
   );
 }
 
@@ -316,26 +321,33 @@ class _TimelinePaintSnapshot {
     ];
   }
 
-  Uint8List get rgbaBytes => bytes.buffer.asUint8List(
-        bytes.offsetInBytes,
-        bytes.lengthInBytes,
-      );
+  Uint8List get rgbaBytes =>
+      bytes.buffer.asUint8List(bytes.offsetInBytes, bytes.lengthInBytes);
 }
 
 Future<_TimelinePaintSnapshot> _renderTimelineForeground(
-  WidgetTester tester,
-) async {
+  WidgetTester tester, {
+  double rasterScale = 1.0,
+  double? paintHeight,
+}) async {
   final dynamic painter = _timelineForegroundPainter(tester);
   final width = (painter.viewportWidth as double).ceil();
   final rowHeight = painter.rowHeight as double;
   final rows = painter.rows as List;
-  final height = (rowHeight * rows.length).ceil().clamp(1, 600).toInt();
+  final height = (paintHeight ?? rowHeight * rows.length)
+      .ceil()
+      .clamp(1, paintHeight == null ? 600 : 1200)
+      .toInt();
   final recorder = ui.PictureRecorder();
   final canvas = ui.Canvas(recorder);
+  canvas.scale(rasterScale);
   painter.paint(canvas, ui.Size(width.toDouble(), height.toDouble()));
   final picture = recorder.endRecording();
   final bytes = await tester.runAsync(() async {
-    final image = await picture.toImage(width, height);
+    final image = await picture.toImage(
+      (width * rasterScale).ceil(),
+      (height * rasterScale).ceil(),
+    );
     picture.dispose();
     final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
     image.dispose();
@@ -347,8 +359,8 @@ Future<_TimelinePaintSnapshot> _renderTimelineForeground(
   if (bytes == null) fail('Timeline painter did not produce RGBA pixels.');
   return _TimelinePaintSnapshot(
     bytes: bytes,
-    width: width,
-    height: height,
+    width: (width * rasterScale).ceil(),
+    height: (height * rasterScale).ceil(),
   );
 }
 
@@ -360,9 +372,7 @@ List<int> _paintedTimelineClipIndices(WidgetTester tester) {
 List<int> _paintedTimelineRows(WidgetTester tester) {
   final layouts =
       (_timelineClipPainter(tester) as dynamic).visibleRowLayouts as List;
-  return <int>[
-    for (final layout in layouts) (layout as dynamic).row as int,
-  ];
+  return <int>[for (final layout in layouts) (layout as dynamic).row as int];
 }
 
 int _mountedTimelineRowHeaderCount(WidgetTester tester) {
@@ -478,14 +488,11 @@ Offset _desktopClipCenter(WidgetTester tester) {
   final timeline = tester.widget<AudioCanvasTimeline>(timelineFinder);
   final headerWidth = timeline.useTabletDawLayout
       ? (timeline.tabletSidePanelWidth ??
-          TabletDawPanelLayout.leftExpandedWidth)
+            TabletDawPanelLayout.leftExpandedWidth)
       : _kHeaderWidth;
   final clipWidthPx = _kClipDurationMs * _kInitialPixelsPerMs;
   return topLeft +
-      Offset(
-        headerWidth + (clipWidthPx / 2.0),
-        _kRulerHeight + 40.0,
-      );
+      Offset(headerWidth + (clipWidthPx / 2.0), _kRulerHeight + 40.0);
 }
 
 Offset _tabletHeaderGainPoint(WidgetTester tester, int row) {
@@ -508,7 +515,10 @@ Future<void> _dragTabletHeaderGainTo(
   // Matches the knob inset the slider reserves at both ends.
   const inset = 11.0;
   final usable = (rect.width - (inset * 2)).clamp(1.0, double.infinity);
-  final target = Offset(rect.left + inset + (usable * fraction), rect.center.dy);
+  final target = Offset(
+    rect.left + inset + (usable * fraction),
+    rect.center.dy,
+  );
   final gesture = await tester.startGesture(rect.center);
   await tester.pump(const Duration(milliseconds: 30));
   // The first move only wins the gesture arena; a second one is needed before
@@ -524,7 +534,7 @@ Future<void> _dragTabletHeaderGainTo(
 Widget _buildHarness({
   required List<AudioTrack> clips,
   required Future<void> Function(int clipIndex, double newStartMs, int newRow)
-      onMoveClipCommit,
+  onMoveClipCommit,
   AudioCanvasTimelineController? controller,
   List<TimelineRow>? rowsOverride,
   List<TrackGroup>? trackGroupsOverride,
@@ -536,7 +546,8 @@ Widget _buildHarness({
     double oldTrimEndMs,
     double originalStartMs, {
     double? newStartMs,
-  })? onTrimClipCommit,
+  })?
+  onTrimClipCommit,
   void Function(int row)? onSelectRow,
   void Function(
     List<int> selectedClipIndices,
@@ -566,16 +577,17 @@ Widget _buildHarness({
   Future<void> Function(int row)? onChangeInstrumentLane,
   Future<void> Function(int row)? onAddAudioToRow,
   Future<void> Function(int row, double timeMs)?
-      onCreateMidiClipInInstrumentLane,
+  onCreateMidiClipInInstrumentLane,
   Future<void> Function(int row)? onOpenInstrumentUi,
   bool Function(int row)? canOpenInstrumentUi,
+  IconData Function(TimelineRow row)? instrumentIconForRow,
   void Function(int clipIndex)? onOpenMidiClip,
   void Function(int clipIndex)? onOpenAudioClipOptionsPanel,
   void Function(int clipIndex)? onCopyClip,
   void Function(List<int> clipIndices)? onCopyClips,
   Future<bool> Function(int row, double timeMs)? onPasteClipAt,
   Future<bool> Function(List<int> clipIndices, double pasteStartMs)?
-      onStepDuplicateClips,
+  onStepDuplicateClips,
   VoidCallback? onClearCopiedClip,
   Future<void> Function(int row, bool muted)? onMuteRow,
   Future<void> Function(int row, bool soloed)? onSoloRow,
@@ -596,23 +608,26 @@ Widget _buildHarness({
     int effectIndex,
     String name,
     bool applyingPreset,
-  )? onRemoveRowEffect,
+  )?
+  onRemoveRowEffect,
   Future<void> Function(int row, int from, int to)? onReorderRowEffects,
   Future<void> Function(int row, int effectIndex, bool bypass)?
-      onSetRowEffectBypassed,
+  onSetRowEffectBypassed,
   Future<void> Function(
     int row,
     int effectIndex,
     String paramId,
     dynamic value,
-  )? onSetRowEffectParam,
+  )?
+  onSetRowEffectParam,
   Future<void> Function(
     int row,
     int effectIndex,
     String paramId,
     dynamic oldValue,
     dynamic newValue,
-  )? onPluginParamCommit,
+  )?
+  onPluginParamCommit,
   void Function(int row, int effectIndex)? onRowEffectSelected,
   Future<void> Function(List<int> rows)? onCreateRowGroup,
   Future<void> Function(int row)? onRemoveRowFromGroup,
@@ -622,6 +637,11 @@ Widget _buildHarness({
   Set<int> groupingSelectedRows = const <int>{},
   void Function(int row)? onToggleGroupingRowSelection,
   bool useTabletDawLayout = false,
+  double bottomDockInset = 0,
+  EdgeInsets horizontalScrollbarInsets = const EdgeInsets.only(
+    left: 10,
+    right: 16,
+  ),
   bool allowMultipleExpandedRows = true,
   bool expandRowsOnTrackSelect = true,
   bool suspendOutsideRowDismiss = false,
@@ -637,7 +657,8 @@ Widget _buildHarness({
     bool magnetEnabled,
     TimelineGridMode gridMode,
     int fixedQuantizeDivisionsPerBar,
-  )? onSnapSettingsChanged,
+  )?
+  onSnapSettingsChanged,
   ValueNotifier<Duration>? transportClockListenable,
   void Function(double ms)? onScrubRequested,
   bool isPlaying = false,
@@ -657,20 +678,18 @@ Widget _buildHarness({
   VoidCallback? onTutorialTimelineZoomed,
   ValueChanged<WaveformDetailViewport>? onWaveformDetailViewportSettled,
   Future<void> Function(SampleDragData data, int row, double timeMs)?
-      onExternalSampleDrop,
+  onExternalSampleDrop,
   Future<void> Function(SampleDragData data, double timeMs)?
-      onExternalSampleDropToNewRow,
+  onExternalSampleDropToNewRow,
   VoidCallback? onExternalSampleNewRowUnavailable,
   bool canCreateRowFromSampleDrop = false,
   ValueListenable<bool>? externalSampleDragPassThrough,
   Widget? sampleDragSource,
 }) {
-  final rows = rowsOverride ??
-      <TimelineRow>[
-        TimelineRow(rowId: 1, name: 'Track 1', iconId: 0),
-      ];
-  final rowGain =
-      rowGainOverride ?? List<double>.filled(rows.length, 1.0);
+  final rows =
+      rowsOverride ??
+      <TimelineRow>[TimelineRow(rowId: 1, name: 'Track 1', iconId: 0)];
+  final rowGain = rowGainOverride ?? List<double>.filled(rows.length, 1.0);
   final rowPan = List<double>.filled(rows.length, 0.5);
   final rowMuted = rowMutedOverride ?? List<bool>.filled(rows.length, false);
   final rowSoloed = rowSoloedOverride ?? List<bool>.filled(rows.length, false);
@@ -685,8 +704,9 @@ Widget _buildHarness({
   final automationPointsByTarget = <String, List<AutomationPoint>>{};
   final automationClipsByTarget = <String, List<AutomationClipSnapshot>>{
     for (final entry in initialAutomationClipsByTarget.entries)
-      entry.key:
-          entry.value.map((clip) => clip.copyWith()).toList(growable: false),
+      entry.key: entry.value
+          .map((clip) => clip.copyWith())
+          .toList(growable: false),
   };
 
   return MaterialApp(
@@ -698,192 +718,202 @@ Widget _buildHarness({
           fit: StackFit.expand,
           children: <Widget>[
             AudioCanvasTimeline(
-          controller: controller,
-          allowMultipleExpandedRows: allowMultipleExpandedRows,
-          expandRowsOnTrackSelect: expandRowsOnTrackSelect,
-          suspendOutsideRowDismiss: suspendOutsideRowDismiss,
-          rows: rows,
-          trackGroups: trackGroupsOverride ?? const <TrackGroup>[],
-          clips: clips,
-          clipTopologyRevision: clipTopologyRevision,
-          clipOverlapMode: 'off',
-          rowGain: rowGain,
-          rowPan: rowPan,
-          rowMuted: rowMuted,
-          rowSoloed: rowSoloed,
-          rowVolumeAutomation: rowVolumeAutomation,
-          getAutomationTargetsForRow: (_) => automationTargets,
-          getSelectedAutomationTargetId: (_) => selectedAutomationTargetId,
-          setSelectedAutomationTargetId: (_, targetId) {
-            selectedAutomationTargetId = targetId;
-          },
-          getAutomationPointsForTarget: (_, targetId) =>
-              automationPointsByTarget[targetId] ?? const <AutomationPoint>[],
-          setAutomationPointsForTarget: (_, targetId, points) {
-            automationPointsByTarget[targetId] =
-                points.map((point) => point.copy()).toList(growable: false);
-          },
-          getAutomationClipsForTarget: (_, targetId) =>
-              automationClipsByTarget[targetId] ??
-              const <AutomationClipSnapshot>[],
-          setAutomationClipsForTarget: (_, targetId, clipsForTarget) {
-            automationClipsByTarget[targetId] =
-                clipsForTarget.map((clip) => clip.copyWith()).toList(
-                      growable: false,
-                    );
-          },
-          onAutomationTargetCommit: (_, __, ___, ____) {},
-          onAutomationClipsCommit: null,
-          onRevealAutomationTarget: null,
-          getStartMs: (clip) => clip.offset,
-          getDurationMs: (clip) => clip.audioDuration.inMilliseconds.toDouble(),
-          getTimelineDurationMs: (clip) =>
-              clip.trimEnd.inMilliseconds.toDouble() -
-              clip.trimStart.inMilliseconds.toDouble(),
-          getTrimStartMs: (clip) => clip.trimStart.inMilliseconds.toDouble(),
-          getTrimEndMs: (clip) => clip.trimEnd.inMilliseconds.toDouble(),
-          getFullDurationMs: (clip) =>
-              clip.audioDuration.inMilliseconds.toDouble(),
-          getPeaks: (_) => List<double>.filled(32, 0.35, growable: false),
-          onWaveformDetailViewportSettled: onWaveformDetailViewportSettled,
-          getY: (clip) => clip.y,
-          onSelectRow: onSelectRow ?? (_) {},
-          recordingInProgress: isRecording,
-          onToggleExpanded: (_) {},
-          onAddRow: () async {},
-          onAddInstrumentLane: onAddInstrumentLane,
-          onOpenCaptureDeck: onOpenCaptureDeck,
-          onGroupRowsPressed: onGroupRowsPressed,
-          onCancelRowGroupingPressed: onCancelRowGroupingPressed,
-          onInsertRowAbove: (_) async {},
-          onInsertRowBelow: (_) async {},
-          onAddAudioToRow: onAddAudioToRow,
-          onChangeInstrumentLane: onChangeInstrumentLane,
-          onDeleteRow: onDeleteRow ?? (_) async {},
-          onDeleteRows: onDeleteRows,
-          onMoveRow: onMoveRow ?? (_, __) async {},
-          onMoveRows: onMoveRows,
-          onDuplicateRows: onDuplicateRows,
-          onRenameRow: (_, __) async {},
-          onRenameRowGroup: onRenameRowGroup,
-          onSetRowIcon: (_, __) async {},
-          onSetRowColor: onSetRowColor,
-          onCreateRowGroup: onCreateRowGroup,
-          onRemoveRowFromGroup: onRemoveRowFromGroup,
-          onToggleRowGroupCollapsed: onToggleRowGroupCollapsed,
-          rowGroupingSelectionMode: rowGroupingSelectionMode,
-          groupingSelectedRows: groupingSelectedRows,
-          onToggleGroupingRowSelection: onToggleGroupingRowSelection,
-          onMoveClipCommit: onMoveClipCommit,
-          onTrimClip: (_, __, ___, {newStartMs}) {},
-          onTrimClipCommit: onTrimClipCommit ??
-              (_, __, ___, ____, _____, ______, {newStartMs}) {},
-          transportClockListenable: transportClockListenable ??
-              ValueNotifier<Duration>(Duration.zero),
-          onScrubRequested: onScrubRequested ?? (_) {},
-          isPlaying: isPlaying,
-          maxDuration: const Duration(seconds: 30),
-          bpm: bpm,
-          beatsPerBar: beatsPerBar,
-          selectedClipIndex: selectedClipIndex,
-          selectedClipIndices: selectedClipIndices,
-          isRecording: isRecording,
-          recordingRowIndex: recordingRowIndex,
-          recordingStartMs: recordingStartMs,
-          recordingPeaks: recordingPeaks,
-          recordingPeakTimesMs: recordingPeakTimesMs,
-          getRowEffects: (_) async => rowEffects,
-          getRowEffectIds: (_) async => List<String>.generate(
-            rowEffects.length,
-            (index) => 'fx_$index',
-            growable: false,
-          ),
-          getRowEffectBypassState: (_, __) async => false,
-          insertRowEffect: onInsertRowEffect ?? (_, __) async {},
-          removeRowEffect: onRemoveRowEffect ?? (_, __, ___, ____) async {},
-          reorderRowEffects: onReorderRowEffects ?? (_, __, ___) async {},
-          setRowEffectBypassed: onSetRowEffectBypassed ?? (_, __, ___) async {},
-          getRowPluginParameters: (_, __) async =>
-              const <Map<String, dynamic>>[],
-          setRowEffectParam: onSetRowEffectParam ?? (_, __, ___, ____) async {},
-          scanPlugins: () async => const <Map<String, dynamic>>[],
-          setTrackAutomationPoints: (_, __) async {},
-          onAutomationCommit: (_, __, ___) {},
-          setRowGain: onSetRowGain ?? (_, __) async {},
-          onRowGainCommit: onRowGainCommit ?? (_, __, ___) {},
-          muteRow: onMuteRow ?? (_, __) async {},
-          soloRow: onSoloRow ?? (_, __) async {},
-          setRowPan: onSetRowPan ?? (_, __) async {},
-          onRowPanCommit: onRowPanCommit ?? (_, __, ___) {},
-          setClipGain: (_, __) async {},
-          onClipGainCommit: (_, __, ___) {},
-          setClipPitch: (_, __) async {},
-          onClipPitchCommit: (_, __, ___) {},
-          onDisableClipTempoFollow: (_) async {},
-          onAdjustClipToTempo: (_) async {},
-          onStretchClipToTempoPreservePitch: (_) async {},
-          onDetectClipTempoAndSetProjectTempo: (_) async {},
-          onStretchClip: (_, __, {newStartMs}) {},
-          onStretchClipCommit: (_) async {},
-          onCopyClip: onCopyClip ?? (_) {},
-          onCreateSamplerFromClip: onCreateSamplerFromClip,
-          canReplaceSamplerSource: canReplaceSamplerSource,
-          onReplaceSamplerSource: onReplaceSamplerSource,
-          onDeleteClip: onDeleteClip ?? (_) async {},
-          onStartClipLoopPreview: onStartClipLoopPreview,
-          onSeekClipLoopPreview: onSeekClipLoopPreview,
-          onStopClipLoopPreview: onStopClipLoopPreview,
-          hasCopiedClip: hasCopiedClip,
-          canPasteClipAtRow: canPasteClipAtRow,
-          onPasteClipAt: onPasteClipAt ?? (_, __) async => false,
-          onClearCopiedClip: onClearCopiedClip,
-          onCopyClips: onCopyClips,
-          onStepDuplicateClips: onStepDuplicateClips,
-          onDeleteClips: null,
-          onCutClipAt: null,
-          onOpenMidiClip: onOpenMidiClip,
-          onOpenInstrumentUi: onOpenInstrumentUi,
-          canOpenInstrumentUi: canOpenInstrumentUi,
-          onOpenAudioClipOptionsPanel: onOpenAudioClipOptionsPanel,
-          onCreateMidiClipInInstrumentLane: onCreateMidiClipInInstrumentLane,
-          onStemSeparation: null,
-          onSelectionChanged: onSelectionChanged,
-          onLoopRegionChanged: onLoopRegionChanged,
-          onLoopToggle: onLoopToggle,
-          loopEnabled: loopEnabled,
-          loopStartMs: loopStartMs,
-          loopEndMs: loopEndMs,
-          mode: 'Pro',
-          onPluginParamCommit: onPluginParamCommit,
-          onPresetCommit: null,
-          onRowEffectSelected: onRowEffectSelected,
-          onCopyRowEffects: onCopyRowEffects,
-          onPasteRowEffects: onPasteRowEffects,
-          onClearRowEffects: onClearRowEffects,
-          hasCopiedRowEffects: hasCopiedRowEffects,
-          registerRowFxRefresher: null,
-          registerRowFxPlaybackRefresher: null,
-          onSnapSettingsChanged: onSnapSettingsChanged,
-          onTutorialTimelineScrolled: onTutorialTimelineScrolled,
-          onTutorialTimelineZoomed: onTutorialTimelineZoomed,
-          meters: MeterBus(numRows: rows.length),
-          getRowCompressorMeter: (_, __) async => const <double>[0.0, 0.0],
-          getRowEqWaveform: (_, __, ___) async => const <double>[0.0, 0.0],
-          getRowStereoScope: (_, __, ___) async => const <double>[0.0, 0.0],
-          onExternalSampleDrop: onExternalSampleDrop,
-          onExternalSampleDropToNewRow: onExternalSampleDropToNewRow,
-          onExternalSampleNewRowUnavailable:
-              onExternalSampleNewRowUnavailable,
-          canCreateRowFromSampleDrop: canCreateRowFromSampleDrop,
-          onExternalSampleDragEntered: null,
-          externalSampleDragActive: false,
-          externalSampleDragPassThrough: externalSampleDragPassThrough,
-          tutorialHighlighter: null,
-          bottomDockInset: 0.0,
-          useTabletDawLayout: useTabletDawLayout,
+              controller: controller,
+              allowMultipleExpandedRows: allowMultipleExpandedRows,
+              expandRowsOnTrackSelect: expandRowsOnTrackSelect,
+              suspendOutsideRowDismiss: suspendOutsideRowDismiss,
+              rows: rows,
+              trackGroups: trackGroupsOverride ?? const <TrackGroup>[],
+              clips: clips,
+              clipTopologyRevision: clipTopologyRevision,
+              clipOverlapMode: 'off',
+              rowGain: rowGain,
+              rowPan: rowPan,
+              rowMuted: rowMuted,
+              rowSoloed: rowSoloed,
+              rowVolumeAutomation: rowVolumeAutomation,
+              getAutomationTargetsForRow: (_) => automationTargets,
+              getSelectedAutomationTargetId: (_) => selectedAutomationTargetId,
+              setSelectedAutomationTargetId: (_, targetId) {
+                selectedAutomationTargetId = targetId;
+              },
+              getAutomationPointsForTarget: (_, targetId) =>
+                  automationPointsByTarget[targetId] ??
+                  const <AutomationPoint>[],
+              setAutomationPointsForTarget: (_, targetId, points) {
+                automationPointsByTarget[targetId] = points
+                    .map((point) => point.copy())
+                    .toList(growable: false);
+              },
+              getAutomationClipsForTarget: (_, targetId) =>
+                  automationClipsByTarget[targetId] ??
+                  const <AutomationClipSnapshot>[],
+              setAutomationClipsForTarget: (_, targetId, clipsForTarget) {
+                automationClipsByTarget[targetId] = clipsForTarget
+                    .map((clip) => clip.copyWith())
+                    .toList(growable: false);
+              },
+              onAutomationTargetCommit: (_, __, ___, ____) {},
+              onAutomationClipsCommit: null,
+              onRevealAutomationTarget: null,
+              getStartMs: (clip) => clip.offset,
+              getDurationMs: (clip) =>
+                  clip.audioDuration.inMilliseconds.toDouble(),
+              getTimelineDurationMs: (clip) =>
+                  clip.trimEnd.inMilliseconds.toDouble() -
+                  clip.trimStart.inMilliseconds.toDouble(),
+              getTrimStartMs: (clip) =>
+                  clip.trimStart.inMilliseconds.toDouble(),
+              getTrimEndMs: (clip) => clip.trimEnd.inMilliseconds.toDouble(),
+              getFullDurationMs: (clip) =>
+                  clip.audioDuration.inMilliseconds.toDouble(),
+              getPeaks: (_) => List<double>.filled(32, 0.35, growable: false),
+              onWaveformDetailViewportSettled: onWaveformDetailViewportSettled,
+              getY: (clip) => clip.y,
+              onSelectRow: onSelectRow ?? (_) {},
+              recordingInProgress: isRecording,
+              onToggleExpanded: (_) {},
+              onAddRow: () async {},
+              onAddInstrumentLane: onAddInstrumentLane,
+              onOpenCaptureDeck: onOpenCaptureDeck,
+              onGroupRowsPressed: onGroupRowsPressed,
+              onCancelRowGroupingPressed: onCancelRowGroupingPressed,
+              onInsertRowAbove: (_) async {},
+              onInsertRowBelow: (_) async {},
+              onAddAudioToRow: onAddAudioToRow,
+              onChangeInstrumentLane: onChangeInstrumentLane,
+              onDeleteRow: onDeleteRow ?? (_) async {},
+              onDeleteRows: onDeleteRows,
+              onMoveRow: onMoveRow ?? (_, __) async {},
+              onMoveRows: onMoveRows,
+              onDuplicateRows: onDuplicateRows,
+              onRenameRow: (_, __) async {},
+              onRenameRowGroup: onRenameRowGroup,
+              onSetRowIcon: (_, __) async {},
+              instrumentIconForRow: instrumentIconForRow,
+              onSetRowColor: onSetRowColor,
+              onCreateRowGroup: onCreateRowGroup,
+              onRemoveRowFromGroup: onRemoveRowFromGroup,
+              onToggleRowGroupCollapsed: onToggleRowGroupCollapsed,
+              rowGroupingSelectionMode: rowGroupingSelectionMode,
+              groupingSelectedRows: groupingSelectedRows,
+              onToggleGroupingRowSelection: onToggleGroupingRowSelection,
+              onMoveClipCommit: onMoveClipCommit,
+              onTrimClip: (_, __, ___, {newStartMs}) {},
+              onTrimClipCommit:
+                  onTrimClipCommit ??
+                  (_, __, ___, ____, _____, ______, {newStartMs}) {},
+              transportClockListenable:
+                  transportClockListenable ??
+                  ValueNotifier<Duration>(Duration.zero),
+              onScrubRequested: onScrubRequested ?? (_) {},
+              isPlaying: isPlaying,
+              maxDuration: const Duration(seconds: 30),
+              bpm: bpm,
+              beatsPerBar: beatsPerBar,
+              selectedClipIndex: selectedClipIndex,
+              selectedClipIndices: selectedClipIndices,
+              isRecording: isRecording,
+              recordingRowIndex: recordingRowIndex,
+              recordingStartMs: recordingStartMs,
+              recordingPeaks: recordingPeaks,
+              recordingPeakTimesMs: recordingPeakTimesMs,
+              getRowEffects: (_) async => rowEffects,
+              getRowEffectIds: (_) async => List<String>.generate(
+                rowEffects.length,
+                (index) => 'fx_$index',
+                growable: false,
+              ),
+              getRowEffectBypassState: (_, __) async => false,
+              insertRowEffect: onInsertRowEffect ?? (_, __) async {},
+              removeRowEffect: onRemoveRowEffect ?? (_, __, ___, ____) async {},
+              reorderRowEffects: onReorderRowEffects ?? (_, __, ___) async {},
+              setRowEffectBypassed:
+                  onSetRowEffectBypassed ?? (_, __, ___) async {},
+              getRowPluginParameters: (_, __) async =>
+                  const <Map<String, dynamic>>[],
+              setRowEffectParam:
+                  onSetRowEffectParam ?? (_, __, ___, ____) async {},
+              scanPlugins: () async => const <Map<String, dynamic>>[],
+              setTrackAutomationPoints: (_, __) async {},
+              onAutomationCommit: (_, __, ___) {},
+              setRowGain: onSetRowGain ?? (_, __) async {},
+              onRowGainCommit: onRowGainCommit ?? (_, __, ___) {},
+              muteRow: onMuteRow ?? (_, __) async {},
+              soloRow: onSoloRow ?? (_, __) async {},
+              setRowPan: onSetRowPan ?? (_, __) async {},
+              onRowPanCommit: onRowPanCommit ?? (_, __, ___) {},
+              setClipGain: (_, __) async {},
+              onClipGainCommit: (_, __, ___) {},
+              setClipPitch: (_, __) async {},
+              onClipPitchCommit: (_, __, ___) {},
+              onDisableClipTempoFollow: (_) async {},
+              onAdjustClipToTempo: (_) async {},
+              onStretchClipToTempoPreservePitch: (_) async {},
+              onDetectClipTempoAndSetProjectTempo: (_) async {},
+              onStretchClip: (_, __, {newStartMs}) {},
+              onStretchClipCommit: (_) async {},
+              onCopyClip: onCopyClip ?? (_) {},
+              onCreateSamplerFromClip: onCreateSamplerFromClip,
+              canReplaceSamplerSource: canReplaceSamplerSource,
+              onReplaceSamplerSource: onReplaceSamplerSource,
+              onDeleteClip: onDeleteClip ?? (_) async {},
+              onStartClipLoopPreview: onStartClipLoopPreview,
+              onSeekClipLoopPreview: onSeekClipLoopPreview,
+              onStopClipLoopPreview: onStopClipLoopPreview,
+              hasCopiedClip: hasCopiedClip,
+              canPasteClipAtRow: canPasteClipAtRow,
+              onPasteClipAt: onPasteClipAt ?? (_, __) async => false,
+              onClearCopiedClip: onClearCopiedClip,
+              onCopyClips: onCopyClips,
+              onStepDuplicateClips: onStepDuplicateClips,
+              onDeleteClips: null,
+              onCutClipAt: null,
+              onOpenMidiClip: onOpenMidiClip,
+              onOpenInstrumentUi: onOpenInstrumentUi,
+              canOpenInstrumentUi: canOpenInstrumentUi,
+              onOpenAudioClipOptionsPanel: onOpenAudioClipOptionsPanel,
+              onCreateMidiClipInInstrumentLane:
+                  onCreateMidiClipInInstrumentLane,
+              onStemSeparation: null,
+              onSelectionChanged: onSelectionChanged,
+              onLoopRegionChanged: onLoopRegionChanged,
+              onLoopToggle: onLoopToggle,
+              loopEnabled: loopEnabled,
+              loopStartMs: loopStartMs,
+              loopEndMs: loopEndMs,
+              mode: 'Pro',
+              onPluginParamCommit: onPluginParamCommit,
+              onPresetCommit: null,
+              onRowEffectSelected: onRowEffectSelected,
+              onCopyRowEffects: onCopyRowEffects,
+              onPasteRowEffects: onPasteRowEffects,
+              onClearRowEffects: onClearRowEffects,
+              hasCopiedRowEffects: hasCopiedRowEffects,
+              registerRowFxRefresher: null,
+              registerRowFxPlaybackRefresher: null,
+              onSnapSettingsChanged: onSnapSettingsChanged,
+              onTutorialTimelineScrolled: onTutorialTimelineScrolled,
+              onTutorialTimelineZoomed: onTutorialTimelineZoomed,
+              meters: MeterBus(numRows: rows.length),
+              getRowCompressorMeter: (_, __) async => const <double>[0.0, 0.0],
+              getRowEqWaveform: (_, __, ___) async => const <double>[0.0, 0.0],
+              getRowStereoScope: (_, __, ___) async => const <double>[0.0, 0.0],
+              onExternalSampleDrop: onExternalSampleDrop,
+              onExternalSampleDropToNewRow: onExternalSampleDropToNewRow,
+              onExternalSampleNewRowUnavailable:
+                  onExternalSampleNewRowUnavailable,
+              canCreateRowFromSampleDrop: canCreateRowFromSampleDrop,
+              onExternalSampleDragEntered: null,
+              externalSampleDragActive: false,
+              externalSampleDragPassThrough: externalSampleDragPassThrough,
+              tutorialHighlighter: null,
+              bottomDockInset: bottomDockInset,
+              useTabletDawLayout: useTabletDawLayout,
+              horizontalScrollbarInsets: horizontalScrollbarInsets,
             ),
-          if (sampleDragSource != null)
-            Positioned(left: 8, top: 8, child: sampleDragSource),
+            if (sampleDragSource != null)
+              Positioned(left: 8, top: 8, child: sampleDragSource),
           ],
         ),
       ),
@@ -1159,213 +1189,209 @@ void main() {
     },
   );
 
-  testWidgets(
-    'tablet append ghost stays canvas-only beside the footer',
-    (tester) async {
-      _setTestTargetPlatform(TargetPlatform.macOS);
-      final dragActivity = ValueNotifier<bool>(false);
-      final controller = AudioCanvasTimelineController();
-      try {
-        await tester.pumpWidget(
-          _buildHarness(
-            clips: const <AudioTrack>[],
-            controller: controller,
-            rowsOverride: List<TimelineRow>.generate(
-              8,
-              (index) => TimelineRow(
-                rowId: index + 1,
-                name: 'Track ${index + 1}',
-                iconId: 0,
-              ),
-            ),
-            onMoveClipCommit: (_, __, ___) async {},
-            onExternalSampleDropToNewRow: (_, __) async {},
-            canCreateRowFromSampleDrop: true,
-            useTabletDawLayout: true,
-            externalSampleDragPassThrough: dragActivity,
-            sampleDragSource: buildSampleFileDraggable(
-              data: const SampleDragData(
-                filePath: '/tmp/kick.wav',
-                label: 'kick',
-                duration: Duration(milliseconds: 900),
-              ),
-              feedback: const SizedBox(width: 84, height: 56),
-              childWhenDragging: const SizedBox.shrink(),
-              child: const Padding(
-                padding: EdgeInsets.all(12),
-                child: Text('kick.wav'),
-              ),
-              onDragStarted: () => dragActivity.value = true,
-              onDragEnd: (_) => dragActivity.value = false,
+  testWidgets('tablet append ghost stays canvas-only beside the footer', (
+    tester,
+  ) async {
+    _setTestTargetPlatform(TargetPlatform.macOS);
+    final dragActivity = ValueNotifier<bool>(false);
+    final controller = AudioCanvasTimelineController();
+    try {
+      await tester.pumpWidget(
+        _buildHarness(
+          clips: const <AudioTrack>[],
+          controller: controller,
+          rowsOverride: List<TimelineRow>.generate(
+            8,
+            (index) => TimelineRow(
+              rowId: index + 1,
+              name: 'Track ${index + 1}',
+              iconId: 0,
             ),
           ),
-        );
-        await tester.pumpAndSettle();
+          onMoveClipCommit: (_, __, ___) async {},
+          onExternalSampleDropToNewRow: (_, __) async {},
+          canCreateRowFromSampleDrop: true,
+          useTabletDawLayout: true,
+          externalSampleDragPassThrough: dragActivity,
+          sampleDragSource: buildSampleFileDraggable(
+            data: const SampleDragData(
+              filePath: '/tmp/kick.wav',
+              label: 'kick',
+              duration: Duration(milliseconds: 900),
+            ),
+            feedback: const SizedBox(width: 84, height: 56),
+            childWhenDragging: const SizedBox.shrink(),
+            child: const Padding(
+              padding: EdgeInsets.all(12),
+              child: Text('kick.wav'),
+            ),
+            onDragStarted: () => dragActivity.value = true,
+            onDragEnd: (_) => dragActivity.value = false,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
 
-        final footer = find.byKey(
-          const ValueKey('tablet_footer_group_rows_button'),
-        );
-        expect(footer, findsOneWidget);
-        final timelineScroll = tester.widget<SingleChildScrollView>(
-          find.descendant(
-            of: find.byType(AudioCanvasTimeline),
-            matching: find.byType(SingleChildScrollView),
-          ),
-        );
-        timelineScroll.controller!.jumpTo(
-          timelineScroll.controller!.position.maxScrollExtent,
-        );
-        await tester.pump();
-        final initialScrollOffset = timelineScroll.controller!.offset;
-        final initialFinalRowRect = tester.getRect(
+      final footer = find.byKey(
+        const ValueKey('tablet_footer_group_rows_button'),
+      );
+      expect(footer, findsOneWidget);
+      final timelineScroll = tester.widget<SingleChildScrollView>(
+        find.descendant(
+          of: find.byType(AudioCanvasTimeline),
+          matching: find.byType(SingleChildScrollView),
+        ),
+      );
+      timelineScroll.controller!.jumpTo(
+        timelineScroll.controller!.position.maxScrollExtent,
+      );
+      await tester.pump();
+      final initialScrollOffset = timelineScroll.controller!.offset;
+      final initialFinalRowRect = tester.getRect(
+        find.byKey(const ValueKey('timeline_tablet_row_header_7')),
+      );
+
+      final origin = tester.getTopLeft(find.byType(AudioCanvasTimeline));
+      final gesture = await tester.startGesture(
+        tester.getCenter(find.text('kick.wav')),
+      );
+      await gesture.moveBy(const Offset(24, 16));
+      await tester.pump();
+      await gesture.moveTo(origin + const Offset(500, 80));
+      await tester.pump();
+      await tester.pump();
+
+      final ghost = find.byKey(
+        const ValueKey('timeline_sample_new_row_drop_target'),
+      );
+      final ghostCanvas = find.byKey(
+        const ValueKey('timeline_sample_new_row_ghost_canvas'),
+      );
+      expect(
+        ghost,
+        findsNothing,
+        reason: 'hovering an existing row must not append a preview row',
+      );
+      expect(footer, findsOneWidget);
+      expect(
+        timelineScroll.controller!.offset,
+        closeTo(initialScrollOffset, 0.01),
+        reason: 'starting a drag must not move the existing timeline',
+      );
+      expect(
+        tester.getRect(
           find.byKey(const ValueKey('timeline_tablet_row_header_7')),
-        );
+        ),
+        initialFinalRowRect,
+        reason: 'starting a drag must not shift existing track geometry',
+      );
 
-        final origin = tester.getTopLeft(find.byType(AudioCanvasTimeline));
-        final gesture = await tester.startGesture(
-          tester.getCenter(find.text('kick.wav')),
-        );
-        await gesture.moveBy(const Offset(24, 16));
-        await tester.pump();
-        await gesture.moveTo(origin + const Offset(500, 80));
-        await tester.pump();
-        await tester.pump();
+      final finalRowBottom = tester
+          .getRect(find.byKey(const ValueKey('timeline_tablet_row_header_7')))
+          .bottom;
+      await gesture.moveTo(Offset(origin.dx + 500, finalRowBottom + 10));
+      await tester.pump();
+      await tester.pump();
 
-        final ghost = find.byKey(
-          const ValueKey('timeline_sample_new_row_drop_target'),
-        );
-        final ghostCanvas = find.byKey(
-          const ValueKey('timeline_sample_new_row_ghost_canvas'),
-        );
+      expect(ghost, findsOneWidget);
+      for (var step = 0; step < 6; step += 1) {
+        await gesture.moveBy(const Offset(0, 6));
+        await tester.pump();
         expect(
           ghost,
-          findsNothing,
-          reason: 'hovering an existing row must not append a preview row',
-        );
-        expect(footer, findsOneWidget);
-        expect(
-          timelineScroll.controller!.offset,
-          closeTo(initialScrollOffset, 0.01),
-          reason: 'starting a drag must not move the existing timeline',
-        );
-        expect(
-          tester.getRect(
-            find.byKey(const ValueKey('timeline_tablet_row_header_7')),
-          ),
-          initialFinalRowRect,
-          reason: 'starting a drag must not shift existing track geometry',
-        );
-
-        final finalRowBottom = tester
-            .getRect(find.byKey(const ValueKey('timeline_tablet_row_header_7')))
-            .bottom;
-        await gesture.moveTo(Offset(origin.dx + 500, finalRowBottom + 10));
-        await tester.pump();
-        await tester.pump();
-
-        expect(ghost, findsOneWidget);
-        for (var step = 0; step < 6; step += 1) {
-          await gesture.moveBy(const Offset(0, 6));
-          await tester.pump();
-          expect(
-            ghost,
-            findsOneWidget,
-            reason:
-                'slow downward movement must remain inside the revealed row',
-          );
-        }
-        expect(
-          find.byKey(const ValueKey('timeline_sample_new_row_ghost_header')),
-          findsNothing,
-        );
-        expect(ghostCanvas, findsOneWidget);
-        expect(find.text('+ Audio Row'), findsOneWidget);
-        expect(find.text('+ MIDI Row'), findsOneWidget);
-        expect(
-          find.byKey(const ValueKey('timeline_sample_new_row_ghost_gain')),
-          findsNothing,
-        );
-        expect(
-          find.byKey(const ValueKey('timeline_sample_new_row_ghost_ms')),
-          findsNothing,
-        );
-        expect(
-          find.byKey(const ValueKey('timeline_sample_new_row_drop_preview')),
           findsOneWidget,
-          reason: 'the clip is highlighted only inside the append target',
+          reason: 'slow downward movement must remain inside the revealed row',
         );
-        final ghostCanvasBox = tester.widget<DecoratedBox>(
-          find.descendant(of: ghostCanvas, matching: find.byType(DecoratedBox)),
-        );
-        final ghostCanvasDecoration = ghostCanvasBox.decoration as BoxDecoration;
-        expect(
-          ghostCanvasDecoration.color,
-          isNot(const Color(0x946EE7B7)),
-          reason: 'the row stays neutral; green belongs only to the clip',
-        );
-        final previewBox = tester.widget<DecoratedBox>(
-          find.descendant(
-            of: find.byKey(
-              const ValueKey('timeline_sample_new_row_drop_preview'),
-            ),
-            matching: find.byType(DecoratedBox),
-          ),
-        );
-        expect(
-          (previewBox.decoration as BoxDecoration).color,
-          const Color(0x946EE7B7),
-        );
-
-        final ghostRect = tester.getRect(ghost);
-        final canvasRect = tester.getRect(ghostCanvas);
-        expect(canvasRect.top, ghostRect.top);
-        expect(canvasRect.height, ghostRect.height);
-        expect(
-          canvasRect.left,
-          tester
-              .getRect(
-                find.byKey(const ValueKey('timeline_tablet_row_header_7')),
-              )
-              .right,
-          reason: 'the ghost must leave the header/footer controls untouched',
-        );
-        expect(
-          timelineScroll.controller!.offset,
-          closeTo(initialScrollOffset, 0.01),
-          reason: 'revealing the ghost must not scroll the timeline',
-        );
-        expect(
-          tester.getRect(
-            find.byKey(const ValueKey('timeline_tablet_row_header_7')),
-          ),
-          initialFinalRowRect,
-          reason: 'revealing the ghost must not shift existing tracks',
-        );
-        expect(
-          controller.placementForExternalSampleDrop(
-            Offset(canvasRect.center.dx, ghostRect.bottom + 45),
-            allowNewRow: true,
-          ),
-          isNull,
-          reason: 'the reveal handoff must not accept a second invisible row',
-        );
-
-        dragActivity.value = false;
-        await tester.pump();
-        await tester.pump();
-        expect(ghost, findsNothing);
-        expect(footer, findsOneWidget);
-        expect(
-          timelineScroll.controller!.offset,
-          closeTo(initialScrollOffset, 0.01),
-        );
-        await gesture.cancel();
-      } finally {
-        dragActivity.dispose();
-        _setTestTargetPlatform(null);
       }
-    },
-  );
+      expect(
+        find.byKey(const ValueKey('timeline_sample_new_row_ghost_header')),
+        findsNothing,
+      );
+      expect(ghostCanvas, findsOneWidget);
+      expect(find.text('+ Audio Row'), findsOneWidget);
+      expect(find.text('+ MIDI Row'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('timeline_sample_new_row_ghost_gain')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('timeline_sample_new_row_ghost_ms')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('timeline_sample_new_row_drop_preview')),
+        findsOneWidget,
+        reason: 'the clip is highlighted only inside the append target',
+      );
+      final ghostCanvasBox = tester.widget<DecoratedBox>(
+        find.descendant(of: ghostCanvas, matching: find.byType(DecoratedBox)),
+      );
+      final ghostCanvasDecoration = ghostCanvasBox.decoration as BoxDecoration;
+      expect(
+        ghostCanvasDecoration.color,
+        isNot(const Color(0x946EE7B7)),
+        reason: 'the row stays neutral; green belongs only to the clip',
+      );
+      final previewBox = tester.widget<DecoratedBox>(
+        find.descendant(
+          of: find.byKey(
+            const ValueKey('timeline_sample_new_row_drop_preview'),
+          ),
+          matching: find.byType(DecoratedBox),
+        ),
+      );
+      expect(
+        (previewBox.decoration as BoxDecoration).color,
+        const Color(0x946EE7B7),
+      );
+
+      final ghostRect = tester.getRect(ghost);
+      final canvasRect = tester.getRect(ghostCanvas);
+      expect(canvasRect.top, ghostRect.top);
+      expect(canvasRect.height, ghostRect.height);
+      expect(
+        canvasRect.left,
+        tester
+            .getRect(find.byKey(const ValueKey('timeline_tablet_row_header_7')))
+            .right,
+        reason: 'the ghost must leave the header/footer controls untouched',
+      );
+      expect(
+        timelineScroll.controller!.offset,
+        closeTo(initialScrollOffset, 0.01),
+        reason: 'revealing the ghost must not scroll the timeline',
+      );
+      expect(
+        tester.getRect(
+          find.byKey(const ValueKey('timeline_tablet_row_header_7')),
+        ),
+        initialFinalRowRect,
+        reason: 'revealing the ghost must not shift existing tracks',
+      );
+      expect(
+        controller.placementForExternalSampleDrop(
+          Offset(canvasRect.center.dx, ghostRect.bottom + 45),
+          allowNewRow: true,
+        ),
+        isNull,
+        reason: 'the reveal handoff must not accept a second invisible row',
+      );
+
+      dragActivity.value = false;
+      await tester.pump();
+      await tester.pump();
+      expect(ghost, findsNothing);
+      expect(footer, findsOneWidget);
+      expect(
+        timelineScroll.controller!.offset,
+        closeTo(initialScrollOffset, 0.01),
+      );
+      await gesture.cancel();
+    } finally {
+      dragActivity.dispose();
+      _setTestTargetPlatform(null);
+    }
+  });
 
   testWidgets('unavailable append ghost reports row-limit feedback', (
     tester,
@@ -1473,121 +1499,112 @@ void main() {
     }
   });
 
-  testWidgets(
-    'large timeline mounts and paints only the visible working set',
-    (tester) async {
-      _setTestTargetPlatform(TargetPlatform.macOS);
-      final timelineController = AudioCanvasTimelineController();
-      try {
-        final rows = List<TimelineRow>.generate(500, (index) {
-          final instrument = index.isOdd;
-          return TimelineRow(
-            rowId: index + 1,
-            name: 'Track ${index + 1}',
-            iconId: instrument ? 1 : 0,
-            kind: instrument
-                ? TimelineRowKind.instrument
-                : TimelineRowKind.audio,
-            instrumentId: instrument ? 'piano' : '',
-            instrumentName: instrument ? 'Piano' : '',
-          );
-        });
-        final clips = await Future.wait<AudioTrack>(
-          List<Future<AudioTrack>>.generate(1000, (index) {
-            final row = index ~/ 2;
-            return row.isOdd
-                ? _buildMidiClip(row: row, rowId: row + 1)
-                : _buildClip(
-                    row: row,
-                    rowId: row + 1,
-                    engineClipId: index + 1,
-                  );
-          }),
+  testWidgets('large timeline mounts and paints only the visible working set', (
+    tester,
+  ) async {
+    _setTestTargetPlatform(TargetPlatform.macOS);
+    final timelineController = AudioCanvasTimelineController();
+    try {
+      final rows = List<TimelineRow>.generate(500, (index) {
+        final instrument = index.isOdd;
+        return TimelineRow(
+          rowId: index + 1,
+          name: 'Track ${index + 1}',
+          iconId: instrument ? 1 : 0,
+          kind: instrument ? TimelineRowKind.instrument : TimelineRowKind.audio,
+          instrumentId: instrument ? 'piano' : '',
+          instrumentName: instrument ? 'Piano' : '',
         );
-        for (int index = 0; index < clips.length; index++) {
-          clips[index].offset = (index / (clips.length - 1)) * 27000.0;
-        }
-
-        await tester.pumpWidget(
-          _buildHarness(
-            clips: clips,
-            controller: timelineController,
-            rowsOverride: rows,
-            onMoveClipCommit: (_, __, ___) async {},
-          ),
-        );
-        await tester.pumpAndSettle();
-
-        final verticalController = _timelineVerticalScrollController(tester);
-        expect(verticalController.position.maxScrollExtent, greaterThan(39000));
-        expect(
-          find.byKey(const ValueKey('timeline_row_header_0')),
-          findsOneWidget,
-        );
-        expect(_mountedTimelineRowHeaderCount(tester), lessThanOrEqualTo(16));
-        expect(_paintedTimelineRows(tester), <int>[0, 1, 2, 3, 4, 5, 6, 7, 8]);
-        expect(_paintedTimelineClipIndices(tester), contains(0));
-        expect(
-          _paintedTimelineClipIndices(tester).length,
-          lessThanOrEqualTo(18),
-        );
-
-        verticalController.jumpTo(250 * 80.0);
-        await _jumpTimelineHorizontallyTo(
-          tester,
-          timelineController,
-          clips[500].offset - 3000.0,
-        );
-        await tester.pump();
-
-        expect(
-          find.byKey(const ValueKey('timeline_row_header_250')),
-          findsOneWidget,
-        );
-        expect(
-          find.byKey(const ValueKey('timeline_row_header_0')),
-          findsNothing,
-        );
-        expect(_mountedTimelineRowHeaderCount(tester), lessThanOrEqualTo(16));
-        expect(
-          _paintedTimelineRows(tester),
-          <int>[248, 249, 250, 251, 252, 253, 254, 255, 256, 257, 258],
-        );
-        expect(_paintedTimelineClipIndices(tester), contains(500));
-        expect(
-          _paintedTimelineClipIndices(tester).length,
-          lessThanOrEqualTo(22),
-        );
-
-        verticalController.jumpTo(499 * 80.0);
-        await _jumpTimelineHorizontallyTo(
-          tester,
-          timelineController,
-          clips[999].offset - 3000.0,
-        );
-        await tester.pump();
-
-        expect(
-          find.byKey(const ValueKey('timeline_row_header_499')),
-          findsOneWidget,
-        );
-        expect(_mountedTimelineRowHeaderCount(tester), lessThanOrEqualTo(16));
-        expect(_paintedTimelineRows(tester), <int>[497, 498, 499]);
-        expect(_paintedTimelineClipIndices(tester), contains(999));
-        expect(
-          _paintedTimelineClipIndices(tester).length,
-          lessThanOrEqualTo(6),
-        );
-      } finally {
-        await tester.pumpWidget(const SizedBox.shrink());
-        timelineController.dispose();
-        _setTestTargetPlatform(null);
+      });
+      final clips = await Future.wait<AudioTrack>(
+        List<Future<AudioTrack>>.generate(1000, (index) {
+          final row = index ~/ 2;
+          return row.isOdd
+              ? _buildMidiClip(row: row, rowId: row + 1)
+              : _buildClip(row: row, rowId: row + 1, engineClipId: index + 1);
+        }),
+      );
+      for (int index = 0; index < clips.length; index++) {
+        clips[index].offset = (index / (clips.length - 1)) * 27000.0;
       }
-    },
-  );
 
-  testWidgets('mobile timeline pan seeks only after the gesture ends',
-      (tester) async {
+      await tester.pumpWidget(
+        _buildHarness(
+          clips: clips,
+          controller: timelineController,
+          rowsOverride: rows,
+          onMoveClipCommit: (_, __, ___) async {},
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final verticalController = _timelineVerticalScrollController(tester);
+      expect(verticalController.position.maxScrollExtent, greaterThan(39000));
+      expect(
+        find.byKey(const ValueKey('timeline_row_header_0')),
+        findsOneWidget,
+      );
+      expect(_mountedTimelineRowHeaderCount(tester), lessThanOrEqualTo(16));
+      expect(_paintedTimelineRows(tester), <int>[0, 1, 2, 3, 4, 5, 6, 7, 8]);
+      expect(_paintedTimelineClipIndices(tester), contains(0));
+      expect(_paintedTimelineClipIndices(tester).length, lessThanOrEqualTo(18));
+
+      verticalController.jumpTo(250 * 80.0);
+      await _jumpTimelineHorizontallyTo(
+        tester,
+        timelineController,
+        clips[500].offset - 3000.0,
+      );
+      await tester.pump();
+
+      expect(
+        find.byKey(const ValueKey('timeline_row_header_250')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('timeline_row_header_0')), findsNothing);
+      expect(_mountedTimelineRowHeaderCount(tester), lessThanOrEqualTo(16));
+      expect(_paintedTimelineRows(tester), <int>[
+        248,
+        249,
+        250,
+        251,
+        252,
+        253,
+        254,
+        255,
+        256,
+        257,
+        258,
+      ]);
+      expect(_paintedTimelineClipIndices(tester), contains(500));
+      expect(_paintedTimelineClipIndices(tester).length, lessThanOrEqualTo(22));
+
+      verticalController.jumpTo(499 * 80.0);
+      await _jumpTimelineHorizontallyTo(
+        tester,
+        timelineController,
+        clips[999].offset - 3000.0,
+      );
+      await tester.pump();
+
+      expect(
+        find.byKey(const ValueKey('timeline_row_header_499')),
+        findsOneWidget,
+      );
+      expect(_mountedTimelineRowHeaderCount(tester), lessThanOrEqualTo(16));
+      expect(_paintedTimelineRows(tester), <int>[497, 498, 499]);
+      expect(_paintedTimelineClipIndices(tester), contains(999));
+      expect(_paintedTimelineClipIndices(tester).length, lessThanOrEqualTo(6));
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      timelineController.dispose();
+      _setTestTargetPlatform(null);
+    }
+  });
+
+  testWidgets('mobile timeline pan seeks only after the gesture ends', (
+    tester,
+  ) async {
     _setTestTargetPlatform(TargetPlatform.android);
     try {
       final scrubs = <double>[];
@@ -1622,8 +1639,9 @@ void main() {
     }
   });
 
-  testWidgets('tablet long-press enters touch multi-select mode',
-      (tester) async {
+  testWidgets('tablet long-press enters touch multi-select mode', (
+    tester,
+  ) async {
     _setTestTargetPlatform(TargetPlatform.android);
     try {
       final first = await _buildClip();
@@ -1640,9 +1658,7 @@ void main() {
             moveCommits.add(clipIndex);
           },
           onSelectionChanged: (selectedClipIndices, _, __) {
-            selectionSnapshots.add(
-              selectedClipIndices.toList(growable: false),
-            );
+            selectionSnapshots.add(selectedClipIndices.toList(growable: false));
           },
         ),
       );
@@ -1668,304 +1684,322 @@ void main() {
   });
 
   testWidgets(
-      'tablet long-press box selects and highlights clips from the bottom',
-      (tester) async {
-    _setTestTargetPlatform(TargetPlatform.android);
-    try {
-      final top = await _buildClip(row: 0, rowId: 1, engineClipId: 1);
-      final bottom = await _buildClip(row: 1, rowId: 2, engineClipId: 2);
-      final selectionSnapshots = <List<int>>[];
-      const tabletRowHeight = 84.0;
+    'tablet long-press box selects and highlights clips from the bottom',
+    (tester) async {
+      _setTestTargetPlatform(TargetPlatform.android);
+      try {
+        final top = await _buildClip(row: 0, rowId: 1, engineClipId: 1);
+        final bottom = await _buildClip(row: 1, rowId: 2, engineClipId: 2);
+        final selectionSnapshots = <List<int>>[];
+        const tabletRowHeight = 102.0;
 
-      await tester.pumpWidget(
-        _buildHarness(
-          clips: <AudioTrack>[top, bottom],
-          rowsOverride: <TimelineRow>[
-            TimelineRow(rowId: 1, name: 'Track 1', iconId: 0),
-            TimelineRow(rowId: 2, name: 'Track 2', iconId: 0),
-          ],
-          useTabletDawLayout: true,
-          onMoveClipCommit: (_, __, ___) async {},
-          onSelectionChanged: (selectedClipIndices, _, __) {
-            selectionSnapshots.add(
-              selectedClipIndices.toList(growable: false),
-            );
-          },
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      final bottomCenter = _clipCenter(
-        tester,
-        row: 1,
-        rowHeight: tabletRowHeight,
-      );
-      final topCenter = _clipCenter(
-        tester,
-        row: 0,
-        rowHeight: tabletRowHeight,
-      );
-
-      final upGesture = await tester.startGesture(bottomCenter);
-      await tester.pump(kLongPressTimeout + kPressTimeout);
-      await tester.pump();
-      expect(
-        selectionSnapshots.where((snapshot) => snapshot.contains(1)),
-        isNotEmpty,
-        reason: 'starting clip must stay selected when the box begins',
-      );
-
-      await upGesture.moveTo(topCenter);
-      await tester.pump();
-      expect(selectionSnapshots.last, <int>[0, 1]);
-
-      await upGesture.up();
-      await tester.pumpAndSettle();
-      expect(selectionSnapshots.last, <int>[0, 1]);
-
-      selectionSnapshots.clear();
-      final downGesture = await tester.startGesture(topCenter);
-      await tester.pump(kLongPressTimeout + kPressTimeout);
-      await tester.pump();
-      await downGesture.moveTo(bottomCenter);
-      await tester.pump();
-      expect(selectionSnapshots.last, <int>[0, 1]);
-      await downGesture.up();
-      await tester.pumpAndSettle();
-    } finally {
-      _setTestTargetPlatform(null);
-    }
-  });
-
-  testWidgets(
-      'mobile long-press ring and box stay on the finger after vertical scroll',
-      (tester) async {
-    _setTestTargetPlatform(TargetPlatform.iOS);
-    try {
-      const rowCount = 8;
-      const rowHeight = 80.0;
-      const scrollOffset = 120.0;
-      final rows = List<TimelineRow>.generate(
-        rowCount,
-        (index) => TimelineRow(
-          rowId: index + 1,
-          name: 'Track ${index + 1}',
-          iconId: 0,
-        ),
-      );
-      final bottom = await _buildClip(row: 4, rowId: 5, engineClipId: 5);
-      final selectionSnapshots = <List<int>>[];
-
-      await tester.pumpWidget(
-        _buildHarness(
-          clips: <AudioTrack>[bottom],
-          rowsOverride: rows,
-          onMoveClipCommit: (_, __, ___) async {},
-          onSelectionChanged: (selectedClipIndices, _, __) {
-            selectionSnapshots.add(
-              selectedClipIndices.toList(growable: false),
-            );
-          },
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      final verticalController = _timelineVerticalScrollController(tester);
-      expect(verticalController.position.maxScrollExtent, greaterThan(scrollOffset));
-      verticalController.jumpTo(scrollOffset);
-      await tester.pumpAndSettle();
-
-      final press = _visibleClipCenter(
-        tester,
-        row: 4,
-        rowHeight: rowHeight,
-      );
-      final gesture = await tester.startGesture(press);
-      await tester.pump(kLongPressTimeout + kPressTimeout);
-      await tester.pump();
-
-      expect(
-        selectionSnapshots.where((snapshot) => snapshot.contains(0)),
-        isNotEmpty,
-        reason: 'starting clip must stay selected when the box begins',
-      );
-      expect(
-        tester.getCenter(find.byKey(const ValueKey('timeline_selection_arm_ring'))).dy,
-        closeTo(press.dy, 2.0),
-      );
-
-      await gesture.moveBy(const Offset(24.0, 24.0));
-      await tester.pump();
-      expect(
-        tester.getTopLeft(find.byKey(const ValueKey('timeline_selection_box'))).dy,
-        closeTo(press.dy, 2.0),
-      );
-      expect(selectionSnapshots.last, <int>[0]);
-
-      await gesture.up();
-      await tester.pumpAndSettle();
-    } finally {
-      _setTestTargetPlatform(null);
-    }
-  });
-
-  testWidgets(
-      'mobile long-press ring stays on the finger after closing an effects row',
-      (tester) async {
-    _setTestTargetPlatform(TargetPlatform.iOS);
-    try {
-      final controller = AudioCanvasTimelineController();
-      const rowCount = 8;
-      const rowHeight = 80.0;
-      final rows = List<TimelineRow>.generate(
-        rowCount,
-        (index) => TimelineRow(
-          rowId: index + 1,
-          name: 'Track ${index + 1}',
-          iconId: 0,
-        ),
-      );
-      final bottom = await _buildClip(row: 6, rowId: 7, engineClipId: 7);
-      final selectionSnapshots = <List<int>>[];
-
-      await tester.pumpWidget(
-        _buildHarness(
-          clips: <AudioTrack>[bottom],
-          controller: controller,
-          rowsOverride: rows,
-          rowEffects: const <String>['EQ'],
-          onMoveClipCommit: (_, __, ___) async {},
-          onSelectionChanged: (selectedClipIndices, _, __) {
-            selectionSnapshots.add(
-              selectedClipIndices.toList(growable: false),
-            );
-          },
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      controller.ensureRowExpanded(0, tab: 1);
-      await tester.pumpAndSettle();
-      final effectsPanel = tester.widget<RowEffectsPanel>(
-        find.byType(RowEffectsPanel),
-      );
-      effectsPanel.onHeightChanged(800.0);
-      await tester.pumpAndSettle();
-      controller.collapseExpandedRows();
-      await tester.pumpAndSettle();
-
-      final press = _visibleClipCenter(
-        tester,
-        row: 6,
-        rowHeight: rowHeight,
-      );
-      final gesture = await tester.startGesture(press);
-      await tester.pump(kLongPressTimeout + kPressTimeout);
-      await tester.pump();
-
-      expect(
-        selectionSnapshots.where((snapshot) => snapshot.contains(0)),
-        isNotEmpty,
-        reason: 'starting clip must stay selected when the box begins',
-      );
-      expect(
-        tester.getCenter(find.byKey(const ValueKey('timeline_selection_arm_ring'))).dy,
-        closeTo(press.dy, 2.0),
-      );
-
-      await gesture.moveBy(const Offset(24.0, 24.0));
-      await tester.pump();
-      expect(
-        tester.getTopLeft(find.byKey(const ValueKey('timeline_selection_box'))).dy,
-        closeTo(press.dy, 2.0),
-      );
-      expect(selectionSnapshots.last, <int>[0]);
-
-      await gesture.up();
-      await tester.pumpAndSettle();
-    } finally {
-      _setTestTargetPlatform(null);
-    }
-  });
-
-  testWidgets('desktop and tablet row scaling keeps its default and reaches 150%',
-      (tester) async {
-    _setTestTargetPlatform(TargetPlatform.macOS);
-    final semantics = tester.ensureSemantics();
-    try {
-      final clip = await _buildClip();
-      await tester.pumpWidget(
-        _buildHarness(
-          clips: <AudioTrack>[clip],
-          useTabletDawLayout: true,
-          onMoveClipCommit: (_, __, ___) async {},
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      final rowHeader =
-          find.byKey(const ValueKey('timeline_tablet_row_header_0'));
-      final heightControl = find.bySemanticsLabel('Rows scrollbar and height');
-      final semanticsHeightControl =
-          find.semantics.byLabel('Rows scrollbar and height');
-      expect(tester.getSize(rowHeader).height, 84.0);
-      expect(tester.getSemantics(heightControl).value, '100%');
-
-      for (var i = 0; i < 8; i++) {
-        tester.semantics.increase(semanticsHeightControl);
+        await tester.pumpWidget(
+          _buildHarness(
+            clips: <AudioTrack>[top, bottom],
+            rowsOverride: <TimelineRow>[
+              TimelineRow(rowId: 1, name: 'Track 1', iconId: 0),
+              TimelineRow(rowId: 2, name: 'Track 2', iconId: 0),
+            ],
+            useTabletDawLayout: true,
+            onMoveClipCommit: (_, __, ___) async {},
+            onSelectionChanged: (selectedClipIndices, _, __) {
+              selectionSnapshots.add(
+                selectedClipIndices.toList(growable: false),
+              );
+            },
+          ),
+        );
         await tester.pumpAndSettle();
-      }
 
-      expect(tester.getSize(rowHeader).height, 126.0);
-      expect(tester.getSemantics(heightControl).value, '150%');
-    } finally {
-      semantics.dispose();
-      _setTestTargetPlatform(null);
-    }
-  });
+        final bottomCenter = _clipCenter(
+          tester,
+          row: 1,
+          rowHeight: tabletRowHeight,
+        );
+        final topCenter = _clipCenter(
+          tester,
+          row: 0,
+          rowHeight: tabletRowHeight,
+        );
+
+        final upGesture = await tester.startGesture(bottomCenter);
+        await tester.pump(kLongPressTimeout + kPressTimeout);
+        await tester.pump();
+        expect(
+          selectionSnapshots.where((snapshot) => snapshot.contains(1)),
+          isNotEmpty,
+          reason: 'starting clip must stay selected when the box begins',
+        );
+
+        await upGesture.moveTo(topCenter);
+        await tester.pump();
+        expect(selectionSnapshots.last, <int>[0, 1]);
+
+        await upGesture.up();
+        await tester.pumpAndSettle();
+        expect(selectionSnapshots.last, <int>[0, 1]);
+
+        selectionSnapshots.clear();
+        final downGesture = await tester.startGesture(topCenter);
+        await tester.pump(kLongPressTimeout + kPressTimeout);
+        await tester.pump();
+        await downGesture.moveTo(bottomCenter);
+        await tester.pump();
+        expect(selectionSnapshots.last, <int>[0, 1]);
+        await downGesture.up();
+        await tester.pumpAndSettle();
+      } finally {
+        _setTestTargetPlatform(null);
+      }
+    },
+  );
 
   testWidgets(
-      'minimum tablet rail thumb keeps a centre grip for vertical scrolling',
-      (tester) async {
-    _setTestTargetPlatform(TargetPlatform.macOS);
-    try {
-      final rows = _namedTrackRows(500);
-      await tester.pumpWidget(
-        _buildHarness(
-          clips: const <AudioTrack>[],
-          rowsOverride: rows,
-          useTabletDawLayout: true,
-          onMoveClipCommit: (_, __, ___) async {},
-        ),
-      );
-      await tester.pumpAndSettle();
+    'mobile long-press ring and box stay on the finger after vertical scroll',
+    (tester) async {
+      _setTestTargetPlatform(TargetPlatform.iOS);
+      try {
+        const rowCount = 8;
+        const rowHeight = 80.0;
+        const scrollOffset = 120.0;
+        final rows = List<TimelineRow>.generate(
+          rowCount,
+          (index) => TimelineRow(
+            rowId: index + 1,
+            name: 'Track ${index + 1}',
+            iconId: 0,
+          ),
+        );
+        final bottom = await _buildClip(row: 4, rowId: 5, engineClipId: 5);
+        final selectionSnapshots = <List<int>>[];
 
-      final rail = find.bySemanticsLabel('Rows scrollbar and height');
-      final railRect = tester.getRect(rail);
-      final verticalController = _timelineVerticalScrollController(tester);
-      final initialRowHeightValue = tester.getSemantics(rail).value;
+        await tester.pumpWidget(
+          _buildHarness(
+            clips: <AudioTrack>[bottom],
+            rowsOverride: rows,
+            onMoveClipCommit: (_, __, ___) async {},
+            onSelectionChanged: (selectedClipIndices, _, __) {
+              selectionSnapshots.add(
+                selectedClipIndices.toList(growable: false),
+              );
+            },
+          ),
+        );
+        await tester.pumpAndSettle();
 
-      // With 500 rows the thumb is clamped to its 44 px minimum. Its centre
-      // must drag the viewport, not be claimed by either resize end cap.
-      final gesture = await tester.startGesture(
-        railRect.topLeft + Offset(railRect.width / 2.0, 22.0),
-      );
-      await gesture.moveBy(const Offset(0.0, 40.0));
-      await tester.pump();
-      await gesture.moveBy(const Offset(0.0, 40.0));
-      await tester.pump();
-      await gesture.up();
-      await tester.pumpAndSettle();
+        final verticalController = _timelineVerticalScrollController(tester);
+        expect(
+          verticalController.position.maxScrollExtent,
+          greaterThan(scrollOffset),
+        );
+        verticalController.jumpTo(scrollOffset);
+        await tester.pumpAndSettle();
 
-      expect(verticalController.offset, greaterThan(0.0));
-      expect(tester.getSemantics(rail).value, initialRowHeightValue);
-    } finally {
-      _setTestTargetPlatform(null);
-    }
-  });
+        final press = _visibleClipCenter(tester, row: 4, rowHeight: rowHeight);
+        final gesture = await tester.startGesture(press);
+        await tester.pump(kLongPressTimeout + kPressTimeout);
+        await tester.pump();
 
-  testWidgets('minimum tablet rail thumb keeps its resize end caps',
-      (tester) async {
+        expect(
+          selectionSnapshots.where((snapshot) => snapshot.contains(0)),
+          isNotEmpty,
+          reason: 'starting clip must stay selected when the box begins',
+        );
+        expect(
+          tester
+              .getCenter(
+                find.byKey(const ValueKey('timeline_selection_arm_ring')),
+              )
+              .dy,
+          closeTo(press.dy, 2.0),
+        );
+
+        await gesture.moveBy(const Offset(24.0, 24.0));
+        await tester.pump();
+        expect(
+          tester
+              .getTopLeft(find.byKey(const ValueKey('timeline_selection_box')))
+              .dy,
+          closeTo(press.dy, 2.0),
+        );
+        expect(selectionSnapshots.last, <int>[0]);
+
+        await gesture.up();
+        await tester.pumpAndSettle();
+      } finally {
+        _setTestTargetPlatform(null);
+      }
+    },
+  );
+
+  testWidgets(
+    'mobile long-press ring stays on the finger after closing an effects row',
+    (tester) async {
+      _setTestTargetPlatform(TargetPlatform.iOS);
+      try {
+        final controller = AudioCanvasTimelineController();
+        const rowCount = 8;
+        const rowHeight = 80.0;
+        final rows = List<TimelineRow>.generate(
+          rowCount,
+          (index) => TimelineRow(
+            rowId: index + 1,
+            name: 'Track ${index + 1}',
+            iconId: 0,
+          ),
+        );
+        final bottom = await _buildClip(row: 6, rowId: 7, engineClipId: 7);
+        final selectionSnapshots = <List<int>>[];
+
+        await tester.pumpWidget(
+          _buildHarness(
+            clips: <AudioTrack>[bottom],
+            controller: controller,
+            rowsOverride: rows,
+            rowEffects: const <String>['EQ'],
+            onMoveClipCommit: (_, __, ___) async {},
+            onSelectionChanged: (selectedClipIndices, _, __) {
+              selectionSnapshots.add(
+                selectedClipIndices.toList(growable: false),
+              );
+            },
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        controller.ensureRowExpanded(0, tab: 1);
+        await tester.pumpAndSettle();
+        final effectsPanel = tester.widget<RowEffectsPanel>(
+          find.byType(RowEffectsPanel),
+        );
+        effectsPanel.onHeightChanged(800.0);
+        await tester.pumpAndSettle();
+        controller.collapseExpandedRows();
+        await tester.pumpAndSettle();
+
+        final press = _visibleClipCenter(tester, row: 6, rowHeight: rowHeight);
+        final gesture = await tester.startGesture(press);
+        await tester.pump(kLongPressTimeout + kPressTimeout);
+        await tester.pump();
+
+        expect(
+          selectionSnapshots.where((snapshot) => snapshot.contains(0)),
+          isNotEmpty,
+          reason: 'starting clip must stay selected when the box begins',
+        );
+        expect(
+          tester
+              .getCenter(
+                find.byKey(const ValueKey('timeline_selection_arm_ring')),
+              )
+              .dy,
+          closeTo(press.dy, 2.0),
+        );
+
+        await gesture.moveBy(const Offset(24.0, 24.0));
+        await tester.pump();
+        expect(
+          tester
+              .getTopLeft(find.byKey(const ValueKey('timeline_selection_box')))
+              .dy,
+          closeTo(press.dy, 2.0),
+        );
+        expect(selectionSnapshots.last, <int>[0]);
+
+        await gesture.up();
+        await tester.pumpAndSettle();
+      } finally {
+        _setTestTargetPlatform(null);
+      }
+    },
+  );
+
+  testWidgets(
+    'desktop and tablet row scaling keeps its default and reaches 150%',
+    (tester) async {
+      _setTestTargetPlatform(TargetPlatform.macOS);
+      final semantics = tester.ensureSemantics();
+      try {
+        final clip = await _buildClip();
+        await tester.pumpWidget(
+          _buildHarness(
+            clips: <AudioTrack>[clip],
+            useTabletDawLayout: true,
+            onMoveClipCommit: (_, __, ___) async {},
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final rowHeader = find.byKey(
+          const ValueKey('timeline_tablet_row_header_0'),
+        );
+        final heightControl = find.bySemanticsLabel(
+          'Rows scrollbar and height',
+        );
+        final semanticsHeightControl = find.semantics.byLabel(
+          'Rows scrollbar and height',
+        );
+        expect(tester.getSize(rowHeader).height, 102.0);
+        expect(tester.getSemantics(heightControl).value, '100%');
+
+        for (var i = 0; i < 8; i++) {
+          tester.semantics.increase(semanticsHeightControl);
+          await tester.pumpAndSettle();
+        }
+
+        expect(tester.getSize(rowHeader).height, 153.0);
+        expect(tester.getSemantics(heightControl).value, '150%');
+      } finally {
+        semantics.dispose();
+        _setTestTargetPlatform(null);
+      }
+    },
+  );
+
+  testWidgets(
+    'minimum tablet rail thumb keeps a centre grip for vertical scrolling',
+    (tester) async {
+      _setTestTargetPlatform(TargetPlatform.macOS);
+      try {
+        final rows = _namedTrackRows(500);
+        await tester.pumpWidget(
+          _buildHarness(
+            clips: const <AudioTrack>[],
+            rowsOverride: rows,
+            useTabletDawLayout: true,
+            onMoveClipCommit: (_, __, ___) async {},
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final rail = find.bySemanticsLabel('Rows scrollbar and height');
+        final railRect = tester.getRect(rail);
+        final verticalController = _timelineVerticalScrollController(tester);
+        final initialRowHeightValue = tester.getSemantics(rail).value;
+
+        // With 500 rows the thumb is clamped to its 44 px minimum. Its centre
+        // must drag the viewport, not be claimed by either resize end cap.
+        final gesture = await tester.startGesture(
+          railRect.topLeft + Offset(railRect.width / 2.0, 22.0),
+        );
+        await gesture.moveBy(const Offset(0.0, 40.0));
+        await tester.pump();
+        await gesture.moveBy(const Offset(0.0, 40.0));
+        await tester.pump();
+        await gesture.up();
+        await tester.pumpAndSettle();
+
+        expect(verticalController.offset, greaterThan(0.0));
+        expect(tester.getSemantics(rail).value, initialRowHeightValue);
+      } finally {
+        _setTestTargetPlatform(null);
+      }
+    },
+  );
+
+  testWidgets('minimum tablet rail thumb keeps its resize end caps', (
+    tester,
+  ) async {
     _setTestTargetPlatform(TargetPlatform.macOS);
     try {
       await tester.pumpWidget(
@@ -2000,8 +2034,9 @@ void main() {
     }
   });
 
-  testWidgets('swiping an unselected clip does not select or move it',
-      (tester) async {
+  testWidgets('swiping an unselected clip does not select or move it', (
+    tester,
+  ) async {
     final clips = <AudioTrack>[await _buildClip()];
     final moveCommits = <double>[];
     final selectionSnapshots = <List<int>>[];
@@ -2013,9 +2048,7 @@ void main() {
           moveCommits.add(newStartMs);
         },
         onSelectionChanged: (selectedClipIndices, _, __) {
-          selectionSnapshots.add(
-            selectedClipIndices.toList(growable: false),
-          );
+          selectionSnapshots.add(selectedClipIndices.toList(growable: false));
         },
       ),
     );
@@ -2032,8 +2065,9 @@ void main() {
     );
   });
 
-  testWidgets('clips require tap selection before a drag begins',
-      (tester) async {
+  testWidgets('clips require tap selection before a drag begins', (
+    tester,
+  ) async {
     final clips = <AudioTrack>[await _buildClip()];
     final moveCommits = <double>[];
     final selectionSnapshots = <List<int>>[];
@@ -2045,9 +2079,7 @@ void main() {
           moveCommits.add(newStartMs);
         },
         onSelectionChanged: (selectedClipIndices, _, __) {
-          selectionSnapshots.add(
-            selectedClipIndices.toList(growable: false),
-          );
+          selectionSnapshots.add(selectedClipIndices.toList(growable: false));
         },
       ),
     );
@@ -2067,8 +2099,9 @@ void main() {
     expect(moveCommits, hasLength(1));
   });
 
-  testWidgets('desktop mouse drag picks up an unselected clip immediately',
-      (tester) async {
+  testWidgets('desktop mouse drag picks up an unselected clip immediately', (
+    tester,
+  ) async {
     final clips = <AudioTrack>[await _buildClip()];
     final moveCommits = <double>[];
     final selectionSnapshots = <List<int>>[];
@@ -2080,9 +2113,7 @@ void main() {
           moveCommits.add(newStartMs);
         },
         onSelectionChanged: (selectedClipIndices, _, __) {
-          selectionSnapshots.add(
-            selectedClipIndices.toList(growable: false),
-          );
+          selectionSnapshots.add(selectedClipIndices.toList(growable: false));
         },
       ),
     );
@@ -2104,8 +2135,10 @@ void main() {
     await gesture.up();
     await tester.pumpAndSettle();
 
-    expect(selectionSnapshots.where((snapshot) => snapshot.isNotEmpty).last,
-        <int>[0]);
+    expect(
+      selectionSnapshots.where((snapshot) => snapshot.isNotEmpty).last,
+      <int>[0],
+    );
     expect(moveCommits, hasLength(1));
     expect(moveCommits.single, closeTo(800.0, 0.01));
   });
@@ -2158,7 +2191,8 @@ void main() {
         expect(
           selectionSnapshots.where((snapshot) => snapshot.length >= 2),
           isNotEmpty,
-          reason: 'three-finger drag should box-select, snapshots=$selectionSnapshots',
+          reason:
+              'three-finger drag should box-select, snapshots=$selectionSnapshots',
         );
         expect(selectionSnapshots.last.toSet(), <int>{0, 1});
       } finally {
@@ -2198,12 +2232,14 @@ void main() {
         expect(PlatformCapabilities.current.isDesktop, isTrue);
 
         final topLeft = tester.getTopLeft(find.byType(AudioCanvasTimeline));
-        final firstClipCenter = topLeft +
+        final firstClipCenter =
+            topLeft +
             Offset(
               _kHeaderWidth + (1000.0 * _kInitialPixelsPerMs),
               _kRulerHeight + 46.0,
             );
-        final secondClipCenter = topLeft +
+        final secondClipCenter =
+            topLeft +
             Offset(
               _kHeaderWidth + (3200.0 * _kInitialPixelsPerMs),
               _kRulerHeight + 46.0,
@@ -2227,7 +2263,8 @@ void main() {
         expect(
           selectionSnapshots.last.toSet(),
           <int>{0, 1},
-          reason: 'cmd-click should keep both clips, snapshots=$selectionSnapshots',
+          reason:
+              'cmd-click should keep both clips, snapshots=$selectionSnapshots',
         );
       } finally {
         _setTestTargetPlatform(null);
@@ -2235,64 +2272,62 @@ void main() {
     },
   );
 
-  testWidgets(
-    'desktop cmd-drag on a clip still starts a selection box',
-    (tester) async {
-      _setTestTargetPlatform(TargetPlatform.macOS);
-      try {
-        final clips = <AudioTrack>[
-          await _buildClip(engineClipId: 1),
-          await _buildClip(engineClipId: 2),
-        ];
-        clips[1].offset = 2200.0;
-        final moveCommits = <int>[];
-        final selectionSnapshots = <List<int>>[];
+  testWidgets('desktop cmd-drag on a clip still starts a selection box', (
+    tester,
+  ) async {
+    _setTestTargetPlatform(TargetPlatform.macOS);
+    try {
+      final clips = <AudioTrack>[
+        await _buildClip(engineClipId: 1),
+        await _buildClip(engineClipId: 2),
+      ];
+      clips[1].offset = 2200.0;
+      final moveCommits = <int>[];
+      final selectionSnapshots = <List<int>>[];
 
-        await tester.pumpWidget(
-          _buildHarness(
-            clips: clips,
-            onMoveClipCommit: (clipIndex, _, __) async {
-              moveCommits.add(clipIndex);
-            },
-            onSelectionChanged: (selectedClipIndices, _, __) {
-              selectionSnapshots.add(
-                selectedClipIndices.toList(growable: false),
-              );
-            },
-          ),
-        );
-        await tester.pumpAndSettle();
+      await tester.pumpWidget(
+        _buildHarness(
+          clips: clips,
+          onMoveClipCommit: (clipIndex, _, __) async {
+            moveCommits.add(clipIndex);
+          },
+          onSelectionChanged: (selectedClipIndices, _, __) {
+            selectionSnapshots.add(selectedClipIndices.toList(growable: false));
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
 
-        final start = _clipCenter(tester);
-        final end = start + const Offset(-400.0, 0.0);
-        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
-        final gesture = await tester.createGesture(
-          kind: PointerDeviceKind.mouse,
-          buttons: kPrimaryMouseButton,
-        );
-        await gesture.down(start);
-        await tester.pump();
-        await gesture.moveTo(end);
-        await tester.pump();
-        await gesture.up();
-        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
-        await tester.pumpAndSettle();
+      final start = _clipCenter(tester);
+      final end = start + const Offset(-400.0, 0.0);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      final gesture = await tester.createGesture(
+        kind: PointerDeviceKind.mouse,
+        buttons: kPrimaryMouseButton,
+      );
+      await gesture.down(start);
+      await tester.pump();
+      await gesture.moveTo(end);
+      await tester.pump();
+      await gesture.up();
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await tester.pumpAndSettle();
 
-        expect(moveCommits, isEmpty);
-        expect(
-          selectionSnapshots.where((snapshot) => snapshot.length >= 2),
-          isNotEmpty,
-          reason: 'cmd-drag should box-select, snapshots=$selectionSnapshots',
-        );
-        expect(selectionSnapshots.last.toSet(), <int>{0, 1});
-      } finally {
-        _setTestTargetPlatform(null);
-      }
-    },
-  );
+      expect(moveCommits, isEmpty);
+      expect(
+        selectionSnapshots.where((snapshot) => snapshot.length >= 2),
+        isNotEmpty,
+        reason: 'cmd-drag should box-select, snapshots=$selectionSnapshots',
+      );
+      expect(selectionSnapshots.last.toSet(), <int>{0, 1});
+    } finally {
+      _setTestTargetPlatform(null);
+    }
+  });
 
-  testWidgets('desktop clip drag snaps to grid when magnet is enabled',
-      (tester) async {
+  testWidgets('desktop clip drag snaps to grid when magnet is enabled', (
+    tester,
+  ) async {
     final clips = <AudioTrack>[await _buildClip()];
     final moveCommits = <double>[];
     final snapStates = <bool>[];
@@ -2331,8 +2366,9 @@ void main() {
     expect(moveCommits.single, closeTo(1500.0, 0.01));
   });
 
-  testWidgets('adaptive grid follows timeline zoom without parent churn',
-      (tester) async {
+  testWidgets('adaptive grid follows timeline zoom without parent churn', (
+    tester,
+  ) async {
     _setTestTargetPlatform(TargetPlatform.macOS);
     try {
       final clips = <AudioTrack>[await _buildClip()];
@@ -2430,8 +2466,9 @@ void main() {
     },
   );
 
-  testWidgets('waveform detail viewport waits for settled final zoom',
-      (tester) async {
+  testWidgets('waveform detail viewport waits for settled final zoom', (
+    tester,
+  ) async {
     _setTestTargetPlatform(TargetPlatform.macOS);
     try {
       final clip = await _buildClip();
@@ -2482,8 +2519,9 @@ void main() {
     }
   });
 
-  testWidgets('fixed grid override stays fixed while timeline zooms',
-      (tester) async {
+  testWidgets('fixed grid override stays fixed while timeline zooms', (
+    tester,
+  ) async {
     _setTestTargetPlatform(TargetPlatform.macOS);
     try {
       final clips = <AudioTrack>[await _buildClip()];
@@ -2504,9 +2542,7 @@ void main() {
 
       await tester.longPressAt(_magnetButtonCenter(tester));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(
-        const ValueKey('timeline_quantize_menu_4'),
-      ));
+      await tester.tap(find.byKey(const ValueKey('timeline_quantize_menu_4')));
       await tester.pumpAndSettle();
 
       expect(controller.topControlsState.gridMode, TimelineGridMode.fixed);
@@ -2531,8 +2567,9 @@ void main() {
     }
   });
 
-  testWidgets('desktop alt clip drag overrides enabled snap grid',
-      (tester) async {
+  testWidgets('desktop alt clip drag overrides enabled snap grid', (
+    tester,
+  ) async {
     final clips = <AudioTrack>[await _buildClip()];
     final moveCommits = <double>[];
     final snapStates = <bool>[];
@@ -2575,8 +2612,9 @@ void main() {
     expect(snapStates.last, isTrue);
   });
 
-  testWidgets('desktop cmd clip drag locks horizontal position',
-      (tester) async {
+  testWidgets('desktop cmd clip drag locks horizontal position', (
+    tester,
+  ) async {
     final rows = <TimelineRow>[
       TimelineRow(rowId: 1, name: 'Track 1', iconId: 0),
       TimelineRow(rowId: 2, name: 'Track 2', iconId: 0),
@@ -2617,8 +2655,9 @@ void main() {
     expect(moveCommits.single.row, 1);
   });
 
-  testWidgets('desktop cmd trackpad scroll zooms without vertical movement',
-      (tester) async {
+  testWidgets('desktop cmd trackpad scroll zooms without vertical movement', (
+    tester,
+  ) async {
     _setTestTargetPlatform(TargetPlatform.macOS);
     try {
       final rows = List<TimelineRow>.generate(
@@ -2683,8 +2722,9 @@ void main() {
     }
   });
 
-  testWidgets('desktop shift trackpad scroll pans without vertical movement',
-      (tester) async {
+  testWidgets('desktop shift trackpad scroll pans without vertical movement', (
+    tester,
+  ) async {
     _setTestTargetPlatform(TargetPlatform.macOS);
     try {
       final rows = List<TimelineRow>.generate(
@@ -2749,8 +2789,9 @@ void main() {
     }
   });
 
-  testWidgets('desktop horizontal trackpad scroll pans timeline',
-      (tester) async {
+  testWidgets('desktop horizontal trackpad scroll pans timeline', (
+    tester,
+  ) async {
     _setTestTargetPlatform(TargetPlatform.macOS);
     try {
       final rows = List<TimelineRow>.generate(
@@ -2810,8 +2851,9 @@ void main() {
     }
   });
 
-  testWidgets('desktop horizontal trackpad scroll eases after release',
-      (tester) async {
+  testWidgets('desktop horizontal trackpad scroll eases after release', (
+    tester,
+  ) async {
     _setTestTargetPlatform(TargetPlatform.macOS);
     try {
       final rows = List<TimelineRow>.generate(
@@ -2846,10 +2888,7 @@ void main() {
       );
       await gesture.panZoomStart(clipCenter);
       await tester.pump();
-      await gesture.panZoomUpdate(
-        clipCenter,
-        pan: const Offset(-180.0, 20.0),
-      );
+      await gesture.panZoomUpdate(clipCenter, pan: const Offset(-180.0, 20.0));
       await tester.pump();
 
       final loopRightDuringGesture = tester
@@ -2868,8 +2907,9 @@ void main() {
     }
   });
 
-  testWidgets('desktop shift trackpad scroll eases after release',
-      (tester) async {
+  testWidgets('desktop shift trackpad scroll eases after release', (
+    tester,
+  ) async {
     _setTestTargetPlatform(TargetPlatform.macOS);
     try {
       final rows = List<TimelineRow>.generate(
@@ -2906,10 +2946,7 @@ void main() {
       await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
       await gesture.panZoomStart(clipCenter);
       await tester.pump();
-      await gesture.panZoomUpdate(
-        clipCenter,
-        pan: const Offset(0.0, 180.0),
-      );
+      await gesture.panZoomUpdate(clipCenter, pan: const Offset(0.0, 180.0));
       await tester.pump();
 
       final loopRightDuringGesture = tester
@@ -2929,8 +2966,9 @@ void main() {
     }
   });
 
-  testWidgets('desktop vertical trackpad scroll does not pan timeline',
-      (tester) async {
+  testWidgets('desktop vertical trackpad scroll does not pan timeline', (
+    tester,
+  ) async {
     _setTestTargetPlatform(TargetPlatform.macOS);
     try {
       final rows = List<TimelineRow>.generate(
@@ -2981,8 +3019,9 @@ void main() {
     }
   });
 
-  testWidgets('desktop tiny horizontal trackpad release does not ease',
-      (tester) async {
+  testWidgets('desktop tiny horizontal trackpad release does not ease', (
+    tester,
+  ) async {
     _setTestTargetPlatform(TargetPlatform.macOS);
     try {
       final rows = List<TimelineRow>.generate(
@@ -3014,10 +3053,7 @@ void main() {
       );
       await gesture.panZoomStart(clipCenter);
       await tester.pump();
-      await gesture.panZoomUpdate(
-        clipCenter,
-        pan: const Offset(-18.0, 4.0),
-      );
+      await gesture.panZoomUpdate(clipCenter, pan: const Offset(-18.0, 4.0));
       await tester.pump();
 
       final loopRightDuringGesture = tester
@@ -3035,8 +3071,9 @@ void main() {
     }
   });
 
-  testWidgets('desktop scrollbar starts comfortable and shrinks when zoomed',
-      (tester) async {
+  testWidgets('desktop scrollbar starts comfortable and shrinks when zoomed', (
+    tester,
+  ) async {
     _setTestTargetPlatform(TargetPlatform.macOS);
     try {
       final controller = AudioCanvasTimelineController();
@@ -3049,6 +3086,7 @@ void main() {
           controller: controller,
           onMoveClipCommit: (_, __, ___) async {},
           onWaveformDetailViewportSettled: detailViewports.add,
+          horizontalScrollbarInsets: const EdgeInsets.only(left: 10, right: 20),
         ),
       );
       await tester.pumpAndSettle();
@@ -3056,6 +3094,13 @@ void main() {
 
       var state = controller.horizontalScrollbarState;
       expect(state.visible, isTrue);
+      expect(state.endInset, 10);
+      expect(state.trailingInset, 20);
+      expect(state.thumbLeft, greaterThanOrEqualTo(state.endInset));
+      expect(
+        state.thumbLeft + state.thumbWidth,
+        lessThanOrEqualTo(state.viewportWidth - state.trailingInset),
+      );
       expect(state.thumbWidth, greaterThanOrEqualTo(72.0));
       expect(controller.topControlsState.quantizeDivisionsPerBar, 4);
 
@@ -3090,8 +3135,9 @@ void main() {
     }
   });
 
-  testWidgets('desktop scrollbar track press jumps then captures drag',
-      (tester) async {
+  testWidgets('desktop scrollbar track press jumps then captures drag', (
+    tester,
+  ) async {
     _setTestTargetPlatform(TargetPlatform.macOS);
     try {
       final controller = AudioCanvasTimelineController();
@@ -3142,15 +3188,13 @@ void main() {
     }
   });
 
-  testWidgets('external loop state renders the timeline loop region',
-      (tester) async {
+  testWidgets('external loop state renders the timeline loop region', (
+    tester,
+  ) async {
     final clips = <AudioTrack>[await _buildClip()];
 
     await tester.pumpWidget(
-      _buildHarness(
-        clips: clips,
-        onMoveClipCommit: (_, __, ___) async {},
-      ),
+      _buildHarness(clips: clips, onMoveClipCommit: (_, __, ___) async {}),
     );
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('timeline_loop_region')), findsNothing);
@@ -3169,8 +3213,9 @@ void main() {
     expect(find.byKey(const ValueKey('timeline_loop_region')), findsOneWidget);
   });
 
-  testWidgets('audio clips cannot be dropped onto instrument lanes',
-      (tester) async {
+  testWidgets('audio clips cannot be dropped onto instrument lanes', (
+    tester,
+  ) async {
     final rows = <TimelineRow>[
       TimelineRow(rowId: 1, name: 'Audio', iconId: 0),
       TimelineRow(
@@ -3204,8 +3249,9 @@ void main() {
     expect(moveCommits, isEmpty);
   });
 
-  testWidgets('tapping an empty instrument lane does not create a MIDI clip',
-      (tester) async {
+  testWidgets('tapping an empty instrument lane does not create a MIDI clip', (
+    tester,
+  ) async {
     final rows = <TimelineRow>[
       TimelineRow(
         rowId: 1,
@@ -3224,10 +3270,7 @@ void main() {
         rowsOverride: rows,
         onMoveClipCommit: (_, __, ___) async {},
         onCreateMidiClipInInstrumentLane: (row, timeMs) async {
-          createRequests.add(<String, Object>{
-            'row': row,
-            'timeMs': timeMs,
-          });
+          createRequests.add(<String, Object>{'row': row, 'timeMs': timeMs});
         },
       ),
     );
@@ -3239,8 +3282,9 @@ void main() {
     expect(createRequests, isEmpty);
   });
 
-  testWidgets('third-party instrument header alone exposes a UI button',
-      (tester) async {
+  testWidgets('third-party instrument header alone exposes a UI button', (
+    tester,
+  ) async {
     final rows = <TimelineRow>[
       TimelineRow(
         rowId: 1,
@@ -3273,9 +3317,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final button = find.byKey(
-      const ValueKey('timeline_row_instrument_ui_0'),
-    );
+    final button = find.byKey(const ValueKey('timeline_row_instrument_ui_0'));
     expect(button, findsOneWidget);
     expect(
       find.byKey(const ValueKey('timeline_row_instrument_ui_1')),
@@ -3292,8 +3334,491 @@ void main() {
     expect(openedRows, <int>[0]);
   });
 
-  testWidgets('empty instrument lane menu can create a MIDI clip',
-      (tester) async {
+  for (final layout in ['desktop', 'tablet', 'phone']) {
+    testWidgets('$layout track icons follow the current instrument', (
+      tester,
+    ) async {
+      _setTestTargetPlatform(
+        layout == 'desktop' ? TargetPlatform.macOS : TargetPlatform.android,
+      );
+      try {
+        var row = TimelineRow(
+          rowId: 2,
+          name: 'Piano-shaped name must not choose the icon',
+          iconId: 1,
+          kind: TimelineRowKind.instrument,
+          instrumentId: '808_drums',
+          instrumentName: '808 Drums',
+        );
+        var opened = 0;
+        Future<void> render() async {
+          await tester.pumpWidget(
+            _buildHarness(
+              clips: const <AudioTrack>[],
+              rowsOverride: <TimelineRow>[
+                TimelineRow(rowId: 1, name: 'Audio', iconId: 6),
+                row,
+              ],
+              useTabletDawLayout: layout != 'phone',
+              canOpenInstrumentUi: (index) => index == 1,
+              onOpenInstrumentUi: (_) async => opened++,
+              onMoveClipCommit: (_, __, ___) async {},
+            ),
+          );
+          await tester.pumpAndSettle();
+        }
+
+        final icon = find.byKey(
+          const ValueKey('timeline_row_instrument_icon_1'),
+        );
+        await render();
+        expect(tester.widget<Icon>(icon).icon, Icons.album_outlined);
+        final originalSize = tester.widget<Icon>(icon).size;
+        for (final instrument in <String, IconData>{
+          'piano': Icons.piano_outlined,
+          'bass': Icons.graphic_eq_rounded,
+          'guitar': instrumentIconForCategory('Guitars'),
+          'vst3:Vital': Icons.developer_board_rounded,
+        }.entries) {
+          row = row.copyWith(
+            instrumentId: instrument.key,
+            instrumentName: instrument.key,
+          );
+          await render();
+          expect(tester.widget<Icon>(icon).icon, instrument.value);
+          expect(tester.widget<Icon>(icon).size, originalSize);
+          expect(
+            find.byKey(const ValueKey('timeline_row_instrument_icon_0')),
+            findsNothing,
+          );
+          expect(find.byIcon(Icons.mic_rounded), findsOneWidget);
+          await tester.tap(
+            find.byKey(const ValueKey('timeline_row_instrument_ui_1')),
+          );
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+        }
+        expect(opened, 4);
+      } finally {
+        _setTestTargetPlatform(null);
+      }
+    });
+  }
+
+  testWidgets('track icons prefer catalog category to name inference', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _buildHarness(
+        clips: const <AudioTrack>[],
+        rowsOverride: <TimelineRow>[
+          TimelineRow(
+            rowId: 1,
+            name: 'Renamed',
+            iconId: 1,
+            kind: TimelineRowKind.instrument,
+            instrumentId: 'mystery',
+            instrumentName: 'Piano',
+          ),
+        ],
+        useTabletDawLayout: true,
+        instrumentIconForRow: (row) => instrumentIconForCategory(
+          instrumentPickerCategoryForSpec(<String, dynamic>{
+            'id': row.instrumentId,
+            'name': row.instrumentName,
+            'pickerCategory': 'Pads',
+          }),
+        ),
+        onMoveClipCommit: (_, __, ___) async {},
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<Icon>(
+            find.byKey(const ValueKey('timeline_row_instrument_icon_0')),
+          )
+          .icon,
+      Icons.waves_rounded,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'tablet track cards match Figma geometry and preserve plugin access',
+    (tester) async {
+      final openedRows = <int>[];
+      final selectedRows = <int>[];
+      await tester.pumpWidget(
+        _buildHarness(
+          clips: const <AudioTrack>[],
+          rowsOverride: <TimelineRow>[
+            TimelineRow(rowId: 1, name: 'Audio track', iconId: 6),
+            TimelineRow(
+              rowId: 2,
+              name: 'Vital',
+              iconId: 1,
+              kind: TimelineRowKind.instrument,
+              instrumentId: 'vst3:/Library/Audio/Plug-Ins/VST3/Vital.vst3',
+            ),
+          ],
+          useTabletDawLayout: true,
+          onSelectRow: selectedRows.add,
+          canOpenInstrumentUi: (row) => row == 1,
+          onOpenInstrumentUi: (row) async => openedRows.add(row),
+          onMoveClipCommit: (_, __, ___) async {},
+        ),
+      );
+      await tester.pumpAndSettle();
+      for (final row in [0, 1]) {
+        final header = find.byKey(ValueKey('timeline_tablet_row_header_$row'));
+        final surface = find.byKey(
+          ValueKey('timeline_tablet_row_surface_$row'),
+        );
+        final controls = find.byKey(
+          ValueKey('timeline_tablet_row_mix_controls_$row'),
+        );
+        final bounds = tester.getRect(header);
+        final cardBounds = tester.getRect(surface);
+        final controlBounds = tester.getRect(controls);
+        expect(bounds.size, const Size(272, 102));
+        expect(
+          cardBounds.left - bounds.left,
+          EditorTrackStyle.tabletCardLeftInset,
+        );
+        expect(cardBounds.size, const Size(240, 96));
+        expect(controlBounds.width, 31);
+        expect(controlBounds.height, 86);
+        expect(cardBounds.contains(controlBounds.topLeft), isTrue);
+        expect(cardBounds.right - controlBounds.right, 5);
+        expect(controlBounds.center.dy, cardBounds.center.dy);
+        expect(
+          tester.getSize(
+            find.byKey(ValueKey('timeline_tablet_row_gain_thumb_$row')),
+          ),
+          const Size(29.468, 24),
+        );
+        expect(
+          find.descendant(
+            of: header,
+            matching: find.text(row == 1 ? 'MIDI' : 'Audio'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(ValueKey('timeline_tablet_row_gain_readout_$row')),
+          findsOneWidget,
+        );
+        final material = tester.widget<EditorTrackSurface>(surface);
+        expect(
+          material.color,
+          EditorTrackStyle.cardColor(
+            instrumentLane: row == 1,
+            group: false,
+            selected: row == 0,
+            groupingSelected: false,
+          ),
+        );
+        expect(material.radius, 10);
+      }
+      final plugin = find.byKey(const ValueKey('timeline_row_instrument_ui_1'));
+      expect(tester.getSize(plugin), const Size(26, 26));
+      await tester.tap(plugin);
+      await tester.pumpAndSettle();
+      expect(openedRows, <int>[1]);
+      expect(selectedRows, isEmpty);
+      expect(
+        find.byKey(const ValueKey('timeline_row_instrument_ui_0')),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'desktop track sliders stay compact and usable across row sizes',
+    (tester) async {
+      _setTestTargetPlatform(TargetPlatform.macOS);
+      final semantics = tester.ensureSemantics();
+      final openedRows = <int>[];
+      final mutedRows = <int>[];
+      final gainRows = <int>[];
+      try {
+        await tester.pumpWidget(
+          _buildHarness(
+            clips: const <AudioTrack>[],
+            rowsOverride: <TimelineRow>[
+              TimelineRow(
+                rowId: 1,
+                name: 'A long desktop audio track name',
+                iconId: 6,
+              ),
+              TimelineRow(
+                rowId: 2,
+                name: 'A long desktop instrument track name',
+                iconId: 1,
+                kind: TimelineRowKind.instrument,
+                instrumentId: 'vst3:/Library/Audio/Plug-Ins/VST3/Vital.vst3',
+              ),
+            ],
+            useTabletDawLayout: true,
+            canOpenInstrumentUi: (row) => row == 1,
+            onOpenInstrumentUi: (row) async => openedRows.add(row),
+            onMuteRow: (row, _) async => mutedRows.add(row),
+            onSetRowGain: (row, _) async => gainRows.add(row),
+            onMoveClipCommit: (_, __, ___) async {},
+          ),
+        );
+        await tester.pumpAndSettle();
+        final heightControl = find.semantics.byLabel(
+          'Rows scrollbar and height',
+        );
+        final header = find.byKey(
+          const ValueKey('timeline_tablet_row_header_1'),
+        );
+        final plugin = find.byKey(
+          const ValueKey('timeline_row_instrument_ui_1'),
+        );
+
+        Future<void> checkLayoutAndActions() async {
+          final rowHeight = tester.getSize(header).height;
+          final compact = rowHeight < 78;
+          final card = tester.getRect(
+            find.byKey(const ValueKey('timeline_tablet_row_surface_1')),
+          );
+          final scrollbar = tester.getRect(
+            find.byKey(const ValueKey('editor_left_scrollbar_top')),
+          );
+          expect(card.left - tester.getRect(header).left, 30.5);
+          expect(card.left - scrollbar.right, 8.5);
+          expect(
+            tester
+                .getSize(find.bySemanticsLabel('Rows scrollbar and height'))
+                .width,
+            31,
+          );
+          final controls = tester.getRect(
+            find.byKey(const ValueKey('timeline_tablet_row_mix_controls_1')),
+          );
+          final slider = find.byKey(
+            const ValueKey('timeline_tablet_row_gain_1'),
+          );
+          final sliderBounds = tester.getRect(slider);
+          final thumbBounds = tester.getRect(
+            find.byKey(const ValueKey('timeline_tablet_row_gain_thumb_1')),
+          );
+          expect(
+            thumbBounds.size,
+            compact ? const Size(18, 14) : const Size(20, 16),
+          );
+          expect(sliderBounds.height, compact ? 18 : 24);
+          expect(card.contains(controls.topLeft), isTrue);
+          expect(
+            card.contains(controls.bottomRight - const Offset(.1, .1)),
+            isTrue,
+          );
+          expect(card.contains(thumbBounds.topLeft), isTrue);
+          expect(
+            card.contains(thumbBounds.bottomRight - const Offset(.1, .1)),
+            isTrue,
+          );
+          expect(sliderBounds.right, lessThan(controls.left));
+          final title = find.descendant(
+            of: header,
+            matching: find.text('A long desktop instrument track name'),
+          );
+          expect(
+            tester.getRect(title).bottom,
+            lessThanOrEqualTo(sliderBounds.top),
+          );
+          expect(
+            tester.getRect(plugin).bottom,
+            lessThanOrEqualTo(sliderBounds.top),
+          );
+          if (compact) {
+            expect(
+              tester.getRect(plugin).center.dy,
+              tester.getRect(title).center.dy,
+            );
+          } else {
+            expect(
+              tester.getRect(plugin).top,
+              closeTo(tester.getRect(title).top, .1),
+            );
+          }
+          expect(
+            controlWithLabel('A long desktop instrument track name'),
+            findsOneWidget,
+          );
+          final opensBefore = openedRows.length;
+          await tester.tap(plugin);
+          await tester.pumpAndSettle();
+          expect(openedRows.length, opensBefore + 1);
+          final mutesBefore = mutedRows.length;
+          await tester.tap(
+            find.descendant(of: header, matching: find.text('M')),
+          );
+          await tester.pumpAndSettle();
+          expect(mutedRows.length, mutesBefore + 1);
+          final gainsBefore = gainRows.length;
+          await tester.dragFrom(
+            Offset(
+              sliderBounds.left + sliderBounds.width * .25,
+              sliderBounds.center.dy,
+            ),
+            Offset(sliderBounds.width * .35, 0),
+          );
+          await tester.pumpAndSettle();
+          expect(gainRows.length, greaterThan(gainsBefore));
+          expect(gainRows.last, 1);
+          expect(tester.takeException(), isNull);
+        }
+
+        await checkLayoutAndActions();
+        for (var i = 0; i < 6; i++) {
+          tester.semantics.decrease(heightControl);
+          await tester.pumpAndSettle();
+          await checkLayoutAndActions();
+        }
+        expect(tester.getSize(header).height, closeTo(63.24, .01));
+        for (var i = 0; i < 12; i++) {
+          tester.semantics.increase(heightControl);
+          await tester.pumpAndSettle();
+          await checkLayoutAndActions();
+        }
+        expect(tester.getSize(header).height, 153);
+      } finally {
+        semantics.dispose();
+        _setTestTargetPlatform(null);
+      }
+    },
+  );
+
+  testWidgets('tablet track metadata handles enlarged text and compression', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    try {
+      final harness = _buildHarness(
+        clips: const <AudioTrack>[],
+        rowsOverride: <TimelineRow>[
+          TimelineRow(rowId: 1, name: 'Long localized track title', iconId: 0),
+        ],
+        rowGainOverride: <double>[0],
+        useTabletDawLayout: true,
+        onMoveClipCommit: (_, __, ___) async {},
+      ) as MaterialApp;
+      for (final scale in [1.0, 2.0]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: harness.home,
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(
+                textScaler: TextScaler.linear(scale),
+                disableAnimations: true,
+                highContrast: true,
+              ),
+              child: child!,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final heightControl = find.semantics.byLabel(
+          'Rows scrollbar and height',
+        );
+        for (var i = 0; i < 6; i++) {
+          tester.semantics.decrease(heightControl);
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+        }
+        expect(controlWithLabel('Long localized track title'), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('timeline_tablet_row_gain_0')),
+          findsOneWidget,
+        );
+      }
+    } finally {
+      semantics.dispose();
+    }
+  });
+
+  testWidgets(
+    'tablet track footer follows rows and stays reachable by scrolling',
+    (tester) async {
+      var addMidi = 0;
+      var group = 0;
+      await tester.pumpWidget(
+        _buildHarness(
+          clips: const <AudioTrack>[],
+          rowsOverride: _namedTrackRows(8),
+          useTabletDawLayout: true,
+          onAddInstrumentLane: () async => addMidi++,
+          onGroupRowsPressed: () async => group++,
+          onMoveClipCommit: (_, __, ___) async {},
+        ),
+      );
+      await tester.pumpAndSettle();
+      final scroll = tester.widget<SingleChildScrollView>(
+        find.descendant(
+          of: find.byType(AudioCanvasTimeline),
+          matching: find.byType(SingleChildScrollView),
+        ),
+      );
+      scroll.controller!.jumpTo(scroll.controller!.position.maxScrollExtent);
+      await tester.pumpAndSettle();
+      final lastCard = tester.getRect(
+        find.byKey(const ValueKey('timeline_tablet_row_surface_7')),
+      );
+      final add = find.text('+ MIDI Row');
+      expect(tester.getRect(add).top, greaterThan(lastCard.bottom));
+      await tester.tap(add);
+      await tester.tap(
+        find.byKey(const ValueKey('tablet_footer_group_rows_button')),
+      );
+      await tester.pumpAndSettle();
+      expect(addMidi, 1);
+      expect(group, 1);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'floating bottom controls leave the final track footer reachable',
+    (tester) async {
+      await tester.pumpWidget(
+        _buildHarness(
+          clips: const <AudioTrack>[],
+          rowsOverride: _namedTrackRows(8),
+          useTabletDawLayout: true,
+          bottomDockInset: 68,
+          onMoveClipCommit: (_, __, ___) async {},
+        ),
+      );
+      await tester.pumpAndSettle();
+      final scroll = tester.widget<SingleChildScrollView>(
+        find.descendant(
+          of: find.byType(AudioCanvasTimeline),
+          matching: find.byType(SingleChildScrollView),
+        ),
+      );
+      scroll.controller!.jumpTo(scroll.controller!.position.maxScrollExtent);
+      await tester.pumpAndSettle();
+      final timeline = tester.getRect(find.byType(AudioCanvasTimeline));
+      final footer = tester.getRect(
+        find.byKey(const ValueKey('tablet_footer_group_rows_button')),
+      );
+      expect(footer.bottom, lessThanOrEqualTo(timeline.bottom - 68));
+      final rail = tester.getRect(
+        find.bySemanticsLabel('Rows scrollbar and height'),
+      );
+      expect(rail.bottom, lessThan(timeline.bottom - 68));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('empty instrument lane menu can create a MIDI clip', (
+    tester,
+  ) async {
     final rows = <TimelineRow>[
       TimelineRow(
         rowId: 1,
@@ -3312,10 +3837,7 @@ void main() {
         rowsOverride: rows,
         onMoveClipCommit: (_, __, ___) async {},
         onCreateMidiClipInInstrumentLane: (row, timeMs) async {
-          createRequests.add(<String, Object>{
-            'row': row,
-            'timeMs': timeMs,
-          });
+          createRequests.add(<String, Object>{'row': row, 'timeMs': timeMs});
         },
       ),
     );
@@ -3330,8 +3852,10 @@ void main() {
     await gesture.up();
     await tester.pumpAndSettle();
 
-    expect(find.byKey(const ValueKey('instrument_lane_region_popup')),
-        findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('instrument_lane_region_popup')),
+      findsOneWidget,
+    );
     expect(find.text('Cancel'), findsNothing);
     expect(find.text('Add MIDI Region'), findsOneWidget);
 
@@ -3343,8 +3867,9 @@ void main() {
     expect(createRequests.single['timeMs'], isA<double>());
   });
 
-  testWidgets('instrument lane menu stays anchored after vertical scrolling',
-      (tester) async {
+  testWidgets('instrument lane menu stays anchored after vertical scrolling', (
+    tester,
+  ) async {
     final rows = List<TimelineRow>.generate(
       10,
       (index) => TimelineRow(
@@ -3373,7 +3898,8 @@ void main() {
     await tester.pumpAndSettle();
 
     final timelineTopLeft = tester.getTopLeft(find.byType(AudioCanvasTimeline));
-    final tapPosition = timelineTopLeft +
+    final tapPosition =
+        timelineTopLeft +
         const Offset(
           _kHeaderWidth + 240.0,
           _kRulerHeight + (4 * 80.0) + 40.0 - scrollOffset,
@@ -3386,8 +3912,9 @@ void main() {
     expect(popupRect.bottom, moreOrLessEquals(tapPosition.dy - 8.0));
   });
 
-  testWidgets('instrument lane menu dismisses on cancel interactions',
-      (tester) async {
+  testWidgets('instrument lane menu dismisses on cancel interactions', (
+    tester,
+  ) async {
     final rows = List<TimelineRow>.generate(
       10,
       (index) => TimelineRow(
@@ -3455,8 +3982,252 @@ void main() {
     expect(instrumentAdds, 1);
   });
 
-  testWidgets('collapsed row group header shows folded child count',
-      (tester) async {
+  testWidgets('group cards remain aligned when folded and resized', (
+    tester,
+  ) async {
+    _setTestTargetPlatform(TargetPlatform.macOS);
+    final semantics = tester.ensureSemantics();
+    const title = 'A long group name with several instrument tracks';
+    var groupCalls = 0;
+    var cancelCalls = 0;
+    try {
+      for (final collapsed in [false, true]) {
+        final app = _buildHarness(
+          clips: const [],
+          rowsOverride: [
+            TimelineRow(rowId: 1, name: 'Drums', iconId: 0, groupId: 'band'),
+            TimelineRow(rowId: 2, name: 'Bass', iconId: 0, groupId: 'band'),
+            TimelineRow(rowId: 3, name: 'Vocal', iconId: 0),
+          ],
+          trackGroupsOverride: [
+            TrackGroup(
+              id: 'band',
+              name: title,
+              rowIds: const [1, 2],
+              collapsed: collapsed,
+            ),
+          ],
+          useTabletDawLayout: true,
+          rowGroupingSelectionMode: true,
+          groupingSelectedRows: const {0, 2},
+          onGroupRowsPressed: () async => groupCalls++,
+          onCancelRowGroupingPressed: () => cancelCalls++,
+          onMoveClipCommit: (_, __, ___) async {},
+        ) as MaterialApp;
+        await tester.pumpWidget(
+          MaterialApp(
+            home: MediaQuery(
+              data: const MediaQueryData(disableAnimations: true),
+              child: app.home!,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final card = find.byKey(
+          const ValueKey('timeline_tablet_row_surface_0'),
+        );
+        final folder = find.descendant(
+          of: card,
+          matching: find.byIcon(
+            collapsed ? Icons.folder_rounded : Icons.folder_open_rounded,
+          ),
+        );
+        final badge = find.descendant(
+          of: card,
+          matching: find.byIcon(
+            collapsed
+                ? Icons.keyboard_arrow_right_rounded
+                : Icons.keyboard_arrow_down_rounded,
+          ),
+        );
+        void checkCard() {
+          final bounds = tester.getRect(card);
+          expect(
+            tester.getRect(folder).left,
+            greaterThanOrEqualTo(bounds.left),
+          );
+          expect(tester.getRect(badge).right, lessThanOrEqualTo(bounds.right));
+          expect(
+            tester.getRect(badge).bottom,
+            lessThanOrEqualTo(bounds.bottom),
+          );
+          final stack = tester.widget<Stack>(
+            find.ancestor(of: folder, matching: find.byType(Stack)).first,
+          );
+          expect(stack.clipBehavior, Clip.none);
+          expect(controlWithLabel(title), findsOneWidget);
+          final selection = tester.widget<AnimatedContainer>(
+            find.descendant(
+              of: card,
+              matching: find.byWidgetPredicate(
+                (widget) =>
+                    widget is AnimatedContainer &&
+                    widget.constraints?.maxWidth == 20,
+              ),
+            ),
+          );
+          expect(selection.duration, Duration.zero);
+          final checkBounds = tester.getRect(
+            find.byKey(const ValueKey('timeline_tablet_row_grouping_check_0')),
+          );
+          expect(
+            bounds.right - checkBounds.right,
+            EditorTrackStyle.groupingCircleRightInset,
+          );
+          expect(tester.takeException(), isNull);
+        }
+
+        checkCard();
+        final heightControl = find.semantics.byLabel(
+          'Rows scrollbar and height',
+        );
+        for (var i = 0; i < 6; i++) {
+          tester.semantics.decrease(heightControl);
+          await tester.pumpAndSettle();
+          checkCard();
+        }
+        final cancel = find.byKey(
+          const ValueKey('tablet_footer_cancel_group_rows_button'),
+        );
+        final cancelInk = tester.widget<Ink>(
+          find.descendant(of: cancel, matching: find.byType(Ink)),
+        );
+        expect(
+          (cancelInk.decoration! as BoxDecoration).color,
+          const Color.fromRGBO(9, 9, 9, .30),
+        );
+        await tester.tap(
+          find.byKey(const ValueKey('tablet_footer_group_rows_button')),
+        );
+        await tester.tap(cancel);
+        await tester.pumpAndSettle();
+      }
+      expect(groupCalls, 2);
+      expect(cancelCalls, 2);
+    } finally {
+      semantics.dispose();
+      _setTestTargetPlatform(null);
+    }
+  });
+
+  testWidgets(
+    'grouping flow counts selections, creates once, folds and cancels',
+    (tester) async {
+      _setTestTargetPlatform(TargetPlatform.macOS);
+      var mode = false;
+      final selected = <int>{};
+      var rows = <TimelineRow>[
+        TimelineRow(rowId: 1, name: 'Drums', iconId: 0),
+        TimelineRow(rowId: 2, name: 'Bass', iconId: 0),
+      ];
+      var groups = <TrackGroup>[];
+      var creates = 0;
+      try {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: StatefulBuilder(
+              builder: (_, update) {
+                final app = _buildHarness(
+                  clips: const [],
+                  rowsOverride: rows,
+                  trackGroupsOverride: groups,
+                  useTabletDawLayout: true,
+                  rowGroupingSelectionMode: mode,
+                  groupingSelectedRows: selected,
+                  onToggleGroupingRowSelection: (row) => update(() {
+                    if (!selected.add(row)) selected.remove(row);
+                  }),
+                  onGroupRowsPressed: () async => update(() {
+                    if (!mode || selected.length < 2) {
+                      mode = true;
+                    } else {
+                      creates++;
+                      rows = rows
+                          .map((row) => row.copyWith(groupId: 'band'))
+                          .toList();
+                      groups = [
+                        const TrackGroup(
+                          id: 'band',
+                          name: 'Band',
+                          rowIds: [1, 2],
+                        ),
+                      ];
+                      mode = false;
+                      selected.clear();
+                    }
+                  }),
+                  onToggleRowGroupCollapsed: (_) async => update(() {
+                    groups = [
+                      TrackGroup(
+                        id: 'band',
+                        name: 'Band',
+                        rowIds: const [1, 2],
+                        collapsed: !groups.single.collapsed,
+                      ),
+                    ];
+                  }),
+                  onCancelRowGroupingPressed: () => update(() {
+                    mode = false;
+                    selected.clear();
+                  }),
+                  onMoveClipCommit: (_, __, ___) async {},
+                ) as MaterialApp;
+                return app.home!;
+              },
+            ),
+          ),
+        );
+        final group = find.byKey(
+          const ValueKey('tablet_footer_group_rows_button'),
+        );
+        await tester.tap(group);
+        await tester.pumpAndSettle();
+        expect(find.byType(EditorGroupingCountBadge), findsNothing);
+        expect(find.text('Select Rows'), findsOneWidget);
+        for (final row in [0, 1]) {
+          await tester.tap(
+            find.byKey(ValueKey('timeline_tablet_row_grouping_check_$row')),
+          );
+          await tester.pumpAndSettle();
+          expect(
+            tester
+                .widget<EditorGroupingCountBadge>(
+                  find.byType(EditorGroupingCountBadge),
+                )
+                .label,
+            '${row + 1}',
+          );
+          expect(creates, 0);
+        }
+        expect(find.text('Group Rows'), findsOneWidget);
+        await tester.tap(group);
+        await tester.pumpAndSettle();
+        expect(creates, 1);
+        expect(find.byType(EditorGroupingCountBadge), findsNothing);
+        expect(find.byIcon(Icons.folder_open_rounded), findsOneWidget);
+        await tester.tap(find.byIcon(Icons.folder_open_rounded));
+        await tester.pumpAndSettle();
+        expect(find.byIcon(Icons.folder_rounded), findsOneWidget);
+        expect(find.text('+1'), findsOneWidget);
+        await tester.tap(group);
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const ValueKey('tablet_footer_cancel_group_rows_button')),
+        );
+        await tester.pumpAndSettle();
+        expect(mode, isFalse);
+        expect(selected, isEmpty);
+        expect(creates, 1);
+        expect(tester.takeException(), isNull);
+      } finally {
+        _setTestTargetPlatform(null);
+      }
+    },
+  );
+
+  testWidgets('collapsed row group header shows folded child count', (
+    tester,
+  ) async {
     final rows = <TimelineRow>[
       TimelineRow(rowId: 1, name: 'Drums', iconId: 0, groupId: 'band'),
       TimelineRow(rowId: 2, name: 'Bass', iconId: 0, groupId: 'band'),
@@ -3484,8 +4255,9 @@ void main() {
     expect(find.text('+2'), findsOneWidget);
   });
 
-  testWidgets('collapsed row group child rows do not occupy lane geometry',
-      (tester) async {
+  testWidgets('collapsed row group child rows do not occupy lane geometry', (
+    tester,
+  ) async {
     final rows = <TimelineRow>[
       TimelineRow(rowId: 1, name: 'Drums', iconId: 0, groupId: 'band'),
       TimelineRow(rowId: 2, name: 'Bass', iconId: 0, groupId: 'band'),
@@ -3522,8 +4294,10 @@ void main() {
     await tester.longPressAt(_laneCenter(tester, row: 1));
     await tester.pumpAndSettle();
 
-    expect(find.byKey(const ValueKey('instrument_lane_region_popup')),
-        findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('instrument_lane_region_popup')),
+      findsOneWidget,
+    );
     expect(find.text('Add MIDI Region'), findsOneWidget);
 
     await tester.tap(find.text('Add MIDI Region'));
@@ -3532,45 +4306,48 @@ void main() {
     expect(createRequests, <int>[2]);
   });
 
-  testWidgets('collapsed row group paints a member clip summary without errors',
-      (tester) async {
-    final rows = <TimelineRow>[
-      TimelineRow(rowId: 1, name: 'Guitar', iconId: 0, groupId: 'band'),
-      TimelineRow(
-        rowId: 2,
-        name: 'Keys',
-        iconId: 1,
-        kind: TimelineRowKind.instrument,
-        groupId: 'band',
-      ),
-    ];
-    final groups = <TrackGroup>[
-      const TrackGroup(
-        id: 'band',
-        name: 'Band',
-        rowIds: <int>[1, 2],
-        collapsed: true,
-      ),
-    ];
-    final audioClip = await _buildClip(row: 0, rowId: 1);
-    final midiClip = await _buildSamplerClip(row: 1, rowId: 2);
+  testWidgets(
+    'collapsed row group paints a member clip summary without errors',
+    (tester) async {
+      final rows = <TimelineRow>[
+        TimelineRow(rowId: 1, name: 'Guitar', iconId: 0, groupId: 'band'),
+        TimelineRow(
+          rowId: 2,
+          name: 'Keys',
+          iconId: 1,
+          kind: TimelineRowKind.instrument,
+          groupId: 'band',
+        ),
+      ];
+      final groups = <TrackGroup>[
+        const TrackGroup(
+          id: 'band',
+          name: 'Band',
+          rowIds: <int>[1, 2],
+          collapsed: true,
+        ),
+      ];
+      final audioClip = await _buildClip(row: 0, rowId: 1);
+      final midiClip = await _buildSamplerClip(row: 1, rowId: 2);
 
-    await tester.pumpWidget(
-      _buildHarness(
-        clips: <AudioTrack>[audioClip, midiClip],
-        rowsOverride: rows,
-        trackGroupsOverride: groups,
-        onMoveClipCommit: (_, __, ___) async {},
-      ),
-    );
-    await tester.pumpAndSettle();
+      await tester.pumpWidget(
+        _buildHarness(
+          clips: <AudioTrack>[audioClip, midiClip],
+          rowsOverride: rows,
+          trackGroupsOverride: groups,
+          onMoveClipCommit: (_, __, ___) async {},
+        ),
+      );
+      await tester.pumpAndSettle();
 
-    expect(find.text('+1'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
+      expect(find.text('+1'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
-  testWidgets('group header mute fans out to grouped rows only',
-      (tester) async {
+  testWidgets('group header mute fans out to grouped rows only', (
+    tester,
+  ) async {
     final rows = <TimelineRow>[
       TimelineRow(rowId: 1, name: 'Drums', iconId: 0, groupId: 'band'),
       TimelineRow(rowId: 2, name: 'Bass', iconId: 0, groupId: 'band'),
@@ -3608,8 +4385,9 @@ void main() {
     );
   });
 
-  testWidgets('group header solo fans out to grouped rows only',
-      (tester) async {
+  testWidgets('group header solo fans out to grouped rows only', (
+    tester,
+  ) async {
     final rows = <TimelineRow>[
       TimelineRow(rowId: 1, name: 'Drums', iconId: 0, groupId: 'band'),
       TimelineRow(rowId: 2, name: 'Bass', iconId: 0, groupId: 'band'),
@@ -3681,18 +4459,19 @@ void main() {
         await tester.tap(find.text('S').first);
         await tester.pumpAndSettle();
 
-        expect(
-          callbackObservations,
-          <String>['mute:0:false->true', 'solo:0:false->true'],
-        );
+        expect(callbackObservations, <String>[
+          'mute:0:false->true',
+          'solo:0:false->true',
+        ]);
         expect(rowMuted, <bool>[true]);
         expect(rowSoloed, <bool>[true]);
       },
     );
   }
 
-  testWidgets('row grouping mode toggles row headers without expanding rows',
-      (tester) async {
+  testWidgets('row grouping mode toggles row headers without expanding rows', (
+    tester,
+  ) async {
     final rows = <TimelineRow>[
       TimelineRow(rowId: 1, name: 'Drums', iconId: 0),
       TimelineRow(rowId: 2, name: 'Bass', iconId: 0),
@@ -3718,8 +4497,9 @@ void main() {
     expect(find.text('Volume'), findsNothing);
   });
 
-  testWidgets('mobile grouping hides Add Row while desktop keeps it',
-      (tester) async {
+  testWidgets('mobile grouping hides Add Row while desktop keeps it', (
+    tester,
+  ) async {
     _setTestTargetPlatform(TargetPlatform.android);
     try {
       await tester.pumpWidget(
@@ -3749,8 +4529,9 @@ void main() {
     }
   });
 
-  testWidgets('desktop command-click toggles individual track headers',
-      (tester) async {
+  testWidgets('desktop command-click toggles individual track headers', (
+    tester,
+  ) async {
     _setTestTargetPlatform(TargetPlatform.macOS);
     try {
       await tester.pumpWidget(
@@ -3790,42 +4571,44 @@ void main() {
   });
 
   testWidgets(
-      'desktop shift-click still ranges from the original header after command-clicks',
-      (tester) async {
-    _setTestTargetPlatform(TargetPlatform.macOS);
-    try {
-      await tester.pumpWidget(
-        _buildHarness(
-          clips: const <AudioTrack>[],
-          rowsOverride: _namedTrackRows(3),
-          expandRowsOnTrackSelect: false,
-          onMoveClipCommit: (_, __, ___) async {},
-        ),
-      );
-      await tester.pumpAndSettle();
+    'desktop shift-click still ranges from the original header after command-clicks',
+    (tester) async {
+      _setTestTargetPlatform(TargetPlatform.macOS);
+      try {
+        await tester.pumpWidget(
+          _buildHarness(
+            clips: const <AudioTrack>[],
+            rowsOverride: _namedTrackRows(3),
+            expandRowsOnTrackSelect: false,
+            onMoveClipCommit: (_, __, ___) async {},
+          ),
+        );
+        await tester.pumpAndSettle();
 
-      await _tapRowHeader(tester, 0);
-      await _tapRowHeaderWithModifier(
-        tester,
-        row: 2,
-        modifier: LogicalKeyboardKey.metaLeft,
-      );
-      await _tapRowHeaderWithModifier(
-        tester,
-        row: 2,
-        modifier: LogicalKeyboardKey.shiftLeft,
-      );
+        await _tapRowHeader(tester, 0);
+        await _tapRowHeaderWithModifier(
+          tester,
+          row: 2,
+          modifier: LogicalKeyboardKey.metaLeft,
+        );
+        await _tapRowHeaderWithModifier(
+          tester,
+          row: 2,
+          modifier: LogicalKeyboardKey.shiftLeft,
+        );
 
-      expect(_rowHeaderIsSelected(tester, 0), isTrue);
-      expect(_rowHeaderIsSelected(tester, 1), isTrue);
-      expect(_rowHeaderIsSelected(tester, 2), isTrue);
-    } finally {
-      _setTestTargetPlatform(null);
-    }
-  });
+        expect(_rowHeaderIsSelected(tester, 0), isTrue);
+        expect(_rowHeaderIsSelected(tester, 1), isTrue);
+        expect(_rowHeaderIsSelected(tester, 2), isTrue);
+      } finally {
+        _setTestTargetPlatform(null);
+      }
+    },
+  );
 
-  testWidgets('desktop shift-click selects a visible track header range',
-      (tester) async {
+  testWidgets('desktop shift-click selects a visible track header range', (
+    tester,
+  ) async {
     _setTestTargetPlatform(TargetPlatform.macOS);
     try {
       await tester.pumpWidget(
@@ -3853,8 +4636,9 @@ void main() {
     }
   });
 
-  testWidgets('plain header click after a range keeps only that track',
-      (tester) async {
+  testWidgets('plain header click after a range keeps only that track', (
+    tester,
+  ) async {
     _setTestTargetPlatform(TargetPlatform.macOS);
     try {
       await tester.pumpWidget(
@@ -3883,8 +4667,7 @@ void main() {
     }
   });
 
-  testWidgets('command-click does not expand the added track',
-      (tester) async {
+  testWidgets('command-click does not expand the added track', (tester) async {
     _setTestTargetPlatform(TargetPlatform.macOS);
     try {
       await tester.pumpWidget(
@@ -3913,41 +4696,43 @@ void main() {
   });
 
   testWidgets(
-      'grouping mode still toggles grouping rows instead of range-select',
-      (tester) async {
-    _setTestTargetPlatform(TargetPlatform.macOS);
-    try {
-      final toggledRows = <int>[];
-      await tester.pumpWidget(
-        _buildHarness(
-          clips: const <AudioTrack>[],
-          rowsOverride: _namedTrackRows(3),
-          rowGroupingSelectionMode: true,
-          groupingSelectedRows: const <int>{1},
-          onToggleGroupingRowSelection: toggledRows.add,
-          onMoveClipCommit: (_, __, ___) async {},
-        ),
-      );
-      await tester.pumpAndSettle();
+    'grouping mode still toggles grouping rows instead of range-select',
+    (tester) async {
+      _setTestTargetPlatform(TargetPlatform.macOS);
+      try {
+        final toggledRows = <int>[];
+        await tester.pumpWidget(
+          _buildHarness(
+            clips: const <AudioTrack>[],
+            rowsOverride: _namedTrackRows(3),
+            rowGroupingSelectionMode: true,
+            groupingSelectedRows: const <int>{1},
+            onToggleGroupingRowSelection: toggledRows.add,
+            onMoveClipCommit: (_, __, ___) async {},
+          ),
+        );
+        await tester.pumpAndSettle();
 
-      await _tapRowHeaderWithModifier(
-        tester,
-        row: 2,
-        modifier: LogicalKeyboardKey.metaLeft,
-      );
+        await _tapRowHeaderWithModifier(
+          tester,
+          row: 2,
+          modifier: LogicalKeyboardKey.metaLeft,
+        );
 
-      expect(toggledRows, <int>[2]);
-      expect(_rowHeaderIsSelected(tester, 0), isTrue);
-      expect(_rowHeaderIsSelected(tester, 1), isFalse);
-      expect(_rowHeaderIsSelected(tester, 2), isFalse);
-      expect(find.text('Volume'), findsNothing);
-    } finally {
-      _setTestTargetPlatform(null);
-    }
-  });
+        expect(toggledRows, <int>[2]);
+        expect(_rowHeaderIsSelected(tester, 0), isTrue);
+        expect(_rowHeaderIsSelected(tester, 1), isFalse);
+        expect(_rowHeaderIsSelected(tester, 2), isFalse);
+        expect(find.text('Volume'), findsNothing);
+      } finally {
+        _setTestTargetPlatform(null);
+      }
+    },
+  );
 
-  testWidgets('mute on a range-selected header mutes every selected track',
-      (tester) async {
+  testWidgets('mute on a range-selected header mutes every selected track', (
+    tester,
+  ) async {
     _setTestTargetPlatform(TargetPlatform.macOS);
     try {
       final muteRequests = <MapEntry<int, bool>>[];
@@ -3983,139 +4768,145 @@ void main() {
   });
 
   testWidgets(
-      'backspace deletes every range-selected track when no clips are selected',
-      (tester) async {
-    _setTestTargetPlatform(TargetPlatform.macOS);
-    try {
-      final rowDeleteRequests = <int>[];
-      await tester.pumpWidget(
-        _buildHarness(
-          clips: const <AudioTrack>[],
-          rowsOverride: _namedTrackRows(4),
-          onMoveClipCommit: (_, __, ___) async {},
-          onDeleteRow: (row) async {
-            rowDeleteRequests.add(row);
-          },
-        ),
-      );
-      await tester.pumpAndSettle();
+    'backspace deletes every range-selected track when no clips are selected',
+    (tester) async {
+      _setTestTargetPlatform(TargetPlatform.macOS);
+      try {
+        final rowDeleteRequests = <int>[];
+        await tester.pumpWidget(
+          _buildHarness(
+            clips: const <AudioTrack>[],
+            rowsOverride: _namedTrackRows(4),
+            onMoveClipCommit: (_, __, ___) async {},
+            onDeleteRow: (row) async {
+              rowDeleteRequests.add(row);
+            },
+          ),
+        );
+        await tester.pumpAndSettle();
 
-      await _tapRowHeader(tester, 0);
-      await _tapRowHeaderWithModifier(
-        tester,
-        row: 2,
-        modifier: LogicalKeyboardKey.shiftLeft,
-      );
+        await _tapRowHeader(tester, 0);
+        await _tapRowHeaderWithModifier(
+          tester,
+          row: 2,
+          modifier: LogicalKeyboardKey.shiftLeft,
+        );
 
-      await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
-      await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+        await tester.pumpAndSettle();
 
-      expect(rowDeleteRequests, <int>[2, 1, 0]);
-    } finally {
-      _setTestTargetPlatform(null);
-    }
-  });
+        expect(rowDeleteRequests, <int>[2, 1, 0]);
+      } finally {
+        _setTestTargetPlatform(null);
+      }
+    },
+  );
 
   testWidgets(
-      'header gain drag shifts every selected track by the same dB offset',
-      (tester) async {
-    _setTestTargetPlatform(TargetPlatform.macOS);
-    try {
-      // Deliberately unequal so a flattening bug is impossible to miss.
-      final startGains = <double>[1.5, 2.0, 1.8];
-      final liveUpdates = <({int row, double gain})>[];
-      final commits = <({int row, double oldGain, double newGain})>[];
+    'header gain drag shifts every selected track by the same dB offset',
+    (tester) async {
+      _setTestTargetPlatform(TargetPlatform.macOS);
+      try {
+        // Deliberately unequal so a flattening bug is impossible to miss.
+        final startGains = <double>[1.5, 2.0, 1.8];
+        final liveUpdates = <({int row, double gain})>[];
+        final commits = <({int row, double oldGain, double newGain})>[];
 
-      await tester.pumpWidget(
-        _buildHarness(
-          clips: const <AudioTrack>[],
-          rowsOverride: _namedTrackRows(3),
-          useTabletDawLayout: true,
-          rowGainOverride: List<double>.of(startGains),
-          onSetRowGain: (row, gain) async {
-            liveUpdates.add((row: row, gain: gain));
-          },
-          onRowGainCommit: (row, oldGain, newGain) {
-            commits.add((row: row, oldGain: oldGain, newGain: newGain));
-          },
-          onMoveClipCommit: (_, __, ___) async {},
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      // Anchor on the bottom row: expanding it only pushes rows below it, so
-      // the rows we still need to reach keep their positions.
-      await _tapRowHeader(tester, 2);
-      await _tapRowHeaderWithModifier(
-        tester,
-        row: 0,
-        modifier: LogicalKeyboardKey.shiftLeft,
-      );
-      expect(_rowHeaderIsSelected(tester, 1), isTrue);
-
-      // Drag down so no row can hit the +6 dB ceiling.
-      await _dragTabletHeaderGainTo(tester, row: 0, fraction: 0.3);
-
-      expect(liveUpdates.map((entry) => entry.row).toSet(), <int>{0, 1, 2});
-
-      final finalGainByRow = <int, double>{};
-      for (final commit in commits) {
-        finalGainByRow[commit.row] = commit.newGain;
-      }
-      expect(finalGainByRow.keys.toSet(), <int>{0, 1, 2});
-
-      final anchorDeltaDb =
-          rowGainUiToDb(finalGainByRow[0]!) - rowGainUiToDb(startGains[0]);
-      expect(anchorDeltaDb.abs(), greaterThan(1.0));
-
-      for (final row in <int>[1, 2]) {
-        expect(
-          rowGainUiToDb(finalGainByRow[row]!) - rowGainUiToDb(startGains[row]),
-          closeTo(anchorDeltaDb, 0.05),
+        await tester.pumpWidget(
+          _buildHarness(
+            clips: const <AudioTrack>[],
+            rowsOverride: _namedTrackRows(3),
+            useTabletDawLayout: true,
+            rowGainOverride: List<double>.of(startGains),
+            onSetRowGain: (row, gain) async {
+              liveUpdates.add((row: row, gain: gain));
+            },
+            onRowGainCommit: (row, oldGain, newGain) {
+              commits.add((row: row, oldGain: oldGain, newGain: newGain));
+            },
+            onMoveClipCommit: (_, __, ___) async {},
+          ),
         );
+        await tester.pumpAndSettle();
+
+        // Anchor on the bottom row: expanding it only pushes rows below it, so
+        // the rows we still need to reach keep their positions.
+        await _tapRowHeader(tester, 2);
+        await _tapRowHeaderWithModifier(
+          tester,
+          row: 0,
+          modifier: LogicalKeyboardKey.shiftLeft,
+        );
+        expect(_rowHeaderIsSelected(tester, 1), isTrue);
+
+        // Drag down so no row can hit the +6 dB ceiling.
+        await _dragTabletHeaderGainTo(tester, row: 0, fraction: 0.3);
+
+        expect(liveUpdates.map((entry) => entry.row).toSet(), <int>{0, 1, 2});
+
+        final finalGainByRow = <int, double>{};
+        for (final commit in commits) {
+          finalGainByRow[commit.row] = commit.newGain;
+        }
+        expect(finalGainByRow.keys.toSet(), <int>{0, 1, 2});
+
+        final anchorDeltaDb =
+            rowGainUiToDb(finalGainByRow[0]!) - rowGainUiToDb(startGains[0]);
+        expect(anchorDeltaDb.abs(), greaterThan(1.0));
+
+        for (final row in <int>[1, 2]) {
+          expect(
+            rowGainUiToDb(finalGainByRow[row]!) -
+                rowGainUiToDb(startGains[row]),
+            closeTo(anchorDeltaDb, 0.05),
+          );
+        }
+
+        // Relative balance survives: the rows did not collapse onto one value.
+        expect(finalGainByRow[1], isNot(closeTo(finalGainByRow[0]!, 0.01)));
+        expect(finalGainByRow[2], isNot(closeTo(finalGainByRow[0]!, 0.01)));
+      } finally {
+        _setTestTargetPlatform(null);
       }
+    },
+  );
 
-      // Relative balance survives: the rows did not collapse onto one value.
-      expect(finalGainByRow[1], isNot(closeTo(finalGainByRow[0]!, 0.01)));
-      expect(finalGainByRow[2], isNot(closeTo(finalGainByRow[0]!, 0.01)));
-    } finally {
-      _setTestTargetPlatform(null);
-    }
-  });
+  testWidgets(
+    'header gain drag on a single selection touches only that track',
+    (tester) async {
+      _setTestTargetPlatform(TargetPlatform.macOS);
+      try {
+        final liveUpdates = <({int row, double gain})>[];
 
-  testWidgets('header gain drag on a single selection touches only that track',
-      (tester) async {
-    _setTestTargetPlatform(TargetPlatform.macOS);
-    try {
-      final liveUpdates = <({int row, double gain})>[];
+        await tester.pumpWidget(
+          _buildHarness(
+            clips: const <AudioTrack>[],
+            rowsOverride: _namedTrackRows(3),
+            useTabletDawLayout: true,
+            rowGainOverride: <double>[1.5, 2.0, 1.8],
+            onSetRowGain: (row, gain) async {
+              liveUpdates.add((row: row, gain: gain));
+            },
+            onRowGainCommit: (_, __, ___) {},
+            onMoveClipCommit: (_, __, ___) async {},
+          ),
+        );
+        await tester.pumpAndSettle();
 
-      await tester.pumpWidget(
-        _buildHarness(
-          clips: const <AudioTrack>[],
-          rowsOverride: _namedTrackRows(3),
-          useTabletDawLayout: true,
-          rowGainOverride: <double>[1.5, 2.0, 1.8],
-          onSetRowGain: (row, gain) async {
-            liveUpdates.add((row: row, gain: gain));
-          },
-          onRowGainCommit: (_, __, ___) {},
-          onMoveClipCommit: (_, __, ___) async {},
-        ),
-      );
-      await tester.pumpAndSettle();
+        await _tapRowHeader(tester, 1);
+        await _dragTabletHeaderGainTo(tester, row: 1, fraction: 0.3);
 
-      await _tapRowHeader(tester, 1);
-      await _dragTabletHeaderGainTo(tester, row: 1, fraction: 0.3);
+        expect(liveUpdates, isNotEmpty);
+        expect(liveUpdates.map((entry) => entry.row).toSet(), <int>{1});
+      } finally {
+        _setTestTargetPlatform(null);
+      }
+    },
+  );
 
-      expect(liveUpdates, isNotEmpty);
-      expect(liveUpdates.map((entry) => entry.row).toSet(), <int>{1});
-    } finally {
-      _setTestTargetPlatform(null);
-    }
-  });
-
-  testWidgets('row menu labels count the range-selected tracks',
-      (tester) async {
+  testWidgets('row menu labels count the range-selected tracks', (
+    tester,
+  ) async {
     _setTestTargetPlatform(TargetPlatform.macOS);
     try {
       await tester.pumpWidget(
@@ -4148,8 +4939,9 @@ void main() {
     }
   });
 
-  testWidgets('row menu keeps singular labels for one selected track',
-      (tester) async {
+  testWidgets('row menu keeps singular labels for one selected track', (
+    tester,
+  ) async {
     await tester.pumpWidget(
       _buildHarness(
         clips: const <AudioTrack>[],
@@ -4188,8 +4980,9 @@ void main() {
     expect(addedRows, <int>[1]);
   });
 
-  testWidgets('instrument lane menu hides add audio to this track',
-      (tester) async {
+  testWidgets('instrument lane menu hides add audio to this track', (
+    tester,
+  ) async {
     await tester.pumpWidget(
       _buildHarness(
         clips: const <AudioTrack>[],
@@ -4214,8 +5007,9 @@ void main() {
     expect(find.text('Add audio to this track'), findsNothing);
   });
 
-  testWidgets('row menu moves the range-selected tracks as one block',
-      (tester) async {
+  testWidgets('row menu moves the range-selected tracks as one block', (
+    tester,
+  ) async {
     _setTestTargetPlatform(TargetPlatform.macOS);
     try {
       final blockMoves = <({List<int> rows, int delta})>[];
@@ -4257,8 +5051,9 @@ void main() {
     }
   });
 
-  testWidgets('row menu refuses a block move that would fall off the top',
-      (tester) async {
+  testWidgets('row menu refuses a block move that would fall off the top', (
+    tester,
+  ) async {
     _setTestTargetPlatform(TargetPlatform.macOS);
     try {
       final blockMoves = <({List<int> rows, int delta})>[];
@@ -4297,8 +5092,7 @@ void main() {
     }
   });
 
-  testWidgets('row menu duplicates every range-selected track',
-      (tester) async {
+  testWidgets('row menu duplicates every range-selected track', (tester) async {
     _setTestTargetPlatform(TargetPlatform.macOS);
     try {
       final duplicateRequests = <List<int>>[];
@@ -4334,8 +5128,9 @@ void main() {
     }
   });
 
-  testWidgets('row menu hides duplicate when the host provides no handler',
-      (tester) async {
+  testWidgets('row menu hides duplicate when the host provides no handler', (
+    tester,
+  ) async {
     await tester.pumpWidget(
       _buildHarness(
         clips: const <AudioTrack>[],
@@ -4350,8 +5145,9 @@ void main() {
     expect(find.text('Duplicate Row'), findsNothing);
   });
 
-  testWidgets('row menu refuses a block move that would fall off the bottom',
-      (tester) async {
+  testWidgets('row menu refuses a block move that would fall off the bottom', (
+    tester,
+  ) async {
     _setTestTargetPlatform(TargetPlatform.macOS);
     try {
       final blockMoves = <({List<int> rows, int delta})>[];
@@ -4392,8 +5188,9 @@ void main() {
     }
   });
 
-  testWidgets('row menu moves a three-row selection down as a block',
-      (tester) async {
+  testWidgets('row menu moves a three-row selection down as a block', (
+    tester,
+  ) async {
     _setTestTargetPlatform(TargetPlatform.macOS);
     try {
       final blockMoves = <({List<int> rows, int delta})>[];
@@ -4428,8 +5225,9 @@ void main() {
     }
   });
 
-  testWidgets('row menu on an unselected header acts on that row alone',
-      (tester) async {
+  testWidgets('row menu on an unselected header acts on that row alone', (
+    tester,
+  ) async {
     _setTestTargetPlatform(TargetPlatform.macOS);
     try {
       final blockMoves = <({List<int> rows, int delta})>[];
@@ -4487,8 +5285,9 @@ void main() {
     }
   });
 
-  testWidgets('a plain header click collapses the menu back to one row',
-      (tester) async {
+  testWidgets('a plain header click collapses the menu back to one row', (
+    tester,
+  ) async {
     _setTestTargetPlatform(TargetPlatform.macOS);
     try {
       await tester.pumpWidget(
@@ -4518,8 +5317,9 @@ void main() {
     }
   });
 
-  testWidgets('double tapping a selected header gain resets the whole set',
-      (tester) async {
+  testWidgets('double tapping a selected header gain resets the whole set', (
+    tester,
+  ) async {
     _setTestTargetPlatform(TargetPlatform.macOS);
     try {
       final liveUpdates = <({int row, double gain})>[];
@@ -4568,8 +5368,9 @@ void main() {
     }
   });
 
-  testWidgets('gain drag clamps at the floor without desyncing the selection',
-      (tester) async {
+  testWidgets('gain drag clamps at the floor without desyncing the selection', (
+    tester,
+  ) async {
     _setTestTargetPlatform(TargetPlatform.macOS);
     try {
       final liveUpdates = <({int row, double gain})>[];
@@ -4613,8 +5414,9 @@ void main() {
     }
   });
 
-  testWidgets('tablet row grouping mode toggles tablet row headers',
-      (tester) async {
+  testWidgets('tablet row grouping mode toggles tablet row headers', (
+    tester,
+  ) async {
     final rows = <TimelineRow>[
       TimelineRow(rowId: 1, name: 'Drums', iconId: 0),
       TimelineRow(rowId: 2, name: 'Bass', iconId: 0),
@@ -4634,27 +5436,25 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester
-        .tap(find.byKey(const ValueKey('timeline_tablet_row_header_0')));
+    await tester.tap(
+      find.byKey(const ValueKey('timeline_tablet_row_header_0')),
+    );
     await tester.pumpAndSettle();
 
     expect(toggledRows, <int>[0]);
     expect(find.text('Volume'), findsNothing);
   });
 
-  testWidgets('tablet group folder toggles children without expanding header',
-      (tester) async {
+  testWidgets('tablet group folder toggles children without expanding header', (
+    tester,
+  ) async {
     final rows = <TimelineRow>[
       TimelineRow(rowId: 1, name: 'Drums', iconId: 0, groupId: 'band'),
       TimelineRow(rowId: 2, name: 'Bass', iconId: 0, groupId: 'band'),
       TimelineRow(rowId: 3, name: 'Vocal', iconId: 0),
     ];
     final groups = <TrackGroup>[
-      const TrackGroup(
-        id: 'band',
-        name: 'Band',
-        rowIds: <int>[1, 2],
-      ),
+      const TrackGroup(id: 'band', name: 'Band', rowIds: <int>[1, 2]),
     ];
     final toggledGroups = <String>[];
 
@@ -4683,8 +5483,9 @@ void main() {
     expect(find.text('Volume'), findsNothing);
   });
 
-  testWidgets('tablet row selection allows multiple expanded rows by default',
-      (tester) async {
+  testWidgets('tablet row selection allows multiple expanded rows by default', (
+    tester,
+  ) async {
     final rows = <TimelineRow>[
       TimelineRow(rowId: 1, name: 'Drums', iconId: 0),
       TimelineRow(rowId: 2, name: 'Bass', iconId: 0),
@@ -4700,11 +5501,13 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester
-        .tap(find.byKey(const ValueKey('timeline_tablet_row_header_0')));
+    await tester.tap(
+      find.byKey(const ValueKey('timeline_tablet_row_header_0')),
+    );
     await tester.pumpAndSettle();
-    await tester
-        .tap(find.byKey(const ValueKey('timeline_tablet_row_header_1')));
+    await tester.tap(
+      find.byKey(const ValueKey('timeline_tablet_row_header_1')),
+    );
     await tester.pumpAndSettle();
 
     expect(find.byKey(const ValueKey('expanded_row_1')), findsOneWidget);
@@ -4729,11 +5532,13 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester
-        .tap(find.byKey(const ValueKey('timeline_tablet_row_header_0')));
+    await tester.tap(
+      find.byKey(const ValueKey('timeline_tablet_row_header_0')),
+    );
     await tester.pumpAndSettle();
-    await tester
-        .tap(find.byKey(const ValueKey('timeline_tablet_row_header_1')));
+    await tester.tap(
+      find.byKey(const ValueKey('timeline_tablet_row_header_1')),
+    );
     await tester.pumpAndSettle();
 
     expect(find.byKey(const ValueKey('expanded_row_1')), findsOneWidget);
@@ -4748,8 +5553,9 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('tablet row selection can limit expansion to one row',
-      (tester) async {
+  testWidgets('tablet row selection can limit expansion to one row', (
+    tester,
+  ) async {
     final rows = <TimelineRow>[
       TimelineRow(rowId: 1, name: 'Drums', iconId: 0),
       TimelineRow(rowId: 2, name: 'Bass', iconId: 0),
@@ -4766,11 +5572,13 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester
-        .tap(find.byKey(const ValueKey('timeline_tablet_row_header_0')));
+    await tester.tap(
+      find.byKey(const ValueKey('timeline_tablet_row_header_0')),
+    );
     await tester.pumpAndSettle();
-    await tester
-        .tap(find.byKey(const ValueKey('timeline_tablet_row_header_1')));
+    await tester.tap(
+      find.byKey(const ValueKey('timeline_tablet_row_header_1')),
+    );
     await tester.pumpAndSettle();
 
     expect(find.byKey(const ValueKey('expanded_row_1')), findsNothing);
@@ -4869,11 +5677,13 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester
-        .tap(find.byKey(const ValueKey('timeline_tablet_row_header_0')));
+    await tester.tap(
+      find.byKey(const ValueKey('timeline_tablet_row_header_0')),
+    );
     await tester.pumpAndSettle();
-    await tester
-        .tap(find.byKey(const ValueKey('timeline_tablet_row_header_1')));
+    await tester.tap(
+      find.byKey(const ValueKey('timeline_tablet_row_header_1')),
+    );
     await tester.pumpAndSettle();
 
     expect(selectedRows, <int>[0, 1]);
@@ -4883,8 +5693,9 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('tapping the already selected header still reports onSelectRow',
-      (tester) async {
+  testWidgets('tapping the already selected header still reports onSelectRow', (
+    tester,
+  ) async {
     final selectedRows = <int>[];
 
     await tester.pumpWidget(
@@ -4903,6 +5714,637 @@ void main() {
 
     expect(selectedRows, <int>[0, 0]);
 
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  for (final platform in [
+    TargetPlatform.macOS,
+    TargetPlatform.windows,
+    TargetPlatform.linux,
+  ]) {
+    for (final tablet in [false, true]) {
+      for (final loop in [false, true]) {
+        testWidgets(
+          'entire painted ruler seeks once at labels and lower ticks ($platform tablet=$tablet loop=$loop)',
+          (tester) async {
+            _setTestTargetPlatform(platform);
+            try {
+              final scrubs = <double>[];
+              await tester.pumpWidget(
+                _buildHarness(
+                  clips: const <AudioTrack>[],
+                  rowsOverride: _namedTrackRows(8),
+                  useTabletDawLayout: tablet,
+                  loopEnabled: loop,
+                  loopStartMs: 0,
+                  loopEndMs: 4000,
+                  onScrubRequested: scrubs.add,
+                  onMoveClipCommit: (_, __, ___) async {},
+                ),
+              );
+              await tester.pumpAndSettle();
+              final ticks = find.byKey(const ValueKey('timeline_ruler_ticks'));
+              final rect = tester.getRect(ticks);
+              final dynamic painter = tester.widget<CustomPaint>(ticks).painter;
+              final scale = painter.pixelsPerMs as double;
+              final offset = painter.scrollOffsetMs as double;
+              for (final ms in [500.0, 750.0]) {
+                final x = rect.left + (ms - offset) * scale;
+                double? firstScrub;
+                for (final y in [
+                  rect.bottom - 22,
+                  rect.bottom - 9,
+                  rect.bottom - 1,
+                ]) {
+                  final before = scrubs.length;
+                  await tester.tapAt(Offset(x, y));
+                  await tester.pumpAndSettle();
+                  expect(
+                    scrubs.length,
+                    before + 1,
+                    reason: 'Every visible ruler point must seek, including its painted lower edge.',
+                  );
+                  firstScrub ??= scrubs.last;
+                  expect(scrubs.last, firstScrub);
+                }
+              }
+              expect(tester.takeException(), isNull);
+              await tester.pumpWidget(const SizedBox());
+            } finally {
+              _setTestTargetPlatform(null);
+            }
+          },
+        );
+      }
+    }
+  }
+
+  testWidgets(
+    'desktop first track shares the scrollbar top gap below the compact ruler',
+    (tester) async {
+      _setTestTargetPlatform(TargetPlatform.macOS);
+      try {
+        for (final tablet in [false, true]) {
+          final controller = AudioCanvasTimelineController();
+          await tester.pumpWidget(
+            _buildHarness(
+              clips: const <AudioTrack>[],
+              rowsOverride: _namedTrackRows(2),
+              useTabletDawLayout: tablet,
+              controller: controller,
+              onMoveClipCommit: (_, __, ___) async {},
+            ),
+          );
+          await tester.pumpAndSettle();
+          final ruler = find.byKey(const ValueKey('timeline_ruler'));
+          final layoutHeight = tablet
+              ? TabletDawPanelLayout.desktopEditingToolsRowHeight
+              : TabletDawPanelLayout.tabletRulerHeight;
+          final clearance = tablet
+              ? TabletDawPanelLayout.trackContentTopInset
+              : 0.0;
+          final loopStrip = tester.getRect(
+            find.byKey(const ValueKey('timeline_loop_strip')),
+          );
+          expect(loopStrip.height, 16);
+          expect(tester.getSize(ruler).height,
+              layoutHeight + loopStrip.height + clearance);
+          final head = tester.getRect(find.byType(EditorTimelinePlayheadHead));
+          final rulerRect = tester.getRect(ruler);
+          final requestedHeadTop =
+              rulerRect.top + EditorTimelineScrollbar.rulerPlayheadTopInset;
+          final latestHeadTop =
+              rulerRect.bottom - EditorTimelineStyle.headHeight;
+          expect(
+            head.top,
+            requestedHeadTop.clamp(rulerRect.top, latestHeadTop),
+          );
+          final scrollbarState = controller.horizontalScrollbarListenable.value;
+          expect(scrollbarState.visible, isTrue);
+          final scrollbarHitBottom =
+              EditorTimelineScrollbar.overlayTop(rulerRect.top) +
+              EditorTimelineScrollbar.overlayHitHeight(
+                scrollbarState.hitHeight,
+              );
+          expect(
+            head.top,
+            greaterThan(scrollbarHitBottom),
+            reason:
+                'The playhead must clear the scrollbar visual and drag area.',
+          );
+          if (tablet) {
+            final header = find.byKey(
+              const ValueKey('timeline_tablet_row_header_0'),
+            );
+            expect(
+              tester.getRect(header).top,
+              tester.getRect(ruler).top +
+                  layoutHeight +
+                  loopStrip.height +
+                  TabletDawPanelLayout.trackContentTopInset,
+            );
+            expect(
+              tester
+                  .getRect(
+                    find.byKey(const ValueKey('editor_left_scrollbar_track')),
+                  )
+                  .top,
+              tester.getRect(header).top,
+            );
+            final rail = tester.getRect(find.byType(EditorLeftPanelScrollbar));
+            for (final edge in ['top', 'bottom']) {
+              final cap = tester.getRect(
+                find.byKey(ValueKey('editor_left_scrollbar_$edge')),
+              );
+              expect(cap.size, const Size(12, 12));
+              expect(
+                cap.center.dx - rail.left,
+                EditorLeftPanelScrollbar.macCenterX,
+              );
+            }
+            final ticks = find.byKey(const ValueKey('timeline_ruler_ticks'));
+            expect(tester.getRect(ticks).bottom, tester.getRect(header).top);
+            expect(TabletDawPanelLayout.trackContentTopInset, 10);
+          }
+          expect(tester.takeException(), isNull);
+        }
+        await tester.pumpWidget(const SizedBox.shrink());
+      } finally {
+        _setTestTargetPlatform(null);
+      }
+    },
+  );
+
+  testWidgets('phone ruler marker and lane cursor share the same coordinate space', (
+    tester,
+  ) async {
+    _setTestTargetPlatform(TargetPlatform.android);
+    try {
+      for (final size in [const Size(384, 824), const Size(800, 384)]) {
+        final captureKey = GlobalKey();
+        await tester.binding.setSurfaceSize(size);
+        await tester.pumpWidget(
+          RepaintBoundary(
+            key: captureKey,
+            child: _buildHarness(
+              clips: const <AudioTrack>[],
+              rowsOverride: _namedTrackRows(5),
+              onMoveClipCommit: (_, __, ___) async {},
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final painter = _timelineForegroundPainter(tester) as dynamic;
+        final ruler = tester.getRect(find.byKey(const ValueKey('timeline_ruler')));
+        final head = tester.getRect(find.byType(EditorTimelinePlayheadHead));
+        final cursorX = ruler.left + _kHeaderWidth + (painter.playheadPx as double);
+        expect(head.center.dx, closeTo(cursorX, .01));
+        expect(head.center.dx, closeTo(ruler.center.dx, .01));
+        for (var row = 0; row < 3; row++) {
+          final header = find.byKey(ValueKey('timeline_row_header_$row'));
+          final rect = tester.getRect(header);
+          final rowContent = find.descendant(of: header, matching: find.byType(Row)).first;
+          expect(
+            tester.getRect(rowContent).bottom,
+            closeTo(rect.bottom - EditorTimelineStyle.dividerHeight, .01),
+          );
+          expect(
+            rect.top - ruler.top - ruler.height,
+            closeTo((painter.rowTopPositions as List<double>)[row], .01),
+          );
+        }
+        expect(tester.takeException(), isNull);
+        await tester.runAsync(() async {
+          final boundary = captureKey.currentContext!.findRenderObject()
+              as RenderRepaintBoundary;
+          final image = await boundary.toImage();
+          final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+          await File('/private/tmp/android-timeline-${size.width.toInt()}.png')
+              .writeAsBytes(bytes!.buffer.asUint8List());
+          image.dispose();
+        });
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
+    } finally {
+      await tester.binding.setSurfaceSize(null);
+      _setTestTargetPlatform(null);
+    }
+  });
+
+  testWidgets('scrolling rows never cover major or minor ruler ticks', (
+    tester,
+  ) async {
+    _setTestTargetPlatform(TargetPlatform.macOS);
+    final captureKey = GlobalKey();
+    try {
+      await tester.pumpWidget(
+        RepaintBoundary(
+          key: captureKey,
+          child: _buildHarness(
+            clips: const <AudioTrack>[],
+            rowsOverride: _namedTrackRows(12),
+            useTabletDawLayout: true,
+            onMoveClipCommit: (_, __, ___) async {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final captureRect = tester.getRect(find.byKey(captureKey));
+      final ticksRect = tester
+          .getRect(find.byKey(const ValueKey('timeline_ruler_ticks')))
+          .shift(-captureRect.topLeft);
+      final scroll = _timelineVerticalScrollController(tester);
+      expect(scroll.position.maxScrollExtent, greaterThan(0));
+
+      Future<List<int>> captureTickBand() async {
+        final boundary =
+            captureKey.currentContext!.findRenderObject()
+                as RenderRepaintBoundary;
+        return (await tester.runAsync(() async {
+          final image = await boundary.toImage();
+          final bytes = await image.toByteData(
+            format: ui.ImageByteFormat.rawRgba,
+          );
+          final pixels = <int>[];
+          // Skip the playhead at the left edge; compare the full height of
+          // both long and short ticks, including the overflow into clearance.
+          for (
+            var y = (ticksRect.bottom - 12).ceil();
+            y < ticksRect.bottom.floor();
+            y++
+          ) {
+            for (
+              var x = (ticksRect.left + 24).ceil();
+              x < ticksRect.right.floor();
+              x++
+            ) {
+              final offset = (y * image.width + x) * 4;
+              pixels.addAll(bytes!.buffer.asUint8List(offset, 4));
+            }
+          }
+          image.dispose();
+          return pixels;
+        }))!;
+      }
+
+      final before = await captureTickBand();
+      expect(before.any((channel) => channel > 0), isTrue);
+      for (final offset in [120.0, scroll.position.maxScrollExtent]) {
+        scroll.jumpTo(offset);
+        await tester.pumpAndSettle();
+        expect(
+          await captureTickBand(),
+          before,
+          reason: 'Vertical scrolling must not cover the ruler at $offset',
+        );
+      }
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    } finally {
+      _setTestTargetPlatform(null);
+    }
+  });
+
+  testWidgets(
+    'ruler playhead is clipped at the editing-tools boundary while panning',
+    (tester) async {
+      _setTestTargetPlatform(TargetPlatform.macOS);
+      try {
+        for (final tablet in [false, true]) {
+          final controller = AudioCanvasTimelineController();
+          final clock = ValueNotifier<Duration>(
+            const Duration(milliseconds: 1),
+          );
+          final captureKey = GlobalKey();
+          await tester.pumpWidget(
+            RepaintBoundary(
+              key: captureKey,
+              child: _buildHarness(
+                clips: const <AudioTrack>[],
+                rowsOverride: _namedTrackRows(2),
+                controller: controller,
+                transportClockListenable: clock,
+                useTabletDawLayout: tablet,
+                onMoveClipCommit: (_, __, ___) async {},
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          final ruler = find.byKey(const ValueKey('timeline_ruler'));
+          final viewport = find.byKey(
+            const ValueKey('timeline_ruler_playhead_viewport'),
+          );
+          final ticks = find.byKey(const ValueKey('timeline_ruler_ticks'));
+          expect(tester.widget<ClipRect>(viewport).clipBehavior, Clip.hardEdge);
+          expect(tester.getRect(viewport).left, tester.getRect(ticks).left);
+          expect(tester.getRect(viewport).right, tester.getRect(ticks).right);
+
+          for (final offsetMs in [300.0, 0.0, -500.0]) {
+            controller.panByMs(
+              offsetMs - _paintedTimelineHorizontalScrollOffset(tester),
+            );
+            await tester.pumpAndSettle();
+            clock.value += const Duration(milliseconds: 1);
+            await tester.pumpAndSettle();
+            final captureRect = tester.getRect(find.byKey(captureKey));
+            final rulerRect = tester.getRect(ruler).shift(-captureRect.topLeft);
+            final clipRect = tester
+                .getRect(viewport)
+                .shift(-captureRect.topLeft);
+            final boundary =
+                captureKey.currentContext!.findRenderObject()
+                    as RenderRepaintBoundary;
+            final snapshot = await tester.runAsync(() async {
+              final image = await boundary.toImage();
+              final bytes = await image.toByteData(
+                format: ui.ImageByteFormat.rawRgba,
+              );
+              final result = _TimelinePaintSnapshot(
+                bytes: bytes!,
+                width: image.width,
+                height: image.height,
+              );
+              image.dispose();
+              return result;
+            });
+            var railOrange = 0;
+            var timelineOrange = 0;
+            for (
+              var y = rulerRect.top.ceil();
+              y < rulerRect.bottom.floor();
+              y++
+            ) {
+              for (
+                var x = rulerRect.left.ceil();
+                x < rulerRect.right.floor();
+                x++
+              ) {
+                final pixel = snapshot!.pixelAt(x, y);
+                if (pixel[0] > 230 &&
+                    pixel[1] > 130 &&
+                    pixel[1] < 200 &&
+                    pixel[2] < 120) {
+                  if (x < clipRect.left) {
+                    railOrange++;
+                  } else {
+                    timelineOrange++;
+                  }
+                }
+              }
+            }
+            expect(
+              railOrange,
+              0,
+              reason: 'Playhead must never cover editing tools',
+            );
+            if (offsetMs > 0) expect(timelineOrange, 0);
+            if (offsetMs < 0) expect(timelineOrange, greaterThan(0));
+            expect(tester.takeException(), isNull);
+          }
+          await tester.pumpWidget(const SizedBox.shrink());
+          clock.dispose();
+        }
+      } finally {
+        _setTestTargetPlatform(null);
+      }
+    },
+  );
+
+  testWidgets('playhead skips every inline detail tab and resumes on tracks', (
+    tester,
+  ) async {
+    try {
+      for (final config in [
+        (TargetPlatform.macOS, false),
+        (TargetPlatform.macOS, true),
+        (TargetPlatform.iOS, true),
+        (TargetPlatform.android, false),
+      ]) {
+        _setTestTargetPlatform(config.$1);
+        await tester.pumpWidget(
+          _buildHarness(
+            clips: const <AudioTrack>[],
+            rowsOverride: _namedTrackRows(4),
+            useTabletDawLayout: config.$2,
+            onMoveClipCommit: (_, __, ___) async {},
+          ),
+        );
+        await tester.pumpAndSettle();
+        if (config.$2) {
+          await tester.tap(
+            find.byKey(const ValueKey('timeline_tablet_row_header_0')),
+          );
+        } else {
+          await tester.tapAt(const Offset(24, _kRulerHeight + 40));
+        }
+        await tester.pumpAndSettle();
+
+        for (final tab in ['Volume', 'Effects', 'Automation']) {
+          await tester.tap(find.text(tab));
+          await tester.pumpAndSettle();
+          final dynamic painter = _timelineForegroundPainter(tester);
+          final tops = painter.rowTopPositions as List<double>;
+          final rowHeight = painter.rowHeight as double;
+          final expandedHeight = (painter.expandedHeights as List<double>)[0];
+          expect(expandedHeight, greaterThan(0));
+          final panelTop = tops[0] + rowHeight;
+          final panelBottom = panelTop + expandedHeight;
+          final snapshot = await _renderTimelineForeground(
+            tester,
+            paintHeight: panelBottom + rowHeight,
+          );
+          final x = (painter.playheadPx as double).floor();
+          const orange = [255, 157, 71, 255];
+          expect(snapshot.pixelAt(x, (tops[0] + 20).floor()), orange);
+          for (var y = panelTop.ceil() + 2; y < panelBottom.floor() - 2; y++) {
+            expect(
+              snapshot.pixelAt(x, y),
+              isNot(orange),
+              reason: '$tab must not reveal the underlying playhead',
+            );
+          }
+          expect(
+            snapshot.pixelAt(x, (tops[1] + 20).floor()),
+            orange,
+            reason: 'The cursor must resume on the next track',
+          );
+          expect(tester.takeException(), isNull);
+        }
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
+    } finally {
+      _setTestTargetPlatform(null);
+    }
+  });
+
+  testWidgets('ruler has long beat ticks and spaced uniform short ticks', (
+    tester,
+  ) async {
+    _setTestTargetPlatform(TargetPlatform.macOS);
+    try {
+      await tester.pumpWidget(
+        _buildHarness(
+          clips: const <AudioTrack>[],
+          rowsOverride: _namedTrackRows(2),
+          useTabletDawLayout: true,
+          onMoveClipCommit: (_, __, ___) async {},
+        ),
+      );
+      await tester.pumpAndSettle();
+      final ruler = find.byKey(const ValueKey('timeline_ruler_ticks'));
+      final widget = tester.widget<CustomPaint>(ruler);
+      final dynamic painter = widget.painter!;
+      final size = tester.getSize(ruler);
+      final recorder = ui.PictureRecorder();
+      widget.painter!.paint(ui.Canvas(recorder), size);
+      final picture = recorder.endRecording();
+      final data = await tester.runAsync(() async {
+        final image = await picture.toImage(
+          size.width.ceil(),
+          size.height.ceil(),
+        );
+        picture.dispose();
+        final bytes = await image.toByteData(
+          format: ui.ImageByteFormat.rawRgba,
+        );
+        image.dispose();
+        return bytes!;
+      });
+      final snapshot = _TimelinePaintSnapshot(
+        bytes: data!,
+        width: size.width.ceil(),
+        height: size.height.ceil(),
+      );
+      final beatMs =
+          60000 / (painter.bpm as double) * 4 / (painter.beatUnit as int);
+      final scale = painter.pixelsPerMs as double;
+      final offset = painter.scrollOffsetMs as double;
+      final beat = (offset / beatMs).ceil().clamp(0, 100000) + 1;
+      final beatX = ((beat * beatMs - offset) * scale).floor();
+      final quarterX = (((beat + 0.25) * beatMs - offset) * scale).floor();
+      final eighthX = (((beat + 0.125) * beatMs - offset) * scale).floor();
+      final halfX = (((beat + 0.5) * beatMs - offset) * scale).floor();
+      // Every beat, not just a bar start, gets the longer numbered tick.
+      expect(
+        snapshot.pixelAt(beatX, (size.height - 10).floor()).last,
+        greaterThan(0),
+      );
+      expect(
+        snapshot.pixelAt(quarterX, (size.height - 3).floor()).last,
+        greaterThan(0),
+      );
+      expect(snapshot.pixelAt(quarterX, (size.height - 8).floor()).last, 0);
+      // At ordinary zoom, skip crowded eighth ticks; closer zoom adds them.
+      expect(snapshot.pixelAt(eighthX, (size.height - 3).floor()).last, 0);
+      // The midpoint is the same short height as Figma's other minor ticks.
+      expect(
+        snapshot.pixelAt(halfX, (size.height - 3).floor()).last,
+        greaterThan(0),
+      );
+      expect(snapshot.pixelAt(halfX, (size.height - 8).floor()).last, 0);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    } finally {
+      _setTestTargetPlatform(null);
+    }
+  });
+
+  testWidgets(
+    'Figma timeline uses gray lanes and black separators on desktop and tablet',
+    (tester) async {
+      try {
+        for (final platform in [TargetPlatform.macOS, TargetPlatform.iOS]) {
+          _setTestTargetPlatform(platform);
+          await tester.pumpWidget(
+            _buildHarness(
+              clips: const <AudioTrack>[],
+              rowsOverride: _namedTrackRows(3),
+              useTabletDawLayout: true,
+              onMoveClipCommit: (_, __, ___) async {},
+            ),
+          );
+          await tester.pumpAndSettle();
+          final dynamic painter = _timelineForegroundPainter(tester);
+          final snapshot = await _renderTimelineForeground(tester);
+          final rowHeight = painter.rowHeight as double;
+          final top = painter.contentTopInset as double;
+          // Sample away from changing grid/playhead lines on both adjacent lanes.
+          expect(snapshot.pixelAt(17, (top + 20).floor()), [49, 49, 49, 255]);
+          expect(snapshot.pixelAt(17, (top + rowHeight + 20).floor()), [
+            49,
+            49,
+            49,
+            255,
+          ]);
+          expect(snapshot.pixelAt(17, (top + rowHeight - 2).floor()), [
+            0,
+            0,
+            0,
+            255,
+          ]);
+          final playheadX = (painter.playheadPx as double).floor();
+          expect(snapshot.pixelAt(playheadX, (top + 20).floor()), [
+            255,
+            157,
+            71,
+            255,
+          ]);
+          expect(snapshot.pixelAt(playheadX + 3, (top + 20).floor()), [
+            49,
+            49,
+            49,
+            255,
+          ]); // No painted glow around the cursor.
+          final background = tester.widget<Positioned>(
+            find.byKey(const ValueKey('timeline_ruler_background')),
+          );
+          expect((background.child as ColoredBox).color, Colors.black);
+          expect(find.byType(EditorTimelinePlayheadHead), findsOneWidget);
+          expect(
+            tester.getSize(find.byType(EditorTimelinePlayheadHead)).width,
+            closeTo(EditorTimelineStyle.headWidth, 0.01),
+          );
+          expect(tester.takeException(), isNull);
+          await tester.pumpWidget(const SizedBox.shrink());
+        }
+      } finally {
+        _setTestTargetPlatform(null);
+      }
+    },
+  );
+
+  testWidgets('tablet ruler leaves the editing-tools rail backdrop uncovered', (
+    tester,
+  ) async {
+    for (final tablet in [false, true]) {
+      await tester.pumpWidget(
+        _buildHarness(
+          clips: const <AudioTrack>[],
+          rowsOverride: _namedTrackRows(2),
+          useTabletDawLayout: tablet,
+          onMoveClipCommit: (_, __, ___) async {},
+        ),
+      );
+      await tester.pumpAndSettle();
+      final background = tester.widget<Positioned>(
+        find.byKey(const ValueKey('timeline_ruler_background')),
+      );
+      expect(
+        background.left,
+        tablet ? TabletDawPanelLayout.leftExpandedWidth : 0,
+      );
+      expect(background.right, 0);
+      expect(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is Container &&
+              widget.decoration is BoxDecoration &&
+              (widget.decoration as BoxDecoration).color ==
+                  const Color(0xFF485660).withValues(alpha: .80),
+        ),
+        findsNothing,
+      );
+    }
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -5136,8 +6578,9 @@ void main() {
     expect(groupPressed, 1);
   });
 
-  testWidgets('tablet row header gain updates and commits the touched row',
-      (tester) async {
+  testWidgets('tablet row header gain updates and commits the touched row', (
+    tester,
+  ) async {
     final liveUpdates = <({int row, double gain})>[];
     final commits = <({int row, double oldGain, double newGain})>[];
 
@@ -5174,8 +6617,131 @@ void main() {
     expect(commits.last.newGain, isNot(closeTo(1.0, 0.001)));
   });
 
-  testWidgets('tablet row header gain does not trigger header long press',
-      (tester) async {
+  testWidgets('mobile row hold tolerates finger drift inside touch slop', (
+    tester,
+  ) async {
+    _setTestTargetPlatform(TargetPlatform.iOS);
+    try {
+      await tester.pumpWidget(
+        _buildHarness(
+          clips: const <AudioTrack>[],
+          rowsOverride: _namedTrackRows(2),
+          onMoveClipCommit: (_, __, ___) async {},
+        ),
+      );
+      await tester.pumpAndSettle();
+      final header = tester.getRect(_rowHeaderFinder(0));
+      final down = header.centerLeft + const Offset(22, 0);
+      final gesture = await tester.startGesture(down);
+      await tester.pump(const Duration(milliseconds: 75));
+      await gesture.moveTo(down + const Offset(0, 14));
+      await tester.pump(const Duration(milliseconds: 75));
+      await tester.pump();
+      expect(find.text('Rename Row'), findsOneWidget);
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('expanded_row_1')), findsNothing);
+    } finally {
+      _setTestTargetPlatform(null);
+    }
+  });
+
+  testWidgets('mobile magnet hold opens grid at 160ms from pointer down', (
+    tester,
+  ) async {
+    _setTestTargetPlatform(TargetPlatform.iOS);
+    try {
+      final controller = AudioCanvasTimelineController();
+      await tester.pumpWidget(
+        _buildHarness(
+          clips: const <AudioTrack>[],
+          rowsOverride: _namedTrackRows(2),
+          controller: controller,
+          onMoveClipCommit: (_, __, ___) async {},
+        ),
+      );
+      await tester.pumpAndSettle();
+      final initialMagnet = controller.topControlsState.magnetEnabled;
+      final down = _magnetButtonCenter(tester);
+      final gesture = await tester.startGesture(down);
+      await tester.pump(const Duration(milliseconds: 80));
+      await gesture.moveTo(down + const Offset(0, 5));
+      await tester.pump(const Duration(milliseconds: 79));
+      expect(find.byKey(const ValueKey('timeline_quantize_menu_auto')), findsNothing);
+      await tester.pump(const Duration(milliseconds: 1));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('timeline_quantize_menu_auto')), findsOneWidget);
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(controller.topControlsState.magnetEnabled, initialMagnet);
+    } finally {
+      _setTestTargetPlatform(null);
+    }
+  });
+
+  testWidgets('mobile magnet tap and canceled hold keep their own actions', (
+    tester,
+  ) async {
+    _setTestTargetPlatform(TargetPlatform.iOS);
+    try {
+      final controller = AudioCanvasTimelineController();
+      await tester.pumpWidget(
+        _buildHarness(
+          clips: const <AudioTrack>[],
+          rowsOverride: _namedTrackRows(2),
+          controller: controller,
+          onMoveClipCommit: (_, __, ___) async {},
+        ),
+      );
+      await tester.pumpAndSettle();
+      final initialMagnet = controller.topControlsState.magnetEnabled;
+      await tester.tapAt(_magnetButtonCenter(tester));
+      await tester.pumpAndSettle();
+      expect(controller.topControlsState.magnetEnabled, !initialMagnet);
+      final gesture = await tester.startGesture(_magnetButtonCenter(tester));
+      await tester.pump(const Duration(milliseconds: 80));
+      await gesture.cancel();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byKey(const ValueKey('timeline_quantize_menu_auto')), findsNothing);
+      expect(controller.topControlsState.magnetEnabled, !initialMagnet);
+    } finally {
+      _setTestTargetPlatform(null);
+    }
+  });
+
+  testWidgets('mobile row options recognize a stationary hold after 150ms', (
+    tester,
+  ) async {
+    _setTestTargetPlatform(TargetPlatform.iOS);
+    try {
+      await tester.pumpWidget(
+        _buildHarness(
+          clips: const <AudioTrack>[],
+          rowsOverride: _namedTrackRows(2),
+          onMoveClipCommit: (_, __, ___) async {},
+        ),
+      );
+      await tester.pumpAndSettle();
+      final header = tester.getRect(_rowHeaderFinder(0));
+      final gesture = await tester.startGesture(
+        header.centerLeft + const Offset(22, 0),
+      );
+      await tester.pump(const Duration(milliseconds: 149));
+      expect(find.text('Rename Row'), findsNothing);
+      await tester.pump(const Duration(milliseconds: 1));
+      await tester.pump();
+      expect(find.text('Rename Row'), findsOneWidget);
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('expanded_row_1')), findsNothing);
+    } finally {
+      _setTestTargetPlatform(null);
+    }
+  });
+
+  testWidgets('tablet row header gain does not trigger header long press', (
+    tester,
+  ) async {
     await tester.pumpWidget(
       _buildHarness(
         clips: const <AudioTrack>[],
@@ -5246,8 +6812,46 @@ void main() {
     expect(commits.last.newGain, closeTo(1.8, 0.001));
   });
 
-  testWidgets('tablet group header gain does not fan out to child rows',
-      (tester) async {
+  testWidgets('typed header gain cancellation does not change audio values', (
+    tester,
+  ) async {
+    var updates = 0;
+    var commits = 0;
+    await tester.pumpWidget(
+      _buildHarness(
+        clips: const <AudioTrack>[],
+        rowsOverride: <TimelineRow>[
+          TimelineRow(rowId: 1, name: 'Track 1', iconId: 0),
+        ],
+        useTabletDawLayout: true,
+        onSetRowGain: (_, __) async {
+          updates++;
+        },
+        onRowGainCommit: (_, __, ___) {
+          commits++;
+        },
+        onMoveClipCommit: (_, __, ___) async {},
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('timeline_tablet_row_gain_value_0')),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('tablet_header_gain_db_field')),
+      '-12',
+    );
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(updates, 0);
+    expect(commits, 0);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('tablet group header gain does not fan out to child rows', (
+    tester,
+  ) async {
     final liveUpdates = <({int row, double gain})>[];
     final commits = <({int row, double oldGain, double newGain})>[];
 
@@ -5260,11 +6864,7 @@ void main() {
           TimelineRow(rowId: 3, name: 'Vox', iconId: 0),
         ],
         trackGroupsOverride: const <TrackGroup>[
-          TrackGroup(
-            id: 'band',
-            name: 'Band',
-            rowIds: <int>[1, 2],
-          ),
+          TrackGroup(id: 'band', name: 'Band', rowIds: <int>[1, 2]),
         ],
         useTabletDawLayout: true,
         onSetRowGain: (row, gain) async {
@@ -5287,8 +6887,9 @@ void main() {
     expect(commits.map((entry) => entry.row), isNot(contains(2)));
   });
 
-  testWidgets('row long-press menu applies inline row color swatch',
-      (tester) async {
+  testWidgets('row long-press menu applies inline row color swatch', (
+    tester,
+  ) async {
     final rows = <TimelineRow>[
       TimelineRow(rowId: 1, name: 'Drums', iconId: 0),
       TimelineRow(rowId: 2, name: 'Bass', iconId: 0),
@@ -5318,8 +6919,9 @@ void main() {
     );
   });
 
-  testWidgets('group header row color fans out to grouped rows only',
-      (tester) async {
+  testWidgets('group header row color fans out to grouped rows only', (
+    tester,
+  ) async {
     final rows = <TimelineRow>[
       TimelineRow(rowId: 1, name: 'Drums', iconId: 0, groupId: 'band'),
       TimelineRow(rowId: 2, name: 'Bass', iconId: 0, groupId: 'band'),
@@ -5362,8 +6964,9 @@ void main() {
     );
   });
 
-  testWidgets('row menu groups selected clip rows from long press',
-      (tester) async {
+  testWidgets('row menu groups selected clip rows from long press', (
+    tester,
+  ) async {
     final rows = <TimelineRow>[
       TimelineRow(rowId: 1, name: 'Drums', iconId: 0),
       TimelineRow(rowId: 2, name: 'Bass', iconId: 0),
@@ -5401,47 +7004,50 @@ void main() {
     ]);
   });
 
-  testWidgets('row menu groups command-selected tracks without clip selection',
-      (tester) async {
-    _setTestTargetPlatform(TargetPlatform.macOS);
-    try {
-      final groupRequests = <List<int>>[];
-      await tester.pumpWidget(
-        _buildHarness(
-          clips: const <AudioTrack>[],
-          rowsOverride: _namedTrackRows(3),
-          onCreateRowGroup: (rows) async {
-            groupRequests.add(rows.toList(growable: false));
-          },
-          onMoveClipCommit: (_, __, ___) async {},
-        ),
-      );
-      await tester.pumpAndSettle();
+  testWidgets(
+    'row menu groups command-selected tracks without clip selection',
+    (tester) async {
+      _setTestTargetPlatform(TargetPlatform.macOS);
+      try {
+        final groupRequests = <List<int>>[];
+        await tester.pumpWidget(
+          _buildHarness(
+            clips: const <AudioTrack>[],
+            rowsOverride: _namedTrackRows(3),
+            onCreateRowGroup: (rows) async {
+              groupRequests.add(rows.toList(growable: false));
+            },
+            onMoveClipCommit: (_, __, ___) async {},
+          ),
+        );
+        await tester.pumpAndSettle();
 
-      await _tapRowHeader(tester, 0);
-      await _tapRowHeaderWithModifier(
-        tester,
-        row: 1,
-        modifier: LogicalKeyboardKey.metaLeft,
-      );
+        await _tapRowHeader(tester, 0);
+        await _tapRowHeaderWithModifier(
+          tester,
+          row: 1,
+          modifier: LogicalKeyboardKey.metaLeft,
+        );
 
-      await _openRowHeaderMenu(tester, 0);
+        await _openRowHeaderMenu(tester, 0);
 
-      expect(find.text('Group Selected Rows'), findsOneWidget);
+        expect(find.text('Group Selected Rows'), findsOneWidget);
 
-      await tester.tap(find.text('Group Selected Rows'));
-      await tester.pumpAndSettle();
+        await tester.tap(find.text('Group Selected Rows'));
+        await tester.pumpAndSettle();
 
-      expect(groupRequests, <List<int>>[
-        <int>[0, 1],
-      ]);
-    } finally {
-      _setTestTargetPlatform(null);
-    }
-  });
+        expect(groupRequests, <List<int>>[
+          <int>[0, 1],
+        ]);
+      } finally {
+        _setTestTargetPlatform(null);
+      }
+    },
+  );
 
-  testWidgets('row menu hides create group action for a single row',
-      (tester) async {
+  testWidgets('row menu hides create group action for a single row', (
+    tester,
+  ) async {
     final rows = <TimelineRow>[
       TimelineRow(rowId: 1, name: 'Drums', iconId: 0),
       TimelineRow(rowId: 2, name: 'Bass', iconId: 0),
@@ -5467,18 +7073,15 @@ void main() {
     expect(groupRequests, isEmpty);
   });
 
-  testWidgets('row menu folds and removes an existing row group',
-      (tester) async {
+  testWidgets('row menu folds and removes an existing row group', (
+    tester,
+  ) async {
     final rows = <TimelineRow>[
       TimelineRow(rowId: 1, name: 'Drums', iconId: 0, groupId: 'band'),
       TimelineRow(rowId: 2, name: 'Bass', iconId: 0, groupId: 'band'),
     ];
     final groups = <TrackGroup>[
-      const TrackGroup(
-        id: 'band',
-        name: 'Band',
-        rowIds: <int>[1, 2],
-      ),
+      const TrackGroup(id: 'band', name: 'Band', rowIds: <int>[1, 2]),
     ];
     final toggledGroups = <String>[];
     final removedRows = <int>[];
@@ -5513,8 +7116,9 @@ void main() {
     expect(removedRows, <int>[1]);
   });
 
-  testWidgets('folded group menu deletes every hidden member as one batch',
-      (tester) async {
+  testWidgets('folded group menu deletes every hidden member as one batch', (
+    tester,
+  ) async {
     final rows = <TimelineRow>[
       TimelineRow(rowId: 1, name: 'Drums', iconId: 0, groupId: 'band'),
       TimelineRow(rowId: 2, name: 'Bass', iconId: 0, groupId: 'band'),
@@ -5560,40 +7164,41 @@ void main() {
     expect(deletedSingles, isEmpty);
   });
 
-  testWidgets('folded group deletion falls back to descending single callbacks',
-      (tester) async {
-    final deletedSingles = <int>[];
-    await tester.pumpWidget(
-      _buildHarness(
-        clips: const <AudioTrack>[],
-        rowsOverride: <TimelineRow>[
-          TimelineRow(rowId: 1, name: 'Drums', iconId: 0, groupId: 'band'),
-          TimelineRow(rowId: 2, name: 'Bass', iconId: 0, groupId: 'band'),
-          TimelineRow(rowId: 3, name: 'Vocal', iconId: 0),
-        ],
-        trackGroupsOverride: const <TrackGroup>[
-          TrackGroup(
-            id: 'band',
-            name: 'Band',
-            rowIds: <int>[1, 2],
-            collapsed: true,
-          ),
-        ],
-        onDeleteRow: (row) async => deletedSingles.add(row),
-        onMoveClipCommit: (_, __, ___) async {},
-      ),
-    );
-    await tester.pumpAndSettle();
+  testWidgets(
+    'folded group deletion falls back to descending single callbacks',
+    (tester) async {
+      final deletedSingles = <int>[];
+      await tester.pumpWidget(
+        _buildHarness(
+          clips: const <AudioTrack>[],
+          rowsOverride: <TimelineRow>[
+            TimelineRow(rowId: 1, name: 'Drums', iconId: 0, groupId: 'band'),
+            TimelineRow(rowId: 2, name: 'Bass', iconId: 0, groupId: 'band'),
+            TimelineRow(rowId: 3, name: 'Vocal', iconId: 0),
+          ],
+          trackGroupsOverride: const <TrackGroup>[
+            TrackGroup(
+              id: 'band',
+              name: 'Band',
+              rowIds: <int>[1, 2],
+              collapsed: true,
+            ),
+          ],
+          onDeleteRow: (row) async => deletedSingles.add(row),
+          onMoveClipCommit: (_, __, ___) async {},
+        ),
+      );
+      await tester.pumpAndSettle();
 
-    await _openRowHeaderMenu(tester, 0);
-    await tester.tap(find.text('Delete 2 Rows'));
-    await tester.pumpAndSettle();
+      await _openRowHeaderMenu(tester, 0);
+      await tester.tap(find.text('Delete 2 Rows'));
+      await tester.pumpAndSettle();
 
-    expect(deletedSingles, <int>[1, 0]);
-  });
+      expect(deletedSingles, <int>[1, 0]);
+    },
+  );
 
-  testWidgets('keyboard delete expands a folded two-row group',
-      (tester) async {
+  testWidgets('keyboard delete expands a folded two-row group', (tester) async {
     final deletedBatches = <List<int>>[];
     await tester.pumpWidget(
       _buildHarness(
@@ -5629,8 +7234,9 @@ void main() {
     ]);
   });
 
-  testWidgets('folded group deletion combines other selected rows once',
-      (tester) async {
+  testWidgets('folded group deletion combines other selected rows once', (
+    tester,
+  ) async {
     _setTestTargetPlatform(TargetPlatform.macOS);
     try {
       final deletedBatches = <List<int>>[];
@@ -5638,24 +7244,9 @@ void main() {
         _buildHarness(
           clips: const <AudioTrack>[],
           rowsOverride: <TimelineRow>[
-            TimelineRow(
-              rowId: 1,
-              name: 'Drums',
-              iconId: 0,
-              groupId: 'band',
-            ),
-            TimelineRow(
-              rowId: 2,
-              name: 'Bass',
-              iconId: 0,
-              groupId: 'band',
-            ),
-            TimelineRow(
-              rowId: 3,
-              name: 'Keys',
-              iconId: 0,
-              groupId: 'band',
-            ),
+            TimelineRow(rowId: 1, name: 'Drums', iconId: 0, groupId: 'band'),
+            TimelineRow(rowId: 2, name: 'Bass', iconId: 0, groupId: 'band'),
+            TimelineRow(rowId: 3, name: 'Keys', iconId: 0, groupId: 'band'),
             TimelineRow(rowId: 4, name: 'Vocal', iconId: 0),
           ],
           trackGroupsOverride: const <TrackGroup>[
@@ -5694,8 +7285,9 @@ void main() {
     }
   });
 
-  testWidgets('expanded group deletion keeps single-row behavior',
-      (tester) async {
+  testWidgets('expanded group deletion keeps single-row behavior', (
+    tester,
+  ) async {
     final deletedBatches = <List<int>>[];
     final deletedSingles = <int>[];
     await tester.pumpWidget(
@@ -5706,11 +7298,7 @@ void main() {
           TimelineRow(rowId: 2, name: 'Bass', iconId: 0, groupId: 'band'),
         ],
         trackGroupsOverride: const <TrackGroup>[
-          TrackGroup(
-            id: 'band',
-            name: 'Band',
-            rowIds: <int>[1, 2],
-          ),
+          TrackGroup(id: 'band', name: 'Band', rowIds: <int>[1, 2]),
         ],
         onDeleteRow: (row) async => deletedSingles.add(row),
         onDeleteRows: (rows) async {
@@ -5730,18 +7318,15 @@ void main() {
     expect(deletedBatches, isEmpty);
   });
 
-  testWidgets('group header menu renames the group instead of the row',
-      (tester) async {
+  testWidgets('group header menu renames the group instead of the row', (
+    tester,
+  ) async {
     final rows = <TimelineRow>[
       TimelineRow(rowId: 1, name: 'Drums', iconId: 0, groupId: 'band'),
       TimelineRow(rowId: 2, name: 'Bass', iconId: 0, groupId: 'band'),
     ];
     final groups = <TrackGroup>[
-      const TrackGroup(
-        id: 'band',
-        name: 'Band',
-        rowIds: <int>[1, 2],
-      ),
+      const TrackGroup(id: 'band', name: 'Band', rowIds: <int>[1, 2]),
     ];
     final renamedGroups = <String, String>{};
 
@@ -5773,8 +7358,9 @@ void main() {
     expect(renamedGroups, <String, String>{'band': 'Rhythm Bus'});
   });
 
-  testWidgets('group volume panel gain controls group bus only',
-      (tester) async {
+  testWidgets('group volume panel gain controls group bus only', (
+    tester,
+  ) async {
     final rows = <TimelineRow>[
       TimelineRow(rowId: 1, name: 'Drums', iconId: 0, groupId: 'band'),
       TimelineRow(rowId: 2, name: 'Bass', iconId: 0, groupId: 'band'),
@@ -5848,8 +7434,9 @@ void main() {
     expect(panCommits, <int>[0]);
   });
 
-  testWidgets('invalid copied clips do not block instrument-lane MIDI menu',
-      (tester) async {
+  testWidgets('invalid copied clips do not block instrument-lane MIDI menu', (
+    tester,
+  ) async {
     final rows = <TimelineRow>[
       TimelineRow(
         rowId: 1,
@@ -5892,8 +7479,9 @@ void main() {
     expect(createRequests, <int>[0]);
   });
 
-  testWidgets('selected audio clip popup exposes sampler action',
-      (tester) async {
+  testWidgets('selected audio clip popup exposes sampler action', (
+    tester,
+  ) async {
     final clips = <AudioTrack>[await _buildClip()];
     final samplerRequests = <int>[];
 
@@ -5911,8 +7499,9 @@ void main() {
     await tester.tapAt(_clipCenter(tester));
     await tester.pumpAndSettle();
 
-    final samplerAction =
-        find.byKey(const ValueKey('selected_clip_popup_sampler'));
+    final samplerAction = find.byKey(
+      const ValueKey('selected_clip_popup_sampler'),
+    );
     expect(samplerAction, findsOneWidget);
 
     await tester.tap(samplerAction);
@@ -5921,8 +7510,9 @@ void main() {
     expect(samplerRequests, <int>[0]);
   });
 
-  testWidgets('selected MIDI clip popup exposes piano roll action',
-      (tester) async {
+  testWidgets('selected MIDI clip popup exposes piano roll action', (
+    tester,
+  ) async {
     final clips = <AudioTrack>[await _buildMidiClip()];
     final rows = <TimelineRow>[
       TimelineRow(
@@ -5964,7 +7554,9 @@ void main() {
     expect(openRequests, <int>[0]);
   });
 
-  testWidgets('desktop double-click MIDI clip opens piano roll', (tester) async {
+  testWidgets('desktop double-click MIDI clip opens piano roll', (
+    tester,
+  ) async {
     _setTestTargetPlatform(TargetPlatform.macOS);
     try {
       final clips = <AudioTrack>[await _buildMidiClip()];
@@ -5998,122 +7590,119 @@ void main() {
     }
   });
 
-  testWidgets(
-    'desktop double-click audio clip opens clip options panel',
-    (tester) async {
-      _setTestTargetPlatform(TargetPlatform.macOS);
-      try {
-        final clips = <AudioTrack>[await _buildClip()];
-        final panelRequests = <int>[];
+  testWidgets('desktop double-click audio clip opens clip options panel', (
+    tester,
+  ) async {
+    _setTestTargetPlatform(TargetPlatform.macOS);
+    try {
+      final clips = <AudioTrack>[await _buildClip()];
+      final panelRequests = <int>[];
 
-        await tester.pumpWidget(
-          _buildHarness(
-            clips: clips,
-            useTabletDawLayout: true,
-            onMoveClipCommit: (_, __, ___) async {},
-            onOpenAudioClipOptionsPanel: panelRequests.add,
-          ),
-        );
-        await tester.pumpAndSettle();
+      await tester.pumpWidget(
+        _buildHarness(
+          clips: clips,
+          useTabletDawLayout: true,
+          onMoveClipCommit: (_, __, ___) async {},
+          onOpenAudioClipOptionsPanel: panelRequests.add,
+        ),
+      );
+      await tester.pumpAndSettle();
 
-        await _desktopDoubleTapAt(tester, _desktopClipCenter(tester));
+      await _desktopDoubleTapAt(tester, _desktopClipCenter(tester));
 
-        expect(panelRequests, <int>[0]);
-      } finally {
-        _setTestTargetPlatform(null);
-      }
-    },
-  );
+      expect(panelRequests, <int>[0]);
+    } finally {
+      _setTestTargetPlatform(null);
+    }
+  });
 
-  testWidgets(
-    'desktop single click MIDI clip does not open piano roll',
-    (tester) async {
-      _setTestTargetPlatform(TargetPlatform.macOS);
-      try {
-        final clips = <AudioTrack>[await _buildMidiClip()];
-        final rows = <TimelineRow>[
-          TimelineRow(
-            rowId: 1,
-            name: 'Keys',
-            iconId: 1,
-            kind: TimelineRowKind.instrument,
-            instrumentId: 'sfz.vsco.upright_piano',
-            instrumentName: 'Upright Piano',
-          ),
-        ];
-        final openRequests = <int>[];
+  testWidgets('desktop single click MIDI clip does not open piano roll', (
+    tester,
+  ) async {
+    _setTestTargetPlatform(TargetPlatform.macOS);
+    try {
+      final clips = <AudioTrack>[await _buildMidiClip()];
+      final rows = <TimelineRow>[
+        TimelineRow(
+          rowId: 1,
+          name: 'Keys',
+          iconId: 1,
+          kind: TimelineRowKind.instrument,
+          instrumentId: 'sfz.vsco.upright_piano',
+          instrumentName: 'Upright Piano',
+        ),
+      ];
+      final openRequests = <int>[];
 
-        await tester.pumpWidget(
-          _buildHarness(
-            clips: clips,
-            rowsOverride: rows,
-            onMoveClipCommit: (_, __, ___) async {},
-            onOpenMidiClip: openRequests.add,
-          ),
-        );
-        await tester.pumpAndSettle();
+      await tester.pumpWidget(
+        _buildHarness(
+          clips: clips,
+          rowsOverride: rows,
+          onMoveClipCommit: (_, __, ___) async {},
+          onOpenMidiClip: openRequests.add,
+        ),
+      );
+      await tester.pumpAndSettle();
 
-        await tester.tapAt(_desktopClipCenter(tester));
-        await tester.pumpAndSettle();
+      await tester.tapAt(_desktopClipCenter(tester));
+      await tester.pumpAndSettle();
 
-        expect(openRequests, isEmpty);
-        expect(
-          find.byKey(const ValueKey('selected_clip_popup_open_piano_roll')),
-          findsOneWidget,
-        );
-      } finally {
-        _setTestTargetPlatform(null);
-      }
-    },
-  );
+      expect(openRequests, isEmpty);
+      expect(
+        find.byKey(const ValueKey('selected_clip_popup_open_piano_roll')),
+        findsOneWidget,
+      );
+    } finally {
+      _setTestTargetPlatform(null);
+    }
+  });
 
-  testWidgets(
-    'phone second tap on selected MIDI clip still opens piano roll',
-    (tester) async {
-      _setTestTargetPlatform(TargetPlatform.android);
-      try {
-        final clips = <AudioTrack>[await _buildMidiClip()];
-        final rows = <TimelineRow>[
-          TimelineRow(
-            rowId: 1,
-            name: 'Keys',
-            iconId: 1,
-            kind: TimelineRowKind.instrument,
-            instrumentId: 'sfz.vsco.upright_piano',
-            instrumentName: 'Upright Piano',
-          ),
-        ];
-        final openRequests = <int>[];
+  testWidgets('phone second tap on selected MIDI clip still opens piano roll', (
+    tester,
+  ) async {
+    _setTestTargetPlatform(TargetPlatform.android);
+    try {
+      final clips = <AudioTrack>[await _buildMidiClip()];
+      final rows = <TimelineRow>[
+        TimelineRow(
+          rowId: 1,
+          name: 'Keys',
+          iconId: 1,
+          kind: TimelineRowKind.instrument,
+          instrumentId: 'sfz.vsco.upright_piano',
+          instrumentName: 'Upright Piano',
+        ),
+      ];
+      final openRequests = <int>[];
 
-        await tester.pumpWidget(
-          _buildHarness(
-            clips: clips,
-            rowsOverride: rows,
-            onMoveClipCommit: (_, __, ___) async {},
-            onOpenMidiClip: openRequests.add,
-          ),
-        );
-        await tester.pumpAndSettle();
+      await tester.pumpWidget(
+        _buildHarness(
+          clips: clips,
+          rowsOverride: rows,
+          onMoveClipCommit: (_, __, ___) async {},
+          onOpenMidiClip: openRequests.add,
+        ),
+      );
+      await tester.pumpAndSettle();
 
-        await tester.tapAt(_clipCenter(tester));
-        await tester.pump(kDoubleTapTimeout);
-        await tester.pumpAndSettle();
-        expect(openRequests, isEmpty);
-        expect(
-          find.byKey(const ValueKey('selected_clip_popup_open_piano_roll')),
-          findsOneWidget,
-        );
+      await tester.tapAt(_clipCenter(tester));
+      await tester.pump(kDoubleTapTimeout);
+      await tester.pumpAndSettle();
+      expect(openRequests, isEmpty);
+      expect(
+        find.byKey(const ValueKey('selected_clip_popup_open_piano_roll')),
+        findsOneWidget,
+      );
 
-        await tester.tapAt(_clipCenter(tester));
-        await tester.pump(kDoubleTapTimeout);
-        await tester.pumpAndSettle();
+      await tester.tapAt(_clipCenter(tester));
+      await tester.pump(kDoubleTapTimeout);
+      await tester.pumpAndSettle();
 
-        expect(openRequests, <int>[0]);
-      } finally {
-        _setTestTargetPlatform(null);
-      }
-    },
-  );
+      expect(openRequests, <int>[0]);
+    } finally {
+      _setTestTargetPlatform(null);
+    }
+  });
 
   testWidgets(
     'tablet MIDI clip settings opens the side panel instead of overlay',
@@ -6153,31 +7742,30 @@ void main() {
     },
   );
 
-  testWidgets(
-    'tablet audio clip settings still opens the side panel',
-    (tester) async {
-      final clips = <AudioTrack>[await _buildClip()];
-      final panelRequests = <int>[];
+  testWidgets('tablet audio clip settings still opens the side panel', (
+    tester,
+  ) async {
+    final clips = <AudioTrack>[await _buildClip()];
+    final panelRequests = <int>[];
 
-      await tester.pumpWidget(
-        _buildHarness(
-          clips: clips,
-          selectedClipIndex: 0,
-          useTabletDawLayout: true,
-          onMoveClipCommit: (_, __, ___) async {},
-          onOpenAudioClipOptionsPanel: panelRequests.add,
-        ),
-      );
-      await tester.pumpAndSettle();
+    await tester.pumpWidget(
+      _buildHarness(
+        clips: clips,
+        selectedClipIndex: 0,
+        useTabletDawLayout: true,
+        onMoveClipCommit: (_, __, ___) async {},
+        onOpenAudioClipOptionsPanel: panelRequests.add,
+      ),
+    );
+    await tester.pumpAndSettle();
 
-      await tester.tap(
-        find.byKey(const ValueKey('selected_clip_popup_clip_settings')),
-      );
-      await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('selected_clip_popup_clip_settings')),
+    );
+    await tester.pumpAndSettle();
 
-      expect(panelRequests, <int>[0]);
-    },
-  );
+    expect(panelRequests, <int>[0]);
+  });
 
   testWidgets(
     'tablet selection reports a new primary after clip settings opens',
@@ -6186,13 +7774,14 @@ void main() {
       final second = await _buildClip(engineClipId: 2);
       second.offset = 2200.0;
       final panelRequests = <int>[];
-      final selectionSnapshots = <
-        ({
-          List<int> selected,
-          int primary,
-          TimelineSelectionChangeOrigin origin,
-        })
-      >[];
+      final selectionSnapshots =
+          <
+            ({
+              List<int> selected,
+              int primary,
+              TimelineSelectionChangeOrigin origin,
+            })
+          >[];
 
       await tester.pumpWidget(
         _buildHarness(
@@ -6265,10 +7854,7 @@ void main() {
       origins.clear();
       await tester.pumpWidget(harness(<AudioTrack>[first, second], 2));
       await tester.pumpAndSettle();
-      expect(
-        origins,
-        contains(TimelineSelectionChangeOrigin.reconciliation),
-      );
+      expect(origins, contains(TimelineSelectionChangeOrigin.reconciliation));
 
       origins.clear();
       await tester.tapAt(_clipCenter(tester));
@@ -6277,45 +7863,45 @@ void main() {
     },
   );
 
-  testWidgets(
-    'phone MIDI clip settings keeps the timeline overlay',
-    (tester) async {
-      final clips = <AudioTrack>[await _buildMidiClip()];
-      final rows = <TimelineRow>[
-        TimelineRow(
-          rowId: 1,
-          name: 'Keys',
-          iconId: 1,
-          kind: TimelineRowKind.instrument,
-          instrumentId: 'sfz.vsco.upright_piano',
-          instrumentName: 'Upright Piano',
-        ),
-      ];
-      final panelRequests = <int>[];
+  testWidgets('phone MIDI clip settings keeps the timeline overlay', (
+    tester,
+  ) async {
+    final clips = <AudioTrack>[await _buildMidiClip()];
+    final rows = <TimelineRow>[
+      TimelineRow(
+        rowId: 1,
+        name: 'Keys',
+        iconId: 1,
+        kind: TimelineRowKind.instrument,
+        instrumentId: 'sfz.vsco.upright_piano',
+        instrumentName: 'Upright Piano',
+      ),
+    ];
+    final panelRequests = <int>[];
 
-      await tester.pumpWidget(
-        _buildHarness(
-          clips: clips,
-          rowsOverride: rows,
-          selectedClipIndex: 0,
-          onMoveClipCommit: (_, __, ___) async {},
-          onOpenAudioClipOptionsPanel: panelRequests.add,
-        ),
-      );
-      await tester.pumpAndSettle();
+    await tester.pumpWidget(
+      _buildHarness(
+        clips: clips,
+        rowsOverride: rows,
+        selectedClipIndex: 0,
+        onMoveClipCommit: (_, __, ___) async {},
+        onOpenAudioClipOptionsPanel: panelRequests.add,
+      ),
+    );
+    await tester.pumpAndSettle();
 
-      await tester.tap(
-        find.byKey(const ValueKey('selected_clip_popup_clip_settings')),
-      );
-      await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('selected_clip_popup_clip_settings')),
+    );
+    await tester.pumpAndSettle();
 
-      expect(panelRequests, isEmpty);
-      expect(find.text('No extra tempo mode is needed here.'), findsOneWidget);
-    },
-  );
+    expect(panelRequests, isEmpty);
+    expect(find.text('No extra tempo mode is needed here.'), findsOneWidget);
+  });
 
-  testWidgets('selected sampler clip popup exposes replace source action',
-      (tester) async {
+  testWidgets('selected sampler clip popup exposes replace source action', (
+    tester,
+  ) async {
     final clips = <AudioTrack>[await _buildSamplerClip()];
     final rows = <TimelineRow>[
       TimelineRow(
@@ -6356,8 +7942,9 @@ void main() {
     expect(replaceRequests, <int>[0]);
   });
 
-  testWidgets('desktop right-click deletes clips under the pointer',
-      (tester) async {
+  testWidgets('desktop right-click deletes clips under the pointer', (
+    tester,
+  ) async {
     final clips = <AudioTrack>[await _buildClip()];
     final deleteRequests = <int>[];
 
@@ -6384,8 +7971,9 @@ void main() {
     expect(deleteRequests, <int>[0]);
   });
 
-  testWidgets('clip deletion cancels a drag that holds a stale clip index',
-      (tester) async {
+  testWidgets('clip deletion cancels a drag that holds a stale clip index', (
+    tester,
+  ) async {
     final clips = <AudioTrack>[
       await _buildClip(),
       await _buildClip(),
@@ -6394,11 +7982,11 @@ void main() {
     final moveRequests = <int>[];
 
     Widget harness(List<AudioTrack> currentClips) => _buildHarness(
-          clips: currentClips,
-          onMoveClipCommit: (clipIndex, _, __) async {
-            moveRequests.add(clipIndex);
-          },
-        );
+      clips: currentClips,
+      onMoveClipCommit: (clipIndex, _, __) async {
+        moveRequests.add(clipIndex);
+      },
+    );
 
     await tester.pumpWidget(harness(clips));
     await tester.pumpAndSettle();
@@ -6444,26 +8032,27 @@ void main() {
   });
 
   testWidgets(
-      'desktop backspace key removes the selected row when no clips are selected',
-      (tester) async {
-    final rowDeleteRequests = <int>[];
+    'desktop backspace key removes the selected row when no clips are selected',
+    (tester) async {
+      final rowDeleteRequests = <int>[];
 
-    await tester.pumpWidget(
-      _buildHarness(
-        clips: const <AudioTrack>[],
-        onMoveClipCommit: (_, __, ___) async {},
-        onDeleteRow: (row) async {
-          rowDeleteRequests.add(row);
-        },
-      ),
-    );
-    await tester.pumpAndSettle();
+      await tester.pumpWidget(
+        _buildHarness(
+          clips: const <AudioTrack>[],
+          onMoveClipCommit: (_, __, ___) async {},
+          onDeleteRow: (row) async {
+            rowDeleteRequests.add(row);
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
 
-    await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
-    await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+      await tester.pumpAndSettle();
 
-    expect(rowDeleteRequests, <int>[0]);
-  });
+      expect(rowDeleteRequests, <int>[0]);
+    },
+  );
 
   testWidgets('desktop command-c copies the selected clip', (tester) async {
     final clips = <AudioTrack>[await _buildClip()];
@@ -6488,17 +8077,16 @@ void main() {
     expect(copyRequests, <int>[0]);
   });
 
-  testWidgets('desktop command-v pastes copied clip at the playhead',
-      (tester) async {
+  testWidgets('desktop command-v pastes copied clip at the playhead', (
+    tester,
+  ) async {
     final clips = <AudioTrack>[await _buildClip(row: 1, rowId: 2)];
     final rows = <TimelineRow>[
       TimelineRow(rowId: 1, name: 'Track 1', iconId: 0),
       TimelineRow(rowId: 2, name: 'Track 2', iconId: 0),
     ];
     final pasteRequests = <MapEntry<int, double>>[];
-    final clock = ValueNotifier<Duration>(
-      const Duration(milliseconds: 1234),
-    );
+    final clock = ValueNotifier<Duration>(const Duration(milliseconds: 1234));
 
     await tester.pumpWidget(
       _buildHarness(
@@ -6531,8 +8119,9 @@ void main() {
     expect(pasteRequests.single.value, 1234.0);
   });
 
-  testWidgets('desktop command-v prefers the last empty timeline click',
-      (tester) async {
+  testWidgets('desktop command-v prefers the last empty timeline click', (
+    tester,
+  ) async {
     final clips = <AudioTrack>[await _buildClip()];
     final pasteRequests = <MapEntry<int, double>>[];
 
@@ -6560,8 +8149,9 @@ void main() {
     );
     await tester.pump();
 
-    final popupRect =
-        tester.getRect(find.byKey(const ValueKey('timeline_paste_popup')));
+    final popupRect = tester.getRect(
+      find.byKey(const ValueKey('timeline_paste_popup')),
+    );
     expect(popupRect.width, 79.0);
     expect(popupRect.height, 36.0);
 
@@ -6599,8 +8189,9 @@ void main() {
     );
     await tester.pump();
 
-    final popupRect =
-        tester.getRect(find.byKey(const ValueKey('timeline_paste_popup')));
+    final popupRect = tester.getRect(
+      find.byKey(const ValueKey('timeline_paste_popup')),
+    );
     expect(popupRect.top, greaterThanOrEqualTo(0.0));
     expect(popupRect.height, 36.0);
 
@@ -6608,8 +8199,9 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets('desktop command-b step duplicates the selected clip',
-      (tester) async {
+  testWidgets('desktop command-b step duplicates the selected clip', (
+    tester,
+  ) async {
     final clips = <AudioTrack>[await _buildClip(row: 1, rowId: 2)];
     final rows = <TimelineRow>[
       TimelineRow(rowId: 1, name: 'Track 1', iconId: 0),
@@ -6647,8 +8239,9 @@ void main() {
     expect(duplicateRequests.single.value, 2000.0);
   });
 
-  testWidgets('holding desktop command-b keeps step duplicating forward',
-      (tester) async {
+  testWidgets('holding desktop command-b keeps step duplicating forward', (
+    tester,
+  ) async {
     final clips = <AudioTrack>[await _buildClip()];
     final duplicateRequests = <double>[];
 
@@ -6677,8 +8270,9 @@ void main() {
     expect(duplicateRequests, <double>[2000.0, 4000.0, 6000.0]);
   });
 
-  testWidgets('desktop command-b step duplicates a selected clip group',
-      (tester) async {
+  testWidgets('desktop command-b step duplicates a selected clip group', (
+    tester,
+  ) async {
     final clips = <AudioTrack>[
       await _buildClip(row: 0, rowId: 1),
       await _buildClip(row: 1, rowId: 2),
@@ -6724,8 +8318,9 @@ void main() {
     expect(duplicateRequests.single.value, 2750.0);
   });
 
-  testWidgets('desktop alt right-hold starts clip loop preview from pointer',
-      (tester) async {
+  testWidgets('desktop alt right-hold starts clip loop preview from pointer', (
+    tester,
+  ) async {
     final clips = <AudioTrack>[await _buildClip()];
     final starts = <double>[];
     final seeks = <double>[];
@@ -6775,8 +8370,9 @@ void main() {
     expect(stops, 1);
   });
 
-  testWidgets('trim handles require selection before trim begins',
-      (tester) async {
+  testWidgets('trim handles require selection before trim begins', (
+    tester,
+  ) async {
     final clips = <AudioTrack>[await _buildClip()];
     final trimCommits = <Map<String, double?>>[];
     final selectionSnapshots = <List<int>>[];
@@ -6785,25 +8381,16 @@ void main() {
       _buildHarness(
         clips: clips,
         onMoveClipCommit: (_, __, ___) async {},
-        onTrimClipCommit: (
-          _,
-          newTrimStartMs,
-          newTrimEndMs,
-          __,
-          ___,
-          ____, {
-          newStartMs,
-        }) {
-          trimCommits.add(<String, double?>{
-            'newTrimStartMs': newTrimStartMs,
-            'newTrimEndMs': newTrimEndMs,
-            'newStartMs': newStartMs,
-          });
-        },
+        onTrimClipCommit:
+            (_, newTrimStartMs, newTrimEndMs, __, ___, ____, {newStartMs}) {
+              trimCommits.add(<String, double?>{
+                'newTrimStartMs': newTrimStartMs,
+                'newTrimEndMs': newTrimEndMs,
+                'newStartMs': newStartMs,
+              });
+            },
         onSelectionChanged: (selectedClipIndices, _, __) {
-          selectionSnapshots.add(
-            selectedClipIndices.toList(growable: false),
-          );
+          selectionSnapshots.add(selectedClipIndices.toList(growable: false));
         },
       ),
     );
@@ -6853,45 +8440,45 @@ void main() {
             onMoveClipCommit: (clipIndex, _, __) async {
               moveCommits.add(clipIndex);
             },
-            onTrimClipCommit: (
-              clipIndex,
-              newTrimStartMs,
-              newTrimEndMs,
-              oldTrimStartMs,
-              oldTrimEndMs,
-              originalStartMs, {
-              newStartMs,
-            }) {
-              trimCommits.add(clipIndex);
-            },
+            onTrimClipCommit:
+                (
+                  clipIndex,
+                  newTrimStartMs,
+                  newTrimEndMs,
+                  oldTrimStartMs,
+                  oldTrimEndMs,
+                  originalStartMs, {
+                  newStartMs,
+                }) {
+                  trimCommits.add(clipIndex);
+                },
           ),
         );
         await tester.pumpAndSettle();
 
         final clipWidthPx = _kClipDurationMs * _kInitialPixelsPerMs;
-        final clip1LeftHandle = _clipCenter(tester) +
+        final clip1LeftHandle =
+            _clipCenter(tester) +
             Offset(
-              -clipWidthPx -
-                  _kTrimHandleGapPx -
-                  (_kTrimHandleWidthPx / 2.0),
+              -clipWidthPx - _kTrimHandleGapPx - (_kTrimHandleWidthPx / 2.0),
               0,
             );
         await tester.dragFrom(clip1LeftHandle, const Offset(80, 0));
         await tester.pumpAndSettle();
 
-        expect(
-          trimCommits.toSet(),
-          <int>{0, 1},
-          reason: 'trim=$trimCommits move=$moveCommits',
-        );
+        expect(trimCommits.toSet(), <int>{
+          0,
+          1,
+        }, reason: 'trim=$trimCommits move=$moveCommits');
       } finally {
         _setTestTargetPlatform(null);
       }
     },
   );
 
-  testWidgets('tiny selected clips drag from the body instead of arming trim',
-      (tester) async {
+  testWidgets('tiny selected clips drag from the body instead of arming trim', (
+    tester,
+  ) async {
     final clips = <AudioTrack>[await _buildClip(durationMs: 60)];
     final moveCommits = <double>[];
     final trimCommits = <Map<String, double?>>[];
@@ -6902,21 +8489,14 @@ void main() {
         onMoveClipCommit: (_, newStartMs, __) async {
           moveCommits.add(newStartMs);
         },
-        onTrimClipCommit: (
-          _,
-          newTrimStartMs,
-          newTrimEndMs,
-          __,
-          ___,
-          ____, {
-          newStartMs,
-        }) {
-          trimCommits.add(<String, double?>{
-            'newTrimStartMs': newTrimStartMs,
-            'newTrimEndMs': newTrimEndMs,
-            'newStartMs': newStartMs,
-          });
-        },
+        onTrimClipCommit:
+            (_, newTrimStartMs, newTrimEndMs, __, ___, ____, {newStartMs}) {
+              trimCommits.add(<String, double?>{
+                'newTrimStartMs': newTrimStartMs,
+                'newTrimEndMs': newTrimEndMs,
+                'newStartMs': newStartMs,
+              });
+            },
       ),
     );
     await tester.pumpAndSettle();
@@ -6974,8 +8554,9 @@ void main() {
     expect(moveCommits, isEmpty);
   });
 
-  testWidgets('scale gesture reaches the shared deep zoom ceiling',
-      (tester) async {
+  testWidgets('scale gesture reaches the shared deep zoom ceiling', (
+    tester,
+  ) async {
     final clips = <AudioTrack>[await _buildClip()];
     final controller = AudioCanvasTimelineController();
     final detailViewports = <WaveformDetailViewport>[];
@@ -7007,8 +8588,9 @@ void main() {
     expect(detailViewports.last.pixelsPerMs, 8.0);
   });
 
-  testWidgets('pinch zoom does not leave an unselected clip selected',
-      (tester) async {
+  testWidgets('pinch zoom does not leave an unselected clip selected', (
+    tester,
+  ) async {
     final clips = <AudioTrack>[await _buildClip()];
     final selectionSnapshots = <List<int>>[];
 
@@ -7017,9 +8599,7 @@ void main() {
         clips: clips,
         onMoveClipCommit: (_, __, ___) async {},
         onSelectionChanged: (selectedClipIndices, _, __) {
-          selectionSnapshots.add(
-            selectedClipIndices.toList(growable: false),
-          );
+          selectionSnapshots.add(selectedClipIndices.toList(growable: false));
         },
       ),
     );
@@ -7060,8 +8640,9 @@ void main() {
     );
   });
 
-  testWidgets('effects panel preloads offstage before effects tab is shown',
-      (tester) async {
+  testWidgets('effects panel preloads offstage before effects tab is shown', (
+    tester,
+  ) async {
     final clips = <AudioTrack>[await _buildClip()];
 
     await tester.pumpWidget(
@@ -7088,76 +8669,78 @@ void main() {
   });
 
   testWidgets(
-      'effect parameter geometry admits an off-screen clip on the next scroll',
-      (tester) async {
-    _setTestTargetPlatform(TargetPlatform.iOS);
-    try {
-      final controller = AudioCanvasTimelineController();
-      final rows = List<TimelineRow>.generate(
-        8,
-        (index) => TimelineRow(
-          rowId: index + 1,
-          name: 'Track ${index + 1}',
-          iconId: 0,
-        ),
-      );
-      final upperClip = await _buildClip(row: 0, rowId: 1, engineClipId: 1);
+    'effect parameter geometry admits an off-screen clip on the next scroll',
+    (tester) async {
+      _setTestTargetPlatform(TargetPlatform.iOS);
+      try {
+        final controller = AudioCanvasTimelineController();
+        final rows = List<TimelineRow>.generate(
+          8,
+          (index) => TimelineRow(
+            rowId: index + 1,
+            name: 'Track ${index + 1}',
+            iconId: 0,
+          ),
+        );
+        final upperClip = await _buildClip(row: 0, rowId: 1, engineClipId: 1);
 
-      await tester.pumpWidget(
-        _buildHarness(
-          clips: <AudioTrack>[upperClip],
-          controller: controller,
-          rowsOverride: rows,
-          rowEffects: const <String>['EQ'],
-          onMoveClipCommit: (_, __, ___) async {},
-        ),
-      );
-      await tester.pumpAndSettle();
+        await tester.pumpWidget(
+          _buildHarness(
+            clips: <AudioTrack>[upperClip],
+            controller: controller,
+            rowsOverride: rows,
+            rowEffects: const <String>['EQ'],
+            onMoveClipCommit: (_, __, ___) async {},
+          ),
+        );
+        await tester.pumpAndSettle();
 
-      controller.ensureRowExpanded(7, tab: 1);
-      await tester.pumpAndSettle();
+        controller.ensureRowExpanded(7, tab: 1);
+        await tester.pumpAndSettle();
 
-      final effectsPanel = tester.widget<RowEffectsPanel>(
-        find.byType(RowEffectsPanel),
-      );
-      effectsPanel.onHeightChanged(800.0);
-      await tester.pumpAndSettle();
+        final effectsPanel = tester.widget<RowEffectsPanel>(
+          find.byType(RowEffectsPanel),
+        );
+        effectsPanel.onHeightChanged(800.0);
+        await tester.pumpAndSettle();
 
-      final verticalController = _timelineVerticalScrollController(tester);
-      verticalController.jumpTo(verticalController.position.maxScrollExtent);
-      await tester.pumpAndSettle();
-      expect(_paintedTimelineClipIndices(tester), isNot(contains(0)));
-      final painterWithoutClipZero = _timelineClipPainter(tester);
+        final verticalController = _timelineVerticalScrollController(tester);
+        verticalController.jumpTo(verticalController.position.maxScrollExtent);
+        await tester.pumpAndSettle();
+        expect(_paintedTimelineClipIndices(tester), isNot(contains(0)));
+        final painterWithoutClipZero = _timelineClipPainter(tester);
 
-      effectsPanel.onHeightChanged(240.0);
-      await tester.pumpAndSettle();
+        effectsPanel.onHeightChanged(240.0);
+        await tester.pumpAndSettle();
 
-      expect(
-        _paintedTimelineVerticalScrollOffset(tester),
-        closeTo(verticalController.offset, 0.01),
-      );
+        expect(
+          _paintedTimelineVerticalScrollOffset(tester),
+          closeTo(verticalController.offset, 0.01),
+        );
 
-      final stableOffset = verticalController.offset;
-      effectsPanel.onHeightChanged(240.0);
-      await tester.pumpAndSettle();
-      expect(verticalController.offset, stableOffset);
+        final stableOffset = verticalController.offset;
+        effectsPanel.onHeightChanged(240.0);
+        await tester.pumpAndSettle();
+        expect(verticalController.offset, stableOffset);
 
-      verticalController.jumpTo(0.0);
-      await tester.pumpAndSettle();
-      expect(_paintedTimelineClipIndices(tester), contains(0));
-      final painterWithClipZero = _timelineClipPainter(tester);
-      expect(
-        painterWithClipZero.shouldRepaint(painterWithoutClipZero),
-        isTrue,
-        reason: 'clip index 0 entering the viewport must invalidate paint',
-      );
-    } finally {
-      _setTestTargetPlatform(null);
-    }
-  });
+        verticalController.jumpTo(0.0);
+        await tester.pumpAndSettle();
+        expect(_paintedTimelineClipIndices(tester), contains(0));
+        final painterWithClipZero = _timelineClipPainter(tester);
+        expect(
+          painterWithClipZero.shouldRepaint(painterWithoutClipZero),
+          isTrue,
+          reason: 'clip index 0 entering the viewport must invalidate paint',
+        );
+      } finally {
+        _setTestTargetPlatform(null);
+      }
+    },
+  );
 
-  testWidgets('tablet effects tab shows horizontal device chain controls',
-      (tester) async {
+  testWidgets('tablet effects tab shows horizontal device chain controls', (
+    tester,
+  ) async {
     final controller = AudioCanvasTimelineController();
     final selectedEffects = <MapEntry<int, int>>[];
     final bypassRequests = <String>[];
@@ -7184,7 +8767,9 @@ void main() {
 
     expect(find.byKey(const ValueKey('device_add_effect')), findsOneWidget);
     expect(
-        find.byKey(const ValueKey('device_effect_bypass_0_1')), findsOneWidget);
+      find.byKey(const ValueKey('device_effect_bypass_0_1')),
+      findsOneWidget,
+    );
 
     await tester.tap(find.text('Delay'));
     await tester.pumpAndSettle();
@@ -7198,8 +8783,9 @@ void main() {
     expect(bypassRequests, <String>['0:1:true']);
   });
 
-  testWidgets('row effects menu exposes copy, paste, and clear actions',
-      (tester) async {
+  testWidgets('row effects menu exposes copy, paste, and clear actions', (
+    tester,
+  ) async {
     bool copied = false;
     int? pastedRow;
     int? clearedRow;
@@ -7246,84 +8832,92 @@ void main() {
       findsOneWidget,
     );
 
-    await tester
-        .tap(find.byKey(const ValueKey('row_effects_menu_action_0_copy')));
+    await tester.tap(
+      find.byKey(const ValueKey('row_effects_menu_action_0_copy')),
+    );
     await tester.pumpAndSettle();
     expect(copied, isTrue);
 
     await tester.tap(find.byKey(const ValueKey('row_effects_menu_0')));
     await tester.pumpAndSettle();
-    await tester
-        .tap(find.byKey(const ValueKey('row_effects_menu_action_0_paste')));
+    await tester.tap(
+      find.byKey(const ValueKey('row_effects_menu_action_0_paste')),
+    );
     await tester.pumpAndSettle();
     expect(pastedRow, 0);
 
     await tester.tap(find.byKey(const ValueKey('row_effects_menu_0')));
     await tester.pumpAndSettle();
-    await tester
-        .tap(find.byKey(const ValueKey('row_effects_menu_action_0_clear')));
+    await tester.tap(
+      find.byKey(const ValueKey('row_effects_menu_action_0_clear')),
+    );
     await tester.pumpAndSettle();
     expect(clearedRow, 0);
   });
 
-  testWidgets('group effects menu paste and clear target the group header bus',
-      (tester) async {
-    final rows = <TimelineRow>[
-      TimelineRow(rowId: 1, name: 'Drums', iconId: 0, groupId: 'band'),
-      TimelineRow(rowId: 2, name: 'Bass', iconId: 0, groupId: 'band'),
-      TimelineRow(rowId: 3, name: 'Vocal', iconId: 0),
-    ];
-    final groups = <TrackGroup>[
-      const TrackGroup(
-        id: 'band',
-        name: 'Band',
-        rowIds: <int>[1, 2],
-        collapsed: true,
-      ),
-    ];
-    final pastedRows = <int>[];
-    final clearedRows = <int>[];
+  testWidgets(
+    'group effects menu paste and clear target the group header bus',
+    (tester) async {
+      final rows = <TimelineRow>[
+        TimelineRow(rowId: 1, name: 'Drums', iconId: 0, groupId: 'band'),
+        TimelineRow(rowId: 2, name: 'Bass', iconId: 0, groupId: 'band'),
+        TimelineRow(rowId: 3, name: 'Vocal', iconId: 0),
+      ];
+      final groups = <TrackGroup>[
+        const TrackGroup(
+          id: 'band',
+          name: 'Band',
+          rowIds: <int>[1, 2],
+          collapsed: true,
+        ),
+      ];
+      final pastedRows = <int>[];
+      final clearedRows = <int>[];
 
-    await tester.pumpWidget(
-      _buildHarness(
-        clips: const <AudioTrack>[],
-        rowsOverride: rows,
-        trackGroupsOverride: groups,
-        onMoveClipCommit: (_, __, ___) async {},
-        rowEffects: const <String>['EQ'],
-        onPasteRowEffects: (row) async {
-          pastedRows.add(row);
-        },
-        onClearRowEffects: (row) async {
-          clearedRows.add(row);
-        },
-        hasCopiedRowEffects: true,
-      ),
-    );
-    await tester.pumpAndSettle();
+      await tester.pumpWidget(
+        _buildHarness(
+          clips: const <AudioTrack>[],
+          rowsOverride: rows,
+          trackGroupsOverride: groups,
+          onMoveClipCommit: (_, __, ___) async {},
+          rowEffects: const <String>['EQ'],
+          onPasteRowEffects: (row) async {
+            pastedRows.add(row);
+          },
+          onClearRowEffects: (row) async {
+            clearedRows.add(row);
+          },
+          hasCopiedRowEffects: true,
+        ),
+      );
+      await tester.pumpAndSettle();
 
-    await tester.tapAt(const Offset(24, _kRulerHeight + 40.0));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Effects'));
-    await tester.pumpAndSettle();
+      await tester.tapAt(const Offset(24, _kRulerHeight + 40.0));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Effects'));
+      await tester.pumpAndSettle();
 
-    await tester.tap(find.byKey(const ValueKey('row_effects_menu_0')));
-    await tester.pumpAndSettle();
-    await tester
-        .tap(find.byKey(const ValueKey('row_effects_menu_action_0_paste')));
-    await tester.pumpAndSettle();
-    expect(pastedRows, <int>[0]);
+      await tester.tap(find.byKey(const ValueKey('row_effects_menu_0')));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('row_effects_menu_action_0_paste')),
+      );
+      await tester.pumpAndSettle();
+      expect(pastedRows, <int>[0]);
 
-    await tester.tap(find.byKey(const ValueKey('row_effects_menu_0')));
-    await tester.pumpAndSettle();
-    await tester
-        .tap(find.byKey(const ValueKey('row_effects_menu_action_0_clear')));
-    await tester.pumpAndSettle();
-    expect(clearedRows, <int>[0]);
-  });
+      await tester.tap(find.byKey(const ValueKey('row_effects_menu_0')));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('row_effects_menu_action_0_clear')),
+      );
+      await tester.pumpAndSettle();
+      expect(clearedRows, <int>[0]);
+    },
+  );
 
-  testWidgets('group header effect actions target the group header bus',
-      (tester) async {
+  testWidgets('group header effect actions target the group header bus', (
+    tester,
+  ) async {
     final controller = AudioCanvasTimelineController();
     final rows = <TimelineRow>[
       TimelineRow(rowId: 1, name: 'Drums', iconId: 0, groupId: 'band'),
@@ -7331,11 +8925,7 @@ void main() {
       TimelineRow(rowId: 3, name: 'Vocal', iconId: 0),
     ];
     final groups = <TrackGroup>[
-      const TrackGroup(
-        id: 'band',
-        name: 'Band',
-        rowIds: <int>[1, 2],
-      ),
+      const TrackGroup(id: 'band', name: 'Band', rowIds: <int>[1, 2]),
     ];
     final insertRequests = <String>[];
     final bypassRequests = <String>[];
@@ -7374,16 +8964,14 @@ void main() {
     expect(insertRequests, <String>['0:EQ Parametric']);
   });
 
-  testWidgets('trim handle zone stays inert while clip is unselected',
-      (tester) async {
+  testWidgets('trim handle zone stays inert while clip is unselected', (
+    tester,
+  ) async {
     final clips = <AudioTrack>[await _buildClip()];
     final popupFinder = find.byKey(const ValueKey('selected_clip_popup'));
 
     await tester.pumpWidget(
-      _buildHarness(
-        clips: clips,
-        onMoveClipCommit: (_, __, ___) async {},
-      ),
+      _buildHarness(clips: clips, onMoveClipCommit: (_, __, ___) async {}),
     );
     await tester.pumpAndSettle();
 
@@ -7403,39 +8991,38 @@ void main() {
   });
 
   testWidgets(
-      'paint tool clip selection shows popup without waiting for tap up',
-      (tester) async {
-    final clips = <AudioTrack>[await _buildClip()];
-    final popupFinder = find.byKey(const ValueKey('selected_clip_popup'));
+    'paint tool clip selection shows popup without waiting for tap up',
+    (tester) async {
+      final clips = <AudioTrack>[await _buildClip()];
+      final popupFinder = find.byKey(const ValueKey('selected_clip_popup'));
 
-    await tester.pumpWidget(
-      _buildHarness(
-        clips: clips,
-        onMoveClipCommit: (_, __, ___) async {},
-      ),
-    );
-    await tester.pumpAndSettle();
+      await tester.pumpWidget(
+        _buildHarness(clips: clips, onMoveClipCommit: (_, __, ___) async {}),
+      );
+      await tester.pumpAndSettle();
 
-    await tester.tap(find.byIcon(Icons.near_me_outlined));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('timeline_tool_menu_paint')));
-    await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.near_me_outlined));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('timeline_tool_menu_paint')));
+      await tester.pumpAndSettle();
 
-    final gesture = await tester.startGesture(
-      _clipCenter(tester),
-      kind: PointerDeviceKind.touch,
-    );
-    await tester.pump();
+      final gesture = await tester.startGesture(
+        _clipCenter(tester),
+        kind: PointerDeviceKind.touch,
+      );
+      await tester.pump();
 
-    expect(tester.widget<AnimatedOpacity>(popupFinder).opacity, 1.0);
-    expect(find.byIcon(Icons.copy), findsOneWidget);
+      expect(tester.widget<AnimatedOpacity>(popupFinder).opacity, 1.0);
+      expect(find.byIcon(Icons.copy), findsOneWidget);
 
-    await gesture.up();
-    await tester.pumpAndSettle();
-  });
+      await gesture.up();
+      await tester.pumpAndSettle();
+    },
+  );
 
-  testWidgets('tool selector menu is wide enough for single-line labels',
-      (tester) async {
+  testWidgets('tool selector menu is wide enough for single-line labels', (
+    tester,
+  ) async {
     await tester.pumpWidget(
       _buildHarness(
         clips: const <AudioTrack>[],
@@ -7447,16 +9034,18 @@ void main() {
     await tester.tap(find.byIcon(Icons.near_me_outlined));
     await tester.pumpAndSettle();
 
-    final itemRect =
-        tester.getRect(find.byKey(const ValueKey('timeline_tool_menu_paint')));
+    final itemRect = tester.getRect(
+      find.byKey(const ValueKey('timeline_tool_menu_paint')),
+    );
     expect(itemRect.width, greaterThanOrEqualTo(176.0));
     final paintText = tester.widget<Text>(find.text('Paint').last);
     expect(paintText.maxLines, 1);
     expect(paintText.overflow, TextOverflow.ellipsis);
   });
 
-  testWidgets('tool selector toggles foreground grid rendering',
-      (tester) async {
+  testWidgets('tool selector toggles foreground grid rendering', (
+    tester,
+  ) async {
     await tester.pumpWidget(
       _buildHarness(
         clips: const <AudioTrack>[],
@@ -7484,8 +9073,9 @@ void main() {
     expect(gridItem.checked, isFalse);
   });
 
-  testWidgets('number keys select timeline tools in toolbar order',
-      (tester) async {
+  testWidgets('number keys select timeline tools in toolbar order', (
+    tester,
+  ) async {
     await tester.pumpWidget(
       _buildHarness(
         clips: const <AudioTrack>[],
@@ -7499,32 +9089,43 @@ void main() {
 
     await tester.sendKeyEvent(LogicalKeyboardKey.digit2);
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('timeline_active_tool_stretch')),
-        findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('timeline_active_tool_stretch')),
+      findsOneWidget,
+    );
 
     await tester.sendKeyEvent(LogicalKeyboardKey.digit3);
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('timeline_active_tool_paint')),
-        findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('timeline_active_tool_paint')),
+      findsOneWidget,
+    );
 
     await tester.sendKeyEvent(LogicalKeyboardKey.digit4);
     await tester.pumpAndSettle();
     expect(
-        find.byKey(const ValueKey('timeline_active_tool_cut')), findsOneWidget);
+      find.byKey(const ValueKey('timeline_active_tool_cut')),
+      findsOneWidget,
+    );
 
     await tester.sendKeyEvent(LogicalKeyboardKey.digit5);
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('timeline_active_tool_delete')),
-        findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('timeline_active_tool_delete')),
+      findsOneWidget,
+    );
 
     await tester.sendKeyEvent(LogicalKeyboardKey.digit1);
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('timeline_active_tool_pencil')),
-        findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('timeline_active_tool_pencil')),
+      findsOneWidget,
+    );
   });
 
-  testWidgets('quantize menu exposes fixed 1/32 within trigger width',
-      (tester) async {
+  testWidgets('quantize menu exposes fixed 1/32 in a readable glass menu', (
+    tester,
+  ) async {
     final controller = AudioCanvasTimelineController();
     await tester.pumpWidget(
       _buildHarness(
@@ -7535,14 +9136,15 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    const triggerWidth = 30.0;
     await tester.longPressAt(_magnetButtonCenter(tester));
     await tester.pumpAndSettle();
 
-    final fixedThirtySecond =
-        find.byKey(const ValueKey('timeline_quantize_menu_32'));
+    final fixedThirtySecond = find.byKey(
+      const ValueKey('timeline_quantize_menu_32'),
+    );
     final itemRect = tester.getRect(fixedThirtySecond);
-    expect(itemRect.width, closeTo(triggerWidth, 0.5));
+    expect(itemRect.width, inInclusiveRange(96.0, 119.0));
+    expect(itemRect.height, greaterThanOrEqualTo(44));
 
     await tester.tap(fixedThirtySecond);
     await tester.pumpAndSettle();
@@ -7551,8 +9153,88 @@ void main() {
     expect(controller.topControlsState.quantizeDivisionsPerBar, 32);
   });
 
-  testWidgets('automation tab opens point-lane editor for selected target',
-      (tester) async {
+  testWidgets(
+    'rail quantize menu keeps Auto on one line and preserves selection',
+    (tester) async {
+      final controller = AudioCanvasTimelineController();
+      await tester.pumpWidget(
+        _buildHarness(
+          clips: const <AudioTrack>[],
+          controller: controller,
+          onMoveClipCommit: (_, __, ___) async {},
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final menu = controller.showQuantizeMenu(
+        anchorRect: const Rect.fromLTWH(200, 72, 72, 46),
+      );
+      await tester.pumpAndSettle();
+
+      final auto = find.byKey(const ValueKey('timeline_quantize_menu_auto'));
+      expect(tester.getSize(auto).width, inInclusiveRange(96.0, 119.0));
+      final label = find.descendant(of: auto, matching: find.text('Auto'));
+      expect(tester.getSize(label).height, lessThan(30));
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.byKey(const ValueKey('timeline_quantize_menu_32')));
+      await tester.pumpAndSettle();
+      await menu;
+      expect(controller.topControlsState.gridMode, TimelineGridMode.fixed);
+      expect(controller.topControlsState.quantizeDivisionsPerBar, 32);
+    },
+  );
+
+  testWidgets('grid menu grows for large text and Escape preserves the grid', (
+    tester,
+  ) async {
+    final controller = AudioCanvasTimelineController();
+    final harness = _buildHarness(
+      clips: const <AudioTrack>[],
+      controller: controller,
+      onMoveClipCommit: (_, __, ___) async {},
+    ) as MaterialApp;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: harness.home,
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(
+            textScaler: TextScaler.linear(2),
+            disableAnimations: true,
+            highContrast: true,
+          ),
+          child: child!,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final before = controller.topControlsState;
+    final menu = controller.showQuantizeMenu(
+      anchorRect: const Rect.fromLTWH(200, 72, 72, 46),
+    );
+    await tester.pumpAndSettle();
+
+    final auto = find.byKey(const ValueKey('timeline_quantize_menu_auto'));
+    final label = find.descendant(of: auto, matching: find.text('Auto'));
+    expect(tester.getSize(auto).width, greaterThan(119));
+    expect(tester.getSize(auto).height, greaterThanOrEqualTo(44));
+    expect(tester.getSize(label).height, lessThan(50));
+    expect(tester.takeException(), isNull);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    await menu;
+    expect(auto, findsNothing);
+    expect(controller.topControlsState.gridMode, before.gridMode);
+    expect(
+      controller.topControlsState.quantizeDivisionsPerBar,
+      before.quantizeDivisionsPerBar,
+    );
+  });
+
+  testWidgets('automation tab opens point-lane editor for selected target', (
+    tester,
+  ) async {
     final clips = <AudioTrack>[await _buildClip()];
     const targetId = 'fxid:test:mix';
 
@@ -7585,14 +9267,31 @@ void main() {
 
     expect(find.byKey(const ValueKey('automation_panel')), findsOneWidget);
     expect(
-        find.byKey(const ValueKey('automation_panel_title')), findsOneWidget);
-    expect(find.byKey(const ValueKey('automation_panel_subtitle')),
-        findsOneWidget);
+      find.byKey(const ValueKey('automation_panel_title')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('automation_panel_subtitle')),
+      findsOneWidget,
+    );
     expect(find.text('Delay Mix'), findsWidgets);
     expect(
       find.byKey(const ValueKey('automation_clip_hit_automation_fixture')),
       findsNothing,
     );
+
+    await tester.tap(find.widgetWithText(EditorPanelAction, 'Copy'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AppSnackBarContent), findsOneWidget);
+    expect(find.text('Copied all automation points'), findsOneWidget);
+    expect(
+      tester.widget<SnackBar>(find.byType(SnackBar)).duration,
+      const Duration(milliseconds: 1200),
+    );
+    // Copy remains non-destructive and retains the active parameter.
+    expect(find.text('Delay Mix'), findsWidgets);
+    expect(clips, hasLength(1));
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('desktop panByMs scrolls the timeline view', (tester) async {
@@ -7662,6 +9361,104 @@ void main() {
   });
 
   testWidgets(
+    'clip previews retain original waveform and MIDI colors in both selection states',
+    (tester) async {
+      _setTestTargetPlatform(TargetPlatform.macOS);
+      try {
+        final audio = await _buildClip();
+        final midi = await _buildMidiClip(row: 1, rowId: 2);
+        final notes = midi.midiNotes;
+        for (final selected in [-1, 1]) {
+          Widget harness() => _buildHarness(
+            clips: [audio, midi],
+            rowsOverride: _namedTrackRows(2),
+            selectedClipIndex: selected,
+            selectedClipIndices: selected < 0 ? const [] : [selected],
+            onMoveClipCommit: (_, __, ___) async {},
+          );
+          midi.midiNotes = notes;
+          await tester.pumpWidget(harness());
+          await tester.pumpAndSettle();
+          final dynamic painter = _timelineForegroundPainter(tester);
+          final scale = painter.pixelsPerMs as double;
+          final offset = painter.scrollOffsetMs as double;
+          final rowHeight = painter.rowHeight as double;
+          final layouts = painter.visibleRowLayouts as List;
+          // Sample inside the preview, away from the overlaid beat grid lines.
+          final x = ((975 - offset) * scale).floor();
+          final clipHeight = EditorTimelineStyle.clipHeight(rowHeight);
+          final audioY =
+              ((layouts[0] as dynamic).top as double) + 2 + clipHeight / 2;
+          final noteY =
+              ((layouts[1] as dynamic).top as double) +
+              2 +
+              clipHeight / 2 -
+              1.5;
+          // Check the original waveform color at retina resolution.
+          final painted = await _renderTimelineForeground(
+            tester,
+            rasterScale: 2,
+          );
+          final audioPixels = [
+            for (var dx = -2; dx <= 2; dx++)
+              painted.pixelAt(x * 2 + dx, (audioY * 2).floor()),
+          ];
+          // The half-pixel strokes leave a gap at retina resolution;
+          // sample that gap at the same height (the clip fill varies vertically).
+          final waveBackground = audioPixels.reduce(
+            (a, b) => a[0] < b[0] ? a : b,
+          );
+          final expectedWave = Color.alphaBlend(
+            EditorTimelineStyle.waveform,
+            Color.fromARGB(
+              waveBackground[3],
+              waveBackground[0],
+              waveBackground[1],
+              waveBackground[2],
+            ),
+          ).toARGB32();
+          expect(
+            audioPixels.any(
+              (pixel) => List.generate(3, (channel) {
+                final expectedChannel =
+                    (expectedWave >> (16 - 8 * channel)) & 255;
+                return (pixel[channel] - expectedChannel).abs() <= 5;
+              }).every((matches) => matches),
+            ),
+            isTrue,
+          );
+          final notePixel = painted.pixelAt(x * 2, (noteY * 2).floor());
+          midi.midiNotes = [];
+          await tester.pumpWidget(harness());
+          await tester.pumpAndSettle();
+          final background = (await _renderTimelineForeground(
+            tester,
+            rasterScale: 2,
+          )).pixelAt(x * 2, (noteY * 2).floor());
+          final expected = Color.alphaBlend(
+            EditorTimelineStyle.midiNoteColor(0.9),
+            Color.fromARGB(
+              background[3],
+              background[0],
+              background[1],
+              background[2],
+            ),
+          ).toARGB32();
+          for (var channel = 0; channel < 3; channel++) {
+            final expectedChannel = (expected >> (16 - 8 * channel)) & 255;
+            // Foreground grid lines add a subtle white pass over the note.
+            expect(notePixel[channel], closeTo(expectedChannel, 5));
+          }
+          expect(tester.takeException(), isNull);
+        }
+        await tester.pumpWidget(const SizedBox.shrink());
+      } finally {
+        _setTestTargetPlatform(null);
+      }
+    },
+  );
+
+  testWidgets(
     'live recording waveform paints above overlapping clips and stays row-scoped',
     (tester) async {
       _setTestTargetPlatform(TargetPlatform.macOS);
@@ -7700,20 +9497,24 @@ void main() {
         final scrollOffsetMs = baselinePainter.scrollOffsetMs as double;
         final rowHeight = baselinePainter.rowHeight as double;
         final overlapX = ((1250.0 - scrollOffsetMs) * pixelsPerMs).round();
-        final beforeRecordingX =
-            ((250.0 - scrollOffsetMs) * pixelsPerMs).round();
+        final beforeRecordingX = ((250.0 - scrollOffsetMs) * pixelsPerMs)
+            .round();
         final rowZeroY = (rowHeight / 2.0).round();
         final rowOneY = (rowHeight * 1.5).round();
 
         await tester.pumpWidget(harness(recording: true));
         await tester.pumpAndSettle();
-        final recordingAboveFirstSelection =
-            await _renderTimelineForeground(tester);
+        final recordingAboveFirstSelection = await _renderTimelineForeground(
+          tester,
+        );
 
         final baselineOverlap = withoutRecording.pixelAt(overlapX, rowZeroY);
-        final liveOverlap =
-            recordingAboveFirstSelection.pixelAt(overlapX, rowZeroY);
-        expect(liveOverlap[0], greaterThan(baselineOverlap[0] + 5));
+        final liveOverlap = recordingAboveFirstSelection.pixelAt(
+          overlapX,
+          rowZeroY,
+        );
+        // White clip waveforms must still yield to the red live recording.
+        expect(liveOverlap, isNot(baselineOverlap));
         expect(liveOverlap[0], greaterThan(liveOverlap[1] + 80));
         expect(liveOverlap[0], greaterThan(liveOverlap[2] + 80));
         expect(
@@ -7727,10 +9528,13 @@ void main() {
 
         await tester.pumpWidget(harness(recording: true, selectedClip: 1));
         await tester.pumpAndSettle();
-        final recordingAboveSecondSelection =
-            await _renderTimelineForeground(tester);
-        final reorderedOverlap =
-            recordingAboveSecondSelection.pixelAt(overlapX, rowZeroY);
+        final recordingAboveSecondSelection = await _renderTimelineForeground(
+          tester,
+        );
+        final reorderedOverlap = recordingAboveSecondSelection.pixelAt(
+          overlapX,
+          rowZeroY,
+        );
         expect(reorderedOverlap[0], greaterThan(reorderedOverlap[1] + 80));
         expect(reorderedOverlap[0], greaterThan(reorderedOverlap[2] + 80));
 

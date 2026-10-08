@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+
 import '../helpers/mac_input_channel_policy.dart';
+import 'editor_popup_ui.dart';
 
 class MacInputChannelSelector extends StatelessWidget {
   const MacInputChannelSelector({
@@ -45,11 +47,9 @@ class MacInputChannelSelector extends StatelessWidget {
         ),
       );
     }
-    return DropdownButtonFormField<MacInputChannelOption>(
+    return EditorPopupDropdown<MacInputChannelOption>(
       key: ValueKey(Object.hash(capacity, selection, names.join('|'))),
       initialValue: selection,
-      isExpanded: true,
-      dropdownColor: dropdownColor,
       style: const TextStyle(color: Colors.white),
       decoration: decoration.copyWith(
         helperText: valid

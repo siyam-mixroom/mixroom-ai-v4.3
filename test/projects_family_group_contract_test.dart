@@ -124,7 +124,7 @@ void main() {
   });
 
   test('frozen mixes cannot be synced to Cloud as a separate project', () {
-    final menu = _methodBody(projects, 'Future<void> _showProjectItemMenu({');
+    final menu = _methodBody(projects, 'Widget _buildProjectItemMenu({');
     expect(menu, contains('!projectIsFrozenMix(project)'));
 
     final sync = _methodBody(
@@ -139,4 +139,46 @@ void main() {
       ),
     );
   });
+
+  test(
+    'rename and all delete confirmations share the glass dialog treatment',
+    () {
+      for (final signature in [
+        'Future<void> _renameProject(ProjectMeta meta) async',
+        'Future<bool> _showDeleteProjectsDialog({',
+        'Future<_FamilyDeleteScope?> _showDeleteMixOrSongDialog({',
+      ]) {
+        final dialog = _methodBody(projects, signature);
+        expect(dialog, contains('_ProjectDialogAction('));
+        expect(dialog, contains('color: kMixroomFeedbackTint'));
+        expect(dialog, contains('radius: 24'));
+        expect(dialog, isNot(contains('FilledButton(')));
+      }
+      final rename = _methodBody(
+        projects,
+        'Future<void> _renameProject(ProjectMeta meta) async',
+      );
+      expect(rename, contains('focusNode: focusNode'));
+      expect(rename, contains('TextInputAction.done'));
+      expect(rename, contains('Color.fromRGBO(0, 149, 255, 0.60)'));
+      expect(projects, contains('quality: GlassQuality.standard'));
+      expect(projects, contains('extends MixroomFeedbackAction'));
+    },
+  );
+
+  test(
+    'empty version history opens the same sheet without restore actions',
+    () {
+      final history = _methodBody(
+        projects,
+        'Future<void> _showProjectVersionHistory(',
+      );
+      expect(history, contains('showModalBottomSheet<void>'));
+      expect(history, contains('versions.isEmpty'));
+      expect(history, contains('No versions yet.'));
+      expect(history, isNot(contains('showAppSnackBar')));
+      expect(history, isNot(contains('_showLibrarySnackBar')));
+      expect(history, contains('Restore Copy'));
+    },
+  );
 }

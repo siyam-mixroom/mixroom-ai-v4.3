@@ -1,7 +1,37 @@
 import Cocoa
 import FlutterMacOS
 import AuthenticationServices
+import SwiftUI
 import juce_audio_engine
+
+private final class NativeBirthdatePickerModel: ObservableObject {
+  @Published var selection: Date
+
+  init(selection: Date) {
+    self.selection = selection
+  }
+}
+
+private struct NativeBirthdatePickerView: View {
+  @ObservedObject var model: NativeBirthdatePickerModel
+  let range: ClosedRange<Date>
+
+  var body: some View {
+    DatePicker(
+      "",
+      selection: $model.selection,
+      in: range,
+      displayedComponents: [.date]
+    )
+    .datePickerStyle(.graphical)
+    .labelsHidden()
+    .controlSize(.large)
+    .scaleEffect(1.45)
+    .frame(width: 330, height: 238)
+    .padding(.horizontal, 8)
+    .padding(.vertical, 2)
+  }
+}
 
 @objcMembers
 class AppDelegate: FlutterAppDelegate, ASWebAuthenticationPresentationContextProviding {
@@ -9,6 +39,7 @@ class AppDelegate: FlutterAppDelegate, ASWebAuthenticationPresentationContextPro
   private let nativeSocialChannelName = "mixroom/native_social"
   private var channel: FlutterMethodChannel?
   private var nativeSocialChannel: FlutterMethodChannel?
+  private var nativeDatePickerChannel: FlutterMethodChannel?
   private var sampleBrowserAccessChannel: FlutterMethodChannel?
   private var activeSampleBookmarks: [String: URL] = [:]
   private var initialMixroomPath: String?
@@ -119,6 +150,18 @@ class AppDelegate: FlutterAppDelegate, ASWebAuthenticationPresentationContextPro
       name: nativeSocialChannelName,
       binaryMessenger: flutterViewController.engine.binaryMessenger
     )
+    nativeDatePickerChannel = FlutterMethodChannel(
+      name: "mixroom/native_date_picker",
+      binaryMessenger: flutterViewController.engine.binaryMessenger
+    )
+    nativeDatePickerChannel?.setMethodCallHandler { [weak self] call, result in
+      guard let self = self else { return }
+      guard call.method == "showDatePicker" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      self.presentNativeDatePicker(arguments: call.arguments, result: result)
+    }
     sampleBrowserAccessChannel = FlutterMethodChannel(
       name: "mixroom/sample_browser_access",
       binaryMessenger: flutterViewController.engine.binaryMessenger
@@ -428,5 +471,109 @@ class AppDelegate: FlutterAppDelegate, ASWebAuthenticationPresentationContextPro
     var allowed = CharacterSet.urlQueryAllowed
     allowed.remove(charactersIn: ":#[]@!$&'()*+,;=")
     return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value
+  }
+
+  private func presentNativeDatePicker(arguments: Any?, result: @escaping FlutterResult) {
+    guard let window = mainFlutterWindow else {
+      result(FlutterError(
+        code: "DATE_PICKER_WINDOW_UNAVAILABLE",
+        message: "The Mixroom window is not available.",
+        details: nil
+      ))
+      return
+    }
+    guard let args = arguments as? [String: Any] else {
+      result(FlutterError(
+        code: "DATE_PICKER_BAD_ARGS",
+        message: "Date picker arguments are missing.",
+        details: nil
+      ))
+      return
+    }
+
+    func intValue(_ key: String) -> Int? {
+      return (args[key] as? NSNumber)?.intValue
+    }
+
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone.current
+
+    func date(prefix: String) -> Date? {
+      guard
+        let year = intValue("\(prefix)Year"),
+        let month = intValue("\(prefix)Month"),
+        let day = intValue("\(prefix)Day")
+      else {
+        return nil
+      }
+      var components = DateComponents()
+      components.calendar = calendar
+      components.timeZone = calendar.timeZone
+      components.year = year
+      components.month = month
+      components.day = day
+      components.hour = 12
+      return components.date
+    }
+
+    guard
+      let initialDate = date(prefix: "initial"),
+      let firstDate = date(prefix: "first"),
+      let lastDate = date(prefix: "last")
+    else {
+      result(FlutterError(
+        code: "DATE_PICKER_BAD_ARGS",
+        message: "Date picker arguments contain an invalid date.",
+        details: nil
+      ))
+      return
+    }
+
+    let pickerModel = NativeBirthdatePickerModel(
+      selection: min(max(initialDate, firstDate), lastDate)
+    )
+    let pickerView = NativeBirthdatePickerView(
+      model: pickerModel,
+      range: firstDate...lastDate
+    )
+    let accessoryView = NSHostingView(rootView: pickerView)
+    accessoryView.frame = NSRect(x: 0, y: 0, width: 346, height: 242)
+
+    let alert = NSAlert()
+    alert.alertStyle = .informational
+    alert.messageText = NSLocalizedString("Select birthday", comment: "Birthdate picker title")
+    alert.accessoryView = accessoryView
+    alert.addButton(withTitle: NSLocalizedString("Done", comment: "Confirm selected birthdate"))
+    alert.addButton(withTitle: NSLocalizedString("Cancel", comment: "Cancel birthdate selection"))
+
+    alert.beginSheetModal(for: window) { response in
+      guard response == .alertFirstButtonReturn else {
+        result(nil)
+        return
+      }
+      let components = calendar.dateComponents(
+        [.year, .month, .day],
+        from: pickerModel.selection
+      )
+      guard
+        let year = components.year,
+        let month = components.month,
+        let day = components.day
+      else {
+        result(FlutterError(
+          code: "DATE_PICKER_INVALID_RESULT",
+          message: "The selected date could not be read.",
+          details: nil
+        ))
+        return
+      }
+      result(["year": year, "month": month, "day": day])
+    }
+    // Keep the default action visually primary on presentation. The calendar
+    // remains fully keyboard accessible by tabbing into it, but it no longer
+    // opens with an oversized focus ring around the entire month grid.
+    DispatchQueue.main.async {
+      alert.window.makeFirstResponder(alert.buttons.first)
+    }
   }
 }

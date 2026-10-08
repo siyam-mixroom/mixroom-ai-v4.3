@@ -1015,6 +1015,62 @@ enum BundleAudioMode {
   flacLossless, // convert everything to .flac (lossless)
 }
 
+// File reads and ZIP compression can take seconds for a music project. Keep
+// both, plus the output buffer, in the worker rather than blocking the editor.
+String _writeProjectBundleArchive(Map<String, String> paths) {
+  final stagingPath = paths['staging']!;
+  final compatibilityDir = Directory(
+    p.join(stagingPath, ProjectCompatibilityService.directoryName),
+  );
+  final archive = Archive();
+
+  // Add project.json
+  final stagedProjJson = File(p.join(stagingPath, "project.json"));
+  final projBytes = stagedProjJson.readAsBytesSync();
+  archive.addFile(ArchiveFile("project.json", projBytes.length, projBytes));
+
+  // Add meta.json
+  final stagedMetaJson = File(p.join(stagingPath, "meta.json"));
+  final metaBytes = stagedMetaJson.readAsBytesSync();
+  archive.addFile(ArchiveFile("meta.json", metaBytes.length, metaBytes));
+
+  // Add audio files
+  final audioDirInStaging = Directory(p.join(stagingPath, "audio"));
+  if (audioDirInStaging.existsSync()) {
+    for (final file in audioDirInStaging.listSync().whereType<File>()) {
+      final bytes = file.readAsBytesSync();
+      archive.addFile(
+        ArchiveFile("audio/${p.basename(file.path)}", bytes.length, bytes),
+      );
+    }
+  }
+
+  if (compatibilityDir.existsSync()) {
+    for (final entity in compatibilityDir.listSync(
+      recursive: true,
+      followLinks: false,
+    )) {
+      if (entity is! File) continue;
+      final relative = p
+          .relative(entity.path, from: stagingPath)
+          .replaceAll('\\', '/');
+      final bytes = entity.readAsBytesSync();
+      archive.addFile(ArchiveFile(relative, bytes.length, bytes));
+    }
+  }
+
+  final zipData = ZipEncoder().encode(archive);
+  if (zipData.isEmpty) {
+    throw Exception('ZipEncoder produced empty archive');
+  }
+  final output = File(paths['output']!);
+  output.writeAsBytesSync(zipData, flush: true);
+  if (output.lengthSync() <= 0) {
+    throw Exception('Export resulted in empty file');
+  }
+  return output.path;
+}
+
 class ProjectBundle {
   static Future<String> exportMixroomBundle({
     required Directory projectDir,
@@ -1022,12 +1078,12 @@ class ProjectBundle {
     bool requireCurrentCompatibility = true,
   }) async {
     final projectJson = File(p.join(projectDir.path, "project.json"));
-    if (!projectJson.existsSync()) {
+    if (!await projectJson.exists()) {
       throw Exception("Missing project.json in ${projectDir.path}");
     }
 
     final jsonMap =
-        jsonDecode(projectJson.readAsStringSync()) as Map<String, dynamic>;
+        jsonDecode(await projectJson.readAsString()) as Map<String, dynamic>;
     final projectName = (jsonMap["name"] as String?) ?? "Mixroom Project";
     final compatibility = ProjectCompatibilityService.inspect(jsonMap);
     final hasCurrentCompatibility =
@@ -1062,7 +1118,11 @@ class ProjectBundle {
     final fileNameRemap = <String, String>{};
 
     if (await srcAudioDir.exists()) {
-      final audioFiles = srcAudioDir.listSync().whereType<File>().toList();
+      final audioFiles = await srcAudioDir
+          .list()
+          .where((file) => file is File)
+          .cast<File>()
+          .toList();
 
       for (final f in audioFiles) {
         final ext = p.extension(f.path).toLowerCase();
@@ -1124,62 +1184,11 @@ class ProjectBundle {
       p.join(staging.path, "meta.json"),
     ).writeAsString(jsonEncode(meta));
 
-    // --------------------------------------------
-    // BUILD THE ZIP USING archive (no ZipFileEncoder)
-    // --------------------------------------------
-
-    final archive = Archive();
-
-    // Add project.json
-    final stagedProjJson = File(p.join(staging.path, "project.json"));
-    final projBytes = stagedProjJson.readAsBytesSync();
-    archive.addFile(ArchiveFile("project.json", projBytes.length, projBytes));
-
-    // Add meta.json
-    final stagedMetaJson = File(p.join(staging.path, "meta.json"));
-    final metaBytes = stagedMetaJson.readAsBytesSync();
-    archive.addFile(ArchiveFile("meta.json", metaBytes.length, metaBytes));
-
-    // Add audio files
-    final audioDirInStaging = Directory(p.join(staging.path, "audio"));
-    if (audioDirInStaging.existsSync()) {
-      for (final file in audioDirInStaging.listSync().whereType<File>()) {
-        final bytes = file.readAsBytesSync();
-        archive.addFile(
-          ArchiveFile("audio/${p.basename(file.path)}", bytes.length, bytes),
-        );
-      }
-    }
-
-    if (stagedCompatibilityDir.existsSync()) {
-      for (final entity in stagedCompatibilityDir.listSync(
-        recursive: true,
-        followLinks: false,
-      )) {
-        if (entity is! File) continue;
-        final relative = p
-            .relative(entity.path, from: staging.path)
-            .replaceAll('\\', '/');
-        final bytes = entity.readAsBytesSync();
-        archive.addFile(ArchiveFile(relative, bytes.length, bytes));
-      }
-    }
-
-    // Encode ZIP in memory
-    final zipData = ZipEncoder().encode(archive);
-    if (zipData.isEmpty) {
-      throw Exception("ZipEncoder produced empty archive");
-    }
-
-    // Write to disk
-    final outFile = File(bundlePath);
-    await outFile.writeAsBytes(zipData, flush: true);
-
-    // Sanity check: a successfully written bundle should never be empty.
-    final len = await outFile.length();
-    if (len <= 0) {
-      throw Exception("Export resulted in empty file");
-    }
+    await compute<Map<String, String>, String>(
+      _writeProjectBundleArchive,
+      <String, String>{'staging': staging.path, 'output': bundlePath},
+      debugLabel: 'project-bundle-zip',
+    );
 
     // Cleanup staging
     try {

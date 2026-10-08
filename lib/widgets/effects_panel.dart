@@ -15,6 +15,13 @@ import 'package:mixroom/helpers/platform_capabilities.dart';
 import 'package:mixroom/helpers/subscription_limits.dart';
 import 'package:mixroom/models/models.dart';
 import 'package:mixroom/widgets/desktop_scrollable_slider.dart';
+import 'package:mixroom/widgets/editor_panel_ui.dart';
+import 'package:mixroom/widgets/editor_control_density.dart';
+import 'package:mixroom/widgets/editor_popup_ui.dart';
+import 'package:mixroom/widgets/editor_help_ui.dart';
+import 'package:mixroom/widgets/app_shell_figma.dart';
+import 'package:mixroom/widgets/editor_toolbar_ui.dart';
+import 'package:mixroom/widgets/editor_track_detail_ui.dart';
 import 'package:juce_audio_engine/juce_audio_engine.dart';
 
 const int maxNumEffects = 10;
@@ -59,6 +66,30 @@ const double _kAddEffectDialogWidth = 620.0;
 const double _kAddEffectDialogHeight = 430.0;
 const Duration _kShaperPreviewPollInterval = Duration(milliseconds: 16);
 const Duration _kDynamicSoftenerPollInterval = Duration(milliseconds: 40);
+
+/// A stopped visual request cannot publish into a newly selected effect.
+/// Slow bridge calls also keep each visualizer to one request at a time.
+class _EffectVisualPollSession {
+  int generation = 0;
+  bool _inFlight = false;
+
+  void invalidate() {
+    generation++;
+    _inFlight = false;
+  }
+
+  bool isCurrent(int requestGeneration) => generation == requestGeneration;
+
+  bool begin(int requestGeneration) {
+    if (!isCurrent(requestGeneration) || _inFlight) return false;
+    _inFlight = true;
+    return true;
+  }
+
+  void complete(int requestGeneration) {
+    if (isCurrent(requestGeneration)) _inFlight = false;
+  }
+}
 
 double _addEffectDialogWidthFor(BuildContext context) {
   final viewportWidth = MediaQuery.sizeOf(context).width;
@@ -496,6 +527,56 @@ Widget _buildMixroomFxCategoryList({
   );
 }
 
+/// Both row and master pickers keep their compact dimensions and offer an
+/// explicit escape route even when search owns the keyboard focus.
+class _EffectPickerHeader extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => Row(
+    children: [
+      Expanded(
+        child: Container(
+          height: 36,
+          padding: const EdgeInsets.all(2),
+          decoration: _mixroomFxInsetDecoration(radius: 18),
+          child: TabBar(
+            dividerColor: Colors.transparent,
+            indicatorSize: TabBarIndicatorSize.tab,
+            indicatorPadding: EdgeInsets.zero,
+            indicator: BoxDecoration(
+              color: _kFxPanelFillStrong,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.18)),
+            ),
+            labelColor: Colors.white,
+            unselectedLabelColor: Colors.white70,
+            labelStyle: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+            unselectedLabelStyle: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w500),
+            tabs: [
+              const Tab(text: 'FX'),
+              Tab(text: L10n.translate(context, 'On Device')),
+            ],
+          ),
+        ),
+      ),
+      const SizedBox(width: 8),
+      EditorEffectControl(
+        key: const ValueKey('effect_picker_close'),
+        label: MaterialLocalizations.of(context).closeButtonTooltip,
+        width: 36,
+        height: 36,
+        radius: 18,
+        onTap: () => Navigator.of(context).pop(),
+        child: const SizedBox.square(
+          dimension: 36,
+          child: Center(
+            child: Icon(Icons.close_rounded, color: _kFxPanelText, size: 18),
+          ),
+        ),
+      ),
+    ],
+  );
+}
+
 class _EffectPickerSearchField extends StatelessWidget {
   const _EffectPickerSearchField({
     required this.controller,
@@ -566,7 +647,7 @@ class _EffectPickerSearchField extends StatelessWidget {
             focusedBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(12),
               borderSide: BorderSide(
-                color: _kFxWarmAccent.withValues(alpha: 0.72),
+                color: const Color(0xFF0095FF).withValues(alpha: 0.72),
               ),
             ),
           ),
@@ -851,68 +932,61 @@ bool _previewFramesChanged(
   return false;
 }
 
-BoxDecoration _mixroomFxSurfaceDecoration({
-  double radius = 24,
-  bool active = false,
-}) {
-  return BoxDecoration(
-    borderRadius: BorderRadius.circular(radius),
-    gradient: LinearGradient(
-      begin: Alignment.topCenter,
-      end: Alignment.bottomCenter,
-      colors: active
-          ? const <Color>[
-              Color(0xFF727982),
-              Color(0xFF474F58),
-            ]
-          : const <Color>[
-              Color.fromRGBO(87, 96, 106, 0.94),
-              Color.fromRGBO(49, 58, 68, 0.94),
-            ],
-    ),
-    border: Border.all(
-      color: Colors.white.withValues(alpha: active ? 0.16 : 0.10),
-    ),
-    boxShadow: const <BoxShadow>[
-      BoxShadow(
-        color: Color.fromRGBO(0, 0, 0, 0.26),
-        blurRadius: 18,
-        spreadRadius: 2,
-      ),
-    ],
-  );
+/// TickerMode also describes retained, offstage panels. Timers do not obey it
+/// automatically, so explicitly suspend only display work (never audio DSP).
+mixin _EffectVisualActivity<T extends StatefulWidget>
+    on State<T>, WidgetsBindingObserver {
+  bool _effectVisualsActive = true;
+  bool _effectForeground = true;
+
+  void _effectVisualActivityChanged(bool active);
+
+  @override
+  void initState() {
+    super.initState();
+    _effectForeground = WidgetsBinding.instance.lifecycleState == null ||
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncEffectVisualActivity();
+  }
+
+  void _syncEffectVisualActivity() {
+    final active = _effectForeground && TickerMode.valuesOf(context).enabled;
+    if (active == _effectVisualsActive) return;
+    _effectVisualsActive = active;
+    _effectVisualActivityChanged(active);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _effectForeground = state == AppLifecycleState.resumed;
+    _syncEffectVisualActivity();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
 }
 
-BoxDecoration _mixroomFxDialogSurfaceDecoration({
-  required BorderRadius borderRadius,
-}) {
-  return BoxDecoration(
-    borderRadius: borderRadius,
-    color: const Color.fromRGBO(244, 244, 244, 0.20),
-    border: Border.all(
-      color: Colors.white.withValues(alpha: 0.14),
-    ),
-  );
-}
 
 Widget _buildAddEffectDialogSurface({
   required Widget child,
 }) {
-  final borderRadius = BorderRadius.circular(24);
-  return ClipRRect(
-    borderRadius: borderRadius,
-    clipBehavior: Clip.antiAlias,
-    child: BackdropFilter(
-      filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-      child: Container(
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
-        decoration: _mixroomFxDialogSurfaceDecoration(
-          borderRadius: borderRadius,
-        ),
-        child: Material(
-          type: MaterialType.transparency,
-          child: child,
-        ),
+  return EditorToolbarSurface(
+    tint: .30,
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+      child: Material(
+        type: MaterialType.transparency,
+        child: child,
       ),
     ),
   );
@@ -1026,11 +1100,11 @@ Future<String?> _showMixroomChoiceDialog({
   unawaited(AppHaptics.impact(AppHapticImpact.medium));
 
   final maxHeight = math.min(choices.length * 58.0 + 24.0, 360.0);
-  return showDialog<String>(
+  return showEditorGlassDialog<String>(
     context: context,
     useRootNavigator: true,
     builder: (ctx) {
-      return AlertDialog(
+      return EditorGlassAlertDialog(
         backgroundColor: const Color(0xFF5F666D),
         surfaceTintColor: Colors.transparent,
         shadowColor: Colors.transparent,
@@ -1186,20 +1260,14 @@ Future<String?> _showMixroomAnchoredChoiceMenu({
   final menuWidth = math.max(anchorBox.size.width, 124.0);
   final left = topLeft.dx.clamp(8.0, overlay.size.width - menuWidth - 8.0);
   final top = (bottomRight.dy - 1.0).clamp(8.0, overlay.size.height - 8.0);
+  final rowHeight = EditorControlDensity.textHeight(context, 36, fontSize: 12.2);
 
-  return showMenu<String>(
+  return showEditorGlassMenu<String>(
     context: context,
-    color: const Color(0xFF4B535B),
-    surfaceTintColor: Colors.transparent,
-    elevation: 10,
     constraints: BoxConstraints(
       minWidth: menuWidth,
       maxWidth: menuWidth,
-      maxHeight: math.min(choices.length * 38.0 + 6.0, 180.0),
-    ),
-    shape: RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(13),
-      side: BorderSide(color: Colors.white.withValues(alpha: 0.12)),
+      maxHeight: math.min(choices.length * rowHeight, 320.0),
     ),
     position: RelativeRect.fromLTRB(
       left,
@@ -1212,10 +1280,10 @@ Future<String?> _showMixroomAnchoredChoiceMenu({
       return PopupMenuItem<String>(
         value: choice,
         onTap: () => onSelectedImmediate?.call(choice),
-        height: 36,
+        height: rowHeight,
         padding: EdgeInsets.zero,
         child: Container(
-          height: 36,
+          height: rowHeight,
           padding: const EdgeInsets.symmetric(horizontal: 10),
           alignment: Alignment.centerLeft,
           decoration: BoxDecoration(
@@ -1249,8 +1317,7 @@ Future<String?> _showMixroomAnchoredChoiceMenu({
           ),
         ),
       );
-    }).toList(),
-  );
+    }).toList());
 }
 
 double _numericParamStep(Map<String, dynamic> param, double currentValue) {
@@ -1306,7 +1373,7 @@ Future<double?> _showNumericParamEntryDialog({
   required Map<String, dynamic> param,
   required double currentValue,
 }) async {
-  return showDialog<double>(
+  return showEditorGlassDialog<double>(
     context: context,
     useRootNavigator: true,
     builder: (ctx) => _NumericParamEntryDialog(
@@ -1367,7 +1434,7 @@ class _NumericParamEntryDialogState extends State<_NumericParamEntryDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
+    return EditorGlassAlertDialog(
       backgroundColor: const Color(0xFF5F666D),
       surfaceTintColor: Colors.transparent,
       shadowColor: Colors.transparent,
@@ -1438,34 +1505,13 @@ Widget _buildParamStepButton({
   double width = 34,
   double height = 34,
 }) {
-  return Tooltip(
-    message: tooltip,
-    child: SizedBox(
-      width: width,
-      height: height,
-      child: Material(
-        color: Colors.transparent,
-        clipBehavior: Clip.antiAlias,
-        borderRadius: BorderRadius.circular(height <= 28 ? 8 : 9),
-        child: Ink(
-          decoration: BoxDecoration(
-            color: Colors.white.withValues(alpha: 0.08),
-            borderRadius: BorderRadius.circular(height <= 28 ? 8 : 9),
-            border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
-          ),
-          child: InkWell(
-            onTap: onPressed,
-            child: Center(
-              child: Icon(
-                icon,
-                size: height <= 28 ? 15 : 16,
-                color: _kFxPanelText,
-              ),
-            ),
-          ),
-        ),
-      ),
-    ),
+  return EditorParameterAction(
+    label: tooltip,
+    onTap: onPressed,
+    width: width,
+    height: height,
+    radius: height <= 28 ? 8 : 9,
+    child: Icon(icon, size: height <= 28 ? 15 : 16),
   );
 }
 
@@ -1740,42 +1786,27 @@ Widget _buildMixroomChoiceField({
   required VoidCallback onTap,
   bool compact = false,
 }) {
-  final horizontal = compact ? 10.0 : 12.0;
-  final vertical = compact ? 7.0 : 10.0;
-  final radius = compact ? 12.0 : 14.0;
-
-  return Material(
-    color: Colors.transparent,
-    child: InkWell(
-      borderRadius: BorderRadius.circular(radius),
-      onTap: onTap,
-      child: Container(
-        padding:
-            EdgeInsets.symmetric(horizontal: horizontal, vertical: vertical),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Expanded(
-              child: Text(
-                value,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: Colors.white.withValues(alpha: 0.94),
-                  fontSize: compact ? 12.0 : 13.0,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-            const SizedBox(width: 6),
-            Icon(
-              Icons.expand_more_rounded,
-              size: compact ? 18 : 20,
-              color: Colors.white.withValues(alpha: 0.72),
-            ),
-          ],
+  return EditorEffectControl(
+    label: value,
+    onTap: onTap,
+    radius: compact ? 12 : 14,
+    filled: false,
+    padding: EdgeInsets.symmetric(
+      horizontal: compact ? 10 : 12,
+      vertical: compact ? 7 : 10,
+    ),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Expanded(
+          child: Text(value, maxLines: 1, overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontFamily: 'Pretendard',
+                  fontSize: compact ? 12 : 13, fontWeight: FontWeight.w600)),
         ),
-      ),
+        const SizedBox(width: 6),
+        Icon(Icons.expand_more_rounded, size: compact ? 18 : 20,
+            color: EditorPanelStyle.secondary),
+      ],
     ),
   );
 }
@@ -1785,38 +1816,25 @@ Widget _buildMixroomInlineChoiceField({
   required String value,
   required VoidCallback onTap,
 }) {
-  return Material(
-    color: Colors.transparent,
-    child: InkWell(
-      borderRadius: BorderRadius.circular(12),
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 76),
-              child: Text(
-                value,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: Colors.white.withValues(alpha: 0.94),
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-            const SizedBox(width: 4),
-            Icon(
-              Icons.expand_more_rounded,
-              size: 18,
-              color: Colors.white.withValues(alpha: 0.72),
-            ),
-          ],
+  return EditorEffectControl(
+    label: value,
+    onTap: onTap,
+    radius: 12,
+    filled: false,
+    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 76),
+          child: Text(value, maxLines: 1, overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontFamily: 'Pretendard',
+                  fontSize: 12, fontWeight: FontWeight.w600)),
         ),
-      ),
+        const SizedBox(width: 4),
+        const Icon(Icons.expand_more_rounded, size: 18,
+            color: EditorPanelStyle.secondary),
+      ],
     ),
   );
 }
@@ -1827,46 +1845,31 @@ Widget _buildMixroomChoiceSettingTile({
   required String value,
   required VoidCallback onTap,
 }) {
-  return Material(
-    color: Colors.transparent,
-    child: InkWell(
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 12),
-        child: Row(
-          children: [
-            Expanded(
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                      color: _kFxPanelText,
-                    ),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Flexible(
-              child: Text(
-                value,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.right,
-                style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                      color: Colors.white.withValues(alpha: 0.92),
-                      fontWeight: FontWeight.w700,
-                    ),
-              ),
-            ),
-            const SizedBox(width: 6),
-            Icon(
-              Icons.expand_more_rounded,
-              size: 20,
-              color: Colors.white.withValues(alpha: 0.68),
-            ),
-          ],
+  return EditorEffectControl(
+    label: '$label: $value',
+    onTap: onTap,
+    filled: false,
+    radius: 0,
+    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 12),
+    child: Row(
+      children: [
+        Expanded(
+          child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                  fontFamily: 'Pretendard', color: _kFxPanelText)),
         ),
-      ),
+        const SizedBox(width: 12),
+        Flexible(
+          child: Text(value, maxLines: 1, overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.right,
+              style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                  fontFamily: 'Pretendard', color: EditorPanelStyle.foreground,
+                  fontWeight: FontWeight.w700)),
+        ),
+        const SizedBox(width: 6),
+        const Icon(Icons.expand_more_rounded, size: 20,
+            color: EditorPanelStyle.secondary),
+      ],
     ),
   );
 }
@@ -1881,36 +1884,28 @@ Widget _buildDegradeModeSelectorTile({
 }) {
   Widget buildChoice(String choice, {bool compact = false}) {
     final isSelected = choice == value;
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(999),
-        onTap: () => onSelected(choice),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 140),
-          curve: Curves.easeOutCubic,
-          padding: EdgeInsets.symmetric(
-            horizontal: compact ? 8 : 12,
-            vertical: compact ? 8 : 9,
-          ),
-          decoration: _mixroomFxInsetDecoration(
-            radius: 999,
-            selected: isSelected,
-          ),
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Text(
-              choice,
-              textAlign: TextAlign.center,
-              maxLines: 1,
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    fontSize: compact ? 12.5 : null,
-                    color: isSelected
-                        ? Colors.white
-                        : Colors.white.withValues(alpha: 0.82),
-                    fontWeight: isSelected ? FontWeight.w700 : FontWeight.w600,
-                  ),
-            ),
+    return EditorEffectControl(
+      label: '$label: $choice',
+      onTap: () => onSelected(choice),
+      selected: isSelected,
+      radius: 999,
+      // Includes the original inset decoration's 1px border.
+      padding: EdgeInsets.symmetric(
+        horizontal: compact ? 9 : 13,
+        vertical: compact ? 9 : 10,
+      ),
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Text(
+          choice,
+          textAlign: TextAlign.center,
+          maxLines: 1,
+          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+            fontFamily: 'Pretendard',
+            fontSize: compact ? 12.5 : null,
+            color: isSelected ? EditorPanelStyle.selectedForeground
+                : EditorPanelStyle.foreground.withValues(alpha: .82),
+            fontWeight: isSelected ? FontWeight.w700 : FontWeight.w600,
           ),
         ),
       ),
@@ -1973,63 +1968,61 @@ Widget _buildFxParamsHeader({
   VoidCallback? onReset,
   Widget? trailing,
 }) {
+  final translatedTitle = L10n.translate(context, title);
+  Widget reset() => EditorPanelAction(
+    label: L10n.translate(context, 'Reset'),
+    onTap: onReset,
+    height: EditorControlDensity.textHeight(context, 34,
+        fontSize: EditorControlDensity.fontSize(context, 12.4)),
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        const Icon(Icons.restart_alt, size: 16, color: _kFxPanelText),
+        const SizedBox(width: 4),
+        Text(L10n.translate(context, 'Reset'), style: TextStyle(
+            fontSize: EditorControlDensity.fontSize(context, 12.4), height: 1)),
+      ]),
+    ),
+  );
   return Container(
     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-    decoration: _mixroomFxInsetDecoration(radius: 18, selected: true),
-    child: Row(
-      children: [
-        Material(
-          color: Colors.transparent,
-          child: InkWell(
-            borderRadius: BorderRadius.circular(999),
+    decoration: EditorPanelStyle.insetDecoration(radius: 18),
+    child: LayoutBuilder(builder: (context, constraints) {
+      final compact = constraints.maxWidth < 280 ||
+          MediaQuery.textScalerOf(context).scale(12) > 16;
+      return Column(mainAxisSize: MainAxisSize.min, children: [
+        Row(children: [
+          EditorPanelAction(
+            label: L10n.translate(context, 'Back'),
             onTap: onBack,
-            child: Container(
-              width: 30,
-              height: 30,
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.08),
-                shape: BoxShape.circle,
-                border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
-              ),
-              child:
-                  const Icon(Icons.arrow_back, size: 18, color: _kFxPanelText),
-            ),
+            width: EditorControlDensity.extent(context, 30),
+            height: EditorControlDensity.extent(context, 30),
+            radius: 15,
+            child: const Icon(Icons.arrow_back, size: 18, color: _kFxPanelText),
           ),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Text(
-            L10n.translate(context, title),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontFamily: 'Pretendard',
-              color: _kFxPanelText,
-              fontSize: 14.2,
-              fontWeight: FontWeight.w600,
-            ),
+          const SizedBox(width: 10),
+          Expanded(child: TooltipVisibility(visible: false, child: Semantics(tooltip: translatedTitle, child: Tooltip(
+            message: translatedTitle,
+            child: Text(translatedTitle, maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontFamily: 'Pretendard',
+                  color: _kFxPanelText, fontSize: 14.2,
+                  fontWeight: FontWeight.w600, height: 1.3)),
+          )))),
+          if (!compact && onReset != null) ...[
+            const SizedBox(width: 8), reset(),
+          ],
+          if (trailing != null) ...[
+            const SizedBox(width: 8), trailing,
+          ],
+        ]),
+        if (compact && onReset != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Align(alignment: Alignment.centerRight, child: reset()),
           ),
-        ),
-        if (onReset != null)
-          TextButton.icon(
-            onPressed: onReset,
-            style: _mixroomFxGhostButtonStyle(),
-            icon: const Icon(Icons.restart_alt, size: 16),
-            label: Text(
-              L10n.translate(context, 'Reset'),
-              style: const TextStyle(
-                fontFamily: 'Pretendard',
-                fontSize: 12.4,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-        if (trailing != null) ...[
-          if (onReset != null) const SizedBox(width: 8),
-          trailing,
-        ],
-      ],
-    ),
+      ]);
+    }),
   );
 }
 
@@ -2378,129 +2371,22 @@ void _showEffectInfoDialog({
   required _EffectInfoCopy copy,
 }) {
   unawaited(
-    showDialog<void>(
+    showEditorGlassDialog<void>(
       context: context,
-      builder: (dialogContext) {
-        return AlertDialog(
-          backgroundColor: const Color(0xFF3B434B),
-          surfaceTintColor: Colors.transparent,
-          shadowColor: Colors.transparent,
-          clipBehavior: Clip.antiAlias,
-          insetPadding:
-              const EdgeInsets.symmetric(horizontal: 22, vertical: 24),
-          contentPadding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
-          titlePadding: const EdgeInsets.fromLTRB(20, 18, 12, 0),
-          actionsPadding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(18),
-            side: BorderSide(color: Colors.white.withValues(alpha: 0.14)),
-          ),
-          title: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  L10n.translate(context, effectName),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontFamily: 'Pretendard',
-                    color: _kFxPanelText,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-              IconButton(
-                tooltip: L10n.translate(context, 'Close'),
-                onPressed: () => Navigator.of(dialogContext).pop(),
-                icon: const Icon(Icons.close_rounded, size: 18),
-                color: _kFxPanelMutedText,
-                visualDensity: VisualDensity.compact,
-              ),
-            ],
-          ),
-          content: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 340),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  L10n.translate(context, copy.summary),
-                  style: const TextStyle(
-                    fontFamily: 'Pretendard',
-                    color: _kFxPanelText,
-                    fontSize: 13,
-                    height: 1.35,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-                const SizedBox(height: 14),
-                Text(
-                  L10n.translate(context, 'Parameters'),
-                  style: const TextStyle(
-                    fontFamily: 'Pretendard',
-                    color: _kFxPanelMutedText,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                for (final parameter in copy.parameters) ...[
-                  _EffectInfoBullet(
-                    text: _effectInfoBulletText(context, parameter),
-                  ),
-                  const SizedBox(height: 7),
-                ],
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(),
-              child: Text(L10n.translate(context, 'Close')),
-            ),
-          ],
-        );
-      },
+      builder: (ctx) => EditorHelpDialog(
+        title: L10n.translate(ctx, effectName),
+        icon: Icons.tune_rounded,
+        actionLabel: L10n.translate(ctx, 'Close'),
+        onClose: () => Navigator.pop(ctx),
+        children: [
+          EditorHelpParagraph(L10n.translate(ctx, copy.summary)),
+          EditorHelpSection(L10n.translate(ctx, 'Parameters')),
+          for (final parameter in copy.parameters)
+            EditorHelpBullet(_effectInfoBulletText(ctx, parameter)),
+        ],
+      ),
     ),
   );
-}
-
-class _EffectInfoBullet extends StatelessWidget {
-  const _EffectInfoBullet({required this.text});
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Container(
-          width: 4,
-          height: 4,
-          margin: const EdgeInsets.only(top: 7, right: 9),
-          decoration: BoxDecoration(
-            color: _kFxCoolAccent.withValues(alpha: 0.86),
-            shape: BoxShape.circle,
-          ),
-        ),
-        Expanded(
-          child: Text(
-            text,
-            style: const TextStyle(
-              fontFamily: 'Pretendard',
-              color: _kFxPanelText,
-              fontSize: 12.6,
-              height: 1.32,
-              fontWeight: FontWeight.w500,
-            ),
-          ),
-        ),
-      ],
-    );
-  }
 }
 
 enum _RowEffectsMenuAction {
@@ -2524,9 +2410,6 @@ const double _kRowEffectsMenuTopOffset = -7;
 const double _kMasterEffectsMenuRightOffset = 0;
 const double _kMasterEffectsMenuTopOffset = -3;
 const double _kMasterEffectsMenuInnerRightInset = 3;
-const double _kRowEffectsMenuClosedWidthFactor =
-    _kRowEffectsMenuButtonWidth / _kRowEffectsMenuPanelWidth;
-const double _kRowEffectsMenuClosedHeightFactor = 0.22;
 
 bool _shouldShowDefaultReorderHandles(BuildContext context) {
   return Theme.of(context).platform != TargetPlatform.macOS;
@@ -2673,10 +2556,10 @@ Future<double?> _showGainPercentDialog({
   final controller = TextEditingController(
     text: percent.toStringAsFixed(1),
   );
-  final nextPercent = await showDialog<double>(
+  final nextPercent = await showEditorGlassDialog<double>(
     context: context,
     builder: (dialogContext) {
-      return AlertDialog(
+      return EditorGlassAlertDialog(
         backgroundColor: const Color(0xFF5F666D),
         surfaceTintColor: Colors.transparent,
         shadowColor: Colors.transparent,
@@ -2941,7 +2824,8 @@ class _PendingParamOverride {
   });
 }
 
-class _RowEffectsPanelState extends State<RowEffectsPanel> {
+class _RowEffectsPanelState extends State<RowEffectsPanel>
+    with WidgetsBindingObserver, _EffectVisualActivity<RowEffectsPanel> {
   List<String> _effects = [];
   List<String> _effectKeys = [];
   List<bool> _bypassed = [];
@@ -2952,6 +2836,7 @@ class _RowEffectsPanelState extends State<RowEffectsPanel> {
   int? _selectedEffectIndex;
   List<Map<String, dynamic>> _currentParams = [];
   bool _paramsLoading = false;
+  int _paramLoadRevision = 0;
   int? _returnHighlightedEffectIndex;
   Timer? _returnHighlightTimer;
   double? _lastReportedHeight; // since height is dynamic
@@ -2964,6 +2849,12 @@ class _RowEffectsPanelState extends State<RowEffectsPanel> {
   final Map<int, int> _delayDivisionByEffect = {};
 
   Timer? _compMeterTimer;
+  final _compMeterSession = _EffectVisualPollSession();
+  final _eqWaveformSession = _EffectVisualPollSession();
+  final _stereoScopeSession = _EffectVisualPollSession();
+  final _shaperPreviewSession = _EffectVisualPollSession();
+  final _softenerPreviewSession = _EffectVisualPollSession();
+  final _transientShaperVisualSession = _EffectVisualPollSession();
   CompressorStripFrame _compFrame = CompressorStripFrame.zero;
   CompressorStripFrame _compFrameSmoothed = CompressorStripFrame.zero;
   bool _compMeterRunning = false;
@@ -2976,15 +2867,12 @@ class _RowEffectsPanelState extends State<RowEffectsPanel> {
   List<double> _stereoScope = const <double>[];
   Timer? _shaperPreviewTimer;
   bool _shaperPreviewRunning = false;
-  bool _shaperPreviewRequestInFlight = false;
   List<double> _shaperPreview = const <double>[];
   Timer? _softenerPreviewTimer;
   bool _softenerPreviewRunning = false;
-  bool _softenerPreviewRequestInFlight = false;
   List<double> _softenerFrame = const <double>[];
   Timer? _transientShaperVisualTimer;
   bool _transientShaperVisualRunning = false;
-  bool _transientShaperVisualRequestInFlight = false;
   List<double> _transientShaperVisual = const <double>[];
   double _eqAnalyzerSampleRate = 44100.0;
   int _eqParametricTabIndex = 0;
@@ -3165,11 +3053,8 @@ class _RowEffectsPanelState extends State<RowEffectsPanel> {
       final bottom = (overlay.size.height - anchor.dy)
           .clamp(0.0, overlay.size.height)
           .toDouble();
-      action = await showMenu<String>(
+      action = await showEditorGlassMenu<String>(
         context: context,
-        color: const Color(0xFF1B2233),
-        elevation: 8,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         position: RelativeRect.fromLTRB(left, top, right, bottom),
         items: <PopupMenuEntry<String>>[
           PopupMenuItem<String>(
@@ -3177,8 +3062,7 @@ class _RowEffectsPanelState extends State<RowEffectsPanel> {
             height: 34,
             child: Text(L10n.translate(context, 'Automate')),
           ),
-        ],
-      );
+        ]);
     }
     if (action != 'automate') return;
     _triggerHalos(haloKeys);
@@ -3360,6 +3244,25 @@ class _RowEffectsPanelState extends State<RowEffectsPanel> {
     widget.registerRefresh?.call(_refetchAll);
     widget.registerPlaybackRefresh?.call(_refetchParamsForPlayback);
     widget.registerParameterRevealer?.call(_revealParameter);
+  }
+
+  @override
+  void _effectVisualActivityChanged(bool active) {
+    _stopCompressorMetering();
+    _stopEqWaveformPolling();
+    _stopStereoScopePolling();
+    _stopShaperPreviewPolling();
+    _stopTransientShaperVisualPolling();
+    _stopDynamicSoftenerPolling();
+    final index = _selectedEffectIndex;
+    if (!active || index == null || index < 0 || index >= _effects.length) return;
+    final effect = _effects[index];
+    if (_showsDynamicsReductionMeter(effect)) _startCompressorMetering(effectIndex: index);
+    if (_showsSpectrumPreview(effect)) _startEqWaveformPolling(effectIndex: index);
+    if (_showsStereoScope(effect)) _startStereoScopePolling(effectIndex: index);
+    if (_showsShaperPreview(effect)) _startShaperPreviewPolling(effectIndex: index);
+    if (_showsTransientShaperVisualizer(effect)) _startTransientShaperVisualPolling(effectIndex: index);
+    if (_showsDynamicSoftenerPreview(effect)) _startDynamicSoftenerPolling(effectIndex: index);
   }
 
   void _syncExternallySelectedEffect({bool force = false}) {
@@ -4170,17 +4073,26 @@ class _RowEffectsPanelState extends State<RowEffectsPanel> {
 
   void _startCompressorMetering({required int effectIndex}) {
     _stopCompressorMetering();
+    if (!_effectVisualsActive) return;
     _compMeterRunning = true;
+    final generation = _compMeterSession.generation;
 
     // ~30fps is plenty; 60fps if you want (16ms)
-    _compMeterTimer =
-        Timer.periodic(const Duration(milliseconds: 40), (_) async {
-      if (!mounted || !_compMeterRunning) return;
+    _compMeterTimer = Timer.periodic(const Duration(milliseconds: 40), (_) async {
+      if (!mounted || !_compMeterRunning || !_compMeterSession.begin(generation)) {
+        return;
+      }
 
       try {
-        final arr =
-            await widget.getRowCompressorMeter(widget.rowIndex, effectIndex);
-        if (!mounted || !_compMeterRunning) return;
+        final arr = await widget.getRowCompressorMeter(
+          widget.rowIndex,
+          effectIndex,
+        );
+        if (!mounted ||
+            !_compMeterRunning ||
+            !_compMeterSession.isCurrent(generation)) {
+          return;
+        }
         // arr = [inL, inR, grDb, outL, outR]
         final next = CompressorStripFrame(
           inL: (arr.isNotEmpty ? arr[0] : 0).toDouble(),
@@ -4193,19 +4105,27 @@ class _RowEffectsPanelState extends State<RowEffectsPanel> {
         // smoothing (simple EMA-ish via lerp)
         // increase t for snappier response (0.35), decrease for smoother (0.18)
         const t = 0.25;
+        if (_sameCompressorFrame(_compFrame, next) &&
+            _sameCompressorFrame(_compFrameSmoothed, next)) return;
         setState(() {
           _compFrame = next;
-          _compFrameSmoothed =
-              CompressorStripFrame.lerp(_compFrameSmoothed, next, t);
+          _compFrameSmoothed = CompressorStripFrame.lerp(
+            _compFrameSmoothed,
+            next,
+            t,
+          );
         });
       } catch (_) {
         // ignore polling errors (plugin might not be ready)
+      } finally {
+        _compMeterSession.complete(generation);
       }
     });
   }
 
   void _stopCompressorMetering() {
     _compMeterRunning = false;
+    _compMeterSession.invalidate();
     _compMeterTimer?.cancel();
     _compMeterTimer = null;
     _compFrame = CompressorStripFrame.zero;
@@ -4214,17 +4134,32 @@ class _RowEffectsPanelState extends State<RowEffectsPanel> {
 
   void _startEqWaveformPolling({required int effectIndex}) {
     _stopEqWaveformPolling();
+    if (!_effectVisualsActive) return;
     _eqWaveformRunning = true;
+    final generation = _eqWaveformSession.generation;
     _refreshEqAnalyzerSampleRate();
 
-    _eqWaveformTimer =
-        Timer.periodic(const Duration(milliseconds: 40), (_) async {
-      if (!mounted || !_eqWaveformRunning) return;
+    _eqWaveformTimer = Timer.periodic(const Duration(milliseconds: 40), (
+      _,
+    ) async {
+      if (!mounted ||
+          !_eqWaveformRunning ||
+          !_eqWaveformSession.begin(generation)) {
+        return;
+      }
 
       try {
-        final arr =
-            await widget.getRowEqWaveform(widget.rowIndex, effectIndex, 1024);
-        if (!mounted || !_eqWaveformRunning) return;
+        final arr = await widget.getRowEqWaveform(
+          widget.rowIndex,
+          effectIndex,
+          1024,
+        );
+        if (!mounted ||
+            !_eqWaveformRunning ||
+            !_eqWaveformSession.isCurrent(generation)) {
+          return;
+        }
+        if (!_previewFramesChanged(_eqWaveform, arr, tolerance: 0)) return;
         final spectrum = _EqSpectrumAnalyzer.computeSpectrumDb(arr);
         setState(() {
           _eqWaveform = arr;
@@ -4232,12 +4167,15 @@ class _RowEffectsPanelState extends State<RowEffectsPanel> {
         });
       } catch (_) {
         // ignore transient bridge errors while polling
+      } finally {
+        _eqWaveformSession.complete(generation);
       }
     });
   }
 
   void _stopEqWaveformPolling() {
     _eqWaveformRunning = false;
+    _eqWaveformSession.invalidate();
     _eqWaveformTimer?.cancel();
     _eqWaveformTimer = null;
     _eqWaveform = const <double>[];
@@ -4246,27 +4184,45 @@ class _RowEffectsPanelState extends State<RowEffectsPanel> {
 
   void _startStereoScopePolling({required int effectIndex}) {
     _stopStereoScopePolling();
+    if (!_effectVisualsActive) return;
     _stereoScopeRunning = true;
+    final generation = _stereoScopeSession.generation;
 
-    _stereoScopeTimer =
-        Timer.periodic(const Duration(milliseconds: 40), (_) async {
-      if (!mounted || !_stereoScopeRunning) return;
+    _stereoScopeTimer = Timer.periodic(const Duration(milliseconds: 40), (
+      _,
+    ) async {
+      if (!mounted ||
+          !_stereoScopeRunning ||
+          !_stereoScopeSession.begin(generation)) {
+        return;
+      }
 
       try {
-        final arr =
-            await widget.getRowStereoScope(widget.rowIndex, effectIndex, 256);
-        if (!mounted || !_stereoScopeRunning) return;
+        final arr = await widget.getRowStereoScope(
+          widget.rowIndex,
+          effectIndex,
+          256,
+        );
+        if (!mounted ||
+            !_stereoScopeRunning ||
+            !_stereoScopeSession.isCurrent(generation)) {
+          return;
+        }
+        if (!_previewFramesChanged(_stereoScope, arr)) return;
         setState(() {
           _stereoScope = arr;
         });
       } catch (_) {
         // ignore transient bridge errors while polling
+      } finally {
+        _stereoScopeSession.complete(generation);
       }
     });
   }
 
   void _stopStereoScopePolling() {
     _stereoScopeRunning = false;
+    _stereoScopeSession.invalidate();
     _stereoScopeTimer?.cancel();
     _stereoScopeTimer = null;
     _stereoScope = const <double>[];
@@ -4274,15 +4230,16 @@ class _RowEffectsPanelState extends State<RowEffectsPanel> {
 
   void _startShaperPreviewPolling({required int effectIndex}) {
     _stopShaperPreviewPolling();
+    if (!_effectVisualsActive) return;
     _shaperPreviewRunning = true;
-    _shaperPreviewRequestInFlight = false;
+    final generation = _shaperPreviewSession.generation;
 
-    _shaperPreviewTimer =
-        Timer.periodic(_kShaperPreviewPollInterval, (_) async {
-      if (!mounted || !_shaperPreviewRunning || _shaperPreviewRequestInFlight) {
+    _shaperPreviewTimer = Timer.periodic(_kShaperPreviewPollInterval, (_) async {
+      if (!mounted ||
+          !_shaperPreviewRunning ||
+          !_shaperPreviewSession.begin(generation)) {
         return;
       }
-      _shaperPreviewRequestInFlight = true;
 
       try {
         final arr = await JuceAudioEngine.getRowShaperPreview(
@@ -4290,7 +4247,11 @@ class _RowEffectsPanelState extends State<RowEffectsPanel> {
           effectIndex,
           pointCount: 192,
         );
-        if (!mounted || !_shaperPreviewRunning) return;
+        if (!mounted ||
+            !_shaperPreviewRunning ||
+            !_shaperPreviewSession.isCurrent(generation)) {
+          return;
+        }
         if (!_previewFramesChanged(_shaperPreview, arr)) return;
         setState(() {
           _shaperPreview = arr;
@@ -4298,14 +4259,14 @@ class _RowEffectsPanelState extends State<RowEffectsPanel> {
       } catch (_) {
         // ignore transient bridge errors while polling
       } finally {
-        _shaperPreviewRequestInFlight = false;
+        _shaperPreviewSession.complete(generation);
       }
     });
   }
 
   void _stopShaperPreviewPolling() {
     _shaperPreviewRunning = false;
-    _shaperPreviewRequestInFlight = false;
+    _shaperPreviewSession.invalidate();
     _shaperPreviewTimer?.cancel();
     _shaperPreviewTimer = null;
     _shaperPreview = const <double>[];
@@ -4313,23 +4274,27 @@ class _RowEffectsPanelState extends State<RowEffectsPanel> {
 
   void _startDynamicSoftenerPolling({required int effectIndex}) {
     _stopDynamicSoftenerPolling();
+    if (!_effectVisualsActive) return;
     _softenerPreviewRunning = true;
-    _softenerPreviewRequestInFlight = false;
+    final generation = _softenerPreviewSession.generation;
 
     Future<void> fetchFrame() async {
       if (!mounted ||
           !_softenerPreviewRunning ||
-          _softenerPreviewRequestInFlight) {
+          !_softenerPreviewSession.begin(generation)) {
         return;
       }
-      _softenerPreviewRequestInFlight = true;
 
       try {
         final arr = await JuceAudioEngine.getRowDynamicSoftenerFrame(
           widget.rowIndex,
           effectIndex,
         );
-        if (!mounted || !_softenerPreviewRunning) return;
+        if (!mounted ||
+            !_softenerPreviewRunning ||
+            !_softenerPreviewSession.isCurrent(generation)) {
+          return;
+        }
         if (!_previewFramesChanged(_softenerFrame, arr, tolerance: 0.0005)) {
           return;
         }
@@ -4339,18 +4304,20 @@ class _RowEffectsPanelState extends State<RowEffectsPanel> {
       } catch (_) {
         // ignore transient bridge errors while polling
       } finally {
-        _softenerPreviewRequestInFlight = false;
+        _softenerPreviewSession.complete(generation);
       }
     }
 
     unawaited(fetchFrame());
-    _softenerPreviewTimer =
-        Timer.periodic(_kDynamicSoftenerPollInterval, (_) => fetchFrame());
+    _softenerPreviewTimer = Timer.periodic(
+      _kDynamicSoftenerPollInterval,
+      (_) => fetchFrame(),
+    );
   }
 
   void _stopDynamicSoftenerPolling() {
     _softenerPreviewRunning = false;
-    _softenerPreviewRequestInFlight = false;
+    _softenerPreviewSession.invalidate();
     _softenerPreviewTimer?.cancel();
     _softenerPreviewTimer = null;
     _softenerFrame = const <double>[];
@@ -4358,17 +4325,18 @@ class _RowEffectsPanelState extends State<RowEffectsPanel> {
 
   void _startTransientShaperVisualPolling({required int effectIndex}) {
     _stopTransientShaperVisualPolling();
+    if (!_effectVisualsActive) return;
     _transientShaperVisualRunning = true;
-    _transientShaperVisualRequestInFlight = false;
+    final generation = _transientShaperVisualSession.generation;
 
-    _transientShaperVisualTimer =
-        Timer.periodic(_kShaperPreviewPollInterval, (_) async {
+    _transientShaperVisualTimer = Timer.periodic(_kShaperPreviewPollInterval, (
+      _,
+    ) async {
       if (!mounted ||
           !_transientShaperVisualRunning ||
-          _transientShaperVisualRequestInFlight) {
+          !_transientShaperVisualSession.begin(generation)) {
         return;
       }
-      _transientShaperVisualRequestInFlight = true;
 
       try {
         final arr = await JuceAudioEngine.getRowTransientShaperVisual(
@@ -4376,7 +4344,11 @@ class _RowEffectsPanelState extends State<RowEffectsPanel> {
           effectIndex,
           pointCount: 192,
         );
-        if (!mounted || !_transientShaperVisualRunning) return;
+        if (!mounted ||
+            !_transientShaperVisualRunning ||
+            !_transientShaperVisualSession.isCurrent(generation)) {
+          return;
+        }
         if (!_previewFramesChanged(_transientShaperVisual, arr)) return;
         setState(() {
           _transientShaperVisual = arr;
@@ -4384,14 +4356,14 @@ class _RowEffectsPanelState extends State<RowEffectsPanel> {
       } catch (_) {
         // ignore transient bridge errors while polling
       } finally {
-        _transientShaperVisualRequestInFlight = false;
+        _transientShaperVisualSession.complete(generation);
       }
     });
   }
 
   void _stopTransientShaperVisualPolling() {
     _transientShaperVisualRunning = false;
-    _transientShaperVisualRequestInFlight = false;
+    _transientShaperVisualSession.invalidate();
     _transientShaperVisualTimer?.cancel();
     _transientShaperVisualTimer = null;
     _transientShaperVisual = const <double>[];
@@ -4454,7 +4426,18 @@ class _RowEffectsPanelState extends State<RowEffectsPanel> {
 
     try {
       final uiIdx = _selectedEffectIndex!;
+      final revision = _paramLoadRevision;
+      final rowIndex = widget.rowIndex;
+      final effectKey = _effectKeys[uiIdx];
+      bool isCurrent() =>
+          mounted &&
+          revision == _paramLoadRevision &&
+          widget.rowIndex == rowIndex &&
+          _selectedEffectIndex == uiIdx &&
+          uiIdx < _effectKeys.length &&
+          _effectKeys[uiIdx] == effectKey;
       final liveIdx = await _resolveLiveEffectIndex(uiIdx);
+      if (!isCurrent()) return;
       if (liveIdx < 0) return;
 
       final effectName = (liveIdx >= 0 && liveIdx < _effects.length)
@@ -4463,6 +4446,7 @@ class _RowEffectsPanelState extends State<RowEffectsPanel> {
 
       var params =
           await widget.getTrackPluginParameters(widget.rowIndex, liveIdx);
+      if (!isCurrent()) return;
       params = _filterParamsForEffect(effectName, params);
       params = _mergePendingParamOverrides(liveIdx, params);
 
@@ -4498,7 +4482,18 @@ class _RowEffectsPanelState extends State<RowEffectsPanel> {
 
     // Case 2: parameter page
     final idx = _selectedEffectIndex!;
+    final revision = _paramLoadRevision;
+    final rowIndex = widget.rowIndex;
+    final effectKey = _effectKeys[idx];
+    bool isCurrent() =>
+        mounted &&
+        revision == _paramLoadRevision &&
+        widget.rowIndex == rowIndex &&
+        _selectedEffectIndex == idx &&
+        idx < _effectKeys.length &&
+        _effectKeys[idx] == effectKey;
     final liveIdx = await _resolveLiveEffectIndex(idx);
+    if (!isCurrent()) return;
     if (liveIdx < 0) {
       await _loadEffects(showLoading: false);
       return;
@@ -4506,6 +4501,7 @@ class _RowEffectsPanelState extends State<RowEffectsPanel> {
 
     var params =
         await widget.getTrackPluginParameters(widget.rowIndex, liveIdx);
+    if (!isCurrent()) return;
 
     final effectName = (liveIdx >= 0 && liveIdx < _effects.length)
         ? _effects[liveIdx]
@@ -4551,49 +4547,15 @@ class _RowEffectsPanelState extends State<RowEffectsPanel> {
   }
 
   Widget _buildRowEffectsMenuButton(BuildContext context) {
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          key: ValueKey('row_effects_menu_${widget.rowIndex}'),
-          onTap: () {
-            setState(() {
-              _rowEffectsMenuOpen = !_rowEffectsMenuOpen;
-            });
-          },
-          borderRadius: BorderRadius.circular(999),
-          overlayColor: WidgetStateProperty.resolveWith<Color?>(
-            (states) {
-              if (states.contains(WidgetState.pressed)) {
-                return Colors.white.withValues(alpha: 0.12);
-              }
-              if (states.contains(WidgetState.hovered)) {
-                return Colors.white.withValues(alpha: 0.06);
-              }
-              return null;
-            },
-          ),
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 170),
-            curve: Curves.easeOutCubic,
-            width: _kRowEffectsMenuButtonWidth,
-            height: 34,
-            decoration: _mixroomFxInsetDecoration(
-              radius: 999,
-              selected: _rowEffectsMenuOpen,
-            ),
-            child: const Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Spacer(),
-                Icon(Icons.more_horiz, size: 18, color: _kFxPanelText),
-                Spacer(),
-              ],
-            ),
-          ),
-        ),
-      ),
+    return EditorEffectControl(
+      key: ValueKey('row_effects_menu_${widget.rowIndex}'),
+      label: L10n.translate(context, 'Row effects'),
+      onTap: () => setState(() => _rowEffectsMenuOpen = !_rowEffectsMenuOpen),
+      selected: _rowEffectsMenuOpen,
+      width: _kRowEffectsMenuButtonWidth,
+      height: 34,
+      radius: 999,
+      child: const Center(child: Icon(Icons.more_horiz, size: 18)),
     );
   }
 
@@ -4608,121 +4570,75 @@ class _RowEffectsPanelState extends State<RowEffectsPanel> {
         _RowEffectsMenuAction.paste => 'paste',
         _RowEffectsMenuAction.clear => 'clear',
       };
-      return Opacity(
-        opacity: enabled ? 1.0 : 0.46,
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            key: ValueKey(
-                'row_effects_menu_action_${widget.rowIndex}_$actionSlug'),
-            onTap: enabled
-                ? () => unawaited(_handleRowEffectsMenuAction(action))
-                : null,
-            borderRadius: BorderRadius.circular(14),
-            overlayColor: WidgetStateProperty.resolveWith<Color?>(
-              (states) {
-                if (states.contains(WidgetState.pressed)) {
-                  return Colors.white.withValues(alpha: 0.12);
-                }
-                if (states.contains(WidgetState.hovered)) {
-                  return Colors.white.withValues(alpha: 0.05);
-                }
-                return null;
-              },
-            ),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              decoration: _mixroomFxInsetDecoration(radius: 14),
-              child: Text(
-                L10n.translate(context, title),
-                style: const TextStyle(
-                  fontFamily: 'Pretendard',
-                  color: _kFxPanelText,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-          ),
+      return EditorEffectControl(
+        key: ValueKey('row_effects_menu_action_${widget.rowIndex}_$actionSlug'),
+        label: L10n.translate(context, title),
+        onTap: enabled
+            ? () => unawaited(_handleRowEffectsMenuAction(action))
+            : null,
+        width: double.infinity,
+        // Includes the former border's 1px content inset.
+        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
+        child: Text(
+          L10n.translate(context, title),
+          style: const TextStyle(fontFamily: 'Pretendard',
+              fontSize: 13, fontWeight: FontWeight.w600),
         ),
       );
     }
 
-    return Container(
+    return EditorToolbarSurface(
       key: ValueKey('row_effects_menu_panel_${widget.rowIndex}'),
-      padding: const EdgeInsets.all(10),
-      decoration: _mixroomFxSurfaceDecoration(radius: 18, active: true),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Row(
-            children: [
-              Text(
-                L10n.translate(context, 'Row effects'),
-                style: const TextStyle(
-                  fontFamily: 'Pretendard',
-                  color: _kFxPanelText,
-                  fontSize: 13.4,
-                  fontWeight: FontWeight.w700,
+      tint: .30,
+      radius: 18,
+      child: Padding(
+        padding: const EdgeInsets.all(10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    L10n.translate(context, 'Row effects'),
+                    style: const TextStyle(fontFamily: 'Pretendard',
+                        color: _kFxPanelText, fontSize: 13.4,
+                        fontWeight: FontWeight.w700),
+                  ),
                 ),
-              ),
-              const Spacer(),
-              Material(
-                color: Colors.transparent,
-                child: InkWell(
+                EditorEffectControl(
                   key: ValueKey('row_effects_menu_close_${widget.rowIndex}'),
-                  onTap: () {
-                    setState(() {
-                      _rowEffectsMenuOpen = false;
-                    });
-                  },
-                  borderRadius: BorderRadius.circular(999),
-                  overlayColor: WidgetStateProperty.resolveWith<Color?>(
-                    (states) {
-                      if (states.contains(WidgetState.pressed)) {
-                        return Colors.white.withValues(alpha: 0.12);
-                      }
-                      if (states.contains(WidgetState.hovered)) {
-                        return Colors.white.withValues(alpha: 0.05);
-                      }
-                      return null;
-                    },
-                  ),
-                  child: Container(
-                    width: _kRowEffectsMenuCloseButtonSize,
-                    height: _kRowEffectsMenuCloseButtonSize,
-                    decoration: _mixroomFxInsetDecoration(radius: 999),
-                    child: const Icon(
-                      Icons.close,
-                      size: 16,
-                      color: _kFxPanelText,
-                    ),
-                  ),
+                  label: MaterialLocalizations.of(context).closeButtonTooltip,
+                  onTap: () => setState(() => _rowEffectsMenuOpen = false),
+                  width: _kRowEffectsMenuCloseButtonSize,
+                  height: _kRowEffectsMenuCloseButtonSize,
+                  radius: 999,
+                  child: const Center(child: Icon(Icons.close, size: 16)),
                 ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          actionTile(
-            title: 'Copy effects',
-            action: _RowEffectsMenuAction.copy,
-            enabled: widget.onCopyRowEffects != null,
-          ),
-          const SizedBox(height: 8),
-          actionTile(
-            title: 'Paste effects',
-            action: _RowEffectsMenuAction.paste,
-            enabled:
-                widget.hasCopiedRowEffects && widget.onPasteRowEffects != null,
-          ),
-          const SizedBox(height: 8),
-          actionTile(
-            title: 'Clear effects',
-            action: _RowEffectsMenuAction.clear,
-            enabled: widget.onClearRowEffects != null,
-          ),
-        ],
+              ],
+            ),
+            const SizedBox(height: 10),
+            actionTile(
+              title: 'Copy effects',
+              action: _RowEffectsMenuAction.copy,
+              enabled: widget.onCopyRowEffects != null,
+            ),
+            const SizedBox(height: 8),
+            actionTile(
+              title: 'Paste effects',
+              action: _RowEffectsMenuAction.paste,
+              enabled: widget.hasCopiedRowEffects &&
+                  widget.onPasteRowEffects != null,
+            ),
+            const SizedBox(height: 8),
+            actionTile(
+              title: 'Clear effects',
+              action: _RowEffectsMenuAction.clear,
+              enabled: widget.onClearRowEffects != null,
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -4917,46 +4833,10 @@ class _RowEffectsPanelState extends State<RowEffectsPanel> {
           Positioned(
             top: _kRowEffectsMenuTopOffset,
             right: _kRowEffectsMenuRightOffset,
-            child: IgnorePointer(
-              ignoring: !_rowEffectsMenuOpen,
-              child: TweenAnimationBuilder<double>(
-                tween: Tween<double>(
-                  begin: 0.0,
-                  end: _rowEffectsMenuOpen ? 1.0 : 0.0,
-                ),
-                duration: const Duration(milliseconds: 170),
-                curve: Curves.easeOutCubic,
-                builder: (context, t, child) {
-                  if (t <= 0.001) {
-                    return const SizedBox.shrink();
-                  }
-                  final widthFactor = _kRowEffectsMenuClosedWidthFactor +
-                      ((1.0 - _kRowEffectsMenuClosedWidthFactor) * t);
-                  final heightFactor = _kRowEffectsMenuClosedHeightFactor +
-                      ((1.0 - _kRowEffectsMenuClosedHeightFactor) * t);
-                  return Opacity(
-                    opacity: t,
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(18),
-                      child: Align(
-                        alignment: Alignment.topRight,
-                        widthFactor: widthFactor,
-                        heightFactor: heightFactor,
-                        child: Transform.translate(
-                          offset: Offset((1.0 - t) * 8, (1.0 - t) * -4),
-                          child: child,
-                        ),
-                      ),
-                    ),
-                  );
-                },
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(
-                    maxWidth: _kRowEffectsMenuPanelWidth,
-                  ),
-                  child: _buildRowEffectsMenuPanel(context),
-                ),
-              ),
+            child: EditorEffectMenuReveal(
+              visible: _rowEffectsMenuOpen,
+              width: _kRowEffectsMenuPanelWidth,
+              child: _buildRowEffectsMenuPanel(context),
             ),
           ),
         ],
@@ -5127,44 +5007,10 @@ class _RowEffectsPanelState extends State<RowEffectsPanel> {
           Positioned(
             top: _kRowEffectsMenuTopOffset,
             right: _kRowEffectsMenuRightOffset,
-            child: IgnorePointer(
-              ignoring: !_rowEffectsMenuOpen,
-              child: TweenAnimationBuilder<double>(
-                tween: Tween<double>(
-                  begin: 0.0,
-                  end: _rowEffectsMenuOpen ? 1.0 : 0.0,
-                ),
-                duration: const Duration(milliseconds: 170),
-                curve: Curves.easeOutCubic,
-                builder: (context, t, child) {
-                  if (t <= 0.001) return const SizedBox.shrink();
-                  final widthFactor = _kRowEffectsMenuClosedWidthFactor +
-                      ((1.0 - _kRowEffectsMenuClosedWidthFactor) * t);
-                  final heightFactor = _kRowEffectsMenuClosedHeightFactor +
-                      ((1.0 - _kRowEffectsMenuClosedHeightFactor) * t);
-                  return Opacity(
-                    opacity: t,
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(18),
-                      child: Align(
-                        alignment: Alignment.topRight,
-                        widthFactor: widthFactor,
-                        heightFactor: heightFactor,
-                        child: Transform.translate(
-                          offset: Offset((1.0 - t) * 8, (1.0 - t) * -4),
-                          child: child,
-                        ),
-                      ),
-                    ),
-                  );
-                },
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(
-                    maxWidth: _kRowEffectsMenuPanelWidth,
-                  ),
-                  child: _buildRowEffectsMenuPanel(context),
-                ),
-              ),
+            child: EditorEffectMenuReveal(
+              visible: _rowEffectsMenuOpen,
+              width: _kRowEffectsMenuPanelWidth,
+              child: _buildRowEffectsMenuPanel(context),
             ),
           ),
         ],
@@ -5181,23 +5027,14 @@ class _RowEffectsPanelState extends State<RowEffectsPanel> {
     final mixroomCategory = _isLikelyExternalEffectSlot(idx)
         ? null
         : _mixroomFxCategoryForName(effectName);
-    final tileColor = mixroomCategory == null
-        ? Color.fromRGBO(244, 244, 244, isActive ? 0.80 : 0.46)
-        : Color.alphaBlend(
-            mixroomCategory.color.withValues(alpha: isActive ? 0.38 : 0.19),
-            Color.fromRGBO(244, 244, 244, isActive ? 0.80 : 0.46),
-          );
     final showSequenceArrow = _effects.length > 1 && idx < _effects.length - 1;
-    final borderColor = isDragging
-        ? _kFxWarmAccentBorder
-        : isSelected
-            ? const Color(0xFFFFB879)
-            : Colors.white.withValues(alpha: 0.18);
+
 
     final block = AnimatedScale(
       key: ValueKey('device_effect_${_effectKeys[idx]}'),
-      scale: isDragging ? 1.035 : 1.0,
-      duration: const Duration(milliseconds: 90),
+      scale: isDragging && !MediaQuery.disableAnimationsOf(context)
+          ? 1.035 : 1.0,
+      duration: EditorPanelStyle.duration(context),
       curve: Curves.easeOutCubic,
       child: SizedBox(
         width: _kRowDeviceEffectBlockWidth,
@@ -5207,39 +5044,15 @@ class _RowEffectsPanelState extends State<RowEffectsPanel> {
             Padding(
               padding: const EdgeInsets.only(right: 16),
               child: AnimatedContainer(
-                duration: const Duration(milliseconds: 170),
+                duration: EditorPanelStyle.duration(context),
                 curve: Curves.easeOutCubic,
                 width: _kRowDeviceEffectTileWidth,
                 height: _kRowDeviceEffectTileHeight,
-                decoration: BoxDecoration(
-                  color: tileColor,
-                  borderRadius: BorderRadius.circular(24),
-                  border: Border.all(
-                    color: borderColor,
-                    width: isDragging ? 2.6 : (isSelected ? 2 : 1),
-                  ),
-                  boxShadow: isDragging
-                      ? [
-                          BoxShadow(
-                            color: _kFxWarmAccent.withValues(alpha: 0.28),
-                            blurRadius: 24,
-                            spreadRadius: 2.4,
-                          ),
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.34),
-                            blurRadius: 24,
-                            offset: const Offset(0, 12),
-                          ),
-                        ]
-                      : isSelected
-                          ? [
-                              BoxShadow(
-                                color: _kFxWarmAccent.withValues(alpha: 0.24),
-                                blurRadius: 16,
-                                spreadRadius: 1.0,
-                              ),
-                            ]
-                          : const <BoxShadow>[],
+                decoration: EditorTrackDetailStyle.deviceDecoration(
+                  selected: isSelected,
+                  dragging: isDragging,
+                  active: isActive,
+                  accent: mixroomCategory?.color,
                 ),
                 child: Material(
                   color: Colors.transparent,
@@ -5262,9 +5075,8 @@ class _RowEffectsPanelState extends State<RowEffectsPanel> {
                                     child: Icon(
                                       Icons.drag_indicator_rounded,
                                       size: 19,
-                                      color: Colors.black.withValues(
-                                        alpha: isDragging ? 0.70 : 0.48,
-                                      ),
+                                      color: (isSelected ? EditorPanelStyle.selectedForeground
+                                          : EditorPanelStyle.secondary),
                                     ),
                                   ),
                                 ),
@@ -5281,7 +5093,8 @@ class _RowEffectsPanelState extends State<RowEffectsPanel> {
                                       Icons.close_rounded,
                                       size: 18,
                                       color:
-                                          Colors.black.withValues(alpha: 0.46),
+                                          (isSelected ? EditorPanelStyle.selectedForeground
+                                              : EditorPanelStyle.secondary),
                                     ),
                                   ),
                                 ),
@@ -5296,11 +5109,8 @@ class _RowEffectsPanelState extends State<RowEffectsPanel> {
                                 Icon(
                                   _mixroomFxIconForName(effectName),
                                   size: 18,
-                                  color: Color.lerp(
-                                    const Color(0xFF090909),
-                                    mixroomCategory.color,
-                                    0.58,
-                                  ),
+                                  color: isSelected ? EditorPanelStyle.selectedForeground
+                                      : mixroomCategory.color,
                                 ),
                                 const SizedBox(height: 2),
                               ],
@@ -5309,11 +5119,13 @@ class _RowEffectsPanelState extends State<RowEffectsPanel> {
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
                                 textAlign: TextAlign.center,
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontFamily: 'Pretendard',
-                                  color: Color(0xFF090909),
+                                  color: isSelected
+                                      ? EditorPanelStyle.selectedForeground
+                                      : EditorPanelStyle.foreground,
                                   fontSize: 12,
-                                  fontWeight: FontWeight.w700,
+                                  fontWeight: FontWeight.w600,
                                   height: 1.15,
                                 ),
                               ),
@@ -5344,14 +5156,9 @@ class _RowEffectsPanelState extends State<RowEffectsPanel> {
                   child: Container(
                     height: 4,
                     decoration: BoxDecoration(
-                      color: _kFxWarmAccentBorder,
+                      color: EditorTrackDetailStyle.sliderActive,
                       borderRadius: BorderRadius.circular(999),
-                      boxShadow: <BoxShadow>[
-                        BoxShadow(
-                          color: _kFxWarmAccent.withValues(alpha: 0.48),
-                          blurRadius: 8,
-                        ),
-                      ],
+
                     ),
                   ),
                 ),
@@ -5393,46 +5200,20 @@ class _RowEffectsPanelState extends State<RowEffectsPanel> {
       height: _kRowDeviceChainListHeight,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(0, 2, 16, 8),
-        child: Material(
-          color: Colors.transparent,
-          borderRadius: BorderRadius.circular(24),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            borderRadius: BorderRadius.circular(24),
-            onTap: _showAddEffectModal,
-            child: Ink(
-              width: _kRowDeviceEffectTileWidth,
-              height: _kRowDeviceEffectTileHeight,
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.10),
-                borderRadius: BorderRadius.circular(24),
-                border: Border.all(
-                  color: Colors.white.withValues(alpha: 0.16),
-                ),
-              ),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(
-                    Icons.add_rounded,
-                    size: 26,
-                    color: Colors.white.withValues(alpha: 0.88),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    L10n.translate(context, 'Add Effect'),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontFamily: 'Pretendard',
-                      color: Colors.white.withValues(alpha: 0.78),
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ],
-              ),
-            ),
+        child: EditorPanelAction(
+          label: L10n.translate(context, 'Add Effect'),
+          onTap: _showAddEffectModal,
+          height: _kRowDeviceEffectTileHeight,
+          radius: 24,
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              const Icon(Icons.add, size: 26,
+                  color: EditorPanelStyle.foreground),
+              const SizedBox(height: 6),
+              Text(L10n.translate(context, 'Add Effect'),
+                  textAlign: TextAlign.center),
+            ],
           ),
         ),
       ),
@@ -5441,7 +5222,9 @@ class _RowEffectsPanelState extends State<RowEffectsPanel> {
 
   Widget _buildDeviceBypassSwitch({required bool active}) {
     return AnimatedContainer(
-      duration: const Duration(milliseconds: 140),
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 140),
       curve: Curves.easeOutCubic,
       width: 40,
       height: 20,
@@ -5516,44 +5299,31 @@ class _RowEffectsPanelState extends State<RowEffectsPanel> {
   // PRESETS
   // =========================
 
-  ActionChip _buildPresetChip(String name) {
+  Widget _buildPresetChip(String name) {
     const lockedPresets = <String>{'LoFi Effect', 'Heavy Crunch'};
     final isLocked = _isBasicTier && lockedPresets.contains(name);
-
-    return ActionChip(
-      materialTapTargetSize:
-          MaterialTapTargetSize.shrinkWrap, // ← smaller hitbox
-      padding: const EdgeInsets.symmetric(
-          horizontal: 4, vertical: 4), // ← shrink chip
-      visualDensity:
-          const VisualDensity(horizontal: -2, vertical: -2), // ← reduce height
-      backgroundColor: isLocked
-          ? const Color.fromARGB(255, 61, 61, 61)
-          : const Color.fromRGBO(244, 244, 244, 0.16),
-      label: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            L10n.translate(context, name),
-            maxLines: 1,
-            softWrap: false,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 12,
-              color: isLocked
-                  ? const Color.fromARGB(255, 122, 122, 122)
-                  : _kFxPanelText,
-            ),
-          ),
-          if (isLocked)
-            const Padding(
-              padding: EdgeInsets.only(left: 6),
-              child: Icon(Icons.lock,
-                  size: 16, color: Color.fromARGB(255, 122, 122, 122)),
-            ),
-        ],
+    return EditorPanelAction(
+      label: L10n.translate(context, name),
+      height: 34,
+      radius: 12,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(L10n.translate(context, name),
+                style: TextStyle(color: isLocked
+                    ? EditorPanelStyle.secondary
+                    : EditorPanelStyle.foreground)),
+            if (isLocked) ...[
+              const SizedBox(width: 6),
+              const Icon(Icons.lock_outline_rounded, size: 15,
+                  color: EditorPanelStyle.secondary),
+            ],
+          ],
+        ),
       ),
-      onPressed: isLocked
+      onTap: isLocked
           ? () => unawaited(
               showAppUpgradeDialog(
                 context: context,
@@ -5593,9 +5363,9 @@ class _RowEffectsPanelState extends State<RowEffectsPanel> {
       }
     }();
 
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showEditorGlassDialog<bool>(
       context: context,
-      builder: (_) => AlertDialog(
+      builder: (_) => EditorGlassAlertDialog(
         backgroundColor: const Color(0xFF5F666D),
         surfaceTintColor: Colors.transparent,
         shadowColor: Colors.transparent,
@@ -5625,7 +5395,7 @@ class _RowEffectsPanelState extends State<RowEffectsPanel> {
     if (confirmed != true) return;
 
     // Loading overlay
-    showDialog(
+    showEditorGlassDialog(
       context: context,
       barrierDismissible: false,
       builder: (_) => const Center(child: CircularProgressIndicator()),
@@ -5737,7 +5507,9 @@ class _RowEffectsPanelState extends State<RowEffectsPanel> {
     final isActive = idx < _bypassed.length ? !_bypassed[idx] : true;
     final tile = AnimatedContainer(
       key: ValueKey("effect_${_effectKeys[idx]}"),
-      duration: const Duration(milliseconds: 170),
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 170),
       margin: const EdgeInsets.only(bottom: 8),
       decoration: isDragging
           ? _mixroomFxDragPickupDecoration(radius: 14)
@@ -5911,9 +5683,9 @@ class _RowEffectsPanelState extends State<RowEffectsPanel> {
   }
 
   Future<void> _confirmRemove(int idx) async {
-    final yes = await showDialog<bool>(
+    final yes = await showEditorGlassDialog<bool>(
       context: context,
-      builder: (_) => AlertDialog(
+      builder: (_) => EditorGlassAlertDialog(
         backgroundColor: const Color(0xFF5F666D),
         surfaceTintColor: Colors.transparent,
         shadowColor: Colors.transparent,
@@ -5968,7 +5740,7 @@ class _RowEffectsPanelState extends State<RowEffectsPanel> {
       return !isInstrument && category != 'instrument';
     }).toList(growable: false);
     // Dialog can use scrolling; this is outside the row panel layout.
-    showDialog(
+    showEditorGlassDialog(
       context: context,
       builder: (dialogContext) {
         final dialogRadius = BorderRadius.circular(24);
@@ -5992,38 +5764,7 @@ class _RowEffectsPanelState extends State<RowEffectsPanel> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Container(
-                      width: double.infinity,
-                      height: 36,
-                      padding: const EdgeInsets.all(2),
-                      decoration: _mixroomFxInsetDecoration(radius: 18),
-                      child: TabBar(
-                        dividerColor: Colors.transparent,
-                        indicatorSize: TabBarIndicatorSize.tab,
-                        indicatorPadding: EdgeInsets.zero,
-                        indicator: BoxDecoration(
-                          color: _kFxPanelFillStrong,
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(
-                            color: Colors.white.withValues(alpha: 0.18),
-                          ),
-                        ),
-                        labelColor: Colors.white,
-                        unselectedLabelColor: Colors.white70,
-                        labelStyle: const TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w700,
-                        ),
-                        unselectedLabelStyle: const TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w500,
-                        ),
-                        tabs: [
-                          const Tab(text: 'FX'),
-                          Tab(text: L10n.translate(context, 'On Device')),
-                        ],
-                      ),
-                    ),
+                    _EffectPickerHeader(),
                     const SizedBox(height: 10),
                     Flexible(
                       child: SizedBox(
@@ -6096,10 +5837,21 @@ class _RowEffectsPanelState extends State<RowEffectsPanel> {
   // =========================
 
   Future<void> _openPluginParams(int idx) async {
+    final revision = ++_paramLoadRevision;
+    final rowIndex = widget.rowIndex;
     if (idx < 0 || idx >= _effects.length) {
       await _loadEffects();
+      if (!mounted || revision != _paramLoadRevision) return;
       if (idx < 0 || idx >= _effects.length) return;
     }
+    final effectKey = _effectKeys[idx];
+    bool isCurrent() =>
+        mounted &&
+        revision == _paramLoadRevision &&
+        widget.rowIndex == rowIndex &&
+        _selectedEffectIndex == idx &&
+        idx < _effectKeys.length &&
+        _effectKeys[idx] == effectKey;
 
     if (_isLikelyExternalEffectSlot(idx)) {
       _stopCompressorMetering();
@@ -6167,10 +5919,13 @@ class _RowEffectsPanelState extends State<RowEffectsPanel> {
     }
 
     var params = await widget.getTrackPluginParameters(widget.rowIndex, idx);
+    if (!isCurrent()) return;
     if (params.isEmpty) {
       for (int i = 0; i < 6; i++) {
         await Future.delayed(const Duration(milliseconds: 120));
+        if (!isCurrent()) return;
         params = await widget.getTrackPluginParameters(widget.rowIndex, idx);
+        if (!isCurrent()) return;
         if (params.isNotEmpty) break;
       }
     }
@@ -6178,7 +5933,7 @@ class _RowEffectsPanelState extends State<RowEffectsPanel> {
     // Keep effect parameter subsets consistent with external/poll refresh.
     params = _filterParamsForEffect(_effects[idx], params);
     params = _mergePendingParamOverrides(idx, params);
-    if (!mounted) return;
+    if (!isCurrent()) return;
     setState(() {
       _currentParams = params;
       _paramsLoading = false;
@@ -7426,7 +7181,8 @@ class MasterEffectsPanel extends StatefulWidget {
   State<MasterEffectsPanel> createState() => _MasterEffectsPanelState();
 }
 
-class _MasterEffectsPanelState extends State<MasterEffectsPanel> {
+class _MasterEffectsPanelState extends State<MasterEffectsPanel>
+    with WidgetsBindingObserver, _EffectVisualActivity<MasterEffectsPanel> {
   List<String> _effects = [];
   List<String> _effectKeys = [];
   List<bool> _bypassed = [];
@@ -7436,6 +7192,7 @@ class _MasterEffectsPanelState extends State<MasterEffectsPanel> {
   int? _selectedEffectIndex;
   List<Map<String, dynamic>> _currentParams = [];
   bool _paramsLoading = false;
+  int _paramLoadRevision = 0;
   int? _returnHighlightedEffectIndex;
   Timer? _returnHighlightTimer;
 
@@ -7447,6 +7204,12 @@ class _MasterEffectsPanelState extends State<MasterEffectsPanel> {
   final Map<int, int> _delayDivisionByEffect = {};
 
   Timer? _compMeterTimer;
+  final _compMeterSession = _EffectVisualPollSession();
+  final _eqWaveformSession = _EffectVisualPollSession();
+  final _stereoScopeSession = _EffectVisualPollSession();
+  final _shaperPreviewSession = _EffectVisualPollSession();
+  final _softenerPreviewSession = _EffectVisualPollSession();
+  final _transientShaperVisualSession = _EffectVisualPollSession();
   CompressorStripFrame _compFrame = CompressorStripFrame.zero;
   CompressorStripFrame _compFrameSmoothed = CompressorStripFrame.zero;
   bool _compMeterRunning = false;
@@ -7459,15 +7222,12 @@ class _MasterEffectsPanelState extends State<MasterEffectsPanel> {
   List<double> _stereoScope = const <double>[];
   Timer? _shaperPreviewTimer;
   bool _shaperPreviewRunning = false;
-  bool _shaperPreviewRequestInFlight = false;
   List<double> _shaperPreview = const <double>[];
   Timer? _softenerPreviewTimer;
   bool _softenerPreviewRunning = false;
-  bool _softenerPreviewRequestInFlight = false;
   List<double> _softenerFrame = const <double>[];
   Timer? _transientShaperVisualTimer;
   bool _transientShaperVisualRunning = false;
-  bool _transientShaperVisualRequestInFlight = false;
   List<double> _transientShaperVisual = const <double>[];
   double _eqAnalyzerSampleRate = 44100.0;
   int _eqParametricTabIndex = 0;
@@ -7636,11 +7396,8 @@ class _MasterEffectsPanelState extends State<MasterEffectsPanel> {
       final bottom = (overlay.size.height - anchor.dy)
           .clamp(0.0, overlay.size.height)
           .toDouble();
-      action = await showMenu<String>(
+      action = await showEditorGlassMenu<String>(
         context: context,
-        color: const Color(0xFF1B2233),
-        elevation: 8,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         position: RelativeRect.fromLTRB(left, top, right, bottom),
         items: <PopupMenuEntry<String>>[
           PopupMenuItem<String>(
@@ -7648,8 +7405,7 @@ class _MasterEffectsPanelState extends State<MasterEffectsPanel> {
             height: 34,
             child: Text(L10n.translate(context, 'Automate')),
           ),
-        ],
-      );
+        ]);
     }
     if (action != 'automate') return;
     _triggerHalos(haloKeys);
@@ -7922,6 +7678,25 @@ class _MasterEffectsPanelState extends State<MasterEffectsPanel> {
     _loadEffects();
     widget.registerPlaybackRefresh?.call(_refetchParamsForPlayback);
     widget.registerParameterRevealer?.call(_revealParameter);
+  }
+
+  @override
+  void _effectVisualActivityChanged(bool active) {
+    _stopCompressorMetering();
+    _stopEqWaveformPolling();
+    _stopStereoScopePolling();
+    _stopShaperPreviewPolling();
+    _stopTransientShaperVisualPolling();
+    _stopDynamicSoftenerPolling();
+    final index = _selectedEffectIndex;
+    if (!active || index == null || index < 0 || index >= _effects.length) return;
+    final effect = _effects[index];
+    if (_showsDynamicsReductionMeter(effect)) _startCompressorMetering(effectIndex: index);
+    if (_showsSpectrumPreview(effect)) _startEqWaveformPolling(effectIndex: index);
+    if (_showsStereoScope(effect)) _startStereoScopePolling(effectIndex: index);
+    if (_showsShaperPreview(effect)) _startShaperPreviewPolling(effectIndex: index);
+    if (_showsTransientShaperVisualizer(effect)) _startTransientShaperVisualPolling(effectIndex: index);
+    if (_showsDynamicSoftenerPreview(effect)) _startDynamicSoftenerPolling(effectIndex: index);
   }
 
   @override
@@ -8361,15 +8136,22 @@ class _MasterEffectsPanelState extends State<MasterEffectsPanel> {
 
   void _startCompressorMetering({required int effectIndex}) {
     _stopCompressorMetering();
+    if (!_effectVisualsActive) return;
     _compMeterRunning = true;
+    final generation = _compMeterSession.generation;
 
-    _compMeterTimer =
-        Timer.periodic(const Duration(milliseconds: 40), (_) async {
-      if (!mounted || !_compMeterRunning) return;
+    _compMeterTimer = Timer.periodic(const Duration(milliseconds: 40), (_) async {
+      if (!mounted || !_compMeterRunning || !_compMeterSession.begin(generation)) {
+        return;
+      }
 
       try {
         final arr = await widget.getMasterCompressorMeter(effectIndex);
-        if (!mounted || !_compMeterRunning) return;
+        if (!mounted ||
+            !_compMeterRunning ||
+            !_compMeterSession.isCurrent(generation)) {
+          return;
+        }
 
         // arr = [inL, inR, grDb, outL, outR]
         final next = CompressorStripFrame(
@@ -8382,20 +8164,27 @@ class _MasterEffectsPanelState extends State<MasterEffectsPanel> {
 
         // smoothing (tweak: 0.18 smoother, 0.35 snappier)
         const t = 0.25;
-
+        if (_sameCompressorFrame(_compFrame, next) &&
+            _sameCompressorFrame(_compFrameSmoothed, next)) return;
         setState(() {
           _compFrame = next;
-          _compFrameSmoothed =
-              CompressorStripFrame.lerp(_compFrameSmoothed, next, t);
+          _compFrameSmoothed = CompressorStripFrame.lerp(
+            _compFrameSmoothed,
+            next,
+            t,
+          );
         });
       } catch (_) {
         // swallow polling errors
+      } finally {
+        _compMeterSession.complete(generation);
       }
     });
   }
 
   void _stopCompressorMetering() {
     _compMeterRunning = false;
+    _compMeterSession.invalidate();
     _compMeterTimer?.cancel();
     _compMeterTimer = null;
 
@@ -8405,16 +8194,28 @@ class _MasterEffectsPanelState extends State<MasterEffectsPanel> {
 
   void _startEqWaveformPolling({required int effectIndex}) {
     _stopEqWaveformPolling();
+    if (!_effectVisualsActive) return;
     _eqWaveformRunning = true;
+    final generation = _eqWaveformSession.generation;
     _refreshEqAnalyzerSampleRate();
 
-    _eqWaveformTimer =
-        Timer.periodic(const Duration(milliseconds: 40), (_) async {
-      if (!mounted || !_eqWaveformRunning) return;
+    _eqWaveformTimer = Timer.periodic(const Duration(milliseconds: 40), (
+      _,
+    ) async {
+      if (!mounted ||
+          !_eqWaveformRunning ||
+          !_eqWaveformSession.begin(generation)) {
+        return;
+      }
 
       try {
         final arr = await widget.getMasterEqWaveform(effectIndex, 1024);
-        if (!mounted || !_eqWaveformRunning) return;
+        if (!mounted ||
+            !_eqWaveformRunning ||
+            !_eqWaveformSession.isCurrent(generation)) {
+          return;
+        }
+        if (!_previewFramesChanged(_eqWaveform, arr, tolerance: 0)) return;
         final spectrum = _EqSpectrumAnalyzer.computeSpectrumDb(arr);
         setState(() {
           _eqWaveform = arr;
@@ -8422,12 +8223,15 @@ class _MasterEffectsPanelState extends State<MasterEffectsPanel> {
         });
       } catch (_) {
         // ignore transient bridge errors while polling
+      } finally {
+        _eqWaveformSession.complete(generation);
       }
     });
   }
 
   void _stopEqWaveformPolling() {
     _eqWaveformRunning = false;
+    _eqWaveformSession.invalidate();
     _eqWaveformTimer?.cancel();
     _eqWaveformTimer = null;
     _eqWaveform = const <double>[];
@@ -8436,26 +8240,41 @@ class _MasterEffectsPanelState extends State<MasterEffectsPanel> {
 
   void _startStereoScopePolling({required int effectIndex}) {
     _stopStereoScopePolling();
+    if (!_effectVisualsActive) return;
     _stereoScopeRunning = true;
+    final generation = _stereoScopeSession.generation;
 
-    _stereoScopeTimer =
-        Timer.periodic(const Duration(milliseconds: 40), (_) async {
-      if (!mounted || !_stereoScopeRunning) return;
+    _stereoScopeTimer = Timer.periodic(const Duration(milliseconds: 40), (
+      _,
+    ) async {
+      if (!mounted ||
+          !_stereoScopeRunning ||
+          !_stereoScopeSession.begin(generation)) {
+        return;
+      }
 
       try {
         final arr = await widget.getMasterStereoScope(effectIndex, 256);
-        if (!mounted || !_stereoScopeRunning) return;
+        if (!mounted ||
+            !_stereoScopeRunning ||
+            !_stereoScopeSession.isCurrent(generation)) {
+          return;
+        }
+        if (!_previewFramesChanged(_stereoScope, arr)) return;
         setState(() {
           _stereoScope = arr;
         });
       } catch (_) {
         // ignore transient bridge errors while polling
+      } finally {
+        _stereoScopeSession.complete(generation);
       }
     });
   }
 
   void _stopStereoScopePolling() {
     _stereoScopeRunning = false;
+    _stereoScopeSession.invalidate();
     _stereoScopeTimer?.cancel();
     _stereoScopeTimer = null;
     _stereoScope = const <double>[];
@@ -8463,22 +8282,27 @@ class _MasterEffectsPanelState extends State<MasterEffectsPanel> {
 
   void _startShaperPreviewPolling({required int effectIndex}) {
     _stopShaperPreviewPolling();
+    if (!_effectVisualsActive) return;
     _shaperPreviewRunning = true;
-    _shaperPreviewRequestInFlight = false;
+    final generation = _shaperPreviewSession.generation;
 
-    _shaperPreviewTimer =
-        Timer.periodic(_kShaperPreviewPollInterval, (_) async {
-      if (!mounted || !_shaperPreviewRunning || _shaperPreviewRequestInFlight) {
+    _shaperPreviewTimer = Timer.periodic(_kShaperPreviewPollInterval, (_) async {
+      if (!mounted ||
+          !_shaperPreviewRunning ||
+          !_shaperPreviewSession.begin(generation)) {
         return;
       }
-      _shaperPreviewRequestInFlight = true;
 
       try {
         final arr = await JuceAudioEngine.getMasterShaperPreview(
           effectIndex,
           pointCount: 192,
         );
-        if (!mounted || !_shaperPreviewRunning) return;
+        if (!mounted ||
+            !_shaperPreviewRunning ||
+            !_shaperPreviewSession.isCurrent(generation)) {
+          return;
+        }
         if (!_previewFramesChanged(_shaperPreview, arr)) return;
         setState(() {
           _shaperPreview = arr;
@@ -8486,14 +8310,14 @@ class _MasterEffectsPanelState extends State<MasterEffectsPanel> {
       } catch (_) {
         // ignore transient bridge errors while polling
       } finally {
-        _shaperPreviewRequestInFlight = false;
+        _shaperPreviewSession.complete(generation);
       }
     });
   }
 
   void _stopShaperPreviewPolling() {
     _shaperPreviewRunning = false;
-    _shaperPreviewRequestInFlight = false;
+    _shaperPreviewSession.invalidate();
     _shaperPreviewTimer?.cancel();
     _shaperPreviewTimer = null;
     _shaperPreview = const <double>[];
@@ -8501,21 +8325,26 @@ class _MasterEffectsPanelState extends State<MasterEffectsPanel> {
 
   void _startDynamicSoftenerPolling({required int effectIndex}) {
     _stopDynamicSoftenerPolling();
+    if (!_effectVisualsActive) return;
     _softenerPreviewRunning = true;
-    _softenerPreviewRequestInFlight = false;
+    final generation = _softenerPreviewSession.generation;
 
     Future<void> fetchFrame() async {
       if (!mounted ||
           !_softenerPreviewRunning ||
-          _softenerPreviewRequestInFlight) {
+          !_softenerPreviewSession.begin(generation)) {
         return;
       }
-      _softenerPreviewRequestInFlight = true;
 
       try {
-        final arr =
-            await JuceAudioEngine.getMasterDynamicSoftenerFrame(effectIndex);
-        if (!mounted || !_softenerPreviewRunning) return;
+        final arr = await JuceAudioEngine.getMasterDynamicSoftenerFrame(
+          effectIndex,
+        );
+        if (!mounted ||
+            !_softenerPreviewRunning ||
+            !_softenerPreviewSession.isCurrent(generation)) {
+          return;
+        }
         if (!_previewFramesChanged(_softenerFrame, arr, tolerance: 0.0005)) {
           return;
         }
@@ -8525,18 +8354,20 @@ class _MasterEffectsPanelState extends State<MasterEffectsPanel> {
       } catch (_) {
         // ignore transient bridge errors while polling
       } finally {
-        _softenerPreviewRequestInFlight = false;
+        _softenerPreviewSession.complete(generation);
       }
     }
 
     unawaited(fetchFrame());
-    _softenerPreviewTimer =
-        Timer.periodic(_kDynamicSoftenerPollInterval, (_) => fetchFrame());
+    _softenerPreviewTimer = Timer.periodic(
+      _kDynamicSoftenerPollInterval,
+      (_) => fetchFrame(),
+    );
   }
 
   void _stopDynamicSoftenerPolling() {
     _softenerPreviewRunning = false;
-    _softenerPreviewRequestInFlight = false;
+    _softenerPreviewSession.invalidate();
     _softenerPreviewTimer?.cancel();
     _softenerPreviewTimer = null;
     _softenerFrame = const <double>[];
@@ -8544,24 +8375,29 @@ class _MasterEffectsPanelState extends State<MasterEffectsPanel> {
 
   void _startTransientShaperVisualPolling({required int effectIndex}) {
     _stopTransientShaperVisualPolling();
+    if (!_effectVisualsActive) return;
     _transientShaperVisualRunning = true;
-    _transientShaperVisualRequestInFlight = false;
+    final generation = _transientShaperVisualSession.generation;
 
-    _transientShaperVisualTimer =
-        Timer.periodic(_kShaperPreviewPollInterval, (_) async {
+    _transientShaperVisualTimer = Timer.periodic(_kShaperPreviewPollInterval, (
+      _,
+    ) async {
       if (!mounted ||
           !_transientShaperVisualRunning ||
-          _transientShaperVisualRequestInFlight) {
+          !_transientShaperVisualSession.begin(generation)) {
         return;
       }
-      _transientShaperVisualRequestInFlight = true;
 
       try {
         final arr = await JuceAudioEngine.getMasterTransientShaperVisual(
           effectIndex,
           pointCount: 192,
         );
-        if (!mounted || !_transientShaperVisualRunning) return;
+        if (!mounted ||
+            !_transientShaperVisualRunning ||
+            !_transientShaperVisualSession.isCurrent(generation)) {
+          return;
+        }
         if (!_previewFramesChanged(_transientShaperVisual, arr)) return;
         setState(() {
           _transientShaperVisual = arr;
@@ -8569,14 +8405,14 @@ class _MasterEffectsPanelState extends State<MasterEffectsPanel> {
       } catch (_) {
         // ignore transient bridge errors while polling
       } finally {
-        _transientShaperVisualRequestInFlight = false;
+        _transientShaperVisualSession.complete(generation);
       }
     });
   }
 
   void _stopTransientShaperVisualPolling() {
     _transientShaperVisualRunning = false;
-    _transientShaperVisualRequestInFlight = false;
+    _transientShaperVisualSession.invalidate();
     _transientShaperVisualTimer?.cancel();
     _transientShaperVisualTimer = null;
     _transientShaperVisual = const <double>[];
@@ -8623,48 +8459,15 @@ class _MasterEffectsPanelState extends State<MasterEffectsPanel> {
   }
 
   Widget _buildMasterEffectsMenuButton(BuildContext context) {
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          key: const ValueKey('master_effects_menu'),
-          onTap: () {
-            setState(() {
-              _masterEffectsMenuOpen = !_masterEffectsMenuOpen;
-            });
-          },
-          borderRadius: BorderRadius.circular(999),
-          overlayColor: WidgetStateProperty.resolveWith<Color?>(
-            (states) {
-              if (states.contains(WidgetState.pressed)) {
-                return Colors.white.withValues(alpha: 0.12);
-              }
-              if (states.contains(WidgetState.hovered)) {
-                return Colors.white.withValues(alpha: 0.06);
-              }
-              return null;
-            },
-          ),
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 170),
-            curve: Curves.easeOutCubic,
-            width: _kRowEffectsMenuButtonWidth,
-            height: 34,
-            decoration: _mixroomFxInsetDecoration(
-              radius: 999,
-              selected: _masterEffectsMenuOpen,
-            ),
-            child: const Row(
-              children: [
-                Spacer(),
-                Icon(Icons.more_horiz, size: 18, color: _kFxPanelText),
-                Spacer(),
-              ],
-            ),
-          ),
-        ),
-      ),
+    return EditorEffectControl(
+      key: const ValueKey('master_effects_menu'),
+      label: L10n.translate(context, 'Master effects'),
+      onTap: () => setState(() => _masterEffectsMenuOpen = !_masterEffectsMenuOpen),
+      selected: _masterEffectsMenuOpen,
+      width: _kRowEffectsMenuButtonWidth,
+      height: 34,
+      radius: 999,
+      child: const Center(child: Icon(Icons.more_horiz, size: 18)),
     );
   }
 
@@ -8679,117 +8482,75 @@ class _MasterEffectsPanelState extends State<MasterEffectsPanel> {
         _MasterEffectsMenuAction.paste => 'paste',
         _MasterEffectsMenuAction.clear => 'clear',
       };
-      return Opacity(
-        opacity: enabled ? 1.0 : 0.46,
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            key: ValueKey('master_effects_menu_action_$actionSlug'),
-            onTap: enabled
-                ? () => unawaited(_handleMasterEffectsMenuAction(action))
-                : null,
-            borderRadius: BorderRadius.circular(14),
-            overlayColor: WidgetStateProperty.resolveWith<Color?>(
-              (states) {
-                if (states.contains(WidgetState.pressed)) {
-                  return Colors.white.withValues(alpha: 0.12);
-                }
-                if (states.contains(WidgetState.hovered)) {
-                  return Colors.white.withValues(alpha: 0.05);
-                }
-                return null;
-              },
-            ),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              decoration: _mixroomFxInsetDecoration(radius: 14),
-              child: Text(
-                L10n.translate(context, title),
-                style: const TextStyle(
-                  fontFamily: 'Pretendard',
-                  color: _kFxPanelText,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-          ),
+      return EditorEffectControl(
+        key: ValueKey('master_effects_menu_action_$actionSlug'),
+        label: L10n.translate(context, title),
+        onTap: enabled
+            ? () => unawaited(_handleMasterEffectsMenuAction(action))
+            : null,
+        width: double.infinity,
+        // Includes the former border's 1px content inset.
+        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
+        child: Text(
+          L10n.translate(context, title),
+          style: const TextStyle(fontFamily: 'Pretendard',
+              fontSize: 13, fontWeight: FontWeight.w600),
         ),
       );
     }
 
-    return Container(
+    return EditorToolbarSurface(
       key: const ValueKey('master_effects_menu_panel'),
-      padding: const EdgeInsets.all(10),
-      decoration: _mixroomFxSurfaceDecoration(radius: 18, active: true),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Row(
-            children: [
-              Text(
-                L10n.translate(context, 'Master effects'),
-                style: const TextStyle(
-                  fontFamily: 'Pretendard',
-                  color: _kFxPanelText,
-                  fontSize: 13.4,
-                  fontWeight: FontWeight.w700,
+      tint: .30,
+      radius: 18,
+      child: Padding(
+        padding: const EdgeInsets.all(10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    L10n.translate(context, 'Master effects'),
+                    style: const TextStyle(fontFamily: 'Pretendard',
+                        color: _kFxPanelText, fontSize: 13.4,
+                        fontWeight: FontWeight.w700),
+                  ),
                 ),
-              ),
-              const Spacer(),
-              Material(
-                color: Colors.transparent,
-                child: InkWell(
+                EditorEffectControl(
                   key: const ValueKey('master_effects_menu_close'),
-                  onTap: () {
-                    setState(() {
-                      _masterEffectsMenuOpen = false;
-                    });
-                  },
-                  borderRadius: BorderRadius.circular(999),
-                  overlayColor: WidgetStateProperty.resolveWith<Color?>(
-                    (states) {
-                      if (states.contains(WidgetState.pressed)) {
-                        return Colors.white.withValues(alpha: 0.12);
-                      }
-                      if (states.contains(WidgetState.hovered)) {
-                        return Colors.white.withValues(alpha: 0.05);
-                      }
-                      return null;
-                    },
-                  ),
-                  child: Container(
-                    width: _kRowEffectsMenuCloseButtonSize,
-                    height: _kRowEffectsMenuCloseButtonSize,
-                    decoration: _mixroomFxInsetDecoration(radius: 999),
-                    child:
-                        const Icon(Icons.close, size: 16, color: _kFxPanelText),
-                  ),
+                  label: MaterialLocalizations.of(context).closeButtonTooltip,
+                  onTap: () => setState(() => _masterEffectsMenuOpen = false),
+                  width: _kRowEffectsMenuCloseButtonSize,
+                  height: _kRowEffectsMenuCloseButtonSize,
+                  radius: 999,
+                  child: const Center(child: Icon(Icons.close, size: 16)),
                 ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          actionTile(
-            title: 'Copy effects',
-            action: _MasterEffectsMenuAction.copy,
-            enabled: widget.onCopyMasterEffects != null,
-          ),
-          const SizedBox(height: 8),
-          actionTile(
-            title: 'Paste effects',
-            action: _MasterEffectsMenuAction.paste,
-            enabled: widget.hasCopiedMasterEffects &&
-                widget.onPasteMasterEffects != null,
-          ),
-          const SizedBox(height: 8),
-          actionTile(
-            title: 'Clear effects',
-            action: _MasterEffectsMenuAction.clear,
-            enabled: widget.onClearMasterEffects != null,
-          ),
-        ],
+              ],
+            ),
+            const SizedBox(height: 10),
+            actionTile(
+              title: 'Copy effects',
+              action: _MasterEffectsMenuAction.copy,
+              enabled: widget.onCopyMasterEffects != null,
+            ),
+            const SizedBox(height: 8),
+            actionTile(
+              title: 'Paste effects',
+              action: _MasterEffectsMenuAction.paste,
+              enabled: widget.hasCopiedMasterEffects &&
+                  widget.onPasteMasterEffects != null,
+            ),
+            const SizedBox(height: 8),
+            actionTile(
+              title: 'Clear effects',
+              action: _MasterEffectsMenuAction.clear,
+              enabled: widget.onClearMasterEffects != null,
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -8975,47 +8736,13 @@ class _MasterEffectsPanelState extends State<MasterEffectsPanel> {
           Positioned(
             top: _kMasterEffectsMenuTopOffset,
             right: _kMasterEffectsMenuRightOffset,
-            child: IgnorePointer(
-              ignoring: !_masterEffectsMenuOpen,
-              child: TweenAnimationBuilder<double>(
-                tween: Tween<double>(
-                  begin: 0.0,
-                  end: _masterEffectsMenuOpen ? 1.0 : 0.0,
-                ),
-                duration: const Duration(milliseconds: 170),
-                curve: Curves.easeOutCubic,
-                builder: (context, t, child) {
-                  if (t <= 0.001) return const SizedBox.shrink();
-                  final widthFactor = _kRowEffectsMenuClosedWidthFactor +
-                      ((1.0 - _kRowEffectsMenuClosedWidthFactor) * t);
-                  final heightFactor = _kRowEffectsMenuClosedHeightFactor +
-                      ((1.0 - _kRowEffectsMenuClosedHeightFactor) * t);
-                  return Opacity(
-                    opacity: t,
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(18),
-                      child: Align(
-                        alignment: Alignment.topRight,
-                        widthFactor: widthFactor,
-                        heightFactor: heightFactor,
-                        child: Transform.translate(
-                          offset: Offset((1.0 - t) * 8, (1.0 - t) * -4),
-                          child: child,
-                        ),
-                      ),
-                    ),
-                  );
-                },
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(
-                    maxWidth: _kRowEffectsMenuPanelWidth +
-                        _kMasterEffectsMenuInnerRightInset,
-                  ),
-                  child: Align(
-                    alignment: Alignment.topRight,
-                    child: _buildMasterEffectsMenuPanel(context),
-                  ),
-                ),
+            child: EditorEffectMenuReveal(
+              visible: _masterEffectsMenuOpen,
+              width: _kRowEffectsMenuPanelWidth +
+                  _kMasterEffectsMenuInnerRightInset,
+              child: Align(
+                alignment: Alignment.topRight,
+                child: _buildMasterEffectsMenuPanel(context),
               ),
             ),
           ),
@@ -9027,44 +8754,31 @@ class _MasterEffectsPanelState extends State<MasterEffectsPanel> {
   // === SAME UI HELPERS AS RowEffectsPanel (presets, effect tile, add tile, params UI) ===
   // You can copy your existing _buildPresetChip, _buildEffectTile, etc.
 
-  ActionChip _buildPresetChip(String name) {
+  Widget _buildPresetChip(String name) {
     const lockedPresets = <String>{'LoFi Effect', 'Heavy Crunch'};
     final isLocked = _isBasicTier && lockedPresets.contains(name);
-
-    return ActionChip(
-      materialTapTargetSize:
-          MaterialTapTargetSize.shrinkWrap, // ← smaller hitbox
-      padding: const EdgeInsets.symmetric(
-          horizontal: 4, vertical: 4), // ← shrink chip
-      visualDensity:
-          const VisualDensity(horizontal: -2, vertical: -2), // ← reduce height
-      backgroundColor: isLocked
-          ? const Color.fromARGB(255, 61, 61, 61)
-          : const Color.fromRGBO(244, 244, 244, 0.16),
-      label: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            L10n.translate(context, name),
-            maxLines: 1,
-            softWrap: false,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 12,
-              color: isLocked
-                  ? const Color.fromARGB(255, 122, 122, 122)
-                  : _kFxPanelText,
-            ),
-          ),
-          if (isLocked)
-            const Padding(
-              padding: EdgeInsets.only(left: 6),
-              child: Icon(Icons.lock,
-                  size: 16, color: Color.fromARGB(255, 122, 122, 122)),
-            ),
-        ],
+    return EditorPanelAction(
+      label: L10n.translate(context, name),
+      height: 34,
+      radius: 12,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(L10n.translate(context, name),
+                style: TextStyle(color: isLocked
+                    ? EditorPanelStyle.secondary
+                    : EditorPanelStyle.foreground)),
+            if (isLocked) ...[
+              const SizedBox(width: 6),
+              const Icon(Icons.lock_outline_rounded, size: 15,
+                  color: EditorPanelStyle.secondary),
+            ],
+          ],
+        ),
       ),
-      onPressed: isLocked
+      onTap: isLocked
           ? () => unawaited(
               showAppUpgradeDialog(
                 context: context,
@@ -9104,9 +8818,9 @@ class _MasterEffectsPanelState extends State<MasterEffectsPanel> {
       }
     }();
 
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showEditorGlassDialog<bool>(
       context: context,
-      builder: (_) => AlertDialog(
+      builder: (_) => EditorGlassAlertDialog(
         backgroundColor: const Color(0xFF5F666D),
         surfaceTintColor: Colors.transparent,
         shadowColor: Colors.transparent,
@@ -9136,7 +8850,7 @@ class _MasterEffectsPanelState extends State<MasterEffectsPanel> {
     if (confirmed != true) return;
 
     // Loading overlay
-    showDialog(
+    showEditorGlassDialog(
       context: context,
       barrierDismissible: false,
       builder: (_) => const Center(child: CircularProgressIndicator()),
@@ -9239,7 +8953,9 @@ class _MasterEffectsPanelState extends State<MasterEffectsPanel> {
     final showReturnHighlight = _returnHighlightedEffectIndex == idx;
     final tile = AnimatedContainer(
       key: ValueKey("master_effect_${_effectKeys[idx]}"),
-      duration: const Duration(milliseconds: 170),
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 170),
       margin: const EdgeInsets.only(bottom: 7),
       decoration: showReturnHighlight
           ? _mixroomFxReturnHighlightDecoration(radius: 14)
@@ -9332,7 +9048,9 @@ class _MasterEffectsPanelState extends State<MasterEffectsPanel> {
 
   Widget _buildMasterBypassSwitch({required bool active}) {
     return AnimatedContainer(
-      duration: const Duration(milliseconds: 140),
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 140),
       curve: Curves.easeOutCubic,
       width: 38,
       height: 20,
@@ -9403,9 +9121,9 @@ class _MasterEffectsPanelState extends State<MasterEffectsPanel> {
   }
 
   Future<void> _confirmRemove(int idx) async {
-    final yes = await showDialog<bool>(
+    final yes = await showEditorGlassDialog<bool>(
       context: context,
-      builder: (_) => AlertDialog(
+      builder: (_) => EditorGlassAlertDialog(
         backgroundColor: const Color(0xFF5F666D),
         surfaceTintColor: Colors.transparent,
         shadowColor: Colors.transparent,
@@ -9457,7 +9175,7 @@ class _MasterEffectsPanelState extends State<MasterEffectsPanel> {
       return !isInstrument && category != 'instrument';
     }).toList(growable: false);
     // Dialog can use scrolling; this is outside the row panel layout.
-    showDialog(
+    showEditorGlassDialog(
       context: context,
       builder: (dialogContext) {
         final dialogRadius = BorderRadius.circular(24);
@@ -9481,38 +9199,7 @@ class _MasterEffectsPanelState extends State<MasterEffectsPanel> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Container(
-                      width: double.infinity,
-                      height: 36,
-                      padding: const EdgeInsets.all(2),
-                      decoration: _mixroomFxInsetDecoration(radius: 18),
-                      child: TabBar(
-                        dividerColor: Colors.transparent,
-                        indicatorSize: TabBarIndicatorSize.tab,
-                        indicatorPadding: EdgeInsets.zero,
-                        indicator: BoxDecoration(
-                          color: _kFxPanelFillStrong,
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(
-                            color: Colors.white.withValues(alpha: 0.18),
-                          ),
-                        ),
-                        labelColor: Colors.white,
-                        unselectedLabelColor: Colors.white70,
-                        labelStyle: const TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w700,
-                        ),
-                        unselectedLabelStyle: const TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w500,
-                        ),
-                        tabs: [
-                          const Tab(text: 'FX'),
-                          Tab(text: L10n.translate(context, 'On Device')),
-                        ],
-                      ),
-                    ),
+                    _EffectPickerHeader(),
                     const SizedBox(height: 10),
                     Flexible(
                       child: SizedBox(
@@ -9565,12 +9252,27 @@ class _MasterEffectsPanelState extends State<MasterEffectsPanel> {
   // =========================
 
   Future<void> _openPluginParams(int idx) async {
+    final revision = ++_paramLoadRevision;
     if (idx < 0 || idx >= _effects.length) {
       await _loadEffects();
+      if (!mounted || revision != _paramLoadRevision) return;
       if (idx < 0 || idx >= _effects.length) return;
     }
+    final effectKey = _effectKeys[idx];
+    bool isCurrent() =>
+        mounted &&
+        revision == _paramLoadRevision &&
+        _selectedEffectIndex == idx &&
+        idx < _effectKeys.length &&
+        _effectKeys[idx] == effectKey;
 
     if (_isLikelyExternalEffectSlot(idx)) {
+      _stopCompressorMetering();
+      _stopEqWaveformPolling();
+      _stopStereoScopePolling();
+      _stopShaperPreviewPolling();
+      _stopDynamicSoftenerPolling();
+      _stopTransientShaperVisualPolling();
       setState(() {
         _masterEffectsMenuOpen = false;
         _selectedEffectIndex = null;
@@ -9623,17 +9325,20 @@ class _MasterEffectsPanelState extends State<MasterEffectsPanel> {
     }
 
     var params = await widget.getMasterPluginParameters(idx);
+    if (!isCurrent()) return;
     if (params.isEmpty) {
       for (int i = 0; i < 6; i++) {
         await Future.delayed(const Duration(milliseconds: 120));
+        if (!isCurrent()) return;
         params = await widget.getMasterPluginParameters(idx);
+        if (!isCurrent()) return;
         if (params.isNotEmpty) break;
       }
     }
 
     params = exposedEffectParameters(_effects[idx], params);
 
-    if (!mounted) return;
+    if (!isCurrent()) return;
     setState(() {
       _currentParams = params;
       _paramsLoading = false;
@@ -9672,8 +9377,17 @@ class _MasterEffectsPanelState extends State<MasterEffectsPanel> {
       final idx = _selectedEffectIndex!;
       if (idx < 0 || idx >= _effects.length) return;
       if (_isLikelyExternalEffectSlot(idx)) return;
+      final revision = _paramLoadRevision;
+      final effectKey = _effectKeys[idx];
 
       var params = await widget.getMasterPluginParameters(idx);
+      if (!mounted ||
+          revision != _paramLoadRevision ||
+          _selectedEffectIndex != idx ||
+          idx >= _effectKeys.length ||
+          _effectKeys[idx] != effectKey) {
+        return;
+      }
       params = exposedEffectParameters(_effects[idx], params);
 
       if (!mounted || _selectedEffectIndex != idx) return;
@@ -14524,6 +14238,13 @@ const List<DelayDivision> kDelayDivisions = [
   DelayDivision('1/8T', 1 / 3),
   DelayDivision('1/16', 0.25),
 ];
+
+bool _sameCompressorFrame(CompressorStripFrame a, CompressorStripFrame b) =>
+    (a.inL - b.inL).abs() < 0.000001 &&
+    (a.inR - b.inR).abs() < 0.000001 &&
+    (a.outL - b.outL).abs() < 0.000001 &&
+    (a.outR - b.outR).abs() < 0.000001 &&
+    (a.grDb - b.grDb).abs() < 0.000001;
 
 class CompressorStripFrame {
   final double inL, inR; // 0..1

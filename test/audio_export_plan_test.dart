@@ -48,11 +48,11 @@ void main() {
       );
     });
 
-    test('does not add WAV dithering to MP3 resampling filter', () {
-      final filter = AudioExportPlan.buildExportFilter(
+    test('MP3 encode preparation is independent of WAV dithering', () {
+      String filter(bool wavDithering) => AudioExportPlan.buildExportFilter(
         format: 'mp3',
         sampleRate: 44100,
-        wavDithering: true,
+        wavDithering: wavDithering,
         channelMode: 'stereo',
         normalize: false,
         normalizeTargetDb: -0.3,
@@ -60,11 +60,12 @@ void main() {
       );
 
       expect(
-        filter,
-        'aresample=44100:resampler=soxr:precision=20,'
-        'aformat=channel_layouts=stereo',
+        filter(true),
+        'aformat=channel_layouts=stereo,'
+        'aresample=44100:resampler=soxr:precision=20:osf=s16:dither_method=triangular,'
+        'aformat=sample_fmts=s16:channel_layouts=stereo',
       );
-      expect(filter.contains('dither_method'), isFalse);
+      expect(filter(false), filter(true));
     });
   });
 

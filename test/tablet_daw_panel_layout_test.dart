@@ -90,10 +90,7 @@ void main() {
       TabletDawPanelLayout.boundedPreferredRightPanelWidth(120),
       TabletDawPanelLayout.minResizableRightPanelWidth,
     );
-    expect(
-      TabletDawPanelLayout.boundedPreferredRightPanelWidth(360),
-      360,
-    );
+    expect(TabletDawPanelLayout.boundedPreferredRightPanelWidth(360), 360);
     expect(
       TabletDawPanelLayout.boundedPreferredRightPanelWidth(1100),
       TabletDawPanelLayout.maxResizableRightPanelWidth,
@@ -112,8 +109,9 @@ void main() {
       availableWidth: 1024,
       preferredRightPanelWidth: 920,
     );
-    final leftPanelWidth =
-        TabletDawPanelLayout.expandedLeftPanelWidth(availableWidth: 1024);
+    final leftPanelWidth = TabletDawPanelLayout.expandedLeftPanelWidth(
+      availableWidth: 1024,
+    );
 
     expect(defaultRightPanelWidth, closeTo(232.0, 0.001));
     expect(resizedRightPanelWidth, closeTo(352.0, 0.001));
@@ -124,8 +122,9 @@ void main() {
   });
 
   test('shrinks side panels before violating the minimum timeline width', () {
-    final leftPanelWidth =
-        TabletDawPanelLayout.expandedLeftPanelWidth(availableWidth: 800);
+    final leftPanelWidth = TabletDawPanelLayout.expandedLeftPanelWidth(
+      availableWidth: 800,
+    );
     final rightPanelWidth = TabletDawPanelLayout.reservedWidth(
       usesTabletDawLayout: true,
       collapsed: false,
@@ -136,27 +135,30 @@ void main() {
     expect(800 - leftPanelWidth - rightPanelWidth, closeTo(520.0, 0.001));
   });
 
-  test('keeps the tablet left rail width when the right rail can remain usable',
-      () {
-    final leftPanelWidth =
-        TabletDawPanelLayout.expandedLeftPanelWidth(availableWidth: 950);
-    final rightPanelWidth = TabletDawPanelLayout.reservedWidth(
-      usesTabletDawLayout: true,
-      collapsed: false,
-      availableWidth: 950,
-    );
-    expect(leftPanelWidth, closeTo(272.0, 0.001));
-    expect(
+  test(
+    'keeps the tablet left rail width when the right rail can remain usable',
+    () {
+      final leftPanelWidth = TabletDawPanelLayout.expandedLeftPanelWidth(
+        availableWidth: 950,
+      );
+      final rightPanelWidth = TabletDawPanelLayout.reservedWidth(
+        usesTabletDawLayout: true,
+        collapsed: false,
+        availableWidth: 950,
+      );
+      expect(leftPanelWidth, closeTo(272.0, 0.001));
+      expect(
         rightPanelWidth,
-        greaterThanOrEqualTo(
-          TabletDawPanelLayout.minUsableRightPanelWidth,
-        ));
-  });
+        greaterThanOrEqualTo(TabletDawPanelLayout.minUsableRightPanelWidth),
+      );
+    },
+  );
 
   test('keeps compact iPad top bar controls inside the center budget', () {
     const screenWidth = 1024.0;
     final leftPanelWidth = TabletDawPanelLayout.expandedLeftPanelWidth(
-        availableWidth: screenWidth);
+      availableWidth: screenWidth,
+    );
     final rightPanelWidth = TabletDawPanelLayout.reservedWidth(
       usesTabletDawLayout: true,
       collapsed: false,
@@ -171,21 +173,21 @@ void main() {
       rightReservedWidth: rightPanelWidth,
     );
     final compact = TabletDawPanelLayout.usesCompactTopBar(centerWidth);
-    final requiredWithAnalyzer = TabletDawPanelLayout.topBarCenterRequiredWidth(
+    final requiredControls = TabletDawPanelLayout.topBarCenterRequiredWidth(
       compactTablet: true,
       compact: compact,
       includeAnalyzer: true,
       includeControlPill: false,
     );
     expect(compact, isTrue);
-    expect(centerWidth, greaterThanOrEqualTo(requiredWithAnalyzer));
+    expect(centerWidth, greaterThanOrEqualTo(requiredControls));
   });
 
-  test('keeps analyzer after moving tablet tool controls into the left rail',
-      () {
+  test('keeps tempo and analyzer inside the compact expanded-panel budget', () {
     const screenWidth = 950.0;
     final leftPanelWidth = TabletDawPanelLayout.expandedLeftPanelWidth(
-        availableWidth: screenWidth);
+      availableWidth: screenWidth,
+    );
     final rightPanelWidth = TabletDawPanelLayout.reservedWidth(
       usesTabletDawLayout: true,
       collapsed: false,
@@ -200,45 +202,42 @@ void main() {
       rightReservedWidth: rightPanelWidth,
     );
     final compact = TabletDawPanelLayout.usesCompactTopBar(centerWidth);
-    final requiredWithAnalyzer = TabletDawPanelLayout.topBarCenterRequiredWidth(
+    final requiredControls = TabletDawPanelLayout.topBarCenterRequiredWidth(
       compactTablet: true,
       compact: compact,
       includeAnalyzer: true,
       includeControlPill: false,
     );
-    final requiredWithoutAnalyzer =
-        TabletDawPanelLayout.topBarCenterRequiredWidth(
-      compactTablet: true,
-      compact: compact,
-      includeAnalyzer: false,
-      includeControlPill: false,
-    );
     expect(compact, isTrue);
-    expect(centerWidth, greaterThanOrEqualTo(requiredWithAnalyzer));
-    expect(centerWidth, greaterThanOrEqualTo(requiredWithoutAnalyzer));
+    expect(requiredControls, 250);
+    expect(centerWidth, greaterThanOrEqualTo(requiredControls));
   });
 
-  test('allocates wider tool segment than quantize segment in top controls',
-      () {
-    for (final pillWidth in <double>[
-      TabletDawPanelLayout.topBarCompactControlPillWidth,
-      TabletDawPanelLayout.topBarRegularControlPillWidth,
-    ]) {
-      final magnetWidth = TabletDawPanelLayout.topControlMagnetWidth(pillWidth);
-      final toolWidth = TabletDawPanelLayout.topControlToolWidth(pillWidth);
-      final quantizeWidth =
-          TabletDawPanelLayout.topControlQuantizeWidth(pillWidth);
-      expect(toolWidth, greaterThan(quantizeWidth));
-      if (pillWidth == TabletDawPanelLayout.topBarCompactControlPillWidth) {
-        expect(quantizeWidth, greaterThanOrEqualTo(52.0));
+  test(
+    'allocates wider tool segment than quantize segment in top controls',
+    () {
+      for (final pillWidth in <double>[
+        TabletDawPanelLayout.topBarCompactControlPillWidth,
+        TabletDawPanelLayout.topBarRegularControlPillWidth,
+      ]) {
+        final magnetWidth = TabletDawPanelLayout.topControlMagnetWidth(
+          pillWidth,
+        );
+        final toolWidth = TabletDawPanelLayout.topControlToolWidth(pillWidth);
+        final quantizeWidth = TabletDawPanelLayout.topControlQuantizeWidth(
+          pillWidth,
+        );
+        expect(toolWidth, greaterThan(quantizeWidth));
+        expect(magnetWidth, closeTo((pillWidth - 2) * .16, .001));
+        expect(quantizeWidth, closeTo((pillWidth - 2) * .24, .001));
+        expect(quantizeWidth, lessThan(magnetWidth + toolWidth));
+        expect(
+          magnetWidth + toolWidth + quantizeWidth + 2.0,
+          closeTo(pillWidth, 0.001),
+        );
       }
-      expect(quantizeWidth, lessThan(magnetWidth + toolWidth));
-      expect(
-        magnetWidth + toolWidth + quantizeWidth + 2.0,
-        closeTo(pillWidth, 0.001),
-      );
-    }
-  });
+    },
+  );
 
   test('scales tablet bottom chat width toward the full Figma frame', () {
     expect(
@@ -265,8 +264,9 @@ void main() {
       collapsed: false,
       availableWidth: 1024,
     );
-    final compact =
-        TabletDawPanelLayout.usesCompactRightPanelHeader(panelWidth);
+    final compact = TabletDawPanelLayout.usesCompactRightPanelHeader(
+      panelWidth,
+    );
     final selectorWidth = TabletDawPanelLayout.rightPanelHeaderSelectorWidth(
       panelWidth: panelWidth,
       compact: compact,
@@ -286,8 +286,9 @@ void main() {
 
   test('right panel header still fits at minimum usable rail width', () {
     const panelWidth = TabletDawPanelLayout.minUsableRightPanelWidth;
-    final compact =
-        TabletDawPanelLayout.usesCompactRightPanelHeader(panelWidth);
+    final compact = TabletDawPanelLayout.usesCompactRightPanelHeader(
+      panelWidth,
+    );
     final selectorWidth = TabletDawPanelLayout.rightPanelHeaderSelectorWidth(
       panelWidth: panelWidth,
       compact: compact,

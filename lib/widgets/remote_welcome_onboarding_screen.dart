@@ -5,10 +5,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:mixroom/widgets/auth_figma_shell.dart';
 
 class RemoteWelcomeOnboardingScreen extends StatefulWidget {
-  const RemoteWelcomeOnboardingScreen({
-    super.key,
-    required this.onCompleted,
-  });
+  const RemoteWelcomeOnboardingScreen({super.key, required this.onCompleted});
 
   final VoidCallback onCompleted;
 
@@ -18,7 +15,8 @@ class RemoteWelcomeOnboardingScreen extends StatefulWidget {
 }
 
 class _RemoteWelcomeOnboardingScreenState
-    extends State<RemoteWelcomeOnboardingScreen> with TickerProviderStateMixin {
+    extends State<RemoteWelcomeOnboardingScreen>
+    with TickerProviderStateMixin {
   static const Size _contentSize = Size(402, 720);
   static const Color _foreground = Color(0xFFF4F4F4);
 
@@ -27,14 +25,28 @@ class _RemoteWelcomeOnboardingScreenState
   late final AnimationController _waveController = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 1700),
-  )..repeat();
+  );
 
   late final AnimationController _arrowController = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 1850),
-  )..repeat();
+  );
 
   int _currentPage = 0;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    for (final controller in [_waveController, _arrowController]) {
+      if (reduceMotion) {
+        controller.stop();
+        controller.value = 0;
+      } else if (!controller.isAnimating) {
+        controller.repeat();
+      }
+    }
+  }
 
   @override
   void dispose() {
@@ -51,6 +63,10 @@ class _RemoteWelcomeOnboardingScreenState
 
   Future<void> _handlePrimaryPressed() async {
     if (_currentPage < 3) {
+      if (MediaQuery.disableAnimationsOf(context)) {
+        _pageController.jumpToPage(_currentPage + 1);
+        return;
+      }
       await _pageController.animateToPage(
         _currentPage + 1,
         duration: const Duration(milliseconds: 260),
@@ -72,9 +88,7 @@ class _RemoteWelcomeOnboardingScreenState
           child: Column(
             children: [
               const SizedBox(height: 16),
-              Expanded(
-                child: _buildPageViewport(copy),
-              ),
+              Expanded(child: _buildPageViewport(copy)),
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
                 child: Column(
@@ -135,53 +149,14 @@ class _RemoteWelcomeOnboardingScreenState
     final isFinalPage = _currentPage == 3;
     final String label = isFinalPage ? copy.startButton : copy.nextButton;
 
-    return SizedBox(
+    return MixroomGlassPillButton(
+      key: const ValueKey('onboarding-primary-button'),
+      label: label,
+      onTap: _handlePrimaryPressed,
       width: 164,
-      height: 48,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(24),
-          gradient: isFinalPage
-              ? const LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment(0, 1.25),
-                  colors: [
-                    Color.fromRGBO(244, 244, 244, 0.5),
-                    Color.fromRGBO(25, 94, 160, 0.5),
-                  ],
-                  stops: [0.5, 1.0],
-                )
-              : null,
-          color: isFinalPage ? null : const Color.fromRGBO(244, 244, 244, 0.2),
-          boxShadow: const [
-            BoxShadow(
-              color: Color.fromRGBO(0, 0, 0, 0.25),
-              blurRadius: 15,
-              spreadRadius: 8,
-            ),
-          ],
-        ),
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            borderRadius: BorderRadius.circular(24),
-            onTap: _handlePrimaryPressed,
-            child: Center(
-              child: Text(
-                label,
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  fontFamily: 'Pretendard',
-                  color: _foreground,
-                  fontSize: 18,
-                  height: 22 / 18,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
+      settings: isFinalPage
+          ? kMixroomCreateAccountGlassSettings
+          : kMixroomAuthButtonGlassSettings,
     );
   }
 
@@ -191,7 +166,9 @@ class _RemoteWelcomeOnboardingScreenState
       children: List.generate(4, (index) {
         final isActive = index == _currentPage;
         return AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 180),
           curve: Curves.easeOutCubic,
           margin: EdgeInsets.only(right: index == 3 ? 0 : 8),
           width: isActive ? 22 : 8,
@@ -301,12 +278,7 @@ class _RemoteWelcomeOnboardingScreenState
           child: DecoratedBox(
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(20),
-              boxShadow: const [
-                BoxShadow(
-                  color: Colors.black,
-                  blurRadius: 50,
-                ),
-              ],
+              boxShadow: const [BoxShadow(color: Colors.black, blurRadius: 50)],
             ),
             child: ClipRRect(
               borderRadius: BorderRadius.circular(20),
@@ -575,10 +547,7 @@ class _RemoteWelcomeOnboardingScreenState
     );
   }
 
-  Widget _titleText(
-    String text, {
-    double lineHeight = 22,
-  }) {
+  Widget _titleText(String text, {double lineHeight = 22}) {
     return Text(
       text,
       textAlign: TextAlign.center,
@@ -601,12 +570,7 @@ class _RemoteWelcomeOnboardingScreenState
       fontSize: fontSize,
       height: lineHeight / fontSize,
       fontWeight: weight,
-      shadows: const [
-        Shadow(
-          color: Colors.black,
-          blurRadius: 50,
-        ),
-      ],
+      shadows: const [Shadow(color: Colors.black, blurRadius: 50)],
     );
   }
 }

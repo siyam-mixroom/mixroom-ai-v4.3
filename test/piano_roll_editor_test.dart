@@ -8,10 +8,13 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'support/control_finders.dart';
 import 'package:mixroom/helpers/platform_capabilities.dart';
 import 'package:mixroom/helpers/timeline_grid_policy.dart';
 import 'package:mixroom/models/models.dart';
 import 'package:mixroom/widgets/piano_roll_editor.dart';
+import 'package:mixroom/widgets/editor_piano_ui.dart';
+import 'package:mixroom/widgets/editor_help_ui.dart';
 
 void _setTestTargetPlatform(TargetPlatform? platform) {
   debugDefaultTargetPlatformOverride = platform;
@@ -46,6 +49,7 @@ Widget _buildEditor({
   ValueListenable<Duration>? projectPlayheadListenable,
   bool isPlaying = false,
   bool isRecording = false,
+  bool reducedMotion = false,
   Future<void> Function(int pitch, double velocity)? onPreviewNote,
   PianoKeyDownCallback? onKeyboardNoteDown,
   PianoKeyUpCallback? onKeyboardNoteUp,
@@ -57,10 +61,19 @@ Widget _buildEditor({
   int tabRequestRevision = 0,
   double width = 900,
   double height = 620,
+  VoidCallback? onClose,
+  ValueChanged<bool>? onFullscreenChanged,
+  Future<bool> Function()? onOpenCurrentInstrumentUi,
+  Future<void> Function()? onReplaceSamplerSource,
+  bool canReplaceSamplerSource = false,
   List<Map<String, dynamic>> availableInstruments =
       const <Map<String, dynamic>>[],
 }) {
   return MaterialApp(
+    builder: (context, child) => MediaQuery(
+      data: MediaQuery.of(context).copyWith(disableAnimations: reducedMotion),
+      child: child!,
+    ),
     home: Scaffold(
       body: Center(
         child: SizedBox(
@@ -81,11 +94,13 @@ Widget _buildEditor({
             magnetEnabled: true,
             gridMode: gridMode,
             fixedQuantizeDivisionsPerBar: fixedQuantizeDivisionsPerBar,
-            onEffectiveGridResolutionChanged:
-                onEffectiveGridResolutionChanged,
+            onEffectiveGridResolutionChanged: onEffectiveGridResolutionChanged,
             fullscreen: false,
-            onFullscreenChanged: (_) {},
-            onClose: () {},
+            onFullscreenChanged: onFullscreenChanged ?? (_) {},
+            onClose: onClose ?? () {},
+            onOpenCurrentInstrumentUi: onOpenCurrentInstrumentUi,
+            onReplaceSamplerSource: onReplaceSamplerSource,
+            canReplaceSamplerSource: canReplaceSamplerSource,
             onCommit: onCommit,
             onScrubRequested: (_) {},
             onPreviewNote: onPreviewNote,
@@ -149,8 +164,7 @@ Future<void> _clickEmptyPianoRollGrid(
   final noteB = tester.getRect(
     find.byKey(const ValueKey<String>('piano_note_b')),
   );
-  final lowerBottom =
-      noteA.bottom > noteB.bottom ? noteA.bottom : noteB.bottom;
+  final lowerBottom = noteA.bottom > noteB.bottom ? noteA.bottom : noteB.bottom;
   final emptyTap = Offset(noteA.left, lowerBottom + 20);
   await tester.pump(const Duration(milliseconds: 250));
   if (kind == PointerDeviceKind.mouse) {
@@ -178,7 +192,7 @@ void _expectNotesSelected(WidgetTester tester, {required bool selected}) {
   final matcher = selected ? findsOneWidget : findsNothing;
   expect(find.byKey(const ValueKey<String>('piano_note_handle_a')), matcher);
   expect(find.byKey(const ValueKey<String>('piano_note_handle_b')), matcher);
-  expect(find.byTooltip('Copy'), matcher);
+  expect(controlWithLabel('Copy'), matcher);
 }
 
 MidiNote _noteById(List<MidiNote> notes, String id) {
@@ -186,6 +200,399 @@ MidiNote _noteById(List<MidiNote> notes, String id) {
 }
 
 void main() {
+  testWidgets('large clips cull notes, retain offscreen selection and full data', (tester) async {
+    final notes = List.generate(600, (i) => MidiNote(id: 'large_$i', pitch: 84,
+      startBeat: i * 2.0, lengthBeats: 1, velocity: .8));
+    final clip = await _buildMidiTrack(notes, duration: const Duration(seconds: 600));
+    await tester.pumpWidget(_buildEditor(clip: clip,
+      onCommit: ({required notes, required instrumentParams,
+        required instrumentId, required instrumentName}) async {}));
+    await tester.pumpAndSettle();
+    final mounted = find.byWidgetPredicate((widget) => widget.key is ValueKey<String> &&
+      (widget.key! as ValueKey<String>).value.startsWith('piano_note_large_'));
+    expect(mounted.evaluate().length, inInclusiveRange(1, 150));
+    expect(clip.midiNotes, hasLength(600));
+    final selected = mounted.hitTestable().first;
+    final selectedKey = tester.widget(selected).key!;
+    await tester.tap(selected);
+    await tester.pump();
+    final horizontal = tester.stateList<ScrollableState>(find.byType(Scrollable))
+      .firstWhere((state) => state.position.axis == Axis.horizontal &&
+        state.position.viewportDimension > 200);
+    horizontal.position.jumpTo(horizontal.position.maxScrollExtent);
+    await tester.pump();
+    expect(find.byKey(selectedKey), findsOneWidget);
+    expect(clip.midiNotes, hasLength(600));
+    await tester.pump(const Duration(milliseconds: 120));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('quick guide opens and dismisses without a MIDI edit or commit', (tester) async {
+    final clip = await _buildMidiTrack(_twoSelectableNotes());
+    final before = List<MidiNote>.from(clip.midiNotes);
+    var commits = 0;
+    await tester.pumpWidget(_buildEditor(clip: clip,
+      onCommit: ({required notes, required instrumentParams,
+        required instrumentId, required instrumentName}) async => commits++));
+    await tester.pumpAndSettle();
+    await tester.tap(controlWithLabel('Piano roll help'));
+    await tester.pumpAndSettle();
+    expect(find.byType(EditorHelpDialog), findsOneWidget);
+    expect(find.text('Piano Roll Quick Guide'), findsOneWidget);
+    expect(find.byType(EditorHelpTip), findsNWidgets(4));
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byType(EditorHelpDialog), findsNothing);
+    expect(find.byType(PianoRollEditor), findsOneWidget);
+    expect(clip.midiNotes, before);
+    expect(commits, 0);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('instrument categories filter without commits and presets commit once', (
+    tester,
+  ) async {
+    final clip = await _buildMidiTrack(_twoSelectableNotes(),
+      instrumentId: 'mixroom.basic_synth', instrumentName: 'Basic Synth');
+    var commits = 0;
+    String? committedId;
+    List<MidiNote>? committedNotes;
+    await tester.pumpWidget(_buildEditor(
+      clip: clip, initialTab: 2,
+      availableInstruments: const [
+        {'id': 'mixroom.basic_synth', 'name': 'Basic Synth', 'category': 'synth'},
+        {'id': 'sfz.piano', 'name': 'Piano', 'category': 'keys', 'isSampled': true},
+      ],
+      onCommit: ({required notes, required instrumentParams,
+        required instrumentId, required instrumentName}) async {
+        commits++;
+        committedId = instrumentId;
+        committedNotes = notes;
+      },
+    ));
+    await tester.pumpAndSettle();
+    final keys = find.byKey(const ValueKey<String>('instrument_category_Keys'));
+    expect(tester.getSize(keys).height, 34);
+    await tester.tap(keys);
+    await tester.pumpAndSettle();
+    expect(tester.widget<PianoRollControl>(keys).selected, isTrue);
+    expect(find.byKey(const ValueKey<String>('instrument_preset_mixroom.basic_synth')),
+      findsNothing);
+    expect(commits, 0);
+    final preset = find.byKey(const ValueKey<String>('instrument_preset_sfz.piano'));
+    await tester.tap(preset);
+    await tester.pumpAndSettle();
+    expect(commits, 1);
+    expect(committedId, 'sfz.piano');
+    expect(committedNotes!.map((n) => n.id), ['a', 'b']);
+    expect(tester.widget<PianoRollControl>(preset).selected, isTrue);
+    final icon = find.descendant(of: preset, matching: find.byType(Icon)).first;
+    expect(IconTheme.of(tester.element(icon)).color,
+      const Color(0xFF195EA0));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('sampler toggle and mode actions preserve dimensions and parameters', (
+    tester,
+  ) async {
+    final clip = await _buildMidiTrack(_twoSelectableNotes(),
+      instrumentId: 'sfz.sampler', instrumentName: 'Sampler');
+    clip.instrumentParams = {'attackMs': 12, 'decayMs': 340,
+      'sustainLevel': .65, 'releaseMs': 1200, 'outputGain': .8};
+    var commits = 0;
+    Map<String, double>? params;
+    await tester.pumpWidget(_buildEditor(
+      clip: clip, initialTab: 2,
+      availableInstruments: const [
+        {'id': 'sfz.sampler', 'name': 'Sampler', 'isSampled': true},
+      ],
+      onCommit: ({required notes, required instrumentParams,
+        required instrumentId, required instrumentName}) async {
+        commits++;
+        params = Map.of(instrumentParams);
+        expect(notes.map((n) => n.id), ['a', 'b']);
+      },
+    ));
+    await tester.pumpAndSettle();
+    for (final entry in <String, String>{
+      'instrument_toggle_Reverse': 'reverseSample',
+      'instrument_toggle_Normalize': 'normalizeSample',
+      'instrument_segment_One-shot': 'samplePlayMode',
+      'instrument_segment_Stretch': 'timeStretchMode',
+      'instrument_segment_Slice': 'sliceMode',
+    }.entries) {
+      final action = find.byKey(ValueKey<String>(entry.key));
+      await tester.ensureVisible(action);
+      await tester.pumpAndSettle();
+      expect(tester.getSize(action).height,
+        entry.key.contains('_toggle_') ? 34 : 26);
+      final before = commits;
+      await tester.tap(action);
+      await tester.pumpAndSettle();
+      expect(commits, before + 1);
+      expect(params![entry.value], 1);
+      expect(tester.widget<PianoRollControl>(action).selected, isTrue);
+      expect(params!['decayMs'], 340);
+      expect(params!['outputGain'], .8);
+    }
+    final slices = find.byKey(const ValueKey<String>('instrument_stepper_Slices'));
+    await tester.ensureVisible(slices);
+    await tester.pumpAndSettle();
+    expect(tester.getSize(slices), const Size(104, 34));
+    final increase = find.descendant(of: slices, matching: controlWithLabel('Increase'));
+    final action = find.ancestor(of: increase, matching: find.byType(PianoRollControl));
+    expect(tester.getSize(action), const Size(19, 26));
+    final before = commits;
+    await tester.tap(increase);
+    // Parameter persistence retains its existing 160ms debounce; this flat
+    // stepper does not animate selection long enough to advance that timer.
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pumpAndSettle();
+    expect(commits, before + 1);
+    expect(params!['sliceCount'], 9);
+    expect(params!['decayMs'], 340);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('oscillator controls keep selection and one parameter commit', (
+    tester,
+  ) async {
+    final clip = await _buildMidiTrack(const [],
+      instrumentId: 'mixroom.basic_synth', instrumentName: 'Basic Synth');
+    clip.instrumentParams = {'oscillator': 1, 'attackMs': 25, 'cutoffHz': 6000};
+    var commits = 0;
+    Map<String, double>? params;
+    await tester.pumpWidget(_buildEditor(
+      clip: clip, initialTab: 2,
+      onCommit: ({required notes, required instrumentParams,
+        required instrumentId, required instrumentName}) async {
+        commits++;
+        params = Map.of(instrumentParams);
+      },
+    ));
+    await tester.pumpAndSettle();
+    final square = find.byKey(const ValueKey<String>('instrument_oscillator_2'));
+    await tester.ensureVisible(square);
+    await tester.tap(square);
+    await tester.pumpAndSettle();
+    expect(commits, 1);
+    expect(params!['oscillator'], 2);
+    expect(params!['attackMs'], 25);
+    expect(params!['cutoffHz'], 6000);
+    expect(tester.widget<PianoRollControl>(square).selected, isTrue);
+    expect(tester.widget<PianoRollControl>(square).padding,
+      const EdgeInsets.symmetric(vertical: 9));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('external UI and sampler replacement remain independently reachable', (
+    tester,
+  ) async {
+    final clip = await _buildMidiTrack(const [],
+      instrumentId: 'plugin.test', instrumentName: 'External Test');
+    var opened = 0;
+    var replaced = 0;
+    var commits = 0;
+    await tester.pumpWidget(_buildEditor(
+      clip: clip, initialTab: 2,
+      availableInstruments: const [
+        {'id': 'plugin.test', 'name': 'External Test', 'isExternalPlugin': true},
+      ],
+      onOpenCurrentInstrumentUi: () async {
+        opened++;
+        return true;
+      },
+      onReplaceSamplerSource: () async => replaced++,
+      canReplaceSamplerSource: true,
+      onCommit: ({required notes, required instrumentParams,
+        required instrumentId, required instrumentName}) async => commits++,
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(controlWithLabel('Open UI'));
+    await tester.pumpAndSettle();
+    await tester.tap(controlWithLabel('Replace source'));
+    await tester.pumpAndSettle();
+    expect(opened, 1);
+    expect(replaced, 1);
+    expect(commits, 0);
+    expect(find.text('Attack'), findsOneWidget);
+    expect(find.text('Release'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('compact header preserves geometry and independent callbacks', (
+    tester,
+  ) async {
+    final clip = await _buildMidiTrack(_twoSelectableNotes());
+    var closes = 0;
+    var fullscreens = 0;
+    var commits = 0;
+    await tester.pumpWidget(
+      _buildEditor(
+        clip: clip,
+        onClose: () => closes++,
+        onFullscreenChanged: (fullscreen) {
+          expect(fullscreen, isTrue);
+          fullscreens++;
+        },
+        onCommit: ({
+          required notes,
+          required instrumentParams,
+          required instrumentId,
+          required instrumentName,
+        }) async => commits++,
+      ),
+    );
+    await tester.pumpAndSettle();
+    for (final label in [
+      'Piano roll tools',
+      'Zoom out',
+      'Zoom in',
+      'Piano roll help',
+      'Toggle fullscreen',
+      'Close',
+    ]) {
+      final control = find.ancestor(
+        of: controlWithLabel(label),
+        matching: find.byType(PianoRollControl),
+      );
+      expect(tester.getSize(control), const Size(28, 28));
+      final icon = find.descendant(of: control, matching: find.byType(Icon));
+      expect(tester.widget<Icon>(icon).size, 17);
+    }
+    await tester.tap(controlWithLabel('Toggle fullscreen'));
+    await tester.pumpAndSettle();
+    expect(fullscreens, 1);
+    await tester.tap(controlWithLabel('Close'));
+    await tester.pumpAndSettle();
+    expect(closes, 1);
+    expect(commits, 0);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('tools select all and compact tray keep editing callbacks', (
+    tester,
+  ) async {
+    final clip = await _buildMidiTrack(_twoSelectableNotes());
+    var commits = 0;
+    List<MidiNote>? committed;
+    await tester.pumpWidget(
+      _buildEditor(
+        clip: clip,
+        onCommit:
+            ({
+              required notes,
+              required instrumentParams,
+              required instrumentId,
+              required instrumentName,
+            }) async {
+              commits++;
+              committed = notes;
+            },
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(controlWithLabel('Piano roll tools'));
+    await tester.pumpAndSettle();
+    expect(find.text('Piano Roll Tools'), findsOneWidget);
+    await tester.tap(find.text('Select All'));
+    await tester.pumpAndSettle();
+    expect(find.text('Piano Roll Tools'), findsNothing);
+    _expectNotesSelected(tester, selected: true);
+    expect(commits, 0);
+    final copy = find.ancestor(
+      of: controlWithLabel('Copy'),
+      matching: find.byType(PianoRollControl),
+    );
+    expect(tester.getSize(copy), const Size(22, 22));
+    await tester.tap(controlWithLabel('Copy'));
+    await tester.pumpAndSettle();
+    expect(commits, 0);
+    await tester.tap(controlWithLabel('Duplicate'));
+    await tester.pumpAndSettle();
+    expect(commits, 1);
+    expect(committed, hasLength(4));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('recording tools stay disabled and Escape dismisses their menu', (
+    tester,
+  ) async {
+    final clip = await _buildMidiTrack(_twoSelectableNotes());
+    var commits = 0;
+    await tester.pumpWidget(
+      _buildEditor(
+        clip: clip,
+        isRecording: true,
+        onCommit: ({
+          required notes,
+          required instrumentParams,
+          required instrumentId,
+          required instrumentName,
+        }) async => commits++,
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      controlWithLabel('Finish recording to use piano roll tools'),
+    );
+    await tester.pumpAndSettle();
+    final quantize = find.ancestor(
+      of: find.text('Quantize All Notes'),
+      matching: find.byType(PianoRollControl),
+    );
+    expect(tester.widget<PianoRollControl>(quantize).onTap, isNull);
+    await tester.tap(find.text('Quantize All Notes'));
+    await tester.pumpAndSettle();
+    expect(find.text('Piano Roll Tools'), findsOneWidget);
+    expect(commits, 0);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text('Piano Roll Tools'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('reduced motion switches piano tabs immediately and updates its controller', (tester) async {
+    final clip = await _buildMidiTrack(const <MidiNote>[]);
+    var reducedMotion = false;
+    var requestedTab = 0;
+    var revision = 0;
+    late StateSetter rebuild;
+    await tester.pumpWidget(StatefulBuilder(builder: (context, setState) {
+      rebuild = setState;
+      return _buildEditor(
+        clip: clip,
+        reducedMotion: reducedMotion,
+        initialTab: requestedTab,
+        tabRequestRevision: revision,
+        onCommit: ({required notes, required instrumentParams,
+          required instrumentId, required instrumentName}) async {},
+      );
+    }));
+    await tester.pump();
+    expect(tester.widget<TabBar>(find.byType(TabBar)).controller!.animationDuration,
+      kTabScrollDuration);
+    rebuild(() => reducedMotion = true);
+    await tester.pump();
+    await tester.tap(find.text('Sequencer'));
+    await tester.pump();
+    var controller = tester.widget<TabBar>(find.byType(TabBar)).controller!;
+    expect(controller.animationDuration, Duration.zero);
+    expect(controller.index, 1);
+    expect(controller.indexIsChanging, isFalse);
+    rebuild(() { requestedTab = 2; revision++; });
+    await tester.pump();
+    controller = tester.widget<TabBar>(find.byType(TabBar)).controller!;
+    expect(controller.index, 2);
+    expect(controller.indexIsChanging, isFalse);
+    rebuild(() => reducedMotion = false);
+    await tester.pump();
+    controller = tester.widget<TabBar>(find.byType(TabBar)).controller!;
+    expect(controller.index, 2);
+    expect(controller.animationDuration, kTabScrollDuration);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('supports direct instrument-tab requests', (tester) async {
     final clip = await _buildMidiTrack(const <MidiNote>[]);
     var requestedTab = 2;
@@ -1054,7 +1461,7 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 120));
 
-    await tester.tap(find.byTooltip('Zoom in').first);
+    await tester.tap(controlWithLabel('Zoom in').first);
     await tester.pump(const Duration(milliseconds: 120));
 
     final noteFinder = find.byKey(const ValueKey<String>('piano_note_a'));
@@ -1094,7 +1501,7 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 120));
 
-    final zoomIn = find.byTooltip('Zoom in').first;
+    final zoomIn = controlWithLabel('Zoom in').first;
     for (var i = 0; i < 18; i++) {
       await tester.tap(zoomIn);
       await tester.pump();
@@ -1144,7 +1551,7 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 120));
 
-    await tester.tap(find.byTooltip('Zoom in').first);
+    await tester.tap(controlWithLabel('Zoom in').first);
     await tester.pump(const Duration(milliseconds: 120));
 
     final noteFinder = find.byKey(const ValueKey<String>('piano_note_a'));
@@ -1179,7 +1586,7 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 120));
 
-    final zoomIn = find.byTooltip('Zoom in').first;
+    final zoomIn = controlWithLabel('Zoom in').first;
     for (var i = 0; i < 18; i++) {
       await tester.tap(zoomIn);
       await tester.pump();
@@ -2847,6 +3254,158 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(tester.widget<GestureDetector>(hiddenStep), isNot(same(stepBefore)));
+  });
+
+  testWidgets(
+    'sequencer lane auditions without commits and recording blocks edits',
+    (tester) async {
+      final clip = await _buildMidiTrack(
+        [
+          MidiNote(
+            id: 'kick',
+            pitch: 36,
+            startBeat: 0,
+            lengthBeats: .25,
+            velocity: .73,
+          ),
+        ],
+        instrumentId: 'mixroom.drum_test',
+        instrumentName: 'Test Drum Kit',
+      );
+      var commits = 0;
+      final pressed = <int>[];
+      final released = <int>[];
+      final auditions = <int>[];
+      Future<void> mount({bool recording = false}) async {
+        await tester.pumpWidget(
+          _buildEditor(
+            clip: clip,
+            initialTab: 1,
+            isRecording: recording,
+            reducedMotion: true,
+            onPreviewNote: (pitch, velocity) async {
+              auditions.add(pitch);
+            },
+            onKeyboardNoteDown: (clip, pitch, velocity, {startBeat}) async {
+              pressed.add(pitch);
+            },
+            onKeyboardNoteUp: (clip, pitch) async {
+              released.add(pitch);
+            },
+            onCommit:
+                ({
+                  required List<MidiNote> notes,
+                  required Map<String, double> instrumentParams,
+                  required String instrumentId,
+                  required String instrumentName,
+                }) async {
+                  commits++;
+                },
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 200));
+      }
+
+      await mount();
+      final lane = find.byKey(const ValueKey<String>('sequencer_lane_38'));
+      expect(
+        tester.getSize(lane).height,
+        44,
+      ); // original 52px row minus 8px padding
+      await tester.tap(lane);
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(tester.widget<PianoRollControl>(lane).selected, isTrue);
+      expect(auditions, [38]);
+      // Lane audition must not enter the keyboard-recording path.
+      expect(pressed, isEmpty);
+      expect(released, isEmpty);
+      expect(commits, 0);
+      final step = find.byKey(const ValueKey<String>('sequencer_step_38_1'));
+      final pad =
+          tester.widget<GestureDetector>(step).child! as AnimatedContainer;
+      expect(pad.duration, Duration.zero);
+      expect((pad.decoration! as BoxDecoration).boxShadow, isNull);
+      expect(tester.getSize(step).height, 44);
+      await mount(recording: true);
+      expect(tester.widget<PianoRollControl>(lane).onTap, isNull);
+      expect(tester.widget<GestureDetector>(step).onTap, isNull);
+      await tester.tap(lane);
+      await tester.tap(step);
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(auditions, [38]);
+      expect(pressed, isEmpty);
+      expect(commits, 0);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('sequencer toggles preserve velocity and other pitches', (
+    tester,
+  ) async {
+    final clip = await _buildMidiTrack(
+      [
+        MidiNote(
+          id: 'kick',
+          pitch: 36,
+          startBeat: 0,
+          lengthBeats: .25,
+          velocity: .73,
+        ),
+        MidiNote(
+          id: 'snare',
+          pitch: 38,
+          startBeat: .5,
+          lengthBeats: .25,
+          velocity: .61,
+        ),
+      ],
+      instrumentId: 'mixroom.drum_test',
+      instrumentName: 'Test Drum Kit',
+    );
+    var commits = 0;
+    List<MidiNote> result = [];
+    await tester.pumpWidget(
+      _buildEditor(
+        clip: clip,
+        initialTab: 1,
+        onCommit:
+            ({
+              required List<MidiNote> notes,
+              required Map<String, double> instrumentParams,
+              required String instrumentId,
+              required String instrumentName,
+            }) async {
+              commits++;
+              result = notes.map((note) => note.copy()).toList();
+            },
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.tap(find.byKey(const ValueKey<String>('sequencer_step_36_1')));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(commits, 1);
+    expect(
+      result.where((note) => note.pitch == 36).map((note) => note.velocity),
+      [.73, .73],
+    );
+    expect(result.singleWhere((note) => note.pitch == 38).velocity, .61);
+    final pad =
+        tester
+                .widget<GestureDetector>(
+                  find.byKey(const ValueKey<String>('sequencer_step_36_1')),
+                )
+                .child!
+            as AnimatedContainer;
+    expect(
+      (pad.decoration! as BoxDecoration).color,
+      const Color.fromRGBO(244, 244, 244, .80),
+    );
+    await tester.tap(find.byKey(const ValueKey<String>('sequencer_step_36_1')));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(commits, 2);
+    expect(result, hasLength(2));
+    expect(result.map((note) => note.id), containsAll(['kick', 'snare']));
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('sequencer tab opens and commits step edits', (tester) async {

@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:mixroom/helpers/app_popup.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:mixroom/l10n/l10n.dart';
@@ -69,7 +70,7 @@ class _FeedbackSheetState extends State<_FeedbackSheet> {
     final message = FeedbackTextSanitizer.sanitize(_messageController.text);
     if (message.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
+        buildAppSnackBar(
           content: Text(
             L10n.translate(
               context,

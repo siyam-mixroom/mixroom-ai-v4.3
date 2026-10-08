@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mixroom/helpers/tablet_daw_panel_layout.dart';
+import 'package:mixroom/widgets/editor_bottom_ui.dart';
 
 void main() {
   testWidgets('wide bottom row centers the capped chat bar in the button gap', (
@@ -74,7 +75,11 @@ void main() {
         'Rect _displayedBottomChatBarRectForOverlay',
       );
       final expand = editor.substring(expandStart, expandEnd);
-      expect(expand, contains('baseRect.left'));
+      expect(expand, contains('editorExpandedChatBarRect('));
+      expect(expand, contains('baseRect: baseRect'));
+      expect(expand, contains('maxWidth: maxWidth'));
+      expect(expand, contains('_kDesktopDawChatBarMaxWidth'));
+      expect(expand, contains('mixRect.left - 10.0'));
       expect(
         editor.contains('_topPopupAnchorRect(_bottomChatBarAnchorKey)'),
         isTrue,
@@ -180,12 +185,9 @@ Rect _expandedChatBarRect({
   );
   const rightMargin = 16.0;
   final availableRight = math.max(baseRect.right, stackWidth - rightMargin);
-  final targetRight = math.min(availableRight, baseRect.left + maxWidth);
-  final targetWidth = math.max(baseRect.width, targetRight - baseRect.left);
-  return Rect.fromLTWH(
-    baseRect.left,
-    baseRect.top,
-    targetWidth,
-    baseRect.height,
+  return editorExpandedChatBarRect(
+    baseRect: baseRect,
+    availableRight: availableRight,
+    maxWidth: maxWidth,
   );
 }

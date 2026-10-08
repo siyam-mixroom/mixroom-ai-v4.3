@@ -2,6 +2,76 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mixroom/helpers/video_sequencer_engine.dart';
 
 void main() {
+  test('playback keeps legacy notifications without content revisions', () {
+    final engine = VideoSequencerEngine();
+    engine.addClip(
+      type: SequencerTrackType.video,
+      sourcePath: '/tmp/test.mp4',
+      label: 'test',
+      sourceDuration: const Duration(seconds: 10),
+    );
+    final revision = engine.contentRevision;
+    var legacyCalls = 0, clockCalls = 0;
+    engine.addListener(() => legacyCalls++);
+    engine.playheadChanges.addListener(() => clockCalls++);
+    engine.play();
+    for (var i = 0; i < 90; i++) {
+      engine.advanceBy(const Duration(milliseconds: 33));
+    }
+    engine.pause();
+    expect(legacyCalls, 92);
+    expect(clockCalls, 90);
+    expect(engine.contentRevision, revision);
+    expect(engine.toSnapshot().playheadMs, 2970);
+    expect(engine.playheadChanges.value, engine.playhead);
+    engine.seek(const Duration(seconds: 2));
+    engine.restart();
+    expect(engine.contentRevision, revision);
+    expect(engine.playheadChanges.value, Duration.zero);
+    expect(legacyCalls, 94);
+    engine.dispose();
+  });
+
+  test('content revisions distinguish edits from selection and zoom', () {
+    final engine = VideoSequencerEngine();
+    final clip = engine.addClip(
+      type: SequencerTrackType.audio,
+      sourcePath: '/tmp/test.wav',
+      label: 'test',
+      sourceDuration: const Duration(seconds: 1),
+    );
+    final revision = engine.contentRevision;
+    engine.setSelectedClip(clip.id);
+    engine.setPixelsPerSecond(180);
+    expect(engine.contentRevision, revision);
+    engine.setClipVolume(clip.id, .5);
+    expect(engine.contentRevision, revision + 1);
+    engine.setClipVolume(clip.id, .5);
+    expect(engine.contentRevision, revision + 1);
+    engine.removeClip(clip.id);
+    expect(engine.contentRevision, revision + 2);
+    engine.dispose();
+  });
+
+  test('playhead notifier starts at restored position and publishes end', () {
+    final original = VideoSequencerEngine();
+    original.addClip(
+      type: SequencerTrackType.video,
+      sourcePath: '/tmp/test.mp4',
+      label: 'test',
+      sourceDuration: const Duration(seconds: 1),
+    );
+    original.seek(const Duration(milliseconds: 500));
+    final restored = VideoSequencerEngine(initial: original.toSnapshot());
+    expect(restored.playheadChanges.value, const Duration(milliseconds: 500));
+    restored.play();
+    restored.advanceBy(const Duration(seconds: 1));
+    expect(restored.isPlaying, isFalse);
+    expect(restored.playheadChanges.value, const Duration(seconds: 1));
+    original.dispose();
+    restored.dispose();
+  });
+
   group('VideoSequencerEngine user actions', () {
     test('starts with one video track and one audio track', () {
       final engine = VideoSequencerEngine();
@@ -146,39 +216,41 @@ void main() {
       );
     });
 
-    test('transition requires same-track adjacency and sanitizes after move',
-        () {
-      final engine = VideoSequencerEngine();
-      final left = engine.addClip(
-        type: SequencerTrackType.video,
-        sourcePath: '/tmp/v1.mp4',
-        label: 'left',
-        sourceDuration: const Duration(seconds: 4),
-      );
-      final right = engine.addClip(
-        type: SequencerTrackType.video,
-        sourcePath: '/tmp/v2.mp4',
-        label: 'right',
-        sourceDuration: const Duration(seconds: 4),
-      );
+    test(
+      'transition requires same-track adjacency and sanitizes after move',
+      () {
+        final engine = VideoSequencerEngine();
+        final left = engine.addClip(
+          type: SequencerTrackType.video,
+          sourcePath: '/tmp/v1.mp4',
+          label: 'left',
+          sourceDuration: const Duration(seconds: 4),
+        );
+        final right = engine.addClip(
+          type: SequencerTrackType.video,
+          sourcePath: '/tmp/v2.mp4',
+          label: 'right',
+          sourceDuration: const Duration(seconds: 4),
+        );
 
-      final transition = engine.addOrUpdateTransition(
-        fromClipId: left.id,
-        toClipId: right.id,
-      );
-      expect(transition, isNotNull);
+        final transition = engine.addOrUpdateTransition(
+          fromClipId: left.id,
+          toClipId: right.id,
+        );
+        expect(transition, isNotNull);
 
-      final secondVideo = engine.addTrack(SequencerTrackType.video);
-      final moved = engine.moveClipToTrack(right.id, secondVideo.id);
-      expect(moved, isTrue);
-      expect(engine.transitionBetweenClips(left.id, right.id), isNull);
+        final secondVideo = engine.addTrack(SequencerTrackType.video);
+        final moved = engine.moveClipToTrack(right.id, secondVideo.id);
+        expect(moved, isTrue);
+        expect(engine.transitionBetweenClips(left.id, right.id), isNull);
 
-      final cannotAddCrossTrack = engine.addOrUpdateTransition(
-        fromClipId: left.id,
-        toClipId: right.id,
-      );
-      expect(cannotAddCrossTrack, isNull);
-    });
+        final cannotAddCrossTrack = engine.addOrUpdateTransition(
+          fromClipId: left.id,
+          toClipId: right.id,
+        );
+        expect(cannotAddCrossTrack, isNull);
+      },
+    );
 
     test('clipAtPlayhead picks top-most video track on overlap', () {
       final engine = VideoSequencerEngine();
@@ -260,8 +332,10 @@ void main() {
       engine.setTrackMuted(engine.audioTrack.id, true);
 
       final restored = VideoSequencerEngine(initial: engine.toSnapshot());
-      final restoredV2 = restored.tracks
-          .firstWhere((t) => t.id == v2.id, orElse: () => restored.videoTrack);
+      final restoredV2 = restored.tracks.firstWhere(
+        (t) => t.id == v2.id,
+        orElse: () => restored.videoTrack,
+      );
       final restoredAudio = restored.audioTrack;
 
       expect(restoredV2.solo, isTrue);

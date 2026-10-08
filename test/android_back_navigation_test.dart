@@ -169,8 +169,8 @@ void main() {
 
 Finder _pillButton(String label) {
   return find.byWidgetPredicate(
-    (widget) => widget is MixroomPillButton && widget.label == label,
-    description: 'MixroomPillButton labeled "$label"',
+    (widget) => widget is MixroomGlassPillButton && widget.label == label,
+    description: 'MixroomGlassPillButton labeled "$label"',
   );
 }
 

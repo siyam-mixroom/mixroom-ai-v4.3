@@ -2,13 +2,14 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'support/control_finders.dart';
 import 'package:mixroom/helpers/auth_service.dart';
 import 'package:mixroom/l10n/l10n.dart';
 import 'package:mixroom/providers/locale_provider.dart';
 import 'package:mixroom/screens/login.dart';
 import 'package:mixroom/widgets/app_shell_figma.dart';
 import 'package:mixroom/widgets/auth_figma_shell.dart';
-import 'package:mixroom/widgets/mixroom_animated_atmosphere.dart';
+import 'package:mixroom/helpers/platform_capabilities.dart';
 import 'package:provider/provider.dart';
 import 'package:provider/single_child_widget.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -20,9 +21,11 @@ void main() {
     SharedPreferences.setMockInitialValues(<String, Object>{});
   });
 
-  testWidgets('desktop sign-in keeps native SSO controls and fits',
-      (tester) async {
+  testWidgets('desktop sign-in keeps native SSO controls and fits', (
+    tester,
+  ) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    PlatformCapabilities.debugResetForCurrentPlatform();
     try {
       await _pumpDesktopApp(
         tester,
@@ -34,29 +37,48 @@ void main() {
         child: const LoginScreen(),
       );
 
-      expect(find.byType(MixroomAuthDesktopHero), findsOneWidget);
-      expect(_semanticButton('Continue with Google'), findsOneWidget);
-      expect(_semanticButton('Continue with Apple'), findsOneWidget);
-      expect(_semanticButton('Continue with Kakao'), findsOneWidget);
+      expect(find.byType(MixroomBrandLockup), findsOneWidget);
+      for (final label in [
+        'Continue with Google',
+        'Continue with Apple',
+        'Continue with Kakao',
+      ]) {
+        expect(
+          find.byWidgetPredicate(
+            (widget) =>
+                widget is MixroomSocialIconButton &&
+                widget.semanticLabel == label,
+          ),
+          findsOneWidget,
+        );
+      }
       expect(find.text('Or continue with'), findsOneWidget);
       expect(find.text('Create account'), findsOneWidget);
 
-      final atmosphere = tester.widget<MixroomAnimatedAtmosphere>(
-        find.descendant(
-          of: find.byType(MixroomAuthBackground),
-          matching: find.byType(MixroomAnimatedAtmosphere),
-        ),
+      final background = tester.widget<Image>(
+        find
+            .descendant(
+              of: find.byType(MixroomAuthBackground),
+              matching: find.byType(Image),
+            )
+            .first,
       );
-      expect(atmosphere.particleOpacity, greaterThan(0));
+      expect(
+        (background.image as AssetImage).assetName,
+        kMixroomDesktopAuthBackgroundAsset,
+      );
+      expect(background.fit, BoxFit.cover);
 
       expect(tester.takeException(), isNull);
     } finally {
       debugDefaultTargetPlatformOverride = null;
+      PlatformCapabilities.debugResetForCurrentPlatform();
     }
   });
 
-  testWidgets('desktop shell titlebar and rail align without home particles',
-      (tester) async {
+  testWidgets('desktop shell titlebar and rail align without home particles', (
+    tester,
+  ) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
     try {
       await _pumpDesktopApp(
@@ -85,12 +107,12 @@ void main() {
         ),
       );
 
-      expect(find.text('Desktop'), findsOneWidget);
-      expect(find.byTooltip('Home'), findsOneWidget);
-      expect(find.byTooltip('Platform'), findsNothing);
-      expect(find.byTooltip('Projects'), findsOneWidget);
-      expect(find.byTooltip('Account'), findsOneWidget);
-      expect(find.byTooltip('New Project'), findsOneWidget);
+      expect(find.byType(MixroomDesktopTitleBar), findsOneWidget);
+      expect(controlWithLabel('Home'), findsOneWidget);
+      expect(controlWithLabel('Platform'), findsNothing);
+      expect(controlWithLabel('Projects'), findsOneWidget);
+      expect(controlWithLabel('Account'), findsOneWidget);
+      expect(controlWithLabel('New Project'), findsOneWidget);
 
       expect(
         tester.getSize(find.byType(MixroomDesktopTitleBar)).height,
@@ -101,15 +123,10 @@ void main() {
         kMixroomDesktopRailWidth,
       );
 
-      final atmosphere = tester.widget<MixroomAnimatedAtmosphere>(
-        find.descendant(
-          of: find.byType(MixroomShellBackground),
-          matching: find.byType(MixroomAnimatedAtmosphere),
-        ),
-      );
-      expect(atmosphere.reactive, isTrue);
-      expect(atmosphere.particleOpacity, 0);
-      expect(atmosphere.waveOpacity, greaterThan(0));
+      expect(find.byType(MixroomShellBackground), findsOneWidget);
+      final railRect = tester.getRect(find.byType(MixroomMainSideRail));
+      expect(railRect.top, greaterThanOrEqualTo(kMixroomDesktopTitleBarHeight));
+      expect(railRect.bottom, lessThanOrEqualTo(788));
 
       expect(tester.takeException(), isNull);
     } finally {
@@ -133,13 +150,6 @@ void main() {
     expect(selectedTab, MixroomMainTab.platform);
     expect(tester.takeException(), isNull);
   });
-}
-
-Finder _semanticButton(String label) {
-  return find.byWidgetPredicate(
-    (widget) => widget is Semantics && widget.properties.label == label,
-    description: 'Semantics button labeled "$label"',
-  );
 }
 
 Future<void> _pumpDesktopApp(
@@ -171,12 +181,7 @@ Future<void> _pumpDesktopApp(
               GlobalWidgetsLocalizations.delegate,
               GlobalCupertinoLocalizations.delegate,
             ],
-            home: Scaffold(
-              body: TickerMode(
-                enabled: false,
-                child: child,
-              ),
-            ),
+            home: Scaffold(body: TickerMode(enabled: false, child: child)),
           );
         },
       ),

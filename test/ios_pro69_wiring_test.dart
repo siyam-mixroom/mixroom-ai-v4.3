@@ -55,6 +55,12 @@ void main() {
       );
       expect(controls, contains("Platform.isIOS ? 'ios' : 'macos'"));
       expect(controls, contains("L10n.translate(context, 'Unavailable')"));
+      // Non-macOS platforms (including iOS) stay read-only. macOS also
+      // stays read-only while following its output device's sample rate.
+      final iosReadOnly = controls.indexOf('if (!Platform.isMacOS ||');
+      final dropdown = controls.indexOf('EditorPopupDropdown<int>');
+      expect(iosReadOnly, isNonNegative);
+      expect(dropdown, greaterThan(iosReadOnly));
       expect(controls, contains('InputDecorator('));
       expect(controls, contains('_buildUseMacSampleRateSwitch'));
       expect(controls, contains('_useMacSampleRate'));
@@ -68,7 +74,7 @@ void main() {
       );
       final useMacSwitch = controls.indexOf('_buildUseMacSampleRateSwitch');
       final bufferDropdown = controls.lastIndexOf(
-        'DropdownButtonFormField<int>',
+        'EditorPopupDropdown<int>',
       );
       expect(sampleRate, isNonNegative);
       expect(useMacSwitch, isNonNegative);

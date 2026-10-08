@@ -5,6 +5,311 @@ import 'package:mixroom/screens/audio_editor.dart';
 import 'package:mixroom/screens/audio_timeline_pro.dart';
 
 void main() {
+  test('phone browser keeps its expanded window above the floating dock', () {
+    final source = File('lib/screens/audio_editor.dart').readAsStringSync();
+    final opening = source.substring(
+      source.indexOf('  Future<void> _openSampleBrowser('),
+      source.indexOf('  Future<void> _closeSampleBrowser('),
+    );
+    expect(opening, contains('MediaQuery.sizeOf(context).height < 480'));
+    expect(opening, contains('_sampleBrowserExpanded = true;'));
+    final windows = source.substring(
+      source.indexOf('  Widget _buildHoistedFloatingEditorWindows('),
+      source.indexOf('  Widget _buildToolbarPill('),
+    );
+    expect(windows, contains('!usesTabletDawLayout && !_sampleBrowserVisible'));
+    expect(windows, contains('top: _sampleBrowserExpanded ? 0.0 : samplePanelTop'));
+    expect(windows, contains('bottom: _sampleBrowserExpanded ? 0.0 : samplePanelBottom'));
+    expect(windows, contains('ignoringPointersListenable: _sampleDragPassThrough'));
+    expect(windows, contains('retractForSampleDrag: true'));
+    expect(windows, contains('if (_showPianoRoll && usesTabletDawLayout)'));
+    expect(source.lastIndexOf('_buildHoistedFloatingEditorWindows('),
+        greaterThan(source.lastIndexOf('_buildBottomChatAndTransport(')));
+  });
+
+  test('phone history stays within space above its lifted keyboard input', () {
+    final source = File('lib/screens/audio_editor.dart').readAsStringSync();
+    final history = source.substring(
+      source.indexOf('  Widget _buildAnchoredChatHistoryOverlay()'),
+      source.indexOf('    final canClearChatHistory =',
+          source.indexOf('  Widget _buildAnchoredChatHistoryOverlay()')),
+    );
+    expect(history, contains('final phoneChatHistoryAvailableHeight = math.max('));
+    expect(history, contains('chatHistoryBaseBottom - keyboardLift - 8.0'));
+    expect(history, contains(
+        'math.min(defaultChatHistoryHeight, phoneChatHistoryAvailableHeight)'));
+    // The existing desktop/tablet resizing branch must not be replaced.
+    expect(history, contains('final chatHistoryHeight = resizableChatHistory'));
+    expect(history, contains('.clamp(chatHistoryMinHeight, chatHistoryMaxHeight)'));
+  });
+
+  test(
+    'covered editor leaves shortcuts to the active route after MIDI release',
+    () {
+      final source = File('lib/screens/audio_editor.dart').readAsStringSync();
+      final handler = source.substring(
+        source.indexOf('  bool _handleMacEditorKeyEvent(KeyEvent event)'),
+        source.indexOf(
+          '  @override\n  void initState()',
+          source.indexOf('  bool _handleMacEditorKeyEvent(KeyEvent event)'),
+        ),
+      );
+      final routeGuard = handler.indexOf(
+        'if (ModalRoute.of(context)?.isCurrent != true) return false;',
+      );
+      expect(
+        routeGuard,
+        greaterThan(handler.indexOf('_dispatchDesktopMidiNoteUp(key)')),
+      );
+      expect(
+        routeGuard,
+        lessThan(handler.indexOf('if (!_editorSessionReady)')),
+      );
+      expect(
+        routeGuard,
+        lessThan(handler.indexOf('_handleDesktopTopPopupEscape(event)')),
+      );
+      expect(
+        handler.indexOf('focusedRoute != ModalRoute.of(context)'),
+        lessThan(handler.indexOf('_handleDesktopTopPopupEscape(event)')),
+      );
+    },
+  );
+
+  test('editor notices share feedback glass without changing timing or dock layout', () {
+    final source = File('lib/screens/audio_editor.dart').readAsStringSync();
+    final notice = source.substring(
+      source.indexOf('  void _showSmallNotice(String message)'),
+      source.indexOf('  void _projectLoadTrace('),
+    );
+    expect(
+      notice,
+      contains('_insertAssistantActionNoticeSystemText(message);'),
+    );
+    expect(notice, contains('_localizedNoticeMessage(message)'));
+    expect(notice, contains('messenger.hideCurrentSnackBar();'));
+    expect(notice, contains('duration: const Duration(seconds: 2)'));
+    expect(notice, contains('content: AppSnackBarContent('));
+    expect(notice, contains('buildAppSnackBar('));
+    final shared = File('lib/helpers/app_popup.dart').readAsStringSync();
+    expect(shared, contains('shape: const RoundedRectangleBorder()'));
+    expect(shared, contains('backgroundColor: Colors.transparent'));
+    expect(notice, isNot(contains('BackdropFilter')));
+    expect(notice, isNot(contains('margin:')));
+    final undoRedo = source.substring(
+      source.indexOf('  Future<void> _performEditorUndo()'),
+      source.indexOf('  void _showUndoHistorySheet()'),
+    );
+    expect('content: AppSnackBarContent('.allMatches(undoRedo).length, 2);
+    expect('Duration(milliseconds: 1200)'.allMatches(undoRedo).length, 2);
+    expect(undoRedo, contains('_undoManager.undo()'));
+    expect(undoRedo, contains('_undoManager.redo()'));
+    expect(undoRedo, contains('await _persistUndoHistory();'));
+    expect(source, contains('insetPadding: EdgeInsets.fromLTRB('));
+    expect(source, contains('snackBottomInset,'));
+  });
+
+  test(
+    'Settings refresh retains cached route fields without enabling stale edits',
+    () {
+      final source = File('lib/screens/audio_editor.dart').readAsStringSync();
+      final channel = source.substring(
+        source.indexOf('  Widget _buildInputChannelRouteSelector()'),
+        source.indexOf('  Widget _buildDawAudioEngineSettingsControls()'),
+      );
+      expect(channel, contains('final status = !_macInputCapabilitiesLoaded'));
+      expect(
+        channel,
+        isNot(contains('_loadingDevices || !_macInputCapabilitiesLoaded')),
+      );
+      expect(channel, contains('_macInputCapabilitiesFailed'));
+      expect(channel, contains('_macV2InputSelectionEnabled &&'));
+      final output = source.substring(
+        source.indexOf('  Widget _buildOutputSelector()'),
+        source.indexOf('  String _currentOutputRouteLabel()'),
+      );
+      expect(output, contains('final hasMacV2Snapshot ='));
+      expect(output, contains('Platform.isMacOS &&'));
+      expect(output, contains('_isBluetoothV2Session &&'));
+      expect(output, contains('_macInputCapabilitiesLoaded;'));
+      expect(output, contains('if (_loadingDevices && !hasMacV2Snapshot)'));
+      expect(output, contains('onChanged: outputSelectionEnabled'));
+      final guards = source.substring(
+        source.indexOf('  bool get _macV2OutputSelectionEnabled'),
+        source.indexOf('  Future<void> _loadMacV2AudioDevices()'),
+      );
+      expect('return !_loadingDevices'.allMatches(guards).length, 2);
+      final refresh = source.substring(
+        source.indexOf('  Future<void> _drainMacInputRefresh()'),
+        source.indexOf('  MacInputChannelOption get _macSelectedInputChannels'),
+      );
+      expect(refresh, contains('JuceAudioEngine.getInputDeviceInfos('));
+      expect(refresh, contains('JuceAudioEngine.getOutputDevices()'));
+      expect(refresh, contains('JuceAudioEngine.getAudioRouteSnapshotV2()'));
+      expect(refresh, contains('_macInputCapabilitiesFailed = true;'));
+      expect(refresh, contains('_numInputChannels = 0;'));
+    },
+  );
+
+  test('popup lifecycle refreshes the content owner and clears local Settings updates', () {
+    final source = File('lib/screens/audio_editor.dart').readAsStringSync();
+    final toggle = source.substring(
+      source.indexOf('  bool _toggleTopPopup('),
+      source.indexOf('  void _onTopPopupTapAwayPointerDown('),
+    );
+    final settingsLifecycle = source.substring(
+      source.indexOf('  void _openProjectSettings()'),
+      source.indexOf('  Widget _buildProjectSettingsPopup()'),
+    );
+    expect(toggle, contains('_refreshAudioEditorView(() {'));
+    expect(settingsLifecycle, contains('_refreshAudioEditorView(() {'));
+    expect(
+      '_refreshAudioEditorView(() {'.allMatches(settingsLifecycle).length,
+      2,
+    );
+    expect(settingsLifecycle, contains('await _commitProjectSettingsName();'));
+    final active = source.substring(
+      source.indexOf('  void _setActiveTopPopup('),
+      source.indexOf('  void _setDawPanelVisible('),
+    );
+    expect(active, contains('previousPopup == _TopPopupType.projectSettings'));
+    expect(active, contains('_projectSettingsStateSetter = null;'));
+    final settings = source.substring(
+      source.indexOf('  Widget _buildProjectSettingsPopup()'),
+      source.indexOf('  int get _activePluginRestoreNoticeCount'),
+    );
+    expect(settings, contains('child: StatefulBuilder('));
+    expect(settings, contains('_projectSettingsStateSetter = setPanelState;'));
+    expect(settings, contains('key: _projectSettingsCloseButtonKey'));
+  });
+  test(
+    'Settings and Tempo opt into compact reveal without changing other dialogs',
+    () {
+      final source = File('lib/screens/audio_editor.dart').readAsStringSync();
+      final settings = source.substring(
+        source.indexOf('  Widget _buildProjectSettingsPopup()'),
+        source.indexOf('  int get _activePluginRestoreNoticeCount'),
+      );
+      final tempoStart = source.indexOf('  Widget _buildTempoRollDownPanel()');
+      final tempo = source.substring(
+        tempoStart,
+        source.indexOf('\n  Widget ', tempoStart + 50),
+      );
+      expect(settings, contains('compactMotion: true'));
+      expect(tempo, contains('compactMotion: true'));
+      expect('compactMotion: true'.allMatches(source).length, 2);
+      expect(settings, contains('_projectSettingsDialogKey'));
+      expect(tempo, contains('_tempoRollDownPanelKey'));
+    },
+  );
+  test('both Export button locations use the visibility-based highlight', () {
+    final source = File('lib/screens/audio_editor.dart').readAsStringSync();
+    expect('active: _isTabletExportControlActive'.allMatches(source).length, 2);
+    final getter = source.substring(
+      source.indexOf('  bool get _isTabletExportControlActive'),
+      source.indexOf('  Duration _estimateTransportClockFromSample()'),
+    );
+    expect(getter, contains('panelVisible: !_tabletRightPanelCollapsed'));
+    expect(
+      getter,
+      contains("exportPanelSelected: _tabletRightPanelTab == 'export'"),
+    );
+    expect(getter, contains('_ContainedExportPanelStage.exporting'));
+    expect(getter, isNot(contains('_ContainedExportPanelStage.idle')));
+  });
+  test('top popups stay above toolbar and scrollbar and remain exclusive', () {
+    final source = File('lib/screens/audio_editor.dart').readAsStringSync();
+    final scrollbar = source.lastIndexOf(
+      '_buildTimelineHorizontalScrollbarOverlay(',
+    );
+    final tempo = source.lastIndexOf('_buildTempoRollDownPanel(),');
+    final settings = source.lastIndexOf('_buildProjectSettingsPopup(),');
+    final master = source.lastIndexOf('_buildMasterPopup(),');
+    expect(scrollbar, greaterThan(0));
+    expect(tempo, greaterThan(scrollbar));
+    expect(settings, greaterThan(scrollbar));
+    expect(master, greaterThan(scrollbar));
+    final dock = source.lastIndexOf('_buildBottomChatAndTransport(');
+    final floatingWindows = source.lastIndexOf(
+      '_buildHoistedFloatingEditorWindows(',
+    );
+    expect(tempo, greaterThan(dock));
+    expect(settings, greaterThan(dock));
+    expect(master, greaterThan(dock));
+    expect(settings, greaterThan(floatingWindows));
+    final settingsOpen = source.substring(
+      source.indexOf('  void _openProjectSettings()'),
+      source.indexOf('  Future<void> _closeProjectSettings('),
+    );
+    expect(
+      settingsOpen,
+      contains('_setActiveTopPopup(_TopPopupType.projectSettings)'),
+    );
+    expect(settingsOpen, isNot(contains('_TopPopupType.tempo')));
+  });
+  test('closed tempo popup is unmounted and reopens at the project value', () {
+    final source = File('lib/screens/audio_editor.dart').readAsStringSync();
+    final panel = source.substring(
+      source.indexOf('  Widget _buildTempoRollDownPanel()'),
+      source.indexOf('  Widget _buildTempoRollDownPanel()') + 180,
+    );
+    expect(
+      panel,
+      contains('if (!_showTempoRollDown) return const SizedBox.shrink();'),
+    );
+    final toggle = source.substring(
+      source.indexOf('  bool _toggleTopPopup('),
+      source.indexOf('  void _closeTopPopup('),
+    );
+    expect(toggle, contains('!_tempoPickerController.hasClients'));
+    expect(toggle, contains('initialItem: _tempoPickerItemFor(_tempo)'));
+    expect(toggle, contains('WidgetsBinding.instance.addPostFrameCallback'));
+    expect(toggle, contains('previousController.dispose();'));
+    expect(toggle, isNot(contains('_tempoPickerController.dispose();')));
+    expect(toggle, isNot(contains('_setProjectTempoFromUi(')));
+    final scrollbar = source.substring(
+      source.indexOf('  Widget _buildTimelineHorizontalScrollbarOverlay('),
+      source.indexOf('  Widget _buildTimelineHorizontalScrollbarOverlay(') +
+          2400,
+    );
+    expect(scrollbar, contains("value: '\$semanticPosition%',"));
+    expect(scrollbar, contains('increasedValue:'));
+    expect(scrollbar, contains('decreasedValue:'));
+  });
+  test(
+    'expanded chat respects the Mix control rather than the window edge',
+    () {
+      final source = File('lib/screens/audio_editor.dart').readAsStringSync();
+      final expansion = source.substring(
+        source.indexOf('  Rect _expandedBottomChatBarRect('),
+        source.indexOf('  Rect _displayedBottomChatBarRectForOverlay('),
+      );
+      expect(
+        expansion,
+        contains('_topPopupAnchorRect(_bottomMixButtonAnchorKey)'),
+      );
+      expect(expansion, contains('mixRect.left - 10.0'));
+      expect(expansion, contains('editorExpandedChatBarRect('));
+      expect(expansion, contains('maxWidth: maxWidth'));
+      expect(expansion, contains('_kDesktopDawChatBarMaxWidth'));
+      expect(expansion, isNot(contains('stackSize.width - rightMargin')));
+      expect(source, contains('key: _bottomMixButtonAnchorKey,'));
+      expect(source, contains('anchoredChatBarRect.width < 480.0'));
+      final bottomRow = source.substring(
+        source.indexOf('  Widget _buildTabletDesktopBottomControlRow('),
+        source.indexOf('  Widget _buildTabletDesktopUndoRedoPill('),
+      );
+      expect(bottomRow, contains('maxWidth: chatMaxWidth'));
+      expect(bottomRow, contains('alignment: Alignment.center'));
+      expect(bottomRow, contains('key: _bottomChatBarAnchorKey,'));
+      final history = source.substring(
+        source.indexOf('    final rawChatBarRect = alignToChatBar'),
+        source.indexOf('    final rawChatBarRect = alignToChatBar') + 4700,
+      );
+      expect(history, contains('anchoredChatBarRect.left'));
+      expect(history, contains('stackSize.width - anchoredChatBarRect.right'));
+    },
+  );
   group('large project loading safety', () {
     test('editor initialization always clears the loading overlay', () {
       final source = File('lib/screens/audio_editor.dart').readAsStringSync();
@@ -465,6 +770,21 @@ void main() {
   });
 
   group('row grouping safety', () {
+    test('system Back dismisses top popups before editor exit', () {
+      final source = File('lib/screens/audio_editor.dart').readAsStringSync();
+      final start = source.indexOf('return WillPopScope(');
+      final end = source.indexOf('child: RepaintBoundary(', start);
+      expect(start, greaterThanOrEqualTo(0));
+      expect(end, greaterThan(start));
+      final handler = source.substring(start, end);
+      expect(handler, contains('_activeTopPopup != _TopPopupType.none'));
+      expect(handler, contains('_closeTopPopup();\n              return false;'));
+      expect(
+        handler.indexOf('_closeTopPopup();'),
+        lessThan(handler.indexOf('await _handleBackPressed();')),
+      );
+    });
+
     test('mobile back cancels grouping before editor exit work begins', () {
       final source = File('lib/screens/audio_editor.dart').readAsStringSync();
       final backStart = source.indexOf('Future<void> _handleBackPressed()');

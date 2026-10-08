@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:mixroom/l10n/l10n.dart';
 
+import 'editor_track_ui.dart';
+
 class DawMobileRowGroupingActions extends StatelessWidget {
   const DawMobileRowGroupingActions({
     super.key,
@@ -69,26 +71,13 @@ class DawMobileRowGroupingActions extends StatelessWidget {
                     ),
                     if (badgeLabel != null) ...[
                       const SizedBox(width: 7),
-                      Container(
-                        constraints: const BoxConstraints(minWidth: 22),
+                      EditorGroupingCountBadge(
+                        label: badgeLabel,
+                        active: enabled,
+                        minWidth: 22,
                         height: 22,
-                        padding: const EdgeInsets.symmetric(horizontal: 6),
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: Colors.white.withValues(
-                            alpha: enabled ? 0.20 : 0.10,
-                          ),
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Text(
-                          badgeLabel,
-                          style: TextStyle(
-                            fontFamily: 'Pretendard',
-                            color: contentColor,
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
+                        horizontalPadding: 6,
+                        fontSize: 11,
                       ),
                     ],
                   ],

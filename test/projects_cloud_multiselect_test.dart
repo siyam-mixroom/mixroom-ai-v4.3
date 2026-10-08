@@ -2,8 +2,10 @@ import 'dart:io';
 import 'dart:ui' show Tristate;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:mixroom/helpers/auth_service.dart';
 import 'package:mixroom/helpers/cloud_project_service.dart';
 import 'package:mixroom/helpers/cognito_auth_client.dart';
@@ -15,6 +17,7 @@ import 'package:mixroom/models/entitlement_models.dart';
 import 'package:mixroom/providers/locale_provider.dart';
 import 'package:mixroom/screens/projects.dart';
 import 'package:mixroom/widgets/app_shell_figma.dart';
+import 'package:mixroom/widgets/editor_window_drag_exclusion.dart';
 import 'package:provider/provider.dart';
 import 'package:provider/single_child_widget.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -39,6 +42,280 @@ void main() {
     if (projectRoot.existsSync()) {
       projectRoot.deleteSync(recursive: true);
     }
+  });
+
+  testWidgets('phone local-only Library renders when Cloud is disabled', (
+    tester,
+  ) async {
+    final service = _FakeCloudProjectService([]);
+    addTearDown(service.close);
+    await _pumpProjects(
+      tester,
+      service,
+      size: const Size(390, 844),
+      entitlement: _FakeEntitlementService(
+        service.snapshot,
+        cloudProjectsEnabled: false,
+      ),
+    );
+    expect(find.text('On Device'), findsOneWidget);
+    expect(find.text('Cloud'), findsNothing);
+    expect(find.text('Demo Projects'), findsNothing);
+    expect(find.byKey(const ValueKey('project-tools-button')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('projects_selection_toggle')),
+      findsOneWidget,
+    );
+    expect(service.listProjectsCalls, 0);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+    'Library toolbar and sort menu stay out of native window dragging',
+    (tester) async {
+      const channel = MethodChannel('mixroom/editor_window_controls');
+      final calls = <MethodCall>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+        call,
+      ) async {
+        calls.add(call);
+        return null;
+      });
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          channel,
+          null,
+        );
+      });
+      final service = _FakeCloudProjectService([]);
+      addTearDown(service.close);
+      await _pumpProjects(tester, service, size: const Size(1180, 720));
+      List<Rect> exclusions() =>
+          calls.where((call) => call.method == 'dragExclusions').isEmpty
+          ? []
+          : [
+              for (final item
+                  in calls
+                          .lastWhere((call) => call.method == 'dragExclusions')
+                          .arguments
+                      as List)
+                Rect.fromLTWH(
+                  item['x'],
+                  item['y'],
+                  item['width'],
+                  item['height'],
+                ),
+            ];
+      bool protected(Offset point) =>
+          exclusions().any((rect) => rect.inflate(2).contains(point));
+      final tools = find.byKey(const ValueKey('project-tools-button'));
+      final segments = find.byType(MixroomShellSegmentedControl<int>);
+      final select = find.byKey(const ValueKey('projects_selection_toggle'));
+      for (final target in [tools, segments, select]) {
+        final bounds = tester.getRect(target);
+        expect(bounds.top, lessThan(34));
+        expect(
+          protected(Offset(bounds.center.dx, bounds.top + 4)),
+          isTrue,
+          reason:
+              'The upper part of each control must receive clicks, not drag',
+        );
+      }
+      expect(
+        protected(Offset(tester.getCenter(tools).dx, 4)),
+        isFalse,
+        reason: 'Empty titlebar space still permits native window dragging',
+      );
+      final toolsBounds = tester.getRect(tools);
+      await tester.tapAt(Offset(toolsBounds.center.dx, toolsBounds.top + 4));
+      await _pumpFrames(tester, frames: 20);
+      final menuItem = tester.getRect(
+        find.byKey(const ValueKey('project-sort-recent')),
+      );
+      if (menuItem.top < 34) {
+        expect(
+          protected(Offset(menuItem.center.dx, menuItem.top + 1)),
+          isTrue,
+          reason: 'The expanded sort menu is not empty window chrome',
+        );
+      }
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      final selectBounds = tester.getRect(select);
+      await tester.tapAt(Offset(selectBounds.center.dx, selectBounds.top + 4));
+      await _pumpFrames(tester);
+      expect(
+        find.byKey(const ValueKey('projects_selection_cancel')),
+        findsOneWidget,
+      );
+
+      // Switching to another route must replace, not retain, Library exclusions.
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Stack(
+            children: [
+              Positioned(
+                left: 70,
+                top: 12,
+                child: EditorWindowDragExclusion(
+                  child: SizedBox(width: 40, height: 40),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(exclusions(), [const Rect.fromLTWH(70, 12, 40, 40)]);
+      await _pumpProjects(tester, service, size: const Size(1180, 720));
+      expect(protected(Offset(tester.getCenter(tools).dx, 18)), isTrue);
+      expect(
+        exclusions(),
+        isNot(contains(const Rect.fromLTWH(70, 12, 40, 40))),
+      );
+      expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
+  for (final reduced in [false, true]) {
+    testWidgets(
+      'Project sort and card menus escape and reopen; reduced motion $reduced',
+      (tester) async {
+        final service = _FakeCloudProjectService([
+          _cloudProject('owner-a', ownerUserId: 'user-1'),
+        ]);
+        addTearDown(service.close);
+        await _pumpProjects(tester, service, reducedMotion: reduced);
+        final sortMenuFinder = find.ancestor(
+          of: find.byKey(const ValueKey('project-tools-button')),
+          matching: find.byType(GlassMenu),
+        );
+        expect(sortMenuFinder, findsOneWidget);
+        final sortMenu = tester.widget<GlassMenu>(sortMenuFinder);
+        expect(sortMenu.stretch, reduced ? 0 : 0.5);
+        expect(sortMenu.interactionScale, reduced ? 1 : 1.02);
+        await tester.tap(find.byKey(const ValueKey('project-tools-button')));
+        await _pumpFrames(tester, frames: 20);
+        expect(sortMenu.controller!.isOpen, isTrue);
+        expect(find.text('Sort alphabetically'), findsOneWidget);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(sortMenu.controller!.isOpen, isFalse);
+        await tester.tap(find.byKey(const ValueKey('project-tools-button')));
+        await _pumpFrames(tester, frames: 20);
+        expect(sortMenu.controller!.isOpen, isTrue);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(sortMenu.controller!.isOpen, isFalse);
+
+        await _openCloudTab(tester);
+        final card = _cloudCard('owner-a');
+        await tester.ensureVisible(card);
+        final cardMenu = tester.widget<GlassMenu>(
+          find.descendant(of: card, matching: find.byType(GlassMenu)),
+        );
+        expect(cardMenu.stretch, reduced ? 0 : 0.5);
+        expect(cardMenu.interactionScale, reduced ? 1 : 1.02);
+        expect(cardMenu.menuWidth, anyOf(216, 240));
+        await tester.tap(_cloudMenuButton('owner-a'));
+        await _pumpFrames(tester, frames: 20);
+        expect(cardMenu.controller!.isOpen, isTrue);
+        expect(find.text('View Details'), findsOneWidget);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(cardMenu.controller!.isOpen, isFalse);
+        await tester.tap(_cloudMenuButton('owner-a'));
+        await _pumpFrames(tester, frames: 20);
+        expect(cardMenu.controller!.isOpen, isTrue);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(cardMenu.controller!.isOpen, isFalse);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  for (final scale in [1.0, 2.0]) {
+    testWidgets('cloud recovery message wraps on phone at text scale $scale', (
+      tester,
+    ) async {
+      const message =
+          'Session expired. Please sign in again to refresh your cloud projects.';
+      final service = _FakeCloudProjectService([])
+        ..loadError = StateError(message);
+      addTearDown(service.close);
+      await _pumpProjects(
+        tester,
+        service,
+        size: const Size(384, 824),
+        textScale: scale,
+      );
+      await _openCloudTab(tester);
+      final recovery = find.textContaining(message);
+      expect(recovery, findsOneWidget);
+      final text = tester.widget<Text>(recovery);
+      expect(text.maxLines, isNull);
+      expect(text.overflow, isNot(TextOverflow.ellipsis));
+      expect(text.softWrap, isTrue);
+      final bounds = tester.getRect(recovery);
+      expect(bounds.height, greaterThan(22 * scale));
+      expect(bounds.left, greaterThanOrEqualTo(0));
+      expect(bounds.right, lessThanOrEqualTo(384));
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('cloud location menu scrolls within a short viewport', (
+    tester,
+  ) async {
+    final service = _FakeCloudProjectService(<CloudProjectAccessItem>[]);
+    service.storageLocations = List.generate(
+      10,
+      (index) => CloudProjectStorageLocation(
+        storageScope: 'workspace',
+        workspaceId: 'workspace-$index',
+        organizationId: 'organization-$index',
+        label: 'Location $index',
+        usedBytes: 0,
+        limitBytes: 1024,
+        projectCount: 0,
+        projectLimit: 10,
+        planCode: 'studio',
+        status: 'active',
+        workspaceStatus: 'active',
+        organizationStatus: 'active',
+        canWrite: true,
+      ),
+    );
+    addTearDown(service.close);
+    await _pumpProjects(tester, service, size: const Size(800, 600));
+    await _openCloudTab(tester);
+    final selector = find.byWidgetPredicate(
+      (widget) =>
+          widget.key is GlobalObjectKey &&
+          (widget.key! as GlobalObjectKey).value == 'cloud_location_selector_',
+    );
+    await tester.ensureVisible(selector);
+    await tester.tap(selector);
+    await _pumpFrames(tester);
+    expect(tester.takeException(), isNull);
+    final popupScroll = find.byType(Scrollable).last;
+    final rect = tester.getRect(popupScroll);
+    expect(rect.top, greaterThanOrEqualTo(24));
+    expect(rect.bottom, lessThanOrEqualTo(576));
+    final position = tester.state<ScrollableState>(popupScroll).position;
+    expect(position.maxScrollExtent, greaterThan(0));
+    await tester.scrollUntilVisible(
+      find.text('Location 9'),
+      160,
+      scrollable: popupScroll,
+    );
+    expect(find.text('Location 9').hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets(
@@ -72,11 +349,11 @@ void main() {
       await _pumpFrames(tester);
 
       await tester.tap(find.byKey(const ValueKey('projects_selection_toggle')));
-      await tester.pump();
+      await _pumpFrames(tester);
       expect(find.text('0 Projects'), findsOneWidget);
 
       await tester.tap(_cloudCard('owner-a'));
-      await tester.pump();
+      await _pumpFrames(tester);
       expect(find.text('1 Projects'), findsOneWidget);
       expect(
         tester.getSemantics(_cloudCard('owner-a')).flagsCollection.isSelected,
@@ -84,7 +361,7 @@ void main() {
       );
 
       await tester.tap(_cloudCard('other-owner'));
-      await tester.pump();
+      await _pumpFrames(tester);
       expect(find.text('1 Projects'), findsOneWidget);
       expect(
         find.text('Only the project owner can delete this cloud project.'),
@@ -92,7 +369,7 @@ void main() {
       );
 
       await tester.tap(_cloudCard('read-only'));
-      await tester.pump();
+      await _pumpFrames(tester);
       expect(find.text('1 Projects'), findsOneWidget);
       expect(
         find.text(
@@ -102,14 +379,14 @@ void main() {
       );
 
       await tester.tap(find.byKey(const ValueKey('projects_selection_cancel')));
-      await tester.pump();
+      await _pumpFrames(tester);
       expect(
         find.byKey(const ValueKey('projects_selection_delete')),
         findsNothing,
       );
 
       await tester.longPress(_cloudCard('owner-b'));
-      await tester.pump();
+      await _pumpFrames(tester);
       expect(find.text('1 Projects'), findsOneWidget);
       await tester.tap(find.text('On Device').first);
       await _pumpFrames(tester);
@@ -125,7 +402,7 @@ void main() {
 
       addTearDown(() => ProjectManager.endCloudProjectSync('owner-b'));
       await tester.longPress(_cloudCard('owner-b'));
-      await tester.pump();
+      await _pumpFrames(tester);
       ProjectManager.beginCloudProjectSync('owner-b');
       await _pumpFrames(tester);
       expect(
@@ -135,13 +412,12 @@ void main() {
       ProjectManager.endCloudProjectSync('owner-b');
       await _pumpFrames(tester);
 
-      ScaffoldMessenger.of(
-        tester.element(_cloudCard('other-owner')),
-      ).clearSnackBars();
-      await tester.pump();
+      ScaffoldMessenger.of(tester.element(_cloudCard('other-owner')))
+          .clearSnackBars();
+      await _pumpFrames(tester);
       expect(service.downloadedProjectIds, isEmpty);
       await tester.ensureVisible(_cloudCard('other-owner'));
-      await tester.pump();
+      await _pumpFrames(tester);
       await tester.tap(
         find
             .descendant(
@@ -169,7 +445,7 @@ void main() {
     await _openCloudTab(tester);
 
     await tester.tap(find.byKey(const ValueKey('projects_selection_toggle')));
-    await tester.pump();
+    await _pumpFrames(tester);
     final toolsButton = find.byWidgetPredicate(
       (widget) =>
           widget is MixroomShellRoundButton &&
@@ -202,7 +478,7 @@ void main() {
     await tester.enterText(find.byType(TextField), 'owner-b');
     await _pumpFrames(tester);
     await tester.tap(find.byKey(const ValueKey('projects_selection_toggle')));
-    await tester.pump();
+    await _pumpFrames(tester);
     await tester.tap(toolsButton);
     await _pumpFrames(tester);
     await tester.tap(find.text('Select all'));
@@ -230,7 +506,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('projects_selection_toggle')));
     await tester.tap(_cloudCard('owner-a'));
     await tester.tap(_cloudCard('owner-b'));
-    await tester.pump();
+    await _pumpFrames(tester);
     await tester.tap(find.byKey(const ValueKey('projects_selection_delete')));
     await _pumpFrames(tester);
     await tester.tap(find.byKey(const ValueKey('projects_delete_cancel')));
@@ -267,11 +543,11 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('projects_selection_toggle')));
     await tester.tap(_cloudCard('owner-a'));
-    await tester.pump();
+    await _pumpFrames(tester);
     await tester.tap(find.byKey(const ValueKey('projects_selection_delete')));
     await _pumpFrames(tester);
     _primeSignedInAuth(auth, userId: 'user-2');
-    await tester.pump();
+    await _pumpFrames(tester);
     await tester.tap(find.byKey(const ValueKey('projects_delete_confirm')));
     await _pumpFrames(tester);
 
@@ -311,10 +587,10 @@ void main() {
       await _openCloudTab(tester);
 
       await tester.tap(find.byKey(const ValueKey('projects_selection_toggle')));
-      await tester.pump();
+      await _pumpFrames(tester);
       await tester.tap(_cloudCard('owner-a'));
       await tester.tap(_cloudCard('owner-b'));
-      await tester.pump();
+      await _pumpFrames(tester);
       expect(find.text('2 Projects'), findsOneWidget);
 
       await tester.tap(find.byKey(const ValueKey('projects_selection_delete')));
@@ -358,7 +634,7 @@ Finder _cloudCard(String projectId) =>
 
 Finder _cloudMenuButton(String projectId) => find.descendant(
   of: _cloudCard(projectId),
-  matching: find.byType(MixroomShellRoundButton),
+  matching: find.byType(IconButton),
 );
 
 Future<void> _openCloudTab(WidgetTester tester) async {
@@ -377,8 +653,11 @@ Future<void> _pumpProjects(
   _FakeCloudProjectService service, {
   AuthService? auth,
   _FakeEntitlementService? entitlement,
+  Size size = const Size(430, 1400),
+  bool reducedMotion = false,
+  double textScale = 1,
 }) async {
-  await tester.binding.setSurfaceSize(const Size(430, 1400));
+  await tester.binding.setSurfaceSize(size);
   addTearDown(() => tester.binding.setSurfaceSize(null));
 
   final locale = LocaleProvider();
@@ -399,6 +678,13 @@ Future<void> _pumpProjects(
         ),
       ],
       child: MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(
+            disableAnimations: reducedMotion,
+            textScaler: TextScaler.linear(textScale),
+          ),
+          child: child!,
+        ),
         locale: const Locale('en'),
         supportedLocales: L10n.supportedLocales,
         localizationsDelegates: const <LocalizationsDelegate<dynamic>>[
@@ -486,6 +772,8 @@ class _FakeCloudProjectService extends CloudProjectService {
   final List<String> deletedProjectIds = <String>[];
   final List<String> downloadedProjectIds = <String>[];
   int listProjectsCalls = 0;
+  Object? loadError;
+  List<CloudProjectStorageLocation> storageLocations = [];
 
   CloudProjectAccessSnapshot get snapshot => CloudProjectAccessSnapshot(
     cloudProjects: List<CloudProjectAccessItem>.from(_projects),
@@ -503,7 +791,7 @@ class _FakeCloudProjectService extends CloudProjectService {
       limitBytes: 1024 * 1024,
       projectCount: _projects.length,
       projectLimit: 10,
-      locations: const <CloudProjectStorageLocation>[],
+      locations: storageLocations,
     ),
   );
 
@@ -512,6 +800,7 @@ class _FakeCloudProjectService extends CloudProjectService {
     required AuthService auth,
   }) async {
     listProjectsCalls += 1;
+    if (loadError != null) throw loadError!;
     return snapshot;
   }
 
@@ -543,13 +832,14 @@ class _FakeCloudProjectService extends CloudProjectService {
 }
 
 class _FakeEntitlementService extends EntitlementService {
-  _FakeEntitlementService(this._snapshot);
+  _FakeEntitlementService(this._snapshot, {this.cloudProjectsEnabled = true});
 
   final CloudProjectAccessSnapshot _snapshot;
+  final bool cloudProjectsEnabled;
   int refreshCalls = 0;
 
   @override
-  bool get areCloudProjectsEnabled => true;
+  bool get areCloudProjectsEnabled => cloudProjectsEnabled;
 
   @override
   bool get isEnforcementEnabled => false;

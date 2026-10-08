@@ -1085,6 +1085,49 @@ class UsersApiHandlerTests(unittest.TestCase):
         self.assertEqual(repo._profile["avatar_object_bucket"], "avatars")
         self.assertIn("https://cdn.example/profile-avatars/users/user-123/avatar.jpg", result["body"])
 
+    def test_claim_sync_after_avatar_upload_keeps_photo_available(self):
+        repo = _FakeRepo()
+        repo._profile = {
+            "user_id": "user-123",
+            "email": "artist@example.com",
+            "email_lc": "artist@example.com",
+            "display_name": "Artist",
+            "auth_provider": "email",
+        }
+        users_module.repo = repo
+        users_module.avatar_storage = _FakeAvatarStorage()
+        users_module.extract_claims_from_event = lambda event: {
+            "sub": "user-123",
+            "email": "artist@example.com",
+            "email_verified": True,
+            "provider": "email",
+        }
+        uploaded = users_module.handler(
+            {
+                "rawPath": "/v1/users/me/avatar",
+                "requestContext": {"http": {"method": "POST"}},
+                "body": '{"image_data":"data:image/jpeg;base64,abc"}',
+            },
+            object(),
+        )
+        self.assertEqual(uploaded["statusCode"], 200)
+        # A subsequent sign-in changes a claim and rebuilds the stored profile.
+        repo._profile["email_verified"] = False
+        refreshed = users_module.handler(
+            {
+                "rawPath": "/v1/users/me",
+                "requestContext": {"http": {"method": "GET"}},
+            },
+            object(),
+        )
+        self.assertEqual(refreshed["statusCode"], 200)
+        self.assertTrue(repo._profile["email_verified"])
+        self.assertEqual(repo._profile["avatar_object_bucket"], "avatars")
+        self.assertIn(
+            "https://cdn.example/profile-avatars/users/user-123/avatar.jpg",
+            refreshed["body"],
+        )
+
     def test_upload_avatar_rejects_invalid_image(self):
         users_module.repo = _FakeRepo()
         users_module.avatar_storage = _FakeAvatarStorage()

@@ -1,6 +1,16 @@
 import Cocoa
 import FlutterMacOS
+import QuartzCore
 import juce_audio_engine
+
+/// Flutter supplies top-left logical bounds for its toolbar hit targets.
+struct MixroomTitleBarDragPolicy {
+  static func allowsDrag(at point: NSPoint, height: CGFloat,
+                         exclusions: [NSRect]) -> Bool {
+    point.y >= 0 && point.y <= height &&
+      !exclusions.contains { $0.insetBy(dx: -2, dy: -2).contains(point) }
+  }
+}
 
 private struct DisplayTopology: Equatable {
   var displayIDs: [CGDirectDisplayID]
@@ -93,10 +103,28 @@ private final class TrackpadTouchProbeView: NSView {
   }
 }
 
+private final class MixroomFlutterViewController: FlutterViewController {
+  override func viewDidLayout() {
+    super.viewDidLayout()
+    (view.window as? MainFlutterWindow)?.scheduleEditorWindowControlsLayout()
+  }
+}
+
 class MainFlutterWindow: NSWindow {
+  private var editorWindowControlsChannel: FlutterMethodChannel?
+  private var editorControlsCenterFromTop: CGFloat?
+  private var editorControlsLeftInset: CGFloat = 12
+  private var editorControlsVertical = false
+  private var originalWindowButtonFrames: [(NSButton, NSRect)] = []
+  private var originalTitlebarHeights: [(NSView, CGFloat)] = []
+  private var windowControlsObservers: [NSObjectProtocol] = []
+  private var layingOutWindowControls = false
+  private var windowControlsLayoutScheduled = false
+  private var enteringFullScreen = false
   private let finderDropChannelName = "mixroom/finder_drop"
   private let trackpadTouchesChannelName = "mixroom/trackpad_touches"
   private let titleBarDragRegionHeight: CGFloat = 34
+  private var titleBarDragExclusions: [NSRect] = []
   private weak var flutterViewController: FlutterViewController?
   private var finderDropChannel: FlutterMethodChannel?
   private var trackpadTouchesChannel: FlutterMethodChannel?
@@ -128,7 +156,7 @@ class MainFlutterWindow: NSWindow {
   ]
 
   override func awakeFromNib() {
-    let flutterViewController = FlutterViewController()
+    let flutterViewController = MixroomFlutterViewController()
     self.flutterViewController = flutterViewController
     self.contentViewController = flutterViewController
     let minimumSize = NSSize(width: 1180, height: 720)
@@ -142,12 +170,16 @@ class MainFlutterWindow: NSWindow {
     self.title = ""
     self.titleVisibility = .hidden
     self.titlebarAppearsTransparent = true
-    self.isMovableByWindowBackground = true
+    // Automatic AppKit titlebar dragging is decided before sendEvent reaches
+    // Flutter. Keep it disabled and explicitly start drags only in empty space.
+    self.isMovable = false
+    self.isMovableByWindowBackground = false
     self.styleMask.insert(.fullSizeContentView)
 
     RegisterGeneratedPlugins(registry: flutterViewController)
 
     super.awakeFromNib()
+    bindEditorWindowControls(flutterViewController: flutterViewController)
     bindFinderDropChannelIfNeeded(flutterViewController: flutterViewController)
     bindTrackpadTouchesChannelIfNeeded(flutterViewController: flutterViewController)
     installFinderDropSurface(on: flutterViewController.view)
@@ -157,35 +189,230 @@ class MainFlutterWindow: NSWindow {
     startDisplayRecoveryObservers()
   }
 
-  deinit {
-    NotificationCenter.default.removeObserver(self)
-  }
-
-  override func sendEvent(_ event: NSEvent) {
-    switch event.type {
-    case .leftMouseDown:
-      if event.clickCount == 2 && isInTitleBarDragRegion(event.locationInWindow) {
-        self.performZoom(nil)
+  private func bindEditorWindowControls(flutterViewController: FlutterViewController) {
+    let channel = FlutterMethodChannel(
+      name: "mixroom/editor_window_controls",
+      binaryMessenger: flutterViewController.engine.binaryMessenger
+    )
+    channel.setMethodCallHandler { [weak self] call, result in
+      guard let self = self else {
+        result(FlutterMethodNotImplemented)
         return
       }
-
-      sendMouseDownWithTitleBarDragRegion(event)
-    case .rightMouseDown, .otherMouseDown:
-      sendMouseDownWithTitleBarDragRegion(event)
-    default:
-      super.sendEvent(event)
+      if call.method == "dragExclusions" {
+        self.titleBarDragExclusions = (call.arguments as? [[String: NSNumber]] ?? [])
+          .compactMap { item in
+            guard let x = item["x"], let y = item["y"],
+                  let width = item["width"], let height = item["height"],
+                  [x, y, width, height].allSatisfy({ $0.doubleValue.isFinite }),
+                  width.doubleValue > 0, height.doubleValue > 0 else { return nil }
+            return NSRect(x: x.doubleValue, y: y.doubleValue,
+                          width: width.doubleValue, height: height.doubleValue)
+          }
+        result(nil)
+        return
+      }
+      guard call.method == "position" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      let arguments = call.arguments as? [String: Any]
+      let wasInEditor = self.editorControlsCenterFromTop != nil
+      let wasVertical = self.editorControlsVertical
+      self.editorControlsCenterFromTop = (arguments?["centerFromTop"] as? NSNumber)
+        .map { CGFloat($0.doubleValue) }
+      self.editorControlsLeftInset = CGFloat(
+        (arguments?["leftInset"] as? NSNumber)?.doubleValue ?? 12
+      )
+      self.editorControlsVertical = arguments?["vertical"] as? Bool ?? false
+      self.layoutEditorWindowControls()
+      let isInEditor = self.editorControlsCenterFromTop != nil
+      if wasInEditor != isInEditor ||
+          (isInEditor && wasVertical != self.editorControlsVertical) {
+        self.softenWindowControlsTransition(
+          reduceMotion: arguments?["reduceMotion"] as? Bool ?? false
+        )
+      }
+      result(self.enteringFullScreen || self.styleMask.contains(.fullScreen))
+    }
+    editorWindowControlsChannel = channel
+    let center = NotificationCenter.default
+    for name in [NSWindow.didResizeNotification, NSWindow.didMoveNotification,
+                 NSWindow.didBecomeKeyNotification,
+                 NSWindow.didEnterFullScreenNotification,
+                 NSWindow.didExitFullScreenNotification] {
+      windowControlsObservers.append(center.addObserver(
+        forName: name, object: self, queue: .main
+      ) { [weak self] notification in
+        if notification.name == NSWindow.didExitFullScreenNotification {
+          self?.enteringFullScreen = false
+          self?.editorWindowControlsChannel?.invokeMethod("fullscreenChanged", arguments: false)
+        } else if notification.name == NSWindow.didEnterFullScreenNotification {
+          self?.editorWindowControlsChannel?.invokeMethod("fullscreenChanged", arguments: true)
+        }
+        self?.layoutEditorWindowControls()
+        self?.scheduleEditorWindowControlsLayout()
+      })
+    }
+    windowControlsObservers.append(center.addObserver(
+      forName: NSWindow.willEnterFullScreenNotification, object: self, queue: .main
+    ) { [weak self] _ in
+      self?.enteringFullScreen = true
+      self?.restoreWindowControls()
+      self?.editorWindowControlsChannel?.invokeMethod("fullscreenChanged", arguments: true)
+    })
+    // AppKit can relayout titlebar buttons after resize/fullscreen notifications.
+    // Observe that layout, then restore our position once it has settled. This
+    // is event-driven; there is no timer or per-frame polling.
+    for type in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+      guard let button = standardWindowButton(type) else { continue }
+      button.postsFrameChangedNotifications = true
+      windowControlsObservers.append(center.addObserver(
+        forName: NSView.frameDidChangeNotification, object: button, queue: .main
+      ) { [weak self] _ in
+        guard let self = self, !self.layingOutWindowControls else { return }
+        self.scheduleEditorWindowControlsLayout()
+      })
     }
   }
 
-  private func sendMouseDownWithTitleBarDragRegion(_ event: NSEvent) {
-    let previousMovableByBackground = self.isMovableByWindowBackground
-    self.isMovableByWindowBackground = isInTitleBarDragRegion(event.locationInWindow)
+  /// Set the final frames immediately, then settle their opacity briefly.
+  /// Do not slide native hit targets through Flutter controls or delay layout.
+  /// Repeated resize/layout notifications never restart this transition.
+  private func softenWindowControlsTransition(reduceMotion: Bool) {
+    guard !enteringFullScreen, !styleMask.contains(.fullScreen) else { return }
+    let buttons = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton]
+      .compactMap { standardWindowButton($0) }
+    let shouldAnimate = !reduceMotion &&
+      !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    for button in buttons { button.alphaValue = shouldAnimate ? 0.65 : 1 }
+    guard shouldAnimate else { return }
+    NSAnimationContext.runAnimationGroup { context in
+      context.duration = 0.10
+      context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+      for button in buttons { button.animator().alphaValue = 1 }
+    }
+  }
+
+  fileprivate func scheduleEditorWindowControlsLayout() {
+    guard editorControlsCenterFromTop != nil, !enteringFullScreen,
+          !styleMask.contains(.fullScreen), !windowControlsLayoutScheduled else { return }
+    windowControlsLayoutScheduled = true
+    DispatchQueue.main.async { [weak self] in
+      guard let self = self else { return }
+      self.windowControlsLayoutScheduled = false
+      self.layoutEditorWindowControls()
+    }
+  }
+
+  /// Move the real AppKit controls, keeping their native size, spacing and actions.
+  /// Expand only their transparent host's hit-test area; Flutter retains its
+  /// edge-to-edge content and no separate titlebar row is introduced.
+  fileprivate func layoutEditorWindowControls() {
+    guard !layingOutWindowControls else { return }
+    guard let centerFromTop = editorControlsCenterFromTop else {
+      restoreWindowControls()
+      return
+    }
+    guard !enteringFullScreen, !styleMask.contains(.fullScreen),
+          let flutterView = flutterViewController?.view,
+          let close = standardWindowButton(.closeButton),
+          let minimize = standardWindowButton(.miniaturizeButton),
+          let zoom = standardWindowButton(.zoomButton),
+          let host = close.superview else { return }
+    layingOutWindowControls = true
+    defer { layingOutWindowControls = false }
+    let buttons = [close, minimize, zoom]
+    if originalWindowButtonFrames.isEmpty {
+      originalWindowButtonFrames = buttons.map { ($0, $0.frame) }
+    }
+    // AppKit's transparent titlebar container would otherwise clip the buttons
+    // and their hit targets at their old (22px) titlebar bounds.
+    let nativePitch = originalWindowButtonFrames[1].1.minX - originalWindowButtonFrames[0].1.minX
+    let verticalHalfSpan = editorControlsVertical ? nativePitch : 0
+    let requiredHeight = centerFromTop + verticalHalfSpan + close.frame.height / 2 + 6
+    for view in [host, host.superview].compactMap({ $0 }) {
+      guard view !== flutterView, view.frame.height < requiredHeight else { continue }
+      if !originalTitlebarHeights.contains(where: { $0.0 === view }) {
+        originalTitlebarHeights.append((view, view.frame.height))
+      }
+      var frame = view.frame
+      let top = frame.maxY
+      frame.size.height = requiredHeight
+      if !(view.superview?.isFlipped ?? false) { frame.origin.y = top - requiredHeight }
+      view.frame = frame
+    }
+    let topInFlutter = flutterView.isFlipped ? centerFromTop : flutterView.bounds.height - centerFromTop
+    let point = host.convert(NSPoint(x: editorControlsLeftInset, y: topInFlutter), from: flutterView)
+    let originalCloseX = originalWindowButtonFrames[0].1.minX
+    for (index, entry) in originalWindowButtonFrames.enumerated() {
+      let (button, originalFrame) = entry
+      var frame = button.frame
+      if editorControlsVertical {
+        // Keep the original native sizes and center-to-center spacing, with
+        // Close above Minimize above Zoom. Convert each center so both flipped
+        // and non-flipped AppKit titlebar hosts use the correct direction.
+        let buttonCenterFromTop = centerFromTop + CGFloat(index - 1) * nativePitch
+        let y = flutterView.isFlipped ? buttonCenterFromTop : flutterView.bounds.height - buttonCenterFromTop
+        let verticalPoint = host.convert(NSPoint(x: editorControlsLeftInset, y: y), from: flutterView)
+        frame.origin.x = verticalPoint.x
+        frame.origin.y = verticalPoint.y - frame.height / 2
+      } else {
+        frame.origin.x = point.x + originalFrame.minX - originalCloseX
+        frame.origin.y = point.y - frame.height / 2
+      }
+      if button.frame != frame { button.frame = frame }
+    }
+  }
+
+  private func restoreWindowControls() {
+    guard !layingOutWindowControls, !originalWindowButtonFrames.isEmpty else { return }
+    layingOutWindowControls = true
+    defer { layingOutWindowControls = false }
+    for (view, height) in originalTitlebarHeights.reversed() {
+      var frame = view.frame
+      let top = frame.maxY
+      frame.size.height = height
+      if !(view.superview?.isFlipped ?? false) { frame.origin.y = top - height }
+      view.frame = frame
+    }
+    for (button, frame) in originalWindowButtonFrames { button.frame = frame }
+    originalTitlebarHeights.removeAll()
+    originalWindowButtonFrames.removeAll()
+  }
+
+  deinit {
+    NotificationCenter.default.removeObserver(self)
+    for observer in windowControlsObservers { NotificationCenter.default.removeObserver(observer) }
+  }
+
+  override func sendEvent(_ event: NSEvent) {
+    if event.type == .leftMouseDown && isInTitleBarDragRegion(event.locationInWindow) {
+      if event.clickCount == 2 {
+        self.performZoom(nil)
+      } else {
+        // AppKit owns the drag session (screen edges, Spaces and release), but
+        // it can only start here, never from a Flutter control or its drag.
+        self.performDrag(with: event)
+      }
+      return
+    }
     super.sendEvent(event)
-    self.isMovableByWindowBackground = previousMovableByBackground
   }
 
   private func isInTitleBarDragRegion(_ location: NSPoint) -> Bool {
-    location.y >= max(0, self.frame.height - titleBarDragRegionHeight)
+    guard let flutterView = flutterViewController?.view else { return false }
+    let point = flutterView.convert(location, from: nil)
+    let topPoint = NSPoint(x: point.x, y: flutterView.isFlipped
+      ? point.y : flutterView.bounds.height - point.y)
+    // Native window buttons retain their own click/double-click behavior.
+    for type in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+      if let button = standardWindowButton(type),
+         button.convert(button.bounds, to: flutterView).contains(point) { return false }
+    }
+    return MixroomTitleBarDragPolicy.allowsDrag(
+      at: topPoint, height: titleBarDragRegionHeight, exclusions: titleBarDragExclusions
+    )
   }
 
   private func installFinderDropSurface(on flutterView: NSView) {

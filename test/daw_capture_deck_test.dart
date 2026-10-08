@@ -11,6 +11,8 @@ void main() {
     bool canBounceSelection = true,
     bool canFreezeRow = true,
     bool canCleanUpRecording = true,
+    double? height,
+    double textScale = 1,
     List<double> recordingPeaks = const <double>[0.12, 0.48, 0.31, 0.76],
     VoidCallback? onClose,
     Future<void> Function()? onStartRecording,
@@ -22,12 +24,17 @@ void main() {
   }) async {
     await tester.pumpWidget(
       MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(textScaler: TextScaler.linear(textScale)),
+          child: child!,
+        ),
         home: Scaffold(
           backgroundColor: Colors.black,
           body: Center(
             child: SizedBox(
               width: desktop ? 760 : 360,
-              height: desktop ? 420 : 560,
+              height: height ?? (desktop ? 420 : 560),
               child: DawCaptureDeck(
                 desktop: desktop,
                 fullscreen: false,
@@ -58,8 +65,24 @@ void main() {
     );
   }
 
-  testWidgets('desktop capture deck exposes recording and bounce controls',
-      (tester) async {
+  testWidgets('short capture deck keeps every action reachable', (
+    tester,
+  ) async {
+    var freezeCalls = 0;
+    await pumpDeck(tester, height: 360, onFreezeRow: () async => freezeCalls++);
+    expect(tester.takeException(), isNull);
+    final freeze = find.byKey(const ValueKey('capture_deck_freeze_button'));
+    await tester.ensureVisible(freeze);
+    await tester.pumpAndSettle();
+    await tester.tap(freeze);
+    await tester.pump();
+    expect(freezeCalls, 1);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('desktop capture deck exposes recording and bounce controls', (
+    tester,
+  ) async {
     var recordStarted = false;
     var mixCaptured = false;
     var bounced = false;
@@ -79,8 +102,9 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('capture_deck_record_button')));
     await tester.pump();
-    await tester
-        .tap(find.byKey(const ValueKey('capture_deck_capture_mix_button')));
+    await tester.tap(
+      find.byKey(const ValueKey('capture_deck_capture_mix_button')),
+    );
     await tester.pump();
     await tester.tap(find.byKey(const ValueKey('capture_deck_bounce_button')));
     await tester.pump();
@@ -94,38 +118,57 @@ void main() {
   });
 
   testWidgets(
-      'mobile capture deck uses compact actions and disables invalid work',
-      (tester) async {
-    var bounced = false;
-    var frozen = false;
+    'mobile capture deck uses compact actions and disables invalid work',
+    (tester) async {
+      var bounced = false;
+      var frozen = false;
 
-    await pumpDeck(
-      tester,
-      desktop: false,
-      canBounceSelection: false,
-      canFreezeRow: false,
-      canCleanUpRecording: false,
-      onBounceSelection: () async => bounced = true,
-      onFreezeRow: () async => frozen = true,
-    );
+      await pumpDeck(
+        tester,
+        desktop: false,
+        canBounceSelection: false,
+        canFreezeRow: false,
+        canCleanUpRecording: false,
+        onBounceSelection: () async => bounced = true,
+        onFreezeRow: () async => frozen = true,
+      );
 
-    expect(find.text('Bounce'), findsOneWidget);
-    expect(find.text('Freeze Track'), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('capture_deck_bounce_button')));
+      expect(find.text('Bounce'), findsOneWidget);
+      expect(find.text('Freeze Track'), findsOneWidget);
+      await tester.tap(
+        find.byKey(const ValueKey('capture_deck_bounce_button')),
+      );
+      await tester.pump();
+      await tester.tap(
+        find.byKey(const ValueKey('capture_deck_freeze_button')),
+      );
+      await tester.pump();
+
+      expect(bounced, isFalse);
+      expect(frozen, isFalse);
+    },
+  );
+
+  testWidgets('compact capture action keeps its complete label visible', (
+    tester,
+  ) async {
+    var calls = 0;
+    await pumpDeck(tester, desktop: false, onFreezeRow: () async => calls++);
+    final label = tester.widget<Text>(find.text('Freeze Track'));
+    expect(label.maxLines, 2);
+    expect(label.textAlign, TextAlign.center);
+    final target = find.byKey(const ValueKey('capture_deck_freeze_button'));
+    expect(tester.getSize(target), const Size(104, 42));
+    await tester.tap(target);
     await tester.pump();
-    await tester.tap(find.byKey(const ValueKey('capture_deck_freeze_button')));
-    await tester.pump();
-
-    expect(bounced, isFalse);
-    expect(frozen, isFalse);
+    expect(calls, 1);
+    expect(tester.takeException(), isNull);
   });
 
-  testWidgets('empty live waveform does not draw synthetic audio',
-      (tester) async {
-    await pumpDeck(
-      tester,
-      recordingPeaks: const <double>[],
-    );
+  testWidgets('empty live waveform does not draw synthetic audio', (
+    tester,
+  ) async {
+    await pumpDeck(tester, recordingPeaks: const <double>[]);
 
     expect(find.text('No live input yet'), findsOneWidget);
   });

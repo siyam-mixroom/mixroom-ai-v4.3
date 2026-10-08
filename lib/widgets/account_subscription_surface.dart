@@ -9,9 +9,13 @@ import 'package:mixroom/helpers/subscription_limits.dart';
 import 'package:mixroom/l10n/l10n.dart';
 import 'package:mixroom/models/entitlement_models.dart';
 import 'package:mixroom/widgets/account_glass_ui.dart';
+import 'package:mixroom/widgets/app_shell_figma.dart';
+import 'package:mixroom/helpers/app_popup.dart';
 
-typedef ManageSubscriptionAction =
-    void Function({BillingProvider? provider, String? managementChannel});
+typedef ManageSubscriptionAction = void Function({
+  BillingProvider? provider,
+  String? managementChannel,
+});
 
 String _t(BuildContext context, String key) => L10n.translate(context, key);
 
@@ -262,6 +266,23 @@ class _AccountSubscriptionSurfaceState
                 onContactSupport: widget.onContactSupport,
                 onRefresh: widget.onRefresh,
               ),
+              if ((widget.inlineMessage ?? '').trim().isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Semantics(
+                  liveRegion: true,
+                  child: Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: Text(
+                      widget.inlineMessage!,
+                      style: kAccountBodyStyle,
+                    ),
+                  ),
+                ),
+              ],
               const SizedBox(height: 26),
               _PlansPanel(
                 entitlement: entitlement,
@@ -332,10 +353,7 @@ class _AccountSubscriptionSurfaceState
       if (!mounted) return;
       _educationAcceptController.clear();
       setState(() {
-        _educationAcceptMessage = _t(
-          context,
-          'Education access activated.',
-        );
+        _educationAcceptMessage = _t(context, 'Education access activated.');
       });
     } catch (_) {
       if (!mounted) return;
@@ -484,10 +502,11 @@ class _EntitlementOverviewCard extends StatelessWidget {
       onManageSubscription: onManageSubscription,
     );
 
-    return Container(
+    return AccountGlassSurface(
       width: double.infinity,
       padding: const EdgeInsets.fromLTRB(22, 20, 22, 18),
-      decoration: accountGlassDecoration(radius: 24, strong: true),
+      radius: 24,
+      strong: true,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -501,10 +520,11 @@ class _EntitlementOverviewCard extends StatelessWidget {
                     Text(
                       _t(context, 'Current plan'),
                       style: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.62),
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w700,
-                        height: 1.1,
+                        fontFamily: 'Pretendard',
+                        color: kAccountGlassMutedText,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w400,
+                        height: 1.4,
                       ),
                     ),
                     const SizedBox(height: 3),
@@ -513,10 +533,11 @@ class _EntitlementOverviewCard extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
+                        fontFamily: 'Pretendard',
                         color: Colors.white,
                         fontSize: 24,
-                        fontWeight: FontWeight.w800,
-                        height: 1.05,
+                        fontWeight: FontWeight.w600,
+                        height: 1.4,
                       ),
                     ),
                   ],
@@ -657,10 +678,11 @@ class _PlanStatusPill extends StatelessWidget {
       child: Text(
         label,
         style: TextStyle(
+          fontFamily: 'Pretendard',
           color: color,
-          fontSize: 11.2,
-          fontWeight: FontWeight.w800,
-          height: 1,
+          fontSize: 14,
+          fontWeight: FontWeight.w400,
+          height: 1.4,
         ),
       ),
     );
@@ -683,40 +705,29 @@ class _SubscriptionActionButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (!emphasized) {
-      return TextButton.icon(
+      return AccountGlassAction(
         onPressed: onPressed,
-        icon: Icon(icon, size: 15),
-        label: Text(label),
-        style: TextButton.styleFrom(
-          foregroundColor: Colors.white.withValues(alpha: 0.72),
-          disabledForegroundColor: Colors.white.withValues(alpha: 0.30),
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-          minimumSize: const Size(0, 0),
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          textStyle: const TextStyle(
-            fontSize: 11.2,
-            fontWeight: FontWeight.w700,
-          ),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20),
-          ),
+        primary: false,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 15),
+            const SizedBox(width: 8),
+            Flexible(child: Text(label)),
+          ],
         ),
       );
     }
-    return FilledButton.icon(
+    return AccountGlassAction(
       onPressed: onPressed,
-      icon: Icon(icon, size: 15),
-      label: Text(label),
-      style: FilledButton.styleFrom(
-        foregroundColor: kAccountGlassText,
-        disabledForegroundColor: Colors.white.withValues(alpha: 0.34),
-        backgroundColor: kAccountGlassBlue.withValues(alpha: 0.88),
-        disabledBackgroundColor: kAccountGlassBlue.withValues(alpha: 0.30),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        minimumSize: const Size(0, 0),
-        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        textStyle: const TextStyle(fontSize: 11.4, fontWeight: FontWeight.w800),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      primary: true,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 15),
+          const SizedBox(width: 8),
+          Flexible(child: Text(label)),
+        ],
       ),
     );
   }
@@ -741,9 +752,10 @@ class _AiUsageCard extends StatelessWidget {
               child: Text(
                 _t(context, 'AI usage'),
                 style: const TextStyle(
+                  fontFamily: 'Pretendard',
                   color: Color(0xFFF4F4F4),
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w400,
                 ),
               ),
             ),
@@ -762,11 +774,15 @@ class _AiUsageCard extends StatelessWidget {
         _AiUsageRow(
           label: _t(context, 'Daily'),
           remainingPercent: status?.daily.remainingPercent,
+          color: kAccountGlassGreen,
+          resetsAt: status?.daily.resetsAt,
         ),
         Divider(height: 14, color: Colors.white.withValues(alpha: 0.24)),
         _AiUsageRow(
           label: _t(context, 'Weekly'),
           remainingPercent: status?.weekly.remainingPercent,
+          color: kAccountGlassYellow,
+          resetsAt: status?.weekly.resetsAt,
         ),
       ],
     );
@@ -774,128 +790,95 @@ class _AiUsageCard extends StatelessWidget {
 }
 
 class _AiUsageRow extends StatelessWidget {
-  const _AiUsageRow({required this.label, required this.remainingPercent});
-
+  const _AiUsageRow({
+    required this.label,
+    required this.remainingPercent,
+    required this.color,
+    this.resetsAt,
+  });
   final String label;
   final int? remainingPercent;
-
+  final Color color;
+  final DateTime? resetsAt;
   @override
   Widget build(BuildContext context) {
-    final normalizedPercent = remainingPercent?.clamp(0, 100).toInt();
-    final value = normalizedPercent == null
+    final normalized = remainingPercent?.clamp(0, 100).toInt();
+    final value = normalized == null
         ? '--%'
-        : '$normalizedPercent% ${_t(context, 'left')}';
-
+        : '$normalized% ${_t(context, 'left')}';
     return Semantics(
       label: '$label $value',
-      child: Row(
-        children: [
-          SizedBox(
-            width: 58,
-            child: Text(
-              label,
-              style: const TextStyle(
-                color: Color(0xFFF4F4F4),
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: ExcludeSemantics(
-              child: _AiUsageProgressBar(remainingPercent: normalizedPercent),
-            ),
-          ),
-          const SizedBox(width: 12),
-          SizedBox(
-            width: 70,
-            child: ExcludeSemantics(
-              child: AnimatedSwitcher(
-                duration: const Duration(milliseconds: 180),
-                switchInCurve: Curves.easeOutCubic,
-                switchOutCurve: Curves.easeInCubic,
-                child: Text(
-                  value,
-                  key: ValueKey<String>(value),
-                  textAlign: TextAlign.right,
-                  maxLines: 1,
-                  style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.78),
-                    fontSize: 12.2,
-                    fontWeight: FontWeight.w700,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    label,
+                    style: kAccountValueStyle.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
+                const SizedBox(width: 12),
+                Text(value, style: kAccountBodyStyle),
+              ],
+            ),
+            const SizedBox(height: 8),
+            ExcludeSemantics(
+              child: _AiUsageProgressBar(
+                remainingPercent: normalized,
+                color: color,
               ),
             ),
-          ),
-        ],
+            if (resetsAt != null) ...[
+              const SizedBox(height: 4),
+              Text(
+                '${_t(context, 'Reset')} ${DateFormat('yyyy.MM.dd HH:mm').format(resetsAt!.toLocal())}',
+                style: kAccountLabelStyle,
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }
 }
 
 class _AiUsageProgressBar extends StatelessWidget {
-  const _AiUsageProgressBar({required this.remainingPercent});
-
+  const _AiUsageProgressBar({
+    required this.remainingPercent,
+    required this.color,
+  });
   final int? remainingPercent;
-
+  final Color color;
   @override
-  Widget build(BuildContext context) {
-    final target = (remainingPercent ?? 0) / 100;
-    return TweenAnimationBuilder<double>(
-      tween: Tween<double>(end: target),
-      duration: const Duration(milliseconds: 520),
-      curve: Curves.easeOutCubic,
-      builder: (context, progress, _) {
-        final color = _aiUsageProgressColor(progress);
-        return Container(
-          height: 7,
-          decoration: BoxDecoration(
-            color: Colors.white.withValues(alpha: 0.09),
-            borderRadius: BorderRadius.circular(999),
-            border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
-          ),
-          clipBehavior: Clip.antiAlias,
-          alignment: Alignment.centerLeft,
-          child: FractionallySizedBox(
-            widthFactor: progress,
-            heightFactor: 1,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(999),
-                gradient: LinearGradient(
-                  colors: [color.withValues(alpha: 0.72), color],
-                ),
-                boxShadow: [
-                  BoxShadow(
-                    color: color.withValues(alpha: 0.34),
-                    blurRadius: 6,
-                  ),
-                ],
-              ),
+  Widget build(BuildContext context) => TweenAnimationBuilder<double>(
+    tween: Tween<double>(end: (remainingPercent ?? 0).clamp(0, 100) / 100),
+    duration: MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 180),
+    builder: (context, progress, _) => ClipRRect(
+      borderRadius: BorderRadius.circular(12),
+      child: SizedBox(
+        height: 8,
+        child: ColoredBox(
+          color: const Color.fromRGBO(9, 9, 9, 0.5),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: FractionallySizedBox(
+              widthFactor: progress,
+              heightFactor: 1,
+              child: ColoredBox(color: color),
             ),
           ),
-        );
-      },
-    );
-  }
-}
-
-Color _aiUsageProgressColor(double progress) {
-  final normalized = progress.clamp(0.0, 1.0);
-  if (normalized <= 0.5) {
-    return Color.lerp(
-      const Color(0xFFFF6673),
-      const Color(0xFFFFC15C),
-      normalized * 2,
-    )!;
-  }
-  return Color.lerp(
-    const Color(0xFFFFC15C),
-    const Color(0xFF67E8A5),
-    (normalized - 0.5) * 2,
-  )!;
+        ),
+      ),
+    ),
+  );
 }
 
 class _AccessDisplay {
@@ -951,29 +934,31 @@ class _BillingActions extends StatelessWidget {
           icon: Icons.support_agent_rounded,
           onPressed: isBusy ? null : onContactSupport,
         ),
-        IconButton(
-          tooltip: isRefreshing || isBusy
+        TooltipVisibility(visible: false, child: Semantics(tooltip: isRefreshing || isBusy ? _t(context, 'Refreshing') : _t(context, 'Refresh'), child: Tooltip(
+          message: isRefreshing || isBusy
               ? _t(context, 'Refreshing')
               : _t(context, 'Refresh'),
-          onPressed: isRefreshing || isBusy ? null : onRefresh,
-          icon: isRefreshing
-              ? const SizedBox(
-                  width: 15,
-                  height: 15,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 1.8,
-                    color: Colors.white60,
+          child: MixroomShellRoundButton(
+            size: 44,
+            liquidGlass: true,
+            fillColor: kAccountGlassTint,
+            onTap: isRefreshing || isBusy ? null : onRefresh,
+            icon: isRefreshing
+                ? const SizedBox(
+                    width: 15,
+                    height: 15,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 1.8,
+                      color: Colors.white60,
+                    ),
+                  )
+                : const Icon(
+                    Icons.refresh_rounded,
+                    size: 18,
+                    color: kAccountGlassText,
                   ),
-                )
-              : const Icon(Icons.refresh_rounded, size: 18),
-          color: Colors.white60,
-          style: IconButton.styleFrom(
-            backgroundColor: Colors.white.withValues(alpha: 0.08),
-            minimumSize: const Size(34, 34),
-            padding: EdgeInsets.zero,
-            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           ),
-        ),
+        ))),
       ],
     );
   }
@@ -1004,17 +989,19 @@ class _BillingDetailLine extends StatelessWidget {
           TextSpan(
             text: '${item.label}  ',
             style: TextStyle(
+              fontFamily: 'Pretendard',
               color: Colors.white.withValues(alpha: 0.46),
-              fontSize: 11.2,
-              fontWeight: FontWeight.w700,
+              fontSize: 14,
+              fontWeight: FontWeight.w400,
             ),
           ),
           TextSpan(
             text: item.value,
             style: TextStyle(
+              fontFamily: 'Pretendard',
               color: Colors.white.withValues(alpha: 0.86),
-              fontSize: 11.6,
-              fontWeight: FontWeight.w700,
+              fontSize: 14,
+              fontWeight: FontWeight.w400,
               decoration: item.onPressed == null
                   ? TextDecoration.none
                   : TextDecoration.underline,
@@ -1025,10 +1012,9 @@ class _BillingDetailLine extends StatelessWidget {
       ),
     );
     if (item.onPressed == null) return child;
-    return GestureDetector(
-      onTap: item.onPressed,
-      behavior: HitTestBehavior.opaque,
-      child: child,
+    return Semantics(
+      button: true,
+      child: InkWell(onTap: item.onPressed, child: child),
     );
   }
 }
@@ -1181,10 +1167,11 @@ class _PlansPanelState extends State<_PlansPanel> {
                 child: Text(
                   _t(context, 'Explore More Plans'),
                   style: const TextStyle(
+                    fontFamily: 'Pretendard',
                     color: Color(0xFFF4F4F4),
-                    fontSize: 20,
-                    fontWeight: FontWeight.w800,
-                    height: 1.35,
+                    fontSize: 18,
+                    fontWeight: FontWeight.w600,
+                    height: 1.4,
                   ),
                 ),
               ),
@@ -1254,7 +1241,11 @@ class _PlansPanelState extends State<_PlansPanel> {
                         for (final entry in cards.asMap().entries) ...[
                           SizedBox(
                             width: cardWidth,
-                            height: 450,
+                            height:
+                                450 *
+                                MediaQuery.textScalerOf(context)
+                                    .scale(1)
+                                    .clamp(1.0, 2.5),
                             child: _PlanListRow(
                               data: entry.value,
                               planIsCurrent: _isCurrentPlanCard(entry.value),
@@ -1309,7 +1300,14 @@ class _PlansPanelState extends State<_PlansPanel> {
                         ? Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              SizedBox(height: 450, child: plansScrollView),
+                              SizedBox(
+                                height:
+                                    450 *
+                                    MediaQuery.textScalerOf(context)
+                                        .scale(1)
+                                        .clamp(1.0, 2.5),
+                                child: plansScrollView,
+                              ),
                               SizedBox(height: scrollbarGutter),
                               _PlanRailProgressIndicator(
                                 controller: _plansScrollController,
@@ -1321,7 +1319,11 @@ class _PlansPanelState extends State<_PlansPanel> {
                             notificationPredicate: (notification) =>
                                 notification.metrics.axis == Axis.horizontal,
                             child: SizedBox(
-                              height: 450,
+                              height:
+                                  450 *
+                                  MediaQuery.textScalerOf(context)
+                                      .scale(1)
+                                      .clamp(1.0, 2.5),
                               child: plansScrollView,
                             ),
                           ),
@@ -1405,6 +1407,10 @@ class _PlansPanelState extends State<_PlansPanel> {
     if (!_plansScrollController.hasClients) return;
     final current = _plansScrollController.position.pixels;
     if ((target - current).abs() < 0.5) return;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _plansScrollController.jumpTo(target);
+      return;
+    }
     _plansScrollController.animateTo(
       target,
       duration: const Duration(milliseconds: 260),
@@ -1554,12 +1560,17 @@ class _PlansPanelState extends State<_PlansPanel> {
     }
     final product = _preferredProduct(card.products);
     final cadence = _cadenceLabel(context, product.billingInterval);
+    final currentPrice = (_displayPriceForProduct(context, product) ?? '')
+        .trim();
     final alternatives = card.products
         .where((item) => item.code != product.code)
         .map((item) {
           final labelPrice = (_displayPriceForProduct(context, item) ?? '')
               .trim();
           final interval = _cadenceLabel(context, item.billingInterval);
+          // Seat/channel variants can have identical displayed billing terms.
+          // Keep every product action, but don't repeat those terms in the card.
+          if (interval == cadence && labelPrice == currentPrice) return '';
           if (labelPrice.isEmpty) return interval ?? '';
           return interval == null ? labelPrice : '$interval $labelPrice';
         })
@@ -1822,28 +1833,19 @@ class _PlanScrollButton extends StatelessWidget {
   final VoidCallback onPressed;
 
   @override
-  Widget build(BuildContext context) {
-    return IconButton(
-      tooltip: icon == Icons.arrow_back_rounded
-          ? _t(context, 'Previous')
-          : _t(context, 'Next'),
-      onPressed: onPressed,
-      icon: Icon(icon, size: 17),
-      color: Colors.white.withValues(alpha: 0.82),
-      style: IconButton.styleFrom(
-        backgroundColor: Colors.black.withValues(alpha: 0.14),
-        hoverColor: Colors.white.withValues(alpha: 0.12),
-        highlightColor: Colors.white.withValues(alpha: 0.14),
-        minimumSize: const Size(32, 32),
-        fixedSize: const Size(32, 32),
-        padding: EdgeInsets.zero,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(18),
-          side: BorderSide(color: Colors.white.withValues(alpha: 0.28)),
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => TooltipVisibility(visible: false, child: Semantics(tooltip: _t(context, icon == Icons.arrow_back_rounded ? 'Previous' : 'Next'), child: Tooltip(
+    message: _t(
+      context,
+      icon == Icons.arrow_back_rounded ? 'Previous' : 'Next',
+    ),
+    child: MixroomShellRoundButton(
+      size: 48,
+      liquidGlass: true,
+      fillColor: kAccountGlassTint,
+      onTap: onPressed,
+      icon: Icon(icon, size: 21, color: kAccountGlassText),
+    ),
+  )));
 }
 
 class _PlanProductAction {
@@ -1904,9 +1906,8 @@ List<_PlanDisplayCardData> _planDisplayCards(
     entry.value.sort((a, b) {
       final rankCompare = a.rank.compareTo(b.rank);
       if (rankCompare != 0) return rankCompare;
-      return _billingIntervalSortRank(
-        a.billingInterval,
-      ).compareTo(_billingIntervalSortRank(b.billingInterval));
+      return _billingIntervalSortRank(a.billingInterval)
+          .compareTo(_billingIntervalSortRank(b.billingInterval));
     });
   }
 
@@ -2590,77 +2591,82 @@ class _PlanListRow extends StatelessWidget {
         ? const <_PlanProductAction>[]
         : <_PlanProductAction>[fallbackAction!];
 
-    return Container(
+    return AccountGlassSurface(
       width: double.infinity,
       height: double.infinity,
       padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
-      decoration: accountGlassDecoration(
-        radius: 24,
-        strong: planIsCurrent,
-        selected: planIsCurrent,
-      ),
-      clipBehavior: Clip.antiAlias,
+      radius: 24,
+      strong: planIsCurrent,
+      selected: planIsCurrent,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            children: [
-              _PlanIconBadge(planCode: planCode, accent: accent),
-              const Spacer(),
-              if (planIsCurrent) const _CurrentPlanCheck(),
-            ],
-          ),
-          const SizedBox(height: 13),
-          Text(
-            plan.label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 20,
-              fontWeight: FontWeight.w800,
-              height: 1.12,
+          Expanded(
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      _PlanIconBadge(planCode: planCode, accent: accent),
+                      const Spacer(),
+                      if (planIsCurrent) const _CurrentPlanCheck(),
+                    ],
+                  ),
+                  const SizedBox(height: 13),
+                  Text(
+                    plan.label,
+
+                    style: const TextStyle(
+                      fontFamily: 'Pretendard',
+                      color: Colors.white,
+                      fontSize: 18,
+                      fontWeight: FontWeight.w600,
+                      height: 1.4,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    _t(context, marketing.tagline),
+
+                    style: TextStyle(
+                      fontFamily: 'Pretendard',
+                      color: kAccountGlassMutedText,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w400,
+                      height: 1.4,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    priceLabel,
+
+                    style: const TextStyle(
+                      fontFamily: 'Pretendard',
+                      color: Colors.white,
+                      fontSize: 26,
+                      fontWeight: FontWeight.w600,
+                      height: 1.4,
+                    ),
+                  ),
+                  const SizedBox(height: 5),
+                  Text(
+                    billingCaption,
+
+                    style: TextStyle(
+                      fontFamily: 'Pretendard',
+                      color: kAccountGlassMutedText,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w400,
+                      height: 1.4,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  _PlanFeaturePreview(items: featureItems, accent: accent),
+                ],
+              ),
             ),
           ),
-          const SizedBox(height: 6),
-          Text(
-            _t(context, marketing.tagline),
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: Colors.white.withValues(alpha: 0.66),
-              fontSize: 12,
-              fontWeight: FontWeight.w400,
-              height: 1.28,
-            ),
-          ),
-          const SizedBox(height: 16),
-          Text(
-            priceLabel,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 26,
-              fontWeight: FontWeight.w800,
-              height: 1,
-            ),
-          ),
-          const SizedBox(height: 5),
-          Text(
-            billingCaption,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: Colors.white.withValues(alpha: 0.52),
-              fontSize: 11.4,
-              fontWeight: FontWeight.w400,
-              height: 1.22,
-            ),
-          ),
-          const SizedBox(height: 16),
-          _PlanFeaturePreview(items: featureItems, accent: accent),
-          const Spacer(),
           if (actions.isNotEmpty) ...[
             const SizedBox(height: 12),
             _PlanInlineActions(actions: actions, isBusy: isBusy),
@@ -2749,13 +2755,13 @@ class _PlanFeaturePreview extends StatelessWidget {
                   Expanded(
                     child: Text(
                       item,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
+
                       style: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.68),
-                        fontSize: 12,
+                        fontFamily: 'Pretendard',
+                        color: kAccountGlassMutedText,
+                        fontSize: 14,
                         fontWeight: FontWeight.w400,
-                        height: 1.25,
+                        height: 1.4,
                       ),
                     ),
                   ),
@@ -2785,31 +2791,10 @@ class _PlanInlineActions extends StatelessWidget {
       alignment: Alignment.centerRight,
       child: ConstrainedBox(
         constraints: const BoxConstraints(minWidth: 132, maxWidth: 180),
-        child: FilledButton(
+        child: AccountGlassAction(
           onPressed: isBusy ? null : primary.onPressed,
-          style: FilledButton.styleFrom(
-            backgroundColor: kAccountGlassBlue,
-            foregroundColor: kAccountGlassText,
-            disabledBackgroundColor: Colors.white.withValues(
-              alpha: primary.onPressed == null ? 0.12 : 0.22,
-            ),
-            disabledForegroundColor: Colors.white.withValues(alpha: 0.44),
-            minimumSize: const Size(0, 44),
-            padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 12),
-            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(22),
-            ),
-            textStyle: const TextStyle(
-              fontSize: 13.2,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          child: Text(
-            primary.label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
+          primary: true,
+          child: Text(primary.label),
         ),
       ),
     );
@@ -2944,19 +2929,21 @@ class _TeamAccessSummary extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    return AccountGlassSurface(
       width: double.infinity,
       padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
-      decoration: accountGlassDecoration(radius: 24, strong: true),
+      radius: 24,
+      strong: true,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
             _t(context, 'Team access'),
             style: const TextStyle(
+              fontFamily: 'Pretendard',
               color: Colors.white,
               fontSize: 18,
-              fontWeight: FontWeight.w800,
+              fontWeight: FontWeight.w600,
             ),
           ),
           const SizedBox(height: 9),
@@ -3003,10 +2990,10 @@ class _EducationStudentAccessPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    return AccountGlassSurface(
       width: double.infinity,
       padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
-      decoration: accountGlassDecoration(radius: 24),
+      radius: 24,
       child: Row(
         children: [
           Container(
@@ -3030,9 +3017,10 @@ class _EducationStudentAccessPanel extends StatelessWidget {
                 Text(
                   _t(context, 'Education access'),
                   style: const TextStyle(
+                    fontFamily: 'Pretendard',
                     color: Colors.white,
-                  fontSize: 16,
-                    fontWeight: FontWeight.w800,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
                 const SizedBox(height: 4),
@@ -3043,10 +3031,11 @@ class _EducationStudentAccessPanel extends StatelessWidget {
                     {'organization': organization.name},
                   ),
                   style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.66),
-                    fontSize: 11.8,
-                    fontWeight: FontWeight.w600,
-                    height: 1.35,
+                    fontFamily: 'Pretendard',
+                    color: kAccountGlassMutedText,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w400,
+                    height: 1.4,
                   ),
                 ),
               ],
@@ -3073,19 +3062,20 @@ class _EducationInviteAcceptPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    return AccountGlassSurface(
       width: double.infinity,
       padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
-      decoration: accountGlassDecoration(radius: 24),
+      radius: 24,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
             _t(context, 'Education invite'),
             style: const TextStyle(
+              fontFamily: 'Pretendard',
               color: Colors.white,
               fontSize: 16,
-              fontWeight: FontWeight.w800,
+              fontWeight: FontWeight.w600,
             ),
           ),
           const SizedBox(height: 9),
@@ -3096,10 +3086,14 @@ class _EducationInviteAcceptPanel extends StatelessWidget {
                   controller: controller,
                   enabled: !isBusy,
                   textInputAction: TextInputAction.done,
-                  style: const TextStyle(color: Colors.white),
+                  style: const TextStyle(
+                    fontFamily: 'Pretendard',
+                    color: Colors.white,
+                  ),
                   decoration: InputDecoration(
                     hintText: _t(context, 'Paste invite link or code'),
                     hintStyle: TextStyle(
+                      fontFamily: 'Pretendard',
                       color: Colors.white.withValues(alpha: 0.36),
                     ),
                     isDense: true,
@@ -3126,19 +3120,9 @@ class _EducationInviteAcceptPanel extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 9),
-              ElevatedButton(
+              AccountGlassAction(
                 onPressed: isBusy ? null : onAccept,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: kAccountGlassBlue,
-                  foregroundColor: kAccountGlassText,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 13,
-                    vertical: 12,
-                  ),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(18),
-                  ),
-                ),
+                primary: true,
                 child: Text(
                   isBusy ? _t(context, 'Accepting') : _t(context, 'Accept'),
                 ),
@@ -3150,9 +3134,10 @@ class _EducationInviteAcceptPanel extends StatelessWidget {
             Text(
               message!,
               style: TextStyle(
-                color: Colors.white.withValues(alpha: 0.68),
-                fontSize: 11.8,
-                fontWeight: FontWeight.w600,
+                fontFamily: 'Pretendard',
+                color: kAccountGlassMutedText,
+                fontSize: 14,
+                fontWeight: FontWeight.w400,
               ),
             ),
           ],
@@ -3472,33 +3457,43 @@ class _EducationTeacherDashboardPageState
         );
       case 0:
       default:
-        return Column(children: [
-          _EducationClassInvitePanel(service: widget.entitlementService, organizationId: organization.organizationId),
-          const SizedBox(height: 14),
-          _EducationDashboardOverviewPane(
-          organization: organization,
-          memberships: memberships,
-          studentUsage: studentUsage,
-          activeCount: activeCount,
-          invitedCount: invitedCount,
-          emailController: _inviteController,
-          isBusy: _inviteBusy,
-          onInvite: () => _inviteEducationStudent(organization),
-        ),
-        ]);
+        return Column(
+          children: [
+            _EducationClassInvitePanel(
+              service: widget.entitlementService,
+              organizationId: organization.organizationId,
+            ),
+            const SizedBox(height: 14),
+            _EducationDashboardOverviewPane(
+              organization: organization,
+              memberships: memberships,
+              studentUsage: studentUsage,
+              activeCount: activeCount,
+              invitedCount: invitedCount,
+              emailController: _inviteController,
+              isBusy: _inviteBusy,
+              onInvite: () => _inviteEducationStudent(organization),
+            ),
+          ],
+        );
     }
   }
 }
 
 class _EducationClassInvitePanel extends StatefulWidget {
-  const _EducationClassInvitePanel({required this.service, required this.organizationId});
+  const _EducationClassInvitePanel({
+    required this.service,
+    required this.organizationId,
+  });
   final EntitlementService service;
   final String organizationId;
   @override
-  State<_EducationClassInvitePanel> createState() => _EducationClassInvitePanelState();
+  State<_EducationClassInvitePanel> createState() =>
+      _EducationClassInvitePanelState();
 }
 
-class _EducationClassInvitePanelState extends State<_EducationClassInvitePanel> {
+class _EducationClassInvitePanelState
+    extends State<_EducationClassInvitePanel> {
   String _link = '';
   String? _message;
   bool _busy = true;
@@ -3507,48 +3502,117 @@ class _EducationClassInvitePanelState extends State<_EducationClassInvitePanel> 
     super.initState();
     _updateLink('get');
   }
+
   Future<void> _updateLink(String action) async {
-    setState(() { _busy = true; _message = null; });
+    setState(() {
+      _busy = true;
+      _message = null;
+    });
     try {
-      final result = await widget.service.educationClassLink(organizationId: widget.organizationId, action: action);
+      final result = await widget.service.educationClassLink(
+        organizationId: widget.organizationId,
+        action: action,
+      );
       if (!mounted) return;
       setState(() {
         _link = result['invite_url']?.toString() ?? '';
         if (action == 'revoke') _message = _t(context, 'Class link revoked.');
       });
     } catch (_) {
-      if (mounted) setState(() { _message = _t(context, 'Could not update class link.'); });
+      if (mounted)
+        setState(() {
+          _message = _t(context, 'Could not update class link.');
+        });
     } finally {
-      if (mounted) setState(() { _busy = false; });
+      if (mounted)
+        setState(() {
+          _busy = false;
+        });
     }
   }
+
   @override
   Widget build(BuildContext context) => _EducationPanelShell(
     title: _t(context, 'Class invite link'),
-    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text(_t(context, 'Anyone with this link can join while seats are available.'), style: const TextStyle(color: kAccountGlassMutedText)),
-      if (_link.isNotEmpty) ...[
-        const SizedBox(height: 10),
-        SelectableText(_link, style: const TextStyle(color: kAccountGlassText)),
-      ],
-      const SizedBox(height: 10),
-      Wrap(spacing: 8, children: [
-        if (_link.isEmpty) OutlinedButton(onPressed: _busy ? null : () => _updateLink('create'), child: Text(_t(context, 'Generate class link'))),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          _t(
+            context,
+            'Anyone with this link can join while seats are available.',
+          ),
+          style: const TextStyle(
+            fontFamily: 'Pretendard',
+            color: kAccountGlassMutedText,
+          ),
+        ),
         if (_link.isNotEmpty) ...[
-          OutlinedButton(onPressed: _busy ? null : () async {
-            try {
-              await Clipboard.setData(ClipboardData(text: _link));
-              if (mounted) setState(() { _message = _t(context, 'Class link copied.'); });
-            } catch (_) {
-              if (mounted) setState(() { _message = _t(context, 'Select and copy the link above.'); });
-            }
-          }, child: Text(_t(context, 'Copy link'))),
-          TextButton(onPressed: _busy ? null : () => _updateLink('revoke'), child: Text(_t(context, 'Revoke link'))),
+          const SizedBox(height: 10),
+          SelectableText(
+            _link,
+            style: const TextStyle(
+              fontFamily: 'Pretendard',
+              color: kAccountGlassText,
+            ),
+          ),
         ],
-        if (_busy) const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
-      ]),
-      if (_message != null) Text(_message!, style: const TextStyle(color: kAccountGlassMutedText)),
-    ]),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 8,
+          children: [
+            if (_link.isEmpty)
+              AccountGlassAction(
+                onPressed: _busy ? null : () => _updateLink('create'),
+                child: Text(_t(context, 'Generate class link')),
+              ),
+            if (_link.isNotEmpty) ...[
+              AccountGlassAction(
+                onPressed: _busy
+                    ? null
+                    : () async {
+                        try {
+                          await Clipboard.setData(ClipboardData(text: _link));
+                          if (mounted)
+                            setState(() {
+                              _message = _t(context, 'Class link copied.');
+                            });
+                        } catch (_) {
+                          if (mounted)
+                            setState(() {
+                              _message = _t(
+                                context,
+                                'Select and copy the link above.',
+                              );
+                            });
+                        }
+                      },
+                child: Text(_t(context, 'Copy link')),
+              ),
+              AccountGlassAction(
+                onPressed: _busy ? null : () => _updateLink('revoke'),
+                primary: false,
+                child: Text(_t(context, 'Revoke link')),
+              ),
+            ],
+            if (_busy)
+              const SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+          ],
+        ),
+        if (_message != null)
+          Text(
+            _message!,
+            style: const TextStyle(
+              fontFamily: 'Pretendard',
+              color: kAccountGlassMutedText,
+            ),
+          ),
+      ],
+    ),
   );
 }
 
@@ -3597,11 +3661,10 @@ class _EducationTabButton extends StatelessWidget {
         child: Text(
           label,
           style: TextStyle(
-            color: selected
-                ? Colors.white
-                : Colors.white.withValues(alpha: 0.72),
-            fontSize: 11.6,
-            fontWeight: FontWeight.w800,
+            fontFamily: 'Pretendard',
+            color: selected ? Colors.white : kAccountGlassMutedText,
+            fontSize: 14,
+            fontWeight: FontWeight.w400,
           ),
         ),
       ),
@@ -3630,9 +3693,10 @@ class _EducationDashboardHeader extends StatelessWidget {
         : _tr(context, '{count} student seats used', {
             'count': organization.seatsUsed,
           });
-    return Container(
+    return AccountGlassSurface(
       padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
-      decoration: accountGlassDecoration(radius: 24, strong: true),
+      radius: 24,
+      strong: true,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -3652,21 +3716,22 @@ class _EducationDashboardHeader extends StatelessWidget {
                     Text(
                       _t(context, 'Education dashboard'),
                       style: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.64),
-                        fontSize: 12.0,
-                        fontWeight: FontWeight.w800,
+                        fontFamily: 'Pretendard',
+                        color: kAccountGlassMutedText,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w400,
                       ),
                     ),
                     const SizedBox(height: 3),
                     Text(
                       organization.name,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
+
                       style: const TextStyle(
+                        fontFamily: 'Pretendard',
                         color: Colors.white,
-                        fontSize: 20,
+                        fontSize: 18,
                         fontWeight: FontWeight.w900,
-                        height: 1.1,
+                        height: 1.4,
                       ),
                     ),
                   ],
@@ -3705,16 +3770,17 @@ class _EducationDashboardNotice extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    return AccountGlassSurface(
       padding: const EdgeInsets.all(12),
-      decoration: accountGlassDecoration(radius: 18),
+      radius: 18,
       child: Text(
         message,
         style: TextStyle(
-          color: Colors.white.withValues(alpha: 0.72),
-          fontSize: 12.2,
-          fontWeight: FontWeight.w700,
-          height: 1.35,
+          fontFamily: 'Pretendard',
+          color: kAccountGlassMutedText,
+          fontSize: 14,
+          fontWeight: FontWeight.w400,
+          height: 1.4,
         ),
       ),
     );
@@ -3820,9 +3886,8 @@ class _EducationDashboardOverviewPane extends StatelessWidget {
               detail: lastActivity == null
                   ? _t(context, 'No recent activity')
                   : _tr(context, 'Last class activity {date}', {
-                      'date': DateFormat(
-                        'MMM d',
-                      ).format(lastActivity.toLocal()),
+                      'date': DateFormat('MMM d')
+                          .format(lastActivity.toLocal()),
                     }),
               icon: Icons.insights_rounded,
             ),
@@ -3885,9 +3950,9 @@ class _EducationMetricCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    return AccountGlassSurface(
       padding: const EdgeInsets.all(12),
-      decoration: accountGlassDecoration(radius: 18),
+      radius: 18,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -3895,35 +3960,35 @@ class _EducationMetricCard extends StatelessWidget {
           const Spacer(),
           Text(
             value,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
+
             style: const TextStyle(
+              fontFamily: 'Pretendard',
               color: Colors.white,
               fontSize: 23,
               fontWeight: FontWeight.w900,
-              height: 1,
+              height: 1.4,
             ),
           ),
           const SizedBox(height: 5),
           Text(
             label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
+
             style: TextStyle(
-              color: Colors.white.withValues(alpha: 0.72),
-              fontSize: 11.6,
-              fontWeight: FontWeight.w800,
+              fontFamily: 'Pretendard',
+              color: kAccountGlassMutedText,
+              fontSize: 14,
+              fontWeight: FontWeight.w400,
             ),
           ),
           const SizedBox(height: 2),
           Text(
             detail,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
+
             style: TextStyle(
+              fontFamily: 'Pretendard',
               color: Colors.white.withValues(alpha: 0.46),
-              fontSize: 10.6,
-              fontWeight: FontWeight.w600,
+              fontSize: 14,
+              fontWeight: FontWeight.w400,
             ),
           ),
         ],
@@ -3982,18 +4047,20 @@ class _EducationInsightRow extends StatelessWidget {
               child: Text(
                 row.label,
                 style: TextStyle(
-                  color: Colors.white.withValues(alpha: 0.68),
-                  fontSize: 12.0,
-                  fontWeight: FontWeight.w700,
+                  fontFamily: 'Pretendard',
+                  color: kAccountGlassMutedText,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w400,
                 ),
               ),
             ),
             Text(
               row.value,
               style: const TextStyle(
+                fontFamily: 'Pretendard',
                 color: Colors.white,
-                fontSize: 12.2,
-                fontWeight: FontWeight.w900,
+                fontSize: 14,
+                fontWeight: FontWeight.w400,
               ),
             ),
           ],
@@ -4021,19 +4088,20 @@ class _EducationPanelShell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    return AccountGlassSurface(
       width: double.infinity,
       padding: const EdgeInsets.all(13),
-      decoration: accountGlassDecoration(radius: 20),
+      radius: 20,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
             title,
             style: const TextStyle(
+              fontFamily: 'Pretendard',
               color: Colors.white,
-              fontSize: 13.0,
-              fontWeight: FontWeight.w900,
+              fontSize: 14,
+              fontWeight: FontWeight.w400,
             ),
           ),
           const SizedBox(height: 12),
@@ -4081,10 +4149,16 @@ class _EducationInviteRow extends StatelessWidget {
             enabled: !isBusy,
             keyboardType: TextInputType.emailAddress,
             textInputAction: TextInputAction.done,
-            style: const TextStyle(color: Colors.white),
+            style: const TextStyle(
+              fontFamily: 'Pretendard',
+              color: Colors.white,
+            ),
             decoration: InputDecoration(
               hintText: _t(context, 'student@example.com'),
-              hintStyle: TextStyle(color: Colors.white.withValues(alpha: 0.36)),
+              hintStyle: TextStyle(
+                fontFamily: 'Pretendard',
+                color: Colors.white.withValues(alpha: 0.36),
+              ),
               isDense: true,
               filled: true,
               fillColor: Colors.black.withValues(alpha: 0.14),
@@ -4109,16 +4183,9 @@ class _EducationInviteRow extends StatelessWidget {
           ),
         ),
         const SizedBox(width: 9),
-        ElevatedButton(
+        AccountGlassAction(
           onPressed: isBusy ? null : onInvite,
-          style: ElevatedButton.styleFrom(
-            backgroundColor: kAccountGlassBlue,
-            foregroundColor: kAccountGlassText,
-            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 12),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(18),
-            ),
-          ),
+          primary: true,
           child: Text(isBusy ? _t(context, 'Inviting') : _t(context, 'Invite')),
         ),
       ],
@@ -4236,9 +4303,11 @@ class _EducationStudentRow extends StatelessWidget {
     final isBusy = actionKey == currentActionKey;
     final canAct = nextStatus.isNotEmpty && actionKey == null;
     return Container(
-      margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.all(10),
-      decoration: accountGlassDecoration(radius: 18),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(18),
+      ),
       child: Row(
         children: [
           Expanded(
@@ -4250,9 +4319,10 @@ class _EducationStudentRow extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
+                    fontFamily: 'Pretendard',
                     color: Colors.white,
-                    fontSize: 12.4,
-                    fontWeight: FontWeight.w700,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w400,
                   ),
                 ),
                 const SizedBox(height: 3),
@@ -4261,9 +4331,10 @@ class _EducationStudentRow extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
+                    fontFamily: 'Pretendard',
                     color: Colors.white.withValues(alpha: 0.5),
-                    fontSize: 10.8,
-                    fontWeight: FontWeight.w600,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w400,
                   ),
                 ),
               ],
@@ -4271,24 +4342,17 @@ class _EducationStudentRow extends StatelessWidget {
           ),
           _TinyBadge(label: _membershipStatusLabel(context, membership.status)),
           if (status == 'pending' && membership.inviteUrl.trim().isNotEmpty)
-            TextButton(
+            AccountGlassAction(
               onPressed: () {
                 Clipboard.setData(ClipboardData(text: membership.inviteUrl));
-                ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                  SnackBar(content: Text(_t(context, 'Invite link copied.'))),
-                );
+                showAppSnackBar(context, _t(context, 'Invite link copied.'));
               },
-              style: TextButton.styleFrom(
-                foregroundColor: Colors.white.withValues(alpha: 0.82),
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
-                minimumSize: Size.zero,
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              ),
+              primary: false,
               child: Text(_t(context, 'Copy link')),
             ),
           if (actionLabel.isNotEmpty) ...[
             const SizedBox(width: 8),
-            TextButton(
+            AccountGlassAction(
               onPressed: canAct
                   ? () => onMembershipStatusChange(
                       organization,
@@ -4296,12 +4360,7 @@ class _EducationStudentRow extends StatelessWidget {
                       nextStatus,
                     )
                   : null,
-              style: TextButton.styleFrom(
-                foregroundColor: Colors.white.withValues(alpha: 0.82),
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
-                minimumSize: Size.zero,
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              ),
+              primary: false,
               child: Text(isBusy ? _t(context, 'Updating') : actionLabel),
             ),
           ],
@@ -4419,10 +4478,10 @@ class _EducationSimplePane extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    return AccountGlassSurface(
       width: double.infinity,
       padding: const EdgeInsets.all(11),
-      decoration: accountGlassDecoration(radius: 18),
+      radius: 18,
       child: Row(
         children: [
           Expanded(
@@ -4432,19 +4491,21 @@ class _EducationSimplePane extends StatelessWidget {
                 Text(
                   title,
                   style: const TextStyle(
+                    fontFamily: 'Pretendard',
                     color: Colors.white,
-                    fontSize: 12.4,
-                    fontWeight: FontWeight.w800,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w400,
                   ),
                 ),
                 const SizedBox(height: 5),
                 Text(
                   body,
                   style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.68),
-                    fontSize: 11.8,
-                    fontWeight: FontWeight.w600,
-                    height: 1.35,
+                    fontFamily: 'Pretendard',
+                    color: kAccountGlassMutedText,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w400,
+                    height: 1.4,
                   ),
                 ),
               ],
@@ -4452,7 +4513,11 @@ class _EducationSimplePane extends StatelessWidget {
           ),
           if (actionLabel != null && onAction != null) ...[
             const SizedBox(width: 8),
-            TextButton(onPressed: onAction, child: Text(actionLabel!)),
+            AccountGlassAction(
+              onPressed: onAction,
+              primary: false,
+              child: Text(actionLabel!),
+            ),
           ],
         ],
       ),
@@ -4505,9 +4570,10 @@ class _OrganizationAccessRow extends StatelessWidget {
                 child: Text(
                   organization.name,
                   style: const TextStyle(
+                    fontFamily: 'Pretendard',
                     color: Colors.white,
-                  fontSize: 15,
-                    fontWeight: FontWeight.w800,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
               ),
@@ -4524,9 +4590,10 @@ class _OrganizationAccessRow extends StatelessWidget {
           Text(
             '$seatText • $roleReadout',
             style: TextStyle(
-              color: Colors.white.withValues(alpha: 0.68),
-              fontSize: 12.0,
-              fontWeight: FontWeight.w600,
+              fontFamily: 'Pretendard',
+              color: kAccountGlassMutedText,
+              fontSize: 14,
+              fontWeight: FontWeight.w400,
             ),
           ),
           if (showTeacherLayer) ...[
@@ -4540,15 +4607,17 @@ class _OrganizationAccessRow extends StatelessWidget {
                       'Open the teacher dashboard to invite students, review student seat usage, and monitor class activity.',
                     ),
                     style: TextStyle(
-                      color: Colors.white.withValues(alpha: 0.62),
-                      fontSize: 11.5,
-                      height: 1.35,
+                      fontFamily: 'Pretendard',
+                      color: kAccountGlassMutedText,
+                      fontSize: 14,
+                      height: 1.4,
                     ),
                   ),
                 ),
                 const SizedBox(width: 10),
-                TextButton(
+                AccountGlassAction(
                   onPressed: () => onOpenEducationDashboard(organization),
+                  primary: false,
                   child: Text(_t(context, 'View Dashboard')),
                 ),
               ],
@@ -4564,18 +4633,20 @@ class _OrganizationAccessRow extends StatelessWidget {
                       'Seat and billing management opens on mixroom.ai/account.',
                     ),
                     style: TextStyle(
-                      color: Colors.white.withValues(alpha: 0.62),
-                      fontSize: 11.5,
-                      height: 1.35,
+                      fontFamily: 'Pretendard',
+                      color: kAccountGlassMutedText,
+                      fontSize: 14,
+                      height: 1.4,
                     ),
                   ),
                 ),
                 const SizedBox(width: 10),
-                TextButton(
+                AccountGlassAction(
                   onPressed: () => onManageSubscription(
                     provider: BillingProvider.unknown,
                     managementChannel: 'web',
                   ),
+                  primary: false,
                   child: Text(_t(context, 'Manage on web')),
                 ),
               ],
@@ -4604,9 +4675,10 @@ class _TinyBadge extends StatelessWidget {
       child: Text(
         label,
         style: TextStyle(
-          color: Colors.white.withValues(alpha: 0.78),
-          fontSize: 11.2,
-          fontWeight: FontWeight.w700,
+          fontFamily: 'Pretendard',
+          color: kAccountGlassMutedText,
+          fontSize: 14,
+          fontWeight: FontWeight.w400,
         ),
       ),
     );
@@ -4626,18 +4698,25 @@ class _QuietActionButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return TextButton.icon(
+    return AccountGlassAction(
       onPressed: onPressed,
-      style: TextButton.styleFrom(
-        foregroundColor: Colors.white.withValues(alpha: 0.66),
-        disabledForegroundColor: Colors.white.withValues(alpha: 0.28),
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-      ),
-      icon: Icon(icon, size: 15),
-      label: Text(
-        label,
-        style: const TextStyle(fontSize: 11.8, fontWeight: FontWeight.w700),
+      primary: false,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 15),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              label,
+              style: const TextStyle(
+                fontFamily: 'Pretendard',
+                fontSize: 14,
+                fontWeight: FontWeight.w400,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -4650,17 +4729,18 @@ class _LoadingPlansCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    return AccountGlassSurface(
       width: double.infinity,
       padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
-      decoration: accountGlassDecoration(radius: 24),
+      radius: 24,
       child: Text(
         message,
         style: const TextStyle(
-          color: Colors.white70,
-          fontSize: 12.3,
-          fontWeight: FontWeight.w500,
-          height: 1.35,
+          fontFamily: 'Pretendard',
+          color: kAccountGlassMutedText,
+          fontSize: 14,
+          fontWeight: FontWeight.w400,
+          height: 1.4,
         ),
       ),
     );
@@ -4688,17 +4768,19 @@ class _MetricChip extends StatelessWidget {
             TextSpan(
               text: '$label: ',
               style: const TextStyle(
+                fontFamily: 'Pretendard',
                 color: Colors.white54,
-                fontSize: 11.5,
-                fontWeight: FontWeight.w600,
+                fontSize: 14,
+                fontWeight: FontWeight.w400,
               ),
             ),
             TextSpan(
               text: value,
               style: const TextStyle(
+                fontFamily: 'Pretendard',
                 color: Colors.white,
-                fontSize: 11.8,
-                fontWeight: FontWeight.w700,
+                fontSize: 14,
+                fontWeight: FontWeight.w400,
               ),
             ),
           ],

@@ -4,13 +4,19 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:mixroom/helpers/orientation_policy.dart';
 import 'package:mixroom/helpers/platform_capabilities.dart';
 import 'package:mixroom/l10n/l10n.dart';
 import 'package:mixroom/models/feedback_models.dart';
 
+import 'editor_window_drag_exclusion.dart';
+import 'popup_glass_material.dart';
+
 const String kMixroomShellBackgroundAsset =
     'assets/app_shell/shell_background.webp';
+const String kMixroomFigmaHomeBackgroundAsset =
+    'assets/app_shell/figma_home_background.webp';
 const String kMixroomShellBrandMarkAsset = 'assets/app_shell/brand_mark.png';
 const String kMixroomShellWordmarkAsset = 'assets/app_shell/wordmark.png';
 const String kMixroomShortWhiteLogoAsset = 'assets/short_white.png';
@@ -47,6 +53,105 @@ const double kMixroomDesktopTitleBarHeight = 34;
 
 const double _kMixroomBrandMarkAspectRatio = 2616 / 1644;
 const double _kMixroomWordmarkAspectRatio = 4096 / 591;
+
+// Figma mobile Rectangle 150: the paint's 50% opacity multiplies its
+// 80%-alpha stops. Its transform maps y to t = 1/3 + (16/27)*y.
+const LinearGradient _kMixroomDockGradient = LinearGradient(
+  begin: Alignment(0, -2.125),
+  end: Alignment(0, 1.25),
+  colors: [
+    Color.fromRGBO(25, 94, 160, 0.40),
+    Color.fromRGBO(244, 244, 244, 0.40),
+  ],
+);
+const LiquidVerticalRoundedRectangle _kMixroomDockShape =
+    LiquidVerticalRoundedRectangle(topRadius: 39, bottomRadius: 0);
+const Color _kMixroomDockInactiveTint = Color.fromRGBO(244, 244, 244, 0.20);
+
+const Color _kMixroomRailInactiveIconColor = Color.fromRGBO(
+  244,
+  244,
+  244,
+  0.70,
+);
+const Color _kMixroomRailSelectedIconColor = Color.fromRGBO(
+  244,
+  244,
+  244,
+  0.96,
+);
+const Color _kMixroomRailHoverColor = Color.fromRGBO(244, 244, 244, 0.07);
+const Color _kMixroomRailBrandSurfaceColor = Color.fromRGBO(
+  244,
+  244,
+  244,
+  0.055,
+);
+
+const LiquidGlassSettings _kMixroomSideRailGlassSettings = LiquidGlassSettings(
+  glassColor: Color.fromRGBO(25, 94, 160, 0.12),
+  backerColor: Color.fromRGBO(5, 13, 22, 0.42),
+  bodyMode: GlassBodyMode.adaptive,
+  blur: 10,
+  thickness: 20,
+  refractiveIndex: 1.12,
+  lightIntensity: 0.12,
+  fresnelStrength: 0.08,
+  saturation: 0.96,
+  glowIntensity: 0.02,
+  standardOpacityMultiplier: 0.90,
+  shadowElevation: 0,
+  edgeAbsorption: 0.04,
+);
+
+const LiquidGlassSettings _kMixroomRailSelectionGlassSettings =
+    LiquidGlassSettings(
+      glassColor: Color.fromRGBO(10, 132, 255, 0.20),
+      lightIntensity: 0.06,
+      fresnelStrength: 0.04,
+      saturation: 1.0,
+      glowIntensity: 0.0,
+      standardOpacityMultiplier: 1.0,
+      shadowElevation: 0,
+      edgeAbsorption: 0.02,
+    );
+
+const LiquidGlassSettings _kMixroomRailPrimaryGlassSettings =
+    LiquidGlassSettings(
+      glassColor: Color.fromRGBO(10, 132, 255, 0.50),
+      lightIntensity: 0.10,
+      fresnelStrength: 0.06,
+      saturation: 1.0,
+      glowIntensity: 0.02,
+      standardOpacityMultiplier: 1.0,
+      shadowElevation: 0,
+      edgeAbsorption: 0.025,
+    );
+
+// Uses the blue end of Figma's glass palette with the library's Standard
+// material behavior.
+const LiquidGlassSettings _kMixroomRailInfoGlassSettings = LiquidGlassSettings(
+  blur: 10,
+  thickness: 10,
+  glassColor: Color.fromRGBO(25, 94, 160, 0.20),
+  lightIntensity: 0.7,
+  ambientStrength: 0.4,
+  saturation: 1.2,
+  refractiveIndex: 0.7,
+  chromaticAberration: 0.0,
+);
+
+const LiquidGlassSettings _kMixroomShellStandardGlassSettings =
+    LiquidGlassSettings(
+      blur: 10,
+      thickness: 10,
+      glassColor: Color.fromRGBO(244, 244, 244, 0.20),
+      lightIntensity: 0.7,
+      ambientStrength: 0.4,
+      saturation: 1.2,
+      refractiveIndex: 0.7,
+      chromaticAberration: 0.0,
+    );
 
 enum MixroomMainTab { home, platform, projects, account }
 
@@ -344,6 +449,35 @@ class MixroomShellBackground extends StatelessWidget {
   }
 }
 
+/// The background strip shared by Figma's Home and tablet-editor frames.
+///
+/// Figma places this artwork along the bottom of a black canvas rather than
+/// stretching it to fill the viewport. Keeping the same composition prevents
+/// the blue glow from being cropped out on wide desktop and tablet windows.
+class MixroomFigmaHomeBackground extends StatelessWidget {
+  const MixroomFigmaHomeBackground({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        const ColoredBox(color: Color(0xFF020402)),
+        Align(
+          alignment: Alignment.bottomCenter,
+          child: Image.asset(
+            kMixroomFigmaHomeBackgroundAsset,
+            width: double.infinity,
+            fit: BoxFit.fitWidth,
+            alignment: Alignment.bottomCenter,
+            filterQuality: FilterQuality.high,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 const double _kMixroomLogoRasterOversample = 2.0;
 
 int _mixroomRasterCacheExtent(BuildContext context, double logicalExtent) {
@@ -485,6 +619,7 @@ class MixroomShellSurface extends StatelessWidget {
     this.radius = 24,
     this.color = const Color.fromRGBO(244, 244, 244, 0.18),
     this.strong = false,
+    this.liquidGlass = false,
   });
 
   final Widget child;
@@ -492,9 +627,24 @@ class MixroomShellSurface extends StatelessWidget {
   final double radius;
   final Color color;
   final bool strong;
+  final bool liquidGlass;
 
   @override
   Widget build(BuildContext context) {
+    if (liquidGlass) {
+      return GlassContainer(
+        padding: padding,
+        useOwnLayer: true,
+        quality: GlassQuality.standard,
+        clipBehavior: Clip.antiAlias,
+        shape: LiquidRoundedRectangle(borderRadius: radius),
+        settings: _kMixroomShellStandardGlassSettings.copyWith(
+          glassColor: color,
+        ),
+        child: child,
+      );
+    }
+
     return ClipRRect(
       borderRadius: BorderRadius.circular(radius),
       child: BackdropFilter(
@@ -523,16 +673,136 @@ class MixroomShellSurface extends StatelessWidget {
   }
 }
 
+const kMixroomFeedbackTint = Color.fromRGBO(244, 244, 244, 0.30);
+const kMixroomFeedbackNeutralTint = Color.fromRGBO(244, 244, 244, 0.12);
+const kMixroomFeedbackPrimaryTint = Color.fromRGBO(0, 149, 255, 0.60);
+const kMixroomFeedbackDangerTint = Color.fromRGBO(196, 74, 74, 0.60);
+const kMixroomFeedbackBodyStyle = TextStyle(
+  fontFamily: 'Pretendard',
+  color: Color.fromRGBO(244, 244, 244, 0.82),
+  fontSize: 14,
+  fontWeight: FontWeight.w400,
+  height: 1.4,
+  decoration: TextDecoration.none,
+);
+
+class MixroomFeedbackSurface extends StatelessWidget {
+  const MixroomFeedbackSurface({
+    super.key,
+    required this.child,
+    this.padding = const EdgeInsets.fromLTRB(20, 18, 20, 18),
+    this.radius = 24,
+    this.color = kMixroomFeedbackTint,
+    this.isPopup = true,
+  });
+  final Widget child;
+  final EdgeInsetsGeometry padding;
+  final double radius;
+  final Color color;
+
+  /// Reused Account content cards opt out; only feedback/popup surfaces change.
+  final bool isPopup;
+  @override
+  Widget build(BuildContext context) => ClipRRect(
+    borderRadius: BorderRadius.circular(radius),
+    child: GlassContainer(
+      useOwnLayer: true,
+      quality: isPopup ? PopupGlassMaterial.quality : GlassQuality.standard,
+      clipBehavior: Clip.antiAlias,
+      shape: LiquidRoundedRectangle(borderRadius: radius),
+      settings: isPopup
+          ? PopupGlassMaterial.settings(LiquidGlassSettings(glassColor: color))
+          : LiquidGlassSettings(glassColor: color),
+      padding: padding,
+      child: child,
+    ),
+  );
+}
+
+class MixroomFeedbackAction extends StatelessWidget {
+  const MixroomFeedbackAction({
+    super.key,
+    required this.onPressed,
+    required this.child,
+    this.color = kMixroomFeedbackNeutralTint,
+  });
+  final VoidCallback onPressed;
+  final Widget child;
+  final Color color;
+  @override
+  Widget build(BuildContext context) {
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    return GlassButton.custom(
+      onTap: onPressed,
+      width: double.infinity,
+      quality: GlassQuality.standard,
+      useOwnLayer: true,
+      shape: const LiquidRoundedRectangle(borderRadius: 24),
+      settings: LiquidGlassSettings(glassColor: color),
+      interactionScale: reduceMotion ? 1 : 0.97,
+      stretch: reduceMotion ? 0 : 0.15,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 48),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          child: DefaultTextStyle(
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              fontFamily: 'Pretendard',
+              color: Color(0xFFF4F4F4),
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
+            ),
+            child: child,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+Future<T?> showMixroomFeedbackDialog<T>({
+  required BuildContext context,
+  required WidgetBuilder builder,
+  bool barrierDismissible = true,
+  Color barrierColor = const Color.fromRGBO(0, 0, 0, 0.58),
+}) {
+  final reduceMotion = MediaQuery.disableAnimationsOf(context);
+  return showGeneralDialog<T>(
+    context: context,
+    barrierDismissible: barrierDismissible,
+    barrierColor: barrierColor,
+    barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
+    transitionDuration: reduceMotion
+        ? Duration.zero
+        : PopupGlassMaterial.fastMotion
+        ? PopupGlassMaterial.duration
+        : GlassDefaults.materializeDuration,
+    pageBuilder: (routeContext, _, __) => InheritedTheme.captureAll(
+      context,
+      SafeArea(child: Builder(builder: builder)),
+    ),
+    transitionBuilder: (_, animation, __, child) => reduceMotion
+        ? child
+        : GlassMaterializeTransition(
+            animation: animation,
+            scaleFrom: PopupGlassMaterial.fastMotion ? 1 : 1.15,
+            contentSigma: PopupGlassMaterial.fastMotion ? 0 : 8,
+            child: child,
+          ),
+  );
+}
+
 class MixroomShellDialog extends StatelessWidget {
   const MixroomShellDialog({
     super.key,
     required this.child,
     this.padding = const EdgeInsets.fromLTRB(20, 18, 20, 18),
-    this.radius = 26,
+    this.radius = 24,
     this.maxWidth = 420,
     this.insetPadding = const EdgeInsets.symmetric(horizontal: 18),
     this.alignment,
-    this.color = const Color.fromRGBO(244, 244, 244, 0.14),
+    this.color = kMixroomFeedbackTint,
     this.strong = true,
   });
 
@@ -562,12 +832,11 @@ class MixroomShellDialog extends StatelessWidget {
         color: Colors.transparent,
         child: ConstrainedBox(
           constraints: BoxConstraints(maxWidth: maxWidth),
-          child: MixroomShellSurface(
+          child: MixroomFeedbackSurface(
             radius: radius,
-            strong: strong,
             color: color,
             padding: padding,
-            child: child,
+            child: SingleChildScrollView(child: child),
           ),
         ),
       ),
@@ -591,38 +860,14 @@ class MixroomShellDialogButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final backgroundColor = accent
-        ? const Color.fromRGBO(0, 149, 255, 0.52)
-        : danger
-        ? const Color.fromRGBO(255, 119, 119, 0.18)
-        : Colors.white.withValues(alpha: 0.10);
-    final foregroundColor = danger
-        ? const Color(0xFFFFB4B4)
-        : const Color(0xFFF4F4F4);
-
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onPressed,
-      child: MixroomShellSurface(
-        radius: 20,
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-        color: backgroundColor,
-        strong: accent,
-        child: SizedBox(
-          width: double.infinity,
-          child: Text(
-            label,
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontFamily: 'Pretendard',
-              color: foregroundColor,
-              fontSize: 15,
-              height: 22 / 15,
-              fontWeight: accent ? FontWeight.w700 : FontWeight.w500,
-            ),
-          ),
-        ),
-      ),
+    return MixroomFeedbackAction(
+      onPressed: onPressed,
+      color: danger
+          ? kMixroomFeedbackDangerTint
+          : accent
+          ? kMixroomFeedbackPrimaryTint
+          : kMixroomFeedbackNeutralTint,
+      child: Text(label),
     );
   }
 }
@@ -639,6 +884,7 @@ class MixroomShellRoundButton extends StatelessWidget {
     this.activeWide = false,
     this.tint,
     this.fillColor,
+    this.liquidGlass = false,
   }) : assert(assetPath != null || icon != null);
 
   final VoidCallback? onTap;
@@ -650,9 +896,13 @@ class MixroomShellRoundButton extends StatelessWidget {
   final bool activeWide;
   final Color? tint;
   final Color? fillColor;
+  final bool liquidGlass;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      EditorWindowDragExclusion(child: _buildButton(context));
+
+  Widget _buildButton(BuildContext context) {
     final width = activeWide ? 76.0 : size;
     final fill =
         fillColor ??
@@ -661,6 +911,36 @@ class MixroomShellRoundButton extends StatelessWidget {
                   ? const Color.fromRGBO(0, 149, 255, 0.60)
                   : const Color.fromRGBO(244, 244, 244, 0.60))
             : const Color.fromRGBO(244, 244, 244, 0.22));
+    final content =
+        icon ??
+        SvgPicture.asset(
+          assetPath!,
+          width: iconExtent ?? (activeWide ? 16 : 20),
+          height: iconExtent ?? (activeWide ? 16 : 20),
+          colorFilter: tint == null
+              ? null
+              : ColorFilter.mode(tint!, BlendMode.srcIn),
+        );
+
+    if (liquidGlass) {
+      final reduceMotion = MediaQuery.disableAnimationsOf(context);
+      return GlassButton.custom(
+        onTap: onTap ?? () {},
+        enabled: onTap != null,
+        width: width,
+        height: size,
+        quality: GlassQuality.standard,
+        useOwnLayer: true,
+        shape: const LiquidRoundedRectangle(borderRadius: 24),
+        settings: _kMixroomShellStandardGlassSettings.copyWith(
+          glassColor: fill,
+        ),
+        interactionScale: reduceMotion ? 1 : 0.97,
+        stretch: reduceMotion ? 0 : 0.15,
+        child: content,
+      );
+    }
+
     return Material(
       color: Colors.transparent,
       borderRadius: BorderRadius.circular(24),
@@ -687,6 +967,10 @@ class MixroomShellRoundButton extends StatelessWidget {
           borderRadius: BorderRadius.circular(24),
           child: BackdropFilter(
             filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+            backdropGroupKey:
+                !kIsWeb && defaultTargetPlatform == TargetPlatform.android
+                ? _DockBackdropCapture.maybeOf(context)
+                : null,
             child: Stack(
               children: [
                 Container(
@@ -710,16 +994,7 @@ class MixroomShellRoundButton extends StatelessWidget {
                     ],
                   ),
                   alignment: Alignment.center,
-                  child:
-                      icon ??
-                      SvgPicture.asset(
-                        assetPath!,
-                        width: iconExtent ?? (activeWide ? 16 : 20),
-                        height: iconExtent ?? (activeWide ? 16 : 20),
-                        colorFilter: tint == null
-                            ? null
-                            : ColorFilter.mode(tint!, BlendMode.srcIn),
-                      ),
+                  child: content,
                 ),
                 Positioned.fill(
                   child: _mixroomShellChromeOverlay(
@@ -771,16 +1046,97 @@ class MixroomShellSegmentedControl<T> extends StatelessWidget {
     required this.options,
     required this.labelBuilder,
     required this.onChanged,
+    this.liquidGlass = false,
   });
 
   final T value;
   final List<T> options;
   final String Function(T value) labelBuilder;
   final ValueChanged<T> onChanged;
+  final bool liquidGlass;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      EditorWindowDragExclusion(child: _buildControl(context));
+
+  Widget _buildControl(BuildContext context) {
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
     final selectedIndex = options.indexOf(value).clamp(0, options.length - 1);
+    if (liquidGlass) {
+      return Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Positioned.fill(
+            child: IgnorePointer(
+              child: GlassContainer(
+                useOwnLayer: true,
+                quality: GlassQuality.standard,
+                clipBehavior: Clip.antiAlias,
+                shape: const LiquidRoundedRectangle(borderRadius: 24),
+                settings: _kMixroomShellStandardGlassSettings.copyWith(
+                  glassColor: const Color.fromRGBO(244, 244, 244, 0.20),
+                ),
+                child: const SizedBox.expand(),
+              ),
+            ),
+          ),
+          if (options.length == 1)
+            Semantics(
+              selected: true,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 48),
+                child: Center(
+                  heightFactor: 1,
+                  child: Text(
+                    labelBuilder(options.single),
+                    style: const TextStyle(
+                      fontFamily: 'Pretendard',
+                      color: Color.fromRGBO(244, 244, 244, 0.98),
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+            )
+          else
+            GlassSegmentedControl(
+              segments: [
+                for (final option in options)
+                  GlassSegment(label: labelBuilder(option)),
+              ],
+              selectedIndex: selectedIndex,
+              onSegmentSelected: (index) {
+                if (index == selectedIndex) return;
+                HapticFeedback.selectionClick();
+                onChanged(options[index]);
+              },
+              height: 48,
+              borderRadius: 24,
+              padding: const EdgeInsets.all(2),
+              selectedTextStyle: const TextStyle(
+                fontFamily: 'Pretendard',
+                color: Color.fromRGBO(244, 244, 244, 0.98),
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+              ),
+              unselectedTextStyle: const TextStyle(
+                fontFamily: 'Pretendard',
+                color: Color.fromRGBO(244, 244, 244, 0.50),
+                fontSize: 14,
+                fontWeight: FontWeight.w400,
+              ),
+              backgroundColor: Colors.transparent,
+              quality: GlassQuality.standard,
+              useOwnLayer: true,
+              interactionBehavior: reduceMotion
+                  ? GlassInteractionBehavior.none
+                  : GlassInteractionBehavior.full,
+            ),
+        ],
+      );
+    }
+
     BorderRadius thumbRadiusForIndex(int index) {
       const outer = Radius.circular(18);
       const inner = Radius.circular(10);
@@ -796,113 +1152,277 @@ class MixroomShellSegmentedControl<T> extends StatelessWidget {
 
     return MixroomShellSurface(
       radius: 24,
-      padding: const EdgeInsets.all(3),
-      color: const Color.fromRGBO(244, 244, 244, 0.14),
+      padding: liquidGlass ? EdgeInsets.zero : const EdgeInsets.all(3),
+      color: liquidGlass
+          ? const Color.fromRGBO(244, 244, 244, 0.20)
+          : const Color.fromRGBO(244, 244, 244, 0.14),
+      liquidGlass: liquidGlass,
       child: SizedBox(
-        height: 44,
+        height: liquidGlass ? 48 : 44,
         child: LayoutBuilder(
           builder: (context, constraints) {
             final segmentWidth = constraints.maxWidth / options.length;
             return ClipRRect(
-              borderRadius: BorderRadius.circular(21),
+              borderRadius: BorderRadius.circular(liquidGlass ? 24 : 21),
               child: Stack(
                 children: [
-                  AnimatedPositioned(
-                    duration: const Duration(milliseconds: 220),
-                    curve: Curves.easeOutCubic,
-                    left: segmentWidth * selectedIndex,
-                    top: 0,
-                    bottom: 0,
-                    width: segmentWidth,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: const LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: <Color>[
-                            Color.fromRGBO(244, 244, 244, 0.25),
-                            Color.fromRGBO(244, 244, 244, 0.17),
+                  if (!liquidGlass)
+                    AnimatedPositioned(
+                      duration: reduceMotion
+                          ? Duration.zero
+                          : const Duration(milliseconds: 180),
+                      curve: Curves.easeOutCubic,
+                      left: segmentWidth * selectedIndex,
+                      top: 0,
+                      bottom: 0,
+                      width: segmentWidth,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: const LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: <Color>[
+                              Color.fromRGBO(244, 244, 244, 0.25),
+                              Color.fromRGBO(244, 244, 244, 0.17),
+                            ],
+                          ),
+                          borderRadius: thumbRadiusForIndex(selectedIndex),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.12),
+                              blurRadius: 10,
+                              offset: const Offset(0, 3),
+                            ),
                           ],
                         ),
-                        borderRadius: thumbRadiusForIndex(selectedIndex),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.12),
-                            blurRadius: 10,
-                            offset: const Offset(0, 3),
-                          ),
-                        ],
                       ),
                     ),
-                  ),
                   Row(
                     children: [
                       for (var i = 0; i < options.length; i++)
                         Expanded(
-                          child: Material(
-                            color: Colors.transparent,
-                            child: InkWell(
-                              onTap: () {
-                                HapticFeedback.selectionClick();
-                                onChanged(options[i]);
-                              },
-                              borderRadius: thumbRadiusForIndex(i),
-                              overlayColor:
-                                  WidgetStateProperty.resolveWith<Color?>((
-                                    states,
-                                  ) {
-                                    if (states.contains(WidgetState.pressed)) {
-                                      return Colors.white.withValues(
-                                        alpha: 0.12,
-                                      );
-                                    }
-                                    if (states.contains(WidgetState.hovered)) {
-                                      return Colors.white.withValues(
-                                        alpha: 0.06,
-                                      );
-                                    }
-                                    if (states.contains(WidgetState.focused)) {
-                                      return Colors.white.withValues(
-                                        alpha: 0.08,
-                                      );
-                                    }
-                                    return Colors.transparent;
-                                  }),
-                              child: Container(
-                                alignment: Alignment.center,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                ),
-                                child: FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  child: Text(
-                                    labelBuilder(options[i]),
-                                    maxLines: 1,
-                                    textAlign: TextAlign.center,
-                                    style: TextStyle(
-                                      fontFamily: 'Pretendard',
-                                      color: Colors.white.withValues(
-                                        alpha: options[i] == value
-                                            ? 0.98
-                                            : 0.62,
+                          child: liquidGlass
+                              ? _MixroomShellGlassSegmentButton(
+                                  label: labelBuilder(options[i]),
+                                  selected: options[i] == value,
+                                  onTap: () {
+                                    HapticFeedback.selectionClick();
+                                    onChanged(options[i]);
+                                  },
+                                )
+                              : Material(
+                                  color: Colors.transparent,
+                                  child: InkWell(
+                                    onTap: () {
+                                      HapticFeedback.selectionClick();
+                                      onChanged(options[i]);
+                                    },
+                                    borderRadius: thumbRadiusForIndex(i),
+                                    overlayColor:
+                                        WidgetStateProperty.resolveWith<Color?>(
+                                          (states) {
+                                            if (states.contains(
+                                              WidgetState.pressed,
+                                            )) {
+                                              return Colors.white.withValues(
+                                                alpha: 0.12,
+                                              );
+                                            }
+                                            if (states.contains(
+                                              WidgetState.hovered,
+                                            )) {
+                                              return Colors.white.withValues(
+                                                alpha: 0.06,
+                                              );
+                                            }
+                                            if (states.contains(
+                                              WidgetState.focused,
+                                            )) {
+                                              return Colors.white.withValues(
+                                                alpha: 0.08,
+                                              );
+                                            }
+                                            return Colors.transparent;
+                                          },
+                                        ),
+                                    child: Container(
+                                      alignment: Alignment.center,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 12,
                                       ),
-                                      fontSize: 15,
-                                      fontWeight: options[i] == value
-                                          ? FontWeight.w600
-                                          : FontWeight.w400,
+                                      child: FittedBox(
+                                        fit: BoxFit.scaleDown,
+                                        child: Text(
+                                          labelBuilder(options[i]),
+                                          maxLines: 1,
+                                          textAlign: TextAlign.center,
+                                          style: TextStyle(
+                                            fontFamily: 'Pretendard',
+                                            color: Colors.white.withValues(
+                                              alpha: options[i] == value
+                                                  ? 0.98
+                                                  : 0.62,
+                                            ),
+                                            fontSize: 15,
+                                            fontWeight: options[i] == value
+                                                ? FontWeight.w600
+                                                : FontWeight.w400,
+                                          ),
+                                        ),
+                                      ),
                                     ),
                                   ),
                                 ),
-                              ),
-                            ),
-                          ),
                         ),
                     ],
                   ),
+                  if (liquidGlass)
+                    for (var i = 1; i < options.length; i++)
+                      Positioned(
+                        key: ValueKey<String>(
+                          'mixroom-shell-segment-divider-$i',
+                        ),
+                        left: (segmentWidth * i) - 0.5,
+                        top: 8,
+                        bottom: 8,
+                        width: 1,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: const Color.fromRGBO(244, 244, 244, 0.20),
+                            borderRadius: BorderRadius.circular(0.5),
+                          ),
+                        ),
+                      ),
                 ],
               ),
             );
           },
+        ),
+      ),
+    );
+  }
+}
+
+class _MixroomShellGlassSegmentButton extends StatefulWidget {
+  const _MixroomShellGlassSegmentButton({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  State<_MixroomShellGlassSegmentButton> createState() =>
+      _MixroomShellGlassSegmentButtonState();
+}
+
+class _MixroomShellGlassSegmentButtonState
+    extends State<_MixroomShellGlassSegmentButton> {
+  bool _hovered = false;
+  bool _focused = false;
+  bool _pressed = false;
+
+  void _activate() => widget.onTap();
+
+  @override
+  Widget build(BuildContext context) {
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final duration = reduceMotion
+        ? Duration.zero
+        : const Duration(milliseconds: 120);
+    final labelOpacity = widget.selected
+        ? 0.98
+        : _hovered
+        ? 0.88
+        : _focused
+        ? 0.82
+        : 0.50;
+    final highlightAlpha = _pressed
+        ? 0.13
+        : _hovered
+        ? 0.085
+        : _focused
+        ? 0.07
+        : 0.0;
+
+    return Semantics(
+      button: true,
+      selected: widget.selected,
+      label: widget.label,
+      onTap: _activate,
+      child: FocusableActionDetector(
+        mouseCursor: SystemMouseCursors.click,
+        onShowHoverHighlight: (value) {
+          if (_hovered != value) setState(() => _hovered = value);
+        },
+        onShowFocusHighlight: (value) {
+          if (_focused != value) setState(() => _focused = value);
+        },
+        shortcuts: const <ShortcutActivator, Intent>{
+          SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
+          SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
+        },
+        actions: <Type, Action<Intent>>{
+          ActivateIntent: CallbackAction<ActivateIntent>(
+            onInvoke: (_) {
+              _activate();
+              return null;
+            },
+          ),
+        },
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          excludeFromSemantics: true,
+          onTapDown: (_) => setState(() => _pressed = true),
+          onTapUp: (_) => setState(() => _pressed = false),
+          onTapCancel: () => setState(() => _pressed = false),
+          onTap: _activate,
+          child: AnimatedContainer(
+            key: ValueKey<String>(
+              'mixroom-shell-segment-highlight-${widget.label}',
+            ),
+            duration: duration,
+            curve: Curves.easeOutCubic,
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: highlightAlpha),
+            ),
+            child: Center(
+              child: AnimatedScale(
+                duration: duration,
+                curve: Curves.easeOutCubic,
+                scale: !reduceMotion && _pressed ? 0.985 : 1,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: AnimatedDefaultTextStyle(
+                      key: ValueKey<String>(
+                        'mixroom-shell-segment-label-${widget.label}',
+                      ),
+                      duration: duration,
+                      curve: Curves.easeOutCubic,
+                      style: TextStyle(
+                        fontFamily: 'Pretendard',
+                        color: Colors.white.withValues(alpha: labelOpacity),
+                        fontSize: 14,
+                        fontWeight: widget.selected
+                            ? FontWeight.w600
+                            : FontWeight.w400,
+                      ),
+                      child: Text(
+                        widget.label,
+                        maxLines: 1,
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
         ),
       ),
     );
@@ -951,79 +1471,225 @@ class MixroomMainBottomDock extends StatelessWidget {
       ignoring: false,
       child: Container(
         height: kMixroomMainDockHeight + bottomInset,
-        decoration: mixroomShellDockDecoration(),
-        padding: EdgeInsets.fromLTRB(27, 7, 27, bottomInset + 7),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        margin: const EdgeInsets.symmetric(horizontal: 12),
+        decoration: BoxDecoration(
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(39)),
+          boxShadow: const [
+            BoxShadow(
+              color: Color.fromRGBO(0, 0, 0, .25),
+              blurRadius: 15,
+              spreadRadius: 8,
+            ),
+          ],
+        ),
+        child: Stack(
           children: [
-            MixroomShellRoundButton(
-              assetPath: _iconForTab(
-                MixroomMainTab.home,
-                selectedTab == MixroomMainTab.home,
-              ),
-              active: selectedTab == MixroomMainTab.home,
-              onTap: () => onTabSelected(MixroomMainTab.home),
-            ),
-            MixroomShellRoundButton(
-              assetPath: _iconForTab(
-                MixroomMainTab.platform,
-                selectedTab == MixroomMainTab.platform,
-              ),
-              active: selectedTab == MixroomMainTab.platform,
-              onTap: () => onTabSelected(MixroomMainTab.platform),
-            ),
-            Semantics(
-              label: L10n.translate(
-                context,
-                creatingProject ? 'Creating project…' : 'New Project',
-              ),
-              button: true,
-              enabled: !creatingProject,
-              child: MixroomShellRoundButton(
-                key: const ValueKey('mixroom-create-project-button'),
-                icon: creatingProject
-                    ? const SizedBox(
-                        width: 22,
-                        height: 22,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2.4,
-                          color: Color(0xFFF4F4F4),
-                        ),
-                      )
-                    : Icon(
-                        addMenuOpen ? Icons.close_rounded : Icons.add_rounded,
-                        color: const Color(0xFFF4F4F4),
-                        size: addMenuOpen ? 22 : 28,
-                      ),
-                active: !addMenuOpen,
-                activeWide: true,
-                fillColor: addMenuOpen
-                    ? const Color.fromRGBO(244, 244, 244, 0.34)
-                    : null,
-                onTap: creatingProject ? null : onAddTap,
+            Positioned.fill(
+              child: IgnorePointer(
+                child: GlassContainer(
+                  key: const ValueKey('mixroom-bottom-dock-glass'),
+                  useOwnLayer: true,
+                  quality: GlassQuality.standard,
+                  clipBehavior: Clip.antiAlias,
+                  shape: _kMixroomDockShape,
+                  settings: _kMixroomShellStandardGlassSettings.copyWith(
+                    // Tint is painted once by the Figma gradient; retain the
+                    // library's existing backdrop and rim, not a second fill.
+                    glassColor: Colors.transparent,
+                  ),
+                  child: const DecoratedBox(
+                    key: ValueKey('mixroom-bottom-dock-gradient'),
+                    decoration: BoxDecoration(gradient: _kMixroomDockGradient),
+                    child: SizedBox.expand(),
+                  ),
+                ),
               ),
             ),
-            MixroomShellRoundButton(
-              assetPath: _iconForTab(
-                MixroomMainTab.projects,
-                selectedTab == MixroomMainTab.projects,
-              ),
-              active: selectedTab == MixroomMainTab.projects,
-              onTap: () => onTabSelected(MixroomMainTab.projects),
-            ),
-            MixroomShellRoundButton(
-              assetPath: _iconForTab(
-                MixroomMainTab.account,
-                selectedTab == MixroomMainTab.account,
-              ),
-              active: selectedTab == MixroomMainTab.account,
-              onTap: () => onTabSelected(MixroomMainTab.account),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                // Keep the established 48/76px targets on narrow phones too.
+                final horizontalPadding =
+                    ((constraints.maxWidth - (48 * 4 + 76)) / 2)
+                        .clamp(0.0, 15.0)
+                        .toDouble();
+                return Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    horizontalPadding,
+                    7,
+                    horizontalPadding,
+                    bottomInset + 7,
+                  ),
+                  child: _DockBackdropCapture.group(
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children:
+                          [
+                                Semantics(
+                                  label: L10n.translate(context, 'Home'),
+                                  button: true,
+                                  selected: selectedTab == MixroomMainTab.home,
+                                  child: MixroomShellRoundButton(
+                                    liquidGlass: true,
+                                    assetPath: _iconForTab(
+                                      MixroomMainTab.home,
+                                      selectedTab == MixroomMainTab.home,
+                                    ),
+                                    active: selectedTab == MixroomMainTab.home,
+                                    fillColor:
+                                        selectedTab == MixroomMainTab.home
+                                        ? null
+                                        : _kMixroomDockInactiveTint,
+                                    onTap: () =>
+                                        onTabSelected(MixroomMainTab.home),
+                                  ),
+                                ),
+                                Semantics(
+                                  label: L10n.translate(context, 'Platform'),
+                                  button: true,
+                                  selected:
+                                      selectedTab == MixroomMainTab.platform,
+                                  child: MixroomShellRoundButton(
+                                    liquidGlass: true,
+                                    assetPath: _iconForTab(
+                                      MixroomMainTab.platform,
+                                      selectedTab == MixroomMainTab.platform,
+                                    ),
+                                    active:
+                                        selectedTab == MixroomMainTab.platform,
+                                    fillColor:
+                                        selectedTab == MixroomMainTab.platform
+                                        ? null
+                                        : _kMixroomDockInactiveTint,
+                                    onTap: () =>
+                                        onTabSelected(MixroomMainTab.platform),
+                                  ),
+                                ),
+                                Semantics(
+                                  label: L10n.translate(
+                                    context,
+                                    creatingProject
+                                        ? 'Creating project…'
+                                        : 'New Project',
+                                  ),
+                                  button: true,
+                                  enabled: !creatingProject,
+                                  child: MixroomShellRoundButton(
+                                    key: const ValueKey(
+                                      'mixroom-create-project-button',
+                                    ),
+                                    liquidGlass: true,
+                                    assetPath: !creatingProject && !addMenuOpen
+                                        ? kMixroomShellAddAsset
+                                        : null,
+                                    iconExtent: 20,
+                                    icon: creatingProject
+                                        ? const SizedBox(
+                                            width: 22,
+                                            height: 22,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2.4,
+                                              color: Color(0xFFF4F4F4),
+                                            ),
+                                          )
+                                        : addMenuOpen
+                                        ? const Icon(
+                                            Icons.close_rounded,
+                                            color: Color(0xFFF4F4F4),
+                                            size: 22,
+                                          )
+                                        : null,
+                                    active: !addMenuOpen,
+                                    activeWide: true,
+                                    fillColor: addMenuOpen
+                                        ? const Color.fromRGBO(
+                                            244,
+                                            244,
+                                            244,
+                                            0.34,
+                                          )
+                                        : null,
+                                    onTap: creatingProject ? null : onAddTap,
+                                  ),
+                                ),
+                                Semantics(
+                                  label: L10n.translate(context, 'Projects'),
+                                  button: true,
+                                  selected:
+                                      selectedTab == MixroomMainTab.projects,
+                                  child: MixroomShellRoundButton(
+                                    liquidGlass: true,
+                                    assetPath: _iconForTab(
+                                      MixroomMainTab.projects,
+                                      selectedTab == MixroomMainTab.projects,
+                                    ),
+                                    active:
+                                        selectedTab == MixroomMainTab.projects,
+                                    fillColor:
+                                        selectedTab == MixroomMainTab.projects
+                                        ? null
+                                        : _kMixroomDockInactiveTint,
+                                    onTap: () =>
+                                        onTabSelected(MixroomMainTab.projects),
+                                  ),
+                                ),
+                                Semantics(
+                                  label: L10n.translate(context, 'Account'),
+                                  button: true,
+                                  selected:
+                                      selectedTab == MixroomMainTab.account,
+                                  child: MixroomShellRoundButton(
+                                    liquidGlass: true,
+                                    assetPath: _iconForTab(
+                                      MixroomMainTab.account,
+                                      selectedTab == MixroomMainTab.account,
+                                    ),
+                                    active:
+                                        selectedTab == MixroomMainTab.account,
+                                    fillColor:
+                                        selectedTab == MixroomMainTab.account
+                                        ? null
+                                        : _kMixroomDockInactiveTint,
+                                    onTap: () =>
+                                        onTabSelected(MixroomMainTab.account),
+                                  ),
+                                ),
+                              ]
+                              .map((control) => MergeSemantics(child: control))
+                              .toList(),
+                    ),
+                  ),
+                );
+              },
             ),
           ],
         ),
       ),
     );
   }
+}
+
+/// Only these five non-overlapping dock controls share their original blur.
+/// Do not let arbitrary shell buttons opt into an enclosing card/list capture.
+class _DockBackdropCapture extends InheritedWidget {
+  const _DockBackdropCapture({required this.backdropKey, required super.child});
+  final BackdropKey backdropKey;
+
+  static Widget group({required Widget child}) => BackdropGroup(
+    child: Builder(
+      builder: (context) => _DockBackdropCapture(
+        backdropKey: BackdropGroup.of(context)!.backdropKey,
+        child: child,
+      ),
+    ),
+  );
+
+  static BackdropKey? maybeOf(BuildContext context) => context
+      .dependOnInheritedWidgetOfExactType<_DockBackdropCapture>()
+      ?.backdropKey;
+
+  @override
+  bool updateShouldNotify(_DockBackdropCapture oldWidget) =>
+      oldWidget.backdropKey != backdropKey;
 }
 
 class MixroomMainSideRail extends StatelessWidget {
@@ -1033,6 +1699,8 @@ class MixroomMainSideRail extends StatelessWidget {
     required this.onTabSelected,
     required this.onAddTap,
     this.onBrandTap,
+    this.brandPopoverBuilder,
+    this.onBrandPopoverClosed,
     this.showBrandNotificationDot = false,
     this.topContentInset = 22,
     this.creatingProject = false,
@@ -1042,6 +1710,9 @@ class MixroomMainSideRail extends StatelessWidget {
   final ValueChanged<MixroomMainTab> onTabSelected;
   final VoidCallback onAddTap;
   final VoidCallback? onBrandTap;
+  final Widget Function(BuildContext context, VoidCallback close)?
+  brandPopoverBuilder;
+  final VoidCallback? onBrandPopoverClosed;
   final bool showBrandNotificationDot;
   final double topContentInset;
   final bool creatingProject;
@@ -1069,148 +1740,445 @@ class MixroomMainSideRail extends StatelessWidget {
   Widget build(BuildContext context) {
     return SizedBox(
       width: kMixroomDesktopRailWidth,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: const Color(0xFF080E15).withValues(alpha: 0.96),
-          borderRadius: const BorderRadius.only(
-            topRight: Radius.circular(22),
-            bottomRight: Radius.circular(22),
-          ),
-          border: Border(
-            right: BorderSide(
-              color: Colors.white.withValues(alpha: 0.075),
-              width: 0.8,
-            ),
-          ),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.34),
-              blurRadius: 24,
-              offset: const Offset(8, 0),
-            ),
-          ],
-        ),
-        child: Padding(
-          padding: EdgeInsets.fromLTRB(10, topContentInset, 10, 12),
-          child: Column(
-            children: [
-              Tooltip(
-                message: showBrandNotificationDot
-                    ? L10n.translate(context, 'Update Available')
-                    : L10n.translate(context, 'About Mixroom'),
-                child: Material(
-                  color: Colors.transparent,
-                  child: Stack(
-                    clipBehavior: Clip.none,
-                    children: [
-                      InkWell(
-                        onTap: onBrandTap,
-                        borderRadius: BorderRadius.circular(15),
-                        child: Ink(
-                          width: 43,
-                          height: 43,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 7,
-                            vertical: 8,
-                          ),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF111A25),
-                            borderRadius: BorderRadius.circular(15),
-                            border: Border.all(
-                              color: Colors.white.withValues(alpha: 0.14),
-                            ),
-                          ),
-                          child: const MixroomShellShortLogo(),
-                        ),
-                      ),
-                      if (showBrandNotificationDot)
-                        Positioned(
-                          top: -2,
-                          right: -2,
-                          child: Semantics(
-                            label: L10n.translate(context, 'Update Available'),
-                            child: Container(
-                              key: const ValueKey(
-                                'mixroom-update-available-dot',
-                              ),
-                              width: 11,
-                              height: 11,
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFFF8A34),
-                                shape: BoxShape.circle,
-                                border: Border.all(
-                                  color: const Color(0xFF080E15),
-                                  width: 2,
-                                ),
-                                boxShadow: const [
-                                  BoxShadow(
-                                    color: Color(0x66FF8A34),
-                                    blurRadius: 7,
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          Positioned(
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                borderRadius: const BorderRadius.only(
+                  topRight: Radius.circular(18),
+                  bottomRight: Radius.circular(18),
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.22),
+                    blurRadius: 18,
+                    offset: const Offset(4, 0),
                   ),
-                ),
+                ],
               ),
-              const SizedBox(height: 24),
-              _MixroomDesktopRailIconButton(
-                label: L10n.translate(context, 'Home'),
-                active: selectedTab == MixroomMainTab.home,
-                assetPath: _iconForTab(
-                  MixroomMainTab.home,
-                  selectedTab == MixroomMainTab.home,
+              child: ClipRRect(
+                borderRadius: const BorderRadius.only(
+                  topRight: Radius.circular(18),
+                  bottomRight: Radius.circular(18),
                 ),
-                onTap: () => onTabSelected(MixroomMainTab.home),
-              ),
-              const SizedBox(height: 14),
-              _MixroomDesktopRailIconButton(
-                label: L10n.translate(context, 'Projects'),
-                active: selectedTab == MixroomMainTab.projects,
-                assetPath: _iconForTab(
-                  MixroomMainTab.projects,
-                  selectedTab == MixroomMainTab.projects,
-                ),
-                onTap: () => onTabSelected(MixroomMainTab.projects),
-              ),
-              const SizedBox(height: 14),
-              _MixroomDesktopRailIconButton(
-                label: L10n.translate(context, 'Account'),
-                active: selectedTab == MixroomMainTab.account,
-                assetPath: _iconForTab(
-                  MixroomMainTab.account,
-                  selectedTab == MixroomMainTab.account,
-                ),
-                onTap: () => onTabSelected(MixroomMainTab.account),
-              ),
-              const Spacer(),
-              _MixroomDesktopRailIconButton(
-                label: L10n.translate(
-                  context,
-                  creatingProject ? 'Creating project…' : 'New Project',
-                ),
-                active: true,
-                emphasize: true,
-                icon: creatingProject
-                    ? const SizedBox(
-                        width: 24,
-                        height: 24,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2.4,
-                          color: Color(0xFFF4F4F4),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    Positioned(
+                      left: -18,
+                      top: 0,
+                      right: 0,
+                      bottom: 0,
+                      child: IgnorePointer(
+                        child: GlassContainer(
+                          key: const ValueKey<String>(
+                            'mixroom-side-rail-panel',
+                          ),
+                          useOwnLayer: true,
+                          quality: GlassQuality.standard,
+                          clipBehavior: Clip.antiAlias,
+                          shape: const LiquidRoundedRectangle(borderRadius: 18),
+                          settings: _kMixroomSideRailGlassSettings,
+                          child: const SizedBox.expand(),
                         ),
-                      )
-                    : const Icon(
-                        Icons.add_rounded,
-                        color: Color(0xFFF4F4F4),
-                        size: 28,
                       ),
-                onTap: creatingProject ? null : onAddTap,
+                    ),
+                  ],
+                ),
               ),
+            ),
+          ),
+          Padding(
+            // The 52px Add hit target shares the Projects control centerline:
+            // 28px page inset + 24px half-height = 52px from the bottom.
+            padding: EdgeInsets.fromLTRB(10, topContentInset, 10, 26),
+            child: Column(
+              children: [
+                if (brandPopoverBuilder case final popoverBuilder?)
+                  _MixroomRailBrandPopover(
+                    key: const ValueKey<String>('mixroom-rail-info-popover'),
+                    contentBuilder: popoverBuilder,
+                    onClosed: onBrandPopoverClosed,
+                    showNotificationDot: showBrandNotificationDot,
+                  )
+                else
+                  _MixroomRailBrandButton(
+                    onTap: onBrandTap,
+                    showNotificationDot: showBrandNotificationDot,
+                  ),
+                const SizedBox(height: 24),
+                _MixroomDesktopRailIconButton(
+                  label: L10n.translate(context, 'Home'),
+                  active: selectedTab == MixroomMainTab.home,
+                  assetPath: _iconForTab(
+                    MixroomMainTab.home,
+                    selectedTab == MixroomMainTab.home,
+                  ),
+                  onTap: () => onTabSelected(MixroomMainTab.home),
+                ),
+                const SizedBox(height: 14),
+                _MixroomDesktopRailIconButton(
+                  label: L10n.translate(context, 'Projects'),
+                  active: selectedTab == MixroomMainTab.projects,
+                  assetPath: _iconForTab(
+                    MixroomMainTab.projects,
+                    selectedTab == MixroomMainTab.projects,
+                  ),
+                  onTap: () => onTabSelected(MixroomMainTab.projects),
+                ),
+                const SizedBox(height: 14),
+                _MixroomDesktopRailIconButton(
+                  label: L10n.translate(context, 'Account'),
+                  active: selectedTab == MixroomMainTab.account,
+                  assetPath: _iconForTab(
+                    MixroomMainTab.account,
+                    selectedTab == MixroomMainTab.account,
+                  ),
+                  onTap: () => onTabSelected(MixroomMainTab.account),
+                ),
+                const Spacer(),
+                _MixroomDesktopRailIconButton(
+                  label: L10n.translate(
+                    context,
+                    creatingProject ? 'Creating project…' : 'New Project',
+                  ),
+                  active: true,
+                  emphasize: true,
+                  icon: creatingProject
+                      ? const SizedBox(
+                          width: 24,
+                          height: 24,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2.4,
+                            color: Color(0xFFF4F4F4),
+                          ),
+                        )
+                      : const Icon(
+                          Icons.add_rounded,
+                          color: Color(0xFFF4F4F4),
+                          size: 28,
+                        ),
+                  onTap: creatingProject ? null : onAddTap,
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MixroomRailBrandPopover extends StatefulWidget {
+  const _MixroomRailBrandPopover({
+    super.key,
+    required this.contentBuilder,
+    required this.showNotificationDot,
+    this.onClosed,
+  });
+
+  final Widget Function(BuildContext context, VoidCallback close)
+  contentBuilder;
+  final bool showNotificationDot;
+  final VoidCallback? onClosed;
+
+  @override
+  State<_MixroomRailBrandPopover> createState() =>
+      _MixroomRailBrandPopoverState();
+}
+
+class _MixroomRailBrandPopoverState extends State<_MixroomRailBrandPopover>
+    with SingleTickerProviderStateMixin {
+  static const _openDuration = Duration(milliseconds: 180);
+  static const _closeDuration = Duration(milliseconds: 140);
+  static const _panelOffset = Offset(24, 0);
+
+  final _layerLink = LayerLink();
+  final _overlayController = OverlayPortalController();
+  late final AnimationController _animationController;
+  late final Animation<double> _animation;
+  bool _closing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _animationController = AnimationController(
+      vsync: this,
+      duration: _openDuration,
+      reverseDuration: _closeDuration,
+    );
+    _animation = CurvedAnimation(
+      parent: _animationController,
+      curve: Curves.easeOutCubic,
+      reverseCurve: Curves.easeInCubic,
+    );
+  }
+
+  @override
+  void dispose() {
+    _animationController.dispose();
+    super.dispose();
+  }
+
+  void _toggle() {
+    if (_overlayController.isShowing) {
+      _close();
+    } else {
+      _open();
+    }
+  }
+
+  void _open() {
+    if (_overlayController.isShowing || _closing) return;
+    _overlayController.show();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _animationController.value = 1;
+    } else {
+      _animationController.forward(from: 0);
+    }
+  }
+
+  Future<void> _close() async {
+    if (!_overlayController.isShowing || _closing) return;
+    _closing = true;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _animationController.value = 0;
+    } else {
+      await _animationController.reverse();
+    }
+    if (!mounted) return;
+    _overlayController.hide();
+    _closing = false;
+    widget.onClosed?.call();
+  }
+
+  Widget _buildOverlay(BuildContext context) {
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: ModalBarrier(
+            color: Colors.transparent,
+            dismissible: true,
+            onDismiss: _close,
+          ),
+        ),
+        CompositedTransformFollower(
+          link: _layerLink,
+          targetAnchor: Alignment.topRight,
+          followerAnchor: Alignment.topLeft,
+          offset: _panelOffset,
+          showWhenUnlinked: false,
+          child: FocusScope(
+            autofocus: true,
+            onKeyEvent: (node, event) {
+              if (event is KeyDownEvent &&
+                  event.logicalKey == LogicalKeyboardKey.escape) {
+                _close();
+                return KeyEventResult.handled;
+              }
+              return KeyEventResult.ignored;
+            },
+            child: AnimatedBuilder(
+              animation: _animation,
+              child: RepaintBoundary(
+                child: GlassContainer(
+                  key: const ValueKey<String>('mixroom-rail-info-panel'),
+                  width: 310,
+                  useOwnLayer: true,
+                  quality: GlassQuality.standard,
+                  clipBehavior: Clip.antiAlias,
+                  shape: const LiquidRoundedRectangle(borderRadius: 24),
+                  settings: _kMixroomRailInfoGlassSettings,
+                  child: widget.contentBuilder(context, _close),
+                ),
+              ),
+              builder: (context, child) {
+                final progress = _animation.value;
+                return Opacity(
+                  opacity: progress,
+                  child: Transform.translate(
+                    offset: Offset(-6 * (1 - progress), 0),
+                    child: Transform.scale(
+                      scale: 0.96 + (0.04 * progress),
+                      alignment: Alignment.topLeft,
+                      child: child,
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return CompositedTransformTarget(
+      link: _layerLink,
+      child: OverlayPortal(
+        controller: _overlayController,
+        overlayChildBuilder: _buildOverlay,
+        child: _MixroomRailBrandButton(
+          onTap: _toggle,
+          showNotificationDot: widget.showNotificationDot,
+        ),
+      ),
+    );
+  }
+}
+
+class _MixroomRailBrandSurface extends StatelessWidget {
+  const _MixroomRailBrandSurface({
+    required this.showNotificationDot,
+    required this.highlighted,
+    required this.duration,
+  });
+
+  final bool showNotificationDot;
+  final bool highlighted;
+  final Duration duration;
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        AnimatedContainer(
+          key: const ValueKey<String>('mixroom-rail-brand-surface'),
+          duration: duration,
+          curve: Curves.easeOutCubic,
+          width: 43,
+          height: 43,
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 8),
+          decoration: BoxDecoration(
+            color: _kMixroomRailBrandSurfaceColor,
+            borderRadius: BorderRadius.circular(15),
+            border: Border.all(
+              color: Colors.white.withValues(alpha: highlighted ? 0.12 : 0.075),
+              width: 0.65,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.12),
+                blurRadius: 6,
+                offset: const Offset(0, 2),
+              ),
+              if (highlighted)
+                const BoxShadow(
+                  color: Color.fromRGBO(10, 132, 255, 0.08),
+                  blurRadius: 10,
+                ),
             ],
+          ),
+          child: const ColorFiltered(
+            colorFilter: ColorFilter.mode(Color(0xFFF4F4F4), BlendMode.srcIn),
+            child: MixroomShellShortLogo(),
+          ),
+        ),
+        if (showNotificationDot)
+          Positioned(
+            top: -2,
+            right: -2,
+            child: Semantics(
+              label: L10n.translate(context, 'Update Available'),
+              child: Container(
+                key: const ValueKey('mixroom-update-available-dot'),
+                width: 11,
+                height: 11,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFF8A34),
+                  shape: BoxShape.circle,
+                  border: Border.all(color: const Color(0xFF080E15), width: 2),
+                  boxShadow: const [
+                    BoxShadow(color: Color(0x66FF8A34), blurRadius: 7),
+                  ],
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _MixroomRailBrandButton extends StatefulWidget {
+  const _MixroomRailBrandButton({
+    required this.onTap,
+    required this.showNotificationDot,
+  });
+
+  final VoidCallback? onTap;
+  final bool showNotificationDot;
+
+  @override
+  State<_MixroomRailBrandButton> createState() =>
+      _MixroomRailBrandButtonState();
+}
+
+class _MixroomRailBrandButtonState extends State<_MixroomRailBrandButton> {
+  bool _hovered = false;
+  bool _pressed = false;
+  bool _focused = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final label = widget.showNotificationDot
+        ? L10n.translate(context, 'Update Available')
+        : L10n.translate(context, 'About Mixroom');
+    final hoverDuration = reduceMotion
+        ? Duration.zero
+        : const Duration(milliseconds: 160);
+    final pressDuration = reduceMotion
+        ? Duration.zero
+        : const Duration(milliseconds: 140);
+
+    return Tooltip(
+      message: label,
+      excludeFromSemantics: true,
+      child: Semantics(
+        button: widget.onTap != null,
+        enabled: widget.onTap != null,
+        label: label,
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            onTap: widget.onTap,
+            onHover: widget.onTap == null
+                ? null
+                : (hovered) => setState(() => _hovered = hovered),
+            onFocusChange: widget.onTap == null
+                ? null
+                : (focused) => setState(() => _focused = focused),
+            onHighlightChanged: widget.onTap == null
+                ? null
+                : (pressed) => setState(() => _pressed = pressed),
+            mouseCursor: widget.onTap == null
+                ? MouseCursor.defer
+                : SystemMouseCursors.click,
+            borderRadius: BorderRadius.circular(15),
+            splashFactory: NoSplash.splashFactory,
+            overlayColor: const WidgetStatePropertyAll<Color>(
+              Colors.transparent,
+            ),
+            child: AnimatedScale(
+              duration: pressDuration,
+              curve: Curves.easeOutCubic,
+              scale: reduceMotion || !_pressed ? 1 : 0.97,
+              child: _MixroomRailBrandSurface(
+                showNotificationDot: widget.showNotificationDot,
+                highlighted: _hovered || _focused,
+                duration: hoverDuration,
+              ),
+            ),
           ),
         ),
       ),
@@ -1244,104 +2212,139 @@ class _MixroomDesktopRailIconButtonState
     extends State<_MixroomDesktopRailIconButton> {
   bool _hovered = false;
   bool _pressed = false;
+  bool _focused = false;
 
   @override
   Widget build(BuildContext context) {
     final enabled = widget.onTap != null;
     final active = widget.active;
     final emphasize = widget.emphasize;
-    final activeColor = emphasize
-        ? const Color(0xFF0A84FF)
-        : const Color(0xFF132132).withValues(alpha: 0.98);
-    final idleColor = _hovered
-        ? Colors.white.withValues(alpha: 0.075)
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final hoverDuration = reduceMotion
+        ? Duration.zero
+        : const Duration(milliseconds: 160);
+    final selectionDuration = reduceMotion
+        ? Duration.zero
+        : const Duration(milliseconds: 180);
+    final reverseSelectionDuration = reduceMotion
+        ? Duration.zero
+        : const Duration(milliseconds: 140);
+    final pressDuration = reduceMotion
+        ? Duration.zero
+        : const Duration(milliseconds: 140);
+    final idleColor = _hovered || _focused
+        ? _kMixroomRailHoverColor
         : Colors.transparent;
     return Tooltip(
       message: widget.label,
       waitDuration: const Duration(milliseconds: 450),
-      child: MouseRegion(
-        cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
-        onEnter: (_) {
-          if (enabled) setState(() => _hovered = true);
-        },
-        onExit: (_) => setState(() {
-          _hovered = false;
-          _pressed = false;
-        }),
-        child: GestureDetector(
-          onTap: widget.onTap,
-          onTapDown: enabled ? (_) => setState(() => _pressed = true) : null,
-          onTapCancel: enabled ? () => setState(() => _pressed = false) : null,
-          onTapUp: enabled ? (_) => setState(() => _pressed = false) : null,
-          child: AnimatedScale(
-            duration: const Duration(milliseconds: 140),
-            curve: Curves.easeOutCubic,
-            scale: enabled && _pressed
-                ? 0.96
-                : (enabled && _hovered ? 1.04 : 1.0),
-            child: SizedBox(
-              width: 52,
-              height: 52,
-              child: Stack(
-                alignment: Alignment.center,
-                children: [
-                  AnimatedContainer(
-                    duration: const Duration(milliseconds: 170),
-                    curve: Curves.easeOutCubic,
-                    width: emphasize ? 48 : 49,
-                    height: emphasize ? 46 : 48,
-                    decoration: BoxDecoration(
-                      color: active ? activeColor : idleColor,
-                      borderRadius: BorderRadius.circular(emphasize ? 14 : 15),
-                      border: Border.all(
-                        color: active || _hovered
-                            ? Colors.white.withValues(alpha: 0.16)
-                            : Colors.transparent,
-                      ),
-                      boxShadow: emphasize
-                          ? [
-                              BoxShadow(
-                                color: const Color(0xFF0A84FF)
-                                    .withValues(alpha: 0.34),
-                                blurRadius: 20,
-                                offset: const Offset(0, 8),
+      excludeFromSemantics: true,
+      child: Semantics(
+        button: true,
+        enabled: enabled,
+        selected: active && !emphasize,
+        label: widget.label,
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            onTap: widget.onTap,
+            onHover: (hovered) => setState(() => _hovered = hovered),
+            onFocusChange: (focused) => setState(() => _focused = focused),
+            onHighlightChanged: (pressed) => setState(() => _pressed = pressed),
+            mouseCursor: enabled
+                ? SystemMouseCursors.click
+                : SystemMouseCursors.basic,
+            borderRadius: BorderRadius.circular(emphasize ? 14 : 15),
+            splashFactory: NoSplash.splashFactory,
+            overlayColor: const WidgetStatePropertyAll<Color>(
+              Colors.transparent,
+            ),
+            child: AnimatedScale(
+              duration: pressDuration,
+              curve: Curves.easeOutCubic,
+              scale: reduceMotion || !_pressed ? 1.0 : 0.97,
+              child: SizedBox(
+                width: 52,
+                height: 52,
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    AnimatedSwitcher(
+                      duration: selectionDuration,
+                      reverseDuration: reverseSelectionDuration,
+                      switchInCurve: Curves.easeOutCubic,
+                      switchOutCurve: Curves.easeInCubic,
+                      transitionBuilder: (child, animation) {
+                        final scale = Tween<double>(
+                          begin: 0.96,
+                          end: 1,
+                        ).animate(animation);
+                        return FadeTransition(
+                          opacity: animation,
+                          child: ScaleTransition(scale: scale, child: child),
+                        );
+                      },
+                      child: emphasize
+                          ? GlassContainer(
+                              key: const ValueKey<String>('primary'),
+                              width: 48,
+                              height: 46,
+                              useOwnLayer: true,
+                              quality: GlassQuality.standard,
+                              clipBehavior: Clip.antiAlias,
+                              shape: const LiquidRoundedRectangle(
+                                borderRadius: 14,
                               ),
-                            ]
-                          : null,
-                    ),
-                  ),
-                  if (active && !emphasize)
-                    Positioned(
-                      left: 4,
-                      child: Container(
-                        width: 3,
-                        height: 24,
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF48B8FF),
-                          borderRadius: BorderRadius.circular(3),
-                        ),
-                      ),
-                    ),
-                  SizedBox(
-                    width: emphasize ? 28 : 24,
-                    height: emphasize ? 28 : 24,
-                    child: Center(
-                      child:
-                          widget.icon ??
-                          SvgPicture.asset(
-                            widget.assetPath!,
-                            width: 23,
-                            height: 23,
-                            colorFilter: ColorFilter.mode(
-                              Colors.white.withValues(
-                                alpha: active || _hovered ? 0.95 : 0.72,
+                              settings: _kMixroomRailPrimaryGlassSettings,
+                              child: const SizedBox.expand(),
+                            )
+                          : active
+                          ? GlassContainer(
+                              key: const ValueKey<String>('selected'),
+                              width: 48,
+                              height: 48,
+                              useOwnLayer: true,
+                              quality: GlassQuality.standard,
+                              clipBehavior: Clip.antiAlias,
+                              shape: const LiquidRoundedRectangle(
+                                borderRadius: 15,
                               ),
-                              BlendMode.srcIn,
+                              settings: _kMixroomRailSelectionGlassSettings,
+                              child: const SizedBox.expand(),
+                            )
+                          : AnimatedContainer(
+                              key: const ValueKey<String>('idle'),
+                              duration: hoverDuration,
+                              curve: Curves.easeOutCubic,
+                              width: 48,
+                              height: 48,
+                              decoration: BoxDecoration(
+                                color: idleColor,
+                                borderRadius: BorderRadius.circular(15),
+                              ),
                             ),
-                          ),
                     ),
-                  ),
-                ],
+                    SizedBox(
+                      width: emphasize ? 28 : 22,
+                      height: emphasize ? 28 : 22,
+                      child: Center(
+                        child:
+                            widget.icon ??
+                            SvgPicture.asset(
+                              widget.assetPath!,
+                              width: 21,
+                              height: 21,
+                              colorFilter: ColorFilter.mode(
+                                active && !emphasize
+                                    ? _kMixroomRailSelectedIconColor
+                                    : _kMixroomRailInactiveIconColor,
+                                BlendMode.srcIn,
+                              ),
+                            ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),

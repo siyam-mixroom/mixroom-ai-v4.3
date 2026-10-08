@@ -4,8 +4,10 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'support/control_finders.dart';
 import 'package:mixroom/models/models.dart';
 import 'package:mixroom/widgets/pitch_blob_editor.dart';
+import 'package:mixroom/widgets/editor_help_ui.dart';
 
 Future<AudioTrack> _makeMidiClip() {
   return AudioTrack.create(
@@ -77,6 +79,82 @@ Future<AudioTrack> _makeLowMidiClip() {
 }
 
 void main() {
+  testWidgets('large pitch clips cull blobs and retain offscreen selections', (tester) async {
+    final clip = await _makeVisibleMidiClip();
+    clip.midiNotes = List.generate(600, (i) => MidiNote(id: 'large_$i', pitch: 84,
+      startBeat: i * 2.0, lengthBeats: 1, velocity: .8));
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: SizedBox(
+      width: 780, height: 520, child: PitchBlobEditor(clip: clip, bpm: 120,
+        projectPlayheadMs: 0, isPlaying: false, fullscreen: false,
+        onFullscreenChanged: (_) {}, onClose: () {},
+        onCommit: ({required notes, required instrumentParams,
+          required instrumentId, required instrumentName}) async {}),
+    ))));
+    await tester.pumpAndSettle();
+    final blobs = find.byWidgetPredicate((widget) => widget.key is ValueKey<String> &&
+      (widget.key! as ValueKey<String>).value.startsWith('pitch_blob_position_large_'));
+    expect(blobs.evaluate().length, inInclusiveRange(1, 150));
+    final selected = blobs.hitTestable().first;
+    final key = tester.widget(selected).key!;
+    await tester.tap(selected); await tester.pump();
+    final horizontal = tester.stateList<ScrollableState>(find.byType(Scrollable))
+      .firstWhere((state) => state.position.axis == Axis.horizontal &&
+        state.position.viewportDimension > 200);
+    horizontal.position.jumpTo(horizontal.position.maxScrollExtent);
+    await tester.pump();
+    expect(find.byKey(key), findsOneWidget);
+    expect(clip.midiNotes, hasLength(600));
+    expect(tester.takeException(), isNull);
+    await tester.pump(const Duration(milliseconds: 350));
+  });
+
+  for (final audio in [false, true]) {
+    for (final reduced in [false, true]) {
+      testWidgets('Pitch help preserves ${audio ? 'audio' : 'MIDI'} instructions and dismisses; reduced $reduced', (tester) async {
+        final clip = await _makeMidiClip();
+        var commits = 0;
+        await tester.pumpWidget(MaterialApp(
+          builder: (_, child) => MediaQuery(
+            data: const MediaQueryData(size: Size(800, 600)).copyWith(disableAnimations: reduced),
+            child: child!,
+          ),
+          home: Scaffold(body: SizedBox(width: 780, height: 520, child: PitchBlobEditor(
+            clip: clip, bpm: 120, projectPlayheadMs: 0, isPlaying: false,
+            fullscreen: false, audioCorrectionMode: audio,
+            onFullscreenChanged: (_) {}, onClose: () {},
+            onCommit: ({required notes, required instrumentParams, required instrumentId, required instrumentName}) async { commits++; },
+          ))),
+        ));
+        await tester.pumpAndSettle();
+        Future<void> open() async {
+          await tester.tap(controlWithLabel('Pitch Lab help'));
+          await tester.pumpAndSettle();
+          expect(find.byType(EditorHelpPopover), findsOneWidget);
+          expect(find.textContaining(audio ? 'Preview before rendering audio.' : 'Save when the melody feels right.'), findsOneWidget);
+        }
+        await open();
+        await tester.tap(find.descendant(of: find.byType(EditorHelpPopover), matching: controlWithLabel('Close')));
+        await tester.pumpAndSettle();
+        expect(find.byType(EditorHelpPopover), findsNothing);
+        await open();
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(find.byType(EditorHelpPopover), findsNothing);
+        await open();
+        await tester.tapAt(const Offset(10, 580));
+        await tester.pumpAndSettle();
+        expect(find.byType(EditorHelpPopover), findsNothing);
+        expect(commits, 0);
+        expect(clip.midiNotes.single.pitch, 61);
+        await open();
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
+        expect(find.byType(EditorHelpPopover), findsNothing);
+        expect(tester.takeException(), isNull);
+      });
+    }
+  }
+
   testWidgets('PitchBlobEditor renders blobs and commits quantized notes',
       (tester) async {
     final clip = await _makeMidiClip();

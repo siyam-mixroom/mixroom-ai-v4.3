@@ -13,20 +13,31 @@ import 'dart:math' as math;
 import 'package:mixroom/ai/ai_gain_units.dart';
 import 'package:mixroom/models/models.dart';
 import 'package:mixroom/widgets/desktop_panel_shell.dart';
+import 'package:mixroom/widgets/editor_left_panel_ui.dart';
+import 'package:mixroom/widgets/editor_track_ui.dart';
+import 'package:mixroom/widgets/editor_toolbar_ui.dart';
+import 'package:mixroom/widgets/editor_timeline_ui.dart';
+import 'package:mixroom/widgets/editor_panel_ui.dart';
+import 'package:mixroom/widgets/editor_popup_ui.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
+import 'package:mixroom/widgets/editor_track_detail_ui.dart';
 import 'package:mixroom/widgets/effects_panel.dart';
 import 'package:mixroom/widgets/sample_browser_panel.dart';
 import 'package:mixroom/helpers/app_haptics.dart';
+import 'package:mixroom/helpers/app_popup.dart';
 import 'package:mixroom/helpers/automation_clip_clone_helper.dart';
 import 'package:mixroom/helpers/dbfs_meter_visuals.dart';
 import 'package:mixroom/helpers/desktop_editor_prefs.dart';
 import 'package:mixroom/helpers/desktop_slider_wheel_sensitivity.dart';
 import 'package:mixroom/helpers/glass_ui_tokens.dart';
 import 'package:mixroom/helpers/halo.dart';
+import 'package:mixroom/helpers/instrument_icons.dart';
 import 'package:mixroom/helpers/platform_capabilities.dart';
 import 'package:mixroom/helpers/trackpad_touch_count.dart';
 import 'package:mixroom/helpers/tablet_daw_panel_layout.dart';
 import 'package:mixroom/helpers/loop_strip_hit.dart';
 import 'package:mixroom/helpers/timeline_grid_policy.dart';
+import 'package:mixroom/helpers/editor_timeline_ruler_layout.dart';
 import 'package:mixroom/helpers/timeline_bar_navigation.dart';
 import 'package:mixroom/helpers/track_group_reconciler.dart';
 import 'package:mixroom/helpers/track_row_icons.dart';
@@ -119,29 +130,6 @@ class _TimelinePasteTarget {
   final double startMs;
 
   const _TimelinePasteTarget({required this.row, required this.startMs});
-}
-
-class _AddRowBubbleTailPainter extends CustomPainter {
-  _AddRowBubbleTailPainter({required this.centerX, required this.color});
-
-  final double centerX;
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final safeCenter = centerX.clamp(10.0, size.width - 10.0).toDouble();
-    final path = Path()
-      ..moveTo(safeCenter - 9.0, 0.0)
-      ..lineTo(safeCenter + 9.0, 0.0)
-      ..lineTo(safeCenter, 9.0)
-      ..close();
-    canvas.drawPath(path, Paint()..color = color);
-  }
-
-  @override
-  bool shouldRepaint(covariant _AddRowBubbleTailPainter oldDelegate) {
-    return centerX != oldDelegate.centerX || color != oldDelegate.color;
-  }
 }
 
 class TimelineClipMoveRequest {
@@ -245,13 +233,9 @@ enum _InlineClipControlKind { settings }
 const Color _kTimelineShellText = Color(0xFFF4F4F4);
 const Color _kTimelineShellMutedText = Color(0xB8F4F4F4);
 const Color _kTimelineShellFill = Color.fromRGBO(244, 244, 244, 0.12);
-const Color _kTimelineWarmStart = Color.fromRGBO(112, 119, 126, 0.96);
-const Color _kTimelineWarmEnd = Color.fromRGBO(78, 85, 92, 0.98);
 const Color _kTimelineWarmBorder = Color.fromRGBO(206, 213, 220, 0.42);
 const Color _kTimelineCanvas = Color(0xFF11161D);
-const Color _kTimelineRowEven = Color(0xFF2F3236);
-const Color _kTimelineRowOdd = Color(0xFF323539);
-const Color _kTimelineRowDivider = Color.fromRGBO(255, 255, 255, 0.08);
+const Color _kTimelineRowDivider = EditorTimelineStyle.divider;
 const Color _kRecordingHeaderEdge = Color(0xFFE24B4B);
 const Color _kTimelineHeaderFocusedBlue = Color(0xFF7CA2CB);
 const Color _kTimelineHeaderFocusedBlueDark = Color(0xFF5D7FA6);
@@ -270,21 +254,6 @@ const Color _kTimelineClipAudioBorder = Color(0xFF8191A0);
 const Color _kTimelineClipAudioSelectedBorder = Color(0xFFFFA04A);
 const Color _kTimelineClipMidi = _kTimelineClipAudio;
 const Color _kTimelineClipMidiSelected = _kTimelineClipAudioSelected;
-const Color _kTimelineExpandedPanelSurface = Color.fromRGBO(98, 104, 110, 0.82);
-const Color _kTimelineExpandedPanelSurfaceFx = Color.fromRGBO(
-  92,
-  99,
-  106,
-  0.96,
-);
-const Color _kTimelineExpandedPanelBorder = Color.fromRGBO(255, 255, 255, 0.09);
-const Color _kTimelineExpandedInnerSurface = Color.fromRGBO(
-  244,
-  244,
-  244,
-  0.08,
-);
-const Color _kTimelineExpandedInnerSurfaceFx = Color(0xFF5E656D);
 
 const List<Color> _kTimelineRowColorPalette = <Color>[
   Color(0xFFFF6F7D),
@@ -303,12 +272,7 @@ Color _timelineCanvasColor() {
 }
 
 Color _timelineRowFillColor(bool isEven) {
-  if (!PlatformCapabilities.current.isDesktop) {
-    return isEven ? _kTimelineRowEven : _kTimelineRowOdd;
-  }
-  return isEven
-      ? const Color.fromRGBO(48, 62, 82, 0.38)
-      : const Color.fromRGBO(34, 48, 68, 0.34);
+  return EditorTimelineStyle.lane;
 }
 
 Color _timelineAutomationLaneFillColor(bool isEven) {
@@ -472,6 +436,7 @@ class TimelineHorizontalScrollbarState {
   final double hitHeight;
   final double trackHeight;
   final double endInset;
+  final double trailingInset;
   final bool dragging;
   final bool resizeStartActive;
   final bool resizeEndActive;
@@ -486,6 +451,7 @@ class TimelineHorizontalScrollbarState {
     required this.hitHeight,
     required this.trackHeight,
     required this.endInset,
+    this.trailingInset = EditorTimelineScrollbar.trailingPadding,
     required this.dragging,
     required this.resizeStartActive,
     required this.resizeEndActive,
@@ -520,6 +486,7 @@ class TimelineHorizontalScrollbarState {
             other.hitHeight == hitHeight &&
             other.trackHeight == trackHeight &&
             other.endInset == endInset &&
+            other.trailingInset == trailingInset &&
             other.dragging == dragging &&
             other.resizeStartActive == resizeStartActive &&
             other.resizeEndActive == resizeEndActive;
@@ -536,6 +503,7 @@ class TimelineHorizontalScrollbarState {
     hitHeight,
     trackHeight,
     endInset,
+    trailingInset,
     dragging,
     resizeStartActive,
     resizeEndActive,
@@ -782,6 +750,7 @@ class AudioCanvasTimeline extends StatefulWidget {
   final Future<bool> Function(int clipIndex)? onOpenMidiInstrumentUi;
   final bool Function(int row)? canOpenInstrumentUi;
   final Future<void> Function(int row)? onOpenInstrumentUi;
+  final IconData Function(TimelineRow row)? instrumentIconForRow;
   final Future<void> Function(int row, double timeMs)?
   onCreateMidiClipInInstrumentLane;
   final Future<void> Function(int clipIndex)? onStemSeparation;
@@ -856,6 +825,7 @@ class AudioCanvasTimeline extends StatefulWidget {
   final VoidCallback? onUpgradeRequested;
   final bool useTabletDawLayout;
   final double? tabletSidePanelWidth;
+  final EdgeInsets horizontalScrollbarInsets;
   final bool allowMultipleExpandedRows;
   final bool expandRowsOnTrackSelect;
   final bool suspendOutsideRowDismiss;
@@ -1013,6 +983,7 @@ class AudioCanvasTimeline extends StatefulWidget {
     this.onOpenMidiInstrumentUi,
     this.canOpenInstrumentUi,
     this.onOpenInstrumentUi,
+    this.instrumentIconForRow,
     this.onCreateMidiClipInInstrumentLane,
     this.onStemSeparation,
     this.onSelectionChanged,
@@ -1059,6 +1030,10 @@ class AudioCanvasTimeline extends StatefulWidget {
     this.onUpgradeRequested,
     this.useTabletDawLayout = false,
     this.tabletSidePanelWidth,
+    this.horizontalScrollbarInsets = const EdgeInsets.only(
+      left: EditorTimelineScrollbar.endPadding,
+      right: EditorTimelineScrollbar.trailingPadding,
+    ),
     this.allowMultipleExpandedRows = true,
     this.expandRowsOnTrackSelect = true,
     this.suspendOutsideRowDismiss = false,
@@ -1543,7 +1518,7 @@ class _TimelineNameInputDialogState extends State<_TimelineNameInputDialog> {
               ],
             ),
             const SizedBox(height: 12),
-            MixroomShellSurface(
+            MixroomFeedbackSurface(
               radius: 16,
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 3),
               color: const Color.fromRGBO(244, 244, 244, 0.10),
@@ -1571,8 +1546,7 @@ class _TimelineNameInputDialogState extends State<_TimelineNameInputDialog> {
                   border: InputBorder.none,
                   counterText: '',
                 ),
-              ),
-            ),
+              )),
             const SizedBox(height: 14),
             Row(
               mainAxisAlignment: MainAxisAlignment.end,
@@ -1631,12 +1605,14 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   static const double _kTabletStickyFooterBottomInset = 10.0;
   static const double _kTabletStickyFooterTotalHeight =
       _kTabletStickyFooterHeight + _kTabletStickyFooterBottomInset;
-  static const double _kTabletRailTopInset = 10.0;
+  static const double _kTabletRailTopInset =
+      TabletDawPanelLayout.verticalScrollbarTopInset;
   static const double _kTabletFooterControlsBottomPadding =
       3.0 + _kTabletStickyFooterBottomInset;
   static const double _kTabletFooterButtonHeight = 38.0;
   static const double _kTabletFooterRowGap = 6.0;
-  static const double _kTabletRowHeightDefault = 84.0;
+  // Figma: 96px working tile followed by a 6px row separation.
+  static const double _kTabletRowHeightDefault = 102.0;
   static const double _kTabletRowHeightMinScale = 0.62;
   static const double _kTabletRowHeightDefaultScale = 1.0;
   static const double _kTabletRowHeightMaxScale = 1.5;
@@ -1645,7 +1621,6 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   static const double _kTabletRailMinimumScrollHitExtent = 20.0;
   static const double _kTabletHeaderLedgeX = 27.0;
   static const double _kTabletRailCenterX = _kTabletHeaderLedgeX / 2.0;
-  static const Color _kTabletRailLaneColor = Color.fromRGBO(17, 64, 103, 0.84);
   static const double _kTabletEffectsPanelMinHeight = 176.0;
   static const double kBottomInteractionPadding = 96.0;
   static const double _kExtraAddRowBottomPadding = 18.0;
@@ -1663,8 +1638,8 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   static const double kHeaderWidth = 80.0;
   static const double kTimelineUnderlayLeft = 44.0;
   static const double kRulerHeight = 40.0;
-  static const double _kDesktopRulerExtraHeight = 6.0;
   static const double _kDesktopLoopStripHeight = 16.0;
+  static const double _kDesktopRulerExtraHeight = _kDesktopLoopStripHeight;
   static const double _kDesktopRulerContentYOffset = _kDesktopLoopStripHeight;
   static const double kTrimHandleWidth = 14.0;
   static const double kTrimHandleGap = 8.0;
@@ -1682,12 +1657,9 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   // The detail waveform contains one point per 0.125 ms. At this ceiling each
   // logical pixel can therefore resolve one stored detail point.
   static const double _kMaxTimelinePixelsPerMs = 8.0;
-  static const double _kHorizontalScrollbarHeight = 12.0;
-  static const double _kHorizontalScrollbarActiveHeight = 15.0;
+  static const double _kHorizontalScrollbarHeight =
+      EditorTimelineScrollbar.visualHeight;
   static const double _kHorizontalScrollbarHitHeight = 22.0;
-  static const double _kHorizontalScrollbarTrackHeight = 4.0;
-  static const double _kHorizontalScrollbarActiveTrackHeight = 6.0;
-  static const double _kHorizontalScrollbarEndInset = 10.0;
   static const double _kHorizontalScrollbarEdgeHitZone = 14.0;
   static const double _kHorizontalScrollbarResizeSensitivity = 0.006;
   static const double _kHorizontalScrollbarComfortMinThumbWidth = 72.0;
@@ -1703,11 +1675,17 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   bool get _allowsMultipleExpandedRows =>
       _usesDesktopOrTabletDawLayout && widget.allowMultipleExpandedRows;
   double get _rowHeight => _usesTabletDawLayout
-      ? _kTabletRowHeightDefault * _tabletRowHeightScale
+      ? math.max(
+          _kTabletRowHeightDefault * _tabletRowHeightScale,
+          _tabletHeaderTextScale > 1 ? 58 + 44 * _tabletHeaderTextScale : 0,
+        )
       : kRowHeight;
+  double _tabletHeaderTextScale = 1;
   double get _expandedRowHeight => (_rowHeight * 3.0) + 40.0;
   double get _timeRulerHeight => PlatformCapabilities.current.isDesktop
-      ? kRulerHeight + _kDesktopRulerExtraHeight
+      ? (_usesTabletDawLayout
+          ? TabletDawPanelLayout.desktopEditingToolsRowHeight
+          : kRulerHeight) + _kDesktopRulerExtraHeight
       : kRulerHeight;
   double get _timeRulerContentYOffset => PlatformCapabilities.current.isDesktop
       ? _kDesktopRulerContentYOffset
@@ -1983,7 +1961,11 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   final GlobalKey _addRowPillKey = GlobalKey();
   Timer? _headerHoldTimer;
   Timer? _magnetHoldTimer;
-  static const Duration _rowMenuHoldDelay = Duration(milliseconds: 200);
+  int? _magnetHoldPointer;
+  Offset? _magnetHoldDownPosition;
+  Duration get _rowMenuHoldDelay => Duration(
+    milliseconds: PlatformCapabilities.current.isDesktop ? 200 : 150,
+  );
   static const double _headerTapMoveTolerance = 12.0;
   static const double _deadZoneHoldMoveTolerance = 4.0;
   static const Duration _magnetHoldDelay = Duration(milliseconds: 160);
@@ -2592,6 +2574,41 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
       anchorRow: anchorRow,
       anchorGain: gain,
     );
+  }
+
+  Future<void> _promptTabletHeaderGainDb(int row) async {
+    if (row < 0 || row >= widget.rows.length || row >= widget.rowGain.length) {
+      return;
+    }
+    final rowId = widget.rows[row].rowId;
+    final submitted = await showEditorGlassDialog<double>(
+      context: context,
+      builder: (_) => EditorNumericInputDialog(
+        title: L10n.translate(context, 'Set gain'),
+        initialValue: rowGainUiToDb(widget.rowGain[row]),
+        min: -60,
+        max: 6,
+        suffix: 'dB',
+        fieldKey: const ValueKey('tablet_header_gain_db_field'),
+        applyKey: const ValueKey('tablet_header_gain_db_apply'),
+      ),
+    );
+    if (!mounted || submitted == null) return;
+    final currentRow = widget.rows.indexWhere((item) => item.rowId == rowId);
+    if (currentRow < 0 || currentRow >= widget.rowGain.length) return;
+    final rows = _mixGestureRows(currentRow);
+    final gain = rowGainDbToUi(submitted);
+    _snapshotMixRowsGain(rows);
+    if (rows.length <= 1) {
+      _setMixRowsGainLive(rows, gain);
+    } else {
+      _setMixRowsGainRelativeLive(
+        rows: rows,
+        anchorRow: currentRow,
+        anchorGain: gain,
+      );
+    }
+    _commitMixRowsGainFromSnapshot(rows);
   }
 
   void _setMixRowsPanLive(List<int> rows, double pan) {
@@ -3972,31 +3989,28 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
         ? _menuPositionForGlobalRect(anchorRect, overlay)
         : _menuPositionForTrigger(_magnetButtonKey, overlay);
     if (position == null) return;
-    final triggerWidth =
-        anchorRect?.width ?? _globalRectForKey(_magnetButtonKey)?.width ?? 30.0;
-    final compactItems = triggerWidth < 72;
-    final selected = await showMenu<Object>(
+    // Fit the longest localized label plus its checkmark and native padding.
+    // Keep the grid menu compact instead of inheriting a wide trigger tile.
+    final autoLabel = TextPainter(
+      text: TextSpan(
+        text: L10n.translate(context, 'Auto'),
+        style: const TextStyle(fontFamily: 'Pretendard', fontSize: 14),
+      ),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+    )..layout();
+    final menuWidth = math.max(96.0, autoLabel.width + 56.0);
+    autoLabel.dispose();
+    final compactItems = menuWidth < 72;
+    final selected = await showEditorGlassMenu<Object>(
       context: context,
-      popUpAnimationStyle: const AnimationStyle(
-        duration: Duration(milliseconds: 95),
-        reverseDuration: Duration(milliseconds: 65),
-        curve: Curves.easeOutCubic,
-        reverseCurve: Curves.easeInCubic,
-      ),
-      color: const Color(0xFF485660).withValues(alpha: 0.96),
-      surfaceTintColor: Colors.transparent,
-      elevation: 8,
-      constraints: BoxConstraints.tightFor(width: triggerWidth),
-      shape: RoundedRectangleBorder(
-        borderRadius: const BorderRadius.vertical(bottom: Radius.circular(14)),
-        side: BorderSide(color: Colors.white.withValues(alpha: 0.10)),
-      ),
+      constraints: BoxConstraints.tightFor(width: menuWidth),
       position: position,
       items: <PopupMenuEntry<Object>>[
         PopupMenuItem<Object>(
           key: const ValueKey('timeline_quantize_menu_auto'),
           value: TimelineGridMode.adaptive,
-          height: 36,
+          height: 44,
           padding: compactItems ? EdgeInsets.zero : null,
           child: compactItems
               ? Center(
@@ -4046,7 +4060,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
           return PopupMenuItem<Object>(
             key: ValueKey('timeline_quantize_menu_${preset.divisionsPerBar}'),
             value: preset.divisionsPerBar,
-            height: 36,
+            height: 44,
             padding: compactItems ? EdgeInsets.zero : null,
             child: compactItems
                 ? Center(
@@ -4090,8 +4104,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
                   ),
           );
         }),
-      ],
-    );
+      ]);
 
     if (selected == null) return;
     final nextMode = selected == TimelineGridMode.adaptive
@@ -4125,22 +4138,9 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
         _globalRectForKey(_toolMenuButtonKey)?.width ??
         30.0;
     final menuWidth = math.max(triggerWidth, 176.0);
-    final selected = await showMenu<Object>(
+    final selected = await showEditorGlassMenu<Object>(
       context: context,
-      popUpAnimationStyle: const AnimationStyle(
-        duration: Duration(milliseconds: 95),
-        reverseDuration: Duration(milliseconds: 65),
-        curve: Curves.easeOutCubic,
-        reverseCurve: Curves.easeInCubic,
-      ),
-      color: const Color(0xFF485660).withValues(alpha: 0.96),
-      surfaceTintColor: Colors.transparent,
-      elevation: 8,
       constraints: BoxConstraints.tightFor(width: menuWidth),
-      shape: RoundedRectangleBorder(
-        borderRadius: const BorderRadius.vertical(bottom: Radius.circular(14)),
-        side: BorderSide(color: Colors.white.withValues(alpha: 0.10)),
-      ),
       position: position,
       items: <PopupMenuEntry<Object>>[
         ..._TimelineTool.values.map((tool) {
@@ -4148,7 +4148,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
           return PopupMenuItem<Object>(
             key: ValueKey('timeline_tool_menu_${tool.name}'),
             value: tool,
-            height: 38,
+            height: 44,
             padding: const EdgeInsets.symmetric(horizontal: 12),
             child: Row(
               children: [
@@ -4193,7 +4193,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
           key: const ValueKey('timeline_foreground_grid_toggle'),
           value: 'toggle_foreground_grid',
           checked: _foregroundGridEnabled,
-          height: 38,
+          height: 44,
           padding: const EdgeInsets.symmetric(horizontal: 12),
           child: Text(
             L10n.translate(context, 'Foreground grid'),
@@ -4208,8 +4208,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
             ),
           ),
         ),
-      ],
-    );
+      ]);
 
     if (selected == null || !mounted) return;
     if (selected == 'toggle_foreground_grid') {
@@ -4786,7 +4785,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   double _rowTopForIndex(int row) {
     if (row < 0 || row >= _rowCount) return 0.0;
     if (row < _rowYPositions.length) return _rowYPositions[row];
-    return _masterAutomationLanePaintHeight;
+    return _trackContentTopInset + _masterAutomationLanePaintHeight;
   }
 
   List<String> _automationTargetIdsForRow(int row) {
@@ -4945,6 +4944,10 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
 
   double get _masterAutomationLaneHeight =>
       math.max(_kMasterAutomationLaneMinHeight, _expandedRowHeight + 8.0);
+
+  double get _trackContentTopInset => _usesTabletDawLayout
+      ? TabletDawPanelLayout.trackContentTopInset
+      : 0.0;
 
   double get _masterAutomationLanePaintHeight =>
       _isMasterAutomationLaneOpen &&
@@ -6214,7 +6217,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(
-        SnackBar(
+        buildAppSnackBar(
           content: Text(L10n.translate(context, 'No copied clip to paint')),
           duration: Duration(milliseconds: 1200),
         ),
@@ -6385,7 +6388,10 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     _magnetHoldTimer = null;
   }
 
-  void _onMagnetTapDown(TapDownDetails details) {
+  void _onMagnetPointerDown(PointerDownEvent event) {
+    if (_magnetHoldPointer != null || event.buttons != kPrimaryButton) return;
+    _magnetHoldPointer = event.pointer;
+    _magnetHoldDownPosition = event.position;
     _magnetMenuShownFromHold = false;
     _cancelMagnetHoldTimer();
     _magnetHoldTimer = Timer(_magnetHoldDelay, () {
@@ -6397,12 +6403,19 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     });
   }
 
-  void _onMagnetTapUp(TapUpDetails details) {
-    _cancelMagnetHoldTimer();
+  void _onMagnetPointerMove(PointerMoveEvent event) {
+    if (event.pointer != _magnetHoldPointer) return;
+    final down = _magnetHoldDownPosition;
+    if (down != null && (event.position - down).distance > kTouchSlop) {
+      _cancelMagnetHoldTimer();
+    }
   }
 
-  void _onMagnetTapCancel() {
+  void _onMagnetPointerEnd(PointerEvent event) {
+    if (event.pointer != _magnetHoldPointer) return;
     _cancelMagnetHoldTimer();
+    _magnetHoldPointer = null;
+    _magnetHoldDownPosition = null;
   }
 
   double _volumeToPyHelper(double v, int row) {
@@ -6816,12 +6829,13 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     _headerToggleSelectModifierHeld = false;
   }
 
-  void _startRowMenuHold(int row, Offset localPos, int pointer) {
+  void _startRowMenuHold(int row, PointerDownEvent event) {
     _cancelHeaderHoldTimer();
+    final pointer = event.pointer;
     _headerPointer = pointer;
     _headerRow = row;
-    _headerDownPos = localPos;
-    _headerEligible = _isHoldEligibleInHeader(localPos);
+    _headerDownPos = event.position;
+    _headerEligible = _isHoldEligibleInHeader(event.localPosition);
     _headerMoved = false;
     _headerMenuOpened = false;
     _headerRangeSelectModifierHeld = _desktopRangeSelectionModifierPressed;
@@ -6912,7 +6926,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
       _resetHeaderPointerState();
       _headerPointer = event.pointer;
       _headerRow = row;
-      _headerDownPos = event.localPosition;
+      _headerDownPos = event.position;
       _headerEligible = true;
       _headerMoved = false;
       _headerMenuOpened = false;
@@ -6928,7 +6942,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
       _showRowMenu(row);
       return;
     }
-    _startRowMenuHold(row, event.localPosition, event.pointer);
+    _startRowMenuHold(row, event);
   }
 
   void _onHeaderPointerMove(PointerMoveEvent e) {
@@ -6937,8 +6951,11 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     if (_headerDownPos == null) return;
     if (_headerRow == null) return;
 
-    final movedBy = (e.localPosition - _headerDownPos!).distance;
-    if (movedBy <= _headerTapMoveTolerance) return;
+    final movedBy = (e.position - _headerDownPos!).distance;
+    final tolerance = e.kind == PointerDeviceKind.touch
+        ? kTouchSlop
+        : _headerTapMoveTolerance;
+    if (movedBy <= tolerance) return;
 
     _headerMoved = true;
     _cancelHeaderHoldTimer();
@@ -8181,8 +8198,12 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     final contentSpanMs = viewportMs + scrollableMs;
     if (!contentSpanMs.isFinite || contentSpanMs <= 0.0) return null;
 
-    const trackInset = _kHorizontalScrollbarEndInset;
-    final trackWidth = math.max(0.0, viewportWidth - (trackInset * 2.0));
+    final trackInset = widget.horizontalScrollbarInsets.left;
+    final trailingInset = widget.horizontalScrollbarInsets.right;
+    final trackWidth = math.max(
+      0.0,
+      viewportWidth - trackInset - trailingInset,
+    );
     if (trackWidth <= 0.0) return null;
 
     final minThumbWidth = math.min(
@@ -8236,14 +8257,21 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
         viewportWidth: effectiveViewportWidth,
         thumbLeft: metrics.thumbLeft,
         thumbWidth: metrics.thumbWidth,
-        thumbHeight: _horizontalScrollbarDragging
-            ? _kHorizontalScrollbarActiveHeight
-            : _kHorizontalScrollbarHeight,
-        hitHeight: _kHorizontalScrollbarHitHeight,
-        trackHeight: _horizontalScrollbarDragging
-            ? _kHorizontalScrollbarActiveTrackHeight
-            : _kHorizontalScrollbarTrackHeight,
+        thumbHeight: _kHorizontalScrollbarHeight,
+        // On shorter rulers, invisible scrollbar padding must not intercept
+        // the playhead head. The visible scrollbar and normal target stay put.
+        hitHeight: math.max(
+          EditorTimelineScrollbar.visualHeight,
+          math.min(
+            _kHorizontalScrollbarHitHeight,
+            _timeRulerHeight + _trackContentTopInset -
+                EditorTimelineStyle.headHeight -
+                EditorTimelineScrollbar.toolbarClearance - 2,
+          ),
+        ),
+        trackHeight: _kHorizontalScrollbarHeight,
         endInset: metrics.trackInset,
+        trailingInset: widget.horizontalScrollbarInsets.right,
         dragging: _horizontalScrollbarDragging,
         resizeStartActive: _horizontalScrollbarDragMode == 'resize_start',
         resizeEndActive: _horizontalScrollbarDragMode == 'resize_end',
@@ -8286,7 +8314,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   }
 
   double get _totalTimelineHeight {
-    double total = _masterAutomationLanePaintHeight;
+    double total = _trackContentTopInset + _masterAutomationLanePaintHeight;
     for (final entry in _rowVisibilityMap().entries) {
       total += _rowBlockHeightForIndex(entry.sourceIndex);
     }
@@ -8296,7 +8324,8 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   double get _timelinePaintHeight => math.max(_totalTimelineHeight, _rowHeight);
   double get _scrollContentHeight {
     if (_usesTabletDawLayout) {
-      return _timelinePaintHeight + _kTabletStickyFooterTotalHeight;
+      return _timelinePaintHeight + _kTabletStickyFooterTotalHeight +
+          widget.bottomDockInset;
     }
     return _timelinePaintHeight +
         kHeaderFooterHeight +
@@ -8309,7 +8338,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   void _recalculateRowYPositions() {
     _rowYPositions.clear();
 
-    double y = _masterAutomationLanePaintHeight;
+    double y = _trackContentTopInset + _masterAutomationLanePaintHeight;
     final visibility = _rowVisibilityMap();
     for (int i = 0; i < _rowCount; i++) {
       _rowYPositions.add(y);
@@ -8893,7 +8922,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
         ScaffoldMessenger.of(context)
           ..hideCurrentSnackBar()
           ..showSnackBar(
-            SnackBar(
+            buildAppSnackBar(
               content: Text(
                 L10n.translate(
                   context,
@@ -8910,7 +8939,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
-          SnackBar(
+          buildAppSnackBar(
             content: Text(
               L10n.translate(
                 context,
@@ -9008,7 +9037,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(
-        SnackBar(
+        buildAppSnackBar(
           content: Text(
             '${L10n.translate(context, 'Clone ready for')} ${clipVisual.targetLabel}',
           ),
@@ -9641,10 +9670,10 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
         padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(24),
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+          child: EditorPopupSurface(
+            radius: 24,
+            menu: false,
             child: Container(
-              decoration: _timelineGlassPopupDecoration(radius: 24),
               child: DefaultTextStyle.merge(
                 style: const TextStyle(fontFamily: 'Pretendard'),
                 child: child,
@@ -9655,43 +9684,6 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
       ),
     );
   }
-
-  BoxDecoration _timelineGlassPopupDecoration({
-    double radius = 18,
-    bool strong = false,
-  }) {
-    return BoxDecoration(
-      gradient: LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: strong
-            ? const [
-                Color.fromRGBO(58, 64, 74, 0.96),
-                Color.fromRGBO(35, 41, 50, 0.98),
-                Color.fromRGBO(24, 29, 36, 0.98),
-              ]
-            : const [
-                Color.fromRGBO(52, 58, 68, 0.92),
-                Color.fromRGBO(31, 37, 46, 0.94),
-                Color.fromRGBO(24, 29, 36, 0.95),
-              ],
-        stops: const [0.0, 0.46, 1.0],
-      ),
-      borderRadius: BorderRadius.circular(radius),
-      border: Border.all(
-        color: Colors.white.withValues(alpha: strong ? 0.11 : 0.10),
-        strokeAlign: BorderSide.strokeAlignInside,
-      ),
-      boxShadow: [
-        BoxShadow(
-          color: Colors.black.withValues(alpha: strong ? 0.32 : 0.26),
-          blurRadius: strong ? 30 : 24,
-          offset: const Offset(0, 14),
-        ),
-      ],
-    );
-  }
-
   Color _clipControlAccent() => const Color(0xFF8A919D);
 
   Color _clipControlInactiveTrack() => const Color(0xFF444B56);
@@ -9974,7 +9966,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     required String hintText,
     int maxLength = 48,
   }) async {
-    return showDialog<String>(
+    return showEditorGlassDialog<String>(
       context: context,
       barrierColor: Colors.black.withValues(alpha: 0.26),
       builder: (_) => _TimelineNameInputDialog(
@@ -10096,435 +10088,452 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
       child: _ignoreDuringSampleDrag(
         ClipRRect(
           borderRadius: BorderRadius.circular(compactSheet ? 20 : 24),
-          child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-          child: Container(
-            constraints: BoxConstraints(maxHeight: panelHeight),
-            padding: EdgeInsets.fromLTRB(
-              compactSheet ? 10 : 12,
-              compactSheet ? 10 : 12,
-              compactSheet ? 10 : 12,
-              compactSheet ? 10 : 12,
-            ),
-            decoration: _timelineGlassPopupDecoration(
-              radius: compactSheet ? 20 : 24,
-              strong: true,
-            ),
-            child: DefaultTextStyle.merge(
-              style: const TextStyle(fontFamily: 'Pretendard'),
-              child: SingleChildScrollView(
-                physics: const ClampingScrollPhysics(),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(
-                          child: Text(
-                            clipName,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontSize: compactSheet ? 16 : 17,
-                              fontWeight: FontWeight.w700,
-                              height: 1.12,
-                            ),
-                          ),
-                        ),
-                        SizedBox(width: compactSheet ? 8 : 10),
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            _buildInlineClipHeaderAction(
-                              icon: Icons.drive_file_rename_outline_rounded,
-                              onTap: () => _openClipRenameDialog(clipIndex),
-                            ),
-                            const SizedBox(width: 6),
-                            _buildInlineClipHeaderAction(
-                              icon: Icons.close_rounded,
-                              onTap: _closeInlineClipControl,
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                    SizedBox(height: compactSheet ? 8 : 14),
-                    _buildInlineClipSection(
-                      title: L10n.translate(context, 'Tone'),
-                      subtitle: compactSheet
-                          ? null
-                          : L10n.translate(
-                              context,
-                              'Quick level and pitch adjustments',
-                            ),
-                      compact: compactSheet,
-                      trailing: !isMidi
-                          ? _buildCompactNormalizeToggle(
-                              enabled: clip.normalizeVolume,
-                              compact: compactSheet,
-                              onTap: widget.onToggleClipNormalize == null
-                                  ? null
-                                  : () async {
-                                      await widget.onToggleClipNormalize!(
-                                        clipIndex,
-                                        !clip.normalizeVolume,
-                                      );
-                                      if (mounted) setState(() {});
-                                    },
-                            )
-                          : null,
-                      child: Column(
+          child: EditorPopupSurface(
+            radius: compactSheet ? 20 : 24,
+            menu: false,
+            child: Container(
+              constraints: BoxConstraints(maxHeight: panelHeight),
+              padding: EdgeInsets.fromLTRB(
+                compactSheet ? 10 : 12,
+                compactSheet ? 10 : 12,
+                compactSheet ? 10 : 12,
+                compactSheet ? 10 : 12,
+              ),
+              child: DefaultTextStyle.merge(
+                style: const TextStyle(fontFamily: 'Pretendard'),
+                child: SingleChildScrollView(
+                  physics: const ClampingScrollPhysics(),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          PrettyGainSlider(
-                            value: clip.gain.clamp(0.0, 3.0),
-                            trackColor: accentColor,
-                            inactiveTrackColor: inactiveTrackColor,
-                            thumbColor: thumbColor,
-                            onChangeStart: (_) {},
-                            onChanged: (v) {
-                              final next = v.clamp(0.0, 3.0);
-                              clip.gain = next;
-                              unawaited(widget.setClipGain(clipIndex, next));
-                              if (mounted) setState(() {});
-                            },
-                            onChangeEnd: (_) {},
+                          Expanded(
+                            child: Text(
+                              clipName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: compactSheet ? 16 : 17,
+                                fontWeight: FontWeight.w700,
+                                height: 1.12,
+                              ),
+                            ),
                           ),
-                          SizedBox(height: compactSheet ? 6 : 10),
+                          SizedBox(width: compactSheet ? 8 : 10),
                           Row(
+                            mainAxisSize: MainAxisSize.min,
                             children: [
-                              Text(
-                                L10n.translate(context, 'Pitch'),
-                                style: TextStyle(
-                                  color: Colors.white,
-                                  fontSize: compactSheet ? 12 : 13,
-                                  fontWeight: FontWeight.w700,
-                                ),
+                              _buildInlineClipHeaderAction(
+                                icon: Icons.drive_file_rename_outline_rounded,
+                                onTap: () => _openClipRenameDialog(clipIndex),
                               ),
-                              const Spacer(),
-                              Text(
-                                '${clip.pitchSemitones >= 0 ? '+' : ''}${clip.pitchSemitones.toStringAsFixed(1)}st',
-                                textAlign: TextAlign.right,
-                                style: TextStyle(
-                                  color: Colors.white.withValues(alpha: 0.88),
-                                  fontSize: compactSheet ? 11 : 12,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ],
-                          ),
-                          SizedBox(height: compactSheet ? 4 : 6),
-                          Row(
-                            children: [
-                              SizedBox(
-                                width: compactSheet ? 22 : 24,
-                                height: compactSheet ? 22 : 24,
-                                child: Material(
-                                  color: Colors.transparent,
-                                  child: Ink(
-                                    decoration: BoxDecoration(
-                                      borderRadius: BorderRadius.circular(7),
-                                      color: Colors.white.withValues(
-                                        alpha: 0.07,
-                                      ),
-                                      border: Border.all(
-                                        color: Colors.white.withValues(
-                                          alpha: 0.10,
-                                        ),
-                                        width: 0.8,
-                                      ),
-                                    ),
-                                    child: InkWell(
-                                      borderRadius: BorderRadius.circular(7),
-                                      splashColor: Colors.white.withValues(
-                                        alpha: 0.12,
-                                      ),
-                                      highlightColor: Colors.white.withValues(
-                                        alpha: 0.05,
-                                      ),
-                                      onTap: () {
-                                        final next = (clip.pitchSemitones - 0.5)
-                                            .clamp(-12.0, 12.0);
-                                        clip.pitchSemitones = next;
-                                        unawaited(
-                                          widget.setClipPitch(clipIndex, next),
-                                        );
-                                        if (mounted) setState(() {});
-                                      },
-                                      child: Icon(
-                                        Icons.remove_rounded,
-                                        size: compactSheet ? 13 : 14,
-                                        color: Colors.white,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              SizedBox(width: compactSheet ? 6 : 8),
-                              Expanded(
-                                child: SliderTheme(
-                                  data: SliderTheme.of(context).copyWith(
-                                    trackHeight: 5,
-                                    thumbShape: const RoundSliderThumbShape(
-                                      enabledThumbRadius: 11,
-                                    ),
-                                    overlayShape:
-                                        SliderComponentShape.noOverlay,
-                                    activeTrackColor: accentColor,
-                                    inactiveTrackColor: inactiveTrackColor,
-                                    thumbColor: thumbColor,
-                                  ),
-                                  child: DesktopScrollableSlider(
-                                    value: clip.pitchSemitones.clamp(
-                                      -12.0,
-                                      12.0,
-                                    ),
-                                    min: -12.0,
-                                    max: 12.0,
-                                    divisions: 48,
-                                    label:
-                                        '${clip.pitchSemitones >= 0 ? '+' : ''}${clip.pitchSemitones.toStringAsFixed(1)}st',
-                                    onChanged: (v) {
-                                      final next = v.clamp(-12.0, 12.0);
-                                      clip.pitchSemitones = next;
-                                      unawaited(
-                                        widget.setClipPitch(clipIndex, next),
-                                      );
-                                      if (mounted) setState(() {});
-                                    },
-                                  ),
-                                ),
-                              ),
-                              SizedBox(width: compactSheet ? 6 : 8),
-                              SizedBox(
-                                width: compactSheet ? 22 : 24,
-                                height: compactSheet ? 22 : 24,
-                                child: Material(
-                                  color: Colors.transparent,
-                                  child: Ink(
-                                    decoration: BoxDecoration(
-                                      borderRadius: BorderRadius.circular(7),
-                                      color: Colors.white.withValues(
-                                        alpha: 0.07,
-                                      ),
-                                      border: Border.all(
-                                        color: Colors.white.withValues(
-                                          alpha: 0.10,
-                                        ),
-                                        width: 0.8,
-                                      ),
-                                    ),
-                                    child: InkWell(
-                                      borderRadius: BorderRadius.circular(7),
-                                      splashColor: Colors.white.withValues(
-                                        alpha: 0.12,
-                                      ),
-                                      highlightColor: Colors.white.withValues(
-                                        alpha: 0.05,
-                                      ),
-                                      onTap: () {
-                                        final next = (clip.pitchSemitones + 0.5)
-                                            .clamp(-12.0, 12.0);
-                                        clip.pitchSemitones = next;
-                                        unawaited(
-                                          widget.setClipPitch(clipIndex, next),
-                                        );
-                                        if (mounted) setState(() {});
-                                      },
-                                      child: Icon(
-                                        Icons.add_rounded,
-                                        size: compactSheet ? 13 : 14,
-                                        color: Colors.white,
-                                      ),
-                                    ),
-                                  ),
-                                ),
+                              const SizedBox(width: 6),
+                              _buildInlineClipHeaderAction(
+                                icon: Icons.close_rounded,
+                                onTap: _closeInlineClipControl,
                               ),
                             ],
                           ),
                         ],
                       ),
-                    ),
-                    if (isMidi) ...[
-                      SizedBox(height: compactSheet ? 6 : 10),
+                      SizedBox(height: compactSheet ? 8 : 14),
                       _buildInlineClipSection(
-                        title: L10n.translate(context, 'Tempo'),
-                        subtitle: compactSheet
-                            ? L10n.translate(context, 'Follows project BPM.')
-                            : L10n.translate(
-                                context,
-                                'MIDI clips follow project BPM automatically.',
-                              ),
-                        compact: compactSheet,
-                        child: Text(
-                          L10n.translate(
-                            context,
-                            'No extra tempo mode is needed here.',
-                          ),
-                          style: TextStyle(
-                            color: Colors.white.withValues(alpha: 0.75),
-                            fontSize: compactSheet ? 10 : 11.5,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ),
-                    ] else ...[
-                      SizedBox(height: compactSheet ? 6 : 10),
-                      _buildInlineClipSection(
-                        title: L10n.translate(context, 'Tempo'),
+                        title: L10n.translate(context, 'Tone'),
                         subtitle: compactSheet
                             ? null
                             : L10n.translate(
                                 context,
-                                'Choose how this audio clip follows project BPM',
+                                'Quick level and pitch adjustments',
                               ),
                         compact: compactSheet,
+                        trailing: !isMidi
+                            ? _buildCompactNormalizeToggle(
+                                enabled: clip.normalizeVolume,
+                                compact: compactSheet,
+                                onTap: widget.onToggleClipNormalize == null
+                                    ? null
+                                    : () async {
+                                        await widget.onToggleClipNormalize!(
+                                          clipIndex,
+                                          !clip.normalizeVolume,
+                                        );
+                                        if (mounted) setState(() {});
+                                      },
+                              )
+                            : null,
                         child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Container(
-                              height: compactSheet ? 36 : 42,
-                              decoration: BoxDecoration(
-                                color: Colors.white.withValues(alpha: 0.045),
-                                borderRadius: BorderRadius.circular(12),
-                                border: Border.all(
-                                  color: Colors.white.withValues(alpha: 0.08),
-                                ),
-                              ),
-                              child: Row(
-                                children: [
-                                  _buildInlineClipModeOption(
-                                    label: L10n.translate(context, 'Off'),
-                                    selected: !clip.stretchToProjectTempo,
-                                    selectedColor: const Color(0xFF8A919D),
-                                    compact: compactSheet,
-                                    onTap: () async {
-                                      await widget.onDisableClipTempoFollow(
-                                        clipIndex,
-                                      );
-                                      if (mounted) setState(() {});
-                                    },
-                                  ),
-                                  _buildInlineClipModeOption(
-                                    label: L10n.translate(context, 'Resample'),
-                                    selected:
-                                        clip.stretchToProjectTempo &&
-                                        !clip.tempoStretchPreservePitch,
-                                    selectedColor: const Color(0xFF8A919D),
-                                    compact: compactSheet,
-                                    onTap: () async {
-                                      await widget.onAdjustClipToTempo(
-                                        clipIndex,
-                                      );
-                                      if (mounted) setState(() {});
-                                    },
-                                  ),
-                                  _buildInlineClipModeOption(
-                                    label: L10n.translate(context, 'Stretch'),
-                                    selected:
-                                        clip.stretchToProjectTempo &&
-                                        clip.tempoStretchPreservePitch,
-                                    selectedColor: const Color(0xFF8A919D),
-                                    compact: compactSheet,
-                                    onTap: () async {
-                                      await widget
-                                          .onStretchClipToTempoPreservePitch(
-                                            clipIndex,
-                                          );
-                                      if (mounted) setState(() {});
-                                    },
-                                  ),
-                                ],
-                              ),
+                            PrettyGainSlider(
+                              value: clip.gain.clamp(0.0, 3.0),
+                              trackColor: accentColor,
+                              inactiveTrackColor: inactiveTrackColor,
+                              thumbColor: thumbColor,
+                              onChangeStart: (_) {},
+                              onChanged: (v) {
+                                final next = v.clamp(0.0, 3.0);
+                                clip.gain = next;
+                                unawaited(widget.setClipGain(clipIndex, next));
+                                if (mounted) setState(() {});
+                              },
+                              onChangeEnd: (_) {},
                             ),
                             SizedBox(height: compactSheet ? 6 : 10),
-                            Wrap(
-                              spacing: compactSheet ? 5 : 8,
-                              runSpacing: compactSheet ? 5 : 8,
+                            Row(
                               children: [
-                                _buildInlineClipActionPill(
-                                  icon: Icons.swap_horiz_rounded,
-                                  label: clip.isReversed
-                                      ? L10n.translate(context, 'Reversed')
-                                      : L10n.translate(context, 'Reverse'),
-                                  color: clip.isReversed
-                                      ? const Color(0xFFD7DBE2)
-                                      : Colors.white,
-                                  compact: compactSheet,
-                                  onTap: widget.onSetClipReversed == null
-                                      ? null
-                                      : () async {
-                                          await widget.onSetClipReversed!(
-                                            clipIndex,
-                                            !clip.isReversed,
+                                Text(
+                                  L10n.translate(context, 'Pitch'),
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontSize: compactSheet ? 12 : 13,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                const Spacer(),
+                                Text(
+                                  '${clip.pitchSemitones >= 0 ? '+' : ''}${clip.pitchSemitones.toStringAsFixed(1)}st',
+                                  textAlign: TextAlign.right,
+                                  style: TextStyle(
+                                    color: Colors.white.withValues(alpha: 0.88),
+                                    fontSize: compactSheet ? 11 : 12,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            SizedBox(height: compactSheet ? 4 : 6),
+                            Row(
+                              children: [
+                                SizedBox(
+                                  width: compactSheet ? 22 : 24,
+                                  height: compactSheet ? 22 : 24,
+                                  child: Material(
+                                    color: Colors.transparent,
+                                    child: Ink(
+                                      decoration: BoxDecoration(
+                                        borderRadius: BorderRadius.circular(7),
+                                        color: Colors.white.withValues(
+                                          alpha: 0.07,
+                                        ),
+                                        border: Border.all(
+                                          color: Colors.white.withValues(
+                                            alpha: 0.10,
+                                          ),
+                                          width: 0.8,
+                                        ),
+                                      ),
+                                      child: InkWell(
+                                        borderRadius: BorderRadius.circular(7),
+                                        splashColor: Colors.white.withValues(
+                                          alpha: 0.12,
+                                        ),
+                                        highlightColor: Colors.white.withValues(
+                                          alpha: 0.05,
+                                        ),
+                                        onTap: () {
+                                          final next =
+                                              (clip.pitchSemitones - 0.5).clamp(
+                                                -12.0,
+                                                12.0,
+                                              );
+                                          clip.pitchSemitones = next;
+                                          unawaited(
+                                            widget.setClipPitch(
+                                              clipIndex,
+                                              next,
+                                            ),
                                           );
                                           if (mounted) setState(() {});
                                         },
-                                ),
-                                _buildInlineClipActionPill(
-                                  icon: Icons.auto_fix_high_rounded,
-                                  label: L10n.translate(context, 'Set BPM'),
-                                  compact: compactSheet,
-                                  onTap: () async {
-                                    await widget
-                                        .onDetectClipTempoAndSetProjectTempo(
-                                          clipIndex,
-                                        );
-                                    if (mounted) setState(() {});
-                                  },
-                                ),
-                                if (widget.onOpenPitchLab != null)
-                                  _buildInlineClipActionPill(
-                                    icon: Icons.graphic_eq_rounded,
-                                    label: L10n.translate(context, 'Pitch Lab'),
-                                    color: const Color(0xFF8BE7C8),
-                                    compact: compactSheet,
-                                    onTap: () async {
-                                      _closeInlineClipControl();
-                                      await widget.onOpenPitchLab!(clipIndex);
-                                      if (mounted) setState(() {});
-                                    },
-                                  ),
-                                if (widget.onStemSeparation != null)
-                                  _buildInlineClipActionPill(
-                                    icon: Icons.library_music_outlined,
-                                    label: L10n.translate(
-                                      context,
-                                      'Split vocals',
+                                        child: Icon(
+                                          Icons.remove_rounded,
+                                          size: compactSheet ? 13 : 14,
+                                          color: Colors.white,
+                                        ),
+                                      ),
                                     ),
-                                    compact: compactSheet,
-                                    onTap: () async {
-                                      await widget.onStemSeparation!(clipIndex);
-                                      if (mounted) setState(() {});
-                                    },
                                   ),
-                                if (widget.onCreateSamplerFromClip != null)
-                                  _buildInlineClipActionPill(
-                                    icon: Icons.keyboard_alt_outlined,
-                                    label: L10n.translate(context, 'Sampler'),
-                                    color: const Color(0xFFD7DBE2),
-                                    compact: compactSheet,
-                                    onTap: () async {
-                                      _closeInlineClipControl();
-                                      await widget.onCreateSamplerFromClip!(
-                                        clipIndex,
-                                      );
-                                    },
+                                ),
+                                SizedBox(width: compactSheet ? 6 : 8),
+                                Expanded(
+                                  child: SliderTheme(
+                                    data: SliderTheme.of(context).copyWith(
+                                      trackHeight: 5,
+                                      thumbShape: const RoundSliderThumbShape(
+                                        enabledThumbRadius: 11,
+                                      ),
+                                      overlayShape:
+                                          SliderComponentShape.noOverlay,
+                                      activeTrackColor: accentColor,
+                                      inactiveTrackColor: inactiveTrackColor,
+                                      thumbColor: thumbColor,
+                                    ),
+                                    child: DesktopScrollableSlider(
+                                      value: clip.pitchSemitones.clamp(
+                                        -12.0,
+                                        12.0,
+                                      ),
+                                      min: -12.0,
+                                      max: 12.0,
+                                      divisions: 48,
+                                      label:
+                                          '${clip.pitchSemitones >= 0 ? '+' : ''}${clip.pitchSemitones.toStringAsFixed(1)}st',
+                                      onChanged: (v) {
+                                        final next = v.clamp(-12.0, 12.0);
+                                        clip.pitchSemitones = next;
+                                        unawaited(
+                                          widget.setClipPitch(clipIndex, next),
+                                        );
+                                        if (mounted) setState(() {});
+                                      },
+                                    ),
                                   ),
+                                ),
+                                SizedBox(width: compactSheet ? 6 : 8),
+                                SizedBox(
+                                  width: compactSheet ? 22 : 24,
+                                  height: compactSheet ? 22 : 24,
+                                  child: Material(
+                                    color: Colors.transparent,
+                                    child: Ink(
+                                      decoration: BoxDecoration(
+                                        borderRadius: BorderRadius.circular(7),
+                                        color: Colors.white.withValues(
+                                          alpha: 0.07,
+                                        ),
+                                        border: Border.all(
+                                          color: Colors.white.withValues(
+                                            alpha: 0.10,
+                                          ),
+                                          width: 0.8,
+                                        ),
+                                      ),
+                                      child: InkWell(
+                                        borderRadius: BorderRadius.circular(7),
+                                        splashColor: Colors.white.withValues(
+                                          alpha: 0.12,
+                                        ),
+                                        highlightColor: Colors.white.withValues(
+                                          alpha: 0.05,
+                                        ),
+                                        onTap: () {
+                                          final next =
+                                              (clip.pitchSemitones + 0.5).clamp(
+                                                -12.0,
+                                                12.0,
+                                              );
+                                          clip.pitchSemitones = next;
+                                          unawaited(
+                                            widget.setClipPitch(
+                                              clipIndex,
+                                              next,
+                                            ),
+                                          );
+                                          if (mounted) setState(() {});
+                                        },
+                                        child: Icon(
+                                          Icons.add_rounded,
+                                          size: compactSheet ? 13 : 14,
+                                          color: Colors.white,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
                               ],
                             ),
                           ],
                         ),
                       ),
+                      if (isMidi) ...[
+                        SizedBox(height: compactSheet ? 6 : 10),
+                        _buildInlineClipSection(
+                          title: L10n.translate(context, 'Tempo'),
+                          subtitle: compactSheet
+                              ? L10n.translate(context, 'Follows project BPM.')
+                              : L10n.translate(
+                                  context,
+                                  'MIDI clips follow project BPM automatically.',
+                                ),
+                          compact: compactSheet,
+                          child: Text(
+                            L10n.translate(
+                              context,
+                              'No extra tempo mode is needed here.',
+                            ),
+                            style: TextStyle(
+                              color: Colors.white.withValues(alpha: 0.75),
+                              fontSize: compactSheet ? 10 : 11.5,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                      ] else ...[
+                        SizedBox(height: compactSheet ? 6 : 10),
+                        _buildInlineClipSection(
+                          title: L10n.translate(context, 'Tempo'),
+                          subtitle: compactSheet
+                              ? null
+                              : L10n.translate(
+                                  context,
+                                  'Choose how this audio clip follows project BPM',
+                                ),
+                          compact: compactSheet,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Container(
+                                height: compactSheet ? 36 : 42,
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withValues(alpha: 0.045),
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(
+                                    color: Colors.white.withValues(alpha: 0.08),
+                                  ),
+                                ),
+                                child: Row(
+                                  children: [
+                                    _buildInlineClipModeOption(
+                                      label: L10n.translate(context, 'Off'),
+                                      selected: !clip.stretchToProjectTempo,
+                                      selectedColor: const Color(0xFF8A919D),
+                                      compact: compactSheet,
+                                      onTap: () async {
+                                        await widget.onDisableClipTempoFollow(
+                                          clipIndex,
+                                        );
+                                        if (mounted) setState(() {});
+                                      },
+                                    ),
+                                    _buildInlineClipModeOption(
+                                      label: L10n.translate(
+                                        context,
+                                        'Resample',
+                                      ),
+                                      selected:
+                                          clip.stretchToProjectTempo &&
+                                          !clip.tempoStretchPreservePitch,
+                                      selectedColor: const Color(0xFF8A919D),
+                                      compact: compactSheet,
+                                      onTap: () async {
+                                        await widget.onAdjustClipToTempo(
+                                          clipIndex,
+                                        );
+                                        if (mounted) setState(() {});
+                                      },
+                                    ),
+                                    _buildInlineClipModeOption(
+                                      label: L10n.translate(context, 'Stretch'),
+                                      selected:
+                                          clip.stretchToProjectTempo &&
+                                          clip.tempoStretchPreservePitch,
+                                      selectedColor: const Color(0xFF8A919D),
+                                      compact: compactSheet,
+                                      onTap: () async {
+                                        await widget
+                                            .onStretchClipToTempoPreservePitch(
+                                              clipIndex,
+                                            );
+                                        if (mounted) setState(() {});
+                                      },
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              SizedBox(height: compactSheet ? 6 : 10),
+                              Wrap(
+                                spacing: compactSheet ? 5 : 8,
+                                runSpacing: compactSheet ? 5 : 8,
+                                children: [
+                                  _buildInlineClipActionPill(
+                                    icon: Icons.swap_horiz_rounded,
+                                    label: clip.isReversed
+                                        ? L10n.translate(context, 'Reversed')
+                                        : L10n.translate(context, 'Reverse'),
+                                    color: clip.isReversed
+                                        ? const Color(0xFFD7DBE2)
+                                        : Colors.white,
+                                    compact: compactSheet,
+                                    onTap: widget.onSetClipReversed == null
+                                        ? null
+                                        : () async {
+                                            await widget.onSetClipReversed!(
+                                              clipIndex,
+                                              !clip.isReversed,
+                                            );
+                                            if (mounted) setState(() {});
+                                          },
+                                  ),
+                                  _buildInlineClipActionPill(
+                                    icon: Icons.auto_fix_high_rounded,
+                                    label: L10n.translate(context, 'Set BPM'),
+                                    compact: compactSheet,
+                                    onTap: () async {
+                                      await widget
+                                          .onDetectClipTempoAndSetProjectTempo(
+                                            clipIndex,
+                                          );
+                                      if (mounted) setState(() {});
+                                    },
+                                  ),
+                                  if (widget.onOpenPitchLab != null)
+                                    _buildInlineClipActionPill(
+                                      icon: Icons.graphic_eq_rounded,
+                                      label: L10n.translate(
+                                        context,
+                                        'Pitch Lab',
+                                      ),
+                                      color: const Color(0xFF8BE7C8),
+                                      compact: compactSheet,
+                                      onTap: () async {
+                                        _closeInlineClipControl();
+                                        await widget.onOpenPitchLab!(clipIndex);
+                                        if (mounted) setState(() {});
+                                      },
+                                    ),
+                                  if (widget.onStemSeparation != null)
+                                    _buildInlineClipActionPill(
+                                      icon: Icons.library_music_outlined,
+                                      label: L10n.translate(
+                                        context,
+                                        'Split vocals',
+                                      ),
+                                      compact: compactSheet,
+                                      onTap: () async {
+                                        await widget.onStemSeparation!(
+                                          clipIndex,
+                                        );
+                                        if (mounted) setState(() {});
+                                      },
+                                    ),
+                                  if (widget.onCreateSamplerFromClip != null)
+                                    _buildInlineClipActionPill(
+                                      icon: Icons.keyboard_alt_outlined,
+                                      label: L10n.translate(context, 'Sampler'),
+                                      color: const Color(0xFFD7DBE2),
+                                      compact: compactSheet,
+                                      onTap: () async {
+                                        _closeInlineClipControl();
+                                        await widget.onCreateSamplerFromClip!(
+                                          clipIndex,
+                                        );
+                                      },
+                                    ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
               ),
             ),
           ),
-        ),
         ),
       ),
     );
@@ -10566,7 +10575,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     if (clip.isMidi) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
+        buildAppSnackBar(
           content: Text(
             L10n.translate(context, 'Tempo detection is only for audio clips.'),
           ),
@@ -10813,23 +10822,24 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
       top: top,
       child: ClipRRect(
         borderRadius: BorderRadius.circular(18),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-          child: Container(
-            width: popupWidth,
-            height: popupHeight,
-            decoration: _timelineGlassPopupDecoration(radius: 18).copyWith(
-              border: Border.all(
-                color: visual.isOrphan
-                    ? const Color(0x66FF9A9A)
-                    : Colors.white.withValues(alpha: 0.16),
-                width: 1,
-              ),
+        child: EditorPopupSurface(
+          radius: 18,
+          menu: true,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(18),
+              border: visual.isOrphan
+                  ? Border.all(color: const Color(0x66FF9A9A))
+                  : null,
             ),
-            padding: const EdgeInsets.symmetric(horizontal: 2),
-            child: DefaultTextStyle.merge(
-              style: const TextStyle(fontFamily: 'Pretendard'),
-              child: Row(children: actionChildren),
+            child: Container(
+              width: popupWidth,
+              height: popupHeight,
+              padding: const EdgeInsets.symmetric(horizontal: 2),
+              child: DefaultTextStyle.merge(
+                style: const TextStyle(fontFamily: 'Pretendard'),
+                child: Row(children: actionChildren),
+              ),
             ),
           ),
         ),
@@ -11244,23 +11254,23 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
         child: PassThroughIgnorePointer(
           ignoringListenable: widget.externalSampleDragPassThrough,
           child: AnimatedOpacity(
-          key: const ValueKey('selected_clip_popup'),
-          opacity: visible ? 1.0 : 0.0,
-          duration: const Duration(milliseconds: 70),
-          curve: Curves.easeOut,
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(18),
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-              child: Container(
-                width: popupWidth,
-                padding: const EdgeInsets.symmetric(horizontal: 2),
-                height: popupHeight,
-                decoration: _timelineGlassPopupDecoration(radius: 18),
-                child: Row(children: popupChildren),
+            key: const ValueKey('selected_clip_popup'),
+            opacity: visible ? 1.0 : 0.0,
+            duration: const Duration(milliseconds: 70),
+            curve: Curves.easeOut,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(18),
+              child: EditorPopupSurface(
+                radius: 18,
+                menu: true,
+                child: Container(
+                  width: popupWidth,
+                  padding: const EdgeInsets.symmetric(horizontal: 2),
+                  height: popupHeight,
+                  child: Row(children: popupChildren),
+                ),
               ),
             ),
-          ),
           ),
         ),
       ),
@@ -11333,75 +11343,75 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
         child: PassThroughIgnorePointer(
           ignoringListenable: widget.externalSampleDragPassThrough,
           child: AnimatedOpacity(
-          opacity: visible ? 1.0 : 0.0,
-          duration: const Duration(milliseconds: 70),
-          curve: Curves.easeOut,
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(18),
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-              child: Container(
-                key: const ValueKey('timeline_paste_popup'),
-                width: popupWidth,
-                height: popupHeight,
-                decoration: _timelineGlassPopupDecoration(radius: 18),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: horizontalPadding,
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    SizedBox.square(
-                      dimension: actionSize,
-                      child: _buildClipPopupAction(
-                        tooltip: L10n.translate(context, 'Place clone'),
-                        icon: Icons.content_paste,
-                        color: Colors.white,
-                        onTap: () {
-                          if (_pasteRow != null && _pasteMs != null) {
-                            _pasteClipboardAt(_pasteRow!, _pasteMs!);
-                          }
-                          _clearPastePopup();
-                        },
-                      ),
-                    ),
-                    if (showClearButton) ...[
-                      Container(
-                        width: separatorWidth,
-                        height: 18,
-                        color: Colors.white24,
-                      ),
+            opacity: visible ? 1.0 : 0.0,
+            duration: const Duration(milliseconds: 70),
+            curve: Curves.easeOut,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(18),
+              child: EditorPopupSurface(
+                radius: 18,
+                menu: true,
+                child: Container(
+                  key: const ValueKey('timeline_paste_popup'),
+                  width: popupWidth,
+                  height: popupHeight,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: horizontalPadding,
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
                       SizedBox.square(
                         dimension: actionSize,
                         child: _buildClipPopupAction(
-                          tooltip: L10n.translate(context, 'Clear clipboard'),
-                          icon: Icons.delete_outline,
-                          color: const Color(0xFFFFA4A4),
+                          tooltip: L10n.translate(context, 'Place clone'),
+                          icon: Icons.content_paste,
+                          color: Colors.white,
                           onTap: () {
-                            _clearClipboard();
-                            ScaffoldMessenger.of(context)
-                              ..hideCurrentSnackBar()
-                              ..showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    L10n.translate(
-                                      context,
-                                      'Clipboard cleared',
-                                    ),
-                                  ),
-                                  duration: Duration(milliseconds: 1200),
-                                ),
-                              );
+                            if (_pasteRow != null && _pasteMs != null) {
+                              _pasteClipboardAt(_pasteRow!, _pasteMs!);
+                            }
                             _clearPastePopup();
                           },
                         ),
                       ),
+                      if (showClearButton) ...[
+                        Container(
+                          width: separatorWidth,
+                          height: 18,
+                          color: Colors.white24,
+                        ),
+                        SizedBox.square(
+                          dimension: actionSize,
+                          child: _buildClipPopupAction(
+                            tooltip: L10n.translate(context, 'Clear clipboard'),
+                            icon: Icons.delete_outline,
+                            color: const Color(0xFFFFA4A4),
+                            onTap: () {
+                              _clearClipboard();
+                              ScaffoldMessenger.of(context)
+                                ..hideCurrentSnackBar()
+                                ..showSnackBar(
+                                  buildAppSnackBar(
+                                    content: Text(
+                                      L10n.translate(
+                                        context,
+                                        'Clipboard cleared',
+                                      ),
+                                    ),
+                                    duration: Duration(milliseconds: 1200),
+                                  ),
+                                );
+                              _clearPastePopup();
+                            },
+                          ),
+                        ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
               ),
             ),
-          ),
           ),
         ),
       ),
@@ -11467,21 +11477,21 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
             },
             child: ClipRRect(
               borderRadius: BorderRadius.circular(18),
-              child: BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-                child: Material(
-                  color: Colors.transparent,
-                  child: InkWell(
-                    key: const ValueKey('instrument_lane_region_popup_add'),
-                    borderRadius: BorderRadius.circular(18),
-                    onTap: () {
-                      unawaited(_createMidiRegionFromInstrumentLanePopup());
-                    },
+              child: Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  key: const ValueKey('instrument_lane_region_popup_add'),
+                  borderRadius: BorderRadius.circular(18),
+                  onTap: () {
+                    unawaited(_createMidiRegionFromInstrumentLanePopup());
+                  },
+                  child: EditorPopupSurface(
+                    radius: 18,
+                    menu: true,
                     child: Container(
                       width: popupWidth,
                       height: popupHeight,
                       padding: const EdgeInsets.symmetric(horizontal: 12),
-                      decoration: _timelineGlassPopupDecoration(radius: 18),
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
@@ -11520,6 +11530,11 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   @override
   Widget build(BuildContext context) {
     _editorLayoutSpec = _EditorLayoutSpec.fromSize(MediaQuery.of(context).size);
+    final headerTextScaler = MediaQuery.textScalerOf(context);
+    _tabletHeaderTextScale = math.max(
+      headerTextScaler.scale(14) / 14,
+      headerTextScaler.scale(12) / 12,
+    );
     return Listener(
       behavior: HitTestBehavior.deferToChild,
       onPointerDown: _onOutsideRowPointerDown,
@@ -11564,173 +11579,169 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
           child: Container(
             constraints: const BoxConstraints(),
             color: Colors.transparent,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
+            child: Stack(
               children: [
-                ValueListenableBuilder<Duration>(
-                  valueListenable: widget.transportClockListenable,
-                  builder: (context, _, __) {
-                    final playheadPx = PlatformCapabilities.current.isDesktop
-                        ? _getPlayheadPx(context)
-                        : mobilePlayheadPx;
-                    _syncPlaybackViewport(playheadPx);
-                    return _buildTimeRuler(viewportWidth);
-                  },
-                ),
-                Expanded(
-                  child: LayoutBuilder(
-                    builder: (context, constraints) {
-                      final visibleTimelineHeight = constraints.maxHeight;
-                      final visibleRowLayouts = _visibleRowLayouts(
-                        visibleTimelineHeight,
-                      );
-                      final staticTrackHeaders = Positioned(
-                        left: 0,
-                        top: 0,
-                        bottom: 0,
-                        child: SizedBox(
-                          width: headerWidth,
-                          child: Listener(
-                            behavior: HitTestBehavior.opaque,
-                            onPointerSignal: _onTimelineLeftChromePointerSignal,
-                            onPointerPanZoomStart:
-                                _onTimelinePointerPanZoomStart,
-                            onPointerPanZoomUpdate:
-                                _onTimelineLeftChromePointerPanZoomUpdate,
-                            onPointerPanZoomEnd: _onTimelinePointerPanZoomEnd,
-                            child: RepaintBoundary(
-                              child: ClipRect(
-                                child: OverflowBox(
-                                  alignment: Alignment.topLeft,
-                                  minHeight: 0,
-                                  maxHeight: _scrollContentHeight,
-                                  child: SizedBox(
-                                    height: _scrollContentHeight,
-                                    child: _buildTrackHeadersContent(
-                                      headerWidth,
-                                      visibleRowLayouts,
+                Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    SizedBox(height: _timeRulerHeight),
+                    Expanded(
+                      child: LayoutBuilder(
+                        builder: (context, constraints) {
+                          final visibleTimelineHeight = constraints.maxHeight;
+                          final visibleRowLayouts = _visibleRowLayouts(
+                            visibleTimelineHeight,
+                          );
+                          final staticTrackHeaders = Positioned(
+                            left: 0,
+                            top: 0,
+                            bottom: 0,
+                            child: SizedBox(
+                              width: headerWidth,
+                              child: Listener(
+                                behavior: HitTestBehavior.opaque,
+                                onPointerSignal: _onTimelineLeftChromePointerSignal,
+                                onPointerPanZoomStart:
+                                    _onTimelinePointerPanZoomStart,
+                                onPointerPanZoomUpdate:
+                                    _onTimelineLeftChromePointerPanZoomUpdate,
+                                onPointerPanZoomEnd: _onTimelinePointerPanZoomEnd,
+                                child: RepaintBoundary(
+                                  child: ClipRect(
+                                    child: OverflowBox(
+                                      alignment: Alignment.topLeft,
+                                      minHeight: 0,
+                                      maxHeight: _scrollContentHeight,
+                                      child: SizedBox(
+                                        height: _scrollContentHeight,
+                                        child: _buildTrackHeadersContent(
+                                          headerWidth,
+                                          visibleRowLayouts,
+                                        ),
+                                      ),
                                     ),
                                   ),
                                 ),
                               ),
                             ),
-                          ),
-                        ),
-                      );
-                      return Stack(
-                        children: [
-                          if (_usesTabletDawLayout)
-                            Positioned(
-                              left: 0,
-                              top: 0,
-                              bottom: 0,
-                              width: headerWidth,
-                              child: RepaintBoundary(
-                                child: _buildTabletLeftSectionShell(),
-                              ),
-                            ),
-                          ScrollConfiguration(
-                            behavior: ScrollConfiguration.of(
-                              context,
-                            ).copyWith(scrollbars: false),
-                            child: SingleChildScrollView(
-                              controller: _verticalScrollController,
-                              physics:
-                                  ((_pendingDrag ||
-                                              _pendingAutomationClipVisual !=
-                                                  null) &&
-                                          _activeTool !=
-                                              _TimelineTool.delete) ||
-                                      _isUserInteracting &&
-                                          (_interactionMode == 'drag' ||
-                                              _interactionMode ==
-                                                  'automation' ||
-                                              _hasActiveAutomationClipDrag) ||
-                                      _timelineModifierTrackpadNavigationActive ||
-                                      _activeTool == _TimelineTool.delete
-                                  ? const NeverScrollableScrollPhysics()
-                                  : const ClampingScrollPhysics(),
-                              child: SizedBox(
-                                height: _scrollContentHeight,
-                                child: Stack(
-                                  fit: StackFit.expand,
-                                  children: [
-                                    ValueListenableBuilder<Duration>(
-                                      valueListenable:
-                                          widget.transportClockListenable,
-                                      builder: (context, clock, __) {
-                                        final playheadPxAfterFollow =
-                                            _syncPlaybackViewport(
-                                          PlatformCapabilities
-                                                  .current
-                                                  .isDesktop
-                                              ? _getPlayheadPx(context)
-                                              : mobilePlayheadPx,
-                                        );
-                                        return _buildPlaybackDrivenTimelineLayers(
-                                          viewportWidth: viewportWidth,
-                                          visibleTimelineHeight:
-                                              visibleTimelineHeight,
-                                          playheadPx: playheadPxAfterFollow,
-                                          transportMs:
-                                              clock.inMicroseconds.toDouble() /
-                                              1000.0,
-                                          timelineUnderlayWidth:
-                                              timelineUnderlayWidth,
-                                          expandedHeights: expandedHeights,
-                                          automationLaneHeights:
-                                              automationLaneHeights,
-                                          timelineAutomationClipVisuals:
-                                              timelineAutomationClipVisuals,
-                                          rowsHiddenByCollapsedGroups:
-                                              rowsHiddenByCollapsedGroups,
-                                          visibleRowLayouts: visibleRowLayouts,
-                                        );
-                                      },
+                          );
+                          return Stack(
+                            children: [
+                              ScrollConfiguration(
+                                behavior: ScrollConfiguration.of(
+                                  context,
+                                ).copyWith(scrollbars: false),
+                                child: SingleChildScrollView(
+                                  controller: _verticalScrollController,
+                                  physics:
+                                      ((_pendingDrag ||
+                                                  _pendingAutomationClipVisual !=
+                                                      null) &&
+                                              _activeTool !=
+                                                  _TimelineTool.delete) ||
+                                          _isUserInteracting &&
+                                              (_interactionMode == 'drag' ||
+                                                  _interactionMode ==
+                                                      'automation' ||
+                                                  _hasActiveAutomationClipDrag) ||
+                                          _timelineModifierTrackpadNavigationActive ||
+                                          _activeTool == _TimelineTool.delete
+                                      ? const NeverScrollableScrollPhysics()
+                                      : const ClampingScrollPhysics(),
+                                  child: SizedBox(
+                                    height: _scrollContentHeight,
+                                    child: Stack(
+                                      fit: StackFit.expand,
+                                      children: [
+                                        ValueListenableBuilder<Duration>(
+                                          valueListenable:
+                                              widget.transportClockListenable,
+                                          builder: (context, clock, __) {
+                                            final playheadPxAfterFollow =
+                                                _syncPlaybackViewport(
+                                              PlatformCapabilities
+                                                      .current
+                                                      .isDesktop
+                                                  ? _getPlayheadPx(context)
+                                                  : mobilePlayheadPx,
+                                            );
+                                            return _buildPlaybackDrivenTimelineLayers(
+                                              viewportWidth: viewportWidth,
+                                              visibleTimelineHeight:
+                                                  visibleTimelineHeight,
+                                              playheadPx: playheadPxAfterFollow,
+                                              transportMs:
+                                                  clock.inMicroseconds.toDouble() /
+                                                  1000.0,
+                                              timelineUnderlayWidth:
+                                                  timelineUnderlayWidth,
+                                              expandedHeights: expandedHeights,
+                                              automationLaneHeights:
+                                                  automationLaneHeights,
+                                              timelineAutomationClipVisuals:
+                                                  timelineAutomationClipVisuals,
+                                              rowsHiddenByCollapsedGroups:
+                                                  rowsHiddenByCollapsedGroups,
+                                              visibleRowLayouts: visibleRowLayouts,
+                                            );
+                                          },
+                                        ),
+                                        _buildMasterAutomationLane(viewportWidth),
+                                        staticTrackHeaders,
+                                      ],
                                     ),
-                                    _buildMasterAutomationLane(viewportWidth),
-                                    staticTrackHeaders,
-                                  ],
+                                  ),
                                 ),
                               ),
-                            ),
-                          ),
-                          if (_usesTabletDawLayout)
-                            Positioned(
-                              left: 0,
-                              bottom: 0,
-                              width: headerWidth,
-                              child: RepaintBoundary(
-                                child: _ignoreDuringSampleDrag(
-                                  _buildTabletHeaderFooter(headerWidth),
+                              if (_usesTabletDawLayout)
+                                Positioned(
+                                  left: 0,
+                                  top: _kTabletRailTopInset,
+                                  bottom: _kTabletFooterControlsBottomPadding +
+                                      widget.bottomDockInset,
+                                  child: RepaintBoundary(
+                                    child: _buildTabletVerticalCompressionRail(
+                                      visibleTimelineHeight,
+                                    ),
+                                  ),
                                 ),
+                              _buildSelectedClipPopup(
+                                viewportWidth,
+                                visibleTimelineHeight,
                               ),
-                            ),
-                          if (_usesTabletDawLayout)
-                            Positioned(
-                              left: 0,
-                              top: _kTabletRailTopInset,
-                              bottom: _kTabletFooterControlsBottomPadding,
-                              child: RepaintBoundary(
-                                child: _buildTabletVerticalCompressionRail(
-                                  visibleTimelineHeight,
-                                ),
+                              _buildInstrumentLaneRegionPopup(
+                                viewportWidth,
+                                visibleTimelineHeight,
                               ),
-                            ),
-                          _buildSelectedClipPopup(
-                            viewportWidth,
-                            visibleTimelineHeight,
-                          ),
-                          _buildInstrumentLaneRegionPopup(
-                            viewportWidth,
-                            visibleTimelineHeight,
-                          ),
-                          _buildAutomationClipMenuOverlay(
-                            viewportWidth,
-                            visibleTimelineHeight,
-                            timelineAutomationClipVisuals,
-                          ),
-                        ],
+                              _buildAutomationClipMenuOverlay(
+                                viewportWidth,
+                                visibleTimelineHeight,
+                                timelineAutomationClipVisuals,
+                              ),
+                            ],
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+                // The ruler paints into the existing first-track clearance.
+                // Keep it above scrolling rows so that clearance cannot be
+                // covered as rows move beneath it. Geometry stays unchanged.
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  top: 0,
+                  child: ValueListenableBuilder<Duration>(
+                    valueListenable: widget.transportClockListenable,
+                    builder: (context, _, __) {
+                      final playheadPx = PlatformCapabilities.current.isDesktop
+                          ? _getPlayheadPx(context)
+                          : mobilePlayheadPx;
+                      _syncPlaybackViewport(playheadPx);
+                      return _buildTimeRuler(
+                        viewportWidth,
+                        playheadPx: playheadPx,
                       );
                     },
                   ),
@@ -11948,6 +11959,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
                           automationLaneHeights: automationLaneHeights,
                           masterAutomationLaneHeight:
                               _masterAutomationLanePaintHeight,
+                          contentTopInset: _trackContentTopInset,
                           isRecording: widget.isRecording,
                           recordingRowIndex: widget.recordingRowIndex,
                           recordingStartMs: widget.recordingStartMs,
@@ -12073,6 +12085,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
                               automationLaneHeights: automationLaneHeights,
                               masterAutomationLaneHeight:
                                   _masterAutomationLanePaintHeight,
+                              contentTopInset: _trackContentTopInset,
                               isRecording: widget.isRecording,
                               recordingRowIndex: widget.recordingRowIndex,
                               recordingStartMs: widget.recordingStartMs,
@@ -12316,16 +12329,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
               onPointerPanZoomEnd: _onTimelinePointerPanZoomEnd,
               child: ClipRect(
                 // prevents overflow painting
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: normalizedExpandedTab == 1
-                        ? _kTimelineExpandedPanelSurfaceFx
-                        : _kTimelineExpandedPanelSurface,
-                    border: Border(
-                      top: BorderSide(color: _kTimelineExpandedPanelBorder),
-                      bottom: BorderSide(color: _kTimelineExpandedPanelBorder),
-                    ),
-                  ),
+                child: EditorTrackDetailSurface(
                   child: _buildExpandedRowPanelContent(
                     row,
                     viewportWidth,
@@ -12356,7 +12360,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     );
     return Positioned(
       left: _headerWidth,
-      top: 0,
+      top: _trackContentTopInset,
       width: viewportWidth,
       height: _masterAutomationLanePaintHeight,
       child: _ignoreDuringSampleDrag(
@@ -12522,19 +12526,22 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
         Positioned.fill(
           child: IgnorePointer(
             ignoring: normalizedExpandedTab != 1,
-            child: Offstage(
-              offstage: normalizedExpandedTab != 1,
-              child: Align(
-                alignment: Alignment.topLeft,
-                child: OverflowBox(
+            child: TickerMode(
+              enabled: normalizedExpandedTab == 1,
+              child: Offstage(
+                offstage: normalizedExpandedTab != 1,
+                child: Align(
                   alignment: Alignment.topLeft,
-                  minWidth: viewportWidth,
-                  maxWidth: viewportWidth,
-                  minHeight: 0.0,
-                  maxHeight: double.infinity,
-                  child: SizedBox(
-                    width: viewportWidth,
-                    child: _buildEffectsPanel(row),
+                  child: OverflowBox(
+                    alignment: Alignment.topLeft,
+                    minWidth: viewportWidth,
+                    maxWidth: viewportWidth,
+                    minHeight: 0.0,
+                    maxHeight: double.infinity,
+                    child: SizedBox(
+                      width: viewportWidth,
+                      child: _buildEffectsPanel(row),
+                    ),
                   ),
                 ),
               ),
@@ -12672,76 +12679,13 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
       haloKeys.add(HaloKey('row:$row:automation_tab:strong'));
     }
 
-    Widget tabButton = GestureDetector(
-      onTap: () {
-        _setExpandedTabForRow(row: row, tab: tab);
-      },
-      child: Container(
-        margin: const EdgeInsets.symmetric(vertical: 4),
-        width: double.infinity,
+    Widget tabButton = Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: EditorTrackDetailTab(
+        label: L10n.translate(context, label),
+        selected: selected,
         height: _kHeaderTabButtonHeight,
-
-        // Force full width of header but never overflow text
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(20),
-          child: Container(
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(20),
-
-              // === Gradient bubble like screenshot ===
-              gradient: selected
-                  ? const LinearGradient(
-                      colors: [_kTimelineWarmStart, _kTimelineWarmEnd],
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                    )
-                  : const LinearGradient(
-                      colors: [
-                        Color.fromRGBO(47, 53, 60, 0.94),
-                        Color.fromRGBO(30, 35, 41, 0.96),
-                      ],
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                    ),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.28),
-                  blurRadius: 5,
-                  offset: const Offset(0, 2),
-                ),
-              ],
-
-              border: Border.all(
-                color: selected
-                    ? _kTimelineWarmBorder
-                    : Colors.white.withValues(alpha: 0.12),
-                width: 1.2,
-              ),
-            ),
-            alignment: Alignment.center,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6),
-              // === This makes the text shrink but never wrap ===
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Text(
-                  L10n.translate(context, label),
-                  maxLines: 1, // Never wrap
-                  overflow: TextOverflow.visible, // No ellipsis
-                  softWrap: false, // NEVER wrap to next line
-                  style: TextStyle(
-                    fontFamily: 'Pretendard',
-                    fontSize: 12,
-                    fontWeight: FontWeight.w400,
-                    color: selected
-                        ? _kTimelineShellText
-                        : Colors.white.withValues(alpha: 0.72),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
+        onTap: () => _setExpandedTabForRow(row: row, tab: tab),
       ),
     );
 
@@ -12749,7 +12693,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
       tabButton = MultiHalo(
         highlighter: widget.tutorialHighlighter!,
         haloKeys: haloKeys,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(12),
         child: tabButton,
       );
     }
@@ -12759,7 +12703,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   Widget _buildVolumePanel(int row) {
     final mixControlRows = _mixControlRows(row);
     Widget panel = Container(
-      decoration: const BoxDecoration(color: _kTimelineExpandedInnerSurface),
+      decoration: const BoxDecoration(color: Colors.transparent),
       child: Padding(
         padding: const EdgeInsets.all(0),
         child: Column(
@@ -12856,7 +12800,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
             // === Background for Gain + Pan (same as automation background) ===
             Container(
               decoration: BoxDecoration(
-                color: _kTimelineExpandedInnerSurface,
+                color: EditorTrackDetailStyle.inset,
                 border: Border(
                   top: BorderSide(color: Colors.white.withValues(alpha: 0.10)),
                 ),
@@ -13137,10 +13081,10 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     final footerPadding = masterLane
         ? const EdgeInsets.fromLTRB(10, 4, 10, 6)
         : const EdgeInsets.fromLTRB(10, 4, 10, 8);
-    final pickerHeight = masterLane ? 34.0 : 38.0;
+    const pickerHeight = 44.0;
     final pickerMenuHeight = masterLane ? 196.0 : 224.0;
     final footerGap = masterLane ? 5.0 : 7.0;
-    final toolbarHeight = masterLane ? 22.0 : 24.0;
+    const toolbarHeight = 32.0;
 
     double? laneHighlightStartMs;
     double? laneHighlightEndMs;
@@ -13172,15 +13116,12 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     }
 
     void showAutomationSnackbar(String message) {
-      final localized = L10n.translate(context, message);
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            content: Text(localized),
-            duration: const Duration(milliseconds: 1300),
-          ),
-        );
+      showAppSnackBar(
+        context,
+        message,
+        duration: const Duration(milliseconds: 1300),
+        bottomClearance: _editorLayoutSpec.bottomInteractionPadding,
+      );
     }
 
     void copyAutomationAreaForRange({
@@ -13236,16 +13177,12 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
       _automationPointsClipboard = _AutomationPointsClipboardEntry(
         points: copiedPoints,
       );
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            content: Text(
-              L10n.translate(context, 'Copied all automation points'),
-            ),
-            duration: Duration(milliseconds: 1200),
-          ),
-        );
+      showAppSnackBar(
+        context,
+        'Copied all automation points',
+        duration: const Duration(milliseconds: 1200),
+        bottomClearance: _editorLayoutSpec.bottomInteractionPadding,
+      );
     }
 
     void pasteAllAutomationPoints() {
@@ -13437,101 +13374,76 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
       required VoidCallback? onTap,
       Color? accent,
       bool iconOnly = false,
-    }) {
-      final enabled = onTap != null;
-      final foreground = enabled
-          ? (accent ?? Colors.white.withValues(alpha: 0.84))
-          : Colors.white.withValues(alpha: 0.28);
-      return Padding(
-        padding: const EdgeInsets.only(right: 5),
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            onTap: onTap,
-            borderRadius: BorderRadius.circular(999),
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 120),
-              curve: Curves.easeOutCubic,
-              padding: EdgeInsets.symmetric(
-                horizontal: iconOnly ? 8 : 9,
-                vertical: 5,
+    }) => Padding(
+      padding: const EdgeInsets.only(right: 5),
+      child: EditorPanelAction(
+        label: label,
+        onTap: onTap,
+        width: iconOnly ? 32 : null,
+        height: 32,
+        radius: 10,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                icon,
+                size: 15,
+                color: onTap == null
+                    ? Colors.white30
+                    : accent ?? EditorPanelStyle.foreground,
               ),
-              decoration: BoxDecoration(
-                color: enabled
-                    ? (accent ?? Colors.white).withValues(alpha: 0.11)
-                    : Colors.white.withValues(alpha: 0.03),
-                borderRadius: BorderRadius.circular(999),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(icon, size: 12, color: foreground),
-                  if (!iconOnly) ...[
-                    const SizedBox(width: 5),
-                    Text(
-                      label,
-                      style: TextStyle(
-                        color: foreground,
-                        fontSize: 10.1,
-                        fontWeight: FontWeight.w700,
-                        height: 1.0,
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
+              if (!iconOnly) ...[const SizedBox(width: 5), Text(label)],
+            ],
           ),
         ),
-      );
-    }
+      ),
+    );
 
     Widget toolbarAction({
       required String label,
       required IconData icon,
       required VoidCallback? onTap,
-    }) {
-      final enabled = onTap != null;
-      final fg = enabled
-          ? Colors.white.withValues(alpha: 0.84)
-          : Colors.white.withValues(alpha: 0.3);
-      return Padding(
-        padding: const EdgeInsets.only(right: 10),
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            onTap: onTap,
-            borderRadius: BorderRadius.circular(999),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 3),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(icon, size: 13, color: fg),
-                  const SizedBox(width: 5),
-                  Text(
-                    label,
-                    style: TextStyle(
-                      color: fg,
-                      fontSize: 10.6,
-                      fontWeight: FontWeight.w600,
-                      height: 1.0,
-                    ),
-                  ),
-                ],
+    }) => Padding(
+      padding: const EdgeInsets.only(right: 6),
+      child: EditorPanelAction(
+        label: label,
+        onTap: onTap,
+        height: toolbarHeight,
+        radius: 10,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                icon,
+                size: 13,
+                color: onTap == null
+                    ? Colors.white30
+                    : EditorPanelStyle.foreground,
               ),
-            ),
+              const SizedBox(width: 5),
+              Text(
+                label,
+                style: const TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
           ),
         ),
-      );
-    }
+      ),
+    );
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(0, 0, 0, 0),
       child: Container(
         key: const ValueKey('automation_panel'),
         decoration: BoxDecoration(
-          color: _kTimelineExpandedInnerSurface,
+          color: EditorTrackDetailStyle.inset,
           border: Border(
             top: BorderSide(color: Colors.white.withValues(alpha: 0.10)),
           ),
@@ -13636,7 +13548,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
                                 fontFamily: 'Pretendard',
                                 color: _kTimelineShellText,
                                 fontSize: 12.4,
-                                fontWeight: FontWeight.w700,
+                                fontWeight: FontWeight.w600,
                               ),
                             ),
                             const SizedBox(height: 2),
@@ -13647,7 +13559,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
                                 color: _kTimelineShellMutedText,
-                                fontSize: 9.4,
+                                fontSize: 11,
                                 fontWeight: FontWeight.w500,
                                 height: 1.1,
                                 fontFamily: 'Pretendard',
@@ -13726,169 +13638,169 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
                           setState(() => _automationTargetPickerRow = null);
                         },
                         style: MenuStyle(
-                          backgroundColor: const WidgetStatePropertyAll<Color>(
-                            kMixroomGlassDropdownMenuColor,
-                          ),
-                          surfaceTintColor: const WidgetStatePropertyAll<Color>(
+                          backgroundColor: const WidgetStatePropertyAll(
                             Colors.transparent,
                           ),
-                          elevation: const WidgetStatePropertyAll<double>(10),
-                          padding:
-                              const WidgetStatePropertyAll<EdgeInsetsGeometry>(
-                                EdgeInsets.zero,
-                              ),
-                          shape: WidgetStatePropertyAll<OutlinedBorder>(
-                            RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(10),
-                            ),
+                          surfaceTintColor: const WidgetStatePropertyAll(
+                            Colors.transparent,
                           ),
-                          side: WidgetStatePropertyAll<BorderSide>(
-                            BorderSide(
-                              color: Colors.white.withValues(alpha: 0.14),
+                          elevation: const WidgetStatePropertyAll(0),
+                          padding: const WidgetStatePropertyAll(
+                            EdgeInsets.zero,
+                          ),
+                          shape: WidgetStatePropertyAll(
+                            RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(24),
                             ),
                           ),
                         ),
                         menuChildren: [
-                          SizedBox(
-                            width: pickerConstraints.maxWidth,
-                            height: pickerMenuHeight,
-                            child: Scrollbar(
-                              child: ListView.separated(
-                                padding: const EdgeInsets.all(7),
-                                itemCount: availableTargets.length,
-                                separatorBuilder: (_, __) =>
-                                    const SizedBox(height: 5),
-                                itemBuilder: (context, index) {
-                                  final target = availableTargets[index];
-                                  final id = (target['id'] ?? '')
-                                      .toString()
-                                      .trim();
-                                  final selected = id == activeTargetId;
-                                  final isOrphan = target['isOrphan'] == true;
-                                  final hasAutomationData =
-                                      hasAutomationDataForTarget(target);
-                                  return MenuItemButton(
-                                    onPressed: id.isEmpty
-                                        ? null
-                                        : () => selectAutomationTarget(id),
-                                    style: ButtonStyle(
-                                      padding:
-                                          const WidgetStatePropertyAll<
-                                            EdgeInsetsGeometry
-                                          >(EdgeInsets.zero),
-                                      minimumSize:
-                                          const WidgetStatePropertyAll<Size>(
-                                            Size.zero,
-                                          ),
-                                      tapTargetSize:
-                                          MaterialTapTargetSize.shrinkWrap,
-                                      backgroundColor:
-                                          const WidgetStatePropertyAll<Color>(
-                                            Colors.transparent,
-                                          ),
-                                      overlayColor:
-                                          WidgetStateProperty.resolveWith<
-                                            Color?
-                                          >((states) {
-                                            if (states.contains(
-                                              WidgetState.pressed,
-                                            )) {
-                                              return Colors.white.withValues(
-                                                alpha: 0.08,
-                                              );
-                                            }
-                                            if (states.contains(
-                                              WidgetState.hovered,
-                                            )) {
-                                              return Colors.white.withValues(
-                                                alpha: 0.055,
-                                              );
-                                            }
-                                            return null;
-                                          }),
-                                    ),
-                                    child: Container(
-                                      height: 34,
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 10,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: selected
-                                            ? Colors.white.withValues(
-                                                alpha: 0.105,
-                                              )
-                                            : Colors.white.withValues(
-                                                alpha: 0.025,
-                                              ),
-                                        borderRadius: BorderRadius.circular(8),
-                                        border: Border.all(
-                                          color: selected
-                                              ? _kTimelineWarmBorder
-                                              : Colors.white.withValues(
+                          EditorPopupSurface(
+                            menu: true,
+                            child: SizedBox(
+                              width: pickerConstraints.maxWidth,
+                              height: pickerMenuHeight,
+                              child: Scrollbar(
+                                child: ListView.separated(
+                                  padding: const EdgeInsets.all(7),
+                                  itemCount: availableTargets.length,
+                                  separatorBuilder: (_, __) =>
+                                      const SizedBox(height: 5),
+                                  itemBuilder: (context, index) {
+                                    final target = availableTargets[index];
+                                    final id = (target['id'] ?? '')
+                                        .toString()
+                                        .trim();
+                                    final selected = id == activeTargetId;
+                                    final isOrphan = target['isOrphan'] == true;
+                                    final hasAutomationData =
+                                        hasAutomationDataForTarget(target);
+                                    return MenuItemButton(
+                                      onPressed: id.isEmpty
+                                          ? null
+                                          : () => selectAutomationTarget(id),
+                                      style: ButtonStyle(
+                                        padding:
+                                            const WidgetStatePropertyAll<
+                                              EdgeInsetsGeometry
+                                            >(EdgeInsets.zero),
+                                        minimumSize:
+                                            const WidgetStatePropertyAll<Size>(
+                                              Size.zero,
+                                            ),
+                                        tapTargetSize:
+                                            MaterialTapTargetSize.shrinkWrap,
+                                        backgroundColor:
+                                            const WidgetStatePropertyAll<Color>(
+                                              Colors.transparent,
+                                            ),
+                                        overlayColor:
+                                            WidgetStateProperty.resolveWith<
+                                              Color?
+                                            >((states) {
+                                              if (states.contains(
+                                                WidgetState.pressed,
+                                              )) {
+                                                return Colors.white.withValues(
+                                                  alpha: 0.08,
+                                                );
+                                              }
+                                              if (states.contains(
+                                                WidgetState.hovered,
+                                              )) {
+                                                return Colors.white.withValues(
                                                   alpha: 0.055,
-                                                ),
-                                        ),
+                                                );
+                                              }
+                                              return null;
+                                            }),
                                       ),
-                                      child: Row(
-                                        children: [
-                                          Icon(
-                                            selected
-                                                ? Icons.check_rounded
-                                                : Icons.tune_rounded,
-                                            size: selected ? 14 : 13,
+                                      child: Container(
+                                        height: 34,
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 10,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: selected
+                                              ? EditorPanelStyle.selected
+                                              : Colors.transparent,
+                                          borderRadius: BorderRadius.circular(
+                                            8,
+                                          ),
+                                          border: Border.all(
                                             color: selected
-                                                ? _kTimelineShellText
+                                                ? Colors.transparent
                                                 : Colors.white.withValues(
-                                                    alpha: 0.32,
+                                                    alpha: 0.055,
                                                   ),
                                           ),
-                                          const SizedBox(width: 8),
-                                          Expanded(
-                                            child: Text(
-                                              automationTargetLabel(target),
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: TextStyle(
-                                                fontFamily: 'Pretendard',
-                                                color: selected
-                                                    ? _kTimelineShellText
-                                                    : Colors.white.withValues(
-                                                        alpha: 0.78,
-                                                      ),
-                                                fontSize: 11.4,
-                                                fontWeight: selected
-                                                    ? FontWeight.w800
-                                                    : FontWeight.w600,
-                                                letterSpacing: 0,
-                                              ),
-                                            ),
-                                          ),
-                                          if (isOrphan) ...[
-                                            const SizedBox(width: 7),
+                                        ),
+                                        child: Row(
+                                          children: [
                                             Icon(
-                                              Icons.warning_amber_rounded,
-                                              size: 14,
-                                              color: const Color(
-                                                0xFFFFB3B3,
-                                              ).withValues(alpha: 0.9),
+                                              selected
+                                                  ? Icons.check_rounded
+                                                  : Icons.tune_rounded,
+                                              size: selected ? 14 : 13,
+                                              color: selected
+                                                  ? EditorPanelStyle
+                                                        .selectedForeground
+                                                  : Colors.white.withValues(
+                                                      alpha: 0.32,
+                                                    ),
                                             ),
-                                          ] else if (hasAutomationData) ...[
-                                            const SizedBox(width: 7),
-                                            Container(
-                                              width: 7,
-                                              height: 7,
-                                              decoration: BoxDecoration(
-                                                color: _kTimelineShellMutedText
-                                                    .withValues(alpha: 0.78),
-                                                shape: BoxShape.circle,
+                                            const SizedBox(width: 8),
+                                            Expanded(
+                                              child: Text(
+                                                automationTargetLabel(target),
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontFamily: 'Pretendard',
+                                                  color: selected
+                                                      ? EditorPanelStyle
+                                                            .selectedForeground
+                                                      : Colors.white.withValues(
+                                                          alpha: 0.78,
+                                                        ),
+                                                  fontSize: 12,
+                                                  fontWeight: selected
+                                                      ? FontWeight.w800
+                                                      : FontWeight.w600,
+                                                  letterSpacing: 0,
+                                                ),
                                               ),
                                             ),
+                                            if (isOrphan) ...[
+                                              const SizedBox(width: 7),
+                                              Icon(
+                                                Icons.warning_amber_rounded,
+                                                size: 14,
+                                                color: const Color(
+                                                  0xFFFFB3B3,
+                                                ).withValues(alpha: 0.9),
+                                              ),
+                                            ] else if (hasAutomationData) ...[
+                                              const SizedBox(width: 7),
+                                              Container(
+                                                width: 7,
+                                                height: 7,
+                                                decoration: BoxDecoration(
+                                                  color:
+                                                      _kTimelineShellMutedText
+                                                          .withValues(
+                                                            alpha: 0.78,
+                                                          ),
+                                                  shape: BoxShape.circle,
+                                                ),
+                                              ),
+                                            ],
                                           ],
-                                        ],
+                                        ),
                                       ),
-                                    ),
-                                  );
-                                },
+                                    );
+                                  },
+                                ),
                               ),
                             ),
                           ),
@@ -13897,7 +13809,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
                           return Container(
                             height: pickerHeight,
                             decoration: BoxDecoration(
-                              color: Colors.white.withValues(alpha: 0.055),
+                              color: EditorPanelStyle.neutral,
                               borderRadius: BorderRadius.circular(8),
                               border: Border.all(
                                 color: Colors.white.withValues(alpha: 0.12),
@@ -13924,8 +13836,8 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
                                         width: 7,
                                         height: 22,
                                         decoration: BoxDecoration(
-                                          color: _kTimelineWarmBorder
-                                              .withValues(alpha: 0.82),
+                                          color: EditorTrackDetailStyle
+                                              .sliderActive,
                                           borderRadius: BorderRadius.circular(
                                             99,
                                           ),
@@ -13951,8 +13863,8 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
                                                   alpha: 0.48,
                                                 ),
                                                 fontFamily: 'Pretendard',
-                                                fontSize: 8.8,
-                                                fontWeight: FontWeight.w700,
+                                                fontSize: 10.5,
+                                                fontWeight: FontWeight.w600,
                                                 height: 1.0,
                                                 letterSpacing: 0,
                                               ),
@@ -13968,8 +13880,8 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
                                               style: const TextStyle(
                                                 fontFamily: 'Pretendard',
                                                 color: _kTimelineShellText,
-                                                fontSize: 11.6,
-                                                fontWeight: FontWeight.w700,
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w600,
                                                 height: 1.0,
                                                 letterSpacing: 0,
                                               ),
@@ -13984,8 +13896,8 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
                                                 pickerRowKey
                                             ? 0.5
                                             : 0.0,
-                                        duration: const Duration(
-                                          milliseconds: 120,
+                                        duration: EditorPanelStyle.duration(
+                                          context,
                                         ),
                                         curve: Curves.easeOutCubic,
                                         child: Icon(
@@ -14077,7 +13989,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   Widget _buildEffectsPanel(int row) {
     Widget panel = Material(
       type: MaterialType.canvas,
-      color: _kTimelineExpandedInnerSurfaceFx,
+      color: Colors.transparent,
       child: RowEffectsPanel(
         key: ValueKey("effect_panel_row_${widget.rows[row].rowId}"),
         rowIndex: row,
@@ -14168,44 +14080,65 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     Key? key,
     required bool active,
     required VoidCallback onTap,
-    GestureTapDownCallback? onTapDown,
-    GestureTapUpCallback? onTapUp,
-    GestureTapCancelCallback? onTapCancel,
+    PointerDownEventListener? onPointerDown,
+    PointerMoveEventListener? onPointerMove,
+    PointerUpEventListener? onPointerUp,
+    PointerCancelEventListener? onPointerCancel,
     required String svgPath,
     double size = 30,
   }) {
-    return GestureDetector(
-      key: key,
-      onTap: onTap,
-      onTapDown: onTapDown,
-      onTapUp: onTapUp,
-      onTapCancel: onTapCancel,
-      child: SizedBox(
-        width: size,
-        height: size,
-        child: Container(
-          decoration: BoxDecoration(
-            color: active
-                ? const Color.fromRGBO(244, 244, 244, 0.24)
-                : const Color.fromRGBO(31, 37, 45, 0.88),
-            borderRadius: BorderRadius.circular(6),
-            border: Border.all(
-              color: active
-                  ? Colors.white.withValues(alpha: 0.18)
-                  : Colors.white.withValues(alpha: 0.12),
-              width: 1,
-            ),
-          ),
-          alignment: Alignment.center,
-          child: SvgPicture.asset(
-            svgPath,
-            height: size * 0.70,
-            colorFilter: ColorFilter.mode(
-              active
-                  ? const Color.fromRGBO(244, 244, 244, 0.92)
-                  : const Color.fromRGBO(244, 244, 244, 0.94),
-              BlendMode.srcIn,
-            ),
+    final phone = !PlatformCapabilities.current.isDesktop;
+    final icon = SvgPicture.asset(
+      svgPath,
+      height: size * 0.70,
+      colorFilter: ColorFilter.mode(
+        phone && active
+            ? EditorToolbarStyle.selectedForeground
+            : Color.fromRGBO(244, 244, 244, active ? .92 : .94),
+        BlendMode.srcIn,
+      ),
+    );
+    return Semantics(
+      label: L10n.translate(context, 'Snap to grid'),
+      button: true,
+      toggled: active,
+      child: Listener(
+        key: key,
+        behavior: HitTestBehavior.opaque,
+        onPointerDown: onPointerDown,
+        onPointerMove: onPointerMove,
+        onPointerUp: onPointerUp,
+        onPointerCancel: onPointerCancel,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onTap,
+          child: SizedBox(
+            width: size,
+            height: size,
+            child: phone
+                ? EditorToolbarSurface(
+                    radius: 6,
+                    tint: active
+                        ? EditorToolbarStyle.selectedTint
+                        : EditorToolbarStyle.toolsTint,
+                    child: Center(child: icon),
+                  )
+                : Container(
+                    decoration: BoxDecoration(
+                      color: active
+                          ? const Color.fromRGBO(244, 244, 244, 0.24)
+                          : const Color.fromRGBO(31, 37, 45, 0.88),
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(
+                        color: active
+                            ? Colors.white.withValues(alpha: 0.18)
+                            : Colors.white.withValues(alpha: 0.12),
+                        width: 1,
+                      ),
+                    ),
+                    alignment: Alignment.center,
+                    child: icon,
+                  ),
           ),
         ),
       ),
@@ -14524,14 +14457,32 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   }
 
   Widget _buildToolMenuButton() {
-    return GestureDetector(
+    final icon = KeyedSubtree(
+      key: ValueKey('timeline_active_tool_${_activeTool.name}'),
+      child: _buildToolIcon(
+        _activeTool,
+        size: 16,
+        color: const Color.fromARGB(220, 255, 255, 255),
+      ),
+    );
+    return Semantics(
+      label: L10n.translate(context, 'Timeline tool'),
+      button: true,
+      child: GestureDetector(
       key: _toolMenuButtonKey,
       onTapDown: (_) {
         _showToolMenu();
       },
-      child: Container(
+      child: SizedBox(
         width: 30,
         height: 30,
+        child: !PlatformCapabilities.current.isDesktop
+            ? EditorToolbarSurface(
+                radius: 6,
+                tint: EditorToolbarStyle.toolsTint,
+                child: Center(child: icon),
+              )
+            : Container(
         decoration: BoxDecoration(
           color: const Color.fromRGBO(31, 37, 45, 0.88),
           borderRadius: BorderRadius.circular(6),
@@ -14541,14 +14492,9 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
           ),
         ),
         alignment: Alignment.center,
-        child: KeyedSubtree(
-          key: ValueKey('timeline_active_tool_${_activeTool.name}'),
-          child: _buildToolIcon(
-            _activeTool,
-            size: 16,
-            color: const Color.fromARGB(220, 255, 255, 255),
-          ),
-        ),
+        child: icon,
+      ),
+      ),
       ),
     );
   }
@@ -14588,22 +14534,6 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
       _refreshCutPreviewFromCurrentRaw(inSetState: true);
       _notifySnapSettingsChanged();
     });
-  }
-
-  Widget _buildTabletRulerHeader({double? height}) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(0, 0, 0, 0),
-      child: Container(
-        height: height ?? TabletDawPanelLayout.tabletRulerHeight,
-        decoration: BoxDecoration(
-          color: const Color(0xFF485660).withValues(alpha: 0.80),
-          border: Border(
-            right: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
-            bottom: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
-          ),
-        ),
-      ),
-    );
   }
 
   MouseCursor _loopStripCursor(LoopStripHitKind kind) {
@@ -14721,9 +14651,12 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     );
   }
 
-  Widget _buildTimeRuler(double viewportWidth) {
+  Widget _buildTimeRuler(double viewportWidth, {required double playheadPx}) {
     final isDesktop = PlatformCapabilities.current.isDesktop;
     final rulerHeight = _timeRulerHeight;
+    // Fill the timeline-side clearance with ruler markings, without moving the
+    // left tools row, first track header, or vertical scrollbar.
+    final rulerPaintHeight = rulerHeight + _trackContentTopInset;
     final rulerContentYOffset = _timeRulerContentYOffset;
     const scrollbarOverlap = 0.0;
     if (isDesktop) {
@@ -14733,7 +14666,11 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
       });
     }
     return SizedBox(
-      height: rulerHeight,
+      key: const ValueKey('timeline_ruler'),
+      // This is a positioned overlay, not the Column's ruler-height spacer.
+      // Include the painted first-track clearance in its hit-test bounds so
+      // the lowest ticks seek too. Track/header layout remains unchanged.
+      height: rulerPaintHeight,
       child: Stack(
         clipBehavior: Clip.none,
         children: [
@@ -14741,20 +14678,26 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
             left: 0,
             right: 0,
             top: scrollbarOverlap,
-            height: rulerHeight - scrollbarOverlap,
+            height: rulerPaintHeight - scrollbarOverlap,
             child: Container(
-              color: isDesktop
-                  ? const Color.fromRGBO(18, 28, 40, 0.68)
-                  : _timelineCanvasColor(),
               child: Stack(
                 children: [
+                  // The editing-tools area shares the editor rail backdrop.
+                  // Keep the ruler's own fill on the timeline side only.
+                  Positioned.fill(
+                    key: const ValueKey('timeline_ruler_background'),
+                    left: _usesTabletDawLayout ? _headerWidth : 0,
+                    child: ColoredBox(
+                      color: EditorTimelineStyle.ruler,
+                    ),
+                  ),
                   Row(
                     children: [
                       // Empty space for headers
                       SizedBox(
                         width: _headerWidth,
                         child: _usesTabletDawLayout
-                            ? _buildTabletRulerHeader(height: rulerHeight)
+                            ? SizedBox(height: rulerHeight)
                             : SizedBox(
                                 height: rulerHeight,
                                 child: Padding(
@@ -14778,10 +14721,11 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
                                         key: _magnetButtonKey,
                                         active: _magnetEnabled,
                                         onTap: _toggleMagnetFromRuler,
-                                        onTapDown: _onMagnetTapDown,
-                                        onTapUp: _onMagnetTapUp,
-                                        onTapCancel: _onMagnetTapCancel,
-                                        svgPath: 'assets/magnet-solid-full.svg',
+                                        onPointerDown: _onMagnetPointerDown,
+                                        onPointerMove: _onMagnetPointerMove,
+                                        onPointerUp: _onMagnetPointerEnd,
+                                        onPointerCancel: _onMagnetPointerEnd,
+                                        svgPath: EditorToolbarStyle.magnetAsset,
                                       ),
                                       _buildToolMenuButton(),
                                     ],
@@ -14820,6 +14764,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
                             onPanUpdate: _onRulerPanUpdate,
                             onPanEnd: _onRulerPanEnd,
                             child: CustomPaint(
+                              key: const ValueKey('timeline_ruler_ticks'),
                               painter: _RulerPainter(
                                 pixelsPerMs: _pixelsPerMs,
                                 scrollOffsetMs: _scrollOffsetMs,
@@ -14831,38 +14776,63 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
                                     _effectiveQuantizeDivisionsPerBar,
                                 contentYOffset: rulerContentYOffset,
                               ),
-                              size: Size(viewportWidth, rulerHeight),
+                              size: Size(viewportWidth, rulerPaintHeight),
                             ),
                           ),
                         ),
                       ),
                     ],
                   ),
-                  if (isDesktop)
-                    ValueListenableBuilder<Duration>(
+                  ValueListenableBuilder<Duration>(
                       valueListenable: widget.transportClockListenable,
                       builder: (context, _, __) {
-                        final playheadPx = _getPlayheadPx(context);
-                        return Positioned(
-                          left: _headerWidth + playheadPx - 10,
-                          top: _AudioCanvasTimelineState._kDesktopLoopStripHeight,
+                        // Use the same anchor as the lane painter. A local
+                        // RenderBox can report the previous viewport width
+                        // during a phone rotation or initial layout.
+                        // Desktop follow-scroll may update the offset above;
+                        // retain its existing post-sync marker calculation.
+                        final markerPx = isDesktop
+                            ? _getPlayheadPx(context)
+                            : playheadPx;
+                        // The head may scroll offscreen, but must never paint
+                        // over the editing tools or beyond the timeline edge.
+                        return Positioned.fill(
+                          left: _headerWidth,
                           child: IgnorePointer(
-                            child: SizedBox(
-                              width: 20,
-                              height: rulerHeight,
-                              child: Column(
+                            child: ClipRect(
+                              key: const ValueKey(
+                                  'timeline_ruler_playhead_viewport'),
+                              child: Stack(
+                                clipBehavior: Clip.none,
                                 children: [
-                                  Icon(
-                                    Icons.arrow_drop_down_rounded,
-                                    size: 14,
-                                    color: const Color(0xFFF0A957),
-                                  ),
-                                  Container(
-                                    width: 2,
-                                    height: 6,
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFFF0A957),
-                                      borderRadius: BorderRadius.circular(999),
+                                  Positioned(
+                                    left: markerPx -
+                                        EditorTimelineStyle.headWidth / 2,
+                                    top: math.min(
+                                      // Keep the marker below the scrollbar's
+                                      // drag area without moving ruler content.
+                                      isDesktop
+                                          ? math.max(2 + rulerContentYOffset,
+                                              EditorTimelineScrollbar.rulerPlayheadTopInset)
+                                          : 2 + rulerContentYOffset,
+                                      rulerPaintHeight - EditorTimelineStyle.headHeight,
+                                    ),
+                                    bottom: 0,
+                                    child: SizedBox(
+                                      width: EditorTimelineStyle.headWidth,
+                                      child: Column(
+                                        children: [
+                                          const EditorTimelinePlayheadHead(),
+                                          Expanded(
+                                            child: ColoredBox(
+                                              color: EditorTimelineStyle.playhead,
+                                              child: const SizedBox(
+                                                width: EditorTimelineStyle.playheadWidth,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
                                     ),
                                   ),
                                 ],
@@ -14874,7 +14844,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
                     ),
                   if (isDesktop) _buildDesktopLoopStrip(viewportWidth),
                   if (!isDesktop && _loopEnabled)
-                    _buildLoopRegion(viewportWidth, height: rulerHeight),
+                    _buildLoopRegion(viewportWidth, height: rulerPaintHeight),
                 ],
               ),
             ),
@@ -14993,321 +14963,332 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     unawaited(AppHaptics.impact(AppHapticImpact.medium));
     final action = await showModalBottomSheet<String>(
       context: context,
+      sheetAnimationStyle: MediaQuery.disableAnimationsOf(context)
+          ? AnimationStyle.noAnimation
+          : null,
       isScrollControlled: true,
-      backgroundColor: const Color(0xFF5F666D),
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      barrierColor: const Color.fromRGBO(0, 0, 0, .58),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
       builder: (ctx) {
         final maxHeight = MediaQuery.of(ctx).size.height * 0.78;
-        return SafeArea(
-          child: ConstrainedBox(
-            constraints: BoxConstraints(maxHeight: maxHeight),
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (widget.onSetRowColor != null)
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              const Icon(
-                                Icons.palette_outlined,
-                                color: _kTimelineShellText,
-                                size: 22,
-                              ),
-                              const SizedBox(width: 16),
-                              Text(
-                                L10n.translate(ctx, 'Choose Row Color'),
-                                style: const TextStyle(
-                                  fontFamily: 'Pretendard',
+        return EditorPopupSurface(
+          child: SafeArea(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: maxHeight),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (widget.onSetRowColor != null)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                const Icon(
+                                  Icons.palette_outlined,
                                   color: _kTimelineShellText,
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w500,
+                                  size: 22,
                                 ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 12),
-                          Wrap(
-                            spacing: 10,
-                            runSpacing: 10,
-                            children: <Widget>[
-                              _buildRowColorChoice(
-                                key: ValueKey('row_color_choice_${row}_clear'),
-                                context: ctx,
-                                color: Colors.transparent,
-                                value: 0,
-                                selected: currentRowColor == 0,
-                                clear: true,
-                                onTap: () => Navigator.pop(ctx, 'color:0'),
-                              ),
-                              for (
-                                var index = 0;
-                                index < _kTimelineRowColorPalette.length;
-                                index++
-                              )
+                                const SizedBox(width: 16),
+                                Text(
+                                  L10n.translate(ctx, 'Choose Row Color'),
+                                  style: const TextStyle(
+                                    fontFamily: 'Pretendard',
+                                    color: _kTimelineShellText,
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 12),
+                            Wrap(
+                              spacing: 10,
+                              runSpacing: 10,
+                              children: <Widget>[
                                 _buildRowColorChoice(
                                   key: ValueKey(
-                                    'row_color_choice_${row}_$index',
+                                    'row_color_choice_${row}_clear',
                                   ),
                                   context: ctx,
-                                  color: _kTimelineRowColorPalette[index],
-                                  value: _kTimelineRowColorPalette[index]
-                                      .toARGB32(),
-                                  selected:
-                                      currentRowColor ==
-                                      _kTimelineRowColorPalette[index]
-                                          .toARGB32(),
-                                  onTap: () => Navigator.pop(
-                                    ctx,
-                                    'color:${_kTimelineRowColorPalette[index].toARGB32()}',
-                                  ),
+                                  color: Colors.transparent,
+                                  value: 0,
+                                  selected: currentRowColor == 0,
+                                  clear: true,
+                                  onTap: () => Navigator.pop(ctx, 'color:0'),
                                 ),
-                            ],
+                                for (
+                                  var index = 0;
+                                  index < _kTimelineRowColorPalette.length;
+                                  index++
+                                )
+                                  _buildRowColorChoice(
+                                    key: ValueKey(
+                                      'row_color_choice_${row}_$index',
+                                    ),
+                                    context: ctx,
+                                    color: _kTimelineRowColorPalette[index],
+                                    value: _kTimelineRowColorPalette[index]
+                                        .toARGB32(),
+                                    selected:
+                                        currentRowColor ==
+                                        _kTimelineRowColorPalette[index]
+                                            .toARGB32(),
+                                    onTap: () => Navigator.pop(
+                                      ctx,
+                                      'color:${_kTimelineRowColorPalette[index].toARGB32()}',
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ListTile(
+                      leading: const Icon(
+                        Icons.vertical_align_top,
+                        color: _kTimelineShellText,
+                      ),
+                      title: Text(
+                        L10n.translate(ctx, 'Insert Audio Row Above'),
+                        style: const TextStyle(
+                          fontFamily: 'Pretendard',
+                          color: _kTimelineShellText,
+                        ),
+                      ),
+                      onTap: () => Navigator.pop(ctx, 'insert_above'),
+                    ),
+                    ListTile(
+                      leading: const Icon(
+                        Icons.vertical_align_bottom,
+                        color: _kTimelineShellText,
+                      ),
+                      title: Text(
+                        L10n.translate(ctx, 'Insert Audio Row Below'),
+                        style: const TextStyle(
+                          fontFamily: 'Pretendard',
+                          color: _kTimelineShellText,
+                        ),
+                      ),
+                      onTap: () => Navigator.pop(ctx, 'insert_below'),
+                    ),
+                    if (!isInstrumentLane && widget.onAddAudioToRow != null)
+                      ListTile(
+                        leading: const Icon(
+                          Icons.audio_file_outlined,
+                          color: _kTimelineShellText,
+                        ),
+                        title: Text(
+                          L10n.translate(ctx, 'Add audio to this track'),
+                          style: const TextStyle(
+                            fontFamily: 'Pretendard',
+                            color: _kTimelineShellText,
                           ),
-                        ],
+                        ),
+                        onTap: () => Navigator.pop(ctx, 'add_audio'),
                       ),
-                    ),
-                  ListTile(
-                    leading: const Icon(
-                      Icons.vertical_align_top,
-                      color: _kTimelineShellText,
-                    ),
-                    title: Text(
-                      L10n.translate(ctx, 'Insert Audio Row Above'),
-                      style: const TextStyle(
-                        fontFamily: 'Pretendard',
-                        color: _kTimelineShellText,
+                    if (widget.onInsertInstrumentLaneAbove != null)
+                      ListTile(
+                        leading: const Icon(
+                          Icons.piano_outlined,
+                          color: _kTimelineShellText,
+                        ),
+                        title: Text(
+                          L10n.translate(ctx, 'Insert Instrument Lane Above'),
+                          style: const TextStyle(
+                            fontFamily: 'Pretendard',
+                            color: _kTimelineShellText,
+                          ),
+                        ),
+                        onTap: () =>
+                            Navigator.pop(ctx, 'insert_instrument_above'),
                       ),
-                    ),
-                    onTap: () => Navigator.pop(ctx, 'insert_above'),
-                  ),
-                  ListTile(
-                    leading: const Icon(
-                      Icons.vertical_align_bottom,
-                      color: _kTimelineShellText,
-                    ),
-                    title: Text(
-                      L10n.translate(ctx, 'Insert Audio Row Below'),
-                      style: const TextStyle(
-                        fontFamily: 'Pretendard',
-                        color: _kTimelineShellText,
+                    if (widget.onInsertInstrumentLaneBelow != null)
+                      ListTile(
+                        leading: const Icon(
+                          Icons.piano_outlined,
+                          color: _kTimelineShellText,
+                        ),
+                        title: Text(
+                          L10n.translate(ctx, 'Insert Instrument Lane Below'),
+                          style: const TextStyle(
+                            fontFamily: 'Pretendard',
+                            color: _kTimelineShellText,
+                          ),
+                        ),
+                        onTap: () =>
+                            Navigator.pop(ctx, 'insert_instrument_below'),
                       ),
-                    ),
-                    onTap: () => Navigator.pop(ctx, 'insert_below'),
-                  ),
-                  if (!isInstrumentLane && widget.onAddAudioToRow != null)
+                    if (isInstrumentLane &&
+                        widget.onChangeInstrumentLane != null)
+                      ListTile(
+                        leading: const Icon(
+                          Icons.swap_horiz_rounded,
+                          color: _kTimelineShellText,
+                        ),
+                        title: Text(
+                          L10n.translate(ctx, 'Change Instrument'),
+                          style: const TextStyle(
+                            fontFamily: 'Pretendard',
+                            color: _kTimelineShellText,
+                          ),
+                        ),
+                        onTap: () => Navigator.pop(ctx, 'change_instrument'),
+                      ),
                     ListTile(
                       leading: const Icon(
-                        Icons.audio_file_outlined,
+                        Icons.arrow_upward,
                         color: _kTimelineShellText,
                       ),
                       title: Text(
-                        L10n.translate(ctx, 'Add audio to this track'),
+                        moveUpLabel,
                         style: const TextStyle(
                           fontFamily: 'Pretendard',
                           color: _kTimelineShellText,
                         ),
                       ),
-                      onTap: () => Navigator.pop(ctx, 'add_audio'),
+                      onTap: () => Navigator.pop(ctx, 'move_up'),
                     ),
-                  if (widget.onInsertInstrumentLaneAbove != null)
                     ListTile(
                       leading: const Icon(
-                        Icons.piano_outlined,
+                        Icons.arrow_downward,
                         color: _kTimelineShellText,
                       ),
                       title: Text(
-                        L10n.translate(ctx, 'Insert Instrument Lane Above'),
+                        moveDownLabel,
                         style: const TextStyle(
                           fontFamily: 'Pretendard',
                           color: _kTimelineShellText,
                         ),
                       ),
-                      onTap: () =>
-                          Navigator.pop(ctx, 'insert_instrument_above'),
+                      onTap: () => Navigator.pop(ctx, 'move_down'),
                     ),
-                  if (widget.onInsertInstrumentLaneBelow != null)
-                    ListTile(
-                      leading: const Icon(
-                        Icons.piano_outlined,
-                        color: _kTimelineShellText,
-                      ),
-                      title: Text(
-                        L10n.translate(ctx, 'Insert Instrument Lane Below'),
-                        style: const TextStyle(
-                          fontFamily: 'Pretendard',
+                    if (canDuplicateRows)
+                      ListTile(
+                        key: ValueKey('timeline_row_menu_duplicate_$row'),
+                        leading: const Icon(
+                          Icons.copy_all_outlined,
                           color: _kTimelineShellText,
                         ),
-                      ),
-                      onTap: () =>
-                          Navigator.pop(ctx, 'insert_instrument_below'),
-                    ),
-                  if (isInstrumentLane && widget.onChangeInstrumentLane != null)
-                    ListTile(
-                      leading: const Icon(
-                        Icons.swap_horiz_rounded,
-                        color: _kTimelineShellText,
-                      ),
-                      title: Text(
-                        L10n.translate(ctx, 'Change Instrument'),
-                        style: const TextStyle(
-                          fontFamily: 'Pretendard',
-                          color: _kTimelineShellText,
+                        title: Text(
+                          duplicateLabel,
+                          style: const TextStyle(
+                            fontFamily: 'Pretendard',
+                            color: _kTimelineShellText,
+                          ),
                         ),
+                        onTap: () => Navigator.pop(ctx, 'duplicate'),
                       ),
-                      onTap: () => Navigator.pop(ctx, 'change_instrument'),
-                    ),
-                  ListTile(
-                    leading: const Icon(
-                      Icons.arrow_upward,
-                      color: _kTimelineShellText,
-                    ),
-                    title: Text(
-                      moveUpLabel,
-                      style: const TextStyle(
-                        fontFamily: 'Pretendard',
-                        color: _kTimelineShellText,
-                      ),
-                    ),
-                    onTap: () => Navigator.pop(ctx, 'move_up'),
-                  ),
-                  ListTile(
-                    leading: const Icon(
-                      Icons.arrow_downward,
-                      color: _kTimelineShellText,
-                    ),
-                    title: Text(
-                      moveDownLabel,
-                      style: const TextStyle(
-                        fontFamily: 'Pretendard',
-                        color: _kTimelineShellText,
-                      ),
-                    ),
-                    onTap: () => Navigator.pop(ctx, 'move_down'),
-                  ),
-                  if (canDuplicateRows)
-                    ListTile(
-                      key: ValueKey('timeline_row_menu_duplicate_$row'),
-                      leading: const Icon(
-                        Icons.copy_all_outlined,
-                        color: _kTimelineShellText,
-                      ),
-                      title: Text(
-                        duplicateLabel,
-                        style: const TextStyle(
-                          fontFamily: 'Pretendard',
-                          color: _kTimelineShellText,
-                        ),
-                      ),
-                      onTap: () => Navigator.pop(ctx, 'duplicate'),
-                    ),
-                  ListTile(
-                    leading: const Icon(
-                      Icons.drive_file_rename_outline,
-                      color: _kTimelineShellText,
-                    ),
-                    title: Text(
-                      L10n.translate(
-                        ctx,
-                        canRenameGroup ? 'Rename Group' : 'Rename Row',
-                      ),
-                      style: const TextStyle(
-                        fontFamily: 'Pretendard',
-                        color: _kTimelineShellText,
-                      ),
-                    ),
-                    onTap: () => Navigator.pop(ctx, 'rename'),
-                  ),
-                  ListTile(
-                    leading: const Icon(
-                      Icons.image_outlined,
-                      color: _kTimelineShellText,
-                    ),
-                    title: Text(
-                      L10n.translate(ctx, 'Choose Icon'),
-                      style: const TextStyle(
-                        fontFamily: 'Pretendard',
-                        color: _kTimelineShellText,
-                      ),
-                    ),
-                    onTap: () => Navigator.pop(ctx, 'icon'),
-                  ),
-                  if (canCreateGroup)
                     ListTile(
                       leading: const Icon(
-                        Icons.folder_outlined,
+                        Icons.drive_file_rename_outline,
                         color: _kTimelineShellText,
                       ),
                       title: Text(
                         L10n.translate(
                           ctx,
-                          groupingRows.length > 1
-                              ? 'Group Selected Rows'
-                              : 'Create Row Group',
+                          canRenameGroup ? 'Rename Group' : 'Rename Row',
                         ),
                         style: const TextStyle(
                           fontFamily: 'Pretendard',
                           color: _kTimelineShellText,
                         ),
                       ),
-                      onTap: () => Navigator.pop(ctx, 'create_group'),
+                      onTap: () => Navigator.pop(ctx, 'rename'),
                     ),
-                  if (canEditGroup && widget.onToggleRowGroupCollapsed != null)
                     ListTile(
-                      leading: Icon(
-                        rowGroup.collapsed
-                            ? Icons.keyboard_arrow_down_rounded
-                            : Icons.keyboard_arrow_up_rounded,
+                      leading: const Icon(
+                        Icons.image_outlined,
                         color: _kTimelineShellText,
                       ),
                       title: Text(
-                        L10n.translate(
-                          ctx,
+                        L10n.translate(ctx, 'Choose Icon'),
+                        style: const TextStyle(
+                          fontFamily: 'Pretendard',
+                          color: _kTimelineShellText,
+                        ),
+                      ),
+                      onTap: () => Navigator.pop(ctx, 'icon'),
+                    ),
+                    if (canCreateGroup)
+                      ListTile(
+                        leading: const Icon(
+                          Icons.folder_outlined,
+                          color: _kTimelineShellText,
+                        ),
+                        title: Text(
+                          L10n.translate(
+                            ctx,
+                            groupingRows.length > 1
+                                ? 'Group Selected Rows'
+                                : 'Create Row Group',
+                          ),
+                          style: const TextStyle(
+                            fontFamily: 'Pretendard',
+                            color: _kTimelineShellText,
+                          ),
+                        ),
+                        onTap: () => Navigator.pop(ctx, 'create_group'),
+                      ),
+                    if (canEditGroup &&
+                        widget.onToggleRowGroupCollapsed != null)
+                      ListTile(
+                        leading: Icon(
                           rowGroup.collapsed
-                              ? 'Expand Group'
-                              : 'Collapse Group',
-                        ),
-                        style: const TextStyle(
-                          fontFamily: 'Pretendard',
+                              ? Icons.keyboard_arrow_down_rounded
+                              : Icons.keyboard_arrow_up_rounded,
                           color: _kTimelineShellText,
                         ),
+                        title: Text(
+                          L10n.translate(
+                            ctx,
+                            rowGroup.collapsed
+                                ? 'Expand Group'
+                                : 'Collapse Group',
+                          ),
+                          style: const TextStyle(
+                            fontFamily: 'Pretendard',
+                            color: _kTimelineShellText,
+                          ),
+                        ),
+                        onTap: () => Navigator.pop(ctx, 'toggle_group_fold'),
                       ),
-                      onTap: () => Navigator.pop(ctx, 'toggle_group_fold'),
-                    ),
-                  if (canEditGroup && widget.onRemoveRowFromGroup != null)
+                    if (canEditGroup && widget.onRemoveRowFromGroup != null)
+                      ListTile(
+                        leading: const Icon(
+                          Icons.folder_off_outlined,
+                          color: _kTimelineShellText,
+                        ),
+                        title: Text(
+                          L10n.translate(ctx, 'Remove From Group'),
+                          style: const TextStyle(
+                            fontFamily: 'Pretendard',
+                            color: _kTimelineShellText,
+                          ),
+                        ),
+                        onTap: () => Navigator.pop(ctx, 'remove_group'),
+                      ),
                     ListTile(
                       leading: const Icon(
-                        Icons.folder_off_outlined,
-                        color: _kTimelineShellText,
+                        Icons.delete_outline,
+                        color: Color(0xFFFFA4A4),
                       ),
                       title: Text(
-                        L10n.translate(ctx, 'Remove From Group'),
-                        style: const TextStyle(
-                          fontFamily: 'Pretendard',
-                          color: _kTimelineShellText,
-                        ),
+                        deleteLabel,
+                        style: const TextStyle(color: Color(0xFFFFA4A4)),
                       ),
-                      onTap: () => Navigator.pop(ctx, 'remove_group'),
+                      onTap: () => Navigator.pop(ctx, 'delete'),
                     ),
-                  ListTile(
-                    leading: const Icon(
-                      Icons.delete_outline,
-                      color: Color(0xFFFFA4A4),
-                    ),
-                    title: Text(
-                      deleteLabel,
-                      style: const TextStyle(color: Color(0xFFFFA4A4)),
-                    ),
-                    onTap: () => Navigator.pop(ctx, 'delete'),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
@@ -15378,7 +15359,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
 
     if (action == 'icon') {
       final currentIconId = widget.rows[row].iconId;
-      final selectedIconId = await showDialog<int>(
+      final selectedIconId = await showEditorGlassDialog<int>(
         context: context,
         builder: (ctx) {
           const ids = kTrackRowIconIds;
@@ -15389,7 +15370,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
             300.0,
             math.max(180.0, viewport.height - 260.0),
           );
-          return AlertDialog(
+          return EditorGlassAlertDialog(
             backgroundColor: const Color(0xFF5F666D),
             surfaceTintColor: Colors.transparent,
             shape: RoundedRectangleBorder(
@@ -15468,10 +15449,10 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
       final currentColor = row >= 0 && row < widget.rows.length
           ? widget.rows[row].color
           : 0;
-      final selectedColor = await showDialog<int>(
+      final selectedColor = await showEditorGlassDialog<int>(
         context: context,
         builder: (ctx) {
-          return AlertDialog(
+          return EditorGlassAlertDialog(
             backgroundColor: const Color(0xFF5F666D),
             surfaceTintColor: Colors.transparent,
             shape: RoundedRectangleBorder(
@@ -15570,6 +15551,12 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     double dynamicWidth,
     List<_TimelineVisibleRowLayout> visibleRows,
   ) {
+    if (_rowCount == 0 && _usesTabletDawLayout) {
+      return Align(
+        alignment: Alignment.topLeft,
+        child: _buildTabletHeaderFooter(dynamicWidth),
+      );
+    }
     if (_rowCount == 0) {
       return Align(
         alignment: Alignment.topCenter,
@@ -15603,10 +15590,21 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
         if (_masterAutomationLanePaintHeight > 0.0)
           Positioned(
             left: 0,
-            top: 0,
+            top: _trackContentTopInset,
             width: dynamicWidth,
             height: _masterAutomationLanePaintHeight,
             child: _buildMasterAutomationLaneHeader(dynamicWidth),
+          ),
+        if (_usesTabletDawLayout)
+          Positioned(
+            left: 0,
+            top: _timelinePaintHeight,
+            width: dynamicWidth,
+            child: RepaintBoundary(
+              child: _ignoreDuringSampleDrag(
+                _buildTabletHeaderFooter(dynamicWidth),
+              ),
+            ),
           ),
         ...visibleRows.map((layout) {
           final row = layout.row;
@@ -15685,6 +15683,46 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   Widget _buildAddRowPill() {
     if (_usesTabletDawLayout) {
       return const SizedBox.shrink();
+    }
+    if (!PlatformCapabilities.current.isDesktop) {
+      final reducedMotion = MediaQuery.disableAnimationsOf(context);
+      return DecoratedBox(
+        decoration: const BoxDecoration(
+          borderRadius: BorderRadius.all(Radius.circular(25)),
+          boxShadow: [
+            BoxShadow(
+              color: Color.fromRGBO(0, 0, 0, .24),
+              blurRadius: 14,
+              offset: Offset(0, 6),
+            ),
+          ],
+        ),
+        child: GlassButton.custom(
+          key: _addRowPillKey,
+          label: L10n.translate(context, 'Add Row'),
+          onTap: _showAddRowMenu,
+          width: 116,
+          height: 50,
+          quality: GlassQuality.standard,
+          useOwnLayer: true,
+          shape: const LiquidRoundedRectangle(borderRadius: 25),
+          settings: const LiquidGlassSettings(
+            glassColor: EditorToolbarStyle.mainGlassColor,
+          ),
+          stretch: reducedMotion ? 0 : .15,
+          interactionScale: reducedMotion ? 1 : null,
+          child: Text(
+            L10n.translate(context, 'Add Row'),
+            style: const TextStyle(
+              fontFamily: 'Pretendard',
+              color: Colors.white,
+              fontSize: 15,
+              fontWeight: FontWeight.w500,
+              letterSpacing: -.2,
+            ),
+          ),
+        ),
+      );
     }
     return Material(
       key: _addRowPillKey,
@@ -15846,11 +15884,11 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   }) {
     final enabled = onTap != null;
     final resolvedBackgroundColor =
-        backgroundColor ?? Color.fromRGBO(9, 19, 30, enabled ? 0.58 : 0.32);
+        backgroundColor ?? Color.fromRGBO(9, 9, 9, enabled ? 0.30 : 0.15);
     final resolvedBorderColor =
-        borderColor ?? Colors.white.withValues(alpha: 0.10);
+        borderColor ?? Colors.transparent;
     final resolvedTextColor =
-        textColor ?? Colors.white.withValues(alpha: enabled ? 0.86 : 0.40);
+        textColor ?? EditorTrackStyle.foreground.withValues(alpha: enabled ? 0.70 : 0.40);
     return Semantics(
       key: key,
       button: true,
@@ -15898,32 +15936,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
                     right: 5,
                     top: 5,
                     child: ExcludeSemantics(
-                      child: Container(
-                        constraints: const BoxConstraints(minWidth: 18),
-                        height: 18,
-                        padding: const EdgeInsets.symmetric(horizontal: 5),
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFE8AA62),
-                          borderRadius: BorderRadius.circular(999),
-                          border: Border.all(
-                            color: Colors.white.withValues(alpha: 0.54),
-                            width: 1,
-                          ),
-                        ),
-                        child: Text(
-                          badgeLabel,
-                          maxLines: 1,
-                          softWrap: false,
-                          style: const TextStyle(
-                            fontFamily: 'Pretendard',
-                            color: Color(0xFF1A252F),
-                            fontSize: 10,
-                            fontWeight: FontWeight.w800,
-                            height: 1.0,
-                          ),
-                        ),
-                      ),
+                      child: EditorGroupingCountBadge(label: badgeLabel),
                     ),
                   ),
               ],
@@ -15952,7 +15965,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
       96.0,
       visibleTimelineHeight -
           _kTabletRailTopInset -
-          _kTabletFooterControlsBottomPadding,
+          _kTabletFooterControlsBottomPadding - widget.bottomDockInset,
     );
   }
 
@@ -16103,6 +16116,8 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   }
 
   Widget _buildTabletVerticalCompressionRail(double visibleTimelineHeight) {
+    final macOS = !kIsWeb && defaultTargetPlatform == TargetPlatform.macOS;
+    final desktop = PlatformCapabilities.current.isDesktop;
     final railHeight = _tabletRailViewportHeight(visibleTimelineHeight);
     final maxScroll = _tabletRailMaxScroll(visibleTimelineHeight);
     final thumbHeight = _tabletRailThumbHeight(visibleTimelineHeight);
@@ -16120,17 +16135,6 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     );
     final dragMode = _tabletRailDragMode;
     final anyActive = dragMode != null;
-    final resizingTop = dragMode == 'resize_top';
-    final resizingBottom = dragMode == 'resize_bottom';
-    final resizing = resizingTop || resizingBottom;
-    final activeColor = const Color(0xFF7FC9E5);
-    final resizeColor = const Color(0xFFFFC66D);
-    final stateColor = resizing ? resizeColor : activeColor;
-    const railCenterX = _kTabletRailCenterX;
-    final railTrackWidth = anyActive ? 6.0 : 4.0;
-    final railTrackLeft = math.max(0.0, railCenterX - (railTrackWidth / 2.0));
-    final thumbWidth = anyActive ? 15.0 : 12.0;
-    final thumbLeft = math.max(0.0, railCenterX - (thumbWidth / 2.0));
 
     return Semantics(
       slider: true,
@@ -16155,127 +16159,24 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
           onVerticalDragEnd: (_) => _handleTabletRailDragEnd(),
           onVerticalDragCancel: _handleTabletRailDragEnd,
           child: ExcludeSemantics(
-            child: SizedBox(
+            child: EditorLeftPanelScrollbar(
               width: _kTabletHeaderLedgeX + 4,
               height: railHeight,
-              child: Stack(
-                alignment: Alignment.topLeft,
-                children: [
-                  Positioned.fill(
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: Padding(
-                        padding: EdgeInsets.only(left: railTrackLeft),
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 110),
-                          width: railTrackWidth,
-                          decoration: BoxDecoration(
-                            color: anyActive
-                                ? stateColor.withValues(alpha: 0.12)
-                                : const Color(
-                                    0xFF0A1521,
-                                  ).withValues(alpha: 0.17),
-                            borderRadius: BorderRadius.circular(99),
-                            border: Border.all(
-                              color: anyActive
-                                  ? stateColor.withValues(alpha: 0.20)
-                                  : Colors.white.withValues(alpha: 0.06),
-                              width: 0.8,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  Positioned(
-                    top: thumbTop,
-                    left: thumbLeft,
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 110),
-                      width: thumbWidth,
-                      height: thumbHeight,
-                      decoration: BoxDecoration(
-                        color: anyActive
-                            ? const Color(0xFFF4F4F4).withValues(alpha: 0.72)
-                            : const Color(0xFFF4F4F4).withValues(alpha: 0.44),
-                        borderRadius: BorderRadius.circular(24),
-                        border: Border.all(
-                          color: anyActive
-                              ? stateColor.withValues(
-                                  alpha: resizing ? 0.66 : 0.52,
-                                )
-                              : Colors.white.withValues(alpha: 0.09),
-                          width: anyActive ? 1.0 : 0.6,
-                        ),
-                        boxShadow: <BoxShadow>[
-                          BoxShadow(
-                            color: anyActive
-                                ? stateColor.withValues(
-                                    alpha: resizing ? 0.24 : 0.16,
-                                  )
-                                : Colors.black.withValues(alpha: 0.13),
-                            blurRadius: resizing ? 15 : (anyActive ? 11 : 4),
-                            offset: const Offset(0, 1),
-                          ),
-                        ],
-                      ),
-                      child: Column(
-                        children: [
-                          _TabletRailEndCap(
-                            active: resizingTop,
-                            resizing: resizing,
-                          ),
-                          Expanded(
-                            child: Center(
-                              child: Container(
-                                width: 2,
-                                height: math.max(12.0, thumbHeight * 0.34),
-                                decoration: BoxDecoration(
-                                  color: const Color(
-                                    0xFF15436C,
-                                  ).withValues(alpha: anyActive ? 0.34 : 0.20),
-                                  borderRadius: BorderRadius.circular(99),
-                                ),
-                              ),
-                            ),
-                          ),
-                          _TabletRailEndCap(
-                            active: resizingBottom,
-                            resizing: resizing,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+              centerX: macOS
+                  ? EditorLeftPanelScrollbar.macCenterX
+                  : desktop
+                  ? _kTabletRailCenterX
+                  : EditorLeftPanelScrollbar.tabletCenterX,
+              trackWidth: desktop
+                  ? EditorLeftPanelScrollbar.visualWidth
+                  : EditorLeftPanelScrollbar.tabletVisualWidth,
+              handleDiameter: desktop
+                  ? EditorLeftPanelScrollbar.visualWidth
+                  : EditorLeftPanelScrollbar.tabletVisualWidth,
+              thumbTop: thumbTop,
+              thumbHeight: thumbHeight,
+              active: anyActive,
             ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildTabletLeftSectionShell() {
-    return IgnorePointer(
-      child: ClipRRect(
-        borderRadius: const BorderRadius.only(
-          topRight: Radius.zero,
-          bottomRight: Radius.circular(34),
-        ),
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: _kTabletRailLaneColor,
-            border: Border(
-              right: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
-            ),
-            boxShadow: const <BoxShadow>[
-              BoxShadow(
-                color: Color.fromRGBO(0, 0, 0, 0.25),
-                blurRadius: 15,
-                spreadRadius: 8,
-              ),
-            ],
           ),
         ),
       ),
@@ -16309,135 +16210,112 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
       child: Stack(
         children: [
           Positioned(
-            left: _kTabletHeaderLedgeX,
+            left: PlatformCapabilities.current.isDesktop
+                ? (!kIsWeb && defaultTargetPlatform == TargetPlatform.macOS
+                    ? EditorTrackStyle.macOSCardLeftInset
+                    : EditorTrackStyle.desktopCardLeftInset)
+                : width < 236
+                ? EditorTrackStyle.compactTabletCardLeftInset
+                : EditorTrackStyle.tabletCardLeftInset,
             top: 0,
             right: 0,
             bottom: 0,
             child: ClipRect(
-              child: BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-                child: Container(
-                  padding: const EdgeInsets.fromLTRB(
-                    4,
-                    11,
-                    10,
-                    3 + _kTabletStickyFooterBottomInset,
-                  ),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF123D62).withValues(alpha: 0.82),
-                    gradient: LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: [
-                        const Color(0xFF2E6E93).withValues(alpha: 0.34),
-                        const Color(0xFF123D62).withValues(alpha: 0.72),
-                        const Color(0xFF0A1E31).withValues(alpha: 0.80),
+              child: Container(
+                padding: const EdgeInsets.fromLTRB(
+                  0,
+                  1,
+                  10,
+                  3 + _kTabletStickyFooterBottomInset,
+                ),
+                child: Column(
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _buildTabletHeaderFooterButton(
+                            label: L10n.translate(context, '+ Audio Row'),
+                            semanticLabel: L10n.translate(
+                              context,
+                              '+ Audio Row',
+                            ),
+                            height: _kTabletFooterButtonHeight,
+                            onTap: () => unawaited(widget.onAddRow()),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: _buildTabletHeaderFooterButton(
+                            label: L10n.translate(context, '+ MIDI Row'),
+                            semanticLabel: L10n.translate(
+                              context,
+                              '+ MIDI Row',
+                            ),
+                            height: _kTabletFooterButtonHeight,
+                            onTap: widget.onAddInstrumentLane == null
+                                ? null
+                                : () => unawaited(
+                                    widget.onAddInstrumentLane!(),
+                                  ),
+                          ),
+                        ),
                       ],
                     ),
-                    border: Border(
-                      right: BorderSide(
-                        color: Colors.white.withValues(alpha: 0.13),
-                      ),
-                    ),
-                  ),
-                  child: Column(
-                    children: [
-                      Row(
+                    const SizedBox(height: _kTabletFooterRowGap),
+                    Expanded(
+                      child: Row(
                         children: [
                           Expanded(
                             child: _buildTabletHeaderFooterButton(
-                              label: L10n.translate(context, '+ Audio Row'),
+                              key: const ValueKey(
+                                'tablet_footer_group_rows_button',
+                              ),
+                              label: widget.rowGroupingSelectionMode
+                                  ? L10n.translate(
+                                      context,
+                                      '$groupingLabel Rows',
+                                    )
+                                  : L10n.translate(context, 'Group Rows'),
                               semanticLabel: L10n.translate(
                                 context,
-                                '+ Audio Row',
+                                groupingSemanticLabel,
                               ),
+                              badgeLabel:
+                                  widget.rowGroupingSelectionMode &&
+                                      groupingSelectionCount > 0
+                                  ? groupingSelectionCount.toString()
+                                  : null,
                               height: _kTabletFooterButtonHeight,
-                              onTap: () => unawaited(widget.onAddRow()),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: _buildTabletHeaderFooterButton(
-                              label: L10n.translate(context, '+ MIDI Row'),
-                              semanticLabel: L10n.translate(
-                                context,
-                                '+ MIDI Row',
-                              ),
-                              height: _kTabletFooterButtonHeight,
-                              onTap: widget.onAddInstrumentLane == null
+                              onTap: widget.onGroupRowsPressed == null
                                   ? null
                                   : () => unawaited(
-                                      widget.onAddInstrumentLane!(),
+                                      widget.onGroupRowsPressed!(),
                                     ),
                             ),
                           ),
-                        ],
-                      ),
-                      const SizedBox(height: _kTabletFooterRowGap),
-                      Expanded(
-                        child: Row(
-                          children: [
-                            Expanded(
+                          if (widget.rowGroupingSelectionMode &&
+                              widget.onCancelRowGroupingPressed != null) ...[
+                            const SizedBox(width: 8),
+                            SizedBox(
+                              width: 72,
                               child: _buildTabletHeaderFooterButton(
                                 key: const ValueKey(
-                                  'tablet_footer_group_rows_button',
+                                  'tablet_footer_cancel_group_rows_button',
                                 ),
-                                label: widget.rowGroupingSelectionMode
-                                    ? L10n.translate(
-                                        context,
-                                        '$groupingLabel Rows',
-                                      )
-                                    : L10n.translate(context, 'Group Rows'),
+                                label: L10n.translate(context, 'Cancel'),
                                 semanticLabel: L10n.translate(
                                   context,
-                                  groupingSemanticLabel,
+                                  'Cancel row grouping selection',
                                 ),
-                                badgeLabel:
-                                    widget.rowGroupingSelectionMode &&
-                                        groupingSelectionCount > 0
-                                    ? groupingSelectionCount.toString()
-                                    : null,
                                 height: _kTabletFooterButtonHeight,
-                                onTap: widget.onGroupRowsPressed == null
-                                    ? null
-                                    : () => unawaited(
-                                        widget.onGroupRowsPressed!(),
-                                      ),
+                                onTap: widget.onCancelRowGroupingPressed,
                               ),
                             ),
-                            if (widget.rowGroupingSelectionMode &&
-                                widget.onCancelRowGroupingPressed != null) ...[
-                              const SizedBox(width: 8),
-                              SizedBox(
-                                width: 72,
-                                child: _buildTabletHeaderFooterButton(
-                                  key: const ValueKey(
-                                    'tablet_footer_cancel_group_rows_button',
-                                  ),
-                                  label: L10n.translate(context, 'Cancel'),
-                                  semanticLabel: L10n.translate(
-                                    context,
-                                    'Cancel row grouping selection',
-                                  ),
-                                  height: _kTabletFooterButtonHeight,
-                                  backgroundColor: const Color(
-                                    0xFF8E3C46,
-                                  ).withValues(alpha: 0.64),
-                                  borderColor: const Color(
-                                    0xFFFFA3AE,
-                                  ).withValues(alpha: 0.26),
-                                  textColor: const Color(
-                                    0xFFFFDDE1,
-                                  ).withValues(alpha: 0.96),
-                                  onTap: widget.onCancelRowGroupingPressed,
-                                ),
-                              ),
-                            ],
                           ],
-                        ),
+                        ],
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -16482,16 +16360,14 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     final top = (pillRect.top - bubbleHeight - gap)
         .clamp(8.0, math.max(8.0, overlaySize.height - bubbleHeight - 8.0))
         .toDouble();
-    final tailCenterX = (pillRect.center.dx - left)
-        .clamp(22.0, bubbleWidth - 22.0)
-        .toDouble();
-
     final action = await showGeneralDialog<String>(
       context: context,
       barrierDismissible: true,
       barrierLabel: L10n.translate(context, 'Dismiss'),
       barrierColor: Colors.transparent,
-      transitionDuration: const Duration(milliseconds: 120),
+      transitionDuration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : GlassDefaults.materializeDuration,
       pageBuilder: (ctx, _, __) {
         return Stack(
           children: [
@@ -16504,69 +16380,53 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Container(
+                    SizedBox(
                       width: bubbleWidth,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF5F666D),
-                        borderRadius: BorderRadius.circular(18),
-                        border: Border.all(
-                          color: Colors.white.withValues(alpha: 0.12),
+                      child: EditorPopupSurface(
+                        menu: true,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            _buildAnchoredAddRowAction(
+                              context: ctx,
+                              icon: Icons.multitrack_audio,
+                              label: L10n.translate(ctx, 'Audio Row'),
+                              value: 'audio',
+                            ),
+                            if (widget.onAddInstrumentLane != null) ...[
+                              Divider(
+                                height: 1,
+                                thickness: 1,
+                                color: Colors.white.withValues(alpha: 0.08),
+                              ),
+                              _buildAnchoredAddRowAction(
+                                context: ctx,
+                                icon: Icons.piano_outlined,
+                                label: L10n.translate(ctx, 'Instrument Lane'),
+                                value: 'instrument',
+                              ),
+                            ],
+                            if (widget.onOpenCaptureDeck != null) ...[
+                              Divider(
+                                height: 1,
+                                thickness: 1,
+                                color: Colors.white.withValues(alpha: 0.08),
+                              ),
+                              _buildAnchoredAddRowAction(
+                                context: ctx,
+                                icon: Icons.fiber_manual_record,
+                                label: L10n.translate(ctx, 'Capture Deck'),
+                                value: 'capture_deck',
+                              ),
+                            ],
+                          ],
                         ),
-                        boxShadow: const <BoxShadow>[
-                          BoxShadow(
-                            color: Color.fromRGBO(0, 0, 0, 0.28),
-                            blurRadius: 18,
-                            offset: Offset(0, 8),
-                          ),
-                        ],
-                      ),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          _buildAnchoredAddRowAction(
-                            context: ctx,
-                            icon: Icons.multitrack_audio,
-                            label: L10n.translate(ctx, 'Audio Row'),
-                            value: 'audio',
-                          ),
-                          if (widget.onAddInstrumentLane != null) ...[
-                            Divider(
-                              height: 1,
-                              thickness: 1,
-                              color: Colors.white.withValues(alpha: 0.08),
-                            ),
-                            _buildAnchoredAddRowAction(
-                              context: ctx,
-                              icon: Icons.piano_outlined,
-                              label: L10n.translate(ctx, 'Instrument Lane'),
-                              value: 'instrument',
-                            ),
-                          ],
-                          if (widget.onOpenCaptureDeck != null) ...[
-                            Divider(
-                              height: 1,
-                              thickness: 1,
-                              color: Colors.white.withValues(alpha: 0.08),
-                            ),
-                            _buildAnchoredAddRowAction(
-                              context: ctx,
-                              icon: Icons.fiber_manual_record,
-                              label: L10n.translate(ctx, 'Capture Deck'),
-                              value: 'capture_deck',
-                            ),
-                          ],
-                        ],
                       ),
                     ),
                     SizedBox(
                       width: bubbleWidth,
                       height: 10,
-                      child: CustomPaint(
-                        painter: _AddRowBubbleTailPainter(
-                          centerX: tailCenterX,
-                          color: const Color(0xFF5F666D),
-                        ),
-                      ),
+                      child: const SizedBox.shrink(),
                     ),
                   ],
                 ),
@@ -16575,20 +16435,14 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
           ],
         );
       },
-      transitionBuilder: (ctx, animation, _, child) {
-        final curved = CurvedAnimation(
-          parent: animation,
-          curve: Curves.easeOutCubic,
-        );
-        return FadeTransition(
-          opacity: curved,
-          child: ScaleTransition(
-            scale: Tween<double>(begin: 0.96, end: 1.0).animate(curved),
-            alignment: Alignment.bottomCenter,
-            child: child,
-          ),
-        );
-      },
+      transitionBuilder: (ctx, animation, _, child) =>
+          MediaQuery.disableAnimationsOf(ctx)
+          ? child
+          : GlassMaterializeTransition(
+              animation: animation,
+              alignment: Alignment.bottomCenter,
+              child: child,
+            ),
     );
     if (action == 'audio') {
       await widget.onAddRow();
@@ -16657,27 +16511,11 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
           unawaited(AppHaptics.impact(AppHapticImpact.light));
           onTap();
         },
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: active
-                ? Colors.white.withValues(alpha: 0.90)
-                : Colors.transparent,
-            borderRadius: borderRadius,
-          ),
-          child: Center(
-            child: Text(
-              label,
-              style: TextStyle(
-                fontFamily: 'Pretendard',
-                color: active
-                    ? const Color(0xFF15436C)
-                    : Colors.white.withValues(alpha: 0.90),
-                fontSize: fontSize,
-                fontWeight: FontWeight.w600,
-                height: 1.0,
-              ),
-            ),
-          ),
+        child: EditorTrackToggleFace(
+          label: label,
+          active: active,
+          borderRadius: borderRadius,
+          fontSize: fontSize,
         ),
       ),
     );
@@ -16696,40 +16534,29 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
         child: Listener(
           behavior: HitTestBehavior.opaque,
           onPointerDown: _markInstrumentUiHeaderPointer,
-          child: Material(
-            color: Colors.transparent,
-            child: InkWell(
-              key: ValueKey('timeline_row_instrument_ui_$row'),
-              borderRadius: BorderRadius.circular(6),
-              onTap: widget.onOpenInstrumentUi == null
-                  ? null
-                  : () {
-                      unawaited(AppHaptics.impact(AppHapticImpact.light));
-                      unawaited(widget.onOpenInstrumentUi!(row));
-                    },
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 100),
-                width: size,
-                height: size,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.09),
-                  borderRadius: BorderRadius.circular(6),
-                  border: Border.all(
-                    color: Colors.white.withValues(alpha: 0.34),
-                  ),
-                  boxShadow: <BoxShadow>[
-                    BoxShadow(
-                      color: Colors.white.withValues(alpha: 0.06),
-                      blurRadius: 6,
-                    ),
-                  ],
-                ),
-                child: Icon(
-                  Icons.open_in_new_rounded,
-                  color: Colors.white,
-                  size: compact ? 14.0 : 16.0,
-                ),
+          child: EditorToolbarAction(
+            key: ValueKey('timeline_row_instrument_ui_$row'),
+            label: L10n.translate(context, 'Open instrument UI'),
+            transparent: true,
+            radius: 6,
+            width: size,
+            height: size,
+            onTap: widget.onOpenInstrumentUi == null
+                ? null
+                : () {
+                    unawaited(AppHaptics.impact(AppHapticImpact.light));
+                    unawaited(widget.onOpenInstrumentUi!(row));
+                  },
+            child: Container(
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.09),
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Icon(
+                Icons.open_in_new_rounded,
+                color: Colors.white,
+                size: compact ? 14.0 : 16.0,
               ),
             ),
           ),
@@ -16738,11 +16565,30 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     );
   }
 
+  Widget _buildTrackInstrumentIcon(int row, {required double size}) {
+    final info = widget.rows[row];
+    final icon = widget.instrumentIconForRow?.call(info) ??
+        instrumentIconForValues(
+          instrumentId: info.instrumentId,
+          instrumentName: info.instrumentName,
+        );
+    return TooltipVisibility(visible: false, child: Semantics(tooltip: info.instrumentName.trim().isEmpty ? L10n.translate(context, 'Instrument') : info.instrumentName, child: Tooltip(
+      message: info.instrumentName.trim().isEmpty
+          ? L10n.translate(context, 'Instrument')
+          : info.instrumentName,
+      child: Icon(
+        icon,
+        key: ValueKey('timeline_row_instrument_icon_$row'),
+        color: Colors.white,
+        size: size,
+      ),
+    )));
+  }
+
   Widget _buildTabletOneTrackHeader(int row, bool isSelected) {
     final isInstrumentLane = _isInstrumentLane(row);
     final showsInstrumentUiButton =
-        isInstrumentLane &&
-        (widget.canOpenInstrumentUi?.call(row) ?? false);
+        isInstrumentLane && (widget.canOpenInstrumentUi?.call(row) ?? false);
     final groupingMode = widget.rowGroupingSelectionMode;
     final isGroupingSelected = widget.groupingSelectedRows.contains(row);
     final rowGroup = _groupForRow(row);
@@ -16759,44 +16605,21 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     final rowAccent = hasExplicitRowColor
         ? Color(rowColor).withValues(alpha: 1.0)
         : const Color(0xFF6F879B);
-    final defaultSurfaceAccent = isInstrumentLane
-        ? const Color(0xFF52C9BE)
-        : const Color(0xFF6F879B);
     const defaultGroupSurfaceAccent = Color(0xFF4ED8E2);
     final groupAccent = rowGroup == null
         ? defaultGroupSurfaceAccent
         : _tabletGroupAccent(rowGroup);
-    final headerSurfaceAccent = isGroupLeadRow
-        ? defaultGroupSurfaceAccent
-        : defaultSurfaceAccent;
     final hasExplicitGroupColor = isGroupLeadRow && rowGroup.color != 0;
-    final showsHeaderColorDot = hasExplicitRowColor || hasExplicitGroupColor;
+    // Keep the color slot present for uncustomized tracks too; never replace
+    // live track colors with Figma's example project palette.
+    const showsHeaderColorDot = true;
     final headerColorDotColor = hasExplicitGroupColor ? groupAccent : rowAccent;
-    final baseSurface = isGroupLeadRow
-        ? const Color(0xFF104A54)
-        : isInstrumentLane
-        ? const Color(0xFF146B6C)
-        : const Color(0xFF123F6A);
-    final selectedHeaderSurface = isGroupLeadRow
-        ? const Color.fromRGBO(74, 185, 196, 0.94)
-        : isInstrumentLane
-        ? const Color.fromRGBO(83, 176, 159, 0.94)
-        : const Color.fromRGBO(103, 147, 198, 0.94);
-    final headerFillColor = isGroupingSelected
-        ? const Color(0xFFE8AA62)
-        : isSelected
-        ? selectedHeaderSurface
-        : Color.lerp(
-            baseSurface,
-            headerSurfaceAccent,
-            isGroupLeadRow ? 0.18 : 0.08,
-          )!.withValues(alpha: 0.86);
-    final headerBorderColor = isGroupLeadRow
-        ? defaultGroupSurfaceAccent.withValues(alpha: isSelected ? 0.82 : 0.36)
-        : isSelected
-        ? Colors.white.withValues(alpha: 0.44)
-        : Colors.white.withValues(alpha: 0.10);
-    final headerBorderWidth = isSelected ? 1.35 : 1.0;
+    final headerFillColor = EditorTrackStyle.cardColor(
+      instrumentLane: isInstrumentLane,
+      group: isGroupLeadRow,
+      selected: isSelected,
+      groupingSelected: isGroupingSelected,
+    );
     final headerControlRows = _actionRowsForHeader(row);
     final headerMuted =
         headerControlRows.isNotEmpty &&
@@ -16822,34 +16645,26 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
         : rowInfo.name.trim().isEmpty
         ? 'Track ${row + 1}'
         : rowInfo.name.trim();
-    final compactHeader = _rowHeight < 70.0;
-    final headerVerticalPadding = compactHeader ? 5.0 : 8.0;
-    final headerHorizontalPadding = compactHeader ? 8.0 : 9.0;
-    final headerIconBox = compactHeader ? 30.0 : 28.0;
-    final headerIconSize = compactHeader ? 23.0 : 24.0;
-    final headerTitleFontSize = compactHeader ? 11.5 : 13.0;
+    final compactHeader = _rowHeight < 78.0;
+    // Shrink spacing before dropping the secondary label on compressed rows.
+    // At the default 102px row these resolve to Figma's 16px/12px insets.
+    final headerPaddingSpace = math.max(0.0, _rowHeight - 74.0);
+    final headerVerticalPadding = compactHeader
+        ? 4.0
+        : math.min(16.0, headerPaddingSpace * 16 / 28);
+    final headerBottomPadding = compactHeader
+        ? 4.0
+        : math.min(12.0, headerPaddingSpace * 12 / 28);
+    final headerHorizontalPadding = compactHeader ? 8.0 : 17.0;
+    final headerIconBox = compactHeader ? 25.0 : 30.0;
+    final headerIconSize = compactHeader ? 23.0 : 25.0;
+    final headerTitleFontSize = compactHeader ? 11.5 : 14.0;
     final headerSubtitleFontSize = compactHeader ? 10.0 : 12.0;
-    final headerGainGap = compactHeader ? 3.0 : 5.0;
+    final headerGainGap = compactHeader ? 3.0 : 0.0;
     final headerGainLeftInset = compactHeader ? headerIconBox + 5.0 : 0.0;
-    final headerGainSliderHeight = compactHeader ? 18.0 : 22.0;
-    const headerColorDotSize = 13.0;
-    final headerTitleBandHeight = math
-        .max(
-          0.0,
-          _rowHeight -
-              (headerVerticalPadding * 2.0) -
-              headerGainGap -
-              headerGainSliderHeight,
-        )
-        .toDouble();
-    const headerColorDotVerticalLift = 2.5;
-    final headerColorDotTop = math
-        .max(
-          0.0,
-          ((headerTitleBandHeight - headerColorDotSize) / 2.0) -
-              headerColorDotVerticalLift,
-        )
-        .toDouble();
+    final headerGainSliderHeight = compactHeader ? 18.0 : 24.0;
+    const headerColorDotSize = 14.0;
+    final headerGainDb = rowGainUiToDb(headerMixGain);
     const controlRadiusTop = BorderRadius.only(
       topLeft: Radius.circular(5),
       topRight: Radius.circular(5),
@@ -16859,19 +16674,13 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
       bottomRight: Radius.circular(5),
     );
     Widget headerColorDot() {
-      if (!showsHeaderColorDot) {
-        return const SizedBox.shrink();
-      }
       return Container(
+        key: ValueKey('timeline_tablet_row_color_dot_$row'),
         width: headerColorDotSize,
         height: headerColorDotSize,
         decoration: BoxDecoration(
           color: headerColorDotColor,
           shape: BoxShape.circle,
-          border: Border.all(
-            color: Colors.white.withValues(alpha: 0.70),
-            width: 1,
-          ),
         ),
       );
     }
@@ -16899,6 +16708,9 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
                     ),
                   ),
                   child: Stack(
+                    // The fold badge extends slightly past the folder tile.
+                    // Keep its circular rim intact without changing hit areas.
+                    clipBehavior: Clip.none,
                     alignment: Alignment.center,
                     children: [
                       Icon(
@@ -16913,9 +16725,8 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
                         bottom: compactHeader ? -3 : -2,
                         child: DecoratedBox(
                           decoration: BoxDecoration(
-                            color: const Color(
-                              0xFF0D3150,
-                            ).withValues(alpha: 0.92),
+                            color: const Color(0xFF0D3150)
+                                .withValues(alpha: 0.92),
                             shape: BoxShape.circle,
                             border: Border.all(
                               color: Colors.white.withValues(alpha: 0.74),
@@ -16939,11 +16750,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
         );
       }
       final leadingIcon = isInstrumentLane
-          ? Icon(
-              Icons.piano_outlined,
-              color: Colors.white,
-              size: headerIconSize,
-            )
+          ? _buildTrackInstrumentIcon(row, size: headerIconSize)
           : buildTrackRowIcon(
               rowInfo.iconId,
               size: headerIconSize,
@@ -17009,15 +16816,28 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     Widget headerGainSlider() {
       return LayoutBuilder(
         builder: (context, constraints) {
-          final knobSize = compactHeader ? 12.0 : 16.0;
-          final trackHeight = compactHeader ? 10.0 : 12.0;
+          final desktop = PlatformCapabilities.current.isDesktop;
+          final thumbSize = desktop
+              ? (compactHeader
+                    ? EditorTrackStyle.desktopCompactGainThumb
+                    : EditorTrackStyle.desktopGainThumb)
+              : (compactHeader
+                    ? EditorTrackStyle.tabletCompactGainThumb
+                    : EditorTrackStyle.tabletGainThumb);
+          final knobSize = thumbSize.width;
+          final knobHeight = thumbSize.height;
+          final trackHeight = desktop
+              ? EditorTrackStyle.desktopGainTrackHeight
+              : EditorTrackStyle.tabletGainTrackHeight;
           final sliderHeight = headerGainSliderHeight;
           final width = constraints.maxWidth;
-          final visualInset = knobSize / 2.0 + 3.0;
+          // The thumb may overhang the track, as in the Figma slider. Card
+          // padding contains that overhang without shortening the gain range.
+          const visualInset = 0.0;
           final visualWidth = math.max(1.0, width - (visualInset * 2.0));
           final knobLeft =
               (visualInset + visualWidth * gainProgress - knobSize / 2.0)
-                  .clamp(0.0, math.max(0.0, width - knobSize))
+                  .clamp(-knobSize / 2, math.max(0.0, width - knobSize / 2))
                   .toDouble();
           // Resolved per gesture so a selection change between gestures is
           // always honoured by the next one.
@@ -17106,47 +16926,58 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
               },
               child: SizedBox(
                 height: sliderHeight,
-                child: AnimatedBuilder(
-                  animation: widget.meters,
-                  builder: (_, __) {
-                    final frame = row < widget.meters.rows.length
-                        ? widget.meters.rows[row]
-                        : MeterFrame.zero;
-                    return Stack(
-                      clipBehavior: Clip.none,
-                      alignment: Alignment.centerLeft,
-                      children: [
-                        Positioned.fill(
-                          child: CustomPaint(
-                            painter: _HeaderGainMeterSliderPainter(
-                              frame: frame,
-                              visualInset: visualInset,
-                              trackHeight: trackHeight,
+                child: RepaintBoundary(
+                  child: AnimatedBuilder(
+                    animation: widget.meters,
+                    builder: (_, __) {
+                      final frame = row < widget.meters.rows.length
+                          ? widget.meters.rows[row]
+                          : MeterFrame.zero;
+                      return Stack(
+                        clipBehavior: Clip.none,
+                        alignment: Alignment.centerLeft,
+                        children: [
+                          Positioned.fill(
+                            child: CustomPaint(
+                              painter: _HeaderGainMeterSliderPainter(
+                                frame: frame,
+                                gainProgress: gainProgress,
+                                visualInset: visualInset,
+                                trackHeight: trackHeight,
+                              ),
                             ),
                           ),
-                        ),
-                        Positioned(
-                          left: knobLeft,
-                          top: (sliderHeight - knobSize) / 2.0,
-                          child: Container(
-                            width: knobSize,
-                            height: knobSize,
-                            decoration: const BoxDecoration(
-                              color: Color(0xFFF4F4F4),
-                              shape: BoxShape.circle,
-                              boxShadow: <BoxShadow>[
-                                BoxShadow(
-                                  color: Color.fromRGBO(0, 0, 0, 0.34),
-                                  blurRadius: 5,
-                                  offset: Offset(0, 1),
-                                ),
-                              ],
+                          Positioned(
+                            left: knobLeft,
+                            top: (sliderHeight - knobHeight) / 2.0,
+                            child: Container(
+                              key: ValueKey(
+                                'timeline_tablet_row_gain_thumb_$row',
+                              ),
+                              width: knobSize,
+                              height: knobHeight,
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(100),
+                                boxShadow: <BoxShadow>[
+                                  BoxShadow(
+                                    color: Color.fromRGBO(0, 0, 0, 0.12),
+                                    blurRadius: desktop ? 3 : 4,
+                                    offset: Offset(0, .5),
+                                  ),
+                                  BoxShadow(
+                                    color: Color.fromRGBO(0, 0, 0, 0.12),
+                                    blurRadius: desktop ? 5 : 13,
+                                    offset: Offset(0, desktop ? 2 : 6),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
-                        ),
-                      ],
-                    );
-                  },
+                        ],
+                      );
+                    },
+                  ),
                 ),
               ),
             ),
@@ -17173,318 +17004,420 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
         child: Container(
           height: _rowHeight,
           padding: EdgeInsets.fromLTRB(
-            _kTabletHeaderLedgeX,
+            PlatformCapabilities.current.isDesktop
+                ? (!kIsWeb && defaultTargetPlatform == TargetPlatform.macOS
+                    ? EditorTrackStyle.macOSCardLeftInset
+                    : EditorTrackStyle.desktopCardLeftInset)
+                : compactHeader
+                ? EditorTrackStyle.compactTabletCardLeftInset
+                : EditorTrackStyle.tabletCardLeftInset,
             0,
-            compactHeader ? 5 : 7,
             0,
+            compactHeader ? 4 : 6,
           ),
           foregroundDecoration: _recordingHeaderEdgeDecoration(row),
-          decoration: BoxDecoration(
-            color: Colors.transparent,
-            border: Border(
-              bottom: BorderSide(
-                color: Colors.white.withValues(alpha: 0.055),
-                width: 1,
-              ),
-            ),
-          ),
-          child: Row(
-            children: [
-              if (isGroupedChildRow) ...[
-                SizedBox(
-                  width: 12,
-                  child: Align(
-                    alignment: Alignment.center,
-                    child: Container(
-                      width: 2,
-                      height: _rowHeight - 26,
-                      decoration: BoxDecoration(
-                        color: groupAccent.withValues(alpha: 0.72),
-                        borderRadius: BorderRadius.circular(99),
+          child: EditorTrackSurface(
+            key: ValueKey('timeline_tablet_row_surface_$row'),
+            color: headerFillColor,
+            child: Row(
+              children: [
+                if (isGroupedChildRow) ...[
+                  SizedBox(
+                    width: 12,
+                    child: Align(
+                      alignment: Alignment.center,
+                      child: Container(
+                        width: 2,
+                        height: _rowHeight - 26,
+                        decoration: BoxDecoration(
+                          color: groupAccent.withValues(alpha: 0.72),
+                          borderRadius: BorderRadius.circular(99),
+                        ),
                       ),
                     ),
                   ),
-                ),
-                const SizedBox(width: 2),
-              ],
-              Expanded(
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 120),
-                  curve: Curves.easeOutCubic,
-                  height: double.infinity,
-                  padding: EdgeInsets.fromLTRB(
-                    isGroupLeadRow
-                        ? headerHorizontalPadding + 2
-                        : headerHorizontalPadding + 3,
-                    headerVerticalPadding,
-                    headerHorizontalPadding,
-                    headerVerticalPadding,
-                  ),
-                  decoration: BoxDecoration(
-                    color: headerFillColor,
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(
-                      color: headerBorderColor,
-                      width: headerBorderWidth,
+                  const SizedBox(width: 2),
+                ],
+                Expanded(
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      headerHorizontalPadding + 2,
+                      headerVerticalPadding,
+                      headerHorizontalPadding,
+                      headerBottomPadding,
                     ),
-                    boxShadow: <BoxShadow>[
-                      const BoxShadow(
-                        color: Color.fromRGBO(0, 0, 0, 0.18),
-                        blurRadius: 7,
-                        offset: Offset(0, 2),
-                      ),
-                      if (isSelected)
-                        BoxShadow(
-                          color: selectedHeaderSurface.withValues(alpha: 0.24),
-                          blurRadius: 12,
-                          spreadRadius: 0.5,
-                          offset: const Offset(0, 0),
-                        ),
-                    ],
-                  ),
-                  child: Stack(
-                    children: [
-                      if (compactHeader)
-                        Positioned(
-                          left: 0,
-                          top: 0,
-                          bottom: 0,
-                          width: headerIconBox,
-                          child: headerLeadingIcon(),
-                        ),
-                      Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Expanded(
-                            child: Padding(
-                              padding: EdgeInsets.only(
-                                left: compactHeader ? headerGainLeftInset : 0,
-                              ),
-                              child: Row(
-                                children: [
-                                  if (!compactHeader) ...[
-                                    headerLeadingIcon(),
-                                    const SizedBox(width: 7),
+                    child: Stack(
+                      children: [
+                        if (compactHeader)
+                          Positioned(
+                            left: 0,
+                            top: 0,
+                            bottom: 0,
+                            width: headerIconBox,
+                            child: headerLeadingIcon(),
+                          ),
+                        Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Expanded(
+                              child: Padding(
+                                padding: EdgeInsets.only(
+                                  left: compactHeader ? headerGainLeftInset : 0,
+                                ),
+                                child: Row(
+                                  children: [
+                                    if (!compactHeader) ...[
+                                      headerLeadingIcon(),
+                                      const SizedBox(width: 11),
+                                    ],
+                                    Expanded(
+                                      child: ConstrainedBox(
+                                        // Keep title actions attached to the
+                                        // metadata, not the top of a tall row.
+                                        constraints: BoxConstraints(
+                                          maxHeight: compactHeader
+                                              ? 26
+                                              : 44 * _tabletHeaderTextScale,
+                                        ),
+                                        child: Row(
+                                          crossAxisAlignment: compactHeader
+                                              ? CrossAxisAlignment.center
+                                              : CrossAxisAlignment.start,
+                                          children: [
+                                            Expanded(
+                                              child: TooltipVisibility(visible: false, child: Semantics(tooltip: headerTitle, child: Tooltip(
+                                                message: headerTitle,
+                                                child: Column(
+                                                  mainAxisAlignment:
+                                                      MainAxisAlignment.center,
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.start,
+                                                  children: [
+                                                    Text(
+                                                      headerTitle,
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: TextStyle(
+                                                        fontFamily:
+                                                            'Pretendard',
+                                                        color: EditorTrackStyle
+                                                            .foreground,
+                                                        fontSize:
+                                                            headerTitleFontSize,
+                                                        fontWeight:
+                                                            FontWeight.w600,
+                                                        height: compactHeader
+                                                            ? 1
+                                                            : 22 / 14,
+                                                      ),
+                                                    ),
+                                                    if (!compactHeader)
+                                                      Text(
+                                                        L10n.translate(
+                                                          context,
+                                                          isGroupLeadRow
+                                                              ? 'Group'
+                                                              : isInstrumentLane
+                                                              ? 'MIDI'
+                                                              : 'Audio',
+                                                        ),
+                                                        key: ValueKey(
+                                                          'timeline_tablet_row_kind_$row',
+                                                        ),
+                                                        maxLines: 1,
+                                                        overflow: TextOverflow
+                                                            .ellipsis,
+                                                        style: TextStyle(
+                                                          fontFamily:
+                                                              'Pretendard',
+                                                          color:
+                                                              EditorTrackStyle
+                                                                  .foreground
+                                                                  .withValues(
+                                                                    alpha: .70,
+                                                                  ),
+                                                          fontSize: 12,
+                                                          height: 22 / 12,
+                                                        ),
+                                                      ),
+                                                  ],
+                                                ),
+                                              ))),
+                                            ),
+                                            if (showsInstrumentUiButton &&
+                                                !groupingMode) ...[
+                                              const SizedBox(width: 4),
+                                              _buildInstrumentUiHeaderButton(
+                                                row: row,
+                                                compact: compactHeader,
+                                              ),
+                                            ] else if (isSelected &&
+                                                !groupingMode) ...[
+                                              const SizedBox(width: 4),
+                                              selectedExpandCaret(),
+                                            ],
+                                            if (isGroupLeadRow &&
+                                                foldedChildCount > 0) ...[
+                                              const SizedBox(width: 5),
+                                              Text(
+                                                '+$foldedChildCount',
+                                                maxLines: 1,
+                                                overflow: TextOverflow.fade,
+                                                softWrap: false,
+                                                style: TextStyle(
+                                                  fontFamily: 'Pretendard',
+                                                  color: const Color(
+                                                    0xFFF4F4F4,
+                                                  ),
+                                                  fontSize:
+                                                      headerSubtitleFontSize,
+                                                  fontWeight: FontWeight.w700,
+                                                  height: 1.0,
+                                                ),
+                                              ),
+                                            ],
+                                            if (compactHeader &&
+                                                showsHeaderColorDot) ...[
+                                              const SizedBox(width: 7),
+                                              headerColorDot(),
+                                            ],
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                    if (!compactHeader) ...[
+                                      const SizedBox(width: 4),
+                                      SizedBox(
+                                        width: 14,
+                                        child: Column(
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.center,
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.end,
+                                          children: [
+                                            SizedBox(
+                                              height:
+                                                  22 * _tabletHeaderTextScale,
+                                              child: Center(
+                                                child: headerColorDot(),
+                                              ),
+                                            ),
+                                            SizedBox(
+                                              height:
+                                                  22 * _tabletHeaderTextScale,
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
                                   ],
-                                  Expanded(
-                                    child: Padding(
-                                      padding: EdgeInsets.only(
-                                        right: compactHeader ? 0 : 16,
-                                      ),
-                                      child: Row(
-                                        children: [
-                                          Expanded(
-                                            child: Text(
-                                              headerTitle,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: TextStyle(
-                                                fontFamily: 'Pretendard',
-                                                color: Color(0xFFF4F4F4),
-                                                fontSize: headerTitleFontSize,
-                                                fontWeight: FontWeight.w700,
-                                                height: 1.0,
-                                              ),
-                                            ),
-                                          ),
-                                          if (showsInstrumentUiButton &&
-                                              !groupingMode) ...[
-                                            const SizedBox(width: 4),
-                                            _buildInstrumentUiHeaderButton(
-                                              row: row,
-                                              compact: compactHeader,
-                                            ),
-                                          ] else if (isSelected &&
-                                              !groupingMode) ...[
-                                            const SizedBox(width: 4),
-                                            selectedExpandCaret(),
-                                          ],
-                                          if (isGroupLeadRow &&
-                                              foldedChildCount > 0) ...[
-                                            const SizedBox(width: 5),
-                                            Text(
-                                              '+$foldedChildCount',
-                                              maxLines: 1,
-                                              overflow: TextOverflow.fade,
-                                              softWrap: false,
-                                              style: TextStyle(
-                                                fontFamily: 'Pretendard',
-                                                color: const Color(0xFFF4F4F4),
-                                                fontSize:
-                                                    headerSubtitleFontSize,
-                                                fontWeight: FontWeight.w700,
-                                                height: 1.0,
-                                              ),
-                                            ),
-                                          ],
-                                          if (compactHeader &&
-                                              showsHeaderColorDot) ...[
-                                            const SizedBox(width: 7),
-                                            headerColorDot(),
-                                          ],
-                                        ],
-                                      ),
-                                    ),
+                                ),
+                              ),
+                            ),
+                            SizedBox(height: headerGainGap),
+                            Padding(
+                              padding: EdgeInsets.only(
+                                left: headerGainLeftInset,
+                              ),
+                              child: headerGainSlider(),
+                            ),
+                          ],
+                        ),
+                        if (!compactHeader)
+                          Positioned(
+                            right: 0,
+                            width: 46,
+                            height: 22 * _tabletHeaderTextScale,
+                            top:
+                                math.max(
+                                  0,
+                                  (_rowHeight -
+                                          6 -
+                                          headerVerticalPadding -
+                                          headerBottomPadding -
+                                          headerGainGap -
+                                          headerGainSliderHeight -
+                                          44 * _tabletHeaderTextScale) /
+                                      2,
+                                ) +
+                                22 * _tabletHeaderTextScale,
+                            child: GestureDetector(
+                              key: ValueKey('timeline_tablet_row_gain_value_$row'),
+                              behavior: HitTestBehavior.opaque,
+                              onTapDown: groupingMode
+                                  ? null
+                                  : (_) {
+                                      _cancelHeaderHoldTimer();
+                                      _resetHeaderPointerState();
+                                    },
+                              onTap: groupingMode
+                                  ? null
+                                  : () => _promptTabletHeaderGainDb(row),
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                alignment: Alignment.centerRight,
+                                child: Text(
+                                  '${headerGainDb.toStringAsFixed(1)}dB',
+                                  key: ValueKey(
+                                    'timeline_tablet_row_gain_readout_$row',
                                   ),
-                                ],
+                                  maxLines: 1,
+                                  style: const TextStyle(
+                                    fontFamily: 'Pretendard',
+                                    color: EditorTrackStyle.foreground,
+                                    fontSize: 10,
+                                    height: 22 / 10,
+                                  ),
+                                ),
                               ),
                             ),
                           ),
-                          SizedBox(height: headerGainGap),
-                          Padding(
-                            padding: EdgeInsets.only(left: headerGainLeftInset),
-                            child: headerGainSlider(),
-                          ),
-                        ],
-                      ),
-                      if (!compactHeader && showsHeaderColorDot)
-                        Positioned(
-                          top: headerColorDotTop,
-                          right: 0,
-                          child: headerColorDot(),
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(width: 6),
-              SizedBox(
-                width: compactHeader ? 56 : 31,
-                height: math
-                    .max(42.0, _rowHeight - 10.0)
-                    .clamp(0.0, _rowHeight)
-                    .toDouble(),
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF0D3150).withValues(alpha: 0.88),
-                    borderRadius: BorderRadius.circular(5),
-                    border: Border.all(
-                      color: Colors.white.withValues(alpha: 0.08),
+                      ],
                     ),
                   ),
-                  child: compactHeader
-                      ? Row(
-                          children: [
-                            Expanded(
-                              child: _buildTabletTrackHeaderButton(
-                                label: 'M',
-                                active: headerMuted,
-                                borderRadius: const BorderRadius.only(
-                                  topLeft: Radius.circular(5),
-                                  bottomLeft: Radius.circular(5),
-                                ),
-                                fontSize: 13,
-                                onTap: () {
-                                  final next = !headerMuted;
-                                  unawaited(
-                                    _setHeaderRowsMuted(
-                                      headerControlRows,
-                                      next,
-                                    ),
-                                  );
-                                },
-                              ),
-                            ),
-                            Container(
-                              width: 1,
-                              margin: const EdgeInsets.symmetric(vertical: 5),
-                              color: Colors.white.withValues(alpha: 0.16),
-                            ),
-                            Expanded(
-                              child: _buildTabletTrackHeaderButton(
-                                label: 'S',
-                                active: headerSoloed,
-                                borderRadius: const BorderRadius.only(
-                                  topRight: Radius.circular(5),
-                                  bottomRight: Radius.circular(5),
-                                ),
-                                fontSize: 13,
-                                onTap: () {
-                                  final next = !headerSoloed;
-                                  unawaited(
-                                    _setHeaderRowsSoloed(
-                                      headerControlRows,
-                                      next,
-                                    ),
-                                  );
-                                },
-                              ),
-                            ),
-                          ],
-                        )
-                      : Column(
-                          children: [
-                            Expanded(
-                              child: _buildTabletTrackHeaderButton(
-                                label: 'M',
-                                active: headerMuted,
-                                borderRadius: controlRadiusTop,
-                                onTap: () {
-                                  final next = !headerMuted;
-                                  unawaited(
-                                    _setHeaderRowsMuted(
-                                      headerControlRows,
-                                      next,
-                                    ),
-                                  );
-                                },
-                              ),
-                            ),
-                            Container(
-                              height: 1,
-                              margin: const EdgeInsets.symmetric(horizontal: 5),
-                              color: Colors.white.withValues(alpha: 0.16),
-                            ),
-                            Expanded(
-                              child: _buildTabletTrackHeaderButton(
-                                label: 'S',
-                                active: headerSoloed,
-                                borderRadius: controlRadiusBottom,
-                                onTap: () {
-                                  final next = !headerSoloed;
-                                  unawaited(
-                                    _setHeaderRowsSoloed(
-                                      headerControlRows,
-                                      next,
-                                    ),
-                                  );
-                                },
-                              ),
-                            ),
-                          ],
-                        ),
                 ),
-              ),
-              if (groupingMode)
-                Padding(
-                  padding: const EdgeInsets.only(left: 6),
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 120),
-                    width: 20,
-                    height: 20,
-                    decoration: BoxDecoration(
-                      color: isGroupingSelected
-                          ? Colors.white
-                          : Colors.white.withValues(alpha: 0.08),
-                      shape: BoxShape.circle,
-                      border: Border.all(
-                        color: Colors.white.withValues(
-                          alpha: isGroupingSelected ? 0.90 : 0.40,
-                        ),
-                        width: 1.2,
-                      ),
-                    ),
-                    alignment: Alignment.center,
-                    child: isGroupingSelected
-                        ? const Icon(
-                            Icons.check_rounded,
-                            color: Color(0xFF2E3742),
-                            size: 14,
+                SizedBox(
+                  width: compactHeader ? 56 : 31,
+                  height: math
+                      .max(42.0, _rowHeight - (compactHeader ? 10.0 : 16.0))
+                      .clamp(0.0, _rowHeight)
+                      .toDouble(),
+                  child: EditorTrackMixControls(
+                    key: ValueKey('timeline_tablet_row_mix_controls_$row'),
+                    child: compactHeader
+                        ? Row(
+                            children: [
+                              Expanded(
+                                child: _buildTabletTrackHeaderButton(
+                                  label: 'M',
+                                  active: headerMuted,
+                                  borderRadius: const BorderRadius.only(
+                                    topLeft: Radius.circular(5),
+                                    bottomLeft: Radius.circular(5),
+                                  ),
+                                  fontSize: 13,
+                                  onTap: () {
+                                    final next = !headerMuted;
+                                    unawaited(
+                                      _setHeaderRowsMuted(
+                                        headerControlRows,
+                                        next,
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ),
+                              Container(
+                                width: 1,
+                                margin: const EdgeInsets.symmetric(vertical: 5),
+                                color: Colors.white.withValues(alpha: 0.16),
+                              ),
+                              Expanded(
+                                child: _buildTabletTrackHeaderButton(
+                                  label: 'S',
+                                  active: headerSoloed,
+                                  borderRadius: const BorderRadius.only(
+                                    topRight: Radius.circular(5),
+                                    bottomRight: Radius.circular(5),
+                                  ),
+                                  fontSize: 13,
+                                  onTap: () {
+                                    final next = !headerSoloed;
+                                    unawaited(
+                                      _setHeaderRowsSoloed(
+                                        headerControlRows,
+                                        next,
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ),
+                            ],
                           )
-                        : null,
+                        : Column(
+                            children: [
+                              Expanded(
+                                child: _buildTabletTrackHeaderButton(
+                                  label: 'M',
+                                  active: headerMuted,
+                                  borderRadius: controlRadiusTop,
+                                  onTap: () {
+                                    final next = !headerMuted;
+                                    unawaited(
+                                      _setHeaderRowsMuted(
+                                        headerControlRows,
+                                        next,
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ),
+                              Container(
+                                height: 1,
+                                margin: const EdgeInsets.symmetric(
+                                  horizontal: 5,
+                                ),
+                                color: Colors.white.withValues(alpha: 0.16),
+                              ),
+                              Expanded(
+                                child: _buildTabletTrackHeaderButton(
+                                  label: 'S',
+                                  active: headerSoloed,
+                                  borderRadius: controlRadiusBottom,
+                                  onTap: () {
+                                    final next = !headerSoloed;
+                                    unawaited(
+                                      _setHeaderRowsSoloed(
+                                        headerControlRows,
+                                        next,
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ),
+                            ],
+                          ),
                   ),
                 ),
-            ],
+                const SizedBox(width: 5),
+                if (groupingMode)
+                  Padding(
+                    padding: const EdgeInsets.only(
+                      left: 6,
+                      right: EditorTrackStyle.groupingCircleRightInset,
+                    ),
+                    child: AnimatedContainer(
+                      key: ValueKey('timeline_tablet_row_grouping_check_$row'),
+                      duration: MediaQuery.disableAnimationsOf(context)
+                          ? Duration.zero
+                          : EditorTrackStyle.transition,
+                      width: 20,
+                      height: 20,
+                      decoration: BoxDecoration(
+                        color: isGroupingSelected
+                            ? Colors.white
+                            : Colors.white.withValues(alpha: 0.08),
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: Colors.white.withValues(
+                            alpha: isGroupingSelected ? 0.90 : 0.40,
+                          ),
+                          width: 1.2,
+                        ),
+                      ),
+                      alignment: Alignment.center,
+                      child: isGroupingSelected
+                          ? const Icon(
+                              Icons.check_rounded,
+                              color: Color(0xFF2E3742),
+                              size: 14,
+                            )
+                          : null,
+                    ),
+                  ),
+              ],
+            ),
           ),
         ),
       ),
@@ -17664,13 +17597,24 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
         onPointerCancel: _onHeaderPointerCancel,
       child: Container(
         height: _rowHeight,
+        padding: EdgeInsets.only(
+          bottom: PlatformCapabilities.current.isDesktop
+              ? 0
+              : EditorTimelineStyle.dividerHeight,
+        ),
         foregroundDecoration: _recordingHeaderEdgeDecoration(row),
         decoration: BoxDecoration(
           // Keep the header lane transparent so waveform/MIDI content can
           // remain visible under the M/S pill area.
           color: Colors.transparent,
           border: Border(
-            bottom: BorderSide(color: _kTimelineRowDivider, width: 1),
+            bottom: BorderSide(
+              color: _kTimelineRowDivider,
+              width: PlatformCapabilities.current.isDesktop ? 1 : 0,
+              style: PlatformCapabilities.current.isDesktop
+                  ? BorderStyle.solid
+                  : BorderStyle.none,
+            ),
           ),
         ),
         child: Row(
@@ -17680,7 +17624,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
               child: Container(
                 height: double.infinity,
                 color: isGroupingSelected
-                    ? const Color.fromRGBO(232, 170, 98, 0.96)
+                    ? EditorTrackStyle.groupingSelection
                     : isSelected
                     ? (isInstrumentLane
                           ? const Color.fromRGBO(83, 176, 159, 0.94)
@@ -17707,9 +17651,8 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
                             mainAxisSize: MainAxisSize.min,
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [
-                              Icon(
-                                Icons.piano_outlined,
-                                color: Colors.white,
+                              _buildTrackInstrumentIcon(
+                                row,
                                 size: showsInstrumentUiButton ? 17 : 20,
                               ),
                               if (showsInstrumentUiButton && !groupingMode) ...[
@@ -17742,7 +17685,10 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
                     if (groupingMode) ...[
                       const SizedBox(height: 2),
                       AnimatedContainer(
-                        duration: const Duration(milliseconds: 120),
+                        key: ValueKey('timeline_row_grouping_check_$row'),
+                        duration: MediaQuery.disableAnimationsOf(context)
+                            ? Duration.zero
+                            : EditorTrackStyle.transition,
                         width: 18,
                         height: 18,
                         decoration: BoxDecoration(
@@ -17941,66 +17887,16 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
       double? height,
     }) {
       final selected = _normalizeExpandedTab(_expandedTab[row]) == tab;
-      final button = Semantics(
-        button: true,
-        selected: selected,
-        label: L10n.translate(context, label),
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            borderRadius: BorderRadius.circular(6),
-            onTap: () => _setExpandedTabForRow(row: row, tab: tab),
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 140),
-              curve: Curves.easeOutCubic,
-              margin: const EdgeInsets.symmetric(vertical: 1),
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              decoration: BoxDecoration(
-                color: selected
-                    ? Colors.white.withValues(alpha: 0.14)
-                    : Colors.transparent,
-                borderRadius: BorderRadius.circular(6),
-                border: Border.all(
-                  color: selected
-                      ? Colors.white.withValues(alpha: 0.22)
-                      : Colors.transparent,
-                ),
-              ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(
-                    icon,
-                    size: 13,
-                    color: selected
-                        ? Colors.white.withValues(alpha: 0.95)
-                        : Colors.white.withValues(alpha: 0.68),
-                  ),
-                  const SizedBox(width: 5),
-                  Flexible(
-                    child: Text(
-                      L10n.translate(context, label),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      softWrap: false,
-                      style: TextStyle(
-                        fontFamily: 'Pretendard',
-                        color: selected
-                            ? Colors.white.withValues(alpha: 0.95)
-                            : Colors.white.withValues(alpha: 0.68),
-                        fontSize: 11,
-                        fontWeight: FontWeight.w800,
-                        height: 1.0,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
+      final button = LayoutBuilder(
+        builder: (context, constraints) => EditorTrackDetailTab(
+          label: L10n.translate(context, label),
+          icon: icon,
+          selected: selected,
+          height: height ?? (constraints.maxHeight.isFinite
+              ? constraints.maxHeight : _kHeaderTabButtonHeight),
+          onTap: () => _setExpandedTabForRow(row: row, tab: tab),
         ),
       );
-
       if (expand) return Expanded(child: button);
       return SizedBox(width: double.infinity, height: height, child: button);
     }
@@ -18023,9 +17919,8 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
               width: double.infinity,
               height: contentHeight,
               decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.035),
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: Colors.white.withValues(alpha: 0.07)),
+                color: Colors.transparent,
+                borderRadius: BorderRadius.circular(12),
               ),
               child: Column(mainAxisSize: MainAxisSize.max, children: children),
             ),
@@ -18067,9 +17962,8 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
             width: double.infinity,
             height: fillHeight ? 116 : 34,
             decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.035),
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: Colors.white.withValues(alpha: 0.07)),
+              color: Colors.transparent,
+              borderRadius: BorderRadius.circular(12),
             ),
             child: fillHeight
                 ? Column(mainAxisSize: MainAxisSize.min, children: children)
@@ -18081,17 +17975,8 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
 
     return Container(
       decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: <Color>[Color(0xFF20242A), Color(0xFF181C21)],
-        ),
-        border: Border(
-          bottom: BorderSide(
-            color: Colors.white.withValues(alpha: 0.06),
-            width: 1,
-          ),
-        ),
+        color: PlatformCapabilities.current.isDesktop
+            ? EditorTrackDetailStyle.header : Colors.black,
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {
@@ -19386,7 +19271,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     final yOffset = _rowTopForIndex(row);
 
     final y = yOffset + 2;
-    final height = _rowHeight - 4;
+    final height = EditorTimelineStyle.clipHeight(_rowHeight);
 
     return Rect.fromLTWH(x, y, width, height);
   }
@@ -20407,55 +20292,6 @@ class _ClipCrossfadeVisual {
   });
 }
 
-class _TabletRailEndCap extends StatelessWidget {
-  const _TabletRailEndCap({required this.active, required this.resizing});
-
-  final bool active;
-  final bool resizing;
-
-  @override
-  Widget build(BuildContext context) {
-    final accent = resizing ? const Color(0xFFFFC66D) : const Color(0xFF7FC9E5);
-    final colorAlpha = active
-        ? 0.76
-        : resizing
-        ? 0.46
-        : 0.28;
-    final glowAlpha = active
-        ? 0.46
-        : resizing
-        ? 0.24
-        : 0.0;
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 110),
-      width: active ? 14 : (resizing ? 12 : 9),
-      height: active ? 8 : (resizing ? 6 : 5),
-      margin: const EdgeInsets.symmetric(vertical: 3),
-      decoration: BoxDecoration(
-        color: resizing
-            ? accent.withValues(alpha: colorAlpha)
-            : const Color(0xFF15436C).withValues(alpha: colorAlpha),
-        borderRadius: BorderRadius.circular(99),
-        border: active || resizing
-            ? Border.all(
-                color: Colors.white.withValues(alpha: active ? 0.56 : 0.34),
-                width: 0.6,
-              )
-            : null,
-        boxShadow: active || resizing
-            ? <BoxShadow>[
-                BoxShadow(
-                  color: accent.withValues(alpha: glowAlpha),
-                  blurRadius: active ? 10 : 7,
-                  spreadRadius: active ? 1.4 : 0.8,
-                ),
-              ]
-            : const <BoxShadow>[],
-      ),
-    );
-  }
-}
-
 class _TimelineAutomationClipVisual {
   final int row;
   final int displayRow;
@@ -20532,8 +20368,8 @@ void _paintTimelineGrid(
   final opacityScale = 0.35 + (0.65 * zoomVisibility);
 
   final majorPaint = Paint()
-    ..color = Colors.white.withValues(alpha: 0.08 * opacityScale)
-    ..strokeWidth = 1.5;
+    ..color = const Color(0xFFF4F4F4).withValues(alpha: 0.30 * opacityScale)
+    ..strokeWidth = 1;
   final beatPaint = Paint()
     ..color = Colors.white.withValues(alpha: 0.06 * opacityScale)
     ..strokeWidth = 1.1;
@@ -20677,6 +20513,9 @@ class _TimelinePainter extends CustomPainter {
   final List<double> expandedHeights;
   final List<double> automationLaneHeights;
   final double masterAutomationLaneHeight;
+  // Nullable backing keeps pre-change painter instances valid on hot reload.
+  final double? _contentTopInset;
+  double get contentTopInset => _contentTopInset ?? 0.0;
   final bool isRecording;
   final int? recordingRowIndex;
   final double recordingStartMs;
@@ -20758,6 +20597,7 @@ class _TimelinePainter extends CustomPainter {
     required this.expandedHeights,
     required this.automationLaneHeights,
     required this.masterAutomationLaneHeight,
+    required double contentTopInset,
     required this.isRecording,
     required this.recordingRowIndex,
     required this.recordingStartMs,
@@ -20780,7 +20620,8 @@ class _TimelinePainter extends CustomPainter {
     required this.automationClipVisuals,
     required this.rowsHiddenByCollapsedGroups,
     this.leftVisibleExtensionPx,
-  }) : _clipDataHash = clipVisualRevision,
+  }) : _contentTopInset = contentTopInset,
+       _clipDataHash = clipVisualRevision,
        _automationClipHash = _computeAutomationClipHash(automationClipVisuals),
        _rowsHiddenByCollapsedGroupsHash = _hashList(
          (rowsHiddenByCollapsedGroups.toList()..sort()),
@@ -20885,7 +20726,7 @@ class _TimelinePainter extends CustomPainter {
     if (row >= 0 && row < rowTopPositions.length) {
       return rowTopPositions[row];
     }
-    return masterAutomationLaneHeight;
+    return contentTopInset + masterAutomationLaneHeight;
   }
 
   bool _isRowHiddenByCollapsedGroup(int row) {
@@ -21018,14 +20859,14 @@ class _TimelinePainter extends CustomPainter {
     if (masterAutomationLaneHeight > 0.0) {
       final masterRect = Rect.fromLTWH(
         0,
-        0,
+        contentTopInset,
         viewportWidth,
         masterAutomationLaneHeight,
       );
       canvas.drawRect(masterRect, Paint()..color = _kMasterAutomationLaneFill);
       canvas.drawLine(
-        Offset(0, masterAutomationLaneHeight),
-        Offset(viewportWidth, masterAutomationLaneHeight),
+        Offset(0, contentTopInset + masterAutomationLaneHeight),
+        Offset(viewportWidth, contentTopInset + masterAutomationLaneHeight),
         Paint()
           ..color = _kMasterAutomationLaneBorder
           ..strokeWidth = 1,
@@ -21045,10 +20886,14 @@ class _TimelinePainter extends CustomPainter {
       final expandedHeight = expandedHeights[row];
       final totalRowHeight = rowHeight + automationLaneHeight + expandedHeight;
 
-      // 1. Draw the main track background (alternating colors)
+      // Uniform gray working lanes; black gaps keep adjacent tracks distinct.
       final rect = Rect.fromLTWH(0, currentY, viewportWidth, rowHeight);
-      final paint = Paint()..color = _timelineRowFillColor(row.isEven);
-      canvas.drawRect(rect, paint);
+      canvas.drawRect(rect, Paint()..color = EditorTimelineStyle.divider);
+      canvas.drawRect(
+        Rect.fromLTWH(0, currentY, viewportWidth,
+            EditorTimelineStyle.laneHeight(rowHeight)),
+        Paint()..color = EditorTimelineStyle.lane,
+      );
 
       if (automationLaneHeight > 0.0) {
         final automationRect = Rect.fromLTWH(
@@ -21104,7 +20949,7 @@ class _TimelinePainter extends CustomPainter {
           startX,
           highlightY + 2,
           width,
-          rowHeight - 4,
+          EditorTimelineStyle.clipHeight(rowHeight),
         );
         final clipped = rect.intersect(
           Rect.fromLTWH(0, 0, viewportWidth, size.height),
@@ -21134,7 +20979,8 @@ class _TimelinePainter extends CustomPainter {
       final endX = (sampleDropPreviewEndMs! - scrollOffsetMs) * pixelsPerMs;
       final width = endX - startX;
       if (width > 0) {
-        final rect = Rect.fromLTWH(startX, previewY + 2, width, rowHeight - 4);
+        final rect = Rect.fromLTWH(startX, previewY + 2, width,
+            EditorTimelineStyle.clipHeight(rowHeight));
         final clipped = rect.intersect(
           Rect.fromLTWH(0, 0, viewportWidth, size.height),
         );
@@ -21334,7 +21180,7 @@ class _TimelinePainter extends CustomPainter {
       if (x + width < -leftExtension || x > viewportWidth) continue;
 
       final y = _rowTopForIndex(summary.leadRow) + 2.0;
-      final height = rowHeight - 4.0;
+      final height = EditorTimelineStyle.clipHeight(rowHeight);
       final rect = RRect.fromRectAndRadius(
         Rect.fromLTWH(x, y, width, height),
         const Radius.circular(7),
@@ -21411,7 +21257,7 @@ class _TimelinePainter extends CustomPainter {
               gainScale: _clipEffectiveGainLinear(clip),
               isReversed: clip.isReversed,
               sourcePath: clip.file.path,
-              color: Colors.white.withValues(alpha: 0.78),
+              color: EditorTimelineStyle.groupWaveform,
             );
           }
         }
@@ -21501,6 +21347,23 @@ class _TimelinePainter extends CustomPainter {
   // }
 
   void _drawGrid(Canvas canvas, Size size) {
+    // Grid lines belong to working lanes, not black separators or empty artwork.
+    final lanes = Path();
+    if (masterAutomationLaneHeight > 0) {
+      lanes.addRect(Rect.fromLTWH(0, contentTopInset, viewportWidth,
+          masterAutomationLaneHeight));
+    }
+    for (final layout in visibleRowLayouts) {
+      lanes.addRect(Rect.fromLTWH(0, layout.top, viewportWidth,
+          EditorTimelineStyle.laneHeight(rowHeight)));
+      final automationHeight = _automationLaneHeightForRow(layout.row);
+      if (automationHeight > 0) {
+        lanes.addRect(Rect.fromLTWH(0, layout.top + rowHeight,
+            viewportWidth, automationHeight));
+      }
+    }
+    canvas.save();
+    canvas.clipPath(lanes);
     _paintTimelineGrid(
       canvas,
       size,
@@ -21512,6 +21375,7 @@ class _TimelinePainter extends CustomPainter {
       scrollOffsetMs: scrollOffsetMs,
       viewportWidth: viewportWidth,
     );
+    canvas.restore();
   }
 
   Set<int> _computeOverlapByClip() {
@@ -21916,7 +21780,7 @@ class _TimelinePainter extends CustomPainter {
       final right = (visual.endMs - scrollOffsetMs) * pixelsPerMs;
       if (right < -leftExtension || left > viewportWidth) continue;
       final top = _rowTopForIndex(visual.row) + 2.0;
-      final height = rowHeight - 4.0;
+      final height = EditorTimelineStyle.clipHeight(rowHeight);
       final fullRect = Rect.fromLTRB(
         left,
         top + 1.0,
@@ -22057,7 +21921,7 @@ class _TimelinePainter extends CustomPainter {
     final y =
         yOffset + 2; //final y = row * _AudioCanvasTimelineState.kRowHeight;
     final width = visualDuration * pixelsPerMs;
-    final double height = rowHeight - 4;
+    final double height = EditorTimelineStyle.clipHeight(rowHeight);
 
     // Skip if completely off-screen
     final leftExtension = leftVisibleExtensionPx ?? 0.0;
@@ -22266,7 +22130,7 @@ class _TimelinePainter extends CustomPainter {
       final x = (startMs - scrollOffsetMs) * pixelsPerMs;
       final y = _rowTopForIndex(clip.rowIndex) + 2;
       final width = visualDuration * pixelsPerMs;
-      final double height = rowHeight - 4;
+      final double height = EditorTimelineStyle.clipHeight(rowHeight);
       final leftExtension = leftVisibleExtensionPx ?? 0.0;
       if (x + width < -leftExtension || x > viewportWidth) continue;
 
@@ -22535,7 +22399,7 @@ class _TimelinePainter extends CustomPainter {
     if (visibleRight <= visibleLeft) return;
 
     final waveformPaint = Paint()
-      ..color = color ?? const Color(0xFFF4F7FA).withValues(alpha: 0.78)
+      ..color = color ?? EditorTimelineStyle.waveform
       ..style = PaintingStyle.stroke
       ..strokeWidth = math.max(1.0 / dpr, 0.5)
       ..isAntiAlias = false;
@@ -22643,9 +22507,7 @@ class _TimelinePainter extends CustomPainter {
       1.0,
       1000000.0,
     );
-    final previewPaint = Paint()
-      ..color = const Color(0xFFB8E8B9).withValues(alpha: 0.78)
-      ..style = PaintingStyle.fill;
+    final previewPaint = Paint()..style = PaintingStyle.fill;
     final linePaint = Paint()
       ..color = Colors.white.withValues(alpha: 0.07)
       ..strokeWidth = 1.0;
@@ -22685,8 +22547,7 @@ class _TimelinePainter extends CustomPainter {
               .toDouble();
       final y = rect.bottom - (pitchNorm * height) - 4.0;
 
-      final alpha = (140 + (note.velocity.clamp(0.0, 1.0) * 90)).round();
-      previewPaint.color = Color.fromARGB(alpha, 168, 228, 178);
+      previewPaint.color = EditorTimelineStyle.midiNoteColor(note.velocity);
       canvas.drawRRect(
         RRect.fromRectAndRadius(
           Rect.fromLTWH(x, y.clamp(rect.top + 2.0, rect.bottom - 8.0), w, 5.0),
@@ -22867,33 +22728,26 @@ class _TimelinePainter extends CustomPainter {
   void _drawPlayhead(Canvas canvas, Size size) {
     // === FIX ===: Use playheadPx
     final x = playheadPx;
-    final glowPaint = Paint()
-      ..color = const Color.fromRGBO(240, 169, 87, 0.22)
-      ..strokeWidth = 4;
     final paint = Paint()
-      ..color = const Color(0xFFF0A957)
-      ..strokeWidth = 1.5;
+      ..color = EditorTimelineStyle.playhead
+      ..strokeWidth = EditorTimelineStyle.playheadWidth;
     final blockedRanges = <Offset>[];
-    double rowTop = masterAutomationLaneHeight;
     for (int row = 0; row < rowExpanded.length; row++) {
       if (_isRowHiddenByCollapsedGroup(row)) continue;
-      final automationLaneHeight = _automationLaneHeightForRow(row);
       final expandedHeight = row < expandedHeights.length
           ? expandedHeights[row]
           : 0.0;
-      final expandedIsEffects =
-          row < expandedTab.length && expandedTab[row] == 1;
-      if (rowExpanded[row] && expandedIsEffects && expandedHeight > 0.0) {
-        final blockTop = rowTop + rowHeight + automationLaneHeight;
+      // Match the inline panel's actual placement for every tab. Its glass
+      // must sample the timeline backdrop, not the transport cursor beneath it.
+      if (rowExpanded[row] && expandedHeight > 0.0) {
+        final blockTop = _rowTopForIndex(row) + rowHeight;
         final blockBottom = blockTop + expandedHeight;
         blockedRanges.add(Offset(blockTop, blockBottom));
       }
-      rowTop += rowHeight + automationLaneHeight + expandedHeight;
     }
 
     void drawSegment(double top, double bottom) {
       if (bottom <= top) return;
-      canvas.drawLine(Offset(x, top), Offset(x, bottom), glowPaint);
       canvas.drawLine(Offset(x, top), Offset(x, bottom), paint);
     }
 
@@ -22977,7 +22831,7 @@ class _TimelinePainter extends CustomPainter {
       0,
       recY + 2,
       viewportWidth,
-      rowHeight - 4,
+      EditorTimelineStyle.clipHeight(rowHeight),
     );
     _paintRecordingPreview(
       canvas,
@@ -23063,6 +22917,7 @@ class _TimelinePainter extends CustomPainter {
         viewportWidth != old.viewportWidth ||
         rulerHeight != old.rulerHeight ||
         masterAutomationLaneHeight != old.masterAutomationLaneHeight ||
+        contentTopInset != old.contentTopInset ||
         clipOverlapMode != old.clipOverlapMode ||
         (leftVisibleExtensionPx ?? 0.0) !=
             (old.leftVisibleExtensionPx ?? 0.0) ||
@@ -23134,97 +22989,60 @@ class _RulerPainter extends CustomPainter {
       textDirection: TextDirection.ltr,
       textAlign: TextAlign.center,
     );
-    final safeBeatsPerBar = math.max(1, beatsPerBar);
-    final safeBeatUnit = math.max(1, beatUnit);
-    final msPerBar = (60000 / bpm) * safeBeatsPerBar * 4.0 / safeBeatUnit;
-    final msPerBeat = msPerBar / safeBeatsPerBar;
-    final pxPerBar = msPerBar * pixelsPerMs;
-    final zoomVisibility = ((pxPerBar - 3.0) / 18.0).clamp(0.0, 1.0);
+    final layout = EditorTimelineRulerLayout.resolve(
+      bpm: bpm,
+      beatUnit: beatUnit,
+      pixelsPerMs: pixelsPerMs,
+      scrollOffsetMs: scrollOffsetMs,
+      viewportWidth: viewportWidth,
+    );
+    final intervalMs = layout.labelIntervalMs;
+    final zoomVisibility = ((intervalMs * pixelsPerMs - 3.0) / 18.0)
+        .clamp(0.0, 1.0);
     // Keep ruler ticks readable, but dim a bit more at low zoom.
     final tickOpacityScale = 0.65 + (0.35 * zoomVisibility);
 
     final majorTickPaint = Paint()
-      ..color = Colors.white.withOpacity(0.7 * tickOpacityScale)
-      ..strokeWidth = 1.5;
+      ..color = const Color(0xFFF4F4F4).withValues(alpha: 0.7 * tickOpacityScale)
+      ..strokeWidth = 1;
     final minorTickPaint = Paint()
-      ..color = Colors.white.withOpacity(0.3 * tickOpacityScale)
+      ..color = const Color(0xFFF4F4F4).withValues(alpha: 0.3 * tickOpacityScale)
       ..strokeWidth = 1;
 
-    // Calculate beat duration
-    final subdivisions = math.max(1, quantizeDivisions);
-    final msPerSubdivision = msPerBar / subdivisions;
-    // Draw bar markers
-    final visibleStartMs = scrollOffsetMs;
-    final visibleEndMs = scrollOffsetMs + viewportWidth / pixelsPerMs;
-    final rawStartBar = (visibleStartMs / msPerBar).floor();
-    final rawEndBar = (visibleEndMs / msPerBar).ceil();
-    final startBar = math.max(0, math.min(rawStartBar, rawEndBar));
-    final endBar = math.max(0, math.max(rawStartBar, rawEndBar));
-    const minLabelSpacingPx = 24.0;
-    var barLabelStride = 1;
-    while (barLabelStride * pxPerBar < minLabelSpacingPx &&
-        barLabelStride < 512) {
-      barLabelStride *= 2;
-    }
-
-    for (int bar = startBar; bar <= endBar; bar++) {
-      final barMs = bar * msPerBar;
-      // === FIX ===: Removed offset
-      final x = (barMs - scrollOffsetMs) * pixelsPerMs;
+    // Fine visual subdivisions follow zoom without changing the snap grid.
+    for (int index = layout.firstLabelIndex;
+        index <= layout.lastLabelIndex;
+        index++) {
+      final divisionMs = index * intervalMs;
+      final x = (divisionMs - scrollOffsetMs) * pixelsPerMs;
       if (x >= 0 && x <= viewportWidth) {
         // Draw major tick
         canvas.drawLine(
-          Offset(x, size.height - 15),
+          Offset(x, size.height - EditorTimelineStyle.majorTickHeight),
           Offset(x, size.height),
           majorTickPaint,
         );
-        // Draw bar number ONLY if stride matches
-        if (bar % barLabelStride == 0) {
-          textPainter.text = TextSpan(
-            text: '${bar + 1}',
-            style: const TextStyle(
-              color: Colors.white70,
-              fontSize: 11,
-              fontWeight: FontWeight.w500,
-            ),
-          );
-          textPainter.layout();
-          textPainter.paint(
-            canvas,
-            Offset(x - textPainter.width / 2, 5 + contentYOffset),
-          );
-        }
+        textPainter.text = TextSpan(
+          text: layout.labelAt(index),
+          style: EditorTimelineStyle.rulerText,
+        );
+        textPainter.layout();
+        textPainter.paint(
+          canvas,
+          Offset(math.max(0, x - textPainter.width / 2),
+              math.max(3 + contentYOffset,
+                  size.height - EditorTimelineStyle.majorTickHeight -
+                      textPainter.height - 2)),
+        );
       }
-      // Draw only the quantize subdivisions that intersect the viewport.
-      final firstVisibleSubdivision = math.max(
-        1,
-        ((visibleStartMs - barMs) / msPerSubdivision).ceil(),
-      );
-      final lastVisibleSubdivision = math.min(
-        subdivisions - 1,
-        ((visibleEndMs - barMs) / msPerSubdivision).floor(),
-      );
-      for (int sub = firstVisibleSubdivision;
-          sub <= lastVisibleSubdivision;
-          sub++) {
-        final subMs = barMs + sub * msPerSubdivision;
+      for (int sub = 1; sub < layout.tickDivisions; sub++) {
+        final subMs = divisionMs + sub * intervalMs / layout.tickDivisions;
         final subX = (subMs - scrollOffsetMs) * pixelsPerMs;
         if (subX >= 0 && subX <= viewportWidth) {
           canvas.drawLine(
-            Offset(subX, size.height - 8),
+            Offset(subX, size.height - EditorTimelineStyle.minorTickHeight),
             Offset(subX, size.height),
             minorTickPaint,
-          );
-        }
-      }
-      for (int beat = 1; beat < safeBeatsPerBar; beat++) {
-        final beatMs = barMs + (beat * msPerBeat);
-        final beatX = (beatMs - scrollOffsetMs) * pixelsPerMs;
-        if (beatX >= 0 && beatX <= viewportWidth) {
-          canvas.drawLine(
-            Offset(beatX, size.height - 10),
-            Offset(beatX, size.height),
-            majorTickPaint,
           );
         }
       }
@@ -23343,7 +23161,7 @@ class _AutomationPointValueInputDialogState
             ),
           ),
           const SizedBox(height: 12),
-          MixroomShellSurface(
+          MixroomFeedbackSurface(
             radius: 16,
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 3),
             color: const Color.fromRGBO(244, 244, 244, 0.10),
@@ -23374,8 +23192,7 @@ class _AutomationPointValueInputDialogState
                 errorText: _errorText,
                 border: InputBorder.none,
               ),
-            ),
-          ),
+            )),
           const SizedBox(height: 14),
           Row(
             mainAxisAlignment: MainAxisAlignment.end,
@@ -23614,7 +23431,7 @@ class _AutomationLaneState extends State<_AutomationLane> {
       signature: formatter.signature,
     );
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
+      buildAppSnackBar(
         content: Text(
           '${L10n.translate(context, 'Copied automation value')} ${_pointValueLabel(index)}',
         ),
@@ -23635,7 +23452,7 @@ class _AutomationLaneState extends State<_AutomationLane> {
   Future<void> _typePointValue(int index) async {
     if (index < 0 || index >= widget.points.length) return;
     final formatter = _valueFormatter;
-    final typedNormalized = await showDialog<double>(
+    final typedNormalized = await showEditorGlassDialog<double>(
       context: context,
       barrierColor: Colors.black.withValues(alpha: 0.26),
       builder: (_) => _AutomationPointValueInputDialog(
@@ -23662,72 +23479,94 @@ class _AutomationLaneState extends State<_AutomationLane> {
     if (!mounted) return;
     final action = await showModalBottomSheet<String>(
       context: context,
-      backgroundColor: const Color(0xFF1B2233),
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      barrierColor: const Color.fromRGBO(0, 0, 0, .58),
+      isScrollControlled: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
-      builder: (sheetContext) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              title: Text(
-                widget.targetLabel,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              subtitle: Text(
-                L10n.translate(sheetContext, 'Automation point'),
-                style: TextStyle(color: Colors.white.withOpacity(0.62)),
+      builder: (sheetContext) => EditorPopupSurface(
+        child: SafeArea(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: math.max(
+                80,
+                MediaQuery.sizeOf(sheetContext).height -
+                    MediaQuery.viewInsetsOf(sheetContext).bottom -
+                    32,
               ),
             ),
-            ListTile(
-              leading: const Icon(Icons.content_copy_outlined),
-              title: Text(L10n.translate(sheetContext, 'Copy value')),
-              subtitle: Text(currentValue),
-              onTap: () => Navigator.pop(sheetContext, 'copy'),
-            ),
-            ListTile(
-              enabled: canPaste,
-              leading: const Icon(Icons.content_paste_outlined),
-              title: Text(L10n.translate(sheetContext, 'Paste value')),
-              subtitle: Text(_pasteSubtitle()),
-              onTap: canPaste
-                  ? () => Navigator.pop(sheetContext, 'paste')
-                  : null,
-            ),
-            ListTile(
-              leading: const Icon(Icons.pin_outlined),
-              title: Text(L10n.translate(sheetContext, 'Type value')),
-              subtitle: Text(currentValue),
-              onTap: () => Navigator.pop(sheetContext, 'type'),
-            ),
-            ListTile(
-              enabled: canMatchPrevious,
-              leading: const Icon(Icons.keyboard_double_arrow_left_rounded),
-              title: Text(
-                L10n.translate(sheetContext, 'Set to Value of Previous Point'),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ListTile(
+                    title: Text(
+                      widget.targetLabel,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    subtitle: Text(
+                      L10n.translate(sheetContext, 'Automation point'),
+                      style: TextStyle(color: Colors.white.withOpacity(0.62)),
+                    ),
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.content_copy_outlined),
+                    title: Text(L10n.translate(sheetContext, 'Copy value')),
+                    subtitle: Text(currentValue),
+                    onTap: () => Navigator.pop(sheetContext, 'copy'),
+                  ),
+                  ListTile(
+                    enabled: canPaste,
+                    leading: const Icon(Icons.content_paste_outlined),
+                    title: Text(L10n.translate(sheetContext, 'Paste value')),
+                    subtitle: Text(_pasteSubtitle()),
+                    onTap: canPaste
+                        ? () => Navigator.pop(sheetContext, 'paste')
+                        : null,
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.pin_outlined),
+                    title: Text(L10n.translate(sheetContext, 'Type value')),
+                    subtitle: Text(currentValue),
+                    onTap: () => Navigator.pop(sheetContext, 'type'),
+                  ),
+                  ListTile(
+                    enabled: canMatchPrevious,
+                    leading: const Icon(
+                      Icons.keyboard_double_arrow_left_rounded,
+                    ),
+                    title: Text(
+                      L10n.translate(
+                        sheetContext,
+                        'Set to Value of Previous Point',
+                      ),
+                    ),
+                    subtitle: Text(
+                      canMatchPrevious
+                          ? '${L10n.translate(sheetContext, 'Match')} $previousValue'
+                          : previousValue,
+                    ),
+                    onTap: canMatchPrevious
+                        ? () => Navigator.pop(sheetContext, 'match_previous')
+                        : null,
+                  ),
+                  ListTile(
+                    enabled: canDelete,
+                    leading: const Icon(Icons.delete_outline_rounded),
+                    title: Text(L10n.translate(sheetContext, 'Delete point')),
+                    onTap: canDelete
+                        ? () => Navigator.pop(sheetContext, 'delete')
+                        : null,
+                  ),
+                ],
               ),
-              subtitle: Text(
-                canMatchPrevious
-                    ? '${L10n.translate(sheetContext, 'Match')} $previousValue'
-                    : previousValue,
-              ),
-              onTap: canMatchPrevious
-                  ? () => Navigator.pop(sheetContext, 'match_previous')
-                  : null,
             ),
-            ListTile(
-              enabled: canDelete,
-              leading: const Icon(Icons.delete_outline_rounded),
-              title: Text(L10n.translate(sheetContext, 'Delete point')),
-              onTap: canDelete
-                  ? () => Navigator.pop(sheetContext, 'delete')
-                  : null,
-            ),
-          ],
+          ),
         ),
       ),
     );
@@ -23995,7 +23834,7 @@ class _AutomationPainter extends CustomPainter {
         highlightEndMs! > highlightStartMs!;
 
     // 1) Lane background
-    final bg = Paint()..color = const Color.fromRGBO(111, 117, 123, 0.34);
+    final bg = Paint()..color = EditorTrackDetailStyle.lane;
     canvas.drawRRect(
       RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(0)),
       bg,
@@ -24125,7 +23964,7 @@ class _AutomationPainter extends CustomPainter {
 
     // ----- Automation curve inside the clipped area -----
     final linePaint = Paint()
-      ..color = const Color(0xFFC3CBD4)
+      ..color = EditorTrackDetailStyle.sliderActive
       ..strokeWidth = 2
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round;
@@ -24952,26 +24791,12 @@ class _SliderStepButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Tooltip(
-      message: tooltip,
-      waitDuration: const Duration(milliseconds: 450),
-      child: Material(
-        color: Colors.white.withValues(alpha: 0.055),
-        borderRadius: BorderRadius.circular(7),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(7),
-          onTap: onTap,
-          child: SizedBox(
-            width: 24,
-            height: 24,
-            child: Icon(
-              icon,
-              size: 15,
-              color: Colors.white.withValues(alpha: 0.82),
-            ),
-          ),
-        ),
-      ),
+    return EditorParameterAction(
+      label: tooltip,
+      onTap: onTap,
+      width: 24,
+      height: 24,
+      child: Icon(icon),
     );
   }
 }
@@ -25065,10 +24890,10 @@ class _PrettyStereoSliderState extends State<PrettyStereoSlider> {
     final controller = TextEditingController(
       text: _formatPanPercentInput(percentValue),
     );
-    final submitted = await showDialog<double>(
+    final submitted = await showEditorGlassDialog<double>(
       context: context,
       builder: (dialogContext) {
-        return AlertDialog(
+        return EditorGlassAlertDialog(
           backgroundColor: const Color(0xFF252A32),
           surfaceTintColor: Colors.transparent,
           shape: RoundedRectangleBorder(
@@ -25240,44 +25065,32 @@ class _PrettyStereoSliderState extends State<PrettyStereoSlider> {
     }
 
     Widget valueButton({double width = 58.0}) {
-      return InkWell(
-        borderRadius: BorderRadius.circular(6),
+      return EditorParameterAction(
+        label: L10n.translate(context, 'Set pan'),
+        width: width,
+        height: 28,
+        radius: 6,
+        surfaced: false,
         onTap: () {
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (!mounted) return;
             _showPanAdjustDialog();
           });
         },
-        child: SizedBox(
-          width: width,
-          height: 28,
-          child: Center(
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text(
-                readoutText,
-                maxLines: 1,
-                style: const TextStyle(color: Colors.white, fontSize: 12),
-              ),
-            ),
-          ),
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(readoutText, maxLines: 1),
         ),
       );
     }
 
     Widget sliderTrack() {
-      final activeTrackColor = widget.stackedLayout
-          ? const Color(0xFF778492)
-          : const Color(0xFF4D5566);
-      final inactiveTrackColor = widget.stackedLayout
-          ? const Color(0xFF596574)
-          : const Color(0xFF4D5566);
+      const activeTrackColor = EditorTrackDetailStyle.sliderActive;
+      const inactiveTrackColor = EditorTrackDetailStyle.sliderInactive;
       final markerColor = widget.stackedLayout
           ? Colors.white.withValues(alpha: 0.34)
           : Colors.white.withValues(alpha: 0.24);
-      final thumbColor = widget.stackedLayout
-          ? const Color(0xFFE8EDF4)
-          : const Color(0xFFB7BECC);
+      const thumbColor = EditorTrackDetailStyle.sliderThumb;
       final trackBody = SizedBox(
         height: 24,
         child: Stack(
@@ -25353,7 +25166,8 @@ class _PrettyStereoSliderState extends State<PrettyStereoSlider> {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
-                    color: Colors.white,
+                    fontFamily: 'Pretendard',
+                    color: EditorPanelStyle.foreground,
                     fontSize: 14,
                     fontWeight: FontWeight.w600,
                   ),
@@ -25473,9 +25287,9 @@ class PrettyGainSlider extends StatefulWidget {
     required this.onChanged,
     required this.onChangeEnd,
     this.showLabel = true,
-    this.trackColor = const Color(0xFF4D5566),
-    this.inactiveTrackColor = const Color(0xFF333A45),
-    this.thumbColor = const Color(0xFFB7BECC),
+    this.trackColor = EditorTrackDetailStyle.sliderActive,
+    this.inactiveTrackColor = EditorTrackDetailStyle.sliderInactive,
+    this.thumbColor = EditorTrackDetailStyle.sliderThumb,
     this.onLongPress,
     this.showStepButtons = false,
     this.stackedLayout = false,
@@ -25571,10 +25385,10 @@ class _PrettyGainSliderState extends State<PrettyGainSlider> {
   Future<void> _showGainAdjustDialog() async {
     var dbValue = _gainToDb(widget.value).clamp(_dbMin, _dbMax).toDouble();
     final controller = TextEditingController(text: _formatGainDbInput(dbValue));
-    final submitted = await showDialog<double>(
+    final submitted = await showEditorGlassDialog<double>(
       context: context,
       builder: (dialogContext) {
-        return AlertDialog(
+        return EditorGlassAlertDialog(
           backgroundColor: const Color(0xFF252A32),
           surfaceTintColor: Colors.transparent,
           shape: RoundedRectangleBorder(
@@ -25754,43 +25568,37 @@ class _PrettyGainSliderState extends State<PrettyGainSlider> {
     }
 
     Widget valueButton({double width = 50.0}) {
-      return InkWell(
-        borderRadius: BorderRadius.circular(6),
+      return EditorParameterAction(
+        label: L10n.translate(context, 'Set gain'),
+        width: width,
+        height: 28,
+        radius: 6,
+        surfaced: false,
         onTap: () {
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (!mounted) return;
             _showGainAdjustDialog();
           });
         },
-        child: SizedBox(
-          width: width,
-          height: 28,
-          child: Center(
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text(
-                gainReadoutText,
-                maxLines: 1,
-                style: const TextStyle(color: Colors.white, fontSize: 12),
-              ),
-            ),
-          ),
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(gainReadoutText, maxLines: 1),
         ),
       );
     }
 
     Widget sliderTrack() {
       final activeTrackColor = widget.stackedLayout
-          ? const Color(0xFFC2D0DF)
+          ? EditorTrackDetailStyle.sliderActive
           : widget.trackColor;
       final inactiveTrackColor = widget.stackedLayout
-          ? const Color(0xFF596574)
+          ? EditorTrackDetailStyle.sliderInactive
           : widget.inactiveTrackColor;
       final markerColor = widget.stackedLayout
           ? Colors.white.withValues(alpha: 0.36)
           : Colors.white.withValues(alpha: 0.24);
       final thumbColor = widget.stackedLayout
-          ? const Color(0xFFF4F7FB)
+          ? EditorTrackDetailStyle.sliderThumb
           : widget.thumbColor;
       final trackBody = SizedBox(
         height: 24,
@@ -25861,7 +25669,8 @@ class _PrettyGainSliderState extends State<PrettyGainSlider> {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
-                    color: Colors.white,
+                    fontFamily: 'Pretendard',
+                    color: EditorPanelStyle.foreground,
                     fontSize: 14,
                     fontWeight: FontWeight.w600,
                   ),
@@ -25942,11 +25751,13 @@ class _PrettyGainSliderState extends State<PrettyGainSlider> {
 class _HeaderGainMeterSliderPainter extends CustomPainter {
   const _HeaderGainMeterSliderPainter({
     required this.frame,
+    required this.gainProgress,
     required this.visualInset,
     required this.trackHeight,
   });
 
   final MeterFrame frame;
+  final double gainProgress;
   final double visualInset;
   final double trackHeight;
 
@@ -25966,7 +25777,7 @@ class _HeaderGainMeterSliderPainter extends CustomPainter {
 
     canvas.drawRRect(
       trackRRect,
-      Paint()..color = const Color(0xFF151C25).withValues(alpha: 0.92),
+      Paint()..color = EditorTrackStyle.foreground.withValues(alpha: .20),
     );
 
     const laneGap = 1.0;
@@ -26046,6 +25857,17 @@ class _HeaderGainMeterSliderPainter extends CustomPainter {
 
     canvas.save();
     canvas.clipRRect(trackRRect);
+    // Blue gain fill follows Figma; stereo activity still overlays it so the
+    // existing live-meter functionality is not lost to a decorative slider.
+    canvas.drawRect(
+      Rect.fromLTWH(
+        trackRect.left,
+        trackRect.top,
+        trackRect.width * gainProgress,
+        trackRect.height,
+      ),
+      Paint()..color = EditorTrackStyle.gainFill,
+    );
     drawLane(laneRect: topLane, rms: frame.rmsL, peak: frame.peakL);
     drawLane(laneRect: bottomLane, rms: frame.rmsR, peak: frame.peakR);
 
@@ -26059,18 +25881,12 @@ class _HeaderGainMeterSliderPainter extends CustomPainter {
     );
     canvas.restore();
 
-    canvas.drawRRect(
-      trackRRect,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.0
-        ..color = Colors.white.withValues(alpha: 0.14),
-    );
   }
 
   @override
   bool shouldRepaint(covariant _HeaderGainMeterSliderPainter oldDelegate) {
     return oldDelegate.frame != frame ||
+        oldDelegate.gainProgress != gainProgress ||
         oldDelegate.visualInset != visualInset ||
         oldDelegate.trackHeight != trackHeight;
   }

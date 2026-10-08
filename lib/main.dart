@@ -3,9 +3,13 @@ import 'dart:async';
 // import 'package:ffmpeg_kit_flutter_full_gpl/ffmpeg_kit.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:mixroom/helpers/app_popup.dart';
+import 'package:mixroom/helpers/app_glass_quality.dart';
+import 'package:mixroom/widgets/system_safe_viewport.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter/services.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
 import 'package:mixroom/config/dev_flags.dart';
 import 'package:mixroom/core/analytics/analytics_service.dart';
@@ -44,13 +48,10 @@ class _BundledLicenseNotice {
   final String? noticeAssetPath;
 }
 
-const List<_BundledLicenseNotice> _bundledLicenseNotices =
-    <_BundledLicenseNotice>[
+const List<_BundledLicenseNotice>
+_bundledLicenseNotices = <_BundledLicenseNotice>[
   _BundledLicenseNotice(
-    packages: <String>[
-      'Basic Pitch',
-      'Spotify AB',
-    ],
+    packages: <String>['Basic Pitch', 'Spotify AB'],
     licenseAssetPath: 'assets/licenses/basic_pitch/LICENSE',
     noticeAssetPath: 'assets/licenses/basic_pitch/NOTICE',
   ),
@@ -62,10 +63,8 @@ const List<_BundledLicenseNotice> _bundledLicenseNotices =
       'Karoryfer Samples',
       'Austin McMahon',
     ],
-    licenseAssetPath:
-        'assets/instruments/Virtuosity-Drums-Mixroom/LICENSE',
-    noticeAssetPath:
-        'assets/instruments/Virtuosity-Drums-Mixroom/NOTICE.md',
+    licenseAssetPath: 'assets/instruments/Virtuosity-Drums-Mixroom/LICENSE',
+    noticeAssetPath: 'assets/instruments/Virtuosity-Drums-Mixroom/NOTICE.md',
   ),
   _BundledLicenseNotice(
     packages: <String>[
@@ -73,10 +72,8 @@ const List<_BundledLicenseNotice> _bundledLicenseNotices =
       'Michael Fischer',
       'Zynthian TR808-fischer',
     ],
-    licenseAssetPath:
-        'assets/instruments/TR808-Fischer-Mixroom/LICENSE',
-    noticeAssetPath:
-        'assets/instruments/TR808-Fischer-Mixroom/NOTICE.md',
+    licenseAssetPath: 'assets/instruments/TR808-Fischer-Mixroom/LICENSE',
+    noticeAssetPath: 'assets/instruments/TR808-Fischer-Mixroom/NOTICE.md',
   ),
   _BundledLicenseNotice(
     packages: <String>[
@@ -90,10 +87,7 @@ const List<_BundledLicenseNotice> _bundledLicenseNotices =
         'assets/instruments/LMMS-Electronic-Drum-Kit-Mixroom/NOTICE.md',
   ),
   _BundledLicenseNotice(
-    packages: <String>[
-      'VSCO 2 CE',
-      'VCSL Upright Piano, Knight',
-    ],
+    packages: <String>['VSCO 2 CE', 'VCSL Upright Piano, Knight'],
     licenseAssetPath: 'assets/instruments/VSCO-2-CE-1.1.0/LICENSE',
     noticeAssetPath: 'assets/instruments/VSCO-2-CE-1.1.0/NOTICE.md',
   ),
@@ -103,10 +97,8 @@ const List<_BundledLicenseNotice> _bundledLicenseNotices =
       'FreePats Spanish Classical Guitar',
       'Roberto, FreePats',
     ],
-    licenseAssetPath:
-        'assets/instruments/FreePats-Spanish-Classical-Guitar-2019-06-18/LICENSE',
-    noticeAssetPath:
-        'assets/instruments/FreePats-Spanish-Classical-Guitar-2019-06-18/NOTICE.md',
+    licenseAssetPath: 'assets/instruments/FreePats-Spanish-Classical-Guitar-2019-06-18/LICENSE',
+    noticeAssetPath: 'assets/instruments/FreePats-Spanish-Classical-Guitar-2019-06-18/NOTICE.md',
   ),
   _BundledLicenseNotice(
     packages: <String>[
@@ -198,15 +190,16 @@ class MyAppState extends State<MyApp> {
         return L10n.resolveSupportedLocale(locale);
       },
       debugShowCheckedModeBanner: false,
+      builder: (context, child) =>
+          MixroomSystemSafeViewport(child: child ?? const SizedBox.shrink()),
       navigatorKey: rootNavKey,
-      navigatorObservers: <NavigatorObserver>[
-        SentryNavigatorObserver(),
-      ],
+      navigatorObservers: <NavigatorObserver>[SentryNavigatorObserver()],
       theme: ThemeData(
         fontFamily: 'Pretendard',
         brightness: Brightness.dark,
-        primaryColor:
-            const Color(0xFF0C1A32), //const Color.fromARGB(255, 98, 98, 98),
+        primaryColor: const Color(
+          0xFF0C1A32,
+        ), //const Color.fromARGB(255, 98, 98, 98),
         scaffoldBackgroundColor: const Color(0xFF0C1A32),
         colorScheme: ColorScheme.fromSeed(
           seedColor: const Color.fromARGB(255, 107, 107, 107),
@@ -221,37 +214,18 @@ class MyAppState extends State<MyApp> {
           style: ElevatedButton.styleFrom(
             backgroundColor: const Color.fromARGB(255, 103, 103, 103),
             foregroundColor: Colors.white,
-            shape:
-                RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-          ),
-        ),
-        snackBarTheme: SnackBarThemeData(
-          behavior: SnackBarBehavior.floating,
-          backgroundColor: const Color(0xFF162641),
-          elevation: 6,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
-            side: BorderSide(
-              color: Colors.white.withOpacity(0.12),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
             ),
           ),
-          insetPadding:
-              const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-          contentTextStyle: const TextStyle(
-            fontFamily: 'Pretendard',
-            fontSize: 15,
-            color: Colors.white,
-            fontWeight: FontWeight.w500,
-          ),
         ),
+        snackBarTheme: kAppSnackBarTheme,
         dialogTheme: DialogThemeData(
           backgroundColor: const Color(0xFF13233D),
           elevation: 14,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(18),
-            side: BorderSide(
-              color: Colors.white.withOpacity(0.12),
-            ),
+            side: BorderSide(color: Colors.white.withOpacity(0.12)),
           ),
           titleTextStyle: const TextStyle(
             fontFamily: 'Pretendard',
@@ -291,21 +265,31 @@ class MyAppState extends State<MyApp> {
           ),
         ),
         textButtonTheme: TextButtonThemeData(
-          style: TextButton.styleFrom(
-            foregroundColor: const Color(0xFFB9D4FF),
-          ),
+          style: TextButton.styleFrom(foregroundColor: const Color(0xFFB9D4FF)),
         ),
 
         textTheme: const TextTheme(
           displayLarge: TextStyle(
-              fontSize: 28, fontWeight: FontWeight.bold, color: Colors.white),
+            fontSize: 28,
+            fontWeight: FontWeight.bold,
+            color: Colors.white,
+          ),
           titleLarge: TextStyle(
-              fontSize: 20, fontWeight: FontWeight.w600, color: Colors.white),
+            fontSize: 20,
+            fontWeight: FontWeight.w600,
+            color: Colors.white,
+          ),
           titleMedium: TextStyle(
-              fontSize: 16, fontWeight: FontWeight.w500, color: Colors.white70),
+            fontSize: 16,
+            fontWeight: FontWeight.w500,
+            color: Colors.white70,
+          ),
           bodyMedium: TextStyle(fontSize: 14, color: Colors.white60),
           labelLarge: TextStyle(
-              fontSize: 14, fontWeight: FontWeight.bold, color: Colors.white),
+            fontSize: 14,
+            fontWeight: FontWeight.bold,
+            color: Colors.white,
+          ),
         ),
       ),
       //****TEMPORARY****
@@ -321,8 +305,9 @@ Timer? _orientationPolicyDebounce;
 
 void _installZeroOffsetPointerGuard() {
   if (_zeroOffsetPointerGuardInstalled) return;
-  GestureBinding.instance.pointerRouter
-      .addGlobalRoute(_absorbZeroOffsetPointerEvent);
+  GestureBinding.instance.pointerRouter.addGlobalRoute(
+    _absorbZeroOffsetPointerEvent,
+  );
   _zeroOffsetPointerGuardInstalled = true;
 }
 
@@ -351,10 +336,7 @@ void _installOrientationPolicyObserver() {
   _orientationPolicyObserverInstalled = true;
 }
 
-Future<void> _runStartupStep(
-  String name,
-  Future<void> Function() step,
-) async {
+Future<void> _runStartupStep(String name, Future<void> Function() step) async {
   try {
     await step();
   } catch (error, stackTrace) {
@@ -372,6 +354,11 @@ Future<void> _runStartupStep(
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  await _runStartupStep(
+    'liquid_glass.initialize',
+    LiquidGlassWidgets.initialize,
+  );
 
   // TEMP FIX FOR IOS 26 IPAD
   _installZeroOffsetPointerGuard();
@@ -410,45 +397,44 @@ void main() async {
 
   PlatformDispatcher.instance.onError = (error, stack) {
     unawaited(
-      CrashReportingService.instance.captureException(
-        error,
-        stackTrace: stack,
-      ),
+      CrashReportingService.instance.captureException(error, stackTrace: stack),
     );
     return true;
   };
 
   runApp(
-    MultiProvider(
-      providers: [
-        ChangeNotifierProvider(create: (context) => LocaleProvider()),
-        ChangeNotifierProvider(create: (context) => AuthService()),
-        ChangeNotifierProxyProvider<AuthService, AppUserService>(
-          create: (_) => AppUserService(),
-          update: (_, auth, service) {
-            final next = service ?? AppUserService();
-            next.bindAuth(auth);
-            return next;
-          },
-        ),
-        ChangeNotifierProxyProvider<AuthService, EntitlementService>(
-          create: (_) => EntitlementService(),
-          update: (_, auth, service) {
-            final next = service ?? EntitlementService();
-            next.bindAuth(auth);
-            return next;
-          },
-        ),
-        ChangeNotifierProxyProvider<EntitlementService, IapService>(
-          create: (_) => IapService(),
-          update: (_, entitlementService, service) {
-            final next = service ?? IapService();
-            next.bindEntitlementService(entitlementService);
-            return next;
-          },
-        ),
-      ],
-      child: const MyApp(),
+    AppGlassQualityScope(
+      child: MultiProvider(
+        providers: [
+          ChangeNotifierProvider(create: (context) => LocaleProvider()),
+          ChangeNotifierProvider(create: (context) => AuthService()),
+          ChangeNotifierProxyProvider<AuthService, AppUserService>(
+            create: (_) => AppUserService(),
+            update: (_, auth, service) {
+              final next = service ?? AppUserService();
+              next.bindAuth(auth);
+              return next;
+            },
+          ),
+          ChangeNotifierProxyProvider<AuthService, EntitlementService>(
+            create: (_) => EntitlementService(),
+            update: (_, auth, service) {
+              final next = service ?? EntitlementService();
+              next.bindAuth(auth);
+              return next;
+            },
+          ),
+          ChangeNotifierProxyProvider<EntitlementService, IapService>(
+            create: (_) => IapService(),
+            update: (_, entitlementService, service) {
+              final next = service ?? IapService();
+              next.bindEntitlementService(entitlementService);
+              return next;
+            },
+          ),
+        ],
+        child: const MyApp(),
+      ),
     ),
   );
 

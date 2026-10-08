@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'support/control_finders.dart';
 import 'package:mixroom/l10n/l10n.dart';
 import 'package:mixroom/widgets/ai_v3_clarification_options.dart';
 
@@ -269,7 +270,7 @@ void main() {
             ),
           );
           expect(field.decoration?.hintText, localeCase.describe);
-          expect(find.byTooltip(localeCase.send), findsOneWidget);
+          expect(controlWithLabel(localeCase.send), findsOneWidget);
           expect(find.bySemanticsLabel(localeCase.send), findsAtLeast(1));
         } finally {
           semantics.dispose();

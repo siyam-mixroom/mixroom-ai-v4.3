@@ -1,78 +1,222 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:mixroom/l10n/l10n.dart';
 import 'package:mixroom/widgets/app_shell_figma.dart';
 
 enum AppPopupTone { info, success, warning, error }
 
+const kAppSnackBarTheme = SnackBarThemeData(
+  behavior: SnackBarBehavior.floating,
+  backgroundColor: Colors.transparent,
+  elevation: 0,
+  showCloseIcon: false,
+  shape: RoundedRectangleBorder(),
+  insetPadding: EdgeInsets.fromLTRB(16, 0, 16, 16),
+  contentTextStyle: kMixroomFeedbackBodyStyle,
+);
+
+/// Shared notice body; callers retain their own duration and dock placement.
+class AppSnackBarContent extends StatelessWidget {
+  const AppSnackBarContent({
+    super.key,
+    required this.message,
+    required this.onClose,
+    this.tone = AppPopupTone.info,
+  });
+
+  final String message;
+  final VoidCallback onClose;
+  final AppPopupTone tone;
+
+  @override
+  Widget build(BuildContext context) =>
+      _AppToastBody(content: Text(message), tone: tone, onClose: onClose);
+}
+
+/// Shared presentation for both message helpers and queued/action snackbars.
+/// ScaffoldMessenger still owns timing, replacement, swipe and route behavior.
+SnackBar buildAppSnackBar({
+  Key? key,
+  required Widget content,
+  Duration duration = const Duration(seconds: 4),
+  AppPopupTone tone = AppPopupTone.info,
+  SnackBarAction? action,
+  EdgeInsetsGeometry? margin,
+  bool? persist,
+  VoidCallback? onVisible,
+  DismissDirection? dismissDirection,
+}) => SnackBar(
+  key: key,
+  behavior: SnackBarBehavior.floating,
+  backgroundColor: Colors.transparent,
+  elevation: 0,
+  padding: EdgeInsets.zero,
+  shape: const RoundedRectangleBorder(),
+  showCloseIcon: false,
+  margin: margin,
+  duration: duration,
+  persist: persist ?? action != null,
+  onVisible: onVisible,
+  dismissDirection: dismissDirection,
+  content: content is AppSnackBarContent && action == null
+      ? content
+      : Builder(
+          builder: (context) => _AppToastBody(
+            content: content,
+            tone: tone,
+            action: action,
+            onClose: ScaffoldMessenger.of(context).hideCurrentSnackBar,
+          ),
+        ),
+);
+
+class _AppToastBody extends StatelessWidget {
+  const _AppToastBody({
+    required this.content,
+    required this.tone,
+    required this.onClose,
+    this.action,
+  });
+  final Widget content;
+  final AppPopupTone tone;
+  final VoidCallback onClose;
+  final SnackBarAction? action;
+
+  @override
+  Widget build(BuildContext context) {
+    final (icon, color) = switch (tone) {
+      AppPopupTone.success => (
+        Icons.check_circle_outline,
+        const Color(0xFF5EFF87),
+      ),
+      AppPopupTone.warning => (
+        Icons.warning_amber_rounded,
+        const Color(0xFFFFE57F),
+      ),
+      AppPopupTone.error => (Icons.error_outline, const Color(0xFFF3A1A1)),
+      AppPopupTone.info => (Icons.info_outline, const Color(0xFF7FC8FF)),
+    };
+    return Center(
+      heightFactor: 1,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxWidth: 420,
+          maxHeight: math.min(
+            320,
+            math.max(
+              64,
+              (MediaQuery.sizeOf(context).height -
+                      MediaQuery.viewInsetsOf(context).bottom -
+                      MediaQuery.paddingOf(context).vertical) /
+                  2,
+            ),
+          ),
+        ),
+        child: Semantics(
+          liveRegion: true,
+          child: MixroomFeedbackSurface(
+            padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(
+                  child: Row(
+                    children: [
+                      ExcludeSemantics(
+                        child: Icon(icon, size: 18, color: color),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: ScrollConfiguration(
+                          behavior: ScrollConfiguration.of(context)
+                              .copyWith(scrollbars: false),
+                          child: SingleChildScrollView(
+                            primary: false,
+                            child: DefaultTextStyle.merge(
+                              style: kMixroomFeedbackBodyStyle,
+                              child: content,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      TooltipVisibility(
+                        visible: false,
+                        child: MergeSemantics(
+                          child: Semantics(
+                            tooltip: MaterialLocalizations.of(context)
+                                .closeButtonTooltip,
+                            child: IconButton(
+                              tooltip: MaterialLocalizations.of(context)
+                                  .closeButtonTooltip,
+                              constraints: const BoxConstraints(
+                                minWidth: 44,
+                                minHeight: 44,
+                              ),
+                              onPressed: onClose,
+                              icon: const Icon(
+                                Icons.close_rounded,
+                                size: 20,
+                                color: Color(0xFFF4F4F4),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (action != null)
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: Theme(
+                      data: Theme.of(context).copyWith(
+                        snackBarTheme: SnackBarTheme.of(context)
+                            .copyWith(actionTextColor: const Color(0xFFF4F4F4)),
+                      ),
+                      child: action!,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 void showAppSnackBar(
   BuildContext context,
   String message, {
   AppPopupTone tone = AppPopupTone.info,
   Duration duration = const Duration(seconds: 3),
+  double bottomClearance = 0,
 }) {
   if (!context.mounted) return;
   final messenger = ScaffoldMessenger.of(context);
-  final colors = Theme.of(context).colorScheme;
   final localizedMessage = L10n.translate(context, message);
-
-  IconData icon;
-  Color stripe;
-  switch (tone) {
-    case AppPopupTone.success:
-      icon = Icons.check_circle_outline;
-      stripe = Colors.greenAccent.shade400;
-      break;
-    case AppPopupTone.warning:
-      icon = Icons.warning_amber_rounded;
-      stripe = Colors.amber.shade300;
-      break;
-    case AppPopupTone.error:
-      icon = Icons.error_outline;
-      stripe = Colors.redAccent.shade200;
-      break;
-    case AppPopupTone.info:
-      icon = Icons.info_outline;
-      stripe = colors.primary;
-      break;
-  }
+  final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+  final clearance = math.max(
+    mixroomShellBottomPadding(context) + 16,
+    bottomClearance + 12,
+  );
+  final resizesForKeyboard =
+      Scaffold.maybeOf(context)?.widget.resizeToAvoidBottomInset != false;
+  final bottomMargin = resizesForKeyboard
+      ? math.max(16.0, clearance - keyboard)
+      : math.max(clearance, keyboard > 0 ? keyboard + 16 : 16.0);
 
   messenger.hideCurrentSnackBar();
   messenger.showSnackBar(
-    SnackBar(
-      behavior: SnackBarBehavior.floating,
-      backgroundColor: const Color.fromRGBO(50, 58, 70, 0.96),
-      elevation: 0,
-      showCloseIcon: true,
-      closeIconColor: const Color(0xFFF4F4F4),
-      margin: EdgeInsets.fromLTRB(
-        16,
-        0,
-        16,
-        mixroomShellBottomPadding(context) + 16,
-      ),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: BorderSide(color: Colors.white.withValues(alpha: 0.14)),
-      ),
+    buildAppSnackBar(
+      margin: EdgeInsets.fromLTRB(16, 0, 16, bottomMargin),
       duration: duration,
-      content: Row(
-        children: [
-          Icon(icon, size: 18, color: stripe),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              localizedMessage,
-              style: const TextStyle(
-                fontFamily: 'Pretendard',
-                color: Color(0xFFF4F4F4),
-                fontSize: 13.5,
-                fontWeight: FontWeight.w500,
-                height: 1.2,
-                letterSpacing: -0.05,
-              ),
-            ),
-          ),
-        ],
+      content: AppSnackBarContent(
+        message: localizedMessage,
+        tone: tone,
+        onClose: messenger.hideCurrentSnackBar,
       ),
     ),
   );
@@ -85,7 +229,7 @@ Future<void> showAppMessageDialog({
   String buttonLabel = 'OK',
   IconData icon = Icons.info_outline,
 }) {
-  return showDialog<void>(
+  return showMixroomFeedbackDialog<void>(
     context: context,
     barrierColor: Colors.black.withValues(alpha: 0.58),
     builder: (dialogContext) {
@@ -120,7 +264,7 @@ Future<void> showAppMessageDialog({
                       color: Color(0xFFF4F4F4),
                       fontSize: 18,
                       height: 1.18,
-                      fontWeight: FontWeight.w800,
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
                 ),
@@ -132,9 +276,9 @@ Future<void> showAppMessageDialog({
               style: TextStyle(
                 fontFamily: 'Pretendard',
                 color: Colors.white.withValues(alpha: 0.82),
-                fontSize: 13.5,
-                height: 1.36,
-                fontWeight: FontWeight.w500,
+                fontSize: 14,
+                height: 1.4,
+                fontWeight: FontWeight.w400,
               ),
             ),
             const SizedBox(height: 18),
@@ -166,10 +310,10 @@ Future<void> showAppUpgradeDialog({
   VoidCallback? onUpgrade,
 }) async {
   if (!context.mounted) return;
-  final action = await showDialog<bool>(
+  final action = await showMixroomFeedbackDialog<bool>(
     context: context,
     barrierColor: Colors.black.withValues(alpha: 0.58),
-    builder: (_) {
+    builder: (dialogContext) {
       return MixroomShellDialog(
         maxWidth: 390,
         padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
@@ -200,7 +344,7 @@ Future<void> showAppUpgradeDialog({
                       fontFamily: 'Pretendard',
                       color: Color(0xFFF4F4F4),
                       fontSize: 18,
-                      fontWeight: FontWeight.w800,
+                      fontWeight: FontWeight.w600,
                       height: 1.18,
                     ),
                   ),
@@ -213,9 +357,9 @@ Future<void> showAppUpgradeDialog({
               style: TextStyle(
                 fontFamily: 'Pretendard',
                 color: Colors.white.withValues(alpha: 0.82),
-                fontSize: 13.5,
-                fontWeight: FontWeight.w500,
-                height: 1.36,
+                fontSize: 14,
+                fontWeight: FontWeight.w400,
+                height: 1.4,
               ),
             ),
             const SizedBox(height: 18),
@@ -224,7 +368,7 @@ Future<void> showAppUpgradeDialog({
                 Expanded(
                   child: MixroomShellDialogButton(
                     label: L10n.translate(context, secondaryLabel),
-                    onPressed: () => Navigator.of(context).pop(false),
+                    onPressed: () => Navigator.of(dialogContext).pop(false),
                   ),
                 ),
                 const SizedBox(width: 10),
@@ -232,7 +376,7 @@ Future<void> showAppUpgradeDialog({
                   child: MixroomShellDialogButton(
                     label: L10n.translate(context, primaryLabel),
                     accent: true,
-                    onPressed: () => Navigator.of(context).pop(true),
+                    onPressed: () => Navigator.of(dialogContext).pop(true),
                   ),
                 ),
               ],
@@ -260,7 +404,7 @@ Future<bool> showAppConfirmDialog({
   if (!context.mounted) return false;
   final titleText = localizeText ? L10n.translate(context, title) : title;
   final messageText = localizeText ? L10n.translate(context, message) : message;
-  final action = await showDialog<bool>(
+  final action = await showMixroomFeedbackDialog<bool>(
     context: context,
     barrierDismissible: barrierDismissible,
     barrierColor: Colors.black.withValues(alpha: 0.58),
@@ -295,7 +439,7 @@ Future<bool> showAppConfirmDialog({
                       fontFamily: 'Pretendard',
                       color: Color(0xFFF4F4F4),
                       fontSize: 18,
-                      fontWeight: FontWeight.w800,
+                      fontWeight: FontWeight.w600,
                       height: 1.18,
                     ),
                   ),
@@ -308,9 +452,9 @@ Future<bool> showAppConfirmDialog({
               style: TextStyle(
                 fontFamily: 'Pretendard',
                 color: Colors.white.withValues(alpha: 0.82),
-                fontSize: 13.5,
-                fontWeight: FontWeight.w500,
-                height: 1.36,
+                fontSize: 14,
+                fontWeight: FontWeight.w400,
+                height: 1.4,
               ),
             ),
             const SizedBox(height: 18),
