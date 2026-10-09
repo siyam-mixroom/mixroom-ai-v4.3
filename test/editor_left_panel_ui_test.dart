@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
-import 'package:mixroom/helpers/tablet_daw_panel_layout.dart';
 import 'package:mixroom/widgets/editor_left_panel_ui.dart';
 
 void main() {
@@ -39,14 +38,12 @@ void main() {
     }
     expect(tester.takeException(), isNull);
   });
-  testWidgets('scrollbar has equal visualizer and playhead edge gaps', (
+  testWidgets('scrollbar has balanced lane padding and clears the loop ruler', (
     tester,
   ) async {
     const visualizerBottom = 60.0;
     const timelineTop =
-        visualizerBottom +
-        TabletDawPanelLayout.topBarTabletBottomInset +
-        EditorTimelineScrollbar.toolbarReservedGap;
+        visualizerBottom + EditorTimelineScrollbar.desktopLaneHeight;
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -93,8 +90,13 @@ void main() {
     final playhead = tester.getRect(
       find.byKey(const ValueKey('spacing-playhead')),
     );
-    expect(bar.top - visualizer.bottom, 14);
-    expect(playhead.top - bar.bottom, bar.top - visualizer.bottom);
+    expect(bar.top - visualizer.bottom, 6);
+    expect(timelineTop - bar.bottom, 6);
+    expect(
+      playhead.top - bar.bottom,
+      EditorTimelineScrollbar.playheadClearance,
+    );
+    expect(bar.bottom, lessThan(timelineTop));
     expect(tester.takeException(), isNull);
   });
   testWidgets('scrollbar drag target does not intercept the playhead', (
@@ -161,7 +163,7 @@ void main() {
   });
 
   testWidgets(
-    'horizontal scrollbar aligns with tempo and export just below the toolbar boundary',
+    'horizontal scrollbar aligns with tempo and export inside its separate lane',
     (tester) async {
       for (final active in [false, true]) {
         for (final thumbWidth in [36.0, 120.0]) {
@@ -203,14 +205,14 @@ void main() {
           );
           expect(tester.getSize(track), const Size(502, 10));
           expect(tester.getSize(thumb), Size(thumbWidth, 10));
-          expect(tester.getRect(track).top, 74);
-          expect(tester.getCenter(track).dy, 79);
-          expect(tester.getCenter(thumb).dy, 79);
+          expect(tester.getRect(track).top, 56);
+          expect(tester.getCenter(track).dy, 61);
+          expect(tester.getCenter(thumb).dy, 61);
           expect(
             72 +
                 EditorTimelineScrollbar.rulerPlayheadTopInset -
                 tester.getRect(track).bottom,
-            EditorTimelineScrollbar.visualizerClearance,
+            EditorTimelineScrollbar.playheadClearance,
           );
           expect(
             tester.getRect(find.byType(EditorTimelineScrollbar)).bottom,
@@ -221,10 +223,10 @@ void main() {
           expect(tester.getRect(thumb).left, 282);
           expect(tester.getRect(track).left, 282);
           expect(tester.getRect(track).right, 784);
-          expect(tester.getRect(find.byType(EditorTimelineScrollbar)).top, 74);
+          expect(tester.getRect(find.byType(EditorTimelineScrollbar)).top, 50);
           expect(
-            tester.getRect(find.byType(EditorTimelineScrollbar)).top,
-            greaterThan(72),
+            tester.getRect(find.byType(EditorTimelineScrollbar)).bottom,
+            72,
           );
           expect(tester.getSize(start), const Size(10, 10));
           expect(tester.getSize(end), const Size(10, 10));
@@ -269,7 +271,7 @@ void main() {
                 left: 0,
                 right: 0,
                 top: 0,
-                height: 72,
+                height: 72 - EditorTimelineScrollbar.desktopLaneHeight,
                 child: GestureDetector(
                   behavior: HitTestBehavior.opaque,
                   onHorizontalDragUpdate: (_) => toolbarDrags++,

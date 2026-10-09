@@ -28,6 +28,9 @@ class TabletDawPanelLayout {
   static const double topBarTabletBottomInset = 6.0;
   static const double tabletRulerHeight = 40.0;
   static const double desktopEditingToolsRowHeight = 35.5;
+  // Desktop loop editing owns a strip inside the existing compact ruler.
+  // Keep this shared so its marker and the editing-tools row stay aligned.
+  static const double desktopLoopStripHeight = 16.0;
   static const double verticalScrollbarTopInset = 10.0;
   static const double trackContentTopInset = verticalScrollbarTopInset;
   // Preserve the scrollbar-side clearance independently of the row height.

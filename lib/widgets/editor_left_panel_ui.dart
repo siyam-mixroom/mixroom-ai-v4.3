@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:mixroom/helpers/tablet_daw_panel_layout.dart';
+import 'package:mixroom/helpers/timeline_scrollbar_lane.dart';
 
 /// Rectangle 150 in the tablet editor (349:48179), rotated into screen space.
 abstract final class EditorLeftPanelStyle {
@@ -219,20 +220,18 @@ class EditorTimelineScrollbar extends StatelessWidget {
   // AppKit expands the native titlebar host to contain the traffic lights.
   static const toolbarClearance = 2.0;
   static const toolbarReservedGap = 6.0;
-  static const visualTopInset = 0.0;
-  // Mirror the visible gap above the scrollbar without moving its drag target
-  // into the native window-drag area or changing the tracks' top clearance.
-  static const visualizerClearance =
-      TabletDawPanelLayout.topBarTabletBottomInset +
-      toolbarReservedGap +
-      toolbarClearance +
-      visualTopInset;
-  static const playheadClearance = visualizerClearance;
+  static const laneVerticalPadding = 6.0;
+  static const desktopLaneHeight = visualHeight + laneVerticalPadding * 2;
+  static const visualizerClearance = laneVerticalPadding;
+  // Preserve the marker's established position below the desktop loop strip.
+  // The scrollbar now lives entirely above the ruler, not inside that strip.
   static const rulerPlayheadTopInset =
-      toolbarClearance + visualTopInset + visualHeight + playheadClearance;
+      TabletDawPanelLayout.desktopLoopStripHeight + 2.0;
+  static const playheadClearance =
+      laneVerticalPadding + rulerPlayheadTopInset;
   // Do not let invisible drag padding intercept the ruler/playhead below it.
   static double overlayHitHeight(double requestedHeight) => requestedHeight
-      .clamp(visualHeight, rulerPlayheadTopInset - toolbarClearance)
+      .clamp(visualHeight, desktopLaneHeight)
       .toDouble();
   static const endPadding = 10.0;
   static const trailingPadding = 16.0;
@@ -241,7 +240,10 @@ class EditorTimelineScrollbar extends StatelessWidget {
   // Preserve the original subdued horizontal track on the black ruler.
   static const trackColor = EditorLeftPanelScrollbar.trackColor;
   static double overlayTop(double timelineTop, {double hitHeight = 22}) =>
-      timelineTop + toolbarClearance;
+      resolveTimelineScrollbarLane(
+        timelineTop: timelineTop,
+        clearGapAboveTimeline: desktopLaneHeight,
+      ).top;
 
   final double thumbLeft;
   final double thumbWidth;
@@ -252,7 +254,7 @@ class EditorTimelineScrollbar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const top = visualTopInset;
+    final top = (hitHeight - visualHeight).clamp(0.0, double.infinity) / 2;
     return SizedBox(
       height: hitHeight,
       child: Stack(

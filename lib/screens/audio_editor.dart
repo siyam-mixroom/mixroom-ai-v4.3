@@ -4349,6 +4349,8 @@ const String _kDesktopPanelPitchLab = 'pitch_lab';
 const String _kDesktopPanelCaptureDeck = 'capture_deck';
 const double _kPianoRollDesktopDragHandleHeight = 42.0;
 const double _kPianoRollDesktopDragHandleRightInset = 320.0;
+// The compact header's Close target must not sit under the corner handle.
+const double _kPianoRollDesktopResizeCornerHandleSize = 20.0;
 const double _kPitchLabDesktopDragHandleHeight = 48.0;
 const double _kPitchLabDesktopDragHandleRightInset = 148.0;
 const List<BoxShadow> _kFloatingEditorWindowShadows = <BoxShadow>[
@@ -42759,7 +42761,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           _tabletDesktopTopBarContentHeight +
           TabletDawPanelLayout.topBarTabletBottomInset +
           (PlatformCapabilities.current.isDesktop
-              ? _kDesktopTimelineScrollbarReservedGap
+              ? EditorTimelineScrollbar.desktopLaneHeight -
+                  TabletDawPanelLayout.topBarTabletBottomInset
               : 0.0);
     }
     return layoutSpec.topBarPadding.vertical +
@@ -42774,8 +42777,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   /// place a loop at the same time.
   double get _timelineScrollbarClearGap {
     if (!PlatformCapabilities.current.isDesktop) return 0.0;
-    return TabletDawPanelLayout.topBarTabletBottomInset +
-        _kDesktopTimelineScrollbarReservedGap;
+    return EditorTimelineScrollbar.desktopLaneHeight;
   }
 
   Widget _buildTimelineHorizontalScrollbarOverlay({
@@ -42973,249 +42975,258 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       return const SizedBox.shrink();
     }
 
-    final mediaSize = MediaQuery.sizeOf(overlayContext);
-    final desktopEdgeInset = PlatformCapabilities.current.isDesktop ? 8.0 : 0.0;
-    final horizontalInset = math.max(
-      _kOverlayPanelHorizontalInset,
-      desktopEdgeInset,
-    );
-    final samplePanelBottom = _desktopBottomPanelInset(chatLift: keyboardLift);
-    final collapsedTop = math.max(
-      _kSamplePanelExpandedTop + 24.0,
-      mediaSize.height * _kSamplePanelCollapsedTopFactor,
-    );
-    final maxPanelTop = math.max(
-      _kSamplePanelExpandedTop,
-      mediaSize.height - samplePanelBottom - 120.0,
-    );
-    final desiredPanelTop = _sampleBrowserExpanded
-        ? _kSamplePanelExpandedTop
-        : collapsedTop;
-    final samplePanelTop = desiredPanelTop
-        .clamp(_kSamplePanelExpandedTop, maxPanelTop)
-        .toDouble();
-    final desktopAvailableRect = Rect.fromLTWH(
-      horizontalInset,
-      desktopEdgeInset,
-      math.max(1.0, mediaSize.width - (horizontalInset * 2)),
-      math.max(320.0, mediaSize.height - (desktopEdgeInset * 2)),
-    );
+    // These windows live below the macOS title strip. Use their actual host
+    // constraints, not the full-window MediaQuery, to keep the bottom corners
+    // and resize handles reachable after the app window is made smaller.
+    return LayoutBuilder(builder: (context, constraints) {
+      final mediaSize = PlatformCapabilities.current.isDesktop
+          ? constraints.biggest
+          : MediaQuery.sizeOf(overlayContext);
+      final desktopEdgeInset = PlatformCapabilities.current.isDesktop ? 8.0 : 0.0;
+      final horizontalInset = math.max(
+        _kOverlayPanelHorizontalInset,
+        desktopEdgeInset,
+      );
+      final samplePanelBottom = _desktopBottomPanelInset(chatLift: keyboardLift);
+      final collapsedTop = math.max(
+        _kSamplePanelExpandedTop + 24.0,
+        mediaSize.height * _kSamplePanelCollapsedTopFactor,
+      );
+      final maxPanelTop = math.max(
+        _kSamplePanelExpandedTop,
+        mediaSize.height - samplePanelBottom - 120.0,
+      );
+      final desiredPanelTop = _sampleBrowserExpanded
+          ? _kSamplePanelExpandedTop
+          : collapsedTop;
+      final samplePanelTop = desiredPanelTop
+          .clamp(_kSamplePanelExpandedTop, maxPanelTop)
+          .toDouble();
+      final desktopAvailableRect = Rect.fromLTWH(
+        horizontalInset,
+        desktopEdgeInset,
+        math.max(1.0, mediaSize.width - (horizontalInset * 2)),
+        math.max(320.0, mediaSize.height - (desktopEdgeInset * 2)),
+      );
 
-    return Stack(
-      clipBehavior: Clip.none,
-      children: [
-        if (_sampleBrowserVisible)
-          PlatformCapabilities.current.isDesktop
-              ? DesktopPanelShell(
-                  availableBounds: desktopAvailableRect,
-                  layout: _desktopWindowLayoutFor(_kDesktopPanelSampleBrowser),
-                  fullscreen: _sampleBrowserExpanded,
-                  onFullscreenChanged: (expanded) {
-                    setState(() {
-                      _sampleBrowserExpanded = expanded;
-                    });
-                  },
-                  onLayoutChanged: (layout) {
-                    _updateDesktopWindowLayout(
-                      _kDesktopPanelSampleBrowser,
-                      layout,
-                    );
-                  },
-                  onResetLayout: () {
-                    _resetDesktopWindowLayout(_kDesktopPanelSampleBrowser);
-                  },
-                  topContextMenuHeight: 52,
-                  dragHandleHeight: 52,
-                  dragHandleRightInset: 190,
-                  outerShadows: _kFloatingEditorWindowShadows,
-                  minWidth: 360,
-                  minHeight: 320,
-                  ignoringPointers: _sampleDragActive,
-                  ignoringPointersListenable: _sampleDragPassThrough,
-                  child: SampleBrowserPanel(
-                    rootFolders: _sampleBrowserRoots,
-                    fixedRootFolders: _fixedSampleBrowserRootFolders,
-                    auditioningPath: _auditioningSamplePath,
-                    onAuditionTap: _auditionSampleFile,
-                    onInsertSample: _insertSampleFromFileBrowser,
-                    onAddFolder: _addSampleBrowserRootFolder,
-                    onRemoveFolder: _removeSampleBrowserRoot,
-                    resolveDuration: _resolveSampleDuration,
-                    previewPositionStream: _samplePreviewPlayer.positionStream,
-                    previewDurationStream: _samplePreviewPlayer.durationStream,
-                    previewPlaying: _samplePreviewPlaying,
-                    onPreviewSeek: (pos) => _samplePreviewPlayer.seek(pos),
-                    onOpenSystemSettings: _openAppPermissionsSettings,
-                    onDragActivityChanged: _setSampleDragActive,
-                    initialViewState: _sampleBrowserViewState,
-                    onViewStateChanged: _updateSampleBrowserViewState,
-                    onClose: () {
-                      unawaited(_closeSampleBrowser());
-                    },
-                    expanded: _sampleBrowserExpanded,
-                    onExpandedChanged: (expanded) {
+      return Stack(
+        clipBehavior: Clip.none,
+        children: [
+          if (_sampleBrowserVisible)
+            PlatformCapabilities.current.isDesktop
+                ? DesktopPanelShell(
+                    availableBounds: desktopAvailableRect,
+                    layout: _desktopWindowLayoutFor(_kDesktopPanelSampleBrowser),
+                    fullscreen: _sampleBrowserExpanded,
+                    onFullscreenChanged: (expanded) {
                       setState(() {
                         _sampleBrowserExpanded = expanded;
                       });
                     },
+                    onLayoutChanged: (layout) {
+                      _updateDesktopWindowLayout(
+                        _kDesktopPanelSampleBrowser,
+                        layout,
+                      );
+                    },
+                    onResetLayout: () {
+                      _resetDesktopWindowLayout(_kDesktopPanelSampleBrowser);
+                    },
+                    topContextMenuHeight: 52,
+                    dragHandleHeight: 52,
+                    dragHandleRightInset: 190,
+                    outerShadows: _kFloatingEditorWindowShadows,
+                    minWidth: 360,
+                    minHeight: 320,
+                    ignoringPointers: _sampleDragActive,
+                    ignoringPointersListenable: _sampleDragPassThrough,
+                    child: SampleBrowserPanel(
+                      rootFolders: _sampleBrowserRoots,
+                      fixedRootFolders: _fixedSampleBrowserRootFolders,
+                      auditioningPath: _auditioningSamplePath,
+                      onAuditionTap: _auditionSampleFile,
+                      onInsertSample: _insertSampleFromFileBrowser,
+                      onAddFolder: _addSampleBrowserRootFolder,
+                      onRemoveFolder: _removeSampleBrowserRoot,
+                      resolveDuration: _resolveSampleDuration,
+                      previewPositionStream: _samplePreviewPlayer.positionStream,
+                      previewDurationStream: _samplePreviewPlayer.durationStream,
+                      previewPlaying: _samplePreviewPlaying,
+                      onPreviewSeek: (pos) => _samplePreviewPlayer.seek(pos),
+                      onOpenSystemSettings: _openAppPermissionsSettings,
+                      onDragActivityChanged: _setSampleDragActive,
+                      initialViewState: _sampleBrowserViewState,
+                      onViewStateChanged: _updateSampleBrowserViewState,
+                      onClose: () {
+                        unawaited(_closeSampleBrowser());
+                      },
+                      expanded: _sampleBrowserExpanded,
+                      onExpandedChanged: (expanded) {
+                        setState(() {
+                          _sampleBrowserExpanded = expanded;
+                        });
+                      },
+                    ),
+                  )
+                : _buildMobileOverlayWindow(
+                    top: _sampleBrowserExpanded ? 0.0 : samplePanelTop,
+                    bottom: _sampleBrowserExpanded ? 0.0 : samplePanelBottom,
+                    boxShadow: _kFloatingEditorWindowShadows,
+                    ignoringPointers: _sampleDragActive,
+                    ignoringPointersListenable: _sampleDragPassThrough,
+                    retractForSampleDrag: true,
+                    child: SampleBrowserPanel(
+                      rootFolders: _sampleBrowserRoots,
+                      fixedRootFolders: _fixedSampleBrowserRootFolders,
+                      auditioningPath: _auditioningSamplePath,
+                      onAuditionTap: _auditionSampleFile,
+                      onInsertSample: _insertSampleFromFileBrowser,
+                      onAddFolder: _addSampleBrowserRootFolder,
+                      onRemoveFolder: _removeSampleBrowserRoot,
+                      resolveDuration: _resolveSampleDuration,
+                      previewPositionStream: _samplePreviewPlayer.positionStream,
+                      previewDurationStream: _samplePreviewPlayer.durationStream,
+                      previewPlaying: _samplePreviewPlaying,
+                      onPreviewSeek: (pos) => _samplePreviewPlayer.seek(pos),
+                      onOpenSystemSettings: _openAppPermissionsSettings,
+                      onDragActivityChanged: _setSampleDragActive,
+                      initialViewState: _sampleBrowserViewState,
+                      onViewStateChanged: _updateSampleBrowserViewState,
+                      onClose: () {
+                        unawaited(_closeSampleBrowser());
+                      },
+                      expanded: _sampleBrowserExpanded,
+                      onExpandedChanged: (expanded) {
+                        setState(() {
+                          _sampleBrowserExpanded = expanded;
+                        });
+                      },
+                    ),
                   ),
-                )
-              : _buildMobileOverlayWindow(
-                  top: _sampleBrowserExpanded ? 0.0 : samplePanelTop,
-                  bottom: _sampleBrowserExpanded ? 0.0 : samplePanelBottom,
+          if (_showPianoRoll && usesTabletDawLayout)
+            Builder(
+              builder: (panelContext) {
+                final idx = _activeMidiClipEditorIndex();
+                if (idx < 0 || idx >= _audioTracks.length) {
+                  return const SizedBox.shrink();
+                }
+                final clip = _audioTracks[idx];
+                if (!clip.isMidi) {
+                  return const SizedBox.shrink();
+                }
+
+                final midiPanelBottom = _desktopBottomPanelInset(chatLift: 0.0);
+                const midiExpandedTop = _kSamplePanelExpandedTop;
+                final midiCollapsedTop = math.max(
+                  midiExpandedTop + 24.0,
+                  mediaSize.height * _kSamplePanelCollapsedTopFactor,
+                );
+                final midiMaxPanelTop = math.max(
+                  midiExpandedTop,
+                  mediaSize.height - midiPanelBottom - 120.0,
+                );
+                final midiDesiredPanelTop = _pianoRollFullscreen
+                    ? midiExpandedTop
+                    : midiCollapsedTop;
+                final midiPanelTop = midiDesiredPanelTop
+                    .clamp(midiExpandedTop, midiMaxPanelTop)
+                    .toDouble();
+
+                final pianoRollChild = Halo(
+                  highlighter: _mixHighlighter,
+                  haloKey: const HaloKey('tutorial:piano_roll'),
+                  borderRadius: BorderRadius.circular(18),
+                  child: PianoRollEditor(
+                    key: ValueKey<int>(
+                      clip.engineClipId >= 0 ? clip.engineClipId : idx,
+                    ),
+                    clip: clip,
+                    initialTab: _pianoRollRequestedTab,
+                    tabRequestRevision: _pianoRollTabRequestRevision,
+                    availableInstruments: _instrumentCatalogForCurrentPlan(
+                      _uiInstrumentCatalog(),
+                    ),
+                    bpm: _tempo,
+                    projectPlayheadListenable: _transportClock,
+                    isPlaying: _isPlaying,
+                    beatsPerBar: _timeSignatureNumerator,
+                    beatUnit: _timeSignatureDenominator,
+                    magnetEnabled: _timelineMagnetEnabled,
+                    gridMode: _timelineGridMode,
+                    fixedQuantizeDivisionsPerBar:
+                        _timelineFixedQuantizeDivisionsPerBar,
+                    onEffectiveGridResolutionChanged:
+                        _handlePianoRollGridResolutionChanged,
+                    fullscreen: _pianoRollFullscreen,
+                    isRecording: _isMidiClipRecordingForEditor(idx, clip),
+                    onFullscreenChanged: (v) {
+                      setState(() => _pianoRollFullscreen = v);
+                      _syncMeterPollingForVisibility();
+                    },
+                    onClose: _closeMidiClipEditor,
+                    onCommit: _commitMidiClipFromPianoRoll,
+                    onScrubRequested: _scrubProjectTransport,
+                    onPreviewNote: _previewPianoRollNote,
+                    onKeyboardNoteDown: _handlePianoRollKeyboardNoteDown,
+                    onKeyboardNoteUp: _handlePianoRollKeyboardNoteUp,
+                    resolvePlayablePitches: _playableMidiPitchesForInstrument,
+                    highlightedPitches: _desktopMidiHeldPitchesForPianoRoll(clip),
+                    canReplaceSamplerSource: _isSamplerClip(clip),
+                    onReplaceSamplerSource: () async {
+                      final index = _activeMidiClipEditorIndex();
+                      if (index < 0 || index >= _audioTracks.length) {
+                        return;
+                      }
+                      await _replaceSamplerSourceForClip(index);
+                    },
+                    onOpenCurrentInstrumentUi: () async {
+                      final index = _activeMidiClipEditorIndex();
+                      if (index < 0 || index >= _audioTracks.length) {
+                        return false;
+                      }
+                      return _openMidiClipPluginEditor(_audioTracks[index]);
+                    },
+                  ),
+                );
+
+                if (PlatformCapabilities.current.isDesktop) {
+                  return DesktopPanelShell(
+                    availableBounds: desktopAvailableRect,
+                    layout: _desktopWindowLayoutFor(_kDesktopPanelPianoRoll),
+                    fullscreen: _pianoRollFullscreen,
+                    onFullscreenChanged: (v) {
+                      setState(() => _pianoRollFullscreen = v);
+                      _syncMeterPollingForVisibility();
+                    },
+                    onLayoutChanged: (layout) {
+                      _updateDesktopWindowLayout(_kDesktopPanelPianoRoll, layout);
+                    },
+                    onResetLayout: () {
+                      _resetDesktopWindowLayout(_kDesktopPanelPianoRoll);
+                    },
+                    topContextMenuHeight: 88,
+                    dragHandleHeight: _kPianoRollDesktopDragHandleHeight,
+                    dragHandleRightInset: _kPianoRollDesktopDragHandleRightInset,
+                    resizeCornerHandleSize:
+                        _kPianoRollDesktopResizeCornerHandleSize,
+                    outerShadows: _kFloatingEditorWindowShadows,
+                    minWidth: 520,
+                    minHeight: 280,
+                    child: pianoRollChild,
+                  );
+                }
+
+                return _buildMobileOverlayWindow(
+                  top: _pianoRollFullscreen ? 0.0 : midiPanelTop,
+                  bottom: _pianoRollFullscreen ? 0.0 : midiPanelBottom,
                   boxShadow: _kFloatingEditorWindowShadows,
-                  ignoringPointers: _sampleDragActive,
-                  ignoringPointersListenable: _sampleDragPassThrough,
-                  retractForSampleDrag: true,
-                  child: SampleBrowserPanel(
-                    rootFolders: _sampleBrowserRoots,
-                    fixedRootFolders: _fixedSampleBrowserRootFolders,
-                    auditioningPath: _auditioningSamplePath,
-                    onAuditionTap: _auditionSampleFile,
-                    onInsertSample: _insertSampleFromFileBrowser,
-                    onAddFolder: _addSampleBrowserRootFolder,
-                    onRemoveFolder: _removeSampleBrowserRoot,
-                    resolveDuration: _resolveSampleDuration,
-                    previewPositionStream: _samplePreviewPlayer.positionStream,
-                    previewDurationStream: _samplePreviewPlayer.durationStream,
-                    previewPlaying: _samplePreviewPlaying,
-                    onPreviewSeek: (pos) => _samplePreviewPlayer.seek(pos),
-                    onOpenSystemSettings: _openAppPermissionsSettings,
-                    onDragActivityChanged: _setSampleDragActive,
-                    initialViewState: _sampleBrowserViewState,
-                    onViewStateChanged: _updateSampleBrowserViewState,
-                    onClose: () {
-                      unawaited(_closeSampleBrowser());
-                    },
-                    expanded: _sampleBrowserExpanded,
-                    onExpandedChanged: (expanded) {
-                      setState(() {
-                        _sampleBrowserExpanded = expanded;
-                      });
-                    },
-                  ),
-                ),
-        if (_showPianoRoll && usesTabletDawLayout)
-          Builder(
-            builder: (panelContext) {
-              final idx = _activeMidiClipEditorIndex();
-              if (idx < 0 || idx >= _audioTracks.length) {
-                return const SizedBox.shrink();
-              }
-              final clip = _audioTracks[idx];
-              if (!clip.isMidi) {
-                return const SizedBox.shrink();
-              }
-
-              final midiPanelBottom = _desktopBottomPanelInset(chatLift: 0.0);
-              const midiExpandedTop = _kSamplePanelExpandedTop;
-              final midiCollapsedTop = math.max(
-                midiExpandedTop + 24.0,
-                mediaSize.height * _kSamplePanelCollapsedTopFactor,
-              );
-              final midiMaxPanelTop = math.max(
-                midiExpandedTop,
-                mediaSize.height - midiPanelBottom - 120.0,
-              );
-              final midiDesiredPanelTop = _pianoRollFullscreen
-                  ? midiExpandedTop
-                  : midiCollapsedTop;
-              final midiPanelTop = midiDesiredPanelTop
-                  .clamp(midiExpandedTop, midiMaxPanelTop)
-                  .toDouble();
-
-              final pianoRollChild = Halo(
-                highlighter: _mixHighlighter,
-                haloKey: const HaloKey('tutorial:piano_roll'),
-                borderRadius: BorderRadius.circular(18),
-                child: PianoRollEditor(
-                  key: ValueKey<int>(
-                    clip.engineClipId >= 0 ? clip.engineClipId : idx,
-                  ),
-                  clip: clip,
-                  initialTab: _pianoRollRequestedTab,
-                  tabRequestRevision: _pianoRollTabRequestRevision,
-                  availableInstruments: _instrumentCatalogForCurrentPlan(
-                    _uiInstrumentCatalog(),
-                  ),
-                  bpm: _tempo,
-                  projectPlayheadListenable: _transportClock,
-                  isPlaying: _isPlaying,
-                  beatsPerBar: _timeSignatureNumerator,
-                  beatUnit: _timeSignatureDenominator,
-                  magnetEnabled: _timelineMagnetEnabled,
-                  gridMode: _timelineGridMode,
-                  fixedQuantizeDivisionsPerBar:
-                      _timelineFixedQuantizeDivisionsPerBar,
-                  onEffectiveGridResolutionChanged:
-                      _handlePianoRollGridResolutionChanged,
-                  fullscreen: _pianoRollFullscreen,
-                  isRecording: _isMidiClipRecordingForEditor(idx, clip),
-                  onFullscreenChanged: (v) {
-                    setState(() => _pianoRollFullscreen = v);
-                    _syncMeterPollingForVisibility();
-                  },
-                  onClose: _closeMidiClipEditor,
-                  onCommit: _commitMidiClipFromPianoRoll,
-                  onScrubRequested: _scrubProjectTransport,
-                  onPreviewNote: _previewPianoRollNote,
-                  onKeyboardNoteDown: _handlePianoRollKeyboardNoteDown,
-                  onKeyboardNoteUp: _handlePianoRollKeyboardNoteUp,
-                  resolvePlayablePitches: _playableMidiPitchesForInstrument,
-                  highlightedPitches: _desktopMidiHeldPitchesForPianoRoll(clip),
-                  canReplaceSamplerSource: _isSamplerClip(clip),
-                  onReplaceSamplerSource: () async {
-                    final index = _activeMidiClipEditorIndex();
-                    if (index < 0 || index >= _audioTracks.length) {
-                      return;
-                    }
-                    await _replaceSamplerSourceForClip(index);
-                  },
-                  onOpenCurrentInstrumentUi: () async {
-                    final index = _activeMidiClipEditorIndex();
-                    if (index < 0 || index >= _audioTracks.length) {
-                      return false;
-                    }
-                    return _openMidiClipPluginEditor(_audioTracks[index]);
-                  },
-                ),
-              );
-
-              if (PlatformCapabilities.current.isDesktop) {
-                return DesktopPanelShell(
-                  availableBounds: desktopAvailableRect,
-                  layout: _desktopWindowLayoutFor(_kDesktopPanelPianoRoll),
-                  fullscreen: _pianoRollFullscreen,
-                  onFullscreenChanged: (v) {
-                    setState(() => _pianoRollFullscreen = v);
-                    _syncMeterPollingForVisibility();
-                  },
-                  onLayoutChanged: (layout) {
-                    _updateDesktopWindowLayout(_kDesktopPanelPianoRoll, layout);
-                  },
-                  onResetLayout: () {
-                    _resetDesktopWindowLayout(_kDesktopPanelPianoRoll);
-                  },
-                  topContextMenuHeight: 88,
-                  dragHandleHeight: _kPianoRollDesktopDragHandleHeight,
-                  dragHandleRightInset: _kPianoRollDesktopDragHandleRightInset,
-                  outerShadows: _kFloatingEditorWindowShadows,
-                  minWidth: 520,
-                  minHeight: 280,
                   child: pianoRollChild,
                 );
-              }
-
-              return _buildMobileOverlayWindow(
-                top: _pianoRollFullscreen ? 0.0 : midiPanelTop,
-                bottom: _pianoRollFullscreen ? 0.0 : midiPanelBottom,
-                boxShadow: _kFloatingEditorWindowShadows,
-                child: pianoRollChild,
-              );
-            },
-          ),
-      ],
-    );
+              },
+            ),
+        ],
+      );
+    });
   }
 
   Widget _buildToolbarPill({
@@ -88224,6 +88235,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                             _kPianoRollDesktopDragHandleHeight,
                                         dragHandleRightInset:
                                             _kPianoRollDesktopDragHandleRightInset,
+                                        resizeCornerHandleSize:
+                                            _kPianoRollDesktopResizeCornerHandleSize,
                                         outerShadows:
                                             _kFloatingEditorWindowShadows,
                                         minWidth: 520,

@@ -5808,7 +5808,8 @@ void main() {
           );
           expect(loopStrip.height, 16);
           expect(tester.getSize(ruler).height,
-              layoutHeight + loopStrip.height + clearance);
+              layoutHeight + EditorTimelineScrollbar.desktopRulerExtraHeight + clearance);
+          expect(loopStrip.bottom, lessThan(tester.getRect(ruler).bottom));
           final head = tester.getRect(find.byType(EditorTimelinePlayheadHead));
           final rulerRect = tester.getRect(ruler);
           final requestedHeadTop =
@@ -5840,7 +5841,7 @@ void main() {
               tester.getRect(header).top,
               tester.getRect(ruler).top +
                   layoutHeight +
-                  loopStrip.height +
+                  EditorTimelineScrollbar.desktopRulerExtraHeight +
                   TabletDawPanelLayout.trackContentTopInset,
             );
             expect(

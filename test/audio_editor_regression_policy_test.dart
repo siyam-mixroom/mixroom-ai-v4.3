@@ -5,6 +5,46 @@ import 'package:mixroom/screens/audio_editor.dart';
 import 'package:mixroom/screens/audio_timeline_pro.dart';
 
 void main() {
+  test('both compact piano windows leave Close clear of corner resizing', () {
+    final source = File('lib/screens/audio_editor.dart').readAsStringSync();
+    expect(
+      source,
+      contains('const double _kPianoRollDesktopResizeCornerHandleSize = 20.0;'),
+    );
+    expect(
+      RegExp(
+        r'resizeCornerHandleSize:\s*'
+        r'_kPianoRollDesktopResizeCornerHandleSize',
+      ).allMatches(source).length,
+      2,
+    );
+  });
+
+  test('desktop floating windows use their titlebar-reduced host viewport', () {
+    final source = File('lib/screens/audio_editor.dart').readAsStringSync();
+    final windows = source.substring(
+      source.indexOf('  Widget _buildHoistedFloatingEditorWindows('),
+      source.indexOf('  Widget _buildToolbarPill('),
+    );
+    expect(windows, contains('return LayoutBuilder('));
+    expect(
+      RegExp(
+        r'PlatformCapabilities\.current\.isDesktop\s*'
+        r'\? constraints\.biggest\s*'
+        r': MediaQuery\.sizeOf\(overlayContext\)',
+      ).hasMatch(windows),
+      isTrue,
+    );
+    // Browser and piano roll must share the bounded desktop host, including
+    // fullscreen, rather than independently using the full window height.
+    expect(
+      'availableBounds: desktopAvailableRect'.allMatches(windows).length,
+      2,
+    );
+    expect(windows, contains('onLayoutChanged: (layout)'));
+    expect(windows, contains('onFullscreenChanged:'));
+  });
+
   test('phone browser keeps its expanded window above the floating dock', () {
     final source = File('lib/screens/audio_editor.dart').readAsStringSync();
     final opening = source.substring(
@@ -18,29 +58,52 @@ void main() {
       source.indexOf('  Widget _buildToolbarPill('),
     );
     expect(windows, contains('!usesTabletDawLayout && !_sampleBrowserVisible'));
-    expect(windows, contains('top: _sampleBrowserExpanded ? 0.0 : samplePanelTop'));
-    expect(windows, contains('bottom: _sampleBrowserExpanded ? 0.0 : samplePanelBottom'));
-    expect(windows, contains('ignoringPointersListenable: _sampleDragPassThrough'));
+    expect(
+      windows,
+      contains('top: _sampleBrowserExpanded ? 0.0 : samplePanelTop'),
+    );
+    expect(
+      windows,
+      contains('bottom: _sampleBrowserExpanded ? 0.0 : samplePanelBottom'),
+    );
+    expect(
+      windows,
+      contains('ignoringPointersListenable: _sampleDragPassThrough'),
+    );
     expect(windows, contains('retractForSampleDrag: true'));
     expect(windows, contains('if (_showPianoRoll && usesTabletDawLayout)'));
-    expect(source.lastIndexOf('_buildHoistedFloatingEditorWindows('),
-        greaterThan(source.lastIndexOf('_buildBottomChatAndTransport(')));
+    expect(
+      source.lastIndexOf('_buildHoistedFloatingEditorWindows('),
+      greaterThan(source.lastIndexOf('_buildBottomChatAndTransport(')),
+    );
   });
 
   test('phone history stays within space above its lifted keyboard input', () {
     final source = File('lib/screens/audio_editor.dart').readAsStringSync();
     final history = source.substring(
       source.indexOf('  Widget _buildAnchoredChatHistoryOverlay()'),
-      source.indexOf('    final canClearChatHistory =',
-          source.indexOf('  Widget _buildAnchoredChatHistoryOverlay()')),
+      source.indexOf(
+        '    final canClearChatHistory =',
+        source.indexOf('  Widget _buildAnchoredChatHistoryOverlay()'),
+      ),
     );
-    expect(history, contains('final phoneChatHistoryAvailableHeight = math.max('));
+    expect(
+      history,
+      contains('final phoneChatHistoryAvailableHeight = math.max('),
+    );
     expect(history, contains('chatHistoryBaseBottom - keyboardLift - 8.0'));
-    expect(history, contains(
-        'math.min(defaultChatHistoryHeight, phoneChatHistoryAvailableHeight)'));
+    expect(
+      history,
+      contains(
+        'math.min(defaultChatHistoryHeight, phoneChatHistoryAvailableHeight)',
+      ),
+    );
     // The existing desktop/tablet resizing branch must not be replaced.
     expect(history, contains('final chatHistoryHeight = resizableChatHistory'));
-    expect(history, contains('.clamp(chatHistoryMinHeight, chatHistoryMaxHeight)'));
+    expect(
+      history,
+      contains('.clamp(chatHistoryMinHeight, chatHistoryMaxHeight)'),
+    );
   });
 
   test(
@@ -778,7 +841,10 @@ void main() {
       expect(end, greaterThan(start));
       final handler = source.substring(start, end);
       expect(handler, contains('_activeTopPopup != _TopPopupType.none'));
-      expect(handler, contains('_closeTopPopup();\n              return false;'));
+      expect(
+        handler,
+        contains('_closeTopPopup();\n              return false;'),
+      );
       expect(
         handler.indexOf('_closeTopPopup();'),
         lessThan(handler.indexOf('await _handleBackPressed();')),

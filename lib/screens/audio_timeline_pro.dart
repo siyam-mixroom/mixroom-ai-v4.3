@@ -1638,8 +1638,12 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   static const double kHeaderWidth = 80.0;
   static const double kTimelineUnderlayLeft = 44.0;
   static const double kRulerHeight = 40.0;
-  static const double _kDesktopLoopStripHeight = 16.0;
-  static const double _kDesktopRulerExtraHeight = _kDesktopLoopStripHeight;
+  static const double _kDesktopLoopStripHeight =
+      TabletDawPanelLayout.desktopLoopStripHeight;
+  // The loop strip fits above the labels inside the existing compact ruler.
+  // Adding its height again left a mismatched blank band below the tools.
+  static const double _kDesktopRulerExtraHeight =
+      EditorTimelineScrollbar.desktopRulerExtraHeight;
   static const double _kDesktopRulerContentYOffset = _kDesktopLoopStripHeight;
   static const double kTrimHandleWidth = 14.0;
   static const double kTrimHandleGap = 8.0;
