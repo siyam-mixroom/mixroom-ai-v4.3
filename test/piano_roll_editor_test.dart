@@ -292,6 +292,55 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('instrument search filters metadata and clears without commits', (
+    tester,
+  ) async {
+    final clip = await _buildMidiTrack(_twoSelectableNotes(),
+      instrumentId: 'mixroom.basic_synth', instrumentName: 'Basic Synth');
+    var commits = 0;
+    await tester.pumpWidget(_buildEditor(
+      clip: clip, initialTab: 2,
+      availableInstruments: const [
+        {'id': 'mixroom.basic_synth', 'name': 'Basic Synth', 'category': 'synth'},
+        {'id': 'plugin.studio_bass', 'name': 'Studio Bass',
+          'pickerCategory': 'Bass', 'format': 'VST3',
+          'isExternalPlugin': true},
+      ],
+      onCommit: ({required notes, required instrumentParams,
+        required instrumentId, required instrumentName}) async => commits++,
+    ));
+    await tester.pumpAndSettle();
+
+    final search = find.byKey(
+      const ValueKey<String>('piano_roll_instrument_search'));
+    expect(search, findsOneWidget);
+    final textField = find.descendant(
+      of: search, matching: find.byType(TextField));
+    await tester.enterText(textField, 'vst3 bass');
+    await tester.pump();
+
+    expect(tester.widget<TextField>(textField).controller!.text, 'vst3 bass');
+    expect(find.text('No instruments match your search.'), findsNothing);
+    expect(find.byKey(
+      const ValueKey<String>('instrument_preset_mixroom.basic_synth')),
+      findsNothing);
+    expect(find.byKey(
+      const ValueKey<String>('instrument_preset_plugin.studio_bass')),
+      findsOneWidget);
+    expect(commits, 0);
+
+    final clear = find.descendant(
+      of: search, matching: find.byIcon(Icons.close_rounded));
+    await tester.tap(clear);
+    await tester.pump();
+    expect(tester.widget<TextField>(textField).controller!.text, isEmpty);
+    expect(find.byKey(
+      const ValueKey<String>('instrument_preset_mixroom.basic_synth')),
+      findsOneWidget);
+    expect(commits, 0);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('sampler toggle and mode actions preserve dimensions and parameters', (
     tester,
   ) async {

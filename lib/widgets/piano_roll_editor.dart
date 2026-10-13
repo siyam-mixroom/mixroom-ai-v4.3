@@ -17,6 +17,7 @@ import 'package:mixroom/helpers/instrument_icons.dart';
 import 'package:mixroom/helpers/piano_roll_playhead.dart';
 import 'package:mixroom/helpers/timeline_grid_policy.dart';
 import 'package:mixroom/l10n/l10n.dart';
+import 'package:mixroom/widgets/editor_browser_ui.dart';
 import 'package:mixroom/widgets/editor_popup_ui.dart';
 import 'package:mixroom/widgets/editor_help_content.dart';
 import 'package:mixroom/widgets/editor_control_density.dart';
@@ -195,6 +196,9 @@ class _PianoRollEditorState extends State<PianoRollEditor>
   final ScrollController _gridVerticalController = ScrollController();
   final ScrollController _keysVerticalController = ScrollController();
   final ScrollController _sequencerHorizontalController = ScrollController();
+  final TextEditingController _instrumentSearchController =
+      TextEditingController();
+  final FocusNode _instrumentSearchFocusNode = FocusNode();
   final GlobalKey _rollViewportKey = GlobalKey();
   final GlobalKey _gridViewportKey = GlobalKey();
 
@@ -253,6 +257,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
   late String _syncedInstrumentName;
   late ({int min, int max}) _pinnedPitchRange;
   String _instrumentBrowserCategory = 'All';
+  String _instrumentSearchQuery = '';
   String? _samplerWaveformInstrumentId;
   Future<List<double>>? _samplerWaveformFuture;
   int _activeSequencerPitch = 36;
@@ -513,6 +518,8 @@ class _PianoRollEditorState extends State<PianoRollEditor>
     _keysVerticalController.dispose();
     _sequencerHorizontalController.removeListener(_extendSequencerWhenNeeded);
     _sequencerHorizontalController.dispose();
+    _instrumentSearchController.dispose();
+    _instrumentSearchFocusNode.dispose();
     _tabController.removeListener(_handleTabChanged);
     _tabController.dispose();
     super.dispose();
@@ -844,9 +851,28 @@ class _PianoRollEditorState extends State<PianoRollEditor>
 
   List<Map<String, dynamic>> _visibleInstrumentSpecs() {
     final category = _instrumentBrowserCategory;
+    final tokens = _instrumentSearchQuery
+        .trim()
+        .toLowerCase()
+        .split(RegExp(r'\s+'))
+        .where((token) => token.isNotEmpty)
+        .toList(growable: false);
     final list = widget.availableInstruments.where((spec) {
-      if (category == 'All') return true;
-      return _instrumentCategoryForSpec(spec) == category;
+      final instrumentCategory = _instrumentCategoryForSpec(spec);
+      if (category != 'All' && instrumentCategory != category) return false;
+      if (tokens.isEmpty) return true;
+
+      final parts = <String>[
+        instrumentCategory,
+        _instrumentCategoryLabel(instrumentCategory),
+      ];
+      for (final value in spec.values) {
+        if (value is String && value.trim().isNotEmpty) {
+          parts.add(value);
+        }
+      }
+      final haystack = parts.join(' ').toLowerCase();
+      return tokens.every(haystack.contains);
     }).toList(growable: false);
     list.sort((a, b) {
       final aId = (a['id'] as String? ?? '').trim();
@@ -4876,6 +4902,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
     final externalPlugin = _currentInstrumentIsExternalPlugin;
     final categories = _instrumentBrowserCategories();
     final instruments = _visibleInstrumentSpecs();
+    final hasInstrumentSearch = _instrumentSearchQuery.trim().isNotEmpty;
 
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(12, 6, 12, 12),
@@ -5018,6 +5045,26 @@ class _PianoRollEditorState extends State<PianoRollEditor>
             ),
           ),
           const SizedBox(height: 12),
+          EditorInstrumentSearchField(
+            key: const ValueKey<String>('piano_roll_instrument_search'),
+            controller: _instrumentSearchController,
+            focusNode: _instrumentSearchFocusNode,
+            hint: L10n.translate(context, 'Search instruments'),
+            clearLabel: L10n.translate(context, 'Clear search'),
+            hasSearch: hasInstrumentSearch,
+            onChanged: (value) => setState(() {
+              _instrumentSearchQuery = value;
+              if (value.trim().isNotEmpty) {
+                _instrumentBrowserCategory = 'All';
+              }
+            }),
+            onClear: () => setState(() {
+              _instrumentSearchController.clear();
+              _instrumentSearchQuery = '';
+              _instrumentSearchFocusNode.requestFocus();
+            }),
+          ),
+          const SizedBox(height: 10),
           SizedBox(
             height: 34,
             child: ListView.separated(
@@ -5076,7 +5123,9 @@ class _PianoRollEditorState extends State<PianoRollEditor>
                     child: Text(
                       L10n.translate(
                         context,
-                        'No instruments in this category.',
+                        hasInstrumentSearch
+                            ? 'No instruments match your search.'
+                            : 'No instruments in this category.',
                       ),
                       style: TextStyle(
                         color: _kPianoShellMutedText,
