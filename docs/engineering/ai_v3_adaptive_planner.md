@@ -2,7 +2,7 @@
 
 Owner: AI Engineering
 Status: Accepted design; adaptive domain capabilities remain shadow-only
-Last reviewed: 2026-07-21
+Last reviewed: 2026-10-13
 
 This is the decision-complete implementation specification for the scalable V3
 planner described by [ADR 0002](adr/0002-ai-v3-architecture.md). The current
@@ -777,3 +777,43 @@ but the run is not a claim of production activation.
 > Historical design record: the client-side adaptive planner described here is
 > not shipped. As of backend contract v3, all future semantic planner
 > experiments must run server-side. See [ADR 0002](adr/0002-ai-v3-architecture.md).
+
+## Owner cloud compatibility review (2026-10-09)
+
+Owner cloud downloads preserve local planner execution while adding verified cache provenance and grouped legacy-publication guards in AudioEditor. Adaptive retrieval, snapshot and continuation semantics stay as specified. Shared Viewer policy remains separate. See [Project And File Model](project_file_model.md).
+
+PRO-117 recipient opening review (2026-10-10): the opening/cache connection changes
+no planner domains, retrieval protocol or transaction semantics. Existing DAW
+Viewer policy continues blocking project-changing AI execution and persisted chat;
+transient explanation support remains a later increment.
+
+Owner publication integration review (2026-10-10): the new editor hooks persist
+cloud-save outcomes and do not change planning snapshots, retrieval, provider
+contracts or command execution. Existing source-mutation policy still blocks
+Viewer AI execution. Cloud provenance remains outside content fingerprints.
+
+PRO-117 in-DAW access-refresh review (2026-10-12): current-access checks and
+private draft recovery reuse the existing DAW mutation/persistence policy. V3
+planner/executor contracts, command ownership, retrieval and capability inventory
+remain unchanged. Reduced access stops project-changing execution and persisted
+chat through existing guards; no new AI capability or transient explanation flow
+is introduced. Proxy regressions remain part of the verification evidence.
+
+## Direct-access management scope (2026-10-12)
+
+The DAW Request Edit Access action uses sharing APIs and stays outside the adaptive planner. This increment changes no planning snapshot, continuation protocol, command domain, provider boundary or performance target. Existing Viewer restrictions continue to block project-changing AI execution until verified reopening establishes Editor access.
+
+## Link-sharing verification scope (2026-10-12)
+
+The account-required link and Owner Share entry add no planner commands, retrieval or automatic source writes. Current authenticated DAW policy remains the authority; request/listing outcomes cannot enable editing or AI execution.
+
+## Device-only sharing review (2026-10-13)
+
+First-publication and Recent changes touch the editor's sharing/startup boundary,
+without changing adaptive planning, snapshots, retrieval, providers or continuation.
+The existing shared permission/compatibility guards remain authoritative. No new
+AI execution or capture path is added; the current planner contract still applies.
+
+## Shared-family increment (2026-10-13)
+
+Shared-family creation, publication, rename and deletion remain explicit project actions using current access policy and existing coordinators. This increment adds no adaptive-planner command, retrieval, scheduler or continuation behavior. Viewer guards and project-content telemetry restrictions continue applying to Frozen caches.

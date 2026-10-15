@@ -1,6 +1,9 @@
+import 'dart:async';
 import 'dart:io';
+import 'dart:convert';
 import 'dart:ui' show Tristate;
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -8,9 +11,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:mixroom/helpers/auth_service.dart';
 import 'package:mixroom/helpers/cloud_project_service.dart';
+import 'package:mixroom/helpers/authenticated_cloud_download.dart';
 import 'package:mixroom/helpers/cognito_auth_client.dart';
 import 'package:mixroom/helpers/entitlement_service.dart';
 import 'package:mixroom/helpers/project_manager.dart';
+import 'package:mixroom/helpers/shared_cloud_cache_paths.dart';
 import 'package:mixroom/l10n/l10n.dart';
 import 'package:mixroom/models/auth_user_profile.dart';
 import 'package:mixroom/models/entitlement_models.dart';
@@ -44,6 +49,61 @@ void main() {
     }
   });
 
+  testWidgets('account switching clears cloud rows and ignores the old pending list', (tester) async {
+    final service = _FakeCloudProjectService([
+      _cloudProject('previous-account-project', ownerUserId: 'user-1'),
+    ]);
+    addTearDown(service.close);
+    final auth = _signedInAuth();
+    final empty = CloudProjectAccessSnapshot.fromJson({'cloud_projects': []});
+    await _pumpProjects(tester, service, auth: auth,
+        entitlement: _FakeEntitlementService(empty));
+    await _openCloudTab(tester);
+    expect(_cloudCard('previous-account-project'), findsOneWidget);
+    final response = Completer<CloudProjectAccessSnapshot>();
+    var entered = false;
+    service.listing = (account) {
+      if (account.signedInUser?.userId != 'user-1') return Future.value(empty);
+      entered = true;
+      return response.future;
+    };
+    ProjectManager.notifyProjectLibraryChanged();
+    for (var i = 0; i < 30 && !entered; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await _pumpFrames(tester, frames: 2);
+    }
+    expect(entered, true);
+    _primeSignedInAuth(auth, userId: 'user-2');
+    response.complete(service.snapshot);
+    for (var i = 0; i < 20; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await _pumpFrames(tester, frames: 2);
+    }
+    expect(_cloudCard('previous-account-project'), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('corrupt recipient recovery cannot hide ordinary local projects', (tester) async {
+    await tester.runAsync(() async {
+      await ProjectManager.createNewProjectDir(name: 'Ordinary local project');
+      final registry = File('${SharedCloudCachePaths.container(projectRoot).path}/.access_v1.json');
+      await registry.parent.create(recursive: true);
+      await registry.writeAsString('invalid registry');
+    });
+    final service = _FakeCloudProjectService([]);
+    addTearDown(service.close);
+    await _pumpProjects(tester, service);
+    for (var attempt = 0; attempt < 20 && find.text('Ordinary local project').evaluate().isEmpty; attempt++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(find.text('Ordinary local project'), findsOneWidget);
+    expect(find.text('Shared device recovery needs attention. Its files are kept.'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('phone local-only Library renders when Cloud is disabled', (
     tester,
   ) async {
@@ -70,6 +130,37 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets(
+    'grouped owner open uses the gated path despite legacy writes being blocked',
+    (tester) async {
+      final service = _FakeCloudProjectService([
+        _cloudProject(
+          'owner-group',
+          ownerUserId: 'user-1',
+          canWrite: false,
+          groupId: 'owner-group',
+        ),
+      ])..authenticated = true;
+      addTearDown(service.close);
+      await _pumpProjects(tester, service);
+      await _openCloudTab(tester);
+      expect(find.text('Cloud updates paused'), findsOneWidget);
+      expect(find.text('Read-only'), findsNothing);
+      await tester.tap(_cloudCard('owner-group'));
+      await _pumpFrames(tester, frames: 20);
+      expect(service.downloadedProjectIds, ['owner-group']);
+      expect(
+        find.textContaining(
+          'Authenticated cloud downloads are temporarily disabled.',
+        ),
+        findsOneWidget,
+      );
+      expect(await ProjectManager.listProjects(), isEmpty);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   testWidgets(
     'Library toolbar and sort menu stay out of native window dragging',
@@ -517,7 +608,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('projects_selection_delete')));
     await _pumpFrames(tester);
     await tester.tap(find.byKey(const ValueKey('projects_delete_confirm')));
-    await _pumpFrames(tester, frames: 20);
+    await _finishCloudDelete(tester, service);
 
     expect(service.deletedProjectIds, <String>['owner-a', 'owner-b']);
     expect(service.listProjectsCalls, listCallsBeforeDelete + 1);
@@ -602,7 +693,10 @@ void main() {
         findsOneWidget,
       );
       await tester.tap(find.byKey(const ValueKey('projects_delete_confirm')));
-      await _pumpFrames(tester, frames: 20);
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await _finishCloudDelete(tester, service);
 
       expect(service.deletedProjectIds, <String>['owner-a', 'owner-b']);
       expect(_cloudCard('owner-a'), findsNothing);
@@ -627,6 +721,208 @@ void main() {
       }
     },
   );
+  testWidgets(
+    'managed cache stays protected without listing, registry or entry flags',
+    (tester) async {
+      final root = projectRoot;
+      final dir = (await tester.runAsync(
+        () => ProjectManager.createNewProjectDir(
+          name: 'Protected recipient',
+          managedCacheRoot: SharedCloudCachePaths.accountRoot(root, 'user-1'),
+        ),
+      ))!;
+      final foreign = (await tester.runAsync(
+        () => ProjectManager.createNewProjectDir(
+          name: 'Other account cache',
+          managedCacheRoot: SharedCloudCachePaths.accountRoot(root, 'other'),
+        ),
+      ))!;
+      final source = await ProjectManager.readProjectJson(dir);
+      source.addAll({
+        'cloudAccountId': 'user-1',
+        'cloudGroupId': 'group',
+        'cloudProjectId': 'shared',
+        'cloudDocumentRevision': 5,
+      });
+      source.remove('cloudGroupId');
+      await ProjectManager.writeProjectJson(dir, source);
+      final before = File('${dir.path}/project.json').readAsStringSync();
+      // A legacy listing with the exact local ID must not stamp this managed
+      // cache even when its JSON association is incomplete.
+      final service = _FakeCloudProjectService([
+        _cloudProject(
+          'legacy-collision',
+          ownerUserId: 'user-1',
+          localProjectId: source['projectId'] as String,
+        ),
+      ]);
+      addTearDown(service.close);
+      await _pumpProjects(tester, service);
+      await tester.tap(find.text('On Device').first);
+      await _pumpFrames(tester, frames: 30);
+      expect(find.text('Other account cache'), findsNothing);
+      expect(await ProjectManager.listProjects(), hasLength(2));
+      expect(await ProjectManager.canCreateNew(maxProjects: 2), false);
+      final tile = find.byWidgetPredicate(
+        (w) =>
+            w is Semantics &&
+            (w.properties.label ?? '').startsWith(
+              'Open project Protected recipient,',
+            ),
+      );
+      expect(tile, findsOneWidget);
+      await tester.tap(
+        find.descendant(of: tile, matching: find.byType(IconButton)).first,
+      );
+      await _pumpFrames(tester);
+      expect(find.text('Save a copy'), findsOneWidget);
+      expect(find.text('Remove from Device'), findsOneWidget);
+      expect(find.text('Rename'), findsNothing);
+      expect(find.text('Version History'), findsNothing);
+      expect(find.text('Sync Now'), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await _pumpFrames(tester);
+      await tester.tap(tile);
+      for (
+        var i = 0;
+        i < 10 &&
+            find.textContaining('needs access verification').evaluate().isEmpty;
+        i++
+      ) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
+        );
+        await _pumpFrames(tester, frames: 2);
+      }
+      await _pumpFrames(tester, frames: 20);
+      expect(find.byKey(const Key('audio_editor_screen')), findsNothing);
+      expect(find.textContaining('needs access verification'), findsOneWidget);
+      expect(File('${dir.path}/project.json').readAsStringSync(), before);
+      expect(foreign.existsSync(), true);
+      expect(tester.takeException(), isNull);
+    },
+  );
+  testWidgets('cloud deletion retains uncertain preparation provenance', (
+    tester,
+  ) async {
+    final directory = (await tester.runAsync(
+      () => ProjectManager.createNewProjectDir(name: 'Pending preparation'),
+    ))!;
+    final source = await ProjectManager.readProjectJson(directory);
+    source.addAll({'cloudProjectId': 'owner-a', 'cloudDocumentRevision': 7});
+    await ProjectManager.writeProjectJson(directory, source);
+    final before = File('${directory.path}/project.json').readAsStringSync();
+    final account = sha256.convert(utf8.encode('user-1'));
+    final project = sha256.convert(utf8.encode('owner-a'));
+    final journal = File(
+      '${projectRoot.path}/.cloud-publications/$account/$project/intent.json',
+    );
+    journal.parent.createSync(recursive: true);
+    journal.writeAsStringSync('retained recovery evidence');
+    final service = _FakeCloudProjectService([
+      _cloudProject(
+        'owner-a',
+        ownerUserId: 'user-1',
+        localProjectId: source['projectId'].toString(),
+      ),
+    ]);
+    addTearDown(service.close);
+    await _pumpProjects(tester, service);
+    await _openCloudTab(tester);
+    await tester.tap(find.byKey(const ValueKey('projects_selection_toggle')));
+    await tester.tap(_cloudCard('owner-a'));
+    await _pumpFrames(tester);
+    await tester.tap(find.byKey(const ValueKey('projects_selection_delete')));
+    await _pumpFrames(tester);
+    await tester.tap(find.byKey(const ValueKey('projects_delete_confirm')));
+    for (var i = 0; i < 50; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await _pumpFrames(tester, frames: 2);
+      if (_cloudCard('owner-a').evaluate().isEmpty) break;
+    }
+    expect(service.deletedProjectIds, ['owner-a']);
+    expect(_cloudCard('owner-a'), findsNothing);
+    expect(File('${directory.path}/project.json').readAsStringSync(), before);
+    expect(journal.readAsStringSync(), 'retained recovery evidence');
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+    'another account cannot detach a source with a retained publication intent',
+    (tester) async {
+      const paths = MethodChannel('plugins.flutter.io/path_provider');
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        paths,
+        (call) async => projectRoot.path,
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          paths,
+          null,
+        ),
+      );
+      final directory = (await tester.runAsync(
+        () => ProjectManager.createNewProjectDir(name: 'Pending preparation'),
+      ))!;
+      final source = await ProjectManager.readProjectJson(directory);
+      source.addAll({'cloudProjectId': 'owner-a', 'cloudDocumentRevision': 7});
+      await ProjectManager.writeProjectJson(directory, source);
+      final before = File('${directory.path}/project.json').readAsStringSync();
+      // The prior account's operation remains uncertain after logout/relaunch.
+      // The current account has no listing row and all new entry flags are off.
+      final owner = sha256.convert(utf8.encode('previous-account'));
+      final project = sha256.convert(utf8.encode('owner-a'));
+      final journal = File(
+        '${projectRoot.path}/.cloud-publications/$owner/$project/intent.json',
+      );
+      journal.parent.createSync(recursive: true);
+      journal.writeAsStringSync(
+        jsonEncode({
+          'version': 1,
+          'account_id': 'previous-account',
+          'project_id': 'owner-a',
+          'directory': directory.absolute.path,
+          'base_revision': 7,
+        }),
+      );
+      final service = _FakeCloudProjectService([]);
+      addTearDown(service.close);
+      await _pumpProjects(tester, service);
+      final tile = find.byWidgetPredicate(
+        (w) =>
+            w is Semantics &&
+            (w.properties.label ?? '').startsWith(
+              'Open project Pending preparation,',
+            ),
+      );
+      await tester.tap(
+        find.descendant(of: tile, matching: find.byType(IconButton)).first,
+      );
+      await _pumpFrames(tester);
+      await tester.tap(find.text('Sync Now'));
+      var recoveryNoticeShown = false;
+      for (var i = 0; i < 100; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await _pumpFrames(tester, frames: 2);
+        recoveryNoticeShown |= find
+            .textContaining('account that started this cloud save')
+            .evaluate()
+            .isNotEmpty;
+        if (recoveryNoticeShown) break;
+      }
+      expect(recoveryNoticeShown, true);
+      expect(File('${directory.path}/project.json').readAsStringSync(), before);
+      expect(service.legacyUploads, 0);
+      expect(journal.existsSync(), true);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 }
 
 Finder _cloudCard(String projectId) =>
@@ -646,6 +942,15 @@ Future<void> _pumpFrames(WidgetTester tester, {int frames = 8}) async {
   for (var i = 0; i < frames; i += 1) {
     await tester.pump(const Duration(milliseconds: 50));
   }
+}
+
+Future<void> _finishCloudDelete(WidgetTester tester, _FakeCloudProjectService service) async {
+  for (var attempt = 0; attempt < 100; attempt++) {
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await _pumpFrames(tester);
+    if (service.deletedProjectIds.length == 2 && find.text('Deleting from cloud…').evaluate().isEmpty) return;
+  }
+  fail('The cloud deletion and device bookkeeping did not settle.');
 }
 
 Future<void> _pumpProjects(
@@ -693,6 +998,8 @@ Future<void> _pumpProjects(
           GlobalCupertinoLocalizations.delegate,
         ],
         home: ProjectsScreen(
+          // These cases preserve the legacy source-specific selection contract.
+          libraryNavigationEnabled: false,
           hideDemoProjects: true,
           cloudProjectService: service,
         ),
@@ -700,6 +1007,13 @@ Future<void> _pumpProjects(
     ),
   );
   await _pumpFrames(tester, frames: 30);
+  // Library recovery reads real files. Advancing the fake frame clock alone
+  // does not finish that work before the test switches tabs.
+  for (var attempt = 0; attempt < 100; attempt++) {
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await _pumpFrames(tester, frames: 2);
+    if (find.byType(CircularProgressIndicator).evaluate().isEmpty) break;
+  }
 }
 
 AuthService _signedInAuth() {
@@ -732,6 +1046,7 @@ CloudProjectAccessItem _cloudProject(
   required String ownerUserId,
   bool canWrite = true,
   String localProjectId = '',
+  String groupId = '',
 }) {
   return CloudProjectAccessItem(
     projectId: projectId,
@@ -747,6 +1062,8 @@ CloudProjectAccessItem _cloudProject(
     documentRevision: 7,
     documentSizeBytes: 2048,
     localProjectId: localProjectId,
+    groupId: groupId,
+    memberKind: groupId.isEmpty ? '' : 'original',
     canWrite: canWrite,
     ownerProfile: CloudProjectUserSummary(
       userId: ownerUserId,
@@ -765,15 +1082,39 @@ CloudProjectAccessItem _cloudProject(
 
 class _FakeCloudProjectService extends CloudProjectService {
   _FakeCloudProjectService(List<CloudProjectAccessItem> projects)
-    : _projects = List<CloudProjectAccessItem>.from(projects);
+    : _projects = List<CloudProjectAccessItem>.from(projects),
+      super(sharingEnabled: false, invitationLinksEnabled: false,
+          ownerUploadsEnabled: false);
 
   final List<CloudProjectAccessItem> _projects;
   final Set<String> failedProjectIds = <String>{};
   final List<String> deletedProjectIds = <String>[];
   final List<String> downloadedProjectIds = <String>[];
   int listProjectsCalls = 0;
+  Future<CloudProjectAccessSnapshot> Function(AuthService)? listing;
   Object? loadError;
   List<CloudProjectStorageLocation> storageLocations = [];
+  bool authenticated = false;
+  int legacyUploads = 0;
+
+  @override
+  Future<CloudProjectUploadResult> uploadBundle({
+    required AuthService auth,
+    required File bundleFile,
+    required String projectId,
+    required String name,
+    String? cloudProjectId,
+    String? workspaceId,
+    String? organizationId,
+    int? expectedRevision,
+  }) async {
+    legacyUploads++;
+    throw StateError('Legacy upload stopped by test.');
+  }
+
+  @override
+  bool usesAuthenticatedDownload(CloudProjectAccessItem project) =>
+      authenticated && project.isGrouped;
 
   CloudProjectAccessSnapshot get snapshot => CloudProjectAccessSnapshot(
     cloudProjects: List<CloudProjectAccessItem>.from(_projects),
@@ -800,6 +1141,7 @@ class _FakeCloudProjectService extends CloudProjectService {
     required AuthService auth,
   }) async {
     listProjectsCalls += 1;
+    if (listing != null) return listing!(auth);
     if (loadError != null) throw loadError!;
     return snapshot;
   }
@@ -825,8 +1167,15 @@ class _FakeCloudProjectService extends CloudProjectService {
   Future<CloudProjectDownloadResult> downloadBundle({
     required AuthService auth,
     required CloudProjectAccessItem project,
+    CloudDownloadOperation? operation,
   }) async {
     downloadedProjectIds.add(project.projectId);
+    if (usesAuthenticatedDownload(project)) {
+      throw const CloudDownloadException(
+        'DOWNLOADS_DISABLED',
+        'Authenticated cloud downloads are temporarily disabled.',
+      );
+    }
     throw StateError('Download stopped by test.');
   }
 }

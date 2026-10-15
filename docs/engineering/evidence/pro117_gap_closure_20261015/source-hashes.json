@@ -1,0 +1,19 @@
+{
+  "config/cloud_project_sharing.production.json": "d268326af74ed52f51ebc5b4b64993324008ee18955d4fc4ac4e5e4cf6a3895d",
+  "tool/test/cloud_rollout_contract_test.py": "dc4e578c67828f40a7da79e3dd3d7b93c085d7c853c84c1d9993600d20272fd8",
+  "backend/app_api/src/common/cloud_project_destinations.py": "b1c0a74c1da2ba81154e92ec7ed61b85bc644e95a026e888e02191ecf8755d3f",
+  "backend/app_api/src/common/cloud_project_email.py": "9263cf2e75ec51eb8a24d79a575d7b68bf0c8289616d452fe558c073e6e3ec2c",
+  "backend/app_api/src/common/cloud_project_family.py": "070e8cc05b8ca7f5196c09e2c1bfd4277f1e7c99a95522f18e59cb49ee0e17b8",
+  "backend/app_api/src/common/cloud_project_messages.py": "3ac3d431acf7ac5ead98d44cc4ebe680dbcd92bc74c5b45088fe836b9099ef81",
+  "backend/app_api/src/common/cloud_project_sharing.py": "ff4f19b10d9fd88131cac2d5fbad0d21dac6e30757422283fc242ed9386435f6",
+  "backend/app_api/src/common/cloud_project_upload_sessions.py": "1dc938f2f66854f2dc30a257be55208403a2fa3f28af6d882203a5fc4c24c8f8",
+  "backend/app_api/src/handlers/api_cloud_project_sharing.py": "0c91742ca1d1e982e745c161cc8a42bc5eecf1783cad4747a1c1e604c09a2974",
+  "docs/engineering/build_release_process.md": "729ea5f83fda6fe5018d52b8f9130e203da2a4f0b6100ee51010484c4bcbf730",
+  "docs/engineering/cloud_project_rollback.md": "d5420aead592b35ac6c5ee7708a28ee777325ab696e589b4f67ae475e391706c",
+  "docs/engineering/cloud_project_compatibility.md": "659c72006c30adb4066c474d403110439874528ab73743fc99ad87d8b723e86b",
+  "docs/engineering/cloud_project_final_audit.md": "8579b45c754efc5d919fda653ab5a362f9a8492db230514c8ec9f9edc5602577",
+  "docs/engineering/cloud_project_sharing_app_api.md": "55d8cedbf9f8a56315b95eb1336b485325d00fdfbbfab68c6442998345dc7a20",
+  "docs/engineering/shared_cloud_projects_implementation_plan.md": "0db56f000c11a662510a2401880366b018681640222556e4b87dbcb7f390906d",
+  "docs/engineering/testing_debugging_playbook.md": "604d643a6754dd8f1f3bc8655a3e1963e90bf562e9421b7f83403141a94e0dbe",
+  "docs/engineering/docs_manifest.json": "0d4f988d8ab07c219ec4c6f1fc01d02d4d0fc21a24f8593e22352571dc33aa5d"
+}

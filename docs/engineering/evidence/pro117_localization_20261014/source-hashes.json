@@ -1,0 +1,23 @@
+{
+  "backend/app_api/src/common/cloud_project_destinations.py": "b1c0a74c1da2ba81154e92ec7ed61b85bc644e95a026e888e02191ecf8755d3f",
+  "backend/app_api/src/common/cloud_project_email.py": "9263cf2e75ec51eb8a24d79a575d7b68bf0c8289616d452fe558c073e6e3ec2c",
+  "backend/app_api/src/common/cloud_project_messages.py": "3ac3d431acf7ac5ead98d44cc4ebe680dbcd92bc74c5b45088fe836b9099ef81",
+  "backend/app_api/src/handlers/api_cloud_project_sharing.py": "0c91742ca1d1e982e745c161cc8a42bc5eecf1783cad4747a1c1e604c09a2974",
+  "backend/app_api/tests/integration/test_cloud_email_schedule_dynamodb.py": "e5fe24f8fd8c93074b9afbce0c78fcb659481b25975cd3ba9ddc01f62b91af05",
+  "backend/app_api/tests/test_cloud_project_destinations.py": "ae705d3ca74b0e69e53d96e15046d5806af7bfd7c955272942c8e59bf6580e48",
+  "backend/app_api/tests/test_cloud_project_email.py": "9b9c5462a689f3c17af977c364de81112c662c16d995f2535e264e3957b01e6a",
+  "lib/l10n/cloud_project_translations.dart": "d49f0c9efa17fb8b7c5f7fe09f2af72c33c220c6f6613dcbece90b27e6103b98",
+  "lib/l10n/l10n.dart": "c7857a177731f07ed4a71a02b062de049d55a34bbc6e4421fa9c18c6b9aa553f",
+  "lib/screens/audio_editor.dart": "18fe216a55826c3b949a0e719d2e0c0784aa893dbdb545bd9e0a51cf71030467",
+  "lib/screens/projects.dart": "c61ba82fe082f2e14bdfafc1e0745f3f046db07081dc99a7d9821d87991f990a",
+  "lib/widgets/cloud_project_access_panels.dart": "1a2be63f40a779bf9bf79e81e946866da6a0a24a03a42c589ef2b81d5c9d7cff",
+  "lib/widgets/cloud_project_link_controls.dart": "21170d6405a61b2a222febd260fda2f46d3e4bfd5e1f1dd235b7a8012c685740",
+  "lib/widgets/cloud_project_preparation_panel.dart": "452dee967aabb84348d011a182b49f58b5c384ea337fd5aa9016be889c3f75fe",
+  "lib/widgets/cloud_project_share_export_panel.dart": "3623415e09ee38818ebe324ac07d2e72d94651cd12ecc4d0f44da409868e1884",
+  "lib/widgets/cloud_project_share_panel.dart": "4c53c02c2ad5b96648d6746f386d26d3ad44735cc7a59bbe6659e8d4c24c0bc3",
+  "lib/widgets/effects_panel.dart": "9864791b7da20329b29491f7ba803a2696258477f6076868f29f2cf478cb4862",
+  "lib/widgets/shared_project_access_banner.dart": "e88d9ecea3e91bc77a5f781728dff3a33d715190c39c97cf8d59020e90390b4c",
+  "test/cloud_project_localization_test.dart": "f65467f64701df2c5ac2bbca014afd9a4d9d8178c2eb30ee6fc43c08c1e608a8",
+  "test/cloud_project_sharing_ui_test.dart": "89f7dfbb8d2f4d393f8cc153464e326798d8f325756fbeda352f34370da48633",
+  "test/cloud_project_ui_layout_test.dart": "f3c454d549f9e0d50e4df9601bbc844e2adf5f91e36d2dd2c20a2cb34e92851c"
+}

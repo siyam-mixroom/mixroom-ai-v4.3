@@ -1,0 +1,26 @@
+{
+  "date": "2026-10-15",
+  "focused_passed": 111,
+  "new_header_cases": 10,
+  "japanese_font_rerender_passed": 2,
+  "japanese_rerender_overlaps_focused": true,
+  "analysis": {
+    "existing_infos": 5,
+    "new_findings": 0,
+    "errors": 0
+  },
+  "whitespace": "passed",
+  "iphone16_simulator": {
+    "build": "passed",
+    "launch": "passed",
+    "production_header_observed": "all three destinations visible; actual Shared with Me screen inspected",
+    "user_feedback": "seems fine",
+    "private_screenshot": "iphone16-recent.png (actual selected tab Shared with Me)",
+    "audio_or_cloud_publication_test": false
+  },
+  "physical_android_updated": false,
+  "physical_ipad_updated": false,
+  "backend_or_production_configuration_changed": false,
+  "remote_git_changes": false,
+  "schema_changes": false
+}

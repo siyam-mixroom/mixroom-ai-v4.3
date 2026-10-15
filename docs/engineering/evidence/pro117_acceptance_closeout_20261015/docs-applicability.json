@@ -1,0 +1,20 @@
+{
+  "automatic_check_exit": 1,
+  "reason": "The broad watch globs flag unrelated contracts when audio_editor/effects/template change. Applicability reviewed as instructed by the checker; no unrelated dirty docs are staged.",
+  "unchanged_documents": {
+    "docs/engineering/audio_engine_architecture.md": "The delta uses existing render preparation and restores Viewer inspection layout. No JUCE DSP, plugin ABI, device, playback or recording contract changes.",
+    "docs/engineering/build_release_process.md": "Existing Flutter/Xcode commands and signing/update policy are unchanged. Narrow IAM alignment and final artifact hashes are recorded in cloud rollback/deployment evidence.",
+    "docs/engineering/adr/0002-ai-v3-architecture.md": "The audio_editor delta touches Share preparation/menus only. No planner boundary, PlanV3 schema, transaction or AI handler change.",
+    "docs/engineering/ai_v3_adaptive_planner.md": "No planning snapshots, retrieval, continuations or provider boundary changes.",
+    "docs/engineering/ai_v3_capability_matrix.md": "No AI capability or command surface changes."
+  },
+  "sharing_docs_updated": [
+    "cloud_project_final_audit.md",
+    "cloud_project_compatibility.md",
+    "cloud_project_rollback.md",
+    "project_file_model.md",
+    "testing_debugging_playbook.md",
+    "shared_cloud_projects_implementation_plan.md"
+  ],
+  "manual_applicability_review": "passed"
+}

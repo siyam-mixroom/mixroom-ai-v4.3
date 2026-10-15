@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:mixroom/helpers/auth_service.dart';
+import 'package:mixroom/helpers/authenticated_cloud_download.dart';
 import 'package:mixroom/helpers/cognito_auth_client.dart';
 import 'package:mixroom/models/auth_user_profile.dart';
 
@@ -227,12 +228,51 @@ void main() {
       );
 
       auth.debugPrimeSession(user: user, tokens: expiredTokens);
+      final operation = CloudDownloadOperation(auth);
+      addTearDown(operation.dispose);
+      final generation = auth.sessionGeneration;
 
       expect(auth.isSignedIn, isTrue);
       expect(await auth.getIdTokenOrNull(), 'id-token-google-user');
       expect(fakeClient.refreshCallCount, 1);
       expect(auth.signedInUser?.userId, 'google-user');
+      expect(auth.sessionGeneration, generation);
+      operation.check();
     });
+
+    test(
+      'sign-out invalidates downloads before remote logout completes',
+      () async {
+        final client = _FakeCognitoAuthClient();
+        final auth = AuthService(
+          cognitoClient: client,
+          restoreSessionOnInit: false,
+        );
+        addTearDown(auth.dispose);
+        auth.debugPrimeSession(
+          user: AuthUserProfile(
+            userId: 'owner',
+            email: 'owner@example.com',
+            displayName: 'Owner',
+            provider: AuthProviderType.email,
+            emailVerified: true,
+            createdAt: DateTime.utc(2026),
+          ),
+          tokens: _session(
+            userId: 'owner',
+            email: 'owner@example.com',
+            provider: AuthProviderType.email,
+            refreshToken: 'rt_session_secret',
+          ).tokens,
+        );
+        final operation = CloudDownloadOperation(auth);
+        addTearDown(operation.dispose);
+        final logout = auth.signOut();
+        expect(operation.check, throwsA(isA<CloudDownloadException>()));
+        await logout;
+        expect(auth.signedInUser, isNull);
+      },
+    );
 
     test('authorizedRequest sends access token before id token fallback',
         () async {
@@ -489,6 +529,11 @@ class _FakeCognitoAuthClient extends CognitoAuthClient {
   final CognitoApiException? refreshError;
   final Duration refreshDelay;
   int refreshCallCount = 0;
+
+  @override
+  Future<void> signOut({required String accessToken}) async {
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+  }
 
   @override
   Future<CognitoSession> refreshSession({

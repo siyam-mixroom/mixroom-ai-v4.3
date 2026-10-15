@@ -1,0 +1,29 @@
+{
+  "affected_app_checks": 112,
+  "failures": 0,
+  "header_subset": 13,
+  "japanese_font_render_replay": 2,
+  "subset_and_replay_overlap": true,
+  "widths": [
+    320,
+    390,
+    412,
+    768,
+    1280
+  ],
+  "locales": [
+    "en",
+    "ko",
+    "ja"
+  ],
+  "text_scales": [
+    1,
+    2
+  ],
+  "analysis_inherited_info": 5,
+  "analysis_new_findings": 0,
+  "analysis_errors": 0,
+  "runtime_platform_testing": "not executed; production-widget layouts",
+  "production_changes": "none",
+  "scope": "single-row header, responsive label typography, Browse source placement"
+}

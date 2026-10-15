@@ -7,22 +7,15 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from common.access_period import access_period_active
 from common.auth import extract_user_id_from_event, json_response, unauthorized
-from common.billing_catalog import merge_capabilities, merge_limits
+from common.billing_catalog import merge_capabilities
 from common.billing_catalog_repository import BillingCatalogRepository
 from common.collaboration_repository import CollaborationRepository
+from common.cloud_entitlements import personal_cloud_entitlement, project_limit, storage_limit_bytes
 from common.education_invites import send_education_invite_email
 from common.email_delivery import EmailDeliveryError, EmailSuppressedError, send_auth_email
 from common.events import RequestBodyError, parse_json_body
 from common.logging_utils import build_request_log_context, log_request_complete
 from common.monitoring import capture_exception, init_sentry
-from common.models import (
-    entitlement_capabilities_for_status,
-    entitlement_limits_for_status,
-    free_entitlement,
-    normalize_plan_code,
-    status_has_active_access,
-    subscription_effective_status,
-)
 from common.repository import BillingRepository
 
 repo = CollaborationRepository()
@@ -261,51 +254,12 @@ def _plan_rank(plan: Dict[str, Any]) -> int:
         return 0
 
 
-def _explicit_limit_overrides(raw: Dict[str, Any]) -> Dict[str, Any]:
-    overrides = raw.get("limit_overrides")
-    if isinstance(overrides, dict):
-        return overrides
-    if raw.get("limits_are_overrides") is True and isinstance(raw.get("limits"), dict):
-        return raw["limits"]
-    return {}
-
-
 def _personal_entitlement_for_cloud(
     user_id: str,
     *,
     snapshot: Dict[str, Any] | None = None,
 ) -> Dict[str, Any]:
-    raw = billing_repo.get_entitlement(user_id)
-    if not raw:
-        raw = free_entitlement(user_id=user_id).to_dict()
-        billing_repo.put_entitlement(raw)
-    status = subscription_effective_status(raw)
-    active = status_has_active_access(status)
-    plan_code = normalize_plan_code(raw.get("plan_code") or raw.get("tier") or "free")
-    if not active:
-        plan_code = "free"
-    plan = _catalog_plan(plan_code)
-    if str(plan.get("group") or "").strip().lower() in {"team", "enterprise", "education"}:
-        plan_code = "free"
-        plan = _catalog_plan("free")
-    capabilities = entitlement_capabilities_for_status(plan_code, status)
-    limits = entitlement_limits_for_status(plan_code, status)
-    if active:
-        capabilities = merge_capabilities(
-            plan.get("capabilities") or {},
-            capabilities,
-            raw.get("capabilities") if isinstance(raw.get("capabilities"), dict) else {},
-        )
-        limits = merge_limits(
-            plan.get("limits") or {},
-            limits,
-            _explicit_limit_overrides(raw),
-        )
-    return {
-        "plan_code": plan.get("code") or plan_code,
-        "capabilities": capabilities,
-        "limits": limits,
-    }
+    return personal_cloud_entitlement(user_id, billing_repo, catalog_repo)
 
 
 def _effective_entitlement_for_cloud(
@@ -438,28 +392,11 @@ def _workspace_cloud_projects(
 
 
 def _int_limit(value: Any) -> int | None:
-    if isinstance(value, bool):
-        return int(value)
-    if isinstance(value, (int, float)):
-        return int(value)
-    normalized = str(value or "").strip().lower()
-    if not normalized or normalized == "custom":
-        return None
-    try:
-        return int(float(normalized))
-    except ValueError:
-        return None
+    return project_limit(value)
 
 
 def _storage_limit_bytes(limits: Dict[str, Any]) -> int | None:
-    raw = limits.get("storage_gb")
-    if str(raw or "").strip().lower() == "custom":
-        return None
-    try:
-        gb = float(raw)
-    except (TypeError, ValueError):
-        return 0
-    return int(max(0.0, gb) * 1024 * 1024 * 1024)
+    return storage_limit_bytes(limits)
 
 
 def _cloud_storage_payload(
@@ -478,9 +415,9 @@ def _cloud_storage_payload(
         if isinstance(personal_entitlement.get("limits"), dict)
         else {}
     )
-    personal_usage = _storage_usage_for_projects(
-        _personal_cloud_projects(snapshot, user_id),
-    )
+    personal_usage = repo.personal_cloud_project_usage(user_id)
+    if personal_usage is None:
+        personal_usage = _storage_usage_for_projects(_personal_cloud_projects(snapshot, user_id))
     locations: list[Dict[str, Any]] = [
         {
             "storage_scope": "personal",
@@ -565,6 +502,10 @@ def _enforce_cloud_project_quota(
     size_bytes: int,
     workspace_id: str = "",
 ) -> Dict[str, Any]:
+    if not str(workspace_id or "").strip():
+        authoritative = repo.preview_personal_cloud_project_quota(user_id, project_id, size_bytes)
+        if authoritative is not None:
+            return authoritative
     entitlement = _effective_entitlement_for_cloud(user_id, workspace_id=workspace_id)
     capabilities = entitlement.get("capabilities") if isinstance(entitlement.get("capabilities"), dict) else {}
     limits = entitlement.get("limits") if isinstance(entitlement.get("limits"), dict) else {}

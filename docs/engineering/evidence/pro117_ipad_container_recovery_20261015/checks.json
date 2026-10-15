@@ -1,0 +1,27 @@
+{
+  "date": "2026-10-15",
+  "reproduced": "iOS data-container UUID changed after update; retained cache/Recent absolute prefixes were stale",
+  "tests": {
+    "affected_suites_passed": 194,
+    "new_path_regressions": 11,
+    "final_path_rerun_passed": 11,
+    "overlap": true
+  },
+  "analysis_findings": 0,
+  "whitespace": "passed",
+  "ipad_build": "passed",
+  "ipad_install_and_launch": "passed",
+  "live_device_metadata_probe": "blocked: debug connection dropped; no completed probe claimed",
+  "app_relaunch": "corrected Runner process confirmed running after relaunch",
+  "current_runner_crash_report": "none found in exposed crash-log directory",
+  "user_retest": {
+    "source": "user-confirmed physical iPad testing",
+    "recent": "passed",
+    "shared_project_opening_without_prior_warning": "passed",
+    "reported_answer": "Recent and opening work now",
+    "unexpected_closure_stability": "not established by this confirmation"
+  },
+  "cloud_changes": false,
+  "cache_deletion": false,
+  "remote_git_changes": false
+}

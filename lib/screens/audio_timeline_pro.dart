@@ -513,6 +513,7 @@ class TimelineHorizontalScrollbarState {
 enum TimelineSelectionChangeOrigin { interaction, reconciliation }
 
 class AudioCanvasTimeline extends StatefulWidget {
+  final bool Function()? canEdit;
   final AudioCanvasTimelineController? controller;
   final List<TimelineRow> rows;
   final List<TrackGroup> trackGroups;
@@ -836,6 +837,7 @@ class AudioCanvasTimeline extends StatefulWidget {
 
   const AudioCanvasTimeline({
     Key? key,
+    this.canEdit,
     this.controller,
     required this.rows,
     this.trackGroups = const <TrackGroup>[],
@@ -1577,6 +1579,11 @@ class _TimelineNameInputDialogState extends State<_TimelineNameInputDialog> {
 }
 
 class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
+  bool _allowProjectMutation() => widget.canEdit?.call() != false;
+  Widget _readOnlyEditingControl(Widget child) => _allowProjectMutation()
+      ? child
+      : Semantics(enabled: false, readOnly: true,
+          child: IgnorePointer(child: Opacity(opacity: 0.5, child: child)));
   static const double kRowHeight = 80.0;
   static const double kExpandedRowHeight =
       (kRowHeight * 3) +
@@ -2283,6 +2290,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   }
 
   Future<void> _deleteRowsInOrder(List<int> rows) async {
+    if (!_allowProjectMutation()) return;
     final ordered = rows.where((row) => row >= 0 && row < _rowCount).toSet()
       .toList()
       ..sort((a, b) => b.compareTo(a));
@@ -2298,6 +2306,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   /// Shifts [rows] by [delta] positions. A multi-row selection travels as one
   /// block, so it stops at the edge instead of collapsing into itself.
   Future<void> _moveHeaderRowsBy(List<int> rows, int delta) async {
+    if (!_allowProjectMutation()) return;
     if (delta == 0) return;
     final ordered =
         rows.where((row) => row >= 0 && row < _rowCount).toList()..sort();
@@ -2471,6 +2480,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   }
 
   void _setMixRowsGainLive(List<int> rows, double gain) {
+    if (!_allowProjectMutation()) return;
     setState(() {
       for (final item in rows) {
         if (item >= 0 && item < widget.rowGain.length) {
@@ -2492,6 +2502,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     required int anchorRow,
     required double anchorGain,
   }) {
+    if (!_allowProjectMutation()) return;
     final targetAnchorGain = anchorGain.clamp(0.0, 3.0).toDouble();
     final anchorStart =
         _gainDragStartByRow[anchorRow] ??
@@ -2531,6 +2542,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   }
 
   void _commitMixRowsGainFromSnapshot(List<int> rows) {
+    if (!_allowProjectMutation()) return;
     final commit = widget.onRowGainCommit;
     if (commit == null) {
       _gainDragStartByRow.clear();
@@ -2616,6 +2628,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   }
 
   void _setMixRowsPanLive(List<int> rows, double pan) {
+    if (!_allowProjectMutation()) return;
     setState(() {
       for (final item in rows) {
         if (item >= 0 && item < widget.rowPan.length) {
@@ -2631,6 +2644,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   }
 
   void _commitMixRowsPan(List<int> rows, double oldPan, double newPan) {
+    if (!_allowProjectMutation()) return;
     final commit = widget.onRowPanCommit;
     if (commit == null) return;
     for (final item in rows) {
@@ -2788,6 +2802,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   }
 
   void _deleteClipAtLocal(Offset local) {
+    if (!_allowProjectMutation()) return;
     final clipIndex = _getClipIndexAt(local);
     if (clipIndex == null ||
         clipIndex < 0 ||
@@ -4131,6 +4146,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   }
 
   Future<void> _showToolMenu({Rect? anchorRect}) async {
+    if (!_allowProjectMutation()) return;
     if (!mounted) return;
     final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
     final position = anchorRect != null
@@ -4227,6 +4243,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   }
 
   void _selectTimelineTool(_TimelineTool tool) {
+    if (!_allowProjectMutation()) return;
     if (tool == _activeTool) return;
     setState(() {
       _activeTool = tool;
@@ -5959,6 +5976,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   }
 
   Future<void> _deleteSelectedClips() async {
+    if (!_allowProjectMutation()) return;
     final selected = _activeSelectedClipIndices();
     if (selected.isEmpty) return;
     if (widget.onDeleteClips != null && selected.length > 1) {
@@ -6019,6 +6037,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   }
 
   void _pasteCopiedClipsAfterSelection() {
+    if (!_allowProjectMutation()) return;
     if (!widget.hasCopiedClip) return;
     final selected = _activeSelectedClipIndices();
     final anchorIndex = _selectionAnchorClipIndex(selected);
@@ -6077,6 +6096,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   }
 
   bool _pasteClipboardAt(int row, double startMs) {
+    if (!_allowProjectMutation()) return false;
     if (_automationClipClipboard != null && _canPasteAutomationClipAt(row)) {
       _pasteAutomationClipAt(row, startMs);
       return true;
@@ -6276,6 +6296,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   }
 
   bool _paintPasteAt(int row, double desiredStartMs) {
+    if (!_allowProjectMutation()) return false;
     if (!_canPasteCopiedClipAtRow(row)) return false;
     if (_pendingPaintPastes.isNotEmpty) return false;
     final startMs = _nextPaintStartForRow(row, desiredStartMs);
@@ -6308,6 +6329,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   }
 
   void _startPaintStroke(Offset localPos) {
+    if (!_allowProjectMutation()) return;
     if (!widget.hasCopiedClip) return;
     final row = _rowForLocalY(localPos.dy);
     if (row == null) return;
@@ -6323,6 +6345,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   }
 
   void _continuePaintStroke(Offset localPos) {
+    if (!_allowProjectMutation()) return;
     if (!_paintStrokeActive || !widget.hasCopiedClip) return;
     final row = _rowForLocalY(localPos.dy);
     if (row == null || row != _paintStrokeRow) return;
@@ -8464,6 +8487,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     String targetId,
     List<AutomationPoint> points,
   ) {
+    if (!_allowProjectMutation()) return;
     if (targetId == 'volume') {
       widget.rowVolumeAutomation[row] = points;
       widget.setTrackAutomationPoints(
@@ -8481,6 +8505,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     List<AutomationPoint> before,
     List<AutomationPoint> after,
   ) {
+    if (!_allowProjectMutation()) return;
     _setActiveAutomationPointsForRow(row, targetId, after);
     if (targetId == 'volume') {
       widget.onAutomationCommit?.call(row, before, after);
@@ -8766,6 +8791,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     List<AutomationPoint> absolutePoints, {
     List<AutomationClipSnapshot>? clipsOverride,
   }) {
+    if (!_allowProjectMutation()) return false;
     final current = _cloneAutomationClips(
       clipsOverride ?? widget.getAutomationClipsForTarget(row, targetId),
     );
@@ -8832,6 +8858,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     List<AutomationClipSnapshot> oldClips,
     List<AutomationClipSnapshot> nextClips,
   ) {
+    if (!_allowProjectMutation()) return;
     final clonedOld = _cloneAutomationClips(oldClips);
     final clonedNext = _cloneAutomationClips(nextClips);
     if (_automationClipListsEqual(clonedOld, clonedNext)) {
@@ -8849,6 +8876,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     required double initialNormalized,
     int? lane,
   }) {
+    if (!_allowProjectMutation()) return;
     widget.setSelectedAutomationTargetId(row, targetId);
     final before = _cloneAutomationClips(
       widget.getAutomationClipsForTarget(row, targetId),
@@ -9067,6 +9095,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
       _automationPasteTargetIdForRow(row) != null;
 
   void _pasteAutomationClipAt(int row, double startMs) {
+    if (!_allowProjectMutation()) return;
     final clipboard = _automationClipClipboard;
     final targetId = _automationPasteTargetIdForRow(row);
     if (clipboard == null || targetId == null) return;
@@ -9214,6 +9243,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     double clipWidthPx, [
     String? modeOverride,
   ]) {
+    if (!_allowProjectMutation()) return;
     _automationClipDragBefore = _cloneAutomationClips(
       widget.getAutomationClipsForTarget(row, targetId),
     );
@@ -9251,6 +9281,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     double deltaPx,
     Offset localPos,
   ) {
+    if (!_allowProjectMutation()) return;
     if (_automationClipDragRow != row ||
         _automationClipDragTargetId != targetId ||
         _automationClipDragId != clip.id) {
@@ -9319,6 +9350,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   }
 
   void _endAutomationClipDrag(int row, String targetId) {
+    if (!_allowProjectMutation()) return;
     final before = _automationClipDragBefore;
     final dragRow = _automationClipDragRow;
     final dragTarget = _automationClipDragTargetId;
@@ -9348,6 +9380,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   // ======================================================
 
   void _automationPanStart(int row, Offset pos, double laneHeight) {
+    if (!_allowProjectMutation()) return;
     if (!_isAutomationLaneTabForRow(row)) return;
     final lane = _activeAutomationPointsForRow(row);
     _automationBefore = lane.map((p) => p.copy()).toList();
@@ -9403,6 +9436,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     Offset pos,
     double laneHeight,
   ) {
+    if (!_allowProjectMutation()) return;
     if (!_isMasterAutomationLaneOpen || _rowCount <= 0) return;
     final normalizedTargetId = _resolveAutomationTargetIdFromTargets(
       _automationTargetsForMasterLane(),
@@ -9444,6 +9478,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   }
 
   void _masterAutomationPanUpdate(String targetId, Offset pos) {
+    if (!_allowProjectMutation()) return;
     if (_interactionMode != 'automation') return;
     if (_automationDragIndex == null || _rowCount <= 0) return;
     final normalizedTargetId = _resolveAutomationTargetIdFromTargets(
@@ -9494,6 +9529,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   }
 
   void _masterAutomationPanEnd(String targetId) {
+    if (!_allowProjectMutation()) return;
     if (_interactionMode != 'automation' || _rowCount <= 0) return;
     final normalizedTargetId = _resolveAutomationTargetIdFromTargets(
       _automationTargetsForMasterLane(),
@@ -9524,6 +9560,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   }
 
   void _automationPanUpdate(int row, Offset pos) {
+    if (!_allowProjectMutation()) return;
     if (_interactionMode != 'automation') return;
     if (_automationDragIndex == null) return;
     if (!_isAutomationLaneTabForRow(row)) return;
@@ -9589,6 +9626,10 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   }
 
   void _automationPanEnd(int row) {
+    if (!_allowProjectMutation()) {
+      _cancelAutomationPointInteraction();
+      return;
+    }
     if (_interactionMode == 'automation') {
       final targetId = _activeAutomationTargetIdForRow(row);
       final before = _automationBefore;
@@ -10133,7 +10174,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
                             children: [
                               _buildInlineClipHeaderAction(
                                 icon: Icons.drive_file_rename_outline_rounded,
-                                onTap: () => _openClipRenameDialog(clipIndex),
+                                onTap: () { if (!_allowProjectMutation()) return; _openClipRenameDialog(clipIndex); },
                               ),
                               const SizedBox(width: 6),
                               _buildInlineClipHeaderAction(
@@ -10171,20 +10212,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
                             : null,
                         child: Column(
                           children: [
-                            PrettyGainSlider(
-                              value: clip.gain.clamp(0.0, 3.0),
-                              trackColor: accentColor,
-                              inactiveTrackColor: inactiveTrackColor,
-                              thumbColor: thumbColor,
-                              onChangeStart: (_) {},
-                              onChanged: (v) {
-                                final next = v.clamp(0.0, 3.0);
-                                clip.gain = next;
-                                unawaited(widget.setClipGain(clipIndex, next));
-                                if (mounted) setState(() {});
-                              },
-                              onChangeEnd: (_) {},
-                            ),
+                            _readOnlyEditingControl(PrettyGainSlider(value: clip.gain.clamp(0.0, 3.0), trackColor: accentColor, inactiveTrackColor: inactiveTrackColor, thumbColor: thumbColor, onChangeStart: (_) {if (!_allowProjectMutation()) return;}, onChanged: (v) {if (!_allowProjectMutation()) return; final next = v.clamp(0.0, 3.0); clip.gain = next; unawaited(widget.setClipGain(clipIndex, next)); if (mounted) setState(() {});}, onChangeEnd: (_) {if (!_allowProjectMutation()) return;})),
                             SizedBox(height: compactSheet ? 6 : 10),
                             Row(
                               children: [
@@ -10238,6 +10266,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
                                           alpha: 0.05,
                                         ),
                                         onTap: () {
+ if (!_allowProjectMutation()) return;
                                           final next =
                                               (clip.pitchSemitones - 0.5).clamp(
                                                 -12.0,
@@ -10275,25 +10304,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
                                       inactiveTrackColor: inactiveTrackColor,
                                       thumbColor: thumbColor,
                                     ),
-                                    child: DesktopScrollableSlider(
-                                      value: clip.pitchSemitones.clamp(
-                                        -12.0,
-                                        12.0,
-                                      ),
-                                      min: -12.0,
-                                      max: 12.0,
-                                      divisions: 48,
-                                      label:
-                                          '${clip.pitchSemitones >= 0 ? '+' : ''}${clip.pitchSemitones.toStringAsFixed(1)}st',
-                                      onChanged: (v) {
-                                        final next = v.clamp(-12.0, 12.0);
-                                        clip.pitchSemitones = next;
-                                        unawaited(
-                                          widget.setClipPitch(clipIndex, next),
-                                        );
-                                        if (mounted) setState(() {});
-                                      },
-                                    ),
+                                    child: _readOnlyEditingControl(DesktopScrollableSlider(value: clip.pitchSemitones.clamp(-12.0, 12.0), min: -12.0, max: 12.0, divisions: 48, label: '${clip.pitchSemitones >= 0 ? '+' : ''}${clip.pitchSemitones.toStringAsFixed(1)}st', onChanged: (v) {if (!_allowProjectMutation()) return; final next = v.clamp(-12.0, 12.0); clip.pitchSemitones = next; unawaited(widget.setClipPitch(clipIndex, next)); if (mounted) setState(() {});})),
                                   ),
                                 ),
                                 SizedBox(width: compactSheet ? 6 : 8),
@@ -10324,6 +10335,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
                                           alpha: 0.05,
                                         ),
                                         onTap: () {
+ if (!_allowProjectMutation()) return;
                                           final next =
                                               (clip.pitchSemitones + 0.5).clamp(
                                                 -12.0,
@@ -10406,6 +10418,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
                                       selectedColor: const Color(0xFF8A919D),
                                       compact: compactSheet,
                                       onTap: () async {
+ if (!_allowProjectMutation()) return;
                                         await widget.onDisableClipTempoFollow(
                                           clipIndex,
                                         );
@@ -10423,6 +10436,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
                                       selectedColor: const Color(0xFF8A919D),
                                       compact: compactSheet,
                                       onTap: () async {
+ if (!_allowProjectMutation()) return;
                                         await widget.onAdjustClipToTempo(
                                           clipIndex,
                                         );
@@ -10437,6 +10451,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
                                       selectedColor: const Color(0xFF8A919D),
                                       compact: compactSheet,
                                       onTap: () async {
+ if (!_allowProjectMutation()) return;
                                         await widget
                                             .onStretchClipToTempoPreservePitch(
                                               clipIndex,
@@ -10476,6 +10491,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
                                     label: L10n.translate(context, 'Set BPM'),
                                     compact: compactSheet,
                                     onTap: () async {
+ if (!_allowProjectMutation()) return;
                                       await widget
                                           .onDetectClipTempoAndSetProjectTempo(
                                             clipIndex,
@@ -10493,6 +10509,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
                                       color: const Color(0xFF8BE7C8),
                                       compact: compactSheet,
                                       onTap: () async {
+ if (!_allowProjectMutation()) return;
                                         _closeInlineClipControl();
                                         await widget.onOpenPitchLab!(clipIndex);
                                         if (mounted) setState(() {});
@@ -10507,6 +10524,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
                                       ),
                                       compact: compactSheet,
                                       onTap: () async {
+ if (!_allowProjectMutation()) return;
                                         await widget.onStemSeparation!(
                                           clipIndex,
                                         );
@@ -10520,6 +10538,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
                                       color: const Color(0xFFD7DBE2),
                                       compact: compactSheet,
                                       onTap: () async {
+ if (!_allowProjectMutation()) return;
                                         _closeInlineClipControl();
                                         await widget.onCreateSamplerFromClip!(
                                           clipIndex,
@@ -10544,6 +10563,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   }
 
   Future<void> _openClipRenameDialog(int clipIndex) async {
+    if (!_allowProjectMutation()) return;
     if (clipIndex < 0 || clipIndex >= widget.clips.length) return;
     final clip = widget.clips[clipIndex];
     // Seed rename with the exact stored label so valid percent sequences in a
@@ -10574,6 +10594,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   }
 
   Future<void> _openClipTempoActionsSheet(int clipIndex) async {
+    if (!_allowProjectMutation()) return;
     if (clipIndex < 0 || clipIndex >= widget.clips.length) return;
     final clip = widget.clips[clipIndex];
     if (clip.isMidi) {
@@ -10770,6 +10791,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
         label: L10n.translate(context, 'Open param'),
         color: Colors.white,
         onTap: () {
+ if (!_allowProjectMutation()) return;
           unawaited(_handleAutomationClipMenuAction('reveal', visual));
         },
       ),
@@ -10780,6 +10802,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
         label: L10n.translate(context, 'Edit points'),
         color: Colors.white,
         onTap: () {
+ if (!_allowProjectMutation()) return;
           unawaited(_handleAutomationClipMenuAction('open', visual));
         },
       ),
@@ -10790,6 +10813,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
         label: L10n.translate(context, 'Clone'),
         color: Colors.white,
         onTap: () {
+ if (!_allowProjectMutation()) return;
           unawaited(_handleAutomationClipMenuAction('copy', visual));
         },
       ),
@@ -10803,6 +10827,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
           label: L10n.translate(context, 'Make unique'),
           color: const Color(0xFFFFD28F),
           onTap: () {
+ if (!_allowProjectMutation()) return;
             unawaited(_handleAutomationClipMenuAction('make_unique', visual));
           },
         ),
@@ -10816,6 +10841,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
         label: L10n.translate(context, 'Delete'),
         color: const Color(0xFFFFA4A4),
         onTap: () {
+ if (!_allowProjectMutation()) return;
           unawaited(_handleAutomationClipMenuAction('delete', visual));
         },
       ),
@@ -12234,7 +12260,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
             left: 0,
             right: 0,
             child: _ignoreDuringSampleDrag(
-              Center(child: _buildAddRowPill()),
+              Center(child: _readOnlyEditingControl(_buildAddRowPill())),
             ),
           ),
         _buildPastePopup(viewportWidth),
@@ -12728,6 +12754,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
                   final double laneHeight = constraints.maxHeight;
 
                   return _AutomationLane(
+                    canEdit: _allowProjectMutation,
                     rowIndex: row,
                     points: widget.rowVolumeAutomation[row],
                     pixelsPerMs: _pixelsPerMs,
@@ -12745,6 +12772,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
                     highlightStartMs: null,
                     highlightEndMs: null,
                     onChanged: (pts) {
+                      if (!_allowProjectMutation()) return;
                       final before = widget.rowVolumeAutomation[row];
                       widget.onAutomationCommit!(
                         // for updating undo/redo history
@@ -12820,37 +12848,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
                     ),
                     child: Builder(
                       builder: (context) {
-                        Widget child = PrettyGainSlider(
-                          value: widget.rowGain[row],
-                          showStepButtons: _usesTabletDawLayout,
-                          stackedLayout: _usesTabletDawLayout,
-                          label: L10n.translate(context, 'Gain'),
-                          onLongPress: () {
-                            unawaited(
-                              AppHaptics.impact(AppHapticImpact.medium),
-                            );
-                            _openAutomationTabForTarget(
-                              row: row,
-                              targetId: 'mix:gain',
-                              haloKeys: <String>[
-                                'row:$row:automation_tab',
-                                'row:$row:volume_tab',
-                                'row:$row:mixer',
-                                'row:$row:gain',
-                                'row:$row:param:gain',
-                              ],
-                            );
-                          },
-                          onChangeStart: (v) {
-                            _snapshotMixRowsGain(mixControlRows);
-                          },
-                          onChanged: (v) {
-                            _setMixRowsGainLive(mixControlRows, v);
-                          },
-                          onChangeEnd: (v) {
-                            _commitMixRowsGainFromSnapshot(mixControlRows);
-                          },
-                        );
+                        Widget child = _readOnlyEditingControl(PrettyGainSlider(value: widget.rowGain[row], showStepButtons: _usesTabletDawLayout, stackedLayout: _usesTabletDawLayout, label: L10n.translate(context, 'Gain'), onLongPress: () {unawaited(AppHaptics.impact(AppHapticImpact.medium)); _openAutomationTabForTarget(row: row, targetId: 'mix:gain', haloKeys: <String>['row:$row:automation_tab', 'row:$row:volume_tab', 'row:$row:mixer', 'row:$row:gain', 'row:$row:param:gain']);}, onChangeStart: (v) {_snapshotMixRowsGain(mixControlRows);}, onChanged: (v) {_setMixRowsGainLive(mixControlRows, v);}, onChangeEnd: (v) {_commitMixRowsGainFromSnapshot(mixControlRows);}));
                         if (widget.tutorialHighlighter != null) {
                           child = MultiHalo(
                             highlighter: widget.tutorialHighlighter!,
@@ -12877,42 +12875,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
                     ),
                     child: Builder(
                       builder: (context) {
-                        Widget child = PrettyStereoSlider(
-                          value: widget.rowPan[row],
-                          showStepButtons: _usesTabletDawLayout,
-                          stackedLayout: _usesTabletDawLayout,
-                          label: L10n.translate(context, 'Pan'),
-                          onLongPress: () {
-                            unawaited(
-                              AppHaptics.impact(AppHapticImpact.medium),
-                            );
-                            _openAutomationTabForTarget(
-                              row: row,
-                              targetId: 'mix:pan',
-                              haloKeys: <String>[
-                                'row:$row:automation_tab',
-                                'row:$row:volume_tab',
-                                'row:$row:mixer',
-                                'row:$row:pan',
-                                'row:$row:param:pan',
-                              ],
-                            );
-                          },
-                          onChangeStart: (v) {
-                            _panDragStart = v;
-                          },
-                          onChanged: (v) {
-                            _setMixRowsPanLive(mixControlRows, v);
-                          },
-                          onChangeEnd: (v) {
-                            _commitMixRowsPan(
-                              mixControlRows,
-                              _panDragStart!,
-                              widget.rowPan[row],
-                            );
-                            _panDragStart = null;
-                          },
-                        );
+                        Widget child = _readOnlyEditingControl(PrettyStereoSlider(value: widget.rowPan[row], showStepButtons: _usesTabletDawLayout, stackedLayout: _usesTabletDawLayout, label: L10n.translate(context, 'Pan'), onLongPress: () {unawaited(AppHaptics.impact(AppHapticImpact.medium)); _openAutomationTabForTarget(row: row, targetId: 'mix:pan', haloKeys: <String>['row:$row:automation_tab', 'row:$row:volume_tab', 'row:$row:mixer', 'row:$row:pan', 'row:$row:param:pan']);}, onChangeStart: (v) {_panDragStart = v;}, onChanged: (v) {_setMixRowsPanLive(mixControlRows, v);}, onChangeEnd: (v) {_commitMixRowsPan(mixControlRows, _panDragStart!, widget.rowPan[row]); _panDragStart = null;}));
                         if (widget.tutorialHighlighter != null) {
                           child = MultiHalo(
                             highlighter: widget.tutorialHighlighter!,
@@ -13190,6 +13153,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     }
 
     void pasteAllAutomationPoints() {
+      if (!_allowProjectMutation()) return;
       final clipboard = _automationPointsClipboard;
       if (clipboard == null || clipboard.points.isEmpty) {
         return;
@@ -13315,6 +13279,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     }
 
     void pasteAutomationAreaAtPlayhead() {
+      if (!_allowProjectMutation()) return;
       final clipboard = _automationAreaClipboard;
       if (clipboard == null ||
           clipboard.relativePoints.isEmpty ||
@@ -13461,6 +13426,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
                   return Stack(
                     children: [
                       _AutomationLane(
+                        canEdit: _allowProjectMutation,
                         rowIndex: row,
                         points: lanePoints,
                         pixelsPerMs: _pixelsPerMs,
@@ -13482,6 +13448,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
                         highlightStartMs: laneHighlightStartMs,
                         highlightEndMs: laneHighlightEndMs,
                         onChanged: (pts) {
+ if (!_allowProjectMutation()) return;
                           if (rangeSelectionActiveForTarget) return;
                           final copiedAfter = pts
                               .map((p) => p.copy())
@@ -13936,7 +13903,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
                         toolbarAction(
                           label: L10n.translate(context, 'Paste'),
                           icon: Icons.content_paste_outlined,
-                          onTap: _automationPointsClipboard != null
+                          onTap: _allowProjectMutation() && _automationPointsClipboard != null
                               ? pasteAllAutomationPoints
                               : null,
                         ),
@@ -13963,7 +13930,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
                         toolbarAction(
                           label: L10n.translate(context, 'Paste here'),
                           icon: Icons.vertical_align_top_rounded,
-                          onTap: _automationAreaClipboard != null
+                          onTap: _allowProjectMutation() && _automationAreaClipboard != null
                               ? pasteAutomationAreaAtPlayhead
                               : null,
                         ),
@@ -13995,6 +13962,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
       type: MaterialType.canvas,
       color: Colors.transparent,
       child: RowEffectsPanel(
+        canEdit: widget.canEdit,
         key: ValueKey("effect_panel_row_${widget.rows[row].rowId}"),
         rowIndex: row,
         mode: widget.mode,
@@ -14474,7 +14442,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
       button: true,
       child: GestureDetector(
       key: _toolMenuButtonKey,
-      onTapDown: (_) {
+      onTapDown: !_allowProjectMutation() ? null : (_) {
         _showToolMenu();
       },
       child: SizedBox(
@@ -14904,6 +14872,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   }
 
   Future<void> _showRowMenu(int row) async {
+    if (!_allowProjectMutation()) return;
     final isInstrumentLane =
         row >= 0 &&
         row < widget.rows.length &&
@@ -15578,7 +15547,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
                   onTap: () => unawaited(widget.onAddRow()),
                 )
               : IconButton(
-                  onPressed: widget.onAddRow,
+                  onPressed: _allowProjectMutation() ? widget.onAddRow : null,
                   icon: const Icon(
                     Icons.add_circle_outline,
                     color: Colors.white,
@@ -15886,7 +15855,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     Color? borderColor,
     Color? textColor,
   }) {
-    final enabled = onTap != null;
+    final enabled = onTap != null && _allowProjectMutation();
     final resolvedBackgroundColor =
         backgroundColor ?? Color.fromRGBO(9, 9, 9, enabled ? 0.30 : 0.15);
     final resolvedBorderColor =
@@ -15901,7 +15870,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
       child: Material(
         color: Colors.transparent,
         child: InkWell(
-          onTap: onTap,
+          onTap: enabled ? () { if (_allowProjectMutation()) onTap?.call(); } : null,
           borderRadius: BorderRadius.circular(24),
           child: Ink(
             height: height,
@@ -16330,6 +16299,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   }
 
   Future<void> _showAddRowMenu() async {
+    if (!_allowProjectMutation()) return;
     if (widget.onAddInstrumentLane == null &&
         widget.onOpenCaptureDeck == null) {
       await widget.onAddRow();
@@ -16885,107 +16855,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
             _commitMixRowsGainFromSnapshot(rows);
           }
 
-          return Listener(
-            behavior: HitTestBehavior.opaque,
-            onPointerSignal: (event) {
-              if (event is! PointerScrollEvent ||
-                  !PlatformCapabilities.current.isDesktop) {
-                return;
-              }
-              GestureBinding.instance.pointerSignalResolver.register(event, (
-                resolved,
-              ) {
-                if (resolved is! PointerScrollEvent) return;
-                applyWheelGain(resolved);
-              });
-            },
-            child: GestureDetector(
-              key: ValueKey('timeline_tablet_row_gain_$row'),
-              behavior: HitTestBehavior.opaque,
-              onTapDown: (details) {
-                final rows = gainGestureRows();
-                _snapshotMixRowsGain(rows);
-                updateGainFromLocalDx(details.localPosition.dx);
-                _commitMixRowsGainFromSnapshot(rows);
-              },
-              onDoubleTap: () {
-                // Reset is absolute on purpose: every selected row returns to
-                // unity rather than shifting by the anchor's offset.
-                final rows = gainGestureRows();
-                _snapshotMixRowsGain(rows);
-                _setMixRowsGainLive(rows, 2.0);
-                _commitMixRowsGainFromSnapshot(rows);
-              },
-              onHorizontalDragStart: (_) {
-                _snapshotMixRowsGain(gainGestureRows());
-              },
-              onHorizontalDragUpdate: (details) {
-                updateGainFromLocalDx(details.localPosition.dx);
-              },
-              onHorizontalDragEnd: (_) {
-                _commitMixRowsGainFromSnapshot(gainGestureRows());
-              },
-              onHorizontalDragCancel: () {
-                _gainDragStartByRow.clear();
-              },
-              child: SizedBox(
-                height: sliderHeight,
-                child: RepaintBoundary(
-                  child: AnimatedBuilder(
-                    animation: widget.meters,
-                    builder: (_, __) {
-                      final frame = row < widget.meters.rows.length
-                          ? widget.meters.rows[row]
-                          : MeterFrame.zero;
-                      return Stack(
-                        clipBehavior: Clip.none,
-                        alignment: Alignment.centerLeft,
-                        children: [
-                          Positioned.fill(
-                            child: CustomPaint(
-                              painter: _HeaderGainMeterSliderPainter(
-                                frame: frame,
-                                gainProgress: gainProgress,
-                                visualInset: visualInset,
-                                trackHeight: trackHeight,
-                              ),
-                            ),
-                          ),
-                          Positioned(
-                            left: knobLeft,
-                            top: (sliderHeight - knobHeight) / 2.0,
-                            child: Container(
-                              key: ValueKey(
-                                'timeline_tablet_row_gain_thumb_$row',
-                              ),
-                              width: knobSize,
-                              height: knobHeight,
-                              decoration: BoxDecoration(
-                                color: Colors.white,
-                                borderRadius: BorderRadius.circular(100),
-                                boxShadow: <BoxShadow>[
-                                  BoxShadow(
-                                    color: Color.fromRGBO(0, 0, 0, 0.12),
-                                    blurRadius: desktop ? 3 : 4,
-                                    offset: Offset(0, .5),
-                                  ),
-                                  BoxShadow(
-                                    color: Color.fromRGBO(0, 0, 0, 0.12),
-                                    blurRadius: desktop ? 5 : 13,
-                                    offset: Offset(0, desktop ? 2 : 6),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ],
-                      );
-                    },
-                  ),
-                ),
-              ),
-            ),
-          );
+          return _readOnlyEditingControl(Listener(behavior: HitTestBehavior.opaque, onPointerSignal: (event) {if (event is! PointerScrollEvent || !PlatformCapabilities.current.isDesktop) {return;} GestureBinding.instance.pointerSignalResolver.register(event, (resolved) {if (resolved is! PointerScrollEvent) return; applyWheelGain(resolved);});}, child: GestureDetector(key: ValueKey('timeline_tablet_row_gain_$row'), behavior: HitTestBehavior.opaque, onTapDown: (details) {final rows = gainGestureRows(); _snapshotMixRowsGain(rows); updateGainFromLocalDx(details.localPosition.dx); _commitMixRowsGainFromSnapshot(rows);}, onDoubleTap: () {final rows = gainGestureRows(); _snapshotMixRowsGain(rows); _setMixRowsGainLive(rows, 2.0); _commitMixRowsGainFromSnapshot(rows);}, onHorizontalDragStart: (_) {_snapshotMixRowsGain(gainGestureRows());}, onHorizontalDragUpdate: (details) {updateGainFromLocalDx(details.localPosition.dx);}, onHorizontalDragEnd: (_) {_commitMixRowsGainFromSnapshot(gainGestureRows());}, onHorizontalDragCancel: () {_gainDragStartByRow.clear();}, child: SizedBox(height: sliderHeight, child: RepaintBoundary(child: AnimatedBuilder(animation: widget.meters, builder: (_, __) {final frame = row < widget.meters.rows.length ? widget.meters.rows[row] : MeterFrame.zero; return Stack(clipBehavior: Clip.none, alignment: Alignment.centerLeft, children: [Positioned.fill(child: CustomPaint(painter: _HeaderGainMeterSliderPainter(frame: frame, gainProgress: gainProgress, visualInset: visualInset, trackHeight: trackHeight))), Positioned(left: knobLeft, top: (sliderHeight - knobHeight) / 2.0, child: Container(key: ValueKey('timeline_tablet_row_gain_thumb_$row'), width: knobSize, height: knobHeight, decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(100), boxShadow: <BoxShadow>[BoxShadow(color: Color.fromRGBO(0, 0, 0, 0.12), blurRadius: desktop ? 3 : 4, offset: Offset(0, .5)), BoxShadow(color: Color.fromRGBO(0, 0, 0, 0.12), blurRadius: desktop ? 5 : 13, offset: Offset(0, desktop ? 2 : 6))])))]);}))))));
         },
       );
     }
@@ -18136,6 +18006,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   // === FIX ===: New unified gesture handlers
   /// Starts trim or stretch from a handle already armed in [_handleTapDown].
   void _beginTrimFromArmedHandle(ScaleStartDetails details) {
+    if (!_allowProjectMutation()) return;
     final trimClipIndex = _trimClipIndex;
     final handleX = _activeTrimHandleX;
     if (trimClipIndex == null || handleX == null) return;
@@ -18181,6 +18052,16 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     _tutorialPanStartPixelsPerMs = _pixelsPerMs;
     _tutorialScrollNotifiedForGesture = false;
     _tutorialZoomNotifiedForGesture = false;
+    if (!_allowProjectMutation()) {
+      _clearPendingClipTapState();
+      _clearPendingAutomationClipSelection();
+      _clearPastePopup();
+      _isUserInteracting = true;
+      _interactionMode = 'pan';
+      _initialPixelsPerMs = _pixelsPerMs;
+      _initialScrollMs = _scrollOffsetMs;
+      return;
+    }
     if (_timelineHasMultiTouch) {
       _clearPendingSelectionBox();
       _clearPastePopup();
@@ -18296,6 +18177,10 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   }
 
   void _onScaleUpdate(ScaleUpdateDetails details) {
+    if (!_allowProjectMutation()) {
+      if (_interactionMode == 'pan') _handlePanZoomUpdate(details);
+      return;
+    }
     if (_pendingSelectionBoxPointer != null || _selectionBoxActive) {
       if (!_selectionBoxActive &&
           _promotePendingSelectionBox(details.localFocalPoint)) {
@@ -18463,6 +18348,15 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   }
 
   void _onScaleEnd(ScaleEndDetails details) async {
+    if (!_allowProjectMutation()) {
+      setState(() {
+        _interactionMode = '';
+        _isUserInteracting = false;
+        _clearPendingClipDrag();
+        _clearPendingAutomationClipSelection();
+      });
+      return;
+    }
     if (_interactionMode == 'automation') {
       setState(() {
         _interactionMode = '';
@@ -18726,6 +18620,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   // --- Drag/Trim/Pan Handlers ---
 
   void _handleDragUpdate(ScaleUpdateDetails details) {
+    if (!_allowProjectMutation()) return;
     if (_selectionBoxActive || _pendingSelectionBoxPointer != null) {
       return;
     }
@@ -18956,6 +18851,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   }
 
   void _handleTrimUpdate(ScaleUpdateDetails details) {
+    if (!_allowProjectMutation()) return;
     if (_hasActiveAutomationClipDrag) {
       final row = _automationClipDragRow;
       final targetId = _automationClipDragTargetId;
@@ -19093,6 +18989,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   }
 
   void _handleStretchUpdate(ScaleUpdateDetails details) {
+    if (!_allowProjectMutation()) return;
     if (_stretchClipIndex == null ||
         _stretchStartAnchorX == null ||
         _stretchStartTimelineDurationMs == null ||
@@ -19432,6 +19329,20 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   }
 
   void _handleTapDown(TapDownDetails details) {
+    if (!_allowProjectMutation()) {
+      final index = _getGestureClipIndexAt(details.localPosition);
+      setState(() {
+        _resetTrimInteractionState();
+        _clearPendingClipTapState();
+        _clearPastePopup();
+        if (index == null) {
+          _clearClipSelection();
+        } else {
+          _setSingleClipSelection(index);
+        }
+      });
+      return;
+    }
     if (_interactionMode == 'automation' || _hasActiveAutomationClipDrag) {
       return;
     }
@@ -23225,7 +23136,30 @@ class _AutomationPointValueInputDialogState
   }
 }
 
+@visibleForTesting
+Widget buildAutomationLaneForTest({
+  required List<AutomationPoint> points,
+  required bool Function() canEdit,
+  required ValueChanged<List<AutomationPoint>> onChanged,
+  VoidCallback? onPointDrag,
+}) => _AutomationLane(
+  key: const ValueKey('automation_lane_test'),
+  canEdit: canEdit,
+  rowIndex: 0, points: points, pixelsPerMs: 1, scrollOffsetMs: 0,
+  laneHeight: 200, timelineDurationMs: 400,
+  targetLabel: 'Amount', targetParamId: 'amount', targetUnit: '',
+  targetMin: 0, targetMax: 1, targetDefaultNormalized: null,
+  targetDisplayLabels: const {}, isVolumeLane: false,
+  onChanged: onChanged,
+  onPanStartExternal: (_) => onPointDrag?.call(),
+  onPanUpdateExternal: (_) => onPointDrag?.call(),
+  onPanEndExternal: () {}, onPanCancelExternal: () {},
+  onBackgroundPanStartExternal: () {},
+  onBackgroundPanUpdateExternal: (_) {}, onBackgroundPanEndExternal: () {},
+);
+
 class _AutomationLane extends StatefulWidget {
+  final bool Function() canEdit;
   final int rowIndex;
   final List<AutomationPoint> points; // x = timeMs, volume = 0..1
   final double pixelsPerMs;
@@ -23253,6 +23187,7 @@ class _AutomationLane extends StatefulWidget {
 
   const _AutomationLane({
     Key? key,
+    required this.canEdit,
     required this.rowIndex,
     required this.points,
     required this.pixelsPerMs,
@@ -23370,6 +23305,7 @@ class _AutomationLaneState extends State<_AutomationLane> {
 
   // ---------- Point actions ----------
   void _addPoint(Offset pos) {
+    if (!widget.canEdit()) return;
     final t = _pxToTime(pos.dx); // absolute ms
     final v = _pyToVolume(pos.dy); // 0..1
 
@@ -23382,6 +23318,7 @@ class _AutomationLaneState extends State<_AutomationLane> {
   }
 
   void _deletePoint(int index) {
+    if (!widget.canEdit()) return;
     if (index == 0) return;
 
     if (widget.points.length <= 1) return; // keep at least one
@@ -23390,6 +23327,7 @@ class _AutomationLaneState extends State<_AutomationLane> {
   }
 
   void _setPointValue(int index, double normalized) {
+    if (!widget.canEdit()) return;
     if (index < 0 || index >= widget.points.length) return;
     final updated = widget.points.map((p) => p.copy()).toList(growable: false);
     updated[index].volume = normalized.clamp(0.0, 1.0).toDouble();
@@ -23444,6 +23382,7 @@ class _AutomationLaneState extends State<_AutomationLane> {
   }
 
   void _pastePointValue(int index) {
+    if (!widget.canEdit()) return;
     final clipboard = _pointClipboard;
     if (clipboard == null) return;
     if (!clipboard.isCompatibleWith(_valueFormatter)) return;
@@ -23454,6 +23393,7 @@ class _AutomationLaneState extends State<_AutomationLane> {
   }
 
   Future<void> _typePointValue(int index) async {
+    if (!widget.canEdit()) return;
     if (index < 0 || index >= widget.points.length) return;
     final formatter = _valueFormatter;
     final typedNormalized = await showEditorGlassDialog<double>(
@@ -23472,13 +23412,13 @@ class _AutomationLaneState extends State<_AutomationLane> {
   Future<void> _showPointMenu(int index) async {
     if (index < 0 || index >= widget.points.length) return;
     final currentValue = _pointValueLabel(index);
-    final canMatchPrevious = _canMatchPreviousPoint(index);
-    final canPaste = _canPastePointValue();
+    final canMatchPrevious = widget.canEdit() && _canMatchPreviousPoint(index);
+    final canPaste = widget.canEdit() && _canPastePointValue();
     final previousValue = canMatchPrevious
         ? _pointValueLabel(index - 1)
         : L10n.translate(context, 'No left point');
     final canDelete =
-        index > 0 && widget.points.length > 1 && index < widget.points.length;
+        widget.canEdit() && index > 0 && widget.points.length > 1 && index < widget.points.length;
     await AppHaptics.impact(AppHapticImpact.medium);
     if (!mounted) return;
     final action = await showModalBottomSheet<String>(
@@ -23534,10 +23474,11 @@ class _AutomationLaneState extends State<_AutomationLane> {
                         : null,
                   ),
                   ListTile(
+                    enabled: widget.canEdit(),
                     leading: const Icon(Icons.pin_outlined),
                     title: Text(L10n.translate(sheetContext, 'Type value')),
                     subtitle: Text(currentValue),
-                    onTap: () => Navigator.pop(sheetContext, 'type'),
+                    onTap: widget.canEdit() ? () => Navigator.pop(sheetContext, 'type') : null,
                   ),
                   ListTile(
                     enabled: canMatchPrevious,
@@ -23608,6 +23549,7 @@ class _AutomationLaneState extends State<_AutomationLane> {
               // 1) Constructor
               () => _AutomationPointPanGestureRecognizer(
                 shouldAcceptGlobalPosition: (globalPosition) {
+                  if (!widget.canEdit()) return false;
                   final renderObject = context.findRenderObject();
                   if (renderObject is! RenderBox) return false;
                   final localPosition = renderObject.globalToLocal(
@@ -23619,22 +23561,34 @@ class _AutomationLaneState extends State<_AutomationLane> {
               // 2) Initializer
               (_AutomationPointPanGestureRecognizer instance) {
                 instance.onDown = (details) {
-                  widget.onPanStartExternal(details.localPosition);
+                  if (widget.canEdit()) widget.onPanStartExternal(details.localPosition);
                 };
 
                 // Normal drag updates: always pass current pointer position.
                 instance.onUpdate = (details) {
-                  widget.onPanUpdateExternal(details.localPosition);
+                  if (widget.canEdit()) {
+                    widget.onPanUpdateExternal(details.localPosition);
+                  } else {
+                    widget.onPanCancelExternal();
+                  }
                 };
 
                 // End of drag.
                 instance.onEnd = (details) {
-                  widget.onPanEndExternal();
+                  if (widget.canEdit()) {
+                    widget.onPanEndExternal();
+                  } else {
+                    widget.onPanCancelExternal();
+                  }
                 };
 
                 // covers the case of a double-tap (calls onDown but never onEnd)
                 instance.onCancel = () {
-                  widget.onPanEndExternal();
+                  if (widget.canEdit()) {
+                    widget.onPanEndExternal();
+                  } else {
+                    widget.onPanCancelExternal();
+                  }
                 };
               },
             ),
@@ -23694,7 +23648,6 @@ class _AutomationLaneState extends State<_AutomationLane> {
           final hit = _hitPoint(d.localPosition);
           if (hit != null) {
             _deletePoint(hit);
-            // widget.onPanEndExternal();
           }
         },
         child: CustomPaint(

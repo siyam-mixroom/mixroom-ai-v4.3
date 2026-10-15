@@ -145,6 +145,10 @@ Environment variables (set by template and per-stage overrides):
 - `RECONCILIATION_JOBS_TABLE`
 - `PROJECTION_QUEUE_URL`
 - `CLOUD_PROJECT_DOCUMENTS_BUCKET`
+- `CLOUD_PROJECT_PUBLIC_LINK_BASE_URL` — optional verified HTTPS website origin;
+  empty preserves existing API-hosted project URLs. Configure only after the
+  website handoff routes are deployed and verified. This changes public link
+  presentation, not API routing or project authorization.
 - `PRODUCER_TRAINING_BUCKET`
 - `PRODUCER_TRAINING_SESSIONS_TABLE`
 - `AWS_REGION`
@@ -225,3 +229,35 @@ Secrets Manager secret.
 ## Production setup
 
 See [SETUP_CHECKLIST.md](./SETUP_CHECKLIST.md) for the required AWS, App Store Connect, and Google Play Console configuration.
+
+## Shared-family increment (2026-10-13)
+
+Family-aware publication supports explicit create_member sessions with zero extra Owner slots, required-Frozen preparation inventory, verified group/member discovery and conditional tombstone deletion. See docs/engineering/cloud_project_sharing_app_api.md and cloud_project_rollback.md for contracts, bounded transactions and protected rollback floors. Entry switches default to disabled; the authorized October 14 real-account setup is recorded in cloud_project_compatibility.md.
+
+Genuinely new native account creation conditionally writes its account and empty
+ready cloud-owner ledger in one transaction. Existing/migrated accounts retain
+their accounting; they require explicit guarded operator reconciliation after
+all personal-cloud writers are accounting-aware. Never zero-seed an existing
+identity or reconcile by scanning in a public request. Scheduled cloud tasks use
+conditional `State` properties, preserving disabled settings through SAM's
+transformation; do not use an intrinsic-valued boolean `Enabled` property.
+
+Real-account rollout readiness is recorded in
+[`cloud_project_compatibility.md`](../../docs/engineering/cloud_project_compatibility.md).
+The deployed API currently serves the legacy cloud contract. The read-only
+baseline confirms retained routes/table identities, and actual old initialization
+followed by new completion passes against DynamoDB Local. Review the cloud-only
+candidate and existing parameter preservation before deployment; a full current
+template update also contains unrelated Producer Training resources. Local SAM
+build/lint is not a live IAM/storage or released-client compatibility result.
+
+From the repository root, use the existing SAM/OpenAPI validation Python
+environment (with PyYAML) for the fast deployed-contract checks:
+
+```bash
+python -m unittest discover -s tool/test -p cloud_rollout_contract_test.py
+```
+
+The sanitized fixture contains route bindings, resource types and table schema
+metadata, not live user data or credentials. Update that baseline only after an
+intentional compatibility-contract change is reviewed.

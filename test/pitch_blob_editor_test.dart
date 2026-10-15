@@ -79,6 +79,20 @@ Future<AudioTrack> _makeLowMidiClip() {
 }
 
 void main() {
+  testWidgets('Viewer pitch inspection cannot transpose or commit the source', (tester) async {
+    final clip = await _makeVisibleMidiClip(); var commits = 0;
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: SizedBox(width: 780, height: 520,
+      child: PitchBlobEditor(canEdit: () => false, clip: clip, bpm: 120, projectPlayheadMs: 0,
+        isPlaying: false, fullscreen: false, onFullscreenChanged: (_) {}, onClose: () {},
+        onCommit: ({required notes, required instrumentParams, required instrumentId, required instrumentName}) async { commits++; })))));
+    await tester.pumpAndSettle();
+    final blob = find.byWidgetPredicate((widget) => widget is CustomPaint && widget.painter.runtimeType.toString() == '_PitchBlobPainter').first;
+    await tester.drag(blob, const Offset(60, -24)); await tester.pumpAndSettle();
+    expect(commits, 0); expect(clip.midiNotes.single.pitch, 84);
+    expect(clip.midiNotes.single.startBeat, 0.25);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('large pitch clips cull blobs and retain offscreen selections', (tester) async {
     final clip = await _makeVisibleMidiClip();
     clip.midiNotes = List.generate(600, (i) => MidiNote(id: 'large_$i', pitch: 84,

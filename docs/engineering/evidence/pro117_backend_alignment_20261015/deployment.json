@@ -1,0 +1,85 @@
+{
+  "status": "passed",
+  "verified_utc": "2026-10-15T10:22:29.784722+00:00",
+  "stack_status": "UPDATE_COMPLETE",
+  "functions": {
+    "CloudProjectDownloadAuthorizationFunction": {
+      "state": "Active",
+      "update_status": "Successful",
+      "zip_sha256": "4c4cbff593ad7794ff7f9e8c1ebfa0322c9908d6472d6adf89ebfea306dd07e6",
+      "last_modified": "2026-10-15T10:21:24.000+0000",
+      "configuration_unchanged": true,
+      "photo_read_configuration": false
+    },
+    "CloudProjectEmailDeliveryFunction": {
+      "state": "Active",
+      "update_status": "Successful",
+      "zip_sha256": "4c4cbff593ad7794ff7f9e8c1ebfa0322c9908d6472d6adf89ebfea306dd07e6",
+      "last_modified": "2026-10-15T10:21:24.000+0000",
+      "configuration_unchanged": true,
+      "photo_read_configuration": false
+    },
+    "CloudProjectInvitationDestinationFunction": {
+      "state": "Active",
+      "update_status": "Successful",
+      "zip_sha256": "4c4cbff593ad7794ff7f9e8c1ebfa0322c9908d6472d6adf89ebfea306dd07e6",
+      "last_modified": "2026-10-15T10:21:53.000+0000",
+      "configuration_unchanged": false,
+      "photo_read_configuration": true
+    },
+    "CloudProjectMaintenanceFunction": {
+      "state": "Active",
+      "update_status": "Successful",
+      "zip_sha256": "4c4cbff593ad7794ff7f9e8c1ebfa0322c9908d6472d6adf89ebfea306dd07e6",
+      "last_modified": "2026-10-15T10:21:23.000+0000",
+      "configuration_unchanged": true,
+      "photo_read_configuration": false
+    },
+    "CloudProjectOwnerUploadsFunction": {
+      "state": "Active",
+      "update_status": "Successful",
+      "zip_sha256": "4c4cbff593ad7794ff7f9e8c1ebfa0322c9908d6472d6adf89ebfea306dd07e6",
+      "last_modified": "2026-10-15T10:21:24.000+0000",
+      "configuration_unchanged": true,
+      "photo_read_configuration": false
+    },
+    "CloudProjectSharingFunction": {
+      "state": "Active",
+      "update_status": "Successful",
+      "zip_sha256": "4c4cbff593ad7794ff7f9e8c1ebfa0322c9908d6472d6adf89ebfea306dd07e6",
+      "last_modified": "2026-10-15T10:21:53.000+0000",
+      "configuration_unchanged": false,
+      "photo_read_configuration": true
+    },
+    "CollaborationApiFunction": {
+      "state": "Active",
+      "update_status": "Successful",
+      "zip_sha256": "4c4cbff593ad7794ff7f9e8c1ebfa0322c9908d6472d6adf89ebfea306dd07e6",
+      "last_modified": "2026-10-15T10:21:25.000+0000",
+      "configuration_unchanged": true,
+      "photo_read_configuration": false
+    },
+    "UsersApiFunction": {
+      "state": "Active",
+      "update_status": "Successful",
+      "zip_sha256": "2708b118529504328c4a2c1f9ec453dba5dbd52765fec6449d8a8ba396a115eb",
+      "last_modified": "2026-10-15T10:21:25.000+0000",
+      "configuration_unchanged": true,
+      "photo_read_configuration": false
+    }
+  },
+  "unrelated_functions_unchanged": 18,
+  "seven_cloud_runtime_python_sources_match_branch": true,
+  "users_patch_only": "four avatar-reference fields in common/users.py",
+  "runtime_zip_sha256": "4c4cbff593ad7794ff7f9e8c1ebfa0322c9908d6472d6adf89ebfea306dd07e6",
+  "parameters_unchanged": true,
+  "iam_changes": "two narrowly scoped public-avatar read roles only",
+  "tables_unchanged": 19,
+  "existing_api_methods_verified": 211,
+  "email_schedule": {
+    "state": "ENABLED",
+    "expression": "rate(1 minute)",
+    "target_unchanged": true
+  },
+  "worker_exact_match": true
+}

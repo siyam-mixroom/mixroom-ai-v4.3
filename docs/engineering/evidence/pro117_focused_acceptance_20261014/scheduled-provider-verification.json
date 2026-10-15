@@ -1,0 +1,60 @@
+{
+  "accepted_records_unchanged": true,
+  "messages": [
+    {
+      "event_id": "cloud_project_email_event#04b3af3d869f657119c903d6587632256d4a708855528e9ba5a1292701bb8b5f",
+      "message_id": "9fe377b5-14ce-47b8-90a8-0bb9c6db9290",
+      "provider_count": 1,
+      "statuses": [
+        "Sent"
+      ],
+      "existing_accepted_unchanged": false
+    },
+    {
+      "event_id": "cloud_project_email_event#b2a337a7c89bbc5838d023856b87a43c4ca22f7929e9c3156943dab4a04a305f",
+      "message_id": "341eeede-938e-40cf-ac78-b600b512f2dd",
+      "provider_count": 1,
+      "statuses": [
+        "Sent"
+      ],
+      "existing_accepted_unchanged": false
+    },
+    {
+      "event_id": "cloud_project_email_event#3dcda8d90543305d695a4ee6c476621195298ca52bc478ec1ec4f0687054b021",
+      "message_id": "f100e6ab-ccaf-44d9-b649-b0130740072e",
+      "provider_count": 1,
+      "statuses": [
+        "Sent"
+      ],
+      "existing_accepted_unchanged": false
+    },
+    {
+      "event_id": "cloud_project_email_event#4d7fe8de773a03a0a647a4efd09caf89286c539ef500fc4c560aa57428fdb4b1",
+      "message_id": "2036defc-2178-4945-93f0-674f3a393ddb",
+      "provider_count": 1,
+      "statuses": [
+        "Sent"
+      ],
+      "existing_accepted_unchanged": true
+    },
+    {
+      "event_id": "cloud_project_email_event#c1c9cb8baea0ee866be225e2cea225ad3909b607ff21d20c232cce4077657129",
+      "message_id": "489c91d1-3109-4933-bd7f-06261e0a7f0c",
+      "provider_count": 1,
+      "statuses": [
+        "Sent"
+      ],
+      "existing_accepted_unchanged": false
+    },
+    {
+      "event_id": "cloud_project_email_event#5ad24bb1740f3940bf444d3933b179231b41c05ab0f59de350cde22a0d1e407a",
+      "message_id": "fbb6740c-f808-46bc-bed8-220fb2c28b91",
+      "provider_count": 1,
+      "statuses": [
+        "Sent"
+      ],
+      "existing_accepted_unchanged": false
+    }
+  ],
+  "synthetic_owner_verified_work_inbox_alias": false
+}

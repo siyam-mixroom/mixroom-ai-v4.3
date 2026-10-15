@@ -1,0 +1,11 @@
+The following plugins do not support Swift Package Manager for macos:
+  - auto_updater_macos
+  - ffmpeg_kit_flutter_new_full
+  - flutter_onnxruntime
+  - flutter_secure_storage_macos
+  - flutter_webrtc
+  - juce_audio_engine
+  - sign_in_with_apple
+This will become an error in a future version of Flutter. Please contact the plugin maintainers to request Swift Package Manager adoption.
+Building macOS application...
+✓ Built build/macos/Build/Products/Debug/Mixroom.app

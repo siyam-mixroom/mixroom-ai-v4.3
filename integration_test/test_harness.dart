@@ -106,10 +106,12 @@ Widget buildIntegrationTestApp({
   required Widget home,
   AuthService? authServiceOverride,
   AppUserService? appUserServiceOverride,
+  EntitlementService? entitlementServiceOverride,
   ThemeData? theme,
 }) {
   final authService = authServiceOverride ?? IntegrationTestAuthService();
-  final entitlementService = IntegrationTestEntitlementService();
+  final entitlementService =
+      entitlementServiceOverride ?? IntegrationTestEntitlementService();
   final appUserService =
       appUserServiceOverride ?? IntegrationTestAppUserService();
 

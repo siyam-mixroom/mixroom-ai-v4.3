@@ -1,0 +1,80 @@
+{
+  "base": "2b4436f0cd1ee8687c7644ebc1c040316b35afab",
+  "reproduced_before": 3,
+  "executed": {
+    "affected_checks": 156,
+    "new_cases_included": 16,
+    "skipped": 0,
+    "settled_conflict_rerun": {
+      "passed": 1,
+      "overlaps_total": true
+    },
+    "analysis": {
+      "production_infos_before": 5,
+      "production_infos_after": 5,
+      "new_findings": 0,
+      "test_findings": 0,
+      "shell_findings_before": 0,
+      "shell_findings_after": 0
+    },
+    "run_breakdown": {
+      "initial": 150,
+      "follow_up": 20,
+      "follow_up_overlaps": 14
+    },
+    "dirty_worktree_confirmation": {
+      "passed": 25,
+      "overlaps_total": true
+    },
+    "documentation": "passed",
+    "scoped_whitespace": "clean"
+  },
+  "coverage": [
+    "Single Original Owner/Viewer/Editor at 320/768/1280 widths",
+    "Authoritative single-member descriptor fetches no child list/bundle to render",
+    "Multi-member expansion, role identity shown once, paginated family search and cancelled requests",
+    "Owner ordinary device binding and unknown baseline",
+    "Lone Frozen group title/member identity, large text, Owner deletion confirmation and Viewer menu restrictions",
+    "Owner menu conflict preserves file bytes and fetches no object before choice",
+    "Intact Latin navigation words through existing accessibility fallback; normal-size/CJK layouts at 320\u20131280 and 1/1.6/2x"
+  ],
+  "source_sha256": {
+    "lib/screens/projects.dart": "74ab1d7732d115e6a3d1fb3066afe1154958abf53c4c2690288baa62c4589b13",
+    "lib/widgets/app_shell_figma.dart": "124171017474742f4e21198ca2a17f4ea888e914844b34fb0aad8c510a2a4f13",
+    "test/cloud_project_sharing_ui_test.dart": "b8fd50b2a37bd0a07fd3452f03955fc3d85848b11a763c75cbe448b0be9f82e9",
+    "docs/engineering/cloud_project_final_audit.md": "4609f7ae72f726a2597debb71844cb28095713fd0446eaec6fd900531e693cff",
+    "docs/engineering/app_architecture.md": "30fd688fb1734729ec52fa2bd6ce7a34a386a01b6b60febc761fbe24ff4ff24a",
+    "docs/engineering/project_file_model.md": "13611d0d1682edbd72dcb95d3ccd797a4d9b2212f609cd30d5d5ba6196f2a431",
+    "docs/engineering/testing_debugging_playbook.md": "29b7995feb27636ca5a5965c303cdfd5d81761472c59b9e1073860f6b5ba6483",
+    "docs/engineering/cloud_project_sharing_app_api.md": "8c9832a4c33b34ffddf124567e0c685bcce4886ec541cc44f21c38e41bfecffd",
+    "docs/engineering/cloud_project_compatibility.md": "edd462d6d9c8388c7abb6e2ca4580f95b2cc237eb24e7244fa060f111eb22795"
+  },
+  "evidence_sha256": {
+    "before.png": "76ba32906b50c9d38b4233f71980faf859cbb5608dacede906b727e6fb0d7a7b",
+    "multiple-members-phone.png": "4f3b9dacd86eb4038ad5ce973f011c0ac2c3e19dced7757fbc9ab56b721ecaa1",
+    "owner-local-status.png": "e9e3f38ec761975a0efa5e34c77f6d2beb78c82e3f8f17c015f70acae6d23b45",
+    "single-frozen-large-text.png": "6576327ac495f0121ca8ea2f9497ed2d365829decdbe7bf41e8c457da406f5a1",
+    "single-owner-desktop.png": "feff6c563133b1cd33e1bcb28909d5cb69714bdca28e1d10b9a8c60be52714d2",
+    "owner-conflict.png": "a6e821d7463de809184f77d83e4631260d8630cf69b3dbcdfe79ddbf44b67f3f",
+    "single-owner-phone.png": "e8d2e673d6de4728da36c35e8485de5be6b20f8dea55b34c85a7d13f217102ea",
+    "single-viewer-tablet.png": "156d346777c8077d50d52446ecdd975a436c6dafa91659445623385036ee10a4"
+  },
+  "logs_sha256": {
+    "before.log": "a48909a41f68976c3dfb387a1fcf0440ba805ad047c8bfce003afcc91ba7b268",
+    "focused-tests.log": "17f051748218c15b02083be94e47fa5fc35d0805a005509655c5010980c9945e",
+    "conflict-check.log": "ecbcc137b90ff7fcbac6126478371c82335a7a418bd3c49bf45d77cca3ac257d",
+    "analysis.log": "1133e482127573ea64c72ef842aa0630d2143d80488e5de10405cde34b23431f",
+    "header-before.log": "3a31d8dd14fcd3d1de5f0e34b4a233a9796ffb7ad1d01bf01c6eacabdda6d3d3",
+    "header-after.log": "49dbeb9d753c9c5f2d6029ac398b8f94c0bbe99f804ca6f0bd243c6f9cd3248c",
+    "analysis-final.log": "1133e482127573ea64c72ef842aa0630d2143d80488e5de10405cde34b23431f",
+    "docs.log": "65bd10ab7e723054f472eccdaf88a275411f5ca2587562c7b762061a06b4e16d",
+    "workspace-check.log": "6398e59ec878c4d5e03596b0a20ec945ef0979dbb1d5ff098c71225ec529b0a7",
+    "docs-final.log": "65bd10ab7e723054f472eccdaf88a275411f5ca2587562c7b762061a06b4e16d"
+  },
+  "limits": [
+    "No new native app/audio/device execution; production-widget/font renders only.",
+    "No deployment, emails, live data inspection/mutation or permission changes.",
+    "The public Owner name is returned profile display data; no raw-user-ID UI fallback was found. The screenshot alone cannot establish that its stored display name is wrong."
+  ],
+  "local_logs": "/private/tmp/pro117-family-card-correction-20261016"
+}

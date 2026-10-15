@@ -69,6 +69,18 @@
                     android:host="education"
                     android:pathPrefix="/invites" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="mixroom" android:host="projects" android:pathPrefix="/" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="mixroom" android:host="share" android:pathPrefix="/" />
+            </intent-filter>
             <!-- Only claim Mixroom project bundles opened from outside the app. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW"/>

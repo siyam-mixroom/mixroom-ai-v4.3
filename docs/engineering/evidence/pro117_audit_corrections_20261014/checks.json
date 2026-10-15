@@ -1,0 +1,105 @@
+{
+  "status": "passed locally; external acceptance gates remain",
+  "head": "d6697834e4aa26ad8666fa11f1f7ff541120bb66",
+  "findings": {
+    "A01": "corrected; relevant regressions pass",
+    "A02": "corrected; relevant regressions pass",
+    "A03": "corrected; relevant regressions pass",
+    "A04": "corrected; relevant regressions pass",
+    "A05": "corrected; relevant regressions pass",
+    "A06": "corrected; relevant regressions pass",
+    "A07": "corrected; relevant regressions pass",
+    "A08": "corrected; relevant regressions pass",
+    "A09": "corrected; relevant regressions pass",
+    "A10": "corrected; relevant regressions pass",
+    "A11": "corrected; relevant regressions pass",
+    "A12": "corrected; relevant regressions pass",
+    "A13": "corrected; relevant regressions pass",
+    "A14": "corrected; relevant regressions pass",
+    "A15": "corrected; relevant regressions pass",
+    "A16": "corrected; relevant regressions pass",
+    "A17": "corrected; relevant regressions pass",
+    "A18": "corrected; relevant regressions pass",
+    "R01": "corrected; four cleanup scenarios and completed real runner pass"
+  },
+  "executed": {
+    "affected_app_unit_widget": 406,
+    "real_dart_worker_dynamodb_delivery": 11,
+    "focused_backend": 346,
+    "actual_dynamodb_transactions": 68,
+    "protected_app_replay": 213,
+    "runner_failure_scenarios": 4,
+    "infrastructure_contracts": 8,
+    "wider_app_api": {
+      "passed": 834,
+      "total": 835,
+      "known_failure": "test_toss_same_plan_legacy_one_time_renewal_starts_billing_checkout"
+    }
+  },
+  "count_scope": "App count: 329-case consolidation plus two new Owner cases, one new import case and 74 UI cases. Protected replay/transaction/delivery evidence overlap behavior and are reported separately, never added to historical baseline counts.",
+  "native": {
+    "completed": true,
+    "steps": 25,
+    "real_process_restarts": 1,
+    "playback_observations": 7,
+    "minimum_advancement_seconds": 0.522448979591837,
+    "minimum_callbacks_added": 55,
+    "minimum_output_peak": 0.0200099628418684,
+    "ordinary_build_exit": 0,
+    "owned_cleanup_error": null,
+    "evidence_directory": "/var/folders/rj/z5s4167d3lqdjlk57nqb0xt00000gn/T/mixroom_owner_native_evidence_MgiX4W",
+    "failed_attempts_retained_not_counted": 4
+  },
+  "visual": {
+    "desktop": "Actual native screenshots inspected",
+    "responsive": "Production recovery/library renders inspected at 320/768/1280 widths; long labels wrap, no overflow",
+    "mobile_runtime": false
+  },
+  "analysis": {
+    "baseline_findings": 193,
+    "current_findings": 193,
+    "added": 0,
+    "errors": 0
+  },
+  "openapi": {
+    "inherited_errors": 8,
+    "added": 0
+  },
+  "sam_lint": "passed",
+  "documentation": "freshness passed with tracked/untracked inventory",
+  "whitespace": "no new correction whitespace findings",
+  "protected_app": {
+    "version": "audit-corrections-20261014",
+    "archive": "/var/folders/rj/z5s4167d3lqdjlk57nqb0xt00000gn/T/pro117-correction-checkpoint-koxt35b_/protected-audit-corrected-app-source.tar.gz",
+    "sha256": "3b579c592a3c33c7df29a2f42dc549d7124aa03e743e7e86038bcaa5acff88a7",
+    "files": 369
+  },
+  "protected_backend": {
+    "archive": "/var/folders/rj/z5s4167d3lqdjlk57nqb0xt00000gn/T/pro117-correction-checkpoint-koxt35b_/protected-correction-backend.tar.gz",
+    "sha256": "ae16aec532faee443147039a15ee1742fc15b1fc2655bf7bc2eb3ff4ceee6207",
+    "runtime_tested": true,
+    "note": "Final OpenAPI prose added after runtime replay; Python runtime hashes unchanged."
+  },
+  "normal_build": {
+    "configuration": "existing private real-account configuration, unchanged",
+    "executable_sha256": "0b912dcc02817e0db43703803517a8f896780f83a1007f1c2f6b0d882e64bb7a"
+  },
+  "side_effects": {
+    "deployed": false,
+    "pushed": false,
+    "remote_pr_created": false,
+    "live_account_changes": false,
+    "email_sends": false,
+    "production_configuration_changed": false
+  },
+  "limitations": [
+    "iOS/Android runtime",
+    "Exact released-client compatibility",
+    "Live validation/deployment of local corrections",
+    "Peer review",
+    "Forced termination/power loss cannot guarantee runner restoration"
+  ],
+  "changed_test_and_native_harness_analysis": "clean",
+  "git_diff_check": "passed",
+  "resources": "Isolated database stopped; native owned processes and keep-awake assertion finalized without cleanup error."
+}

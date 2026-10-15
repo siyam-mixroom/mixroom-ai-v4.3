@@ -1,0 +1,36 @@
+{
+  "status": "PASS",
+  "review_timing": "before execution",
+  "reviewed_utc": "2026-10-15T13:24:37.367178+00:00",
+  "zip_sha256": "e12d4a89e741ea192a154f94a9861b116ee5128693b0562aaf0941bc99857e3c",
+  "changes": [
+    {
+      "resource": "BillingApi",
+      "replacement": "False",
+      "definition_changed": false
+    },
+    {
+      "resource": "CloudProjectEmailDeliveryFunctionProjectEmailDeliveryPermission",
+      "replacement": "Conditional",
+      "definition_changed": false
+    },
+    {
+      "resource": "CloudProjectEmailDeliveryFunctionProjectEmailDelivery",
+      "replacement": "False",
+      "definition_changed": false
+    },
+    {
+      "resource": "CloudProjectEmailDeliveryFunction",
+      "replacement": "False",
+      "definition_changed": true
+    },
+    {
+      "resource": "CloudProjectSharingFunction",
+      "replacement": "False",
+      "definition_changed": true
+    }
+  ],
+  "public_origin": "https://www.mixroom.ai",
+  "other_parameters_unchanged": true,
+  "routes_tables_iam_schedules_unchanged": true
+}

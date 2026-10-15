@@ -106,6 +106,10 @@ class CollaborationRepositoryTests(unittest.TestCase):
         repository.list_cloud_projects = list_cloud_projects
         repository.list_owned_cloud_projects = lambda user_id: []
 
+        repository.get_cloud_project = lambda project_id: next(
+            (project for project in repository.list_cloud_projects(workspace_id="ws-owned")
+             if project["project_id"] == project_id), {},
+        )
         snapshot = repository.build_user_access_snapshot("user-2")
 
         self.assertEqual(
@@ -165,6 +169,10 @@ class CollaborationRepositoryTests(unittest.TestCase):
         }
 
         repository.save_organization = mock.Mock(return_value={"shared_workspace_enabled": True})
+        repository.get_cloud_project = lambda project_id: next(
+            (project for project in repository.list_cloud_projects(workspace_id="edu-1-classroom")
+             if project["project_id"] == project_id), {},
+        )
         snapshot = repository.build_user_access_snapshot("student-1")
 
         self.assertEqual(snapshot["organizations"][0]["plan_code"], "education")
@@ -226,6 +234,10 @@ class CollaborationRepositoryTests(unittest.TestCase):
         ]
         repository.list_owned_cloud_projects = lambda user_id: []
 
+        repository.get_cloud_project = lambda project_id: next(
+            (project for project in repository.list_cloud_projects(workspace_id="ws-shared")
+             if project["project_id"] == project_id), {},
+        )
         snapshot = repository.build_user_access_snapshot("user-2")
 
         self.assertEqual(
@@ -582,6 +594,10 @@ class CollaborationRepositoryTests(unittest.TestCase):
             }
         ]
 
+        repository.get_cloud_project = lambda project_id: next(
+            (project for project in repository.list_cloud_projects(workspace_id="ws-1")
+             if project["project_id"] == project_id), {},
+        )
         snapshot = repository.build_user_access_snapshot("user-2")
 
         self.assertEqual(snapshot["organizations"][0]["access_status"], "read_only")
@@ -641,6 +657,10 @@ class CollaborationRepositoryTests(unittest.TestCase):
             }
         ]
 
+        repository.get_cloud_project = lambda project_id: next(
+            (project for project in repository.list_cloud_projects(workspace_id="ws-1")
+             if project["project_id"] == project_id), {},
+        )
         snapshot = repository.build_user_access_snapshot("owner-1")
 
         self.assertEqual(len(snapshot["cloud_projects"]), 1)
@@ -870,9 +890,10 @@ class CollaborationRepositoryTests(unittest.TestCase):
     def test_personal_cloud_project_upload_omits_empty_workspace_index_keys(self):
         repository = CollaborationRepository.__new__(CollaborationRepository)
         repository._table = mock.Mock()
+        repository._table.get_item.return_value = {}
         repository._s3 = mock.Mock()
         repository._s3.generate_presigned_url.return_value = "https://upload.example"
-        repository._get_item = lambda entity_id: {}
+        repository.get_cloud_project = lambda project_id: {}
 
         with mock.patch.object(
             collaboration_module.config,
@@ -889,7 +910,7 @@ class CollaborationRepositoryTests(unittest.TestCase):
                 },
             )
 
-        written = repository._table.put_item.call_args.kwargs["Item"]
+        written = repository._table.meta.client.transact_write_items.call_args.kwargs["TransactItems"][0]["Put"]["Item"]
         self.assertNotIn("workspace_id", written)
         self.assertNotIn("organization_id", written)
         self.assertEqual(written["user_id"], "user-1")
@@ -900,7 +921,7 @@ class CollaborationRepositoryTests(unittest.TestCase):
         repository._table = mock.Mock()
         repository._s3 = mock.Mock()
         repository._s3.generate_presigned_url.return_value = "https://upload.example"
-        repository._get_item = lambda entity_id: {}
+        repository.get_cloud_project = lambda project_id: {}
         repository.get_workspace = lambda workspace_id: {
             "entity_type": "workspace",
             "workspace_id": workspace_id,
@@ -958,10 +979,10 @@ class CollaborationRepositoryTests(unittest.TestCase):
         repository._table = mock.Mock()
         repository._s3 = mock.Mock()
         repository._s3.generate_presigned_url.return_value = "https://upload.example"
-        repository._get_item = lambda entity_id: (
+        repository.get_cloud_project = lambda project_id: (
             {
                 "entity_type": "cloud_project",
-                "entity_id": entity_id,
+                "entity_id": "cloud_project#cp-1",
                 "project_id": "cp-1",
                 "workspace_id": "ws-1",
                 "organization_id": "org-1",
@@ -973,7 +994,7 @@ class CollaborationRepositoryTests(unittest.TestCase):
                 "document_bucket": "bucket-1",
                 "document_key": "workspaces/ws-1/projects/cp-1/latest.mixroom",
             }
-            if entity_id == "cloud_project#cp-1"
+            if project_id == "cp-1"
             else {}
         )
         repository.get_workspace = lambda workspace_id: {
@@ -1025,9 +1046,10 @@ class CollaborationRepositoryTests(unittest.TestCase):
     def test_personal_cloud_project_upload_uses_r2_compatible_signed_put(self):
         repository = CollaborationRepository.__new__(CollaborationRepository)
         repository._table = mock.Mock()
+        repository._table.get_item.return_value = {}
         repository._s3 = mock.Mock()
         repository._s3.generate_presigned_url.return_value = "https://upload.example"
-        repository._get_item = lambda entity_id: {}
+        repository.get_cloud_project = lambda project_id: {}
 
         with mock.patch.object(
             collaboration_module.config,
@@ -1049,7 +1071,7 @@ class CollaborationRepositoryTests(unittest.TestCase):
             )
 
         params = repository._s3.generate_presigned_url.call_args.kwargs["Params"]
-        written = repository._table.put_item.call_args.kwargs["Item"]
+        written = repository._table.meta.client.transact_write_items.call_args.kwargs["TransactItems"][0]["Put"]["Item"]
         self.assertEqual(written["storage_mode"], "blob_mixroom")
         self.assertEqual(written["storage_provider"], "r2")
         self.assertNotIn("ServerSideEncryption", params)
@@ -1476,9 +1498,11 @@ class CollaborationRepositoryTests(unittest.TestCase):
             },
         )
         repository._s3.delete_object.assert_not_called()
-        repository._table.delete_item.assert_called_once_with(
-            Key={"entity_id": "cloud_project#cp-1"}
-        )
+        repository._table.delete_item.assert_called_once()
+        deletion = repository._table.delete_item.call_args.kwargs
+        self.assertEqual(deletion["Key"], {"entity_id": "cloud_project#cp-1"})
+        self.assertIn("group_id", deletion["ExpressionAttributeNames"].values())
+        self.assertIn("attribute_not_exists", deletion["ConditionExpression"])
 
     def test_delete_personal_cloud_project_uses_single_delete_for_r2(self):
         repository = CollaborationRepository.__new__(CollaborationRepository)
@@ -1508,9 +1532,11 @@ class CollaborationRepositoryTests(unittest.TestCase):
             Bucket="bucket-1",
             Key="users/user-1/projects/cp-1/latest.mixroom",
         )
-        repository._table.delete_item.assert_called_once_with(
-            Key={"entity_id": "cloud_project#cp-1"}
-        )
+        repository._table.delete_item.assert_called_once()
+        deletion = repository._table.delete_item.call_args.kwargs
+        self.assertEqual(deletion["Key"], {"entity_id": "cloud_project#cp-1"})
+        self.assertIn("group_id", deletion["ExpressionAttributeNames"].values())
+        self.assertIn("attribute_not_exists", deletion["ConditionExpression"])
 
 
 if __name__ == "__main__":

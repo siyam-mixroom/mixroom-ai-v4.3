@@ -1,0 +1,14 @@
+test_bad_identifiers_and_origins_fail (test_cloud_project_destinations.DestinationTests.test_bad_identifiers_and_origins_fail) ... ok
+test_editor_no_access_and_wrong_member_fail_closed (test_cloud_project_destinations.DestinationTests.test_editor_no_access_and_wrong_member_fail_closed) ... ok
+test_editor_resolution_is_opt_in_and_does_not_change_discovery (test_cloud_project_destinations.DestinationTests.test_editor_resolution_is_opt_in_and_does_not_change_discovery) ... ok
+test_exact_resolution_owner_viewer_and_revocation (test_cloud_project_destinations.DestinationTests.test_exact_resolution_owner_viewer_and_revocation) ... ok
+test_landing_is_generic_escaped_and_has_no_automatic_launch (test_cloud_project_destinations.DestinationTests.test_landing_is_generic_escaped_and_has_no_automatic_launch) ... ok
+test_links_encode_identifiers_and_preserve_stage (test_cloud_project_destinations.DestinationTests.test_links_encode_identifiers_and_preserve_stage) ... ok
+test_localized_handoff_negotiates_browser_language_without_lookups (test_cloud_project_destinations.DestinationTests.test_localized_handoff_negotiates_browser_language_without_lookups) ... ok
+test_public_landing_never_authenticates_or_reads_database (test_cloud_project_destinations.DestinationTests.test_public_landing_never_authenticates_or_reads_database) ... ok
+test_resolution_handler_rejects_invalid_or_duplicate_editor_query (test_cloud_project_destinations.DestinationTests.test_resolution_handler_rejects_invalid_or_duplicate_editor_query) ... ok
+
+----------------------------------------------------------------------
+Ran 9 tests in 0.033s
+
+OK

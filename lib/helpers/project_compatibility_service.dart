@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
+import 'package:mixroom/helpers/project_file_operations.dart';
 
 enum ProjectCompatibilityScope { instrument, row, group, master }
 
@@ -297,6 +298,25 @@ class ProjectCompatibilityService {
       ..remove('cloudSyncedAt')
       ..remove('cloudSourceFingerprint')
       ..remove('cloudChangeFingerprint')
+      ..remove('cloudAccountId')
+      ..remove('cloudGroupId')
+      ..remove('cloudMemberKind')
+      ..remove('cloudOwnerId')
+      ..remove('cloudRole')
+      ..remove('cloudAccessVersion')
+      ..remove('cloudShareLink')
+      ..remove('cloudRequestId')
+      ..remove('cloudPublishedAssetsFingerprint')
+      ..remove('cloudPublishedName')
+      ..remove('cloudPublicationId')
+      ..remove('cloud_owner_id')
+      ..remove('cloud_role')
+      ..remove('cloud_access_version')
+      ..remove('cloud_share_link')
+      ..remove('cloud_request_id')
+      ..remove('cloud_publication_id')
+      ..remove('cloud_account_id')
+      ..remove('cloud_group_id')
       ..remove('lastOpenedAt')
       ..remove('familyId')
       ..remove('mixKind')
@@ -325,6 +345,25 @@ class ProjectCompatibilityService {
       ..remove('cloudSyncedAt')
       ..remove('cloudSourceFingerprint')
       ..remove('cloudChangeFingerprint')
+      ..remove('cloudAccountId')
+      ..remove('cloudGroupId')
+      ..remove('cloudMemberKind')
+      ..remove('cloudOwnerId')
+      ..remove('cloudRole')
+      ..remove('cloudAccessVersion')
+      ..remove('cloudShareLink')
+      ..remove('cloudRequestId')
+      ..remove('cloudPublishedAssetsFingerprint')
+      ..remove('cloudPublishedName')
+      ..remove('cloudPublicationId')
+      ..remove('cloud_owner_id')
+      ..remove('cloud_role')
+      ..remove('cloud_access_version')
+      ..remove('cloud_share_link')
+      ..remove('cloud_request_id')
+      ..remove('cloud_publication_id')
+      ..remove('cloud_account_id')
+      ..remove('cloud_group_id')
       ..remove('lastOpenedAt')
       ..remove('familyId')
       ..remove('mixKind')
@@ -589,12 +628,44 @@ class ProjectCompatibilityService {
     return true;
   }
 
+  /// Editor renders stay outside the source until the guarded final write.
   static Future<void> writeCompatibleCopy({
     required Directory projectDir,
     required Map<String, dynamic> sourceProject,
     required List<ProjectCompatibilityArtifact> artifacts,
     String referenceMixFileName = '',
+    void Function()? requireWrite,
+    Directory? stagedAudioRoot,
+  }) {
+    Future<void> commit() => _writeCompatibleCopy(
+      projectDir: projectDir,
+      sourceProject: sourceProject,
+      artifacts: artifacts,
+      referenceMixFileName: referenceMixFileName,
+      requireWrite: requireWrite,
+      stagedAudioRoot: stagedAudioRoot,
+    );
+    if (stagedAudioRoot == null) return commit();
+    if (requireWrite == null ||
+        !p.equals(
+          stagedAudioRoot.parent.absolute.path,
+          projectDir.parent.absolute.path,
+        ) ||
+        !p.basename(stagedAudioRoot.path).startsWith('.compatibility_stage_')) {
+      throw const FormatException('Invalid staged compatibility render');
+    }
+    return ProjectFileOperations.exclusive(projectDir, commit);
+  }
+
+  static Future<void> _writeCompatibleCopy({
+    required Directory projectDir,
+    required Map<String, dynamic> sourceProject,
+    required List<ProjectCompatibilityArtifact> artifacts,
+    String referenceMixFileName = '',
+    void Function()? requireWrite,
+    Directory? stagedAudioRoot,
   }) async {
+    requireWrite?.call();
     final inspected = inspect(sourceProject);
     final manifest = ProjectCompatibilityManifest(
       sourceFingerprint: inspected.sourceFingerprint,
@@ -607,16 +678,45 @@ class ProjectCompatibilityService {
         'Compatibility render did not cover every plugin dependency.',
       );
     }
+    if (stagedAudioRoot != null) {
+      for (final name in {
+        for (final artifact in artifacts) artifact.fileName,
+        if (referenceMixFileName.isNotEmpty) referenceMixFileName,
+      }) {
+        final staged = File(p.join(stagedAudioRoot.path, name));
+        final target = File(p.join(projectDir.path, name));
+        if (!name.startsWith('compatibility/audio/') ||
+            !p.isWithin(stagedAudioRoot.path, staged.path) ||
+            !p.isWithin(projectDir.path, target.path)) {
+          throw const FormatException('Invalid staged audio path');
+        }
+        if (!await staged.exists()) continue; // Unchanged reused artifact.
+        requireWrite!();
+        await target.parent.create(recursive: true);
+        requireWrite();
+        await staged.rename(
+          target.path,
+        ); // Same filesystem; atomic replacement.
+      }
+    }
     final dir = directoryFor(projectDir);
+    requireWrite?.call();
     await dir.create(recursive: true);
     final projection = buildCompatibleProjection(
       sourceProject: sourceProject,
       manifest: manifest,
     );
-    await _writeJsonAtomically(projectionFileFor(projectDir), projection);
-    await _writeJsonAtomically(manifestFileFor(projectDir), manifest.toJson());
+    await _writeJsonAtomically(
+      projectionFileFor(projectDir),
+      projection,
+      requireWrite: requireWrite,
+    );
+    await _writeJsonAtomically(
+      manifestFileFor(projectDir),
+      manifest.toJson(),
+      requireWrite: requireWrite,
+    );
   }
-
   /// Returns the unavailable plugin names that were rendered into each row of
   /// an audio compatibility projection. This is display metadata only: the
   /// projection itself stays free of plugin state.
@@ -689,6 +789,7 @@ class ProjectCompatibilityService {
   static Future<void> rebaseForImportedProject({
     required Directory projectDir,
     required Map<String, dynamic> sourceProject,
+    bool strict = false,
   }) async {
     final manifest = await readManifest(projectDir);
     final projectionFile = projectionFileFor(projectDir);
@@ -699,6 +800,21 @@ class ProjectCompatibilityService {
         final projection = Map<String, dynamic>.from(decoded);
         projection['name'] = sourceProject['name'];
         projection['lastOpenedAt'] = sourceProject['lastOpenedAt'];
+        if (strict) {
+          for (final field in [
+            'cloudAccountId',
+            'cloudGroupId',
+            'cloudMemberKind',
+            'cloudProjectId',
+            'cloudDocumentRevision',
+            'cloudSyncedAt',
+            'cloudChangeFingerprint',
+          ]) {
+            if (sourceProject.containsKey(field)) {
+              projection[field] = sourceProject[field];
+            }
+          }
+        }
         final compatibility = projection['compatibility'];
         if (compatibility is Map) {
           final metadata = Map<String, dynamic>.from(compatibility);
@@ -730,6 +846,7 @@ class ProjectCompatibilityService {
       );
       await _writeJsonAtomically(manifestFileFor(projectDir), rebased.toJson());
     } catch (_) {
+      if (strict) rethrow;
       // The source project still imports normally when an optional compatible
       // representation is corrupt or incomplete.
     }
@@ -1214,12 +1331,24 @@ class ProjectCompatibilityService {
 
   static Future<void> _writeJsonAtomically(
     File file,
-    Map<String, dynamic> json,
-  ) async {
+    Map<String, dynamic> json, {
+    void Function()? requireWrite,
+  }) async {
+    requireWrite?.call();
     await file.parent.create(recursive: true);
     final temp = File('${file.path}.tmp');
-    await temp.writeAsString(jsonEncode(json), flush: true);
-    if (await file.exists()) await file.delete();
-    await temp.rename(file.path);
+    try {
+      requireWrite?.call();
+      await temp.writeAsString(jsonEncode(json), flush: true);
+      requireWrite?.call();
+      if (await file.exists()) {
+        requireWrite?.call();
+        await file.delete();
+      }
+      requireWrite?.call();
+      await temp.rename(file.path);
+    } finally {
+      if (await temp.exists()) await temp.delete();
+    }
   }
 }

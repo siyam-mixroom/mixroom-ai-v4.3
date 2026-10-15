@@ -1,0 +1,35 @@
+00:00 +0: loading <repo>/test/project_library_paths_test.dart
+00:00 +0: <repo>/test/project_library_paths_test.dart: Recent survives an iOS update without changing identity or recency
+00:00 +1: <repo>/test/project_library_paths_test.dart: current and pending cache provenance retain restrictive access
+00:00 +2: <repo>/test/project_library_paths_test.dart: retained upload bytes, family members and private recovery keep their suffixes
+00:00 +3: <repo>/test/project_library_paths_test.dart: does not reinterpret an untrusted path: /var/mobile/Containers/Data/Application/11111111-1111-1111-1111-111111111111/Documents/mixroom_projects/../outside
+00:00 +4: <repo>/test/project_library_paths_test.dart: does not reinterpret an untrusted path: /var/mobile/Containers/Data/Application/11111111-1111-1111-1111-111111111111/Documents/mixroom_projects/Song/../../outside
+00:00 +5: <repo>/test/project_library_paths_test.dart: does not reinterpret an untrusted path: /var/mobile/Containers/Data/Application/11111111-1111-1111-1111-111111111111/Documents/mixroom_projects//Song
+00:00 +6: <repo>/test/project_library_paths_test.dart: does not reinterpret an untrusted path: /var/mobile/Containers/Data/Application/11111111-1111-1111-1111-111111111111/Documents/mixroom_projectsOther/Song
+00:00 +7: <repo>/test/project_library_paths_test.dart: does not reinterpret an untrusted path: /elsewhere/Documents/mixroom_projects/Song
+00:00 +8: <repo>/test/project_library_paths_test.dart: does not reinterpret an untrusted path: /var/mobile/Containers/Data/Application/invalid-1111-1111-1111-111111111111/Documents/mixroom_projects/Song
+00:00 +9: <repo>/test/project_library_paths_test.dart: desktop and Android paths remain unchanged
+00:00 +10: <repo>/test/project_library_paths_test.dart: private-var aliases resolve only inside the same library suffix
+00:00 +11: <repo>/test/project_library_paths_test.dart: simulator update relocates retained paths within the same device
+00:00 +12: <repo>/test/project_library_paths_test.dart: simulator relocation rejects another device, user or environment
+00:00 +13: <repo>/test/project_library_paths_test.dart: simulator relocation retains existing path-traversal restrictions
+00:00 +14: <repo>/test/released_project_file_compatibility_test.dart: current reader preserves old saved work and unknown base without duplicates
+00:00 +15: <repo>/test/projects_cloud_multiselect_test.dart: account switching clears cloud rows and ignores the old pending list
+00:01 +16: <repo>/test/projects_cloud_multiselect_test.dart: corrupt recipient recovery cannot hide ordinary local projects
+00:02 +17: <repo>/test/projects_cloud_multiselect_test.dart: phone local-only Library renders when Cloud is disabled
+00:02 +18: <repo>/test/projects_cloud_multiselect_test.dart: grouped owner open uses the gated path despite legacy writes being blocked
+00:02 +19: <repo>/test/projects_cloud_multiselect_test.dart: Library toolbar and sort menu stay out of native window dragging (variant: TargetPlatform.macOS)
+00:02 +20: <repo>/test/projects_cloud_multiselect_test.dart: Project sort and card menus escape and reopen; reduced motion false
+00:03 +21: <repo>/test/projects_cloud_multiselect_test.dart: Project sort and card menus escape and reopen; reduced motion true
+00:03 +22: <repo>/test/projects_cloud_multiselect_test.dart: cloud recovery message wraps on phone at text scale 1.0
+00:03 +23: <repo>/test/projects_cloud_multiselect_test.dart: cloud recovery message wraps on phone at text scale 2.0
+00:03 +24: <repo>/test/projects_cloud_multiselect_test.dart: cloud location menu scrolls within a short viewport
+00:03 +25: <repo>/test/projects_cloud_multiselect_test.dart: cloud selection mirrors local interactions and excludes restricted cards
+00:04 +26: <repo>/test/projects_cloud_multiselect_test.dart: cloud Select all selects only deletable visible projects
+00:04 +27: <repo>/test/projects_cloud_multiselect_test.dart: cloud bulk delete can be cancelled and succeeds sequentially
+00:05 +28: <repo>/test/projects_cloud_multiselect_test.dart: cloud delete revalidates the account after confirmation
+00:06 +29: <repo>/test/projects_cloud_multiselect_test.dart: bulk cloud delete preserves local copy and retains failed selection
+00:06 +30: <repo>/test/projects_cloud_multiselect_test.dart: managed cache stays protected without listing, registry or entry flags
+00:07 +31: <repo>/test/projects_cloud_multiselect_test.dart: cloud deletion retains uncertain preparation provenance
+00:07 +32: <repo>/test/projects_cloud_multiselect_test.dart: another account cannot detach a source with a retained publication intent
+00:08 +33: All tests passed!

@@ -1,0 +1,10 @@
+00:00 +0: loading <repo>/test/owner_cloud_publication_test.dart
+00:00 +0: <repo>/test/owner_cloud_publication_test.dart: preparation explains malformed tracks without reserving storage
+00:00 +1: <repo>/test/owner_cloud_publication_test.dart: preparation explains malformed rowEffects without reserving storage
+00:00 +2: <repo>/test/owner_cloud_publication_test.dart: preparation explains malformed trackGroups without reserving storage
+00:00 +3: <repo>/test/cloud_project_family_preparation_test.dart: family journal storage failure gives safe retry guidance before any upload
+00:00 +4: <repo>/test/cloud_project_family_preparation_test.dart: family journal storage failure gives safe retry guidance before any upload
+00:00 +5: <repo>/test/cloud_project_localization_test.dart: dynamic sharing status uses ko without translating names
+00:00 +6: <repo>/test/cloud_project_localization_test.dart: dynamic sharing status uses ko without translating names
+00:00 +7: <repo>/test/cloud_project_localization_test.dart: dynamic sharing status uses ja without translating names
+00:00 +8: All tests passed!

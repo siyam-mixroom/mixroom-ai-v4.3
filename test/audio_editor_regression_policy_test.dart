@@ -5,6 +5,24 @@ import 'package:mixroom/screens/audio_editor.dart';
 import 'package:mixroom/screens/audio_timeline_pro.dart';
 
 void main() {
+  test('resumed source writes and row clearing recheck reduced permission', () {
+    final source = File('lib/screens/audio_editor.dart').readAsStringSync();
+    final normalization = source.substring(source.indexOf('  Future<void> _normalizeProjectAudioAssetsForCheckpoint()'),
+      source.indexOf('  Future<void> _refreshAllPersistedEffectSnapshots()'));
+    expect(normalization, contains('_requireProjectSourceWrite();\n        await src.copy(dst.path);'));
+    final clear = source.substring(source.indexOf('  Future<void> _clearRowContent('),
+      source.indexOf('  _DeletedRowUiState _captureDeletedRowUiState('));
+    expect(clear, contains('await _requireNativeClipRemoval(removedEngineClipIds);\n    if (!_allowProjectMutation()) return;'));
+    expect(clear, contains('if (!_allowProjectMutation()) return;\n      await JuceAudioEngine.removeTrackEffect'));
+  });
+  test('Viewer dismissal and export preferences do not require source mutation', () {
+    final source = File('lib/screens/audio_editor.dart').readAsStringSync();
+    final close = source.substring(source.indexOf('key: _projectSettingsCloseButtonKey,'));
+    expect(close.substring(0, close.indexOf('child: Text')), isNot(contains('_allowProjectMutation')));
+    final slider = source.substring(source.indexOf('DesktopScrollableSlider(value: settings.normalizeTargetDb'));
+    expect(slider.substring(0, slider.indexOf('applySettings(')), isNot(contains('_allowProjectMutation')));
+  });
+
   test('both compact piano windows leave Close clear of corner resizing', () {
     final source = File('lib/screens/audio_editor.dart').readAsStringSync();
     expect(
@@ -468,7 +486,7 @@ void main() {
         'Future<void> _rollbackFailedProjectClipPublication(',
       );
       final rollbackEnd = source.indexOf(
-        '\n  Future<Map<String, dynamic>> _buildProjectJsonSnapshot()',
+        '\n  Future<Map<String, dynamic>> _buildProjectJsonSnapshot(',
         rollbackStart,
       );
 

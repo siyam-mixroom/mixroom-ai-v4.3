@@ -1,0 +1,77 @@
+{
+  "status": "review_passed",
+  "review_timing": "post-execution structural review",
+  "zip_sha256": "4c4cbff593ad7794ff7f9e8c1ebfa0322c9908d6472d6adf89ebfea306dd07e6",
+  "changes": [
+    {
+      "resource": "BillingApi",
+      "replacement": "False"
+    },
+    {
+      "resource": "CloudProjectDownloadAuthorizationFunction",
+      "replacement": "False"
+    },
+    {
+      "resource": "CloudProjectEmailDeliveryFunctionProjectEmailDeliveryPermission",
+      "replacement": "Conditional"
+    },
+    {
+      "resource": "CloudProjectEmailDeliveryFunctionProjectEmailDelivery",
+      "replacement": "False"
+    },
+    {
+      "resource": "CloudProjectEmailDeliveryFunction",
+      "replacement": "False"
+    },
+    {
+      "resource": "CloudProjectInvitationDestinationFunctionRole",
+      "replacement": "False"
+    },
+    {
+      "resource": "CloudProjectInvitationDestinationFunction",
+      "replacement": "False"
+    },
+    {
+      "resource": "CloudProjectMaintenanceFunctionHourlyMaintenancePermission",
+      "replacement": "Conditional"
+    },
+    {
+      "resource": "CloudProjectMaintenanceFunctionHourlyMaintenance",
+      "replacement": "False"
+    },
+    {
+      "resource": "CloudProjectMaintenanceFunction",
+      "replacement": "False"
+    },
+    {
+      "resource": "CloudProjectOwnerUploadsFunction",
+      "replacement": "False"
+    },
+    {
+      "resource": "CloudProjectSharingFunctionRole",
+      "replacement": "False"
+    },
+    {
+      "resource": "CloudProjectSharingFunction",
+      "replacement": "False"
+    },
+    {
+      "resource": "CollaborationApiFunction",
+      "replacement": "False"
+    },
+    {
+      "resource": "UsersApiFunction",
+      "replacement": "False"
+    }
+  ],
+  "photo_read_roles": [
+    "CloudProjectInvitationDestinationFunctionRole",
+    "CloudProjectSharingFunctionRole"
+  ],
+  "new_storage_writes": false,
+  "new_routes": false,
+  "tables_unchanged": true,
+  "parameters_unchanged": true,
+  "email_schedule_unchanged": true,
+  "inherited_sam_warnings": 4
+}

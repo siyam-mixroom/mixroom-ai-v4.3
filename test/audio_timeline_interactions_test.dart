@@ -685,6 +685,7 @@ Widget _buildHarness({
   bool canCreateRowFromSampleDrop = false,
   ValueListenable<bool>? externalSampleDragPassThrough,
   Widget? sampleDragSource,
+  bool Function()? canEdit,
 }) {
   final rows =
       rowsOverride ??
@@ -718,6 +719,7 @@ Widget _buildHarness({
           fit: StackFit.expand,
           children: <Widget>[
             AudioCanvasTimeline(
+              canEdit: canEdit,
               controller: controller,
               allowMultipleExpandedRows: allowMultipleExpandedRows,
               expandRowsOnTrackSelect: expandRowsOnTrackSelect,
@@ -922,6 +924,28 @@ Widget _buildHarness({
 }
 
 void main() {
+  testWidgets('Viewer timeline selection and pan never move or edit clips', (tester) async {
+    final clip = await _buildClip();
+    var moves = 0;
+    final controller = AudioCanvasTimelineController();
+    await tester.pumpWidget(_buildHarness(clips: [clip], controller: controller,
+      canEdit: () => false, onMoveClipCommit: (_, __, ___) async { moves++; }));
+    await tester.pumpAndSettle();
+    final before = (clip.offset, clip.rowIndex, clip.trimStart, clip.trimEnd, clip.gain, clip.pitchSemitones);
+    final point = _clipCenter(tester);
+    await tester.tapAt(point);
+    await tester.pump();
+    await tester.dragFrom(point, const Offset(60, 20));
+    await tester.pumpAndSettle();
+    controller.pasteCopiedClipsAfterSelection();
+    await tester.pump();
+    expect(moves, 0);
+    expect((clip.offset, clip.rowIndex, clip.trimStart, clip.trimEnd, clip.gain, clip.pitchSemitones), before);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    controller.dispose();
+  });
+
   testWidgets(
     'File Browser placement exposes one append lane without changing Finder targeting',
     (tester) async {

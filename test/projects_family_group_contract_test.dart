@@ -176,8 +176,11 @@ void main() {
       expect(history, contains('showModalBottomSheet<void>'));
       expect(history, contains('versions.isEmpty'));
       expect(history, contains('No versions yet.'));
-      expect(history, isNot(contains('showAppSnackBar')));
-      expect(history, isNot(contains('_showLibrarySnackBar')));
+      // A protected cache may show a permission warning before reading history.
+      // Empty ordinary history still uses the sheet rather than a snack bar.
+      final ordinaryHistory = history.substring(history.indexOf('final versions'));
+      expect(ordinaryHistory, isNot(contains('showAppSnackBar')));
+      expect(ordinaryHistory, isNot(contains('_showLibrarySnackBar')));
       expect(history, contains('Restore Copy'));
     },
   );

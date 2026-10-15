@@ -1,0 +1,8 @@
+00:00 +0: loading <repo>/test/owner_cloud_publication_test.dart
+00:00 +0: preparation explains malformed tracks without reserving storage (compatibility=false)
+00:00 +1: preparation explains malformed tracks without reserving storage (compatibility=true)
+00:00 +2: preparation explains malformed rowEffects without reserving storage (compatibility=false)
+00:00 +3: preparation explains malformed rowEffects without reserving storage (compatibility=true)
+00:00 +4: preparation explains malformed trackGroups without reserving storage (compatibility=false)
+00:00 +5: preparation explains malformed trackGroups without reserving storage (compatibility=true)
+00:00 +6: All tests passed!

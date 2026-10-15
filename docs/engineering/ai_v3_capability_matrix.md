@@ -2,7 +2,7 @@
 
 Owner: AI Engineering
 Status: Complete source audit; execution evidence remains capability-specific
-Last reviewed: 2026-08-29
+Last reviewed: 2026-10-13
 
 The machine-readable authority is
 [`tool/ai_v3_eval/v3_capabilities.yaml`](../../tool/ai_v3_eval/v3_capabilities.yaml).
@@ -350,3 +350,44 @@ does not execute or reinterpret the request.
 
 The inventory is therefore complete as a map of current source behavior, while
 remaining deliberately conservative about production verification.
+
+## Owner cloud compatibility review (2026-10-09)
+
+The owner download increment changes cache provenance and grouped legacy cloud-publication guards, with local owner editing retained. It does not change the command inventory or capability evidence in this matrix. Verified Viewer opening retains the central mutation enforcement policy. See [Project And File Model](project_file_model.md).
+
+PRO-117 recipient opening review (2026-10-10): verified Viewer cache opening adds
+no AI capability or command. The existing policy denies project mutations and
+persisted chat; ordinary Owner/local execution remains unchanged. Native recipient
+and policy regression evidence belongs to the testing playbook.
+
+Owner publication integration review (2026-10-10): no V3 command, retrieval type
+or capability status changes. DAW cloud coordination is outside the AI command
+surface, and existing Viewer execution guards remain active. Existing proxy
+and editor behavior checks are retained.
+
+PRO-117 in-DAW access-refresh review (2026-10-12): current-access checks and
+private draft recovery reuse the existing DAW mutation/persistence policy. V3
+planner/executor contracts, command ownership, retrieval and capability inventory
+remain unchanged. Reduced access stops project-changing execution and persisted
+chat through existing guards; no new AI capability or transient explanation flow
+is introduced. Proxy regressions remain part of the verification evidence.
+
+## Direct-access management scope (2026-10-12)
+
+The direct-access UI action creates a sharing request, not an AI command or a new project-editing capability. No V3 capability status, retrieval type, staged job or editor expansion changes. Approval does not upgrade a running Viewer; the existing verified reopening and DAW policy remain authoritative.
+
+## Link-sharing verification scope (2026-10-12)
+
+Link Viewers have the existing protected Viewer capability set. Link opening, Access/Edit requests and Owner sharing are service/UI flows, not new AI mutations. AI execution and persisted source chat remain blocked for Viewers.
+
+## Device-only sharing review (2026-10-13)
+
+No V3 capability, staged job, retrieval or command outcome changes. New first
+publication and Recent navigation use existing editor persistence and cloud services.
+Viewer project-changing AI execution remains blocked and project-content telemetry
+remains unavailable for managed recipient caches. This review adds no capability
+or expanded AI evidence claim.
+
+## Shared-family increment (2026-10-13)
+
+No AI command capability changes in the family increment. Shared Viewer members still deny content mutation, execution and persisted chat. Editor project actions use the established editing policy; Frozen candidate publication is not a planner or permission shortcut.

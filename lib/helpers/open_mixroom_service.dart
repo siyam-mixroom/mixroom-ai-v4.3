@@ -1,5 +1,7 @@
 import 'dart:async';
+
 import 'package:flutter/services.dart';
+import 'package:mixroom/helpers/project_invitation_destination.dart';
 
 // for "Open in Mixroom" actions or .mixroom open from outside app
 class OpenMixroomService {
@@ -18,6 +20,12 @@ class OpenMixroomService {
   static String? _pendingInitialUrl;
 
   static Future<void> init() async {
+    try {
+      await ProjectInvitationDestinations.instance.initialize();
+    } on Exception {
+      // A preferences failure must not disable ordinary native file ingress.
+      // The retained project target can be loaded on a later initialization.
+    }
     _ch.setMethodCallHandler((call) async {
       if (call.method == 'openMixroomPath') {
         final path = (call.arguments as String?)?.trim();
@@ -28,7 +36,10 @@ class OpenMixroomService {
       } else if (call.method == 'openMixroomUrl') {
         final url = (call.arguments as String?)?.trim();
         if (url == null || url.isEmpty) return;
-
+        final destination = IncomingMixroomUrl.parse(url)?.project;
+        if (destination != null) {
+          await ProjectInvitationDestinations.instance.accept(destination);
+        }
         _pendingInitialUrl ??= url;
         _urlController.add(url);
       }
@@ -36,10 +47,11 @@ class OpenMixroomService {
 
     try {
       // Ask native for cold start path, but never block startup indefinitely.
-      final initial = (await _ch
-              .invokeMethod<String>('getInitialMixroomPath')
-              .timeout(const Duration(seconds: 2)))
-          ?.trim();
+      final initial =
+          (await _ch
+                  .invokeMethod<String>('getInitialMixroomPath')
+                  .timeout(const Duration(seconds: 2)))
+              ?.trim();
       if (initial != null && initial.isNotEmpty) {
         _pendingInitialPath ??= initial;
         _controller.add(initial);
@@ -53,11 +65,16 @@ class OpenMixroomService {
     }
 
     try {
-      final initialUrl = (await _ch
-              .invokeMethod<String>('getInitialMixroomUrl')
-              .timeout(const Duration(seconds: 2)))
-          ?.trim();
+      final initialUrl =
+          (await _ch
+                  .invokeMethod<String>('getInitialMixroomUrl')
+                  .timeout(const Duration(seconds: 2)))
+              ?.trim();
       if (initialUrl != null && initialUrl.isNotEmpty) {
+        final destination = IncomingMixroomUrl.parse(initialUrl)?.project;
+        if (destination != null) {
+          await ProjectInvitationDestinations.instance.accept(destination);
+        }
         _pendingInitialUrl ??= initialUrl;
         _urlController.add(initialUrl);
       }

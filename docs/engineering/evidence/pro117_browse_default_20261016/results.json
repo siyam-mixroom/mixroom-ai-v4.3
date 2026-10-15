@@ -1,0 +1,36 @@
+{
+  "base": "bceb3711705fab37d8c100c4c44abae5648581b8",
+  "default": "Browse / On Device",
+  "passed": 34,
+  "new_included": 6,
+  "skipped": 0,
+  "new_analysis_findings": 0,
+  "source_sha256": {
+    "lib/screens/projects.dart": "16b4a6c5fe7dde28485138093288b3c95c657402f6fe0efa0d25ba812d3a4972",
+    "test/cloud_project_sharing_ui_test.dart": "c9d356082b98688908238daa7f16a137707c8386da130bbf8c75e8f234416803",
+    "docs/engineering/app_architecture.md": "0729053555d4338c282bf93fd7a9d454cf9a09b12553e910f02984e5ed1ed3c7",
+    "docs/engineering/cloud_project_sharing_app_api.md": "946ba89599437bf695f8dc6ecaf8b4b7477a520d1328bed4c4d1cb22a753e2bf",
+    "docs/engineering/cloud_project_compatibility.md": "1cd4e989409a80334f36e75906fe37d3df5b7f787ba7808c9cbf70ca285a9563",
+    "docs/engineering/project_file_model.md": "9d7c6c5fe135e85ad16a74ec0e9ab21723d5ba730b82b45b6dd4ec641b8a2ca8",
+    "docs/engineering/testing_debugging_playbook.md": "1564121c8392264a1df560bb36a8270476eface2da6a6576c421567064779a0a",
+    "docs/engineering/shared_cloud_projects_implementation_plan.md": "5ca5cd343f411dd4d28713ffdd3611a745b38f1dfe79b1605980ba857d12e364"
+  },
+  "logs_sha256": {
+    "tests.log": "a16c53232b2b30cb0f39c38049aa036dc82025514343ba6085b2eb80249350bb",
+    "analysis.log": "fd4e7c4801ef773095414abeb4a3b11852cbdb183861834f60de345fb5011d97",
+    "workspace.log": "6fd5e19d62dd7e32cad00aa5cec6b440f5835d5773161615f85d967fcc408234",
+    "docs.log": "65bd10ab7e723054f472eccdaf88a275411f5ca2587562c7b762061a06b4e16d"
+  },
+  "render_sha256": {
+    "desktop.png": "b0f655dc44552adbdb64a7d91ee28897c717ebfd4b63b70cf3d68411daabc601",
+    "phone.png": "9c28ff072f5e12e95aff2d44ded6cb66cbcecbdb5816b658a2be362b937aab62"
+  },
+  "scope": "Production widget/real font renders; no fresh native/device run. No backend or permission changes.",
+  "scratch": "/private/tmp/pro117-browse-default-20261016",
+  "actual_worktree_repeat": {
+    "passed": 6,
+    "overlaps_total": true
+  },
+  "docs_freshness": "passed",
+  "scoped_whitespace": "clean"
+}

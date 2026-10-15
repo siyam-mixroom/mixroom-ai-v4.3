@@ -1,0 +1,15 @@
+test_cloud_and_account_tables_remain_additive_and_retained (cloud_rollout_contract_test.CloudRolloutContractTests.test_cloud_and_account_tables_remain_additive_and_retained) ... ok
+test_cloud_schedules_preserve_disabled_state_through_sam (cloud_rollout_contract_test.CloudRolloutContractTests.test_cloud_schedules_preserve_disabled_state_through_sam) ... ok
+test_deployed_resources_keep_their_identity_and_type (cloud_rollout_contract_test.CloudRolloutContractTests.test_deployed_resources_keep_their_identity_and_type) ... ok
+test_enabled_app_profile_contains_only_public_routing_and_booleans (cloud_rollout_contract_test.CloudRolloutContractTests.test_enabled_app_profile_contains_only_public_routing_and_booleans) ... ok
+test_enabled_app_profile_covers_sharing_entry_and_recovery_checks (cloud_rollout_contract_test.CloudRolloutContractTests.test_enabled_app_profile_covers_sharing_entry_and_recovery_checks) ... ok
+test_exact_member_resolution_has_the_same_narrow_link_key_dependency (cloud_rollout_contract_test.CloudRolloutContractTests.test_exact_member_resolution_has_the_same_narrow_link_key_dependency) ... ok
+test_existing_routes_keep_their_handler_and_api_binding (cloud_rollout_contract_test.CloudRolloutContractTests.test_existing_routes_keep_their_handler_and_api_binding) ... ok
+test_sharing_rollout_requires_explicit_activation (cloud_rollout_contract_test.CloudRolloutContractTests.test_sharing_rollout_requires_explicit_activation) ... ok
+test_signup_can_only_seed_quota_in_an_atomic_account_birth (cloud_rollout_contract_test.CloudRolloutContractTests.test_signup_can_only_seed_quota_in_an_atomic_account_birth) ... ok
+test_transaction_reads_use_the_underlying_item_permission (cloud_rollout_contract_test.CloudRolloutContractTests.test_transaction_reads_use_the_underlying_item_permission) ... ok
+
+----------------------------------------------------------------------
+Ran 10 tests in 0.069s
+
+OK

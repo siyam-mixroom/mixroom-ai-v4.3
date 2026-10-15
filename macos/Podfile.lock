@@ -65,16 +65,16 @@ EXTERNAL SOURCES:
     :path: Flutter/ephemeral/.symlinks/plugins/sign_in_with_apple/macos
 
 SPEC CHECKSUMS:
-  auto_updater_macos: 3a42f1a06be6981f1a18be37e6e7bf86aa732118
-  ffmpeg_kit_flutter_new_full: 633f11e0948681455c57ca8b6c761a95ca068cc7
-  flutter_onnxruntime: 546c7c7630c9259f59021319639b30bdaff148c2
-  flutter_secure_storage_macos: 7f45e30f838cf2659862a4e4e3ee1c347c2b3b54
-  flutter_webrtc: 718eae22a371cd94e5d56aa4f301443ebc5bb737
+  auto_updater_macos: 3e3462c418fe4e731917eacd8d28eef7af84086d
+  ffmpeg_kit_flutter_new_full: e87a0e4a1bad368efa57584bd134ff48a630b329
+  flutter_onnxruntime: e6887abc1032d3e5c92f84b912ad42c33e9ce1c9
+  flutter_secure_storage_macos: c2754d3483d20bb207bb9e5a14f1b8e771abcdb9
+  flutter_webrtc: f3000fcd54abc3fa966c77ecf7e43ab701793c64
   FlutterMacOS: c232990155153907050900a2e175c7773903ba4e
-  juce_audio_engine: 0d65d391b1de2e3be2e255fd4e6fe8e181f00917
+  juce_audio_engine: 5bc320406fa7fde38955793f37b60c6f9e1677bc
   onnxruntime-c: ac65025f01072d25d7d394a2b43ac30d9397b260
   onnxruntime-objc: 5fa03134356d47b642ec85b1023d9907a123d201
-  sign_in_with_apple: 6673c03c9e3643f6c8d33601943fbfa9ae99f94e
+  sign_in_with_apple: a9e97e744e8edc36aefc2723111f652102a7a727
   Sparkle: b8c9cf4ced217ffc708a1ca5f988a7ba877658db
   WebRTC-SDK: 40d4f5ba05cadff14e4db5614aec402a633f007e
 

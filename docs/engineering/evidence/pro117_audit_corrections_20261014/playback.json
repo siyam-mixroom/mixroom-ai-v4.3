@@ -1,0 +1,65 @@
+[
+  {
+    "step": "family-owner-native-playback",
+    "seconds": 0.5804988662131523,
+    "elapsed_ms": 125,
+    "peak": 0.020011166110634804,
+    "rows": 1,
+    "clips": 1,
+    "callbacks": 63
+  },
+  {
+    "step": "frozen-owner-recovered-native-playback",
+    "seconds": 0.5688888888888892,
+    "elapsed_ms": 116,
+    "peak": 0.020011166110634804,
+    "rows": 1,
+    "clips": 1,
+    "callbacks": 61
+  },
+  {
+    "step": "frozen-editor-recovered-as-viewer-native-playback",
+    "seconds": 0.5688888888888892,
+    "elapsed_ms": 122,
+    "peak": 0.020012570545077324,
+    "rows": 1,
+    "clips": 1,
+    "callbacks": 59
+  },
+  {
+    "step": "family-link-only-frozen-native-playback",
+    "seconds": 0.5572789115646262,
+    "elapsed_ms": 116,
+    "peak": 0.020012570545077324,
+    "rows": 1,
+    "clips": 1,
+    "callbacks": 58
+  },
+  {
+    "step": "audit-reduced-draft-native-playback",
+    "seconds": 0.5456689342403631,
+    "elapsed_ms": 117,
+    "peak": 0.02001214027404785,
+    "rows": 1,
+    "clips": 1,
+    "callbacks": 58
+  },
+  {
+    "step": "audit-independent-private-recovery-playback",
+    "seconds": 0.5340589569161001,
+    "elapsed_ms": 107,
+    "peak": 0.020012928172945976,
+    "rows": 1,
+    "clips": 1,
+    "callbacks": 57
+  },
+  {
+    "step": "audit-viewer-editor-publication-delivery",
+    "seconds": 0.522448979591837,
+    "elapsed_ms": 111,
+    "peak": 0.0200099628418684,
+    "rows": 1,
+    "clips": 1,
+    "callbacks": 55
+  }
+]

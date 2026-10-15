@@ -1,0 +1,63 @@
+{
+  "scope": "local sharing localization; no deployment, push, live-account change or email send",
+  "locales": [
+    "en",
+    "ko",
+    "ja"
+  ],
+  "feature_translation_keys_per_locale": 544,
+  "executed": {
+    "affected_app": 111,
+    "final_sharing_subset_replay": 79,
+    "dynamic_description_and_layout_replay": 23,
+    "responsive_locale_viewport_cases": 12,
+    "additional_japanese_font_capture_replay": 4,
+    "focused_backend": 348,
+    "actual_dynamodb_scheduled_email": 36,
+    "macos_debug_build": "passed using existing normal real-account configuration",
+    "sam_lint": "passed",
+    "whitespace": "passed"
+  },
+  "overlap": "Locale captures replay the same surfaces; targeted email/destination unit checks are included in 348, not added again. Three locale variants cover the same logical outbox scenarios.",
+  "analysis": {
+    "previous_scope_findings": 193,
+    "current_same_scope_findings": 193,
+    "added_same_scope": 0,
+    "errors": 0,
+    "additional_effects_file_findings": 40
+  },
+  "reused": {
+    "native": "Prior completed A01\u2013A18 native correction journey retained. No native audio rerun for presentation-only changes.",
+    "auto": "Scheduling/publication/cache helpers unchanged; earlier full timer evidence retained.",
+    "worker_sdk": "Unchanged runtime boundaries retained.",
+    "openapi": "Unchanged source and eight inherited missing-response findings retained.",
+    "known_toss": "Prior wider-backend known failure retained; no billing changes or broader billing rerun."
+  },
+  "artifacts": {
+    "app": {
+      "archive": "/var/folders/rj/z5s4167d3lqdjlk57nqb0xt00000gn/T/pro117-localization-rxjlhrox/protected-localized-app-source.tar.gz",
+      "sha256": "77f1788c5c32963fa8d678060689ae4406915688caffa7d19067b1362341ab62",
+      "files": 263,
+      "runtime_validation": "current-source build/tests; not a separate archive-extraction replay"
+    },
+    "backend": {
+      "archive": "/var/folders/rj/z5s4167d3lqdjlk57nqb0xt00000gn/T/pro117-localization-rxjlhrox/protected-localized-backend-source.tar.gz",
+      "sha256": "c15b146f0ab6bdd68c4004e0dc4d23efea07a578587d6dc215c0eea4bec49222",
+      "files": 89,
+      "runtime_validation": "current-source build/tests; not a separate archive-extraction replay"
+    }
+  },
+  "build_hashes": {
+    "build/macos/Build/Products/Debug/Mixroom.app/Contents/MacOS/Mixroom": "0b912dcc02817e0db43703803517a8f896780f83a1007f1c2f6b0d882e64bb7a",
+    "build/macos/Build/Products/Debug/Mixroom.app/Contents/Frameworks/App.framework/Versions/A/Resources/flutter_assets/kernel_blob.bin": "451791beffac3225fff680d98db018c0fdedc1f02a679f9f8163a60f9ded7e5f"
+  },
+  "visual": "102 production-widget captures; representative images retained; English/Korean/Japanese narrow/tablet/desktop layouts inspected. Japanese capture loads installed fallback font into test engine; layout evidence only.",
+  "unverified": [
+    "Mobile runtime",
+    "Actual-app Japanese font rendering",
+    "Exact released-client compatibility",
+    "Live localized provider/inbox delivery",
+    "Peer review"
+  ],
+  "production_configuration": "untouched; source defaults remain disabled"
+}

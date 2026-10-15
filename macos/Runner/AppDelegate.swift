@@ -77,9 +77,10 @@ class AppDelegate: FlutterAppDelegate, ASWebAuthenticationPresentationContextPro
   dynamic override func application(_ application: NSApplication, open urls: [URL]) {
     var unhandled: [URL] = []
     for url in urls {
-      if url.scheme == "mixroom", url.host == "education",
-         url.pathComponents.dropFirst().first == "invites",
-         url.pathComponents.count == 3 {
+      if url.scheme == "mixroom",
+         ((url.host == "education" && url.pathComponents.dropFirst().first == "invites" && url.pathComponents.count == 3) ||
+          (url.host == "projects" && (url.pathComponents.count == 2 || url.pathComponents.count == 4 && url.pathComponents[2] == "members")) ||
+          (url.host == "share" && url.pathComponents.count == 2 && url.pathComponents[1].count <= 256)) {
         initialMixroomUrl = url.absoluteString
         bindChannelsIfNeeded()
         channel?.invokeMethod("openMixroomUrl", arguments: url.absoluteString)

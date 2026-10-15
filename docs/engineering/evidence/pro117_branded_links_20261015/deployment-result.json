@@ -1,0 +1,19 @@
+{
+  "status": "PASS",
+  "verified_utc": "2026-10-15T13:27:19.227776+00:00",
+  "stack_status": "UPDATE_COMPLETE",
+  "updated_functions": [
+    "CloudProjectEmailDeliveryFunction",
+    "CloudProjectSharingFunction"
+  ],
+  "unchanged_functions_verified": 24,
+  "runtime_zip_sha256": "e12d4a89e741ea192a154f94a9861b116ee5128693b0562aaf0941bc99857e3c",
+  "public_origin": "https://www.mixroom.ai",
+  "other_parameters_unchanged": true,
+  "tables_routes_iam_unchanged": true,
+  "email_schedule": {
+    "state": "ENABLED",
+    "expression": "rate(1 minute)",
+    "target_unchanged": true
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "owned_listing": 200,
+  "people": 200,
+  "collaborator": "@mixroomdevtest2",
+  "avatar_present": true,
+  "avatar_optional_contract": "additive",
+  "project_grant_or_email_mutations": 0,
+  "photo_http_status": 200,
+  "photo_url_length": 488,
+  "photo_bytes": 59177,
+  "photo_request_credentials": false,
+  "exact_member_resolution": 200
+}

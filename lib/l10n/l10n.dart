@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:mixroom/helpers/app_user_service.dart';
 import 'package:mixroom/helpers/auth_service.dart';
 import 'package:mixroom/l10n/locale_config.dart';
+import 'package:mixroom/l10n/cloud_project_translations.dart';
 import 'package:mixroom/main.dart';
 import 'package:mixroom/providers/locale_provider.dart';
 import 'package:provider/provider.dart';
@@ -7974,7 +7975,8 @@ class L10n {
   /// Get translated string
   static String translate(BuildContext context, String key) {
     final locale = getDeviceLocale(context);
-    return _translations[locale.languageCode]?[key] ??
+    return cloudProjectTranslations[locale.languageCode]?[key] ??
+        _translations[locale.languageCode]?[key] ??
         _translations['en']?[key] ??
         key; // Final fallback: raw key (prevents null-crash on new strings)
   }
@@ -7989,6 +7991,43 @@ class L10n {
       value = value.replaceAll('{${entry.key}}', entry.value);
     }
     return value;
+  }
+
+  /// Existing coordinators retain locale-independent status/error messages.
+  /// Localize their presentation, including bounded family progress and retry
+  /// suffixes, without changing operation identities or stored project names.
+  static String cloudProjectMessage(BuildContext context, String message) {
+    final exact = translate(context, message);
+    if (exact != message) return exact;
+    final family = RegExp(
+      r'^Publishing mix (\d+) of (\d+)(…|: (.*))$',
+    ).firstMatch(message);
+    if (family != null) {
+      return translateWithParams(
+        context,
+        family.group(4) == null
+            ? 'Publishing mix {current} of {total}…'
+            : 'Publishing mix {current} of {total}: {status}',
+        {
+          'current': family.group(1)!,
+          'total': family.group(2)!,
+          'status': cloudProjectMessage(context, family.group(4) ?? ''),
+        },
+      );
+    }
+    final retry = RegExp(r'^(.*) Retry in (\d+)s\.$').firstMatch(message);
+    if (retry != null) {
+      return '${cloudProjectMessage(context, retry.group(1)!)} ${translateWithParams(context, 'Retry in {seconds}s.', {'seconds': retry.group(2)!})}';
+    }
+    if (message.contains('\n')) {
+      return message.split('\n')
+          .map((part) => cloudProjectMessage(context, part)).join('\n');
+    }
+    if (message.contains(' · ')) {
+      return message.split(' · ')
+          .map((part) => translate(context, part)).join(' · ');
+    }
+    return exact;
   }
 
   static Future<void> setLocale(BuildContext context, Locale newLocale) async {

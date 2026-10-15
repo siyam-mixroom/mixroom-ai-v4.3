@@ -1,0 +1,21 @@
+{
+  "bundle_id": "com.mixroom.mixroomapp",
+  "version": "1.4.0",
+  "build": "64",
+  "binary_sha256": "58c1e1d762735d41565110d4287689cd4d2eb49a6f45cbc7a377001b6986dfcd",
+  "runtime": "iOS 18.6",
+  "device": "iPhone 16",
+  "installed": true,
+  "launched": true,
+  "bundle": {
+    "inventory_sha256": "855c9ddb5a198510a448319a728392a25575189a0008828d623f24f45ef472d1",
+    "files_and_symlinks": 2140,
+    "scheme": "sorted [relative POSIX path, file/symlink, content sha256/link target]; compact JSON UTF-8"
+  },
+  "navigation_and_share_ui": "passed",
+  "retained_cache_relocation": "reproduced, regression fixed, runtime warning absent after update",
+  "shared_opening": "passed access verification; blocked at audio startup",
+  "daw_audio_acceptance": "blocked: simulator reports Audio could not start",
+  "physical_devices": "not used per user instruction",
+  "grant_project_email_mutations": 0
+}

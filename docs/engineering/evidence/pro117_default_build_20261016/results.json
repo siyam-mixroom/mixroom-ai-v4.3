@@ -1,0 +1,242 @@
+{
+  "scope": "Normal PRO-117 builds require no sharing defines on macOS/iOS/Android; operational and permission controls retained",
+  "review_base": "42237520c3278b86bea8a61d00f7684b089d68e1",
+  "configuration": {
+    "normal_app_flags": true,
+    "explicit_false_override_supported": true,
+    "public_routes_match": "config/cloud_project_sharing.production.json",
+    "new_routes_or_tables": false,
+    "backend_changes_in_this_pass": false
+  },
+  "executed": {
+    "affected_app": {
+      "passed": 562,
+      "skipped": 0,
+      "execution_breakdown": {
+        "first_batch_passes": 550,
+        "separate_preparation_widget": 1,
+        "real_dart_worker_dynamodb": 11
+      },
+      "diagnostic": "The first batch had 11 integration startup errors from an incomplete local Python SDK environment. All 11 passed after correcting the SDK path, using current backend source and real DynamoDB/Worker. They are counted once."
+    },
+    "additional_legacy_app": {
+      "passed": 11,
+      "released_binary_runtime": false
+    },
+    "explicit_disabled_compile": {
+      "passed": 1,
+      "selection": "default service honors build settings and secure routing"
+    },
+    "infrastructure_contract": {
+      "passed": 13
+    },
+    "runner_cleanup": {
+      "passed": 4,
+      "skipped": 0,
+      "native_audio_mock_is_evidence": false
+    },
+    "analysis": {
+      "files": 9,
+      "new_findings": 0
+    },
+    "docs_freshness": "passed",
+    "normal_unflagged_dart_bundle": {
+      "passed": true,
+      "artifact_sha256": "099ddbc8b060f32db4198feaa9c496230b3ef67d47fc2c51de0a00ec4cc7c8f0",
+      "artifact_bytes": 142923712
+    },
+    "fresh_macos_native_build": {
+      "passed": false,
+      "cause": "Xcode could not write outputs: disk full. Only task-owned generated scratch output was removed. No newly built native app is claimed."
+    },
+    "actual_dirty_worktree_confirmation": {
+      "passed": 3,
+      "overlaps_affected_count": true,
+      "docs_freshness": "passed",
+      "whitespace": "clean"
+    }
+  },
+  "reused_not_recounted": {
+    "prior_ui": "../pro117_ui_alignment_20261015/review.json",
+    "ui_unique_checks": 360,
+    "native_and_auto": "No new native/audio/timer journey. Production scheduling/lifecycle/publication code unchanged; normal values match the previously verified enabled profile. Existing native evidence retains its original platform/source scope."
+  },
+  "live_read_only": {
+    "functions": {
+      "CloudProjectDownloadAuthorizationFunction": {
+        "Name": "mixroom-app-api-prod-CloudProjectDownloadAuthoriza-UJyJhWwpS2RQ",
+        "State": "Active",
+        "Update": "Successful",
+        "CodeSha256": "TEy/9ZOtd5T/f56MHr+gMiyZCNZHLWrfiev+owbdB+Y=",
+        "Flags": {
+          "CLOUD_PROJECT_UPLOAD_SESSIONS_ENABLED": null,
+          "CLOUD_PROJECT_EDITOR_UPLOADS_ENABLED": null,
+          "CLOUD_PROJECT_AUTHENTICATED_DOWNLOADS_ENABLED": "true",
+          "CLOUD_PROJECT_SHARING_ENABLED": "true",
+          "CLOUD_PROJECT_INVITATION_LINKS_ENABLED": "true",
+          "CLOUD_PROJECT_EMAIL_DELIVERY_ENABLED": null
+        }
+      },
+      "CloudProjectEmailDeliveryFunction": {
+        "Name": "mixroom-app-api-prod-CloudProjectEmailDeliveryFunc-fB8iuHGvsl0D",
+        "State": "Active",
+        "Update": "Successful",
+        "CodeSha256": "4S1KiedB6hkqFU+UqYYbEW7lEoaTsFYqrwlBvJmFfjw=",
+        "Flags": {
+          "CLOUD_PROJECT_UPLOAD_SESSIONS_ENABLED": null,
+          "CLOUD_PROJECT_EDITOR_UPLOADS_ENABLED": null,
+          "CLOUD_PROJECT_AUTHENTICATED_DOWNLOADS_ENABLED": null,
+          "CLOUD_PROJECT_SHARING_ENABLED": "true",
+          "CLOUD_PROJECT_INVITATION_LINKS_ENABLED": "true",
+          "CLOUD_PROJECT_EMAIL_DELIVERY_ENABLED": "true"
+        }
+      },
+      "CloudProjectOwnerUploadsFunction": {
+        "Name": "mixroom-app-api-prod-CloudProjectOwnerUploadsFunct-jxLE85UjtROP",
+        "State": "Active",
+        "Update": "Successful",
+        "CodeSha256": "TEy/9ZOtd5T/f56MHr+gMiyZCNZHLWrfiev+owbdB+Y=",
+        "Flags": {
+          "CLOUD_PROJECT_UPLOAD_SESSIONS_ENABLED": "true",
+          "CLOUD_PROJECT_EDITOR_UPLOADS_ENABLED": "true",
+          "CLOUD_PROJECT_AUTHENTICATED_DOWNLOADS_ENABLED": null,
+          "CLOUD_PROJECT_SHARING_ENABLED": null,
+          "CLOUD_PROJECT_INVITATION_LINKS_ENABLED": null,
+          "CLOUD_PROJECT_EMAIL_DELIVERY_ENABLED": null
+        }
+      },
+      "CloudProjectSharingFunction": {
+        "Name": "mixroom-app-api-prod-CloudProjectSharingFunction-5XuMSWmtbzjz",
+        "State": "Active",
+        "Update": "Successful",
+        "CodeSha256": "4S1KiedB6hkqFU+UqYYbEW7lEoaTsFYqrwlBvJmFfjw=",
+        "Flags": {
+          "CLOUD_PROJECT_UPLOAD_SESSIONS_ENABLED": null,
+          "CLOUD_PROJECT_EDITOR_UPLOADS_ENABLED": null,
+          "CLOUD_PROJECT_AUTHENTICATED_DOWNLOADS_ENABLED": null,
+          "CLOUD_PROJECT_SHARING_ENABLED": "true",
+          "CLOUD_PROJECT_INVITATION_LINKS_ENABLED": "true",
+          "CLOUD_PROJECT_EMAIL_DELIVERY_ENABLED": null
+        }
+      },
+      "SocialAuthApiFunction": {
+        "Name": "mixroom-app-api-prod-SocialAuthApiFunction-mBD8Jv3qTdhU",
+        "State": "Active",
+        "Update": "Successful",
+        "CodeSha256": "cJrwzeXvpHQjAu4zJ4cj62NMMnsDTr8tnpFP7pFDaGc=",
+        "Flags": {
+          "CLOUD_PROJECT_UPLOAD_SESSIONS_ENABLED": null,
+          "CLOUD_PROJECT_EDITOR_UPLOADS_ENABLED": null,
+          "CLOUD_PROJECT_AUTHENTICATED_DOWNLOADS_ENABLED": null,
+          "CLOUD_PROJECT_SHARING_ENABLED": null,
+          "CLOUD_PROJECT_INVITATION_LINKS_ENABLED": null,
+          "CLOUD_PROJECT_EMAIL_DELIVERY_ENABLED": null
+        }
+      }
+    },
+    "unauthenticated_checks": [
+      {
+        "method": "GET",
+        "url": "https://guepfr96ah.execute-api.ap-northeast-2.amazonaws.com/prod/v1/cloud-projects/groups/me?view=shared&include_editor=true",
+        "status": 401,
+        "code": "AUTHENTICATION_REQUIRED",
+        "cache_control": "no-store",
+        "referrer_policy": null
+      },
+      {
+        "method": "POST",
+        "url": "https://cloud-project-downloads.mxr-downloads-prod.workers.dev/v1/cloud-projects/groups/readiness-check/members/readiness-check/downloads",
+        "status": 401,
+        "code": "AUTHENTICATION_REQUIRED",
+        "cache_control": "private, no-store",
+        "referrer_policy": null
+      },
+      {
+        "method": "GET",
+        "url": "https://www.mixroom.ai/share",
+        "status": 200,
+        "code": null,
+        "cache_control": "no-store",
+        "referrer_policy": "no-referrer"
+      }
+    ],
+    "production_mutations": false,
+    "customer_records_read": false,
+    "emails_sent": false,
+    "objects_fetched": false
+  },
+  "account_readiness": {
+    "existing_evidence": "../pro117_live_setup_20261014/checks.json",
+    "prior_owner_reconciliations": 1380,
+    "new_account_quota": "Ready empty ledger created only by atomic account birth; existing state is not reset",
+    "current_pass_customer_reads_or_mutations": false
+  },
+  "source_sha256": {
+    "lib/config/app_api_config.dart": "67796b6e3912168c9e28767e936e076f048d6e7920c09f7c4d3e9c334b884576",
+    "lib/helpers/daw_project_access.dart": "0a4f7a8f8a24ef6926dbc79a2bb847e50de6680931264cd5e8367814e45169af",
+    "test/cloud_project_default_config_test.dart": "d01cffee05a0abcea5a173ca8ba1f99c3cda709b64c7609623b4c682b57294b9",
+    "test/cloud_project_sharing_service_test.dart": "3aae98ce261db47c7c6d26b6157ad736ef6b303aeddccba0e04a3833e8104720",
+    "test/daw_project_access_test.dart": "056bf81d82ca2bcd30316913105d51af1c850cb3abe79f059f0e65c565faa9eb",
+    "test/editor_cloud_draft_test.dart": "e9446335555476f69fdb50140e62d2985398b844cc78e3426fc7ea160d387fe7",
+    "test/shared_cloud_access_refresh_test.dart": "0b59c207d3969f465337a505c3a39b39613d6ffb581ab853ced715411af0733a",
+    "test/cloud_project_access_management_test.dart": "ead3ebd732882f649dcda89d1ef0e8e00e879efee7abbac06dfdaa9cc1643f04",
+    "test/projects_cloud_multiselect_test.dart": "ad1845c6908be0139f8b028cccb9cd0a6e39eda91a62012601fa5d4a8fce3a87",
+    "tool/test/cloud_rollout_contract_test.py": "3fa851bc6ed924352107d81a7d69a3f043ec0bbff0279348fb44145e1f81daf1",
+    "tool/run_owner_cloud_native_verification.mjs": "f1867d7250ee6f6e762ba322ba8aa6367a312678c8066f63c520f7dd21b29c34",
+    "tool/test/native_verification_runner_test.mjs": "992ec7cc5b796b3b3b6e8d6102c350536936b9c271be3eb9a0112d2f58c390b8",
+    "docs/engineering/build_release_process.md": "eebe1460414ccaa00237925f51031080bbc59f44dcb16ebebae44457e0f9a3b9",
+    "docs/engineering/cloud_project_rollback.md": "d3c3ac3b5ee5e220f8c5dd4d5dda03822e360cf232df3c39f4e55706898faa5d",
+    "docs/engineering/local_setup.md": "97f0a46bc79c0eeb1c885c0dbfc5e828dc6577656c7159fd3e2edba1d6e9d0f9",
+    "docs/engineering/project_file_model.md": "c74627f40b69933df6e5c96d9a242f780b3847032b7fc9e2fe6a7ddcdfad1568",
+    "docs/engineering/cloud_project_sharing_app_api.md": "7457a386f672379db99a047a121cc6794d6717c7f4b3a56e49e6736c2f1ac78b",
+    "docs/engineering/shared_cloud_projects_implementation_plan.md": "ed62821c7d44150b256240630ccf9eae1c5e08660307a8fe2dfceb4bcfc60ec6",
+    "docs/engineering/testing_debugging_playbook.md": "6b696356af4a099fe3f62c05b2bd732d776d40e774786c4d5feef1cde77f48db",
+    "docs/engineering/app_architecture.md": "124a73954f19244ca9b9fde7b6342fa4446cef4a51515c5d7ee724aad08cb7e7",
+    "docs/engineering/cloud_project_compatibility.md": "68da15d5734ff3418098e3f14dcf45f57d5777ac536796d70fbe72f7997a379a"
+  },
+  "logs_sha256": {
+    "app-tests-final.log": "0f6f1d94866242dfe1ca869a32774a7e05805cb6e3e7ca7b204a284f370c5986",
+    "owner-widget-check.log": "8701a75671b1b8553daf3d396c4f558d8965e1d8ac42660f1e52866647715e40",
+    "delivery-tests.log": "d1ebd2031d3ea8c4bf4dfce2b19af8d98bb15765a0037f535e70f8491d9a9201",
+    "legacy-tests.log": "6319109c8019f2dda38df6d56addfb71377c6b37e2068182cfc42cc94cab6581",
+    "disabled-override.log": "6659dffe065b8dcdf8380775434766bb58e260d05554b9706256b08539fb409c",
+    "infra-tests.log": "3804e877590e14ae20a2e90be9f1598cae7def36f8cc9c1538ad49a5fd062ef5",
+    "runner-tests.log": "05b09224783f06291ebde1e5fe43488287827465fc6c8ef5972bd6ed1972f252",
+    "analysis.log": "5f49199a1c68e28d9c5777b74da7579712ff1eaf98d404453011a7200b4cdb0b",
+    "docs-check.log": "65bd10ab7e723054f472eccdaf88a275411f5ca2587562c7b762061a06b4e16d",
+    "default-bundle-build.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "macos-build.log": "a3989b9f72934afbcef37081eb2a11fa80f1d9f7768583f6e03c1fd0d21d431c",
+    "workspace-config-tests.log": "63a087cbf0b11ad9a28881869821b51ca982552b04c5fdf7504f73f470cb4a76",
+    "workspace-docs-check.log": "65bd10ab7e723054f472eccdaf88a275411f5ca2587562c7b762061a06b4e16d"
+  },
+  "local_logs": "/private/tmp/pro117-default-rollout-20261015",
+  "limits": [
+    "Installed apps require a rebuilt/distributed update; merging source does not update binaries.",
+    "No fresh native platform runtime validation in this configuration-only pass.",
+    "Mobile physical-device and exact released-client compatibility remain separate gates.",
+    "No deployment, production configuration/data mutation or email sends in this pass."
+  ],
+  "affected_test_files": [
+    "test/cloud_project_default_config_test.dart",
+    "test/cloud_project_service_test.dart",
+    "test/cloud_project_sharing_service_test.dart",
+    "test/daw_project_access_test.dart",
+    "test/editor_cloud_draft_test.dart",
+    "test/shared_cloud_access_refresh_test.dart",
+    "test/editor_cloud_auto_save_test.dart",
+    "test/cloud_project_access_management_test.dart",
+    "test/cloud_project_link_sharing_test.dart",
+    "test/project_invitation_destination_test.dart",
+    "test/owner_cloud_publication_test.dart",
+    "test/editor_cloud_publication_test.dart",
+    "test/cloud_project_family_preparation_test.dart",
+    "test/project_recent_history_test.dart",
+    "test/shared_cloud_cache_test.dart",
+    "test/verified_cloud_project_cache_test.dart",
+    "test/projects_cloud_multiselect_test.dart",
+    "test/cloud_project_sharing_ui_test.dart",
+    "test/viewer_cloud_download_journey_test.dart",
+    "test/editor_cloud_download_journey_test.dart",
+    "test/owner_cloud_download_journey_test.dart"
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "native_exit": 0,
+  "native_process_exit": 0,
+  "native_report_completed": true,
+  "ordinary_build_exit": 0,
+  "isolated_services": true,
+  "foreground_activations": 1,
+  "native_restarts": 1
+}

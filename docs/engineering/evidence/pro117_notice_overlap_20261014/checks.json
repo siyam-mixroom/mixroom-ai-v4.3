@@ -1,0 +1,42 @@
+{
+  "issue": "Transient editor notices overlapped the independently positioned shared-access banner.",
+  "correction": "Use the Scaffold floating slot and measured banner height to reserve notice clearance, retaining the existing dock position and two-line banner. Disable floating-widget motion and compare location by dock inset so ordinary rebuilds do not trigger movement. Disable guarded clip-inspector actions at the UI boundary.",
+  "checks": {
+    "focused_tests": 62,
+    "new_route_and_geometry_regressions": 7,
+    "widths": [
+      320,
+      768,
+      1360
+    ],
+    "text_scale": 1.6,
+    "roles": [
+      "viewer",
+      "editor"
+    ],
+    "cases": [
+      "notice carried from Projects into shared-editor route",
+      "direct queued ScaffoldMessenger notice",
+      "existing popup dismissal/action/keyboard behavior",
+      "existing access menu and banner layouts",
+      "stationary banner across repeated rebuilds and changed dock positions",
+      "Viewer effect inspection without native editing or parameter mutations",
+      "disabled inspector action ignores taps and re-enables for Editor"
+    ],
+    "macos_debug_build": "passed with existing real-account configuration",
+    "dart_analysis": "No errors. 188 existing editor warnings/info; no diagnostic in changed code or new helper/test.",
+    "whitespace": "passed",
+    "actual_macOS": "Restarted corrected build from Projects; reopened existing email landing via native handoff as Viewer. Same project, revision and cache. Startup notice was not captured while visible; simultaneous notice/banner geometry is verified by rendered regression tests.",
+    "source_comparison": "Existing Viewer cache: all 10 recursive entries unchanged, including content hashes, inventory and modification times.",
+    "actual_macOS_final": "Final build restarted. Real email landing/native handoff reopened the same Viewer cache. Switched FX \u2192 Mix \u2192 Track, expanded Track 1 mixer, inspected dimmed gain/pan controls and attempted Increase gain: value remained 0.0 dB. Banner retained the same upright position in observed screenshots. Intermediate rotation/scale values are additionally checked by widget regression. Initial background/stale-state automation failures were resolved using the authenticated browser-to-app handoff. New clip-inspector controls were source-reviewed and disabled-component tested; not every clip action was exercised in native UI."
+  },
+  "source_sha256": {
+    "lib/screens/audio_editor.dart": "8cfe42a9e0c7314325c61d3d28ab1b08290342c89a0aa9de67f1580903235e55",
+    "lib/widgets/shared_project_access_banner.dart": "2b32468bfab02faaf48df2b3a60855c16ed6c4977b21a134b98ee77f3762ac83",
+    "test/shared_project_notice_layout_test.dart": "97e5db7384a4a439fbff8e357516686aa2cc0400e0cefaede98b4fcdfaf836a9",
+    "test/app_toast_consistency_test.dart": "5713f7ccd3b127079108ffa17d526b530901823cd3d19624ca01206f208d76c8",
+    "test/shared_project_access_banner_test.dart": "70b8c7f0646a8336a3ae178f346ae700adbe2872b6010248a6e2f8da353089d2",
+    "test/editor_panel_ui_test.dart": "3a70c9d05fbd1e82218beef6a138ee909abd4f8aba6d1234a67cae8cb4e121a7"
+  },
+  "scope": "Shared Flutter editor layout; no backend, authorization, publication, Auto scheduling or project-content changes. Mobile renders are not mobile runtime validation."
+}

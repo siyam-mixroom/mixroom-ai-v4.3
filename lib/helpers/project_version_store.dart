@@ -87,7 +87,9 @@ class ProjectVersionStore {
     required ProjectVersionReason reason,
     Duration minInterval = defaultPeriodicInterval,
     int maxEntries = defaultMaxEntries,
+    void Function()? requireWrite,
   }) async {
+    requireWrite?.call();
     final projectJsonFile = File(p.join(projectDir.path, 'project.json'));
     if (!await projectJsonFile.exists()) return null;
 
@@ -112,11 +114,13 @@ class ProjectVersionStore {
         .trim();
     final id = _versionId(now);
     final snapshotFileName = '$id.json';
+    requireWrite?.call();
     final snapshotsDir = await _ensureSnapshotsDir(projectDir);
     final destination = File(p.join(snapshotsDir.path, snapshotFileName));
     if (await destination.exists()) {
       await destination.delete();
     }
+    requireWrite?.call();
     await destination.writeAsString(jsonEncode(projectJson), flush: true);
     final sizeBytes = await destination.length();
     final entry = ProjectVersionEntry(
@@ -129,8 +133,9 @@ class ProjectVersionStore {
       signature: signature,
     );
     entries.insert(0, entry);
-    await _writeManifest(projectDir, entries);
-    await _trim(projectDir, maxEntries: maxEntries);
+    requireWrite?.call();
+    await _writeManifest(projectDir, entries, requireWrite: requireWrite);
+    await _trim(projectDir, maxEntries: maxEntries, requireWrite: requireWrite);
     return entry;
   }
 
@@ -276,7 +281,9 @@ class ProjectVersionStore {
   Future<void> _writeManifest(
     Directory projectDir,
     List<ProjectVersionEntry> entries,
+    {void Function()? requireWrite}
   ) async {
+    requireWrite?.call();
     final dir = await _ensureVersionsDir(projectDir);
     final file = File(p.join(dir.path, _manifestFileName));
     final temp = File('${file.path}.tmp');
@@ -285,18 +292,25 @@ class ProjectVersionStore {
       'updatedAt': DateTime.now().toUtc().toIso8601String(),
       'entries': entries.map((entry) => entry.toJson()).toList(),
     };
-    await temp.writeAsString(jsonEncode(payload), flush: true);
+    requireWrite?.call();
     try {
+      await temp.writeAsString(jsonEncode(payload), flush: true);
+      requireWrite?.call();
       await temp.rename(file.path);
     } on FileSystemException {
+      requireWrite?.call();
       if (await file.exists()) {
+        requireWrite?.call();
         await file.delete();
       }
+      requireWrite?.call();
       await temp.rename(file.path);
+    } finally {
+      if (await temp.exists()) await temp.delete();
     }
   }
 
-  Future<void> _trim(Directory projectDir, {required int maxEntries}) async {
+  Future<void> _trim(Directory projectDir, {required int maxEntries, void Function()? requireWrite}) async {
     final entries = await listVersions(projectDir);
     if (entries.length <= maxEntries) return;
     final keep = entries.take(maxEntries).toList();
@@ -312,13 +326,14 @@ class ProjectVersionStore {
       ];
       for (final file in files) {
         if (await file.exists()) {
+          requireWrite?.call();
           try {
             await file.delete();
           } catch (_) {}
         }
       }
     }
-    await _writeManifest(projectDir, keep);
+    await _writeManifest(projectDir, keep, requireWrite: requireWrite);
   }
 
   Future<Directory> _restoreLegacyBundleVersionAsCopy({

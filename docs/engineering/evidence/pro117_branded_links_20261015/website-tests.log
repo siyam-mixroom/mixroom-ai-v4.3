@@ -1,0 +1,14 @@
+✔ capability stays in the fragment and only reaches the explicit app action (1.0445ms)
+✔ group and exact-member invitations retain their exact destination (0.526125ms)
+✔ malformed links, query overrides and injected identifiers never open the app (2.062875ms)
+✔ changing a valid fragment to an invalid one clears its previous action (0.383167ms)
+✔ supported browser locales use the existing localized handoff copy (1.033583ms)
+✔ website routing preserves existing billing/download rules and disables caching (0.147625ms)
+ℹ tests 6
+ℹ suites 0
+ℹ pass 6
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 34.7415

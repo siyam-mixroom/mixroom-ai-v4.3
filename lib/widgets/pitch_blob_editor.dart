@@ -29,8 +29,10 @@ BoxDecoration _mixroomPitchLabSurfaceDecoration({double radius = 24}) {
 }
 
 class PitchBlobEditor extends StatefulWidget {
+  final bool Function()? canEdit;
   const PitchBlobEditor({
     super.key,
+    this.canEdit,
     required this.clip,
     required this.bpm,
     required this.projectPlayheadMs,
@@ -112,6 +114,8 @@ enum _PitchBlobDragMode { move, trimStart, trimEnd }
 enum _PitchBlobViewportGesture { idle, pan, zoom }
 
 class _PitchBlobEditorState extends State<PitchBlobEditor> {
+  bool _allowProjectMutation() => widget.canEdit?.call() != false;
+
   static const double _keyboardWidth = 62.0;
   static const double _baseRowHeight = 26.0;
   static const double _basePixelsPerBeat = 92.0;
@@ -322,6 +326,7 @@ class _PitchBlobEditorState extends State<PitchBlobEditor> {
       widget.onPreviewSingleNote != null || widget.onPreviewNote != null;
 
   Future<void> _previewSingleNote(MidiNote note) async {
+    if (!_allowProjectMutation()) return;
     final previewSingleNote = widget.onPreviewSingleNote;
     if (previewSingleNote != null) {
       await previewSingleNote(note.copy());
@@ -344,11 +349,13 @@ class _PitchBlobEditorState extends State<PitchBlobEditor> {
   }
 
   void _markDirty() {
+    if (!_allowProjectMutation()) return;
     _dirty = true;
     _notes.sort(_compareNotes);
   }
 
   Future<void> _commit({bool applyAudio = false}) async {
+    if (!_allowProjectMutation()) return;
     final notes = _notes.map((note) => note.copy()).toList()
       ..sort(_compareNotes);
     widget.onDraftChanged?.call(notes.map((note) => note.copy()).toList());
@@ -723,6 +730,7 @@ class _PitchBlobEditorState extends State<PitchBlobEditor> {
     DragStartDetails details, {
     double hitInset = 0.0,
   }) {
+    if (!_allowProjectMutation()) return;
     final rect = _rectForNote(note);
     final localX = (details.localPosition.dx - hitInset).clamp(0.0, rect.width);
     final nearStart = localX <= _blobTrimHitWidth;
@@ -748,6 +756,7 @@ class _PitchBlobEditorState extends State<PitchBlobEditor> {
   }
 
   void _updateNoteDrag(DragUpdateDetails details) {
+    if (!_allowProjectMutation()) return;
     final start = _dragStartLocal;
     final starts = _dragStartNotesById;
     if (start == null || starts == null || starts.isEmpty) return;
@@ -783,6 +792,7 @@ class _PitchBlobEditorState extends State<PitchBlobEditor> {
   }
 
   Future<void> _endNoteDrag() async {
+    if (!_allowProjectMutation()) return;
     final anchorId = _dragAnchorId;
     _dragAnchorId = null;
     _dragStartLocal = null;
@@ -803,6 +813,7 @@ class _PitchBlobEditorState extends State<PitchBlobEditor> {
   }
 
   void _addNoteAt(Offset localPosition) {
+    if (!_allowProjectMutation()) return;
     if (!widget.allowCreateNotes) return;
     if (localPosition.dx < _keyboardWidth) return;
     final startBeat = _quantizeBeat(_beatForX(localPosition.dx));
@@ -826,6 +837,7 @@ class _PitchBlobEditorState extends State<PitchBlobEditor> {
   }
 
   Future<void> _quantizeTiming() async {
+    if (!_allowProjectMutation()) return;
     setState(() {
       for (final note in _targetNotes()) {
         note.startBeat = _quantizeBeat(note.startBeat);
@@ -837,6 +849,7 @@ class _PitchBlobEditorState extends State<PitchBlobEditor> {
   }
 
   Future<void> _fitSelectedToScale() async {
+    if (!_allowProjectMutation()) return;
     const scale = <int>{0, 2, 4, 5, 7, 9, 11};
     int nearestScalePitch(int pitch) {
       var best = pitch;
@@ -864,6 +877,7 @@ class _PitchBlobEditorState extends State<PitchBlobEditor> {
   }
 
   Future<void> _transposeSelected(int semitones) async {
+    if (!_allowProjectMutation()) return;
     setState(() {
       for (final note in _targetNotes()) {
         note.pitch = (note.pitch + semitones).clamp(0, 127).toInt();
@@ -878,6 +892,7 @@ class _PitchBlobEditorState extends State<PitchBlobEditor> {
   }
 
   Future<void> _addHarmony(int semitones) async {
+    if (!_allowProjectMutation()) return;
     final source = _targetNotes();
     if (source.isEmpty) return;
     final now = DateTime.now().microsecondsSinceEpoch;
@@ -905,6 +920,7 @@ class _PitchBlobEditorState extends State<PitchBlobEditor> {
   }
 
   Future<void> _splitSelected() async {
+    if (!_allowProjectMutation()) return;
     final targets =
         _targetNotes().where((note) => note.lengthBeats >= 0.25).toList();
     if (targets.isEmpty) return;
@@ -935,6 +951,7 @@ class _PitchBlobEditorState extends State<PitchBlobEditor> {
   }
 
   Future<void> _deleteSelected() async {
+    if (!_allowProjectMutation()) return;
     if (_selectedIds.isEmpty) return;
     setState(() {
       _notes.removeWhere((note) => _selectedIds.contains(note.id));
@@ -1215,7 +1232,7 @@ class _PitchBlobEditorState extends State<PitchBlobEditor> {
         tooltip: tooltip,
         selected: selected,
         danger: danger,
-        onTap: onTap,
+        onTap: _allowProjectMutation() ? onTap : null,
       ),
     );
   }

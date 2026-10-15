@@ -1,0 +1,46 @@
+{
+  "published_version": "1.3.10",
+  "published_build": "60",
+  "bundle_version": "1.3.10",
+  "bundle_build": "60",
+  "archive_sha256": "e20716c58960334a1b910c263e6173ca3241561a030a239fc375ddbd875212da",
+  "archive_bytes": 276886744,
+  "fresh_download": true,
+  "sparkle_signature_verified": true,
+  "codesign_valid": false,
+  "released_binary_executed": false,
+  "blocker": "The freshly downloaded published +60 archive verifies with Sparkle, but all three explicit codesign rechecks reject its arm64 signature. The directory-only isolation probe also leaves SharedPreferences shared with the current profile. The actual binary was not executed or re-signed.",
+  "mobile_policy": {
+    "ios": {
+      "latestVersion": "1.2.3",
+      "minSupportedVersion": "1.1.0",
+      "storeUrl": "https://apps.apple.com/us/app/mixroom-ai-co-producer/id6759779450",
+      "promptCadenceHours": 24
+    },
+    "android": {
+      "latestVersion": "1.2.3",
+      "minSupportedVersion": "1.1.0",
+      "storeUrl": "https://play.google.com/store/apps/details?id=com.mixroom.mixroomapp",
+      "promptCadenceHours": 24
+    },
+    "macos": {
+      "latestVersion": "1.3.10",
+      "minSupportedVersion": "",
+      "promptCadenceHours": 24
+    }
+  },
+  "codesign_rechecks": [
+    {
+      "exit": 1,
+      "stderr": "<operation>/released/extracted/Mixroom.app: invalid signature (code or signature have been modified)\nIn architecture: arm64\n"
+    },
+    {
+      "exit": 1,
+      "stderr": "<operation>/released/extracted/Mixroom.app: invalid signature (code or signature have been modified)\nIn architecture: arm64\n"
+    },
+    {
+      "exit": 1,
+      "stderr": "<operation>/released/extracted/Mixroom.app: invalid signature (code or signature have been modified)\nIn architecture: arm64\n"
+    }
+  ]
+}

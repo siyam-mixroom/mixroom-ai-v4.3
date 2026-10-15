@@ -1,0 +1,56 @@
+{
+  "base": "4850546f9e144bc7eb77049d9d2b09466792150d",
+  "scope": "Concise normal sharing progress only; upload/session/cancellation/receipt/recovery logic unchanged",
+  "passed_unique": 48,
+  "new_cases_included": 10,
+  "skipped": 0,
+  "breakdown": {
+    "progress_and_existing_retry_cancel": 13,
+    "localization_layout_family": 34,
+    "published_progress_additional": 1
+  },
+  "repeated_not_added": {
+    "initial_fresh_Japanese_plus_published": 4,
+    "normal_theme_progress_matrix": 10,
+    "final_fresh_Japanese": 3
+  },
+  "before": "One new progress regression failed before correction.",
+  "analysis": "No findings in four affected production/test files",
+  "docs_freshness": "passed",
+  "source_sha256": {
+    "lib/widgets/cloud_project_preparation_panel.dart": "715bb0957614b3ed3e46b0f45e37aad60e7c2a28d24009f2049e5897b8f0a7c9",
+    "lib/l10n/cloud_project_translations.dart": "db59cb9f443ed6d1d0a8ed6d8753d3f31c713f4c47e12b688247908cbce5670d",
+    "test/cloud_project_sharing_ui_test.dart": "2554b936f16c039e56d7a1897178d1c0b892f060d868865518acbd03bb95dde3",
+    "test/cloud_project_localization_test.dart": "451d3fc686439eb3036c29adfcd55d4ab6b2dbd687c18809940c6360f57f5ab7",
+    "docs/engineering/testing_debugging_playbook.md": "59348fbd969d5b89863393609e6e0fe76a932fac808d7ed4572738c454eab79d",
+    "docs/engineering/cloud_project_sharing_app_api.md": "5ae65f32b96f648b695af4af4a43d804e51370565c3edbd4f150c72119dd4356"
+  },
+  "evidence_sha256": {
+    "tablet-ko.png": "bacba1ffa319e43c227a4433539694b5f7bd40c592dc3b995b78f433d96e4c6e",
+    "desktop-ja.png": "2f744697f5cad7f96d045fcb4d0599e324bd50a8ef36cfcb77195d486b47000b",
+    "phone-en.png": "656c47e02c99791f23c3cca5ce19401186cfcb4c09c9f7eface5da33c2db3318"
+  },
+  "logs_sha256": {
+    "before.log": "1ff2577af8f0963691f730e3da28da64fbb1c751aefc048c19b27c92839e0cd4",
+    "progress-tests.log": "0e95fa2000137a2ea610adfd7d04e33309b8df4f31b7af3212521a771fb7db9e",
+    "related-tests.log": "279444117789e4ef12204b4bd64c3f3a16efdb3c2bfb5a94cd79a703f131522b",
+    "final-progress.log": "23073284e59a2f679413e2715d9c6b0f3b4545448e5bcddd9c82b1de12ec1ec9",
+    "normal-theme-tests.log": "ecdb86549527512b3f9e389d952ae736f7b2ffb4dc9d140202d56e97d1f32dc1",
+    "ja-final.log": "d2da621e6599a58c9e308e19b9f9a4a14c45688f7f14edb82280f0d92612de18",
+    "analysis-final.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "docs-final.log": "65bd10ab7e723054f472eccdaf88a275411f5ca2587562c7b762061a06b4e16d",
+    "workspace-tests.log": "9beba7e37d1b4480edcfa65f0845f8cf81756deeb29afd9816b6317c90ac0000",
+    "workspace-docs.log": "65bd10ab7e723054f472eccdaf88a275411f5ca2587562c7b762061a06b4e16d"
+  },
+  "limits": [
+    "Production-widget/font/layout evidence, not fresh native-device/audio execution.",
+    "Indeterminate progress stays indeterminate: no invented percentage or transfer-byte protocol.",
+    "No backend/deployment/account/email changes; no new service/schema/routes."
+  ],
+  "scratch": "/private/tmp/pro117-sharing-progress-20261016",
+  "actual_worktree_confirmation": {
+    "passed": 13,
+    "overlaps_total": true
+  },
+  "scoped_whitespace": "clean"
+}

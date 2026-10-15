@@ -6649,6 +6649,8 @@ public:
     bool setMasterEffectStateBase64(int effectIndex,
                                     const juce::String &stateBase64);
     bool openMasterPluginEditor(int effectIndex);
+    // Permission loss closes UI only; playback processors remain unchanged.
+    void closeHostedPluginEditors() { closeAllHostedPluginEditorWindows(); }
     juce::Array<juce::NamedValueSet> getMasterPluginParameterInfo(int effectIndex);
     void bypassMasterEffect(int effectIndex, bool shouldBypass);
     bool getMasterEffectBypassState(int effectIndex);

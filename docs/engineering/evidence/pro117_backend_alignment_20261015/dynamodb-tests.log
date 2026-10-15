@@ -1,0 +1,11 @@
+test_default_frozen_label_survives_original_rename_with_unchanged_content_and_usage (test_cloud_family_dynamodb.FamilyDynamoDBTests.test_default_frozen_label_survives_original_rename_with_unchanged_content_and_usage) ... ok
+test_exact_frozen_resolution_reuses_original_link_after_default_change (test_cloud_family_dynamodb.FamilyDynamoDBTests.test_exact_frozen_resolution_reuses_original_link_after_default_change) ... ok
+test_independent_siblings_both_publish_without_recopying_content (test_cloud_family_dynamodb.FamilyDynamoDBTests.test_independent_siblings_both_publish_without_recopying_content) ... ok
+test_legacy_original_family_preparation_without_member_kind (test_cloud_owner_upload_dynamodb.OwnerUploadDynamoDBTests.test_legacy_original_family_preparation_without_member_kind) ... ok
+test_real_http_publication_status_and_disabled_receipt (test_cloud_owner_upload_dynamodb.OwnerUploadDynamoDBTests.test_real_http_publication_status_and_disabled_receipt) ... ok
+test_two_public_operations_same_base_only_one_wins (test_cloud_owner_upload_dynamodb.OwnerUploadDynamoDBTests.test_two_public_operations_same_base_only_one_wins) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 1.978s
+
+OK

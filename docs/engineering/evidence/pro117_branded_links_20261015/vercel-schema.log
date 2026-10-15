@@ -1,0 +1,1 @@
+{"config_result": "PASS", "validator": "Draft4Validator", "schema_meta_check": {"status": "UPSTREAM_SCHEMA_ERROR", "path": ["properties", "services", "additionalProperties"], "keyword": "anyOf"}, "schema_url": "https://openapi.vercel.sh/vercel.json", "schema_sha256": "4fe0327a23099e2a3f59fe62914eff614eea6f5d15eb90e02e641434a7fc5340", "config_errors": []}

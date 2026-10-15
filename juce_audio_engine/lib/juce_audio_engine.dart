@@ -3050,6 +3050,11 @@ class JuceAudioEngine {
     }
   }
 
+  /// Close interactive editors while keeping their processors/graph alive.
+  /// Failures propagate so shared-access recovery cannot claim quiescence.
+  static Future<void> closeHostedPluginEditors() =>
+      _ch.invokeMethod<void>('closeHostedPluginEditors');
+
   static Future<void> setMasterEffect(
       int effectIndex, String paramId, dynamic value) async {
     try {

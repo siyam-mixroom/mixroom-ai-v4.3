@@ -1,0 +1,407 @@
+[
+  {
+    "id": 1,
+    "workflow": "Account/session changes",
+    "sources": [
+      "lib/helpers/auth_service.dart",
+      "lib/helpers/authenticated_cloud_download.dart",
+      "lib/screens/projects.dart"
+    ],
+    "tests": [
+      "test/auth_service_test.dart",
+      "test/cloud_project_service_test.dart",
+      "test/projects_cloud_multiselect_test.dart"
+    ],
+    "scope": "Account generation, cancellation, stale listings, retained same-account work."
+  },
+  {
+    "id": 2,
+    "workflow": "Ordinary local/personal/workspace projects",
+    "sources": [
+      "lib/helpers/cloud_project_service.dart",
+      "lib/helpers/project_manager.dart"
+    ],
+    "tests": [
+      "test/cloud_project_service_test.dart",
+      "test/released_project_file_compatibility_test.dart",
+      "backend/app_api/tests/integration/test_cloud_upload_dynamodb.py"
+    ],
+    "scope": "Existing ungrouped/workspace behavior and metadata compatibility; exact signed released binaries remain unverified."
+  },
+  {
+    "id": 3,
+    "workflow": "Device-only first publication",
+    "sources": [
+      "lib/helpers/owner_cloud_publication.dart",
+      "backend/app_api/src/common/cloud_project_upload_sessions.py"
+    ],
+    "tests": [
+      "test/owner_cloud_publication_test.dart",
+      "backend/app_api/tests/integration/test_cloud_creation_dynamodb.py"
+    ],
+    "scope": "Explicit base-zero creation, deterministic identity, byte/slot reservation and receipt recovery."
+  },
+  {
+    "id": 4,
+    "workflow": "Prepare an existing cloud project",
+    "sources": [
+      "lib/helpers/cloud_project_family_preparation.dart",
+      "backend/app_api/src/common/cloud_project_upload_sessions.py"
+    ],
+    "tests": [
+      "test/cloud_project_family_preparation_test.dart",
+      "backend/app_api/tests/test_cloud_project_owner_uploads.py",
+      "backend/app_api/tests/integration/test_cloud_owner_upload_dynamodb.py"
+    ],
+    "scope": "New defect W01: a legacy Original lacking member_kind failed family preparation. Corrected explicit Owner default; no migration."
+  },
+  {
+    "id": 5,
+    "workflow": "Family preparation and extension",
+    "sources": [
+      "lib/helpers/cloud_project_family_preparation.dart",
+      "backend/app_api/src/common/cloud_project_family.py"
+    ],
+    "tests": [
+      "test/cloud_project_family_preparation_test.dart",
+      "backend/app_api/tests/integration/test_cloud_family_dynamodb.py"
+    ],
+    "scope": "Partial inventories, independent immutable member operations, retry and preparation completeness."
+  },
+  {
+    "id": 6,
+    "workflow": "Invitations and people management",
+    "sources": [
+      "backend/app_api/src/common/cloud_project_sharing.py",
+      "lib/widgets/cloud_project_share_panel.dart"
+    ],
+    "tests": [
+      "test/cloud_project_sharing_service_test.dart",
+      "test/cloud_project_access_management_test.dart",
+      "backend/app_api/tests/integration/test_cloud_editor_sharing_dynamodb.py"
+    ],
+    "scope": "Same/different-role invitations, current grant versions, no-op/retry receipts and removal."
+  },
+  {
+    "id": 7,
+    "workflow": "Direct role transitions",
+    "sources": [
+      "backend/app_api/src/common/cloud_project_direct_access.py"
+    ],
+    "tests": [
+      "test/cloud_project_direct_access_test.dart",
+      "backend/app_api/tests/integration/test_cloud_direct_access_dynamodb.py"
+    ],
+    "scope": "Versioned transitions, no live Viewer upgrade, role cycles and publication invalidation."
+  },
+  {
+    "id": 8,
+    "workflow": "Link lifecycle",
+    "sources": [
+      "backend/app_api/src/common/cloud_project_links.py",
+      "lib/widgets/cloud_project_share_panel.dart"
+    ],
+    "tests": [
+      "test/cloud_project_link_sharing_test.dart",
+      "backend/app_api/tests/integration/test_cloud_link_sharing_dynamodb.py"
+    ],
+    "scope": "Stable identity, restricted/anyone, disable/reset, direct precedence and immutable retries."
+  },
+  {
+    "id": 9,
+    "workflow": "Destinations and authentication return",
+    "sources": [
+      "lib/helpers/project_invitation_destination.dart",
+      "lib/helpers/open_mixroom_service.dart",
+      "lib/screens/projects.dart"
+    ],
+    "tests": [
+      "test/project_invitation_destination_test.dart",
+      "test/cloud_project_sharing_ui_test.dart",
+      "backend/app_api/tests/test_cloud_project_destinations.py"
+    ],
+    "scope": "Typed direct/group/share destinations, malformed input, pending retention, cancellation and unsupported endpoints. Mobile native dispatch not newly executed."
+  },
+  {
+    "id": 10,
+    "workflow": "Requests and decisions",
+    "sources": [
+      "backend/app_api/src/common/cloud_project_direct_access.py"
+    ],
+    "tests": [
+      "test/cloud_project_direct_access_test.dart",
+      "test/cloud_project_link_sharing_test.dart",
+      "backend/app_api/tests/integration/test_cloud_direct_access_dynamodb.py",
+      "backend/app_api/tests/integration/test_cloud_link_sharing_dynamodb.py"
+    ],
+    "scope": "Pending cycles, decline/re-request, approval roles, supersession and exact captured grant state."
+  },
+  {
+    "id": 11,
+    "workflow": "Discovery and library navigation",
+    "sources": [
+      "lib/screens/projects.dart",
+      "backend/app_api/src/common/cloud_project_family.py"
+    ],
+    "tests": [
+      "test/cloud_project_sharing_ui_test.dart",
+      "test/projects_cloud_multiselect_test.dart",
+      "test/cloud_project_ui_layout_test.dart"
+    ],
+    "scope": "Role/Owner labels, search pagination including empty pages, metadata Retry, navigation flags and cache isolation."
+  },
+  {
+    "id": 12,
+    "workflow": "Recent history",
+    "sources": [
+      "lib/helpers/project_recent_history.dart",
+      "lib/screens/projects.dart"
+    ],
+    "tests": [
+      "test/project_recent_history_test.dart",
+      "test/cloud_project_sharing_ui_test.dart"
+    ],
+    "scope": "Successful startup only, group deduplication, exact remembered member, account isolation and confirmed deletion. W02 fixes false-empty presentation while the first history read is pending."
+  },
+  {
+    "id": 13,
+    "workflow": "Verified transfer/import",
+    "sources": [
+      "lib/helpers/authenticated_cloud_download.dart",
+      "lib/helpers/cloud_project_cache.dart",
+      "cloudflare/cloud-project-downloads-worker/src/index.js"
+    ],
+    "tests": [
+      "test/authenticated_cloud_download_test.dart",
+      "test/verified_cloud_project_cache_test.dart",
+      "test/owner_cloud_download_journey_test.dart",
+      "test/viewer_cloud_download_journey_test.dart",
+      "test/editor_cloud_download_journey_test.dart"
+    ],
+    "scope": "Current authorization, pinned receipt/bytes, integrity, origin/redirect checks, limits, concurrent import and safe cleanup."
+  },
+  {
+    "id": 14,
+    "workflow": "Viewer listening/inspection",
+    "sources": [
+      "lib/helpers/daw_project_access.dart",
+      "lib/screens/audio_editor.dart",
+      "lib/widgets/effects_panel.dart"
+    ],
+    "tests": [
+      "test/daw_project_access_test.dart",
+      "test/daw_viewer_effect_inspection_test.dart",
+      "test/viewer_automation_inspection_test.dart",
+      "test/audio_project_persistence_test.dart"
+    ],
+    "scope": "Saved FX/automation inspection, central mutation/persistence denial, listening and copies. Every physical keyboard/accessibility path is not individually exercised here."
+  },
+  {
+    "id": 15,
+    "workflow": "Editor device drafts",
+    "sources": [
+      "lib/helpers/shared_cloud_project_open.dart",
+      "lib/helpers/shared_cloud_cache_store.dart",
+      "lib/helpers/shared_cloud_draft_recovery.dart"
+    ],
+    "tests": [
+      "test/editor_cloud_draft_test.dart",
+      "test/shared_cloud_cache_test.dart",
+      "test/editor_cloud_download_journey_test.dart"
+    ],
+    "scope": "Base/baseline separation, own undo/recovery, assets/title dirty state and protected offline opening."
+  },
+  {
+    "id": 16,
+    "workflow": "Manual publication",
+    "sources": [
+      "lib/helpers/owner_cloud_publication.dart",
+      "lib/helpers/cloud_project_upload_client.dart"
+    ],
+    "tests": [
+      "test/owner_cloud_publication_test.dart",
+      "test/editor_cloud_publication_test.dart",
+      "test/editor_cloud_download_journey_test.dart"
+    ],
+    "scope": "Stable immutable snapshot, fixed base, owner accounting, in-flight edits and receipt-driven acknowledgement."
+  },
+  {
+    "id": 17,
+    "workflow": "Auto/Back/background",
+    "sources": [
+      "lib/helpers/editor_cloud_auto_save.dart",
+      "lib/screens/audio_editor.dart"
+    ],
+    "tests": [
+      "test/editor_cloud_auto_save_test.dart",
+      "test/legacy_cloud_upload_acknowledgement_test.dart",
+      "test/editor_cloud_download_journey_test.dart"
+    ],
+    "scope": "Quiet interval/backoff, prepared operation lifecycle, source policy, device checkpoint and fresh Owner exit acknowledgement. Full native completion is separately reported."
+  },
+  {
+    "id": 18,
+    "workflow": "Same account across devices",
+    "sources": [
+      "lib/helpers/owner_cloud_publication.dart",
+      "lib/helpers/cloud_project_cache.dart"
+    ],
+    "tests": [
+      "test/owner_cloud_publication_test.dart",
+      "backend/app_api/tests/integration/test_cloud_owner_upload_dynamodb.py"
+    ],
+    "scope": "Older accepted bases, same-operation recovery and competing operations covered in isolation; a full two-physical-device acceptance is still pending."
+  },
+  {
+    "id": 19,
+    "workflow": "Multiple collaborators",
+    "sources": [
+      "backend/app_api/src/common/cloud_project_upload_sessions.py",
+      "backend/app_api/src/common/cloud_project_quota.py"
+    ],
+    "tests": [
+      "backend/app_api/tests/integration/test_cloud_editor_upload_dynamodb.py",
+      "backend/app_api/tests/integration/test_cloud_family_dynamodb.py",
+      "test/editor_cloud_download_journey_test.dart"
+    ],
+    "scope": "Same-base Owner/Editor races, sibling saves, quota contention and committed recipient delivery."
+  },
+  {
+    "id": 20,
+    "workflow": "Newer versions and conflicts",
+    "sources": [
+      "lib/helpers/shared_cloud_project_open.dart",
+      "lib/helpers/cloud_open_resolver.dart",
+      "lib/screens/projects.dart"
+    ],
+    "tests": [
+      "test/editor_cloud_draft_test.dart",
+      "test/cloud_open_resolver_test.dart",
+      "test/cloud_project_sharing_ui_test.dart",
+      "test/owner_cloud_publication_test.dart"
+    ],
+    "scope": "Dirty choices, independent copy first, capacity/failure, current binding checks and obsolete uninitialized-intent retirement."
+  },
+  {
+    "id": 21,
+    "workflow": "Permission loss in active work",
+    "sources": [
+      "lib/helpers/shared_cloud_access_refresh.dart",
+      "lib/helpers/daw_project_access.dart",
+      "lib/screens/audio_editor.dart"
+    ],
+    "tests": [
+      "test/shared_cloud_access_refresh_test.dart",
+      "test/editor_cloud_publication_test.dart",
+      "test/editor_cloud_download_journey_test.dart"
+    ],
+    "scope": "Freeze before recovery, restrictive registry merge, historical receipt races, unchanged base, availability versus denial and private preservation."
+  },
+  {
+    "id": 22,
+    "workflow": "Crash/retry/recovery",
+    "sources": [
+      "lib/helpers/owner_cloud_publication.dart",
+      "lib/helpers/shared_cloud_cache_store.dart",
+      "lib/helpers/shared_cloud_frozen_creation.dart"
+    ],
+    "tests": [
+      "test/owner_cloud_publication_test.dart",
+      "test/editor_cloud_publication_test.dart",
+      "test/shared_cloud_cache_test.dart",
+      "test/cloud_owner_upload_status_test.dart",
+      "backend/app_api/tests/integration/test_cloud_rollback_dynamodb.py"
+    ],
+    "scope": "Lost responses, immutable operations, completed-result repair, disabled recovery, changed bindings and exact cleanup. Exhaustive OS/power-loss testing is not established."
+  },
+  {
+    "id": 23,
+    "workflow": "Frozen creation and rename",
+    "sources": [
+      "lib/helpers/shared_cloud_frozen_creation.dart",
+      "backend/app_api/src/common/cloud_project_family.py"
+    ],
+    "tests": [
+      "test/cloud_project_family_preparation_test.dart",
+      "test/editor_cloud_download_journey_test.dart",
+      "backend/app_api/tests/integration/test_cloud_family_dynamodb.py"
+    ],
+    "scope": "Owner association, Editor destination-only creation, canonical/custom/default titles and verified member delivery."
+  },
+  {
+    "id": 24,
+    "workflow": "Cloud deletion and device removal",
+    "sources": [
+      "backend/app_api/src/common/cloud_project_family.py",
+      "lib/helpers/shared_cloud_draft_recovery.dart",
+      "lib/screens/projects.dart"
+    ],
+    "tests": [
+      "test/cloud_project_sharing_ui_test.dart",
+      "test/shared_cloud_cache_test.dart",
+      "backend/app_api/tests/integration/test_cloud_family_dynamodb.py"
+    ],
+    "scope": "Original/sibling/last/group deletion, tombstones, pending reservation closure, retained device data and orphaned draft copying."
+  },
+  {
+    "id": 25,
+    "workflow": "Plugins/copy/export",
+    "sources": [
+      "lib/helpers/project_compatibility_service.dart",
+      "lib/helpers/daw_project_copy.dart",
+      "lib/helpers/project_manager.dart"
+    ],
+    "tests": [
+      "test/project_compatibility_service_test.dart",
+      "test/daw_project_copy_test.dart",
+      "test/audio_export_plan_test.dart",
+      "test/editor_cloud_download_journey_test.dart"
+    ],
+    "scope": "Current/missing/stale renders, canonical state, safe immutable package and independent metadata/history stripping. Installed third-party plugin runtime not established."
+  },
+  {
+    "id": 26,
+    "workflow": "Accounting and limits",
+    "sources": [
+      "backend/app_api/src/common/cloud_project_quota.py",
+      "backend/app_api/src/common/cloud_project_maintenance.py"
+    ],
+    "tests": [
+      "backend/app_api/tests/integration/test_cloud_upload_dynamodb.py",
+      "backend/app_api/tests/integration/test_cloud_creation_dynamodb.py",
+      "backend/app_api/tests/integration/test_cloud_family_dynamodb.py"
+    ],
+    "scope": "One group slot, all member/reserved bytes, downgrade, reconciliation fencing and once-only closure under uncertainty."
+  },
+  {
+    "id": 27,
+    "workflow": "Automatic notifications",
+    "sources": [
+      "backend/app_api/src/common/cloud_project_email.py",
+      "backend/app_api/src/handlers/cloud_project_email_delivery.py"
+    ],
+    "tests": [
+      "backend/app_api/tests/test_cloud_project_email.py",
+      "backend/app_api/tests/integration/test_cloud_email_dynamodb.py",
+      "backend/app_api/tests/integration/test_cloud_email_schedule_dynamodb.py"
+    ],
+    "scope": "Actual scheduled-handler local provider fixture for supported event types/locales, supersession, leases, retry and acceptance replay. No new live inbox send or schedule change."
+  },
+  {
+    "id": 28,
+    "workflow": "Presentation/localization/compatibility",
+    "sources": [
+      "lib/l10n/cloud_project_translations.dart",
+      "lib/widgets/shared_project_access_banner.dart",
+      "android/app/src/main/AndroidManifest.xml"
+    ],
+    "tests": [
+      "test/cloud_project_ui_layout_test.dart",
+      "test/shared_project_access_banner_test.dart",
+      "test/cloud_project_localization_test.dart",
+      "test/released_project_file_compatibility_test.dart",
+      "tool/test/cloud_rollout_contract_test.py"
+    ],
+    "scope": "Phone/tablet/desktop widget layouts, locales, source-based compatibility, disabled protection and routing contracts. Physical mobile and exact released-client acceptance remain open."
+  }
+]

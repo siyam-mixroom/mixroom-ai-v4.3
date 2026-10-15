@@ -1,0 +1,111 @@
+{
+  "date": "2026-10-14",
+  "scope": "Client regressions reported during real-account sharing testing",
+  "changes": [
+    "Dirty Editor Auto draft starts durable publication preparation on normal Back before sixty-second quiet interval; Manual/terminal pauses/backoff remain guarded",
+    "Recent local rows precede cloud listing with visible initial loading",
+    "Opening state ends when route returns; managed caches ignore unrelated listing-refresh settling",
+    "Full family-card hit area and publication/opening status"
+  ],
+  "checks": [
+    {
+      "suite": "Affected Auto/sharing/publication/draft/access-refresh",
+      "passed": 212
+    },
+    {
+      "suite": "Layout/cache/history",
+      "passed": 40
+    },
+    {
+      "suite": "Latest Recent history",
+      "passed": 16,
+      "overlap": "Includes earlier history cases"
+    },
+    {
+      "suite": "Desktop screenshots",
+      "passed": 2,
+      "overlap": "Selected sharing widget cases"
+    }
+  ],
+  "analysis": {
+    "warnings_info": 193,
+    "errors": 0
+  },
+  "native": {
+    "status": "passed",
+    "mode": "Bounded immediate Back \u2192 same-cache reopening \u2192 Owner/Viewer native delivery",
+    "evidence_root": "/var/folders/rj/z5s4167d3lqdjlk57nqb0xt00000gn/T/mixroom_owner_native_evidence_b377C1",
+    "steps": 7,
+    "runner_result": {
+      "native_exit": 0,
+      "native_process_exit": 0,
+      "native_report_completed": true,
+      "ordinary_build_exit": 0,
+      "isolated_services": true,
+      "foreground_activations": 0,
+      "native_restarts": 0
+    },
+    "playback": [
+      {
+        "step": "editor-auto-native-playback",
+        "transport_seconds": 0.5688888888888892,
+        "callbacks": 60,
+        "peak": 0.020011166110634804
+      },
+      {
+        "step": "editor-exit-delivered-owner",
+        "transport_seconds": 0.5572789115646262,
+        "callbacks": 58,
+        "peak": 0.020012570545077324
+      },
+      {
+        "step": "editor-exit-delivered-recipient",
+        "transport_seconds": 0.5572789115646262,
+        "callbacks": 58,
+        "peak": 0.020012570545077324
+      }
+    ],
+    "acknowledged_editor_files_unchanged_during_delivery": true
+  },
+  "source_sha256": {
+    "lib/screens/audio_editor.dart": "4b764656761c89a37ad9bebdcc44887c533db161956ced0706640d8d8e3e2ed7",
+    "lib/screens/projects.dart": "a4dfd9df0ed3f48c3dde6118654ac972de2b09d970f19f408fc959aa73305e1b",
+    "lib/helpers/editor_cloud_auto_save.dart": "bb9fa068e41cc6f8ec38e43de0d33c5de017f006c6a4161065a38c0f6b9d8af3",
+    "lib/helpers/project_recent_history.dart": "00ab8082d6353a7e8628c250f3e99ebd119835e6b86938b6a861a6a9ec298c67",
+    "test/editor_cloud_auto_save_test.dart": "7e9e90b0769e919ece61a5c29cd75d30e208ed7d1fb6537532febc40889b3de1",
+    "test/cloud_project_sharing_ui_test.dart": "97ed8bb6bc6e1039f90369976f64f00c379235b67bca104815a098b879030b25",
+    "test/project_recent_history_test.dart": "be0e05ab39bdcf43f7e69c0bd57c081700e076ce1edfbc8573cf6d143bb157d0",
+    "integration_test/owner_cloud_download_macos_test.dart": "143dbf7d9704e4de62c1458e5509991d05ea9c3934bf60dc9a087f3ef5deb987",
+    "tool/run_owner_cloud_native_verification.mjs": "7eafe3ddfc52dc28803d3ab2cedbcee66e5df8ab7355c4c76a3abb6ef852ae9d"
+  },
+  "reused": "Backend/Worker and unrelated native journeys; production boundaries unchanged",
+  "backend_deployment_changes": false,
+  "limitations": [
+    "Full Auto timer retry was not completed in this pass; earlier full-timer evidence is retained separately",
+    "Focused native fixture uses real transactions/Worker/JUCE but does not establish real-account provider delivery",
+    "Account/session replacement still cancels client work and retains uncertain intents",
+    "Phone/tablet renders do not establish mobile runtime"
+  ],
+  "diagnostics": [
+    {
+      "root": "/var/folders/rj/z5s4167d3lqdjlk57nqb0xt00000gn/T/mixroom_owner_native_evidence_75mime",
+      "status": "incomplete",
+      "reason": "Flutter frame timeout during harness screen replacement"
+    },
+    {
+      "root": "/var/folders/rj/z5s4167d3lqdjlk57nqb0xt00000gn/T/mixroom_owner_native_evidence_KFVw5A",
+      "status": "incomplete",
+      "reason": "Input/frame stall; early Back and Manual no-upload cases passed before controlled stop"
+    },
+    {
+      "root": "/var/folders/rj/z5s4167d3lqdjlk57nqb0xt00000gn/T/mixroom_owner_native_evidence_Iq9sYy",
+      "status": "incomplete",
+      "reason": "Flutter listener interruption and ENOSPC while recording runner result; not a completed journey"
+    }
+  ],
+  "restored_app": {
+    "configuration": "Existing authorized real-account defines; not the earlier disabled review configuration",
+    "mach_o_sha256": "3cd9ebb0113f0b1e2e7e87b13eede4bacc3e5a4edf2a7d94ecee5cb22e905636",
+    "kernel_blob_sha256": "e93f52b7a3a60141535fb7c9c3329d7d6560b85d4a3884debe30e7c941ad0055"
+  }
+}

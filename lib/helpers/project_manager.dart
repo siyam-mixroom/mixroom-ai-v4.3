@@ -1,3 +1,4 @@
+import 'package:mixroom/helpers/cloud_project_asset_fingerprint.dart';
 /*
 class ProjectManager = logic for a creating/saving a project
 class ProjectBundle = export; define format for sharing projects
@@ -17,6 +18,7 @@ final newDir = await ProjectBundleImport.importMixroomBundle(
 
 */
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
@@ -28,6 +30,11 @@ import 'package:mixroom/ffmpeg/ffmpeg.dart';
 import 'package:mixroom/helpers/audio_project_persistence.dart';
 import 'package:mixroom/helpers/project_compatibility_service.dart';
 import 'package:mixroom/helpers/project_undo_history_store.dart';
+import 'package:mixroom/helpers/project_bundle_limits.dart';
+import 'package:mixroom/helpers/cloud_project_import_context.dart';
+import 'package:mixroom/helpers/project_file_operations.dart';
+import 'package:mixroom/helpers/cloud_publication_provenance.dart';
+import 'package:mixroom/helpers/shared_cloud_cache_paths.dart';
 import 'package:mixroom/models/models.dart';
 
 class ProjectMeta {
@@ -35,10 +42,13 @@ class ProjectMeta {
   final String name;
   final String projectId;
   final String? cloudProjectId;
+  final String? cloudAccountId;
+  final String? cloudGroupId;
   final String? cloudWorkspaceId;
   final String? cloudOrganizationId;
   final int? cloudDocumentRevision;
   final String? cloudSourceFingerprint;
+  final String? cloudPublishedName;
   final String sourceFingerprint;
   final DateTime createdAt;
   final DateTime lastOpenedAt;
@@ -52,10 +62,13 @@ class ProjectMeta {
     required this.name,
     required this.projectId,
     this.cloudProjectId,
+    this.cloudAccountId,
+    this.cloudGroupId,
     this.cloudWorkspaceId,
     this.cloudOrganizationId,
     this.cloudDocumentRevision,
     this.cloudSourceFingerprint,
+    this.cloudPublishedName,
     this.sourceFingerprint = '',
     required this.createdAt,
     required this.lastOpenedAt,
@@ -81,9 +94,9 @@ ProjectCloudFreshness resolveProjectCloudFreshness({
 }) {
   final syncedFingerprint = (project.cloudSourceFingerprint ?? '').trim();
   final hasLocalChanges =
-      syncedFingerprint.isNotEmpty &&
-      project.sourceFingerprint.isNotEmpty &&
-      syncedFingerprint != project.sourceFingerprint;
+      (syncedFingerprint.isNotEmpty && project.sourceFingerprint.isNotEmpty &&
+          syncedFingerprint != project.sourceFingerprint) ||
+      (project.cloudPublishedName != null && project.cloudPublishedName != project.name);
   if (!cloudStatusAvailable) return ProjectCloudFreshness.linkedUnknown;
   final cloudAhead =
       latestCloudRevision != null &&
@@ -219,6 +232,8 @@ class ProjectManager {
     return root;
   }
 
+  static Future<Directory> libraryDirectory() => _rootDir();
+
   static File _projectJsonFile(Directory dir) =>
       File(p.join(dir.path, "project.json"));
   static Directory _audioDir(Directory dir) =>
@@ -235,8 +250,9 @@ class ProjectManager {
 
   static Future<Directory> _nextAvailableProjectDirName(
     String preferredName,
+    {Directory? rootOverride}
   ) async {
-    final root = await _rootDir();
+    final root = rootOverride ?? await _rootDir();
     final base = _sanitizeFolderName(preferredName);
 
     Directory candidate = Directory(p.join(root.path, base));
@@ -254,9 +270,11 @@ class ProjectManager {
     final root = await _rootDir();
     final metas = <ProjectMeta>[];
     final useSynchronousTestIo = _rootDirectoryOverrideForTesting != null;
-    final entities = useSynchronousTestIo
+    final entities = <FileSystemEntity>[...(useSynchronousTestIo
         ? root.listSync(followLinks: false)
-        : await root.list(followLinks: false).toList();
+        : await root.list(followLinks: false).toList()),
+      ...await SharedCloudCachePaths.projectDirectories(root,
+          synchronousIo: useSynchronousTestIo)];
     for (final entity in entities) {
       if (entity is! Directory) continue;
       final d = entity;
@@ -299,6 +317,8 @@ class ProjectManager {
             cloudProjectId: cloudProjectId == null || cloudProjectId.isEmpty
                 ? null
                 : cloudProjectId,
+            cloudAccountId: json['cloudAccountId']?.toString(),
+            cloudGroupId: json['cloudGroupId']?.toString(),
             cloudWorkspaceId:
                 cloudWorkspaceId == null || cloudWorkspaceId.isEmpty
                 ? null
@@ -309,6 +329,7 @@ class ProjectManager {
                 : cloudOrganizationId,
             cloudDocumentRevision: (json["cloudDocumentRevision"] as num?)
                 ?.toInt(),
+            cloudPublishedName: json['cloudPublishedName'] is String ? json['cloudPublishedName'] as String : null,
             cloudSourceFingerprint: cloudChangeFingerprint.isEmpty
                 ? null
                 : cloudChangeFingerprint,
@@ -346,9 +367,9 @@ class ProjectManager {
 
   static Future<Directory> createNewProjectDir({
     String name = "Untitled Project",
+    Directory? managedCacheRoot,
   }) async {
-    final dir = await _nextAvailableProjectDirName(name);
-    await dir.create(recursive: true);
+    final dir = await reserveProjectDirectory(name: name, root: managedCacheRoot);
 
     final audio = _audioDir(dir);
     if (!await audio.exists()) await audio.create(recursive: true);
@@ -379,13 +400,34 @@ class ProjectManager {
     return dir;
   }
 
+  /// Reserve a destination without exposing an unfinished library project.
+  static Future<Directory> reserveProjectDirectory({
+    required String name,
+    Directory? root,
+  }) async {
+    final parent = root ?? await _rootDir();
+    await parent.create(recursive: true);
+    final canonical = Directory(await parent.resolveSymbolicLinks());
+    // Different cloud identities have different operation queues, but share a
+    // destination namespace. Reserve it before either importer can own cleanup.
+    return ProjectFileOperations.exclusive(canonical, () async {
+      final dir = await _nextAvailableProjectDirName(name, rootOverride: parent);
+      await dir.create();
+      return dir;
+    });
+  }
+
   static Future<void> deleteProject(Directory dir) async {
     if (await dir.exists()) {
       await dir.delete(recursive: true);
     }
   }
 
-  static Future<Directory> renameProject(Directory dir, String newName) async {
+  static Future<Directory> renameProject(Directory dir, String newName, {void Function()? requireWrite}) =>
+      ProjectFileOperations.exclusive(dir, () => _renameProject(dir, newName, requireWrite: requireWrite));
+
+  static Future<Directory> _renameProject(Directory dir, String newName, {void Function()? requireWrite}) async {
+    requireWrite?.call();
     final trimmed = newName.trim();
     if (trimmed.isEmpty) {
       throw const FormatException("Project name can't be empty.");
@@ -430,6 +472,7 @@ class ProjectManager {
     // 1) Rename folder FIRST (so folder+json will match)
     Directory finalDir = dir;
     if (p.normalize(dir.path) != p.normalize(desired.path)) {
+      requireWrite?.call();
       finalDir = await dir.rename(
         desired.path,
       ); // IMPORTANT: capture returned Directory
@@ -443,43 +486,78 @@ class ProjectManager {
     final json =
         jsonDecode(await jsonFileNew.readAsString()) as Map<String, dynamic>;
     json["name"] = folderName; // guarantees match
+    requireWrite?.call();
     await jsonFileNew.writeAsString(jsonEncode(json));
 
     return finalDir;
   }
 
-  static Future<Directory> duplicateProject(Directory dir) async {
+  static Future<Directory> duplicateProject(Directory dir, {Directory? destinationRoot}) async {
     final sourceJson = await readProjectJson(dir);
+    final sharedSource = (sourceJson['cloudGroupId'] ?? '').toString().isNotEmpty;
     final sourceName = (sourceJson["name"] ?? p.basename(dir.path))
         .toString()
         .trim();
     final duplicateDir = await createNewProjectDir(
       name: sourceName.isEmpty ? "Untitled Project Copy" : "$sourceName Copy",
+      managedCacheRoot: destinationRoot,
     );
-    await _copyProjectContentsForDuplicate(
-      source: dir,
-      destination: duplicateDir,
-    );
+    try {
+      await _copyProjectContentsForDuplicate(
+        source: dir,
+        destination: duplicateDir,
+        omitSourceHistory: sharedSource,
+      );
 
-    final now = DateTime.now().millisecondsSinceEpoch;
-    final duplicateJson = Map<String, dynamic>.from(sourceJson);
-    stripCloudSyncMetadata(duplicateJson);
-    stripFamilyMetadata(duplicateJson);
-    duplicateJson["name"] = p.basename(duplicateDir.path);
-    assignFreshProjectId(duplicateJson);
-    duplicateJson["createdAt"] = now;
-    duplicateJson["lastOpenedAt"] = now;
-    await writeProjectJson(duplicateDir, duplicateJson);
-    return duplicateDir;
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final duplicateJson = Map<String, dynamic>.from(sourceJson);
+      stripCloudSyncMetadata(duplicateJson);
+      stripFamilyMetadata(duplicateJson);
+      duplicateJson.remove('bundledDemoAssetPath');
+      if (sharedSource) duplicateJson.remove('undoHistory');
+      duplicateJson["name"] = p.basename(duplicateDir.path);
+      assignFreshProjectId(duplicateJson);
+      duplicateJson["createdAt"] = now;
+      duplicateJson["lastOpenedAt"] = now;
+      await writeProjectJson(duplicateDir, duplicateJson);
+      if (sharedSource) {
+        final projectionFile = ProjectCompatibilityService.projectionFileFor(duplicateDir);
+        if (await projectionFile.exists()) {
+          try {
+            final decoded = jsonDecode(await projectionFile.readAsString());
+            if (decoded is! Map) throw const FormatException('Invalid optional projection');
+            final projection = Map<String, dynamic>.from(decoded);
+            stripCloudSyncMetadata(projection);
+            stripFamilyMetadata(projection);
+            projection.remove('bundledDemoAssetPath');
+            projection.remove('undoHistory');
+            for (final field in ['projectId', 'name', 'createdAt', 'lastOpenedAt']) {
+              projection[field] = duplicateJson[field];
+            }
+            await ProjectCompatibilityService.writeCompatibleProjection(projectDir: duplicateDir, project: projection);
+          } on FormatException {
+            await ProjectCompatibilityService.directoryFor(duplicateDir).delete(recursive: true);
+            duplicateJson.remove('compatibility');
+            await writeProjectJson(duplicateDir, duplicateJson);
+          }
+        }
+      }
+      return duplicateDir;
+    } catch (_) {
+      if (await duplicateDir.exists()) await duplicateDir.delete(recursive: true);
+      rethrow;
+    }
   }
 
   static Future<void> _copyProjectContentsForDuplicate({
     required Directory source,
     required Directory destination,
+    bool omitSourceHistory = false,
   }) async {
     await for (final entity in source.list(followLinks: false)) {
       final name = p.basename(entity.path);
       if (name == "project.json" || name == ".mixroom_versions") continue;
+      if (omitSourceHistory && (name == '.mixroom_recovery' || name == '.mixroom_undo')) continue;
       final targetPath = p.join(destination.path, name);
       if (entity is File) {
         await entity.copy(targetPath);
@@ -603,11 +681,27 @@ class ProjectManager {
 
   static Future<void> writeProjectJson(
     Directory dir,
-    Map<String, dynamic> json,
-  ) async {
+    Map<String, dynamic> json, {
+    void Function()? requireWrite,
+  }) => ProjectFileOperations.exclusive(dir, () => _writeProjectJson(dir, json, requireWrite: requireWrite));
+
+  static Future<void> _writeProjectJson(
+    Directory dir,
+    Map<String, dynamic> json, {
+    void Function()? requireWrite,
+  }) async {
+    requireWrite?.call();
     final f = _projectJsonFile(dir);
+    final synchronousIo = _rootDirectoryOverrideForTesting != null;
+    if (synchronousIo ? f.existsSync() : await f.exists()) {
+      try {
+        final current = jsonDecode(synchronousIo ? f.readAsStringSync() : await f.readAsString());
+        if (current is Map && (current['cloudPublicationId'] ?? '').toString().isNotEmpty) preserveCloudPublication(json, current);
+      } on FormatException { /* recovery may replace a damaged primary */ }
+    }
     final temp = File('${f.path}.tmp');
     if (_rootDirectoryOverrideForTesting != null) {
+      requireWrite?.call();
       temp.writeAsStringSync(jsonEncode(json), flush: true);
       try {
         temp.renameSync(f.path);
@@ -619,16 +713,61 @@ class ProjectManager {
       }
       return;
     }
-    await temp.writeAsString(jsonEncode(json), flush: true);
     try {
-      await temp.rename(f.path);
-    } on FileSystemException {
-      if (await f.exists()) {
-        await f.delete();
+      requireWrite?.call();
+      await temp.writeAsString(jsonEncode(json), flush: true);
+      requireWrite?.call();
+      try {
+        await temp.rename(f.path);
+      } on FileSystemException {
+        requireWrite?.call();
+        if (await f.exists()) {
+          requireWrite?.call();
+          await f.delete();
+        }
+        requireWrite?.call();
+        await temp.rename(f.path);
       }
-      await temp.rename(f.path);
+    } finally {
+      if (await temp.exists()) await temp.delete();
     }
   }
+
+  /// Caller validation and metadata merge run under the same project lock.
+  static Future<void> mergeCloudPublication(Directory dir,
+      FutureOr<void> Function(Map<String,dynamic>) merge, {required void Function() requireWrite,
+      bool skipIfUnchanged = false}) =>
+    ProjectFileOperations.exclusive(dir, () async {
+      requireWrite();
+      final json = await readProjectJson(dir);
+      final before = skipIfUnchanged ? jsonEncode(json) : null;
+      await merge(json);
+      if (skipIfUnchanged && jsonEncode(json) == before) return;
+      // Publication intentionally advances the provenance; the normal queued
+      // save guard is bypassed only within this already-held lock.
+      final file = _projectJsonFile(dir), tmp = File('${_projectJsonFile(dir).path}.publication.tmp');
+      requireWrite();
+      await tmp.writeAsString(jsonEncode(json), flush:true);
+      requireWrite();
+      await tmp.rename(file.path);
+    });
+
+  /// Managed member titles never rename their directory or imported base.
+  static Future<void> renameManagedProject(Directory dir, String name, {
+    required String localProjectId, required int revision, required void Function() requireWrite,
+  }) => ProjectFileOperations.exclusive(dir, () async {
+    requireWrite();
+    if (!SharedCloudCachePaths.isManaged(dir) || name.trim().isEmpty || name.trim().runes.length > 512) {
+      throw const FormatException('Invalid managed project rename');
+    }
+    final json = await readProjectJson(dir);
+    requireWrite();
+    if (json['projectId'] != localProjectId || json['cloudDocumentRevision'] != revision) {
+      throw const FormatException('Project changed while renaming');
+    }
+    json['name'] = name.trim();
+    await _writeProjectJson(dir, json, requireWrite: requireWrite);
+  });
 
   static void stripCloudSyncMetadata(Map<String, dynamic> json) {
     json.remove('cloudProjectId');
@@ -638,11 +777,24 @@ class ProjectManager {
     json.remove('cloudOrganizationId');
     json.remove('cloud_organization_id');
     json.remove('cloudDocumentRevision');
+    json.remove('cloudPublishedAssetsFingerprint');
+    json.remove('cloudPublishedName');
     json.remove('cloudSourceFingerprint');
     json.remove('cloudChangeFingerprint');
+    json.remove('cloudAccountId');
+    json.remove('cloudGroupId');
+    json.remove('cloudMemberKind');
+    json.remove('cloud_account_id');
+    json.remove('cloud_group_id');
     json.remove('cloud_document_revision');
     json.remove('cloudSyncedAt');
     json.remove('cloud_synced_at');
+    for (final key in ['cloudOwnerId', 'cloudRole', 'cloudAccessVersion',
+      'cloudShareLink', 'cloudRequestId', 'cloudPublicationId',
+      'cloud_owner_id', 'cloud_role', 'cloud_access_version',
+      'cloud_share_link', 'cloud_request_id', 'cloud_publication_id']) {
+      json.remove(key);
+    }
   }
 
   static const String mixKindOriginal = 'original';
@@ -1076,6 +1228,8 @@ class ProjectBundle {
     required Directory projectDir,
     required BundleAudioMode audioMode,
     bool requireCurrentCompatibility = true,
+    bool independent = false,
+    Directory? outputDirectory,
   }) async {
     final projectJson = File(p.join(projectDir.path, "project.json"));
     if (!await projectJson.exists()) {
@@ -1097,8 +1251,12 @@ class ProjectBundle {
       );
     }
     ProjectManager.stripCloudSyncMetadata(jsonMap);
+    if (independent) {
+      ProjectManager.stripFamilyMetadata(jsonMap);
+      jsonMap.remove('undoHistory');
+    }
 
-    final tmpDir = await getTemporaryDirectory();
+    final tmpDir = outputDirectory ?? await getTemporaryDirectory();
     final base = _sanitizeFileName(projectName);
     String bundlePath = p.join(tmpDir.path, "$base.mixroom");
 
@@ -1171,6 +1329,16 @@ class ProjectBundle {
     // projection beside a newer source revision.
     if (hasCurrentCompatibility && await sourceCompatibilityDir.exists()) {
       await _copyDirectory(sourceCompatibilityDir, stagedCompatibilityDir);
+      final projectionFile = ProjectCompatibilityService.projectionFileFor(staging);
+      if (await projectionFile.exists()) {
+        final projection = Map<String, dynamic>.from(jsonDecode(await projectionFile.readAsString()) as Map);
+          ProjectManager.stripCloudSyncMetadata(projection);
+          if (independent) {
+            ProjectManager.stripFamilyMetadata(projection);
+            projection.remove('undoHistory');
+          }
+        await ProjectCompatibilityService.writeCompatibleProjection(projectDir: staging, project: projection);
+      }
     }
 
     // meta.json
@@ -1281,9 +1449,11 @@ enum ImportAudioStrategy {
 }
 
 class ProjectBundleImport {
-  static const int _maxBundleCompressedBytes = 512 * 1024 * 1024;
-  static const int _maxBundleUncompressedBytes = 1024 * 1024 * 1024;
-  static const int _maxArchiveEntries = 512;
+  static const int _maxBundleCompressedBytes =
+      ProjectBundleLimits.compressedBytes;
+  static const int _maxBundleUncompressedBytes =
+      ProjectBundleLimits.extractedBytes;
+  static const int _maxArchiveEntries = ProjectBundleLimits.entries;
   static const Set<String> _allowedRootFiles = <String>{
     'project.json',
     'meta.json',
@@ -1297,17 +1467,13 @@ class ProjectBundleImport {
   static Future<Directory> importMixroomBundle({
     required File bundleFile,
     required ImportAudioStrategy audioStrategy,
+    CloudProjectImportContext? cloudContext,
+    Directory? managedCacheRoot,
   }) async {
     if (!bundleFile.existsSync()) throw Exception("Bundle file missing");
 
     final tmpDir = await getTemporaryDirectory();
-    final unpackDir = Directory(
-      p.join(
-        tmpDir.path,
-        "mixroom_unpacked_${DateTime.now().millisecondsSinceEpoch}",
-      ),
-    );
-    await unpackDir.create(recursive: true);
+    final unpackDir = await tmpDir.createTemp('mixroom_unpacked_');
 
     Directory? destProjectDir;
     var importCompleted = false;
@@ -1318,14 +1484,22 @@ class ProjectBundleImport {
         unpackDir: unpackDir,
       );
       final jsonMap = await _readIncomingProjectJson(unpackDir);
+      if (cloudContext != null) await _validateIncomingCompatibility(unpackDir);
       final incomingName = (jsonMap["name"] as String?) ?? "Imported Project";
 
       destProjectDir = await ProjectManager.createNewProjectDir(
         name: incomingName,
+        managedCacheRoot: managedCacheRoot,
       );
 
+      if (cloudContext != null) {
+        // Hide the allocated directory until its verified content is complete.
+        await File(p.join(destProjectDir.path, 'project.json')).delete();
+        ProjectManager.assignFreshProjectId(jsonMap);
+        ProjectManager.stripFamilyMetadata(jsonMap);
+      }
       final resolvedName = p.basename(destProjectDir.path);
-      jsonMap["name"] = resolvedName;
+      jsonMap["name"] = cloudContext == null ? resolvedName : incomingName;
       jsonMap["lastOpenedAt"] = DateTime.now().millisecondsSinceEpoch;
       ProjectManager.stripCloudSyncMetadata(jsonMap);
 
@@ -1336,17 +1510,30 @@ class ProjectBundleImport {
         audioStrategy: audioStrategy,
       );
 
-      await File(
-        p.join(destProjectDir.path, "project.json"),
-      ).writeAsString(jsonEncode(jsonMap));
+      cloudContext?.apply(jsonMap);
 
       await _copyIncomingCompatibilityIfPresent(
         unpackDir: unpackDir,
         destProjectDir: destProjectDir,
         sourceProject: jsonMap,
+        strict: cloudContext != null,
       );
-
+      await cloudContext?.prepareCommit(directory: destProjectDir, document: jsonMap);
+      cloudContext?.operation.check();
+      final completedJson = File(
+        p.join(
+          destProjectDir.path,
+          cloudContext == null ? 'project.json' : 'project.json.incoming',
+        ),
+      );
+      await completedJson.writeAsString(jsonEncode(jsonMap), flush: true);
+      if (cloudContext != null) {
+        cloudContext.operation.check();
+        completedJson.renameSync(p.join(destProjectDir.path, 'project.json'));
+      }
+      // The completed JSON is authoritative, even if account state changes next.
       importCompleted = true;
+      await cloudContext?.didCommit();
       return destProjectDir;
     } finally {
       try {
@@ -1364,6 +1551,7 @@ class ProjectBundleImport {
     required Directory projectDir,
     required File bundleFile,
     required ImportAudioStrategy audioStrategy,
+    CloudProjectImportContext? cloudContext,
   }) async {
     if (!bundleFile.existsSync()) throw Exception("Bundle file missing");
     if (!await projectDir.exists()) {
@@ -1399,6 +1587,9 @@ class ProjectBundleImport {
         unpackDir: stagingDir,
       );
       final jsonMap = await _readIncomingProjectJson(stagingDir);
+      if (cloudContext != null) {
+        await _validateIncomingCompatibility(stagingDir);
+      }
 
       final stagedReadyRoot = Directory(
         p.join(stagingDir.path, _stagedAudioReadyDirectoryName),
@@ -1436,30 +1627,57 @@ class ProjectBundleImport {
       _preserveLocalFamilyMetadata(localJson: localJson, incoming: jsonMap);
       ProjectManager.stripCloudSyncMetadata(jsonMap);
 
+      cloudContext?.apply(jsonMap);
+      if (cloudContext != null) {
+        await ProjectCompatibilityService.rebaseForImportedProject(
+          projectDir: stagingDir,
+          sourceProject: jsonMap,
+          strict: true,
+        );
+        await cloudContext.prepareCommit(directory: projectDir, document: jsonMap, assetsFingerprint: await cloudProjectAssetsFingerprint(stagingDir,
+          includeCompatibility: true, audioDirectory: stagedAudioDir));
+      }
       await incomingJsonFile.writeAsString(jsonEncode(jsonMap), flush: true);
 
-      await _swapDirectory(incoming: stagedAudioDir, dest: liveAudioDir);
-      await _swapDirectory(
-        incoming: Directory(
-          p.join(stagingDir.path, ProjectCompatibilityService.directoryName),
-        ),
-        dest: liveCompatibilityDir,
-      );
-
-      await _renameOver(incomingJsonFile, existingJsonFile);
-      committed = true;
+      await ProjectFileOperations.exclusive(projectDir, () async {
+        try {
+          await cloudContext?.checkLocal(projectDir);
+          await _swapDirectory(incoming: stagedAudioDir, dest: liveAudioDir);
+          await _swapDirectory(
+            incoming: Directory(
+              p.join(stagingDir.path, ProjectCompatibilityService.directoryName),
+            ),
+            dest: liveCompatibilityDir,
+          );
+          cloudContext?.operation.check();
+          if (cloudContext == null) {
+            await _renameOver(incomingJsonFile, existingJsonFile);
+          } else {
+            // Do not delete the old JSON as a fallback after a failed commit.
+            await incomingJsonFile.rename(existingJsonFile.path);
+          }
+          committed = true;
+          await cloudContext?.didCommit();
+          // Only committed updates can invalidate editor recovery state.
+          await clearImportedEditorState(projectDir);
+        } catch (_) {
+          if (!committed) {
+            await _restoreOutgoingDirectory(liveCompatibilityDir);
+            await _restoreOutgoingDirectory(liveAudioDir);
+          }
+          rethrow;
+        }
+      });
 
       // The update is committed. Undo history and recovery snapshots still
       // describe the old project, so an undo or a recovery prompt could put
       // it back over the new one. Only clear them after the commit so a
       // failed update leaves them intact.
-      await _clearStaleEditorStateAfterUpdate(projectDir);
-
       // Past the commit the project is already the new one, so a problem
       // here must not be reported as a failed update. A stale manifest only
       // makes the compatibility copy look unprepared until the next Prepare.
       try {
-        if (await liveCompatibilityDir.exists()) {
+        if (cloudContext == null && await liveCompatibilityDir.exists()) {
           await ProjectCompatibilityService.rebaseForImportedProject(
             projectDir: projectDir,
             sourceProject: jsonMap,
@@ -1478,10 +1696,22 @@ class ProjectBundleImport {
           }
         } catch (_) {}
       }
-      rethrow;
+      if (!committed) rethrow;
+      debugPrint(
+        'Cloud update committed; editor cleanup will be retried on open.',
+      );
     } finally {
-      await _deleteOutgoingDirectory(liveAudioDir);
-      await _deleteOutgoingDirectory(liveCompatibilityDir);
+      if (committed) {
+        for (final dir in [liveAudioDir, liveCompatibilityDir]) {
+          try {
+            await _deleteOutgoingDirectory(dir);
+          } catch (_) {
+            debugPrint(
+              'Cloud update committed; an old asset directory awaits cleanup.',
+            );
+          }
+        }
+      }
       try {
         if (await stagingDir.exists()) {
           await stagingDir.delete(recursive: true);
@@ -1642,9 +1872,12 @@ class ProjectBundleImport {
     }
   }
 
-  static Future<void> _clearStaleEditorStateAfterUpdate(
-    Directory projectDir,
-  ) async {
+  /// A verified recipient import must not expose old undo/recovery against its
+  /// new base. Strict callers retain pending access bookkeeping on failure.
+  static Future<void> clearImportedEditorState(
+    Directory projectDir, {
+    bool strict = false,
+  }) async {
     for (final dir in <Directory>[
       ProjectUndoHistoryStore.directoryFor(projectDir),
       JsonAudioProjectPersistence.recoveryDirectoryFor(projectDir),
@@ -1654,6 +1887,7 @@ class ProjectBundleImport {
           await dir.delete(recursive: true);
         }
       } catch (error) {
+        if (strict) rethrow;
         debugPrint('Could not clear ${p.basename(dir.path)}: $error');
       }
     }
@@ -1699,7 +1933,15 @@ class ProjectBundleImport {
       }
     }
     for (final dir in liveDirs) {
-      await _deleteOutgoingDirectory(dir);
+      try {
+        await _deleteOutgoingDirectory(dir);
+      } catch (_) {
+        // The current JSON/content already committed; retain the old assets
+        // for another cleanup attempt without blocking the current project.
+        debugPrint(
+          'Committed project opened with old assets awaiting cleanup.',
+        );
+      }
     }
   }
 
@@ -1752,6 +1994,7 @@ class ProjectBundleImport {
     required Directory unpackDir,
     required Directory destProjectDir,
     required Map<String, dynamic> sourceProject,
+    bool strict = false,
   }) async {
     final sourceCompatibilityDir = Directory(
       p.join(unpackDir.path, ProjectCompatibilityService.directoryName),
@@ -1766,7 +2009,19 @@ class ProjectBundleImport {
     await ProjectCompatibilityService.rebaseForImportedProject(
       projectDir: destProjectDir,
       sourceProject: sourceProject,
+      strict: strict,
     );
+  }
+
+  static Future<void> _validateIncomingCompatibility(
+    Directory unpackDir,
+  ) async {
+    final compatibility = ProjectCompatibilityService.directoryFor(unpackDir);
+    if (await compatibility.exists() &&
+        !await ProjectCompatibilityService.isCurrent(unpackDir)) {
+      // Keep canonical plugin state; never rebase stale renders into current ones.
+      await compatibility.delete(recursive: true);
+    }
   }
 
   static Archive _decodeValidatedArchive(File bundleFile) {

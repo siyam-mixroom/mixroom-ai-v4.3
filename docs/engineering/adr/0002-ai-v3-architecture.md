@@ -691,3 +691,44 @@ measure and improve musical planning while keeping execution factual and safe.
 Do not revise this ADR by quietly adding exceptions to implementation code. A
 change to a frozen rule requires an explicit ADR amendment or a superseding ADR
 with evidence and migration impact.
+
+## Owner cloud compatibility review (2026-10-09)
+
+Owner cloud downloads add verified local cache provenance and guard grouped legacy publication in AudioEditor. They preserve the local planner/executor boundary and command semantics in this ADR. Verified recipient opening uses the central Viewer policy and its AI mutation gates. See [Project And File Model](../project_file_model.md).
+
+PRO-117 recipient opening review (2026-10-10): verified access now reaches the
+existing DAW Viewer policy through production Projects. AI planner/executor
+contracts and capability inventory are unchanged; Viewer mutation/chat persistence
+remain denied centrally. New transient Viewer explanations remain deferred.
+
+Owner publication integration review (2026-10-10): editor changes in this increment
+affect cloud-save coordination and provenance only. V3 planner/execution, command
+ownership and Viewer AI restrictions remain unchanged; publication metadata is
+excluded from content fingerprints. No AI capability or transaction protocol is
+added by this increment. The existing proxy regression suite is retained.
+
+PRO-117 in-DAW access-refresh review (2026-10-12): current-access checks and
+private draft recovery reuse the existing DAW mutation/persistence policy. V3
+planner/executor contracts, command ownership, retrieval and capability inventory
+remain unchanged. Reduced access stops project-changing execution and persisted
+chat through existing guards; no new AI capability or transient explanation flow
+is introduced. Proxy regressions remain part of the verification evidence.
+
+## Direct-access management scope (2026-10-12)
+
+Direct-access management adds a cloud permission-request dialog to the DAW action menu. It does not alter V3 planner/context contracts, command ownership, retrieval or AI transaction behavior. Request/decision records remain in the sharing backend, outside project content; a request outcome cannot grant editing or bypass the existing DAW access policy.
+
+## Link-sharing verification scope (2026-10-12)
+
+The Owner DAW Share | Export entry reuses existing sharing/publication services and does not extend AI command authority, planner schemas or retrieval. Link Viewers retain the central mutation/persistence guards; requesting access changes only backend access records.
+
+### Device-only sharing review (2026-10-13)
+
+The DAW changes for first publication and Recent do not change the V3 planner,
+command transaction boundary, retrieval protocol or capability schema. Shared
+Viewer mutation/chat/capture guards remain in force. No AI commands or transient
+explanation support are introduced; the existing architecture still applies.
+
+## Shared-family increment (2026-10-13)
+
+The shared-family increment changes existing editor cloud actions, not the V3 planner contract or command inventory. Viewer mutation/AI persistence guards remain active for every verified member. Editor Frozen creation and cloud deletion use existing services outside planner execution. No new AI capability is introduced.

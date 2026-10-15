@@ -1,0 +1,87 @@
+{
+  "status": "review_passed",
+  "changes": [
+    {
+      "logical_id": "BillingApi",
+      "type": "AWS::ApiGateway::RestApi",
+      "action": "Modify",
+      "replacement": "False"
+    },
+    {
+      "logical_id": "CloudProjectDownloadAuthorizationFunction",
+      "type": "AWS::Lambda::Function",
+      "action": "Modify",
+      "replacement": "False"
+    },
+    {
+      "logical_id": "CloudProjectEmailDeliveryFunctionProjectEmailDeliveryPermission",
+      "type": "AWS::Lambda::Permission",
+      "action": "Modify",
+      "replacement": "Conditional"
+    },
+    {
+      "logical_id": "CloudProjectEmailDeliveryFunctionProjectEmailDelivery",
+      "type": "AWS::Events::Rule",
+      "action": "Modify",
+      "replacement": "False"
+    },
+    {
+      "logical_id": "CloudProjectEmailDeliveryFunction",
+      "type": "AWS::Lambda::Function",
+      "action": "Modify",
+      "replacement": "False"
+    },
+    {
+      "logical_id": "CloudProjectInvitationDestinationFunctionRole",
+      "type": "AWS::IAM::Role",
+      "action": "Modify",
+      "replacement": "False"
+    },
+    {
+      "logical_id": "CloudProjectInvitationDestinationFunction",
+      "type": "AWS::Lambda::Function",
+      "action": "Modify",
+      "replacement": "False"
+    },
+    {
+      "logical_id": "CloudProjectMaintenanceFunctionHourlyMaintenancePermission",
+      "type": "AWS::Lambda::Permission",
+      "action": "Modify",
+      "replacement": "Conditional"
+    },
+    {
+      "logical_id": "CloudProjectMaintenanceFunctionHourlyMaintenance",
+      "type": "AWS::Events::Rule",
+      "action": "Modify",
+      "replacement": "False"
+    },
+    {
+      "logical_id": "CloudProjectMaintenanceFunction",
+      "type": "AWS::Lambda::Function",
+      "action": "Modify",
+      "replacement": "False"
+    },
+    {
+      "logical_id": "CloudProjectOwnerUploadsFunction",
+      "type": "AWS::Lambda::Function",
+      "action": "Modify",
+      "replacement": "False"
+    },
+    {
+      "logical_id": "CloudProjectSharingFunction",
+      "type": "AWS::Lambda::Function",
+      "action": "Modify",
+      "replacement": "False"
+    }
+  ],
+  "tables_unchanged": true,
+  "all_existing_api_methods_unchanged": 213,
+  "other_parameters_unchanged": true,
+  "parameter_changes": {},
+  "email_activation_preserved": true,
+  "new_storage_permissions": false,
+  "new_grant_permissions": false,
+  "legacy_functions_unchanged": true,
+  "runtime_sha256": "74eff7a9d5f842a858b5f49087df69a810f1aa15171a242d61f94947d3047780",
+  "executed": false
+}

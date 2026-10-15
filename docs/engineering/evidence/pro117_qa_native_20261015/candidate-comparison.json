@@ -1,0 +1,9 @@
+{
+  "deployed_zip_sha256": "74eff7a9d5f842a858b5f49087df69a810f1aa15171a242d61f94947d3047780",
+  "candidate_zip_sha256": "c07dcb9811e63cff4a87189dab0997b0dc0a3585de99e1d92d3492e84cb363fa",
+  "changed_entries": [
+    "common/cloud_project_upload_sessions.py"
+  ],
+  "candidate_module_sha256": "0a4227ed3a55a57a1a74692fdc6a51aaaa0b0d72c97dac59fd9d12046464eb05",
+  "deployment_executed": false
+}

@@ -1,0 +1,23 @@
+{
+  "start_utc": "2026-10-14T15:10:46+00:00",
+  "end_utc": "2026-10-14T15:15:45.902470+00:00",
+  "metrics": {
+    "Invocations": {
+      "sum": 5.0,
+      "buckets": 5
+    },
+    "Errors": {
+      "sum": 0.0,
+      "buckets": 5
+    },
+    "Throttles": {
+      "sum": 0.0,
+      "buckets": 5
+    }
+  },
+  "runtime_reports": 5,
+  "dependency_error_markers": [],
+  "manual_email_invocations": 0,
+  "provider_send_or_event_creation_by_this_check": false,
+  "healthy": true
+}

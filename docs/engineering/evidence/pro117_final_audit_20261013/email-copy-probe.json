@@ -1,0 +1,7 @@
+{
+  "outcome": "accepted",
+  "claim_future_cloud_access_blocked": true,
+  "current_authorized_role": "viewer",
+  "current_access_source": "link",
+  "direct_grant_revoked": true
+}

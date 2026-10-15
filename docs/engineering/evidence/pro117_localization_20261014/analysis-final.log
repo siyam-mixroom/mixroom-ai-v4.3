@@ -1,0 +1,233 @@
+WARNING|STATIC_WARNING|UNUSED_FIELD|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|5877|10|24|The value of the field '_compatibilityAudioError' isn't used.
+WARNING|STATIC_WARNING|UNUSED_FIELD|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|5936|12|14|The value of the field '_scrubPosition' isn't used.
+WARNING|STATIC_WARNING|UNUSED_FIELD|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|5941|10|19|The value of the field '_universalCrossfade' isn't used.
+WARNING|STATIC_WARNING|UNUSED_ELEMENT|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|6298|14|17|The declaration '_topControlRadius' isn't referenced.
+WARNING|STATIC_WARNING|UNUSED_FIELD|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|7432|25|7|The value of the field '_inputs' isn't used.
+WARNING|STATIC_WARNING|UNUSED_FIELD|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|7634|8|37|The value of the field '_suppressSampleBrowserReopenAfterDrop' isn't used.
+WARNING|STATIC_WARNING|UNUSED_FIELD|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|7635|8|29|The value of the field '_reopenSampleBrowserAfterDrag' isn't used.
+WARNING|STATIC_WARNING|UNUSED_FIELD|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|7636|8|28|The value of the field '_reopenSampleBrowserExpanded' isn't used.
+WARNING|STATIC_WARNING|UNUSED_ELEMENT|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|7817|8|38|The declaration '_invalidateRowAutomationDiscoveryCache' isn't referenced.
+WARNING|STATIC_WARNING|UNUSED_ELEMENT|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|7830|8|42|The declaration '_invalidateAllRowAutomationDiscoveryCaches' isn't referenced.
+WARNING|STATIC_WARNING|UNUSED_ELEMENT|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|8412|13|25|The declaration '_trackGroupControlRowsFor' isn't referenced.
+WARNING|STATIC_WARNING|UNUSED_ELEMENT|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|22666|12|40|The declaration '_calculateEffectiveAudioPositionForTrack' isn't referenced.
+WARNING|STATIC_WARNING|UNUSED_LOCAL_VARIABLE|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|24765|12|15|The value of the local variable 'videoSampleRate' isn't used.
+WARNING|STATIC_WARNING|UNUSED_ELEMENT|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|28671|18|30|The declaration '_defaultMidiNotesForInstrument' isn't referenced.
+WARNING|STATIC_WARNING|UNUSED_ELEMENT|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|30761|16|27|The declaration '_renderInstrumentClipToFile' isn't referenced.
+WARNING|STATIC_WARNING|UNUSED_ELEMENT|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|31506|16|37|The declaration '_openMidiClipPluginEditorAfterRefresh' isn't referenced.
+WARNING|STATIC_WARNING|UNUSED_ELEMENT|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|41796|17|13|The declaration '_uiFromGainDb' isn't referenced.
+WARNING|STATIC_WARNING|UNUSED_ELEMENT|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|47175|16|18|The declaration '_selectInputDevice' isn't referenced.
+WARNING|STATIC_WARNING|UNUSED_ELEMENT|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|48706|16|17|The declaration '_loadAudioDevices' isn't referenced.
+WARNING|STATIC_WARNING|UNUSED_ELEMENT|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|50473|10|19|The declaration '_buildTempoSelector' isn't referenced.
+WARNING|STATIC_WARNING|UNUSED_ELEMENT|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|50495|10|14|The declaration '_tempoTimePill' isn't referenced.
+WARNING|STATIC_WARNING|UNUSED_LOCAL_VARIABLE|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|50502|22|9|The value of the local variable 'pillWidth' isn't used.
+WARNING|STATIC_WARNING|UNUSED_LOCAL_VARIABLE|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|50503|22|7|The value of the local variable 'sidePad' isn't used.
+WARNING|STATIC_WARNING|UNUSED_ELEMENT|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|50619|10|9|The declaration '_timePill' isn't referenced.
+WARNING|STATIC_WARNING|UNUSED_ELEMENT|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|51271|29|29|The declaration '_ensureDelayBeforeReverbOnRow' isn't referenced.
+WARNING|STATIC_WARNING|UNUSED_ELEMENT|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|51282|29|32|The declaration '_ensureDelayBeforeReverbOnMaster' isn't referenced.
+WARNING|STATIC_WARNING|UNNECESSARY_NON_NULL_ASSERTION|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|54280|34|1|The '!' will have no effect because the receiver can't be null.
+WARNING|STATIC_WARNING|UNUSED_ELEMENT_PARAMETER|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|64264|9|4|A value for optional parameter 'lane' isn't ever given.
+WARNING|STATIC_WARNING|UNUSED_ELEMENT_PARAMETER|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|64265|13|7|A value for optional parameter 'startMs' isn't ever given.
+WARNING|STATIC_WARNING|UNUSED_ELEMENT_PARAMETER|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|64266|13|8|A value for optional parameter 'lengthMs' isn't ever given.
+WARNING|STATIC_WARNING|UNUSED_ELEMENT|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|65234|8|25|The declaration '_automationClipListsEqual' isn't referenced.
+WARNING|STATIC_WARNING|UNUSED_ELEMENT|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|66236|8|20|The declaration '_pitchClassFromToken' isn't referenced.
+WARNING|STATIC_WARNING|UNUSED_ELEMENT|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|66247|8|23|The declaration '_rootMidiFromChordToken' isn't referenced.
+WARNING|STATIC_WARNING|UNUSED_ELEMENT|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|67838|10|31|The declaration '_pitchLabSourceActiveDurationMs' isn't referenced.
+WARNING|STATIC_WARNING|UNUSED_ELEMENT|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|78740|10|22|The declaration '_tutorialStepsChatText' isn't referenced.
+WARNING|STATIC_WARNING|UNUSED_ELEMENT|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|79611|16|22|The declaration '_exportProducerSession' isn't referenced.
+WARNING|STATIC_WARNING|UNUSED_ELEMENT|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|80074|10|31|The declaration '_buildProducerGuidedPromptPanel' isn't referenced.
+WARNING|STATIC_WARNING|UNUSED_ELEMENT_PARAMETER|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|90556|47|3|A value for optional parameter 'key' isn't ever given.
+WARNING|STATIC_WARNING|UNUSED_ELEMENT_PARAMETER|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|90589|11|3|A value for optional parameter 'key' isn't ever given.
+WARNING|STATIC_WARNING|UNUSED_ELEMENT_PARAMETER|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|90594|10|4|A value for optional parameter 'blur' isn't ever given.
+WARNING|STATIC_WARNING|UNUSED_ELEMENT_PARAMETER|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|90595|10|7|A value for optional parameter 'overlay' isn't ever given.
+WARNING|STATIC_WARNING|UNUSED_ELEMENT_PARAMETER|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|90596|10|7|A value for optional parameter 'shadows' isn't ever given.
+WARNING|STATIC_WARNING|DEAD_CODE|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|91277|48|5|Dead code.
+WARNING|STATIC_WARNING|DEAD_NULL_AWARE_EXPRESSION|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|91277|51|2|The left operand can't be null, so the right operand is never executed.
+WARNING|STATIC_WARNING|UNUSED_ELEMENT|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|92075|16|16|The declaration '_openSocialMedia' isn't referenced.
+WARNING|STATIC_WARNING|UNUSED_ELEMENT|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|92584|7|13|The declaration '_SocialButton' isn't referenced.
+WARNING|STATIC_WARNING|UNUSED_ELEMENT_PARAMETER|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|92591|10|4|A value for optional parameter 'icon' isn't ever given.
+WARNING|STATIC_WARNING|UNUSED_ELEMENT_PARAMETER|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|92592|10|10|A value for optional parameter 'iconWidget' isn't ever given.
+WARNING|STATIC_WARNING|UNUSED_ELEMENT_PARAMETER|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|98172|11|3|A value for optional parameter 'key' isn't ever given.
+WARNING|STATIC_WARNING|UNUSED_IMPORT|/Users/freedom764/Documents/GitHub/mixroom-app/lib/widgets/effects_panel.dart|22|8|46|Unused import: 'package:mixroom/widgets/app_shell_figma.dart'.
+WARNING|STATIC_WARNING|UNUSED_ELEMENT|/Users/freedom764/Documents/GitHub/mixroom-app/lib/widgets/effects_panel.dart|3672|7|19|The declaration '_delayDivisionIndex' isn't referenced.
+WARNING|STATIC_WARNING|UNUSED_ELEMENT|/Users/freedom764/Documents/GitHub/mixroom-app/lib/widgets/effects_panel.dart|10778|8|22|The declaration '_buildEqChoiceSelector' isn't referenced.
+WARNING|STATIC_WARNING|UNUSED_ELEMENT|/Users/freedom764/Documents/GitHub/mixroom-app/lib/widgets/effects_panel.dart|10962|8|24|The declaration '_buildEqSlopeControlsRow' isn't referenced.
+WARNING|STATIC_WARNING|UNUSED_ELEMENT|/Users/freedom764/Documents/GitHub/mixroom-app/lib/widgets/effects_panel.dart|11137|8|17|The declaration '_buildEqAuxSlider' isn't referenced.
+WARNING|STATIC_WARNING|UNUSED_ELEMENT|/Users/freedom764/Documents/GitHub/mixroom-app/lib/widgets/effects_panel.dart|11237|8|10|The declaration '_toQuadPos' isn't referenced.
+WARNING|STATIC_WARNING|UNUSED_ELEMENT|/Users/freedom764/Documents/GitHub/mixroom-app/lib/widgets/effects_panel.dart|11242|8|12|The declaration '_fromQuadPos' isn't referenced.
+WARNING|STATIC_WARNING|UNUSED_ELEMENT|/Users/freedom764/Documents/GitHub/mixroom-app/lib/widgets/effects_panel.dart|11247|8|10|The declaration '_toSkewPos' isn't referenced.
+WARNING|STATIC_WARNING|UNUSED_ELEMENT|/Users/freedom764/Documents/GitHub/mixroom-app/lib/widgets/effects_panel.dart|11254|8|12|The declaration '_fromSkewPos' isn't referenced.
+WARNING|STATIC_WARNING|UNUSED_ELEMENT_PARAMETER|/Users/freedom764/Documents/GitHub/mixroom-app/lib/widgets/effects_panel.dart|13433|11|3|A value for optional parameter 'key' isn't ever given.
+WARNING|STATIC_WARNING|UNUSED_ELEMENT_PARAMETER|/Users/freedom764/Documents/GitHub/mixroom-app/lib/widgets/effects_panel.dart|13783|11|3|A value for optional parameter 'key' isn't ever given.
+INFO|LINT|USE_SUPER_PARAMETERS|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|4181|9|17|Parameter 'key' could be a super parameter.
+INFO|LINT|PREFER_FINAL_FIELDS|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|5936|12|30|The private field _scrubPosition could be 'final'.
+INFO|LINT|PREFER_FINAL_FIELDS|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|5940|20|17|The private field _audioTracks could be 'final'.
+INFO|LINT|PREFER_FINAL_FIELDS|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|5941|10|25|The private field _universalCrossfade could be 'final'.
+INFO|LINT|PREFER_FINAL_FIELDS|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|6001|8|18|The private field _isSyncing could be 'final'.
+INFO|LINT|PREFER_FINAL_FIELDS|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|6004|10|23|The private field _downloadProgress could be 'final'.
+INFO|LINT|PREFER_FINAL_FIELDS|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|6005|8|27|The private field _showProgressDialog could be 'final'.
+INFO|LINT|PREFER_FINAL_FIELDS|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|6006|10|21|The private field _progressMessage could be 'final'.
+INFO|LINT|PREFER_FINAL_FIELDS|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|6007|10|22|The private field _currentOperation could be 'final'.
+INFO|LINT|PREFER_FINAL_FIELDS|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|7222|16|20|The private field _recordingPeaks could be 'final'.
+INFO|LINT|PREFER_FINAL_FIELDS|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|7396|24|25|The private field _rowFxBypassSnapshot could be 'final'.
+INFO|LINT|PREFER_FINAL_FIELDS|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|7397|14|28|The private field _masterFxBypassSnapshot could be 'final'.
+INFO|LINT|PREFER_FINAL_FIELDS|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|7562|8|29|The private field _producerPromptShuffle could be 'final'.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|22458|20|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|CURLY_BRACES_IN_FLOW_CONTROL_STRUCTURES|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|23708|63|7|Statements in an if should be enclosed in a block.
+INFO|HINT|DEPRECATED_MEMBER_USE|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|23852|63|11|'activeColor' is deprecated and shouldn't be used. Use activeThumbColor instead. This feature was deprecated after v3.31.0-2.0.pre.
+INFO|HINT|DEPRECATED_MEMBER_USE|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|24075|63|11|'activeColor' is deprecated and shouldn't be used. Use activeThumbColor instead. This feature was deprecated after v3.31.0-2.0.pre.
+INFO|LINT|UNNECESSARY_BRACE_IN_STRING_INTERPS|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|24131|72|8|Unnecessary braces in a string interpolation.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|24376|30|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|24381|39|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|24389|28|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|24392|31|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|24401|28|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|24405|15|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|24560|34|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|24561|61|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|24567|34|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|24571|21|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|24582|32|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|24585|35|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|24621|34|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|24622|61|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|24629|34|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|24633|21|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|24644|32|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|24647|35|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|24674|32|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|24675|59|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|24682|32|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|24686|19|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|AVOID_PRINT|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|24707|9|5|Don't invoke 'print' in production code.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|24708|30|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|24711|33|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|AVOID_PRINT|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|24738|5|5|Don't invoke 'print' in production code.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|24800|28|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|24804|15|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|24812|28|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|24816|15|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|AVOID_PRINT|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|24843|5|5|Don't invoke 'print' in production code.
+INFO|LINT|SORT_CHILD_PROPERTIES_LAST|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|33279|33|40|The 'child' argument should be last in widget constructor invocations.
+INFO|LINT|PREFER_COLLECTION_LITERALS|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|34624|26|50|Unnecessary constructor invocation.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|34737|9|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|34809|42|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|34829|32|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|34833|19|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|NON_CONSTANT_IDENTIFIER_NAMES|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|34910|13|8|The variable name 'fail_str' isn't a lowerCamelCase identifier.
+INFO|HINT|DEPRECATED_MEMBER_USE|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|38837|33|11|'activeColor' is deprecated and shouldn't be used. Use activeThumbColor instead. This feature was deprecated after v3.31.0-2.0.pre.
+INFO|HINT|DEPRECATED_MEMBER_USE|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|40754|280|11|'activeColor' is deprecated and shouldn't be used. Use activeThumbColor instead. This feature was deprecated after v3.31.0-2.0.pre.
+INFO|HINT|DEPRECATED_MEMBER_USE|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|40825|281|11|'activeColor' is deprecated and shouldn't be used. Use activeThumbColor instead. This feature was deprecated after v3.31.0-2.0.pre.
+INFO|HINT|DEPRECATED_MEMBER_USE|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|41070|134|11|'activeColor' is deprecated and shouldn't be used. Use activeThumbColor instead. This feature was deprecated after v3.31.0-2.0.pre.
+INFO|HINT|DEPRECATED_MEMBER_USE|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|41524|43|11|'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss.
+INFO|HINT|DEPRECATED_MEMBER_USE|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|41537|41|11|'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss.
+INFO|HINT|DEPRECATED_MEMBER_USE|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|41573|47|11|'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss.
+INFO|HINT|DEPRECATED_MEMBER_USE|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|41582|51|11|'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss.
+INFO|HINT|DEPRECATED_MEMBER_USE|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|41595|47|11|'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss.
+INFO|HINT|DEPRECATED_MEMBER_USE|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|41598|49|11|'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss.
+INFO|HINT|DEPRECATED_MEMBER_USE|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|41679|43|11|'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss.
+INFO|HINT|DEPRECATED_MEMBER_USE|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|41688|47|11|'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss.
+INFO|HINT|DEPRECATED_MEMBER_USE|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|41701|43|11|'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss.
+INFO|HINT|DEPRECATED_MEMBER_USE|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|41703|62|11|'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss.
+INFO|LINT|SORT_CHILD_PROPERTIES_LAST|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|45034|33|328|The 'child' argument should be last in widget constructor invocations.
+INFO|LINT|AVOID_PRINT|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|48913|15|5|Don't invoke 'print' in production code.
+INFO|HINT|DEPRECATED_MEMBER_USE|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|50292|27|11|'activeColor' is deprecated and shouldn't be used. Use activeThumbColor or activeTrackColor instead. This feature was deprecated after v3.31.0-2.0.pre.
+INFO|HINT|DEPRECATED_MEMBER_USE|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|50417|15|11|'activeColor' is deprecated and shouldn't be used. Use activeThumbColor or activeTrackColor instead. This feature was deprecated after v3.31.0-2.0.pre.
+INFO|HINT|DEPRECATED_MEMBER_USE|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|50529|31|11|'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss.
+INFO|HINT|DEPRECATED_MEMBER_USE|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|50537|31|11|'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss.
+INFO|HINT|DEPRECATED_MEMBER_USE|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|50645|49|11|'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss.
+INFO|HINT|DEPRECATED_MEMBER_USE|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|50682|45|11|'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss.
+INFO|LINT|PREFER_COLLECTION_LITERALS|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|51842|17|20|Unnecessary constructor invocation.
+INFO|LINT|PREFER_COLLECTION_LITERALS|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|51998|18|20|Unnecessary constructor invocation.
+INFO|LINT|PREFER_FUNCTION_DECLARATIONS_OVER_VARIABLES|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|56521|13|266|Use a function declaration rather than a variable assignment to bind a function to a name.
+INFO|LINT|PREFER_FUNCTION_DECLARATIONS_OVER_VARIABLES|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|56634|13|266|Use a function declaration rather than a variable assignment to bind a function to a name.
+INFO|LINT|PREFER_FUNCTION_DECLARATIONS_OVER_VARIABLES|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|56732|13|266|Use a function declaration rather than a variable assignment to bind a function to a name.
+INFO|LINT|PREFER_COLLECTION_LITERALS|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|61292|35|20|Unnecessary constructor invocation.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|68014|24|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|PREFER_COLLECTION_LITERALS|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|69598|26|20|Unnecessary constructor invocation.
+INFO|LINT|PREFER_COLLECTION_LITERALS|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|69599|31|20|Unnecessary constructor invocation.
+INFO|LINT|CURLY_BRACES_IN_FLOW_CONTROL_STRUCTURES|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|71414|19|28|Statements in an if should be enclosed in a block.
+INFO|LINT|CURLY_BRACES_IN_FLOW_CONTROL_STRUCTURES|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|71541|9|12|Statements in an if should be enclosed in a block.
+INFO|LINT|CURLY_BRACES_IN_FLOW_CONTROL_STRUCTURES|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|71753|7|7|Statements in an if should be enclosed in a block.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|72703|34|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|72743|9|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|72750|11|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|CURLY_BRACES_IN_FLOW_CONTROL_STRUCTURES|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|75972|15|13|Statements in an if should be enclosed in a block.
+INFO|LINT|CURLY_BRACES_IN_FLOW_CONTROL_STRUCTURES|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|76055|13|13|Statements in an if should be enclosed in a block.
+INFO|LINT|CURLY_BRACES_IN_FLOW_CONTROL_STRUCTURES|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|76914|13|13|Statements in an if should be enclosed in a block.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|77872|37|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|79536|26|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|79538|41|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|79553|26|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|79555|41|7|Don't use 'BuildContext's across async gaps.
+INFO|HINT|DEPRECATED_MEMBER_USE|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|80007|30|11|'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss.
+INFO|HINT|DEPRECATED_MEMBER_USE|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|80014|33|11|'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss.
+INFO|HINT|DEPRECATED_MEMBER_USE|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|80127|41|11|'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss.
+INFO|HINT|DEPRECATED_MEMBER_USE|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|80136|41|11|'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss.
+INFO|HINT|DEPRECATED_MEMBER_USE|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|80152|43|11|'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss.
+INFO|HINT|DEPRECATED_MEMBER_USE|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|80183|41|11|'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss.
+INFO|HINT|DEPRECATED_MEMBER_USE|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|80202|41|11|'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss.
+INFO|HINT|DEPRECATED_MEMBER_USE|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|80209|43|11|'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss.
+INFO|HINT|DEPRECATED_MEMBER_USE|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|80274|37|11|'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|82170|7|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|82171|66|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|CURLY_BRACES_IN_FLOW_CONTROL_STRUCTURES|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|84279|7|42|Statements in an if should be enclosed in a block.
+INFO|LINT|CURLY_BRACES_IN_FLOW_CONTROL_STRUCTURES|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|87286|26|118|Statements in an if should be enclosed in a block.
+INFO|LINT|CURLY_BRACES_IN_FLOW_CONTROL_STRUCTURES|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|87325|7|13|Statements in an if should be enclosed in a block.
+INFO|HINT|DEPRECATED_MEMBER_USE|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|87741|16|12|'WillPopScope' is deprecated and shouldn't be used. Use PopScope instead. The Android predictive back feature will not work with WillPopScope. This feature was deprecated after v3.12.0-1.0.pre.
+INFO|LINT|CURLY_BRACES_IN_FLOW_CONTROL_STRUCTURES|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|87924|47|7|Statements in an if should be enclosed in a block.
+INFO|HINT|DEPRECATED_MEMBER_USE|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|90062|43|11|'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss.
+INFO|HINT|DEPRECATED_MEMBER_USE|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|90093|43|11|'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss.
+INFO|HINT|DEPRECATED_MEMBER_USE|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|90569|26|11|'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss.
+INFO|HINT|DEPRECATED_MEMBER_USE|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|90570|26|11|'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss.
+INFO|HINT|DEPRECATED_MEMBER_USE|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|90571|26|11|'withOpacity' is deprecated and shouldn't be used. Use .withValues() to avoid precision loss.
+INFO|LINT|USE_SUPER_PARAMETERS|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|90638|9|10|Parameter 'key' could be a super parameter.
+INFO|LINT|UNNECESSARY_STRING_INTERPOLATIONS|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|90874|11|45|Unnecessary use of string interpolation.
+INFO|LINT|AVOID_PRINT|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|91285|5|5|Don't invoke 'print' in production code.
+INFO|LINT|CURLY_BRACES_IN_FLOW_CONTROL_STRUCTURES|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|91297|5|59|Statements in an if should be enclosed in a block.
+INFO|LINT|PREFER_CONDITIONAL_ASSIGNMENT|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|91731|5|70|The 'if' statement could be replaced by a null-aware assignment.
+INFO|HINT|DEPRECATED_MEMBER_USE|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|91965|13|5|'Share' is deprecated and shouldn't be used. Use SharePlus instead.
+INFO|HINT|DEPRECATED_MEMBER_USE|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|91965|19|11|'shareXFiles' is deprecated and shouldn't be used. Use SharePlus.instance.share() instead.
+INFO|HINT|DEPRECATED_MEMBER_USE|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|92177|7|5|'color' is deprecated and shouldn't be used. use colors in eyeStyle and dataModuleStyle instead.
+INFO|HINT|DEPRECATED_MEMBER_USE|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|92178|7|10|'emptyColor' is deprecated and shouldn't be used. You should use the background color value of your container widget.
+INFO|LINT|CURLY_BRACES_IN_FLOW_CONTROL_STRUCTURES|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|92196|7|44|Statements in an if should be enclosed in a block.
+INFO|HINT|DEPRECATED_MEMBER_USE|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|92236|25|5|'Share' is deprecated and shouldn't be used. Use SharePlus instead.
+INFO|HINT|DEPRECATED_MEMBER_USE|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|92236|31|11|'shareXFiles' is deprecated and shouldn't be used. Use SharePlus.instance.share() instead.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|92550|26|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|92553|29|7|Don't use 'BuildContext's across async gaps.
+INFO|HINT|DEPRECATED_MEMBER_USE|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|92753|29|24|'MaterialStatePropertyAll' is deprecated and shouldn't be used. Use WidgetStatePropertyAll instead. Moved to the Widgets layer to make code available outside of Material. This feature was deprecated after v3.19.0-0.3.pre.
+INFO|LINT|PREFER_INITIALIZING_FORMALS|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|93065|8|26|Use an initializing formal to assign a parameter to a field.
+INFO|LINT|PREFER_INITIALIZING_FORMALS|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|93066|8|30|Use an initializing formal to assign a parameter to a field.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/projects.dart|2482|23|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/projects.dart|6317|9|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/projects.dart|6318|24|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/projects.dart|6325|7|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/projects.dart|6326|31|7|Don't use 'BuildContext's across async gaps.
+INFO|HINT|DEPRECATED_MEMBER_USE|/Users/freedom764/Documents/GitHub/mixroom-app/lib/widgets/effects_panel.dart|1726|62|6|'always' is deprecated and shouldn't be used. Use ShowValueIndicator.onDrag. This feature was deprecated after v3.28.0-1.0.pre.
+INFO|LINT|USE_SUPER_PARAMETERS|/Users/freedom764/Documents/GitHub/mixroom-app/lib/widgets/effects_panel.dart|2811|9|15|Parameter 'key' could be a super parameter.
+INFO|LINT|NON_CONSTANT_IDENTIFIER_NAMES|/Users/freedom764/Documents/GitHub/mixroom-app/lib/widgets/effects_panel.dart|2892|11|18|The variable name '_EQParamStartValue' isn't a lowerCamelCase identifier.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/widgets/effects_panel.dart|3081|9|27|Don't use 'BuildContext's across async gaps.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/widgets/effects_panel.dart|3081|20|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/widgets/effects_panel.dart|3103|18|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/widgets/effects_panel.dart|3109|40|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|CURLY_BRACES_IN_FLOW_CONTROL_STRUCTURES|/Users/freedom764/Documents/GitHub/mixroom-app/lib/widgets/effects_panel.dart|4157|61|7|Statements in an if should be enclosed in a block.
+INFO|HINT|DEPRECATED_MEMBER_USE|/Users/freedom764/Documents/GitHub/mixroom-app/lib/widgets/effects_panel.dart|4845|23|9|'onReorder' is deprecated and shouldn't be used. Use the onReorderItem callback instead. The onReorderItem callback adjusts the newIndex parameter for a removed item at the oldIndex. This feature was deprecated after v3.41.0-0.0.pre.
+INFO|HINT|DEPRECATED_MEMBER_USE|/Users/freedom764/Documents/GitHub/mixroom-app/lib/widgets/effects_panel.dart|4992|39|9|'onReorder' is deprecated and shouldn't be used. Use the onReorderItem callback instead. The onReorderItem callback adjusts the newIndex parameter for a removed item at the oldIndex. This feature was deprecated after v3.41.0-0.0.pre.
+INFO|LINT|SORT_CHILD_PROPERTIES_LAST|/Users/freedom764/Documents/GitHub/mixroom-app/lib/widgets/effects_panel.dart|5365|7|594|The 'child' argument should be last in widget constructor invocations.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/widgets/effects_panel.dart|5455|16|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/widgets/effects_panel.dart|5547|18|7|Don't use 'BuildContext's across async gaps.
+INFO|HINT|DEPRECATED_MEMBER_USE|/Users/freedom764/Documents/GitHub/mixroom-app/lib/widgets/effects_panel.dart|5659|23|11|'activeColor' is deprecated and shouldn't be used. Use activeThumbColor instead. This feature was deprecated after v3.31.0-2.0.pre.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/widgets/effects_panel.dart|5801|16|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|USE_SUPER_PARAMETERS|/Users/freedom764/Documents/GitHub/mixroom-app/lib/widgets/effects_panel.dart|7201|9|18|Parameter 'key' could be a super parameter.
+INFO|LINT|PREFER_FINAL_FIELDS|/Users/freedom764/Documents/GitHub/mixroom-app/lib/widgets/effects_panel.dart|7248|10|18|The private field _panelHeight could be 'final'.
+INFO|LINT|NON_CONSTANT_IDENTIFIER_NAMES|/Users/freedom764/Documents/GitHub/mixroom-app/lib/widgets/effects_panel.dart|7260|11|18|The variable name '_EQParamStartValue' isn't a lowerCamelCase identifier.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/widgets/effects_panel.dart|7437|9|27|Don't use 'BuildContext's across async gaps.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/widgets/effects_panel.dart|7437|20|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/widgets/effects_panel.dart|7459|18|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/widgets/effects_panel.dart|7465|40|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|CURLY_BRACES_IN_FLOW_CONTROL_STRUCTURES|/Users/freedom764/Documents/GitHub/mixroom-app/lib/widgets/effects_panel.dart|8228|61|7|Statements in an if should be enclosed in a block.
+INFO|HINT|DEPRECATED_MEMBER_USE|/Users/freedom764/Documents/GitHub/mixroom-app/lib/widgets/effects_panel.dart|8730|9|9|'onReorder' is deprecated and shouldn't be used. Use the onReorderItem callback instead. The onReorderItem callback adjusts the newIndex parameter for a removed item at the oldIndex. This feature was deprecated after v3.41.0-0.0.pre.
+INFO|LINT|SORT_CHILD_PROPERTIES_LAST|/Users/freedom764/Documents/GitHub/mixroom-app/lib/widgets/effects_panel.dart|8831|7|594|The 'child' argument should be last in widget constructor invocations.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/widgets/effects_panel.dart|8921|16|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/widgets/effects_panel.dart|9012|18|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/Users/freedom764/Documents/GitHub/mixroom-app/lib/widgets/effects_panel.dart|9246|16|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|UNNECESSARY_STRING_INTERPOLATIONS|/Users/freedom764/Documents/GitHub/mixroom-app/lib/widgets/effects_panel.dart|13885|15|15|Unnecessary use of string interpolation.

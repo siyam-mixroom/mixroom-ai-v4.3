@@ -2,7 +2,7 @@
 
 Owner: Audio Engineering  
 Status: Draft  
-Last reviewed: 2026-09-01
+Last reviewed: 2026-10-10
 Update trigger: Update this when playback, recording, plugin scanning,
 rendering/export, MIDI, routing, bundled native libraries, or JUCE build inputs
 change.
@@ -113,3 +113,83 @@ changing desktop audio behavior.
 Do not perform blocking file I/O, network calls, allocation-heavy work, or UI
 callbacks from a real-time audio path. Route slow work through background
 threads and report state back to Flutter through explicit events or polling.
+
+## Owner cloud compatibility review (2026-10-09)
+
+The verified owner cloud consumer preserves canonical plugin state and checks rendered WAV compatibility before rebasing. AudioEditor retains cloud cache identity during local saves and pauses legacy publication for grouped caches. Playback, recording, DSP and native bridge contracts remain as described here. See [Project And File Model](project_file_model.md).
+
+PRO-117 recipient opening now supplies verified Viewer access before existing
+DAW/native initialization. The JUCE APIs, hydration, playback/listening overlay and
+rendered-plugin compatibility architecture remain unchanged. Real recipient
+Projects opening is covered by the isolated native runner in the testing playbook;
+software output measurements do not establish audible or installed-plugin proof.
+
+## Device shutdown ordering (PRO-117 native verification)
+
+The repeated Viewer playback/return journey reproduced a CoreAudio shutdown
+deadlock. The main thread held `AudioDeviceManager`'s callback lock while closing
+the device; an in-flight CoreAudio callback held the device lock while waiting
+for that callback lock. `shutdownEngine` now detaches the processor under the
+existing graph/callback guards, releases them before `closeAudioDevice`, then
+reacquires them to clear graph state. Lifecycle serialization and plugin-window
+closure remain unchanged. No device, sample-rate, channel, or bridge API changes
+are involved. Native verification waits for shutdown after each real UI return
+and records completion latency alongside playback evidence. Other-platform
+runtime validation remains separate.
+
+Owner cloud publication captures saved canonical files/assets under the existing
+project boundary and finishes durable packaging before save-on-exit tears down
+JUCE. It adds no native graph API or rendering architecture. Playback/recording
+deferral and missing-plugin/current-render checks remain in force. Independent
+copies strip inherited shared recovery identity and discard stale optional
+renders in the destination; source plugin state and audio remain unchanged.
+Native verification uses actual transport, callbacks and nonzero output with
+the existing audio configuration.
+
+The 2026-10-11 correction permits trusted retained Viewer startup when delivery
+entry is compiled off. It changes no JUCE API, graph hydration, routing, MIDI,
+recording or rendering rules. The disabled-build native regression proves
+playback, export and independent-copy editing while source mutation/recording
+remain denied and recursive source files/mtimes remain unchanged.
+
+## Shared access-loss quiescence
+
+Permission refresh reuses the existing DAW policy and recording/MIDI boundaries.
+On Editor reduction, source mutation freezes before asynchronous work. The
+coalesced capture shutdown stops unfinished recording, releases held notes,
+disarms native live input, closes interactive hosted editors and disables keyboard
+MIDI forwarding before registry waiting. An unfinished detached take is retained
+through failure/Retry and copied into private recovery; it is never a late source
+edit. Native hosted instrument and row/group/master effect state is read into that
+private snapshot only. Compatibility renders use guarded operation-owned staging.
+
+`closeHostedPluginEditors` reuses JUCE's existing hosted-window close path; it
+changes no playback graph, device, hardware rate or system volume. Actual macOS
+verification arms Basic Synth, downgrades access with the registry lock held and
+requires native input rejection before lock release. JUCE playback continues after
+settled reduction. Installed third-party plugin and other-platform runtime checks
+remain separate; local output measurements do not prove audible listening.
+
+## Direct-access management scope (2026-10-12)
+
+The direct-access increment adds a Viewer Request Edit Access dialog to the DAW action menu. It calls the existing cloud service and independent-copy helper; it changes no JUCE graph, transport, recording, MIDI, plugin hydration or audio-device behavior. Existing read-only policy and private draft preservation remain the responsible boundaries. The combined native journey verifies playback before and after role reduction.
+
+The Owner Share | Export DAW entry opens UI without altering the audio graph or
+saving. Explicit Prepare/Upload latest checkpoints hosted state under the existing
+persistence boundary, then packages an immutable snapshot. Existing playback,
+recording deferral, compatibility restrictions and Viewer listening overlays apply;
+link sharing adds no JUCE permission or playback implementation.
+
+## Device-only sharing boundary review (2026-10-13)
+
+The first-publication/Recent increment changes app packaging, association and library
+navigation. Native graph restoration, JUCE playback/recording callbacks, MIDI
+routing and hardware configuration are unchanged. Packaging reuses canonical
+plugin state and verified compatibility assets; a Viewer still cannot prepare or
+write source assets. The isolated native journey measures output/transport/callbacks
+using the current audio device and reruns Owner Auto timing. These measurements
+prove processing, not audible listening or installed third-party plugins.
+
+## Shared-family increment (2026-10-13)
+
+Shared Frozen creation reuses compatible rendering/projection/promotion and the existing JUCE playback graph. Editor creation writes only to a private destination and later verified cache. Current compatible assets are required; unavailable/stale renders retain existing preparation behavior. Rename changes the managed title without a native reload. Hardware configuration is unchanged; native family verification measures real callbacks, transport and output.

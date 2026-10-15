@@ -1,0 +1,14 @@
+{
+  "local_only": true,
+  "base_review_commit": "c4a7bb3b6b452311e6c09653e0f82ed6d5b4de3f",
+  "archive": "/var/folders/rj/z5s4167d3lqdjlk57nqb0xt00000gn/T/pro117-localization-rxjlhrox/cloud-only-localized-review-source.tar.gz",
+  "sha256": "51543937f62a24cd96ea01513861b7a8cfd1532983b39630acba0c8a33db3267",
+  "text_patch": "/var/folders/rj/z5s4167d3lqdjlk57nqb0xt00000gn/T/pro117-localization-rxjlhrox/cloud-only-localized-review.patch",
+  "patch_sha256": "15ddcaa7a5784b26bcfdf20cbd69dac5b3781cb62769d8b0dbdf639ba4d0d223",
+  "files": 305,
+  "binary_files_in_archive": 42,
+  "git_index_and_branches_unchanged": true,
+  "pushed": false,
+  "remote_pr_created": false,
+  "scope": "Existing cloud-only reviewed paths plus localization runtime/tests/docs and sanitized render evidence; private configuration and unrelated working-tree additions excluded."
+}

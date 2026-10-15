@@ -1,0 +1,9 @@
+test_previous_protected_artifact_preserves_and_closes_retained_sessions (test_cloud_owner_upload_dynamodb.OwnerUploadDynamoDBTests.test_previous_protected_artifact_preserves_and_closes_retained_sessions) ... ok
+test_link_aware_protected_artifact_retains_reset_requests_and_accepted_mail (test_cloud_link_sharing_dynamodb.LinkSharingDynamoDBTests.test_link_aware_protected_artifact_retains_reset_requests_and_accepted_mail) ... ok
+test_extracted_family_floor_keeps_partial_deleted_and_completed_records (test_cloud_family_dynamodb.FamilyDynamoDBTests.test_extracted_family_floor_keeps_partial_deleted_and_completed_records) ... ok
+test_exact_frozen_resolution_reuses_original_link_after_default_change (test_cloud_family_dynamodb.FamilyDynamoDBTests.test_exact_frozen_resolution_reuses_original_link_after_default_change) ... ok
+
+----------------------------------------------------------------------
+Ran 4 tests in 1.313s
+
+OK

@@ -227,6 +227,7 @@
 + (BOOL)setMidiClipPluginStateObjC:(NSInteger)clipIndex
                         stateBase64:(NSString *)stateBase64;
 + (void)setHostedPluginWindowsDetachedObjC:(BOOL)detached;
++ (void)closeHostedPluginEditorsObjC;
 + (void)setDesktopKeyboardMidiForwardingEnabledObjC:(BOOL)enabled;
 + (NSArray<NSDictionary *> *)consumeLiveMidiInputEventsObjC;
 + (NSArray<NSDictionary *> *)getConnectedMidiInputDevicesObjC;

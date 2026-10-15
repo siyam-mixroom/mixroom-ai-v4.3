@@ -2,7 +2,11 @@ openapi: 3.0.3
 info:
   title: Mixroom Subscription API
   version: 1.0.0
-  description: Canonical entitlement and billing API for Mixroom clients.
+  description: >-
+    Canonical account, entitlement, billing and cloud API. The authenticated
+    download Worker paths below use a separate, unconfigured gateway origin;
+    they are not served by the App API. Both download enable switches default
+    to disabled. Existing presigned personal/workspace downloads are unchanged.
 servers:
   - url: https://api.mixroom.ai
 paths:
@@ -357,6 +361,1369 @@ paths:
       responses:
         '200':
           description: Cloud project download URL
+  /v1/cloud-projects/{project_id}/upload-sessions:
+    post:
+      summary: Owner or gated Editor upload initialization
+      description: Personal Original publication. Editors require both upload switches, an active direct grant and an already-published active group; only Owners can prepare. Caller-owned status and conditional abort remain available while publication is disabled or access is revoked. Completed responses describe the recorded outcome, not current permission or the latest listing.
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: project_id
+          required: true
+          schema: {type: string, minLength: 1, maxLength: 256}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [operation_id, expected_revision, name, size_bytes, content_md5]
+              properties:
+                operation_id: {type: string, minLength: 1, maxLength: 128}
+                project_id: {type: string, minLength: 1, maxLength: 256, description: Optional and must match the route project.}
+                expected_revision: {type: integer, minimum: 0}
+                name: {type: string, minLength: 1, maxLength: 512}
+                size_bytes: {type: integer, minimum: 1, maximum: 536870912}
+                content_md5: {type: string, minLength: 24, maxLength: 24}
+                source_mode:
+                  type: string
+                  enum: [create_original, create_member]
+                  description: Explicit first publication. Requires local_project_id, expected_revision zero and the deterministic personal cloud route ID. Missing replacement sources never create projects.
+                local_project_id:
+                  type: string
+                  minLength: 1
+                  maxLength: 256
+                  description: Stable saved local member identity; accepted only with explicit creation mode.
+                group_id: {type: string, minLength: 1, maxLength: 256, description: Existing group for explicit Frozen creation.}
+                source_project_id: {type: string, minLength: 1, maxLength: 256, description: Verified source member in the same group for create_member.}
+                member_kind: {type: string, enum: [frozen]}
+                required_frozen:
+                  type: array
+                  maxItems: 128
+                  description: Explicit saved-family inventory on Original preparation. Omission preserves the old request fingerprint. Sharing remains blocked until required publications complete.
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [local_project_id, project_id]
+                    properties:
+                      local_project_id: {type: string, minLength: 1, maxLength: 256}
+                      project_id: {type: string, minLength: 1, maxLength: 256}
+      responses:
+        '200':
+          description: Private/no-store caller-owned status with operation_id, owner_user_id, uploader_user_id, historical uploader_role, group/project IDs, fixed base and integrity metadata. Completed state contains a safe cloud descriptor with can_write=false and the winning publication receipt. Only initialization returns a staging PUT URL and headers; no final keys or buckets are exposed.
+        '400':
+          description: Invalid upload request.
+        '401':
+          description: Invalid or revoked account session.
+        '403':
+          description: Current Owner/Editor authorization or the project Owner's cloud capacity unavailable.
+        '404':
+          description: Missing source or upload operation.
+        '409':
+          description: Revision, access, identity or session conflict; retain the fixed working base.
+        '410':
+          description: Expired upload session.
+        '422':
+          description: Uploaded content failed integrity validation.
+        '503':
+          description: Disabled publication, unready accounting or retryable dependency failure. Retry the same operation.
+  /v1/cloud-projects/{project_id}/upload-sessions/{operation_id}:
+    get:
+      summary: Caller upload status
+      description: Authenticated caller-owned recovery remains available while publication is disabled, after grant revocation or source deletion. Completed responses describe the recorded winning publication, not current permission or the latest revision; status grants no content access.
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: project_id
+          required: true
+          schema: {type: string, minLength: 1, maxLength: 256}
+        - in: path
+          name: operation_id
+          required: true
+          schema: {type: string, minLength: 1, maxLength: 128}
+      responses:
+        '200':
+          description: Private/no-store caller-owned status with operation_id, owner_user_id, uploader_user_id, historical uploader_role, group/project IDs, fixed base and integrity metadata. Completed state contains a safe cloud descriptor with can_write=false and the winning publication receipt. Only initialization returns a staging PUT URL and headers; no final keys or buckets are exposed.
+        '400':
+          description: Invalid upload request.
+        '401':
+          description: Invalid or revoked account session.
+        '403':
+          description: Current Owner/Editor authorization or the project Owner's cloud capacity unavailable.
+        '404':
+          description: Missing source or upload operation.
+        '409':
+          description: Revision, access, identity or session conflict; retain the fixed working base.
+        '410':
+          description: Expired upload session.
+        '422':
+          description: Uploaded content failed integrity validation.
+        '503':
+          description: Disabled publication, unready accounting or retryable dependency failure. Retry the same operation.
+  /v1/cloud-projects/{project_id}/upload-sessions/{operation_id}/complete:
+    post:
+      summary: Owner or gated Editor upload complete
+      description: Pending Editor publication requires both upload switches and the captured active direct grant, unchanged group access version, fixed base publication and current account session. Owner capacity is charged. With global uploads enabled, completed retries return their recorded result even if the Editor switch is disabled or the grant/source has since changed. Status remains available when global publication is disabled.
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: project_id
+          required: true
+          schema: {type: string, minLength: 1, maxLength: 256}
+        - in: path
+          name: operation_id
+          required: true
+          schema: {type: string, minLength: 1, maxLength: 128}
+      responses:
+        '200':
+          description: Private/no-store caller-owned status with operation_id, owner_user_id, uploader_user_id, historical uploader_role, group/project IDs, fixed base and integrity metadata. Completed state contains a safe cloud descriptor with can_write=false and the winning publication receipt. Only initialization returns a staging PUT URL and headers; no final keys or buckets are exposed.
+        '400':
+          description: Invalid upload request.
+        '401':
+          description: Invalid or revoked account session.
+        '403':
+          description: Current Owner/Editor authorization or the project Owner's cloud capacity unavailable.
+        '404':
+          description: Missing source or upload operation.
+        '409':
+          description: Revision, access, identity or session conflict; retain the fixed working base.
+        '410':
+          description: Expired upload session.
+        '422':
+          description: Uploaded content failed integrity validation.
+        '503':
+          description: Disabled publication, unready accounting or retryable dependency failure. Retry the same operation.
+  /v1/cloud-projects/{project_id}/upload-sessions/{operation_id}/abort:
+    post:
+      summary: Caller upload abort
+      description: Authenticated callers conditionally close only their pending operation and release its Owner reservation. Available while publication is disabled or the grant is revoked. Cannot undo a completed publication; its recorded result wins over cancellation.
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: project_id
+          required: true
+          schema: {type: string, minLength: 1, maxLength: 256}
+        - in: path
+          name: operation_id
+          required: true
+          schema: {type: string, minLength: 1, maxLength: 128}
+      responses:
+        '200':
+          description: Private/no-store caller-owned status with operation_id, owner_user_id, uploader_user_id, historical uploader_role, group/project IDs, fixed base and integrity metadata. Completed state contains a safe cloud descriptor with can_write=false and the winning publication receipt. Only initialization returns a staging PUT URL and headers; no final keys or buckets are exposed.
+        '400':
+          description: Invalid upload request.
+        '401':
+          description: Invalid or revoked account session.
+        '403':
+          description: Current Owner/Editor authorization or the project Owner's cloud capacity unavailable.
+        '404':
+          description: Missing source or upload operation.
+        '409':
+          description: Revision, access, identity or session conflict; retain the fixed working base.
+        '410':
+          description: Expired upload session.
+        '422':
+          description: Uploaded content failed integrity validation.
+        '503':
+          description: Disabled publication, unready accounting or retryable dependency failure. Retry the same operation.
+  /v1/cloud-projects/groups/{group_id}/grants:
+    post:
+      summary: Invite an existing account as a direct Viewer or Editor
+      description: >-
+        Disabled by default (CLOUD_PROJECT_SHARING_ENABLED=false). Owner-only,
+        one verified personal Original. First invitation atomically activates a
+        fresh preparing group, grants the requested View/Edit access, records a durable operation
+        result, and records email intent. Email delivery is separately gated and
+        asynchronous; this response reports access and intent, not inbox delivery.
+        Identical operation retries return the original result; they never restore
+        revoked access. Existing access with the requested role is a no-op; a different active role
+        returns EXISTING_ACCESS_DIFFERS. Explicit removal and a new invitation are required. Username-only accounts may receive access without
+        email; the email intent is marked skipped/no_verified_email. No recipient
+        paid-plan or quota check. Maximum JSON request body: 4096 bytes.
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: group_id
+          required: true
+          schema:
+            type: string
+            maxLength: 256
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [operation_id, recipient, role]
+              properties:
+                operation_id:
+                  type: string
+                  minLength: 1
+                  maxLength: 128
+                recipient:
+                  type: string
+                  maxLength: 256
+                  description: Existing unique username (optional @ prefix) or current verified email.
+                role:
+                  type: string
+                  enum: [viewer, editor]
+      responses:
+        '200':
+          description: Committed invitation receipt, including granted/already_has_access outcome and pending/skipped/not_queued email-event status.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [invitation_id, group_id, project_id, owner_user_id, role, outcome, recipient, email_event]
+                properties:
+                  invitation_id:
+                    type: string
+                  group_id:
+                    type: string
+                  project_id:
+                    type: string
+                  owner_user_id:
+                    type: string
+                  role:
+                    type: string
+                    enum: [viewer, editor]
+                  outcome:
+                    type: string
+                    enum: [granted, already_has_access]
+                  recipient:
+                    type: object
+                    properties:
+                      user_id:
+                        type: string
+                      username:
+                        type: string
+                      display_name:
+                        type: string
+                  email_event:
+                    type: object
+                    properties:
+                      status:
+                        type: string
+                        enum: [pending, skipped, not_queued]
+                      reason:
+                        type: string
+                        enum: [no_verified_email]
+        '400':
+          $ref: '#/components/responses/CloudSharingFailure'
+        '401':
+          $ref: '#/components/responses/CloudSharingFailure'
+        '403':
+          $ref: '#/components/responses/CloudSharingFailure'
+        '404':
+          $ref: '#/components/responses/CloudSharingFailure'
+        '409':
+          $ref: '#/components/responses/CloudSharingFailure'
+        '429':
+          $ref: '#/components/responses/CloudSharingFailure'
+        '503':
+          $ref: '#/components/responses/CloudSharingFailure'
+  /v1/cloud-projects/groups/{group_id}/access:
+    get:
+      summary: List current people with project access (Owner only)
+      description: >-
+        Disabled by default. Discovers grant keys through group_entity_idx, then
+        transactionally verifies current group ownership and each grant. Requires
+        no publication readiness, storage access or paid entitlement. Missing or
+        inactive profiles remain visible as unavailable accounts. Both Viewer and Editor
+        rows support conditional removal; active role changes remain unsupported. Empty filtered pages may
+        have a cursor. Index propagation may delay discovery.
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: group_id
+          required: true
+          schema:
+            type: string
+            maxLength: 256
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            default: 25
+            minimum: 1
+            maximum: 100
+        - in: query
+          name: cursor
+          schema:
+            type: string
+          description: Signed Owner/group-bound cursor; expires after 15 minutes.
+      responses:
+        '200':
+          description: Current Owner and active Viewer/Editor grant snapshots.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [group_id, owner_user_id, owner_profile, grants, next_cursor]
+                properties:
+                  group_id:
+                    type: string
+                  owner_user_id:
+                    type: string
+                  owner_profile:
+                    $ref: '#/components/schemas/CloudAccessPublicProfile'
+                  grants:
+                    type: array
+                    items:
+                      type: object
+                      required: [recipient, role, grant_version]
+                      properties:
+                        recipient:
+                          $ref: '#/components/schemas/CloudAccessPublicProfile'
+                        role:
+                          type: string
+                          enum: [viewer, editor]
+                        grant_version:
+                          type: string
+                          pattern: '^[0-9a-f]{64}$'
+                          description: Opaque snapshot hash; concurrency check, not authorization.
+                  next_cursor:
+                    type: string
+                    nullable: true
+        '400':
+          $ref: '#/components/responses/CloudSharingFailure'
+        '401':
+          $ref: '#/components/responses/CloudSharingFailure'
+        '403':
+          $ref: '#/components/responses/CloudSharingFailure'
+        '404':
+          $ref: '#/components/responses/CloudSharingFailure'
+        '409':
+          $ref: '#/components/responses/CloudSharingFailure'
+        '503':
+          $ref: '#/components/responses/CloudSharingFailure'
+  /v1/cloud-projects/groups/{group_id}/grants/{user_id}:
+    patch:
+      summary: Change the expected direct role (Owner only)
+      description: Disabled by default. Grant, group access version, completed operation
+        and email intent change atomically. Preserves ownership, publication and quota.
+        Same-role no-op records a receipt without another email. Stale versions return
+        ACCESS_CHANGED; identical retries cannot affect later roles or invitations. No
+        storage readiness or paid entitlement is required.
+      security:
+      - bearerAuth: []
+      parameters:
+      - in: path
+        name: group_id
+        required: true
+        schema:
+          type: string
+          maxLength: 256
+      - in: path
+        name: user_id
+        required: true
+        schema:
+          type: string
+          maxLength: 256
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - operation_id
+              - expected_grant_version
+              - role
+              properties:
+                operation_id:
+                  type: string
+                  minLength: 1
+                  maxLength: 128
+                expected_grant_version:
+                  type: string
+                  pattern: ^[0-9a-f]{64}$
+                role:
+                  type: string
+                  enum:
+                  - viewer
+                  - editor
+      responses:
+        '200':
+          description: Authoritative status or durable historical outcome; never DAW permission.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CloudRoleChangeReceipt'
+        '400':
+          $ref: '#/components/responses/CloudSharingFailure'
+        '401':
+          $ref: '#/components/responses/CloudSharingFailure'
+        '403':
+          $ref: '#/components/responses/CloudSharingFailure'
+        '404':
+          $ref: '#/components/responses/CloudSharingFailure'
+        '409':
+          $ref: '#/components/responses/CloudSharingFailure'
+        '429':
+          $ref: '#/components/responses/CloudSharingFailure'
+        '503':
+          $ref: '#/components/responses/CloudSharingFailure'
+    delete:
+      summary: Remove the expected Viewer or Editor grant (Owner only)
+      description: >-
+        Disabled by default. Maximum JSON body 4096 bytes. Conditions the selected
+        grant version, group ownership/access version and current account/session.
+        Revocation, completed receipt and removal email intent commit atomically.
+        Email sending is separately gated and asynchronous. Absent/revoked grants return already_removed without a
+        new grant, access-version change or email event. Owner removal is unsupported. ACCESS_CHANGED requires refresh and new confirmation.
+        Identical operation retries return a past result and cannot revoke a later
+        invitation. Removal blocks subsequent cloud requests, but cannot recall
+        downloaded files. Requires no publication readiness or quota reservation.
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: group_id
+          required: true
+          schema:
+            type: string
+            maxLength: 256
+        - in: path
+          name: user_id
+          required: true
+          schema:
+            type: string
+            maxLength: 256
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [operation_id, expected_grant_version]
+              properties:
+                operation_id:
+                  type: string
+                  minLength: 1
+                  maxLength: 128
+                expected_grant_version:
+                  type: string
+                  pattern: '^[0-9a-f]{64}$'
+      responses:
+        '200':
+          description: Durable completed removal result; does not describe current access after a later invitation.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [removal_id, group_id, owner_user_id, recipient_user_id, expected_grant_version, outcome, email_event]
+                properties:
+                  removal_id:
+                    type: string
+                  group_id:
+                    type: string
+                  owner_user_id:
+                    type: string
+                  recipient_user_id:
+                    type: string
+                  expected_grant_version:
+                    type: string
+                    pattern: '^[0-9a-f]{64}$'
+                  outcome:
+                    type: string
+                    enum: [removed, already_removed]
+                  email_event:
+                    type: object
+                    required: [status]
+                    properties:
+                      status:
+                        type: string
+                        enum: [pending, skipped, not_queued]
+                      reason:
+                        type: string
+                        enum: [no_verified_email]
+        '400':
+          $ref: '#/components/responses/CloudSharingFailure'
+        '401':
+          $ref: '#/components/responses/CloudSharingFailure'
+        '403':
+          $ref: '#/components/responses/CloudSharingFailure'
+        '404':
+          $ref: '#/components/responses/CloudSharingFailure'
+        '409':
+          $ref: '#/components/responses/CloudSharingFailure'
+        '503':
+          $ref: '#/components/responses/CloudSharingFailure'
+  /v1/cloud-projects/groups/{group_id}/requests:
+    post:
+      summary: Request Access through a Restricted link or Edit as a Viewer
+      description: One current request per account/group. A pending request preserves
+        View access. Duplicate pending requests create no second email; after decline
+        a new operation starts another cycle. Thirty new requests per account/minute.
+        Recorded retries return historical outcomes.
+      security:
+      - bearerAuth: []
+      parameters:
+      - in: path
+        name: group_id
+        required: true
+        schema:
+          type: string
+          maxLength: 256
+      - in: header
+        name: X-Mixroom-Share-Token
+        required: false
+        schema: {type: string, maxLength: 256}
+        description: Required for no-access and link-Viewer requests. Never persists in the request record.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - operation_id
+              - kind
+              properties:
+                operation_id:
+                  type: string
+                  minLength: 1
+                  maxLength: 128
+                kind:
+                  type: string
+                  enum:
+                  - edit
+                  - access
+      responses:
+        '200':
+          description: Authoritative status or durable historical outcome; never DAW
+            permission.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CloudEditRequestReceipt'
+        '400':
+          $ref: '#/components/responses/CloudSharingFailure'
+        '401':
+          $ref: '#/components/responses/CloudSharingFailure'
+        '403':
+          $ref: '#/components/responses/CloudSharingFailure'
+        '404':
+          $ref: '#/components/responses/CloudSharingFailure'
+        '409':
+          $ref: '#/components/responses/CloudSharingFailure'
+        '429':
+          $ref: '#/components/responses/CloudSharingFailure'
+        '503':
+          $ref: '#/components/responses/CloudSharingFailure'
+    get:
+      summary: List pending Access and Edit requests (Owner only)
+      description: 25 candidates by default, maximum 100. Existing group index discovers
+        candidates; transactional rereads authorize rows. Signed 15-minute cursors bind
+        owner/group. Filtered empty pages preserve pagination; dependency failures do
+        not return partial success.
+      security:
+      - bearerAuth: []
+      parameters:
+      - in: path
+        name: group_id
+        required: true
+        schema:
+          type: string
+          maxLength: 256
+      - in: query
+        name: limit
+        schema:
+          type: integer
+          default: 25
+          minimum: 1
+          maximum: 100
+      - in: query
+        name: cursor
+        required: false
+        schema:
+          type: string
+          maxLength: 8192
+      responses:
+        '200':
+          description: Authoritative status or durable historical outcome; never DAW
+            permission.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - group_id
+                - requests
+                - next_cursor
+                properties:
+                  group_id:
+                    type: string
+                  requests:
+                    type: array
+                    maxItems: 100
+                    items:
+                      $ref: '#/components/schemas/CloudEditRequest'
+                  next_cursor:
+                    type: string
+                    nullable: true
+        '400':
+          $ref: '#/components/responses/CloudSharingFailure'
+        '401':
+          $ref: '#/components/responses/CloudSharingFailure'
+        '403':
+          $ref: '#/components/responses/CloudSharingFailure'
+        '404':
+          $ref: '#/components/responses/CloudSharingFailure'
+        '409':
+          $ref: '#/components/responses/CloudSharingFailure'
+        '429':
+          $ref: '#/components/responses/CloudSharingFailure'
+        '503':
+          $ref: '#/components/responses/CloudSharingFailure'
+  /v1/cloud-projects/groups/{group_id}/requests/me:
+    get:
+      summary: "Read only the current account\u2019s retained Edit request"
+      description: Returns null or safe self-status, including closed retained history
+        after loss of access. No storage URL, project content or permission is issued.
+      security:
+      - bearerAuth: []
+      parameters:
+      - in: path
+        name: group_id
+        required: true
+        schema:
+          type: string
+          maxLength: 256
+      responses:
+        '200':
+          description: Authoritative status or durable historical outcome; never DAW
+            permission.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - group_id
+                - request
+                properties:
+                  group_id:
+                    type: string
+                  request:
+                    allOf:
+                    - $ref: '#/components/schemas/CloudEditRequest'
+                    nullable: true
+        '400':
+          $ref: '#/components/responses/CloudSharingFailure'
+        '401':
+          $ref: '#/components/responses/CloudSharingFailure'
+        '403':
+          $ref: '#/components/responses/CloudSharingFailure'
+        '404':
+          $ref: '#/components/responses/CloudSharingFailure'
+        '409':
+          $ref: '#/components/responses/CloudSharingFailure'
+        '429':
+          $ref: '#/components/responses/CloudSharingFailure'
+        '503':
+          $ref: '#/components/responses/CloudSharingFailure'
+  /v1/cloud-projects/groups/{group_id}/requests/{request_id}:
+    patch:
+      summary: Approve or decline the expected Access or Edit request (Owner only)
+      description: Approval atomically upgrades the captured active Viewer grant and
+        resolves that request. Decline changes no grant or access version. A later request
+        or re-invited grant requires fresh confirmation. Identical retries return the
+        recorded outcome; uncertainty requires the same operation ID.
+      security:
+      - bearerAuth: []
+      parameters:
+      - in: path
+        name: group_id
+        required: true
+        schema:
+          type: string
+          maxLength: 256
+      - in: path
+        name: request_id
+        required: true
+        schema:
+          type: string
+          maxLength: 256
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - operation_id
+              - expected_request_version
+              - decision
+              properties:
+                operation_id:
+                  type: string
+                  minLength: 1
+                  maxLength: 128
+                expected_request_version:
+                  type: string
+                  pattern: ^[0-9a-f]{64}$
+                decision:
+                  type: string
+                  enum:
+                  - approve
+                  - decline
+                role:
+                  type: string
+                  enum: [viewer, editor]
+                  description: Access approvals default to viewer; Edit approvals require editor. Forbidden on decline.
+      responses:
+        '200':
+          description: Authoritative status or durable historical outcome; never DAW
+            permission.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CloudEditRequestReceipt'
+        '400':
+          $ref: '#/components/responses/CloudSharingFailure'
+        '401':
+          $ref: '#/components/responses/CloudSharingFailure'
+        '403':
+          $ref: '#/components/responses/CloudSharingFailure'
+        '404':
+          $ref: '#/components/responses/CloudSharingFailure'
+        '409':
+          $ref: '#/components/responses/CloudSharingFailure'
+        '429':
+          $ref: '#/components/responses/CloudSharingFailure'
+        '503':
+          $ref: '#/components/responses/CloudSharingFailure'
+  /v1/cloud-projects/groups/{group_id}/link:
+    get:
+      summary: Read Owner link settings without mutation
+      security:
+      - bearerAuth: []
+      parameters:
+      - &id001
+        in: path
+        name: group_id
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 256
+      responses:
+        '200':
+          description: Current safe state or a durable historical outcome; private/no-store.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CloudProjectLinkSettings'
+        '400': &id002
+          $ref: '#/components/responses/CloudSharingFailure'
+        '401': &id003
+          $ref: '#/components/responses/CloudSharingFailure'
+        '403': &id004
+          $ref: '#/components/responses/CloudSharingFailure'
+        '404': &id005
+          $ref: '#/components/responses/CloudSharingFailure'
+        '409': &id006
+          $ref: '#/components/responses/CloudSharingFailure'
+        '503': &id007
+          $ref: '#/components/responses/CloudSharingFailure'
+    patch:
+      summary: Conditionally create, enable, disable or restrict the Owner link
+      description: Account-required links grant View only. Initial Copy/Enable creates Restricted; explicit Anyone
+        enables View. Disable preserves identity and selects Restricted. An identical operation retry returns a historical
+        receipt. Direct grants and submitted requests are independent of link reset. First activation requires a fresh
+        preparing group and verified publication.
+      security:
+      - bearerAuth: []
+      parameters:
+      - *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - operation_id
+              - expected_link_version
+              - general_access
+              - enabled
+              properties:
+                operation_id: &id008
+                  type: string
+                  minLength: 1
+                  maxLength: 128
+                expected_link_version: &id009
+                  type: string
+                  pattern: ^[0-9a-f]{64}$
+                general_access:
+                  type: string
+                  enum:
+                  - restricted
+                  - anyone
+                enabled:
+                  type: boolean
+      responses:
+        '200':
+          description: Current safe state or a durable historical outcome; private/no-store.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CloudProjectLinkReceipt'
+        '400': *id002
+        '401': *id003
+        '403': *id004
+        '404': *id005
+        '409': *id006
+        '503': *id007
+  /v1/cloud-projects/groups/{group_id}/link/reset:
+    post:
+      summary: Reset link identity with current settings version
+      description: Invalidates old links without revoking direct grants or canceling submitted requests. Preserves
+        selected mode and enabled state. Retains receipt for same-operation recovery.
+      security:
+      - bearerAuth: []
+      parameters:
+      - *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - operation_id
+              - expected_link_version
+              properties:
+                operation_id: *id008
+                expected_link_version: *id009
+      responses:
+        '200':
+          description: Current safe state or a durable historical outcome; private/no-store.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CloudProjectLinkReceipt'
+        '400': *id002
+        '401': *id003
+        '403': *id004
+        '404': *id005
+        '409': *id006
+        '503': *id007
+  /v1/cloud-projects/share/resolve:
+    post:
+      summary: Authenticate an account-required link destination
+      description: Owner and valid direct grants take precedence; enabled Anyone links supply Viewer fallback. Restricted
+        no-access state reveals no private project title or publication information. Resolving creates no grant and
+        downloads no object.
+      security:
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - share_token
+              properties:
+                share_token:
+                  type: string
+                  pattern: ^sl1\.[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43}$
+                  maxLength: 256
+                include_editor:
+                  type: boolean
+                  default: false
+      responses:
+        '200':
+          description: Current safe state or a durable historical outcome; private/no-store.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CloudShareLinkResolution'
+        '400': *id002
+        '401': *id003
+        '403': *id004
+        '404': *id005
+        '409': *id006
+        '503': *id007
+  /v1/cloud-projects/share/open:
+    get:
+      summary: Generic, side-effect-free share-link handoff
+      description: Gated public HTML, explicit app/install buttons, no lookup or automatic launch. Cache-Control no-store,
+        no-referrer and restrictive CSP. Tokens must be excluded from request logging.
+      security: []
+      parameters:
+      - in: query
+        name: token
+        required: true
+        schema:
+          type: string
+          maxLength: 256
+          pattern: ^sl1\.[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43}$
+      responses:
+        '200':
+          description: Generic HTML without private information.
+          content:
+            text/html:
+              schema:
+                type: string
+        '400':
+          description: Malformed or unexpected/repeated query.
+        '503':
+          description: Entry disabled.
+  /v1/cloud-projects/open:
+    get:
+      summary: Open an identifier-only invitation destination
+      description: Disabled by default. Generic HTML with explicit app/install actions; no authentication, project lookup, access transition, or download.
+      security: []
+      parameters:
+        - in: query
+          name: group_id
+          required: true
+          schema: {type: string, minLength: 1, maxLength: 256}
+        - in: query
+          name: project_id
+          required: true
+          schema: {type: string, minLength: 1, maxLength: 256}
+      responses:
+        '200':
+          description: Generic no-store/no-referrer landing page.
+          content:
+            text/html:
+              schema: {type: string}
+        '400':
+          description: Invalid destination or unexpected/repeated query parameters.
+        '503':
+          description: Sharing or invitation links disabled.
+  /v1/cloud-projects/groups/{group_id}/members/{project_id}:
+    get:
+      summary: Resolve one verified Original or Frozen member for authenticated opening
+      description: Disabled by default. Current transactional publication and Owner/Viewer authorization (direct Editors only when include_editor=true); no transfer token, storage location, or object fetch. Download authorization is rechecked separately.
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: group_id
+          required: true
+          schema: {type: string, minLength: 1, maxLength: 256}
+        - in: path
+          name: project_id
+          required: true
+          schema: {type: string, minLength: 1, maxLength: 256}
+        - in: query
+          name: include_editor
+          required: false
+          description: Opt in to a directly authorized Editor descriptor. Send once; defaults to false. Discovery alone grants no editable local access.
+          schema: {type: boolean, default: false}
+        - in: header
+          name: X-Mixroom-Share-Token
+          required: false
+          description: Optional retained account/group link capability. Authorizes this exact member only through a current enabled Anyone link; Owner/direct-grant precedence remains independent of link validity.
+          schema: {type: string, maxLength: 256}
+      responses:
+        '200':
+          description: Private/no-store safe current descriptor. Discovery metadata is not a DAW permission context.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [cloud_project]
+                properties:
+                  cloud_project:
+                    type: object
+                    required: [project_id, group_id, owner_user_id, user_id, role, member_kind, document_revision, document_size_bytes, document_upload_session_id, can_write, owner_profile]
+                    properties:
+                      role: {type: string, enum: [owner, viewer, editor]}
+                      can_write: {type: boolean, enum: [false]}
+        '400':
+          description: Invalid identifiers or malformed/repeated include_editor.
+        '401':
+          description: Sign in again.
+        '403':
+          description: Current account lacks access.
+        '404':
+          description: Group/project missing or deleted.
+        '409':
+          description: Unsupported role/member or publication not ready.
+        '503':
+          description: Disabled entry or retryable dependency failure.
+    delete:
+      summary: Conditionally delete a cloud member, preserving device content and published objects
+      description: Owner-only, sharing-gated, durable operation receipt. Tombstones prevent ID reuse. Accounting changes once; pending reservations close through the existing upload lifecycle. No storage request or deletion fan-out.
+      security: [{bearerAuth: []}]
+      parameters:
+        - in: path
+          name: group_id
+          required: true
+          schema: {type: string, minLength: 1, maxLength: 256}
+        - in: path
+          name: project_id
+          required: true
+          schema: {type: string, minLength: 1, maxLength: 256}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [operation_id, expected_member_version]
+              properties:
+                operation_id: {type: string, minLength: 1, maxLength: 128}
+                expected_member_version: {type: string, pattern: '^[0-9a-f]{64}$'}
+      responses:
+        '200': {description: "Private/no-store historical deletion receipt with deletion_id, owner/group/member identity, outcome and group_deleted. Identical retry changes no accounting."}
+        '400': {description: Invalid operation or deletion version.}
+        '401': {description: Current account/session required.}
+        '403': {description: Only the immutable Owner can delete cloud content.}
+        '404': {description: Missing or deleted member/group.}
+        '409': {description: "MEMBER_CHANGED, GROUP_CHANGED, or OPERATION_ID_CONFLICT; refresh and confirm again."}
+        '503': {description: "Disabled entry, unavailable accounting, or retryable dependency failure."}
+
+  /v1/cloud-projects/groups/{group_id}:
+    get:
+      summary: Resolve the current group and verified default member
+      security: [{bearerAuth: []}]
+      parameters:
+        - in: path
+          name: group_id
+          required: true
+          schema: {type: string, minLength: 1, maxLength: 256}
+        - in: query
+          name: include_editor
+          schema: {type: boolean, default: false}
+        - in: header
+          name: X-Mixroom-Share-Token
+          schema: {type: string, maxLength: 1024}
+      responses:
+        '200': {description: "Private/no-store cloud_group with group title, immutable Original anchor, verified default member, publication count, preparation state and opaque group_version. No transfer token or object fetch."}
+        default: {$ref: '#/components/responses/CloudDownloadFailure'}
+    delete:
+      summary: Conditionally delete a cloud group, preserving device content and published objects
+      description: Owner-only, sharing-gated, durable operation receipt. Tombstones prevent ID reuse. Accounting changes once; pending reservations close through the existing upload lifecycle. No storage request or deletion fan-out.
+      security: [{bearerAuth: []}]
+      parameters:
+        - in: path
+          name: group_id
+          required: true
+          schema: {type: string, minLength: 1, maxLength: 256}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [operation_id, expected_group_version]
+              properties:
+                operation_id: {type: string, minLength: 1, maxLength: 128}
+                expected_group_version: {type: string, pattern: '^[0-9a-f]{64}$'}
+      responses:
+        '200': {description: "Private/no-store historical deletion receipt with deletion_id, owner/group/member identity, outcome and group_deleted. Identical retry changes no accounting."}
+        '400': {description: Invalid operation or deletion version.}
+        '401': {description: Current account/session required.}
+        '403': {description: Only the immutable Owner can delete cloud content.}
+        '404': {description: Missing or deleted member/group.}
+        '409': {description: "MEMBER_CHANGED, GROUP_CHANGED, or OPERATION_ID_CONFLICT; refresh and confirm again."}
+        '503': {description: "Disabled entry, unavailable accounting, or retryable dependency failure."}
+  /v1/cloud-projects/groups/{group_id}/members:
+    get:
+      summary: Discover current verified published members through authorized snapshots
+      description: Existing group_entity_idx discovers candidates only. Stale/deleted rows are filtered; index/database failures are retryable. Empty filtered pages retain pagination. Every selected member download reauthorizes independently.
+      security: [{bearerAuth: []}]
+      parameters:
+        - in: path
+          name: group_id
+          required: true
+          schema: {type: string, minLength: 1, maxLength: 256}
+        - in: query
+          name: limit
+          schema: {type: integer, default: 25, minimum: 1, maximum: 100}
+        - in: query
+          name: cursor
+          schema: {type: string, maxLength: 8192}
+        - in: query
+          name: include_editor
+          schema: {type: boolean, default: false}
+        - in: header
+          name: X-Mixroom-Share-Token
+          schema: {type: string, maxLength: 1024}
+      responses:
+        '200': {description: "Private/no-store group_id, cloud_projects and nullable next_cursor. Each row includes verified kind and opaque member_version; signed cursors bind account, group and listing mode for 15 minutes."}
+        default: {$ref: '#/components/responses/CloudDownloadFailure'}
+  /v1/cloud-projects/groups/me:
+    get:
+      summary: Discover current owned or directly shared verified project families
+      description: >-
+        Disabled by default. The existing user index supplies candidates; each
+        returned descriptor uses current transactional grant/group/project/receipt
+        authorization. No object fetch or transfer token is issued. Index propagation
+        may delay discovery. Empty filtered pages can still have a next_cursor.
+        Recipients never appear through the legacy cloud-project listing endpoint.
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: query
+          name: view
+          required: true
+          schema:
+            type: string
+            enum: [shared, owned]
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            default: 25
+            minimum: 1
+            maximum: 100
+          description: Maximum index candidates examined, not a guaranteed result count.
+        - in: query
+          name: cursor
+          schema:
+            type: string
+          description: Signed account- and listing-mode-bound cursor; expires after 15 minutes. Legacy cursors without a mode claim are valid only for Viewer-only listing; mode mismatches return INVALID_CURSOR.
+        - in: query
+          name: include_editor
+          schema:
+            type: boolean
+            default: false
+          description: Single literal true or false. Viewer-only by default; true includes directly granted Editors. Malformed or repeated values are rejected.
+        - in: query
+          name: include_members
+          schema: {type: boolean, default: false}
+          description: Member-aware group summaries. Send one literal true or false. Shared defaults remain Original-only; signed cursors bind this opt-in.
+      responses:
+        '200':
+          description: Safe current project descriptors, private/no-store; no storage locations or credentials.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [cloud_projects, next_cursor]
+                properties:
+                  cloud_projects:
+                    type: array
+                    items:
+                      type: object
+                      required: [project_id, group_id, owner_user_id, role, member_kind, document_revision, document_size_bytes, can_write, owner_profile]
+                      properties:
+                        project_id:
+                          type: string
+                        group_id:
+                          type: string
+                        owner_user_id:
+                          type: string
+                        name:
+                          type: string
+                          description: Canonical published title; unchanged by collision-safe device directory names.
+                        display_name:
+                          type: string
+                          description: Optional family-relative display label for a verified default-named Frozen mix. Does not change its canonical title, revision or bytes.
+                        role:
+                          type: string
+                          enum: [owner, viewer, editor]
+                        member_kind:
+                          type: string
+                          enum: [original, frozen]
+                        document_revision:
+                          type: integer
+                        document_size_bytes:
+                          type: integer
+                        can_write:
+                          type: boolean
+                          enum: [false]
+                        owner_profile:
+                          type: object
+                  next_cursor:
+                    type: string
+                    nullable: true
+        '400':
+          $ref: '#/components/responses/CloudSharingFailure'
+        '401':
+          $ref: '#/components/responses/CloudSharingFailure'
+        '503':
+          $ref: '#/components/responses/CloudSharingFailure'
+  /v1/internal/cloud-project-downloads/authorize:
+    post:
+      summary: Gateway-only read authorization for a verified Original publication
+      description: >-
+        Disabled by default. Requires the gateway service secret and actual
+        native app bearer. Strongly reads the current app session/account and
+        transactionally reads group, project, caller grant and retained completed
+        receipt. No write, quota reservation or recipient paid entitlement.
+        Initialization selects the current receipt; reads remain pinned while
+        rechecking current access. This response is private to the Worker and
+        must never be forwarded wholesale to a client. Body limit is 16384 bytes.
+      security:
+        - bearerAuth: []
+          downloadGatewayKey: []
+      parameters:
+      - in: header
+        name: X-Mixroom-Share-Token
+        required: false
+        schema: {type: string, maxLength: 256}
+        description: Server-only initialize authorization input. Bound reference travels in the transfer token; read requests reauthorize it. Never forwarded to storage.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action:
+                  type: string
+                  enum: [initialize, read]
+                group_id:
+                  type: string
+                  description: Required for initialize.
+                project_id:
+                  type: string
+                  description: Required for initialize.
+                transfer_token:
+                  type: string
+                  maxLength: 8192
+                  description: Required for read; account/receipt-bound token.
+                method:
+                  type: string
+                  enum: [GET, HEAD]
+                  description: Required for read.
+                range:
+                  type: string
+                  nullable: true
+                if_match:
+                  type: string
+                  nullable: true
+                if_range:
+                  type: string
+                  nullable: true
+      responses:
+        '200':
+          description: Manifest or server-only conditional storage authorization
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/CloudDownloadManifest'
+                  - type: object
+                    required: [status, response_headers, upstream_url, upstream_headers, manifest]
+                    properties:
+                      status:
+                        type: integer
+                        enum: [200, 206]
+                      response_headers:
+                        type: object
+                        additionalProperties:
+                          type: string
+                      upstream_url:
+                        type: string
+                        format: uri
+                        description: Server-only GET/HEAD URL valid for 60 seconds. Never expose or log.
+                      upstream_headers:
+                        type: object
+                        additionalProperties:
+                          type: string
+                      manifest:
+                        $ref: '#/components/schemas/CloudDownloadPublication'
+        default:
+          $ref: '#/components/responses/CloudDownloadFailure'
+  /v1/cloud-projects/groups/{group_id}/members/{project_id}/downloads:
+    servers:
+      - url: https://cloud-downloads.invalid
+        description: Separate Worker origin; placeholder only, no production route configured.
+    post:
+      summary: Worker - initialize a revision-pinned Original transfer
+      description: >-
+        One existing personal Original with a verified completed publication.
+        Preparing owner-only; active directly invited Owner/Editor/Viewer reads.
+        Clients cannot select an arbitrary historical receipt. Manifest contains
+        no bucket, object key or raw storage URL. Transfer lasts one hour.
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: group_id
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: project_id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Current verified revision manifest; private, no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CloudDownloadManifest'
+        default:
+          $ref: '#/components/responses/CloudDownloadFailure'
+  /v1/cloud-projects/downloads/content:
+    servers:
+      - url: https://cloud-downloads.invalid
+        description: Separate Worker origin; placeholder only, no production route configured.
+    parameters:
+      - in: header
+        name: If-Match
+        schema:
+          type: string
+        description: Strong validator against the pinned ETag; mismatch returns 412.
+      - in: header
+        name: If-Range
+        schema:
+          type: string
+        description: A mismatch causes a whole pinned-object GET.
+      - in: header
+        name: Range
+        schema:
+          type: string
+        description: GET accepts one closed, open-ended or suffix byte range; HEAD ignores Range.
+    get:
+      summary: Worker - stream the pinned publication with current authorization
+      description: >-
+        App bearer and transfer token are both required on every request/resume.
+        A newer publication cannot change this token's receipt. Revocation blocks
+        subsequent requests; an already-authorized stream may finish. Single
+        ranges only; malformed, unsatisfiable and multipart ranges return 416.
+        No query tokens or upstream URLs. Validate full size and MD5 before
+        associating a local bundle with the manifest revision.
+      security:
+        - bearerAuth: []
+          cloudDownloadToken: []
+      responses:
+        '200':
+          $ref: '#/components/responses/CloudDownloadContent'
+        '206':
+          $ref: '#/components/responses/CloudDownloadContent'
+        default:
+          $ref: '#/components/responses/CloudDownloadFailure'
+    head:
+      summary: Worker - inspect the pinned publication with current authorization
+      description: Same bearer/token authorization and publication checks as GET; no response body.
+      security:
+        - bearerAuth: []
+          cloudDownloadToken: []
+      responses:
+        '200':
+          description: Pinned size, ETag, revision and full-object MD5; private, no-store
+        default:
+          $ref: '#/components/responses/CloudDownloadFailure'
   /v1/feedback:
     post:
       summary: Submit product feedback or a bug report
@@ -1064,7 +2431,430 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
+    downloadGatewayKey:
+      type: apiKey
+      in: header
+      name: X-Mixroom-Download-Gateway-Key
+      description: Server-only secret in Cloudflare Secrets and AWS SSM SecureString.
+    cloudDownloadToken:
+      type: apiKey
+      in: header
+      name: X-Mixroom-Download-Token
+      description: Account-bound one-hour token; never substitutes for current app/session/permissions.
+  responses:
+    CloudSharingFailure:
+      description: >-
+        Structured private/no-store failure: 400 invalid input/unsupported role/cursor,
+        401 expired or revoked app session, 403 owner required, 404 missing group or
+        eligible recipient, 409 readiness/identity/operation conflict, 429 rate limit
+        (Retry-After), or 503 disabled/contention/dependency/uncertain outcome. Retry an
+        uncertain invitation with the same operation ID; do not compensate or regrant.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [code, error]
+            properties:
+              code:
+                type: string
+              error:
+                type: string
+    CloudDownloadContent:
+      description: Exact pinned bytes; 206 also includes Content-Range. Private, no-store; Accept-Ranges bytes.
+      headers:
+        ETag:
+          schema:
+            type: string
+        Content-Length:
+          schema:
+            type: integer
+            format: int64
+        Content-Range:
+          schema:
+            type: string
+        Content-Disposition:
+          schema:
+            type: string
+        X-Mixroom-Revision:
+          schema:
+            type: integer
+        X-Mixroom-Content-MD5:
+          schema:
+            type: string
+          description: Base64 MD5 of the full pinned object, including on a partial response.
+      content:
+        application/octet-stream:
+          schema:
+            type: string
+            format: binary
+    CloudDownloadFailure:
+      description: >-
+        Structured failure: 400 invalid request, 401 app authentication required,
+        403 denied access/invalid transfer/gateway required, 404 missing/deleted
+        project/object, 409 publication not ready, 410 expired transfer,
+        412 object precondition failed, 416 invalid range (Content-Range bytes */size),
+        or 503 disabled/routing change/contention/dependency/metadata failure.
+        Errors remain private/no-store; HEAD omits the body. After streaming
+        begins an incomplete transfer fails rather than replacing the response.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [code, error]
+            properties:
+              code:
+                type: string
+              error:
+                type: string
   schemas:
+    CloudProjectLinkSettings:
+      type: object
+      required:
+      - group_id
+      - owner_user_id
+      - link_version
+      - general_access
+      - enabled
+      - has_link
+      - configured
+      - share_url
+      properties:
+        group_id:
+          type: string
+        owner_user_id:
+          type: string
+        link_version:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+        general_access:
+          type: string
+          enum:
+          - restricted
+          - anyone
+        enabled:
+          type: boolean
+        has_link:
+          type: boolean
+        configured:
+          type: boolean
+        share_url:
+          type: string
+          format: uri
+          nullable: true
+          description: Configured HTTPS destination. Owner response only; raw capability is never stored in backend
+            records.
+        branded_share_url:
+          type: string
+          format: uri
+          description: Optional website handoff URL carrying the same token as share_url. Updated clients validate
+            the configured website origin and prefer this address; older clients retain share_url unchanged.
+    CloudProjectLinkReceipt:
+      allOf:
+      - $ref: '#/components/schemas/CloudProjectLinkSettings'
+      - type: object
+        required:
+        - operation_id
+        - outcome
+        properties:
+          operation_id:
+            type: string
+          outcome:
+            type: string
+            enum:
+            - changed
+            - unchanged
+    CloudLinkReference:
+      type: object
+      additionalProperties: false
+      required:
+      - locator_id
+      - generation
+      properties:
+        locator_id:
+          type: string
+          pattern: ^cloud_project_share_link#[0-9a-f]{64}$
+        generation:
+          type: integer
+          minimum: 1
+    CloudShareLinkResolution:
+      oneOf:
+      - type: object
+        required:
+        - state
+        - cloud_project
+        - link_reference
+        properties:
+          state:
+            type: string
+            enum:
+            - authorized
+          cloud_project:
+            type: object
+            required:
+            - project_id
+            - group_id
+            - owner_user_id
+            - owner_profile
+            - role
+            - member_kind
+            - document_revision
+            - document_upload_session_id
+            description: Safe supported Original descriptor; role owner/viewer/editor (Editor explicitly opted in),
+              can_write remains false.
+          link_reference:
+            $ref: '#/components/schemas/CloudLinkReference'
+      - type: object
+        additionalProperties: false
+        required:
+        - state
+        - group_id
+        - project_id
+        - owner_user_id
+        - owner_profile
+        - requestable
+        - request
+        properties:
+          state:
+            type: string
+            enum:
+            - access_required
+          group_id:
+            type: string
+          project_id:
+            type: string
+          owner_user_id:
+            type: string
+          owner_profile:
+            $ref: '#/components/schemas/CloudAccessPublicProfile'
+          requestable:
+            type: boolean
+            enum:
+            - true
+          request:
+            nullable: true
+            allOf:
+            - $ref: '#/components/schemas/CloudEditRequest'
+    CloudEditRequest:
+      type: object
+      required:
+      - request_id
+      - request_version
+      - request_cycle_id
+      - group_id
+      - owner_user_id
+      - requester
+      - kind
+      - status
+      - created_at
+      - updated_at
+      properties:
+        request_id:
+          type: string
+        request_cycle_id:
+          type: string
+        group_id:
+          type: string
+        owner_user_id:
+          type: string
+        request_version:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+        requester:
+          $ref: '#/components/schemas/CloudAccessPublicProfile'
+        kind:
+          type: string
+          enum:
+          - edit
+          - access
+        granted_role:
+          type: string
+          enum: [viewer, editor]
+        status:
+          type: string
+          enum:
+          - pending
+          - approved
+          - declined
+          - fulfilled
+          - closed
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    CloudEditRequestReceipt:
+      type: object
+      required:
+      - operation_id
+      - group_id
+      - request
+      - outcome
+      - email_event
+      properties:
+        operation_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        group_id:
+          type: string
+        request:
+          $ref: '#/components/schemas/CloudEditRequest'
+        outcome:
+          type: string
+          enum:
+          - requested
+          - already_pending
+          - approved
+          - declined
+        role:
+          type: string
+          enum:
+          - viewer
+          - editor
+        grant_version:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+        email_event:
+          type: object
+          required:
+          - status
+          properties:
+            status:
+              type: string
+              enum:
+              - pending
+              - skipped
+              - not_queued
+            reason:
+              type: string
+              enum:
+              - no_verified_email
+    CloudRoleChangeReceipt:
+      type: object
+      required:
+      - operation_id
+      - access_change_id
+      - group_id
+      - owner_user_id
+      - recipient_user_id
+      - previous_role
+      - role
+      - grant_version
+      - outcome
+      - email_event
+      properties:
+        operation_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        access_change_id:
+          type: string
+        group_id:
+          type: string
+        owner_user_id:
+          type: string
+        recipient_user_id:
+          type: string
+        previous_role:
+          type: string
+          enum:
+          - viewer
+          - editor
+        role:
+          type: string
+          enum:
+          - viewer
+          - editor
+        grant_version:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+        outcome:
+          type: string
+          enum:
+          - changed
+          - already_has_role
+        email_event:
+          type: object
+          required:
+          - status
+          properties:
+            status:
+              type: string
+              enum:
+              - pending
+              - skipped
+              - not_queued
+            reason:
+              type: string
+              enum:
+              - no_verified_email
+    CloudAccessPublicProfile:
+      type: object
+      required: [user_id, username, display_name, available]
+      properties:
+        user_id:
+          type: string
+        username:
+          type: string
+        display_name:
+          type: string
+        avatar_url:
+          type: string
+          maxLength: 2048
+          description: Optional public profile photo URL, including an expiring read URL for an uploaded avatar. Absent for missing/inactive profiles or accounts without an available photo. Display initials when unavailable or loading fails.
+        available:
+          type: boolean
+          description: False for absent/inactive profiles; access remains visible.
+    CloudDownloadPublication:
+      type: object
+      required: [group_id, project_id, owner_user_id, role, revision, size_bytes, content_md5, etag]
+      properties:
+        group_id:
+          type: string
+        project_id:
+          type: string
+        owner_user_id:
+          type: string
+        role:
+          type: string
+          enum: [owner, editor, viewer]
+        member_kind:
+          type: string
+          enum: [original, frozen]
+          description: Verified member kind. Older Original consumers may omit this field.
+        revision:
+          type: integer
+          minimum: 1
+        size_bytes:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 5000000000
+        content_md5:
+          type: string
+          description: Canonical base64 MD5 of the complete object.
+        etag:
+          type: string
+          description: Opaque quoted object validator; do not treat it as a checksum.
+    CloudDownloadManifest:
+      allOf:
+        - $ref: '#/components/schemas/CloudDownloadPublication'
+        - type: object
+          required: [expires_at_epoch, download_path, transfer_token]
+          properties:
+            account_user_id:
+              type: string
+              description: Authenticated requester. Additive; older manifests may omit it.
+            expires_at_epoch:
+              type: integer
+              format: int64
+            download_path:
+              type: string
+              enum: [/v1/cloud-projects/downloads/content]
+            transfer_token:
+              type: string
+              description: Send only in X-Mixroom-Download-Token with a current app bearer.
     ProducerTrainingUploadContract:
       type: object
       required:

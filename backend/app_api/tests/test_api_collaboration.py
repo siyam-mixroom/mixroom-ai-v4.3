@@ -8,6 +8,19 @@ module = importlib.import_module("src.handlers.api_collaboration")
 
 
 class CollaborationApiTests(unittest.TestCase):
+    def test_ready_owner_storage_payload_uses_authoritative_accounting(self):
+        module.repo.personal_cloud_project_usage.return_value = {"used_bytes": 180, "project_count": 1}
+        result = module._cloud_storage_payload("user-1")
+        self.assertEqual(result["used_bytes"], 180)
+        self.assertEqual(result["locations"][0]["used_bytes"], 180)
+        self.assertEqual(result["project_count"], 1)
+
+    def test_ready_owner_preview_replaces_eventually_consistent_admission(self):
+        expected = {"capabilities": {"cloud_projects": True}, "limits": {"storage_gb": "custom"}}
+        module.repo.preview_personal_cloud_project_quota.return_value = expected
+        module.repo.build_user_access_snapshot.side_effect = AssertionError("Quota admission must not use the GSI snapshot")
+        self.assertEqual(module._enforce_cloud_project_quota(user_id="user-1", project_id="cp-1", size_bytes=180), expected)
+
     def setUp(self):
         self.original_repo = module.repo
         self.original_billing_repo = module.billing_repo
@@ -15,6 +28,8 @@ class CollaborationApiTests(unittest.TestCase):
         self.original_extract_user_id = module.extract_user_id_from_event
         self.original_send_auth_email = module.send_auth_email
         module.repo = mock.Mock()
+        module.repo.personal_cloud_project_usage.return_value = None
+        module.repo.preview_personal_cloud_project_quota.return_value = None
         module.billing_repo = mock.Mock()
         module.billing_repo.get_entitlement.return_value = {
             "user_id": "user-1",

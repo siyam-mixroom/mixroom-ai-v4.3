@@ -13,6 +13,7 @@ import 'package:mixroom/helpers/entitlement_service.dart';
 import 'package:mixroom/helpers/feedback_service.dart';
 import 'package:mixroom/helpers/iap_service.dart';
 import 'package:mixroom/helpers/open_mixroom_service.dart';
+import 'package:mixroom/helpers/project_invitation_destination.dart';
 import 'package:mixroom/helpers/project_manager.dart';
 import 'package:mixroom/helpers/remote_announcement_manager.dart';
 import 'package:mixroom/helpers/subscription_limits.dart';
@@ -80,6 +81,9 @@ class _SignedInShellState extends State<SignedInShell> {
   @override
   void initState() {
     super.initState();
+    ProjectInvitationDestinations.instance.addListener(
+      _handleProjectDestination,
+    );
     _desktopVersionStatusFuture = _appUpdatePromptService.getVersionStatus();
     _educationInviteLinkSub = OpenMixroomService.urlStream.listen(
       (url) => unawaited(_handleIncomingEducationInviteUrl(url)),
@@ -87,6 +91,7 @@ class _SignedInShellState extends State<SignedInShell> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _trackSelectedTab();
+      _handleProjectDestination();
       final initialUrl = OpenMixroomService.consumeInitialUrlOnce();
       if (initialUrl != null && initialUrl.isNotEmpty) {
         unawaited(_handleIncomingEducationInviteUrl(initialUrl));
@@ -97,12 +102,20 @@ class _SignedInShellState extends State<SignedInShell> {
 
   @override
   void dispose() {
+    ProjectInvitationDestinations.instance.removeListener(
+      _handleProjectDestination,
+    );
     _educationInviteLinkSub?.cancel();
     _welcomeAppUserService?.removeListener(_handleAppUserChanged);
     super.dispose();
   }
 
   Future<void> _handleIncomingEducationInviteUrl(String url) async {
+    if (IncomingMixroomUrl.parse(url)?.project != null) {
+      OpenMixroomService.clearInitialUrl(url);
+      _handleProjectDestination();
+      return;
+    }
     final token = _educationInviteTokenFromUrl(url);
     if (token == null ||
         token.isEmpty ||
@@ -147,20 +160,16 @@ class _SignedInShellState extends State<SignedInShell> {
   }
 
   String? _educationInviteTokenFromUrl(String input) {
-    final raw = input.trim();
-    if (raw.isEmpty) return null;
-    final uri = Uri.tryParse(raw);
-    if (uri != null) {
-      final invite = uri.queryParameters['invite']?.trim();
-      if (invite != null && invite.isNotEmpty) return invite;
-      final segments = uri.pathSegments;
-      final inviteIndex = segments.indexOf('invites');
-      if (inviteIndex >= 0 && inviteIndex + 1 < segments.length) {
-        final candidate = segments[inviteIndex + 1].trim();
-        if (candidate.isNotEmpty) return candidate;
-      }
+    return IncomingMixroomUrl.parse(input)?.educationToken;
+  }
+
+  void _handleProjectDestination() {
+    if (!mounted ||
+        ProjectInvitationDestinations.instance.pending == null ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
     }
-    return raw.replaceFirst('invite=', '').trim();
+    setState(() => _selectedTab = MixroomMainTab.projects);
   }
 
   void _handleAppUserChanged() {

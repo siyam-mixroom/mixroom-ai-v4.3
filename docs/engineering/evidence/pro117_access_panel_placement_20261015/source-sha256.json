@@ -1,0 +1,7 @@
+{
+  "lib/screens/audio_editor.dart": "727dfcb1191f4f0a11437894b5c106346cc7038aa1fd4f052f68504231f8e87e",
+  "lib/widgets/shared_project_access_banner.dart": "f8a1eb8d40098b08fe3d50350749510b86d8fca07fb870aa6e5170dd35f7baa7",
+  "integration_test/owner_cloud_download_macos_test.dart": "3ed732c49724c0ec98bbfee7e833a0d5b209f5f5062985a7727df8d228f44799",
+  "test/shared_project_access_placement_test.dart": "61849654c4e355ed81fadf118bc7aa1b0556f95f5f08ae98ec447f9b21bf3890",
+  "tool/shared_cloud_app_test_files.txt": "2bf6099b9eb486673a6d93e6f0eb031ee6927cd70d483ddc1ce4bcabed6dd8f0"
+}

@@ -1,0 +1,71 @@
+{
+  "date": "2026-10-15",
+  "app": {
+    "passed": 1232,
+    "failed": 0,
+    "skipped": 0,
+    "real_delivery_cases_included": 11,
+    "suites": 71
+  },
+  "backend_focused": {
+    "passed": 350
+  },
+  "actual_dynamodb": {
+    "passed": 199,
+    "failed": 0,
+    "skipped": 0,
+    "blocked_historical_replays": [
+      "test_cloud_access_dynamodb.AccessManagementDynamoDBTests.test_previous_protected_backend_preserves_removed_reinvited_and_receipted_records",
+      "test_cloud_sharing_dynamodb.CloudSharingDynamoDBTests.test_previous_protected_backend_retains_invites_pending_events_and_uploads"
+    ]
+  },
+  "storage_sdk": {
+    "passed": 2,
+    "included_in_201_integration_total": true
+  },
+  "worker": {
+    "passed": 21,
+    "skipped": 0
+  },
+  "runner": {
+    "passed": 4
+  },
+  "infrastructure": {
+    "passed": 10
+  },
+  "backend_wide": {
+    "executed": 839,
+    "passed": 838,
+    "known_failure": "test_toss_same_plan_legacy_one_time_renewal_starts_billing_checkout: expected 200, actual 404"
+  },
+  "sam": "valid with lint",
+  "worker_build": "dry-run passed; no deployment",
+  "openapi": {
+    "baseline_findings": 8,
+    "candidate_findings": 8,
+    "new_findings": 0
+  },
+  "analysis": {
+    "inherited_findings": 193,
+    "new_findings": 0,
+    "errors": 0
+  },
+  "documentation": "passed",
+  "whitespace": "passed",
+  "runtime_changes_this_final_review": false,
+  "new_test_fixes": [
+    "Load bundled fonts for narrow sharing layouts",
+    "Await Recent UI state rather than a fixed filesystem wait"
+  ],
+  "reused": "Prior scoped macOS native/Auto/protected reader and visual evidence; no new native/device acceptance claimed",
+  "production_mutations_this_review": false,
+  "credential_scan": "No configured secret/token patterns found in reviewed text; local credentials/configuration/artifacts excluded",
+  "remaining_gates": [
+    "Two unavailable exact historical rollback artifacts",
+    "Exact released-client binary compatibility",
+    "Complete supported physical mobile acceptance",
+    "Latest loaded native access-panel preview",
+    "Live provider/IAM/release checks",
+    "Peer review"
+  ]
+}

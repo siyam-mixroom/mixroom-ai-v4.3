@@ -1,0 +1,35 @@
+00:00 +0: loading <repo>/test/editor_cloud_publication_test.dart
+00:00 +0: verified newer Editor import retires an uninitialized stale intent
+00:00 +1: verified clean Editor cache skips initialization without JSON synced fields
+00:00 +2: Editor Auto publishes asset-only changes then skips unchanged checkpoints
+00:00 +3: JSON baseline cannot suppress an actual Editor draft publication
+00:00 +4: Editor Auto gate does not disable manual publication
+00:00 +5: closed Auto intent remains fixed until explicit recovery retires it
+00:00 +6: nonblocking Owner sharing does not relax Editor plugin-audio publication checks
+00:00 +7: Editor publishes Owner-owned content and advances registry without clearing private history
+00:00 +8: content and asset edits during upload remain dirty; no follow-up publication
+00:00 +9: consecutive manual saves use newly accepted base
+00:00 +10: lost completion response resolves the same operation once
+00:00 +11: observed downgrade after successful save stays Viewer while baseline advances
+00:00 +12: later publication remains known while acknowledging the winning snapshot
+00:00 +13: revoked access preserves private work and initiates no upload
+00:00 +14: newer current publication does not silently change the draft base
+00:00 +15: disabled Editor gate does not create an intent or issue network writes
+00:00 +16: post-commit access transport failure cannot cancel winning receipt acknowledgement
+00:00 +17: session replacement during post-commit refresh retains the receipt without late acknowledgement
+00:00 +18: explicit cancellation propagates to post-commit access refresh
+00:00 +19: malformed uploader receipt never advances local provenance
+00:00 +20: cloud commit survives changed local binding; disabled recovery reads the winning receipt
+00:00 +21: publication bookkeeping crash boundary 2 retains draft and private history
+00:00 +22: publication bookkeeping crash boundary 3 retains draft and private history
+00:00 +23: publication bookkeeping crash boundary 4 retains draft and private history
+00:00 +24: publication bookkeeping crash boundary 5 retains draft and private history
+00:00 +25: publication bookkeeping crash boundary 6 retains draft and private history
+00:00 +26: permission loss stays retained even when private recovery fails
+00:00 +27: retryable authorization failure leaves draft access and provenance unchanged
+00:00 +28: recovery of a closed attempt still records current permission loss
+00:00 +29: queued stale device saves preserve the accepted publication and newer draft
+00:00 +30: leaving before durable preparation makes no upload or retained intent
+00:00 +31: account replacement stops a pending Editor save and same-account recovery reuses it
+00:00 +32: stale optional compatibility files do not leave published draft dirty
+00:00 +33: All tests passed!

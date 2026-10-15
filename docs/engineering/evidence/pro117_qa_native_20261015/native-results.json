@@ -1,0 +1,23 @@
+[
+  {
+    "attempt": 1,
+    "native_exit": 1,
+    "completed": false,
+    "normal_build_exit": 0,
+    "cleanup_error": null
+  },
+  {
+    "attempt": 2,
+    "native_exit": 1,
+    "completed": false,
+    "normal_build_exit": 0,
+    "cleanup_error": null
+  },
+  {
+    "attempt": 3,
+    "native_exit": 1,
+    "completed": false,
+    "normal_build_exit": 0,
+    "cleanup_error": null
+  }
+]

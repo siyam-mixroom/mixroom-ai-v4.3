@@ -1,0 +1,53 @@
+00:00 +0: loading <repo>/test/shared_project_access_placement_test.dart
+00:00 +0: <repo>/test/shared_project_access_banner_test.dart: Frozen recovery action and retained-error status wrap at width 320.0 scale 1.0
+00:00 +1: <repo>/test/shared_project_access_placement_test.dart: Viewer AI-slot dock clears notices at 320.0 / 1.0
+00:00 +2: <repo>/test/shared_project_access_placement_test.dart: Viewer AI-slot dock clears notices at 320.0 / 1.0
+00:00 +3: <repo>/test/shared_project_access_placement_test.dart: Viewer AI-slot dock clears notices at 320.0 / 1.0
+00:00 +4: <repo>/test/shared_project_access_banner_test.dart: Frozen recovery action and retained-error status wrap at width 320.0 scale 1.6
+00:00 +5: <repo>/test/shared_project_access_placement_test.dart: Viewer AI-slot dock clears notices at 320.0 / 2.0
+00:00 +6: <repo>/test/shared_project_access_banner_test.dart: Frozen recovery action and retained-error status wrap at width 768.0 scale 1.6
+00:00 +7: <repo>/test/shared_project_access_placement_test.dart: Viewer AI-slot dock clears notices at 768.0 / 1.0
+00:00 +8: <repo>/test/shared_project_access_banner_test.dart: Frozen recovery action and retained-error status wrap at width 1280.0 scale 1.6
+00:00 +9: <repo>/test/shared_project_notice_layout_test.dart: opening notice clears access banner: 320.0, editor=false
+00:01 +10: <repo>/test/shared_project_notice_layout_test.dart: opening notice clears access banner: 320.0, editor=false
+00:01 +11: <repo>/test/shared_project_notice_layout_test.dart: opening notice clears access banner: 320.0, editor=false
+00:01 +12: <repo>/test/shared_project_notice_layout_test.dart: opening notice clears access banner: 320.0, editor=false
+00:01 +13: <repo>/test/shared_project_notice_layout_test.dart: opening notice clears access banner: 320.0, editor=false
+00:01 +14: <repo>/test/shared_project_notice_layout_test.dart: opening notice clears access banner: 320.0, editor=false
+00:01 +15: <repo>/test/shared_project_notice_layout_test.dart: opening notice clears access banner: 320.0, editor=false
+00:01 +16: <repo>/test/shared_project_notice_layout_test.dart: opening notice clears access banner: 320.0, editor=false
+00:01 +17: <repo>/test/shared_project_notice_layout_test.dart: opening notice clears access banner: 320.0, editor=false
+00:01 +18: <repo>/test/shared_project_notice_layout_test.dart: opening notice clears access banner: 320.0, editor=false
+00:01 +19: <repo>/test/shared_project_notice_layout_test.dart: opening notice clears access banner: 320.0, editor=false
+00:01 +20: <repo>/test/shared_project_notice_layout_test.dart: opening notice clears access banner: 320.0, editor=false
+00:01 +21: <repo>/test/shared_project_notice_layout_test.dart: opening notice clears access banner: 320.0, editor=false
+00:01 +22: <repo>/test/shared_project_notice_layout_test.dart: opening notice clears access banner: 320.0, editor=false
+00:01 +23: <repo>/test/shared_project_notice_layout_test.dart: opening notice clears access banner: 320.0, editor=false
+00:01 +24: <repo>/test/shared_project_notice_layout_test.dart: opening notice clears access banner: 320.0, editor=false
+00:01 +25: <repo>/test/shared_project_notice_layout_test.dart: opening notice clears access banner: 320.0, editor=false
+00:01 +26: <repo>/test/shared_project_notice_layout_test.dart: opening notice clears access banner: 320.0, editor=false
+00:01 +27: <repo>/test/shared_project_notice_layout_test.dart: opening notice clears access banner: 320.0, editor=false
+00:01 +28: <repo>/test/shared_project_notice_layout_test.dart: opening notice clears access banner: 320.0, editor=false
+00:01 +29: <repo>/test/shared_project_notice_layout_test.dart: opening notice clears access banner: 320.0, editor=false
+00:01 +30: <repo>/test/shared_project_notice_layout_test.dart: opening notice clears access banner: 320.0, editor=false
+00:01 +31: <repo>/test/shared_project_notice_layout_test.dart: opening notice clears access banner: 320.0, editor=false
+00:01 +32: <repo>/test/shared_project_notice_layout_test.dart: opening notice clears access banner: 320.0, editor=false
+00:01 +33: <repo>/test/shared_project_access_banner_test.dart: role, status and actions remain readable at width 320.0
+00:01 +34: <repo>/test/shared_project_access_banner_test.dart: role, status and actions remain readable at width 320.0
+00:01 +35: <repo>/test/shared_project_access_banner_test.dart: role, status and actions remain readable at width 320.0
+00:01 +36: <repo>/test/shared_project_access_banner_test.dart: role, status and actions remain readable at width 320.0
+00:01 +37: <repo>/test/shared_project_access_banner_test.dart: role, status and actions remain readable at width 320.0
+00:01 +38: <repo>/test/shared_project_access_banner_test.dart: role, status and actions remain readable at width 320.0
+00:01 +39: <repo>/test/shared_project_access_banner_test.dart: role, status and actions remain readable at width 320.0
+00:01 +40: <repo>/test/shared_project_access_banner_test.dart: role, status and actions remain readable at width 320.0
+00:01 +41: <repo>/test/shared_project_access_banner_test.dart: role, status and actions remain readable at width 320.0
+00:01 +42: <repo>/test/shared_project_access_banner_test.dart: role, status and actions remain readable at width 320.0
+00:02 +43: <repo>/test/shared_project_access_banner_test.dart: role, status and actions remain readable at width 320.0
+00:02 +44: <repo>/test/shared_project_access_banner_test.dart: role, status and actions remain readable at width 320.0
+00:02 +45: <repo>/test/shared_project_access_banner_test.dart: role, status and actions remain readable at width 320.0
+00:02 +46: <repo>/test/shared_project_access_placement_test.dart: Editor settings first section wraps at 1280.0 / en
+00:02 +47: <repo>/test/shared_project_access_banner_test.dart: role, status and actions remain readable at width 768.0
+00:02 +48: <repo>/test/shared_project_access_banner_test.dart: role, status and actions remain readable at width 768.0
+00:02 +49: <repo>/test/shared_project_access_banner_test.dart: role, status and actions remain readable at width 768.0
+00:03 +50: <repo>/test/shared_project_access_banner_test.dart: role, status and actions remain readable at width 1280.0
+00:03 +51: All tests passed!

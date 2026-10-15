@@ -1,0 +1,14 @@
+{
+  "focused_tests_passed": 51,
+  "new_test_cases_included": 15,
+  "japanese_render_replay_passed": 3,
+  "japanese_replay_overlaps_focused_tests": true,
+  "analysis_findings": 188,
+  "added_analysis_findings": 0,
+  "analysis_errors": 0,
+  "simulator_hot_reload": "succeeded",
+  "simulator_daw_preview": "blocked: engine_initialization/input_open before project load",
+  "physical_mobile_runtime": "not executed",
+  "macos_native_journey": "not executed for this presentation-only change",
+  "whitespace": "passed"
+}

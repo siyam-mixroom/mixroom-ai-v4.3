@@ -1,0 +1,106 @@
+{
+  "completed": true,
+  "runner": {
+    "native_exit": 0,
+    "native_process_exit": 0,
+    "native_report_completed": true,
+    "isolated_services": true,
+    "foreground_activations": 3,
+    "native_restarts": 0,
+    "ordinary_build_exit": 0
+  },
+  "steps": [
+    {
+      "name": "app-owner-explicit-preparation-ready"
+    },
+    {
+      "name": "app-owner-publication-and-invitation"
+    },
+    {
+      "name": "app-published-viewer-native-playback",
+      "transport_delta": 0.5804988662131523,
+      "peak": 0.01999206468462944,
+      "callback_delta": 62
+    },
+    {
+      "name": "tempo-numeric-entry-1"
+    },
+    {
+      "name": "tempo-applied-1"
+    },
+    {
+      "name": "app-owner-manual-publication"
+    },
+    {
+      "name": "app-owner-updated-viewer-playback",
+      "transport_delta": 0.5572789115646262,
+      "peak": 0.01999223232269287,
+      "callback_delta": 60
+    },
+    {
+      "name": "tempo-numeric-entry-2"
+    },
+    {
+      "name": "tempo-applied-2"
+    },
+    {
+      "name": "app-owner-auto-exit-publication"
+    },
+    {
+      "name": "tempo-numeric-entry-3"
+    },
+    {
+      "name": "tempo-applied-3"
+    },
+    {
+      "name": "app-publication-viewer-independent-copy"
+    },
+    {
+      "name": "app-publication-edit-during-upload-preserved"
+    },
+    {
+      "name": "app-publication-uncertain-restart-receipt-recovery"
+    },
+    {
+      "name": "app-publication-stale-base-preserved"
+    },
+    {
+      "name": "app-publication-disable-restore-recovery",
+      "publication_count": 6,
+      "duplicate_recipient_caches": false
+    }
+  ],
+  "verified_downloads": [
+    {
+      "account": "recipient",
+      "group": "cp-1",
+      "project": "cp-1",
+      "revision": 5,
+      "size": 11498,
+      "content_md5": "o72o7UQ/qy7MnAu7JtEiYw==",
+      "checksum_and_size_match": true
+    },
+    {
+      "account": "recipient",
+      "group": "cp-1",
+      "project": "cp-1",
+      "revision": 6,
+      "size": 12397,
+      "content_md5": "NUys3A2ev0fDsHRgFGmKFQ==",
+      "checksum_and_size_match": true
+    },
+    {
+      "account": "recipient",
+      "group": "cp-1",
+      "project": "cp-1",
+      "revision": 7,
+      "size": 12438,
+      "content_md5": "ss1nd8PvHVYLIF6g4cTxlw==",
+      "checksum_and_size_match": true
+    }
+  ],
+  "limitations": [
+    "Local auth/storage fixtures; actual DynamoDB transactions, Worker and JUCE.",
+    "No audible listening claim, installed third-party plugin verification, live provider/IAM, deployment, or other-platform proof."
+  ]
+}

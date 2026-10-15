@@ -192,17 +192,21 @@ class BillingRepository:
         )
         self._entitlements.put_item(Item=payload)
 
-    def get_entitlement(self, user_id: str) -> Optional[Dict[str, Any]]:
-        item = self._entitlements.get_item(Key={"user_id": user_id}).get("Item")
+    def get_entitlement(self, user_id: str, *, consistent_read: bool = False) -> Optional[Dict[str, Any]]:
+        item = self._entitlements.get_item(Key={"user_id": user_id},
+            **({"ConsistentRead": True} if consistent_read else {})).get("Item")
         return item
 
     def delete_entitlement(self, user_id: str) -> None:
         self._entitlements.delete_item(Key={"user_id": user_id})
 
-    def get_user_profile(self, user_id: str) -> Optional[Dict[str, Any]]:
+    def get_user_profile(self, user_id: str, *, consistent_read: bool = False) -> Optional[Dict[str, Any]]:
         if self._users is None:
+            if consistent_read:
+                raise RuntimeError("USERS_TABLE is not configured.")
             return None
-        item = self._users.get_item(Key={"user_id": user_id}).get("Item")
+        item = self._users.get_item(Key={"user_id": user_id},
+            **({"ConsistentRead": True} if consistent_read else {})).get("Item")
         return item
 
     def get_user_profile_by_email(self, email_lc: str) -> Optional[Dict[str, Any]]:
@@ -244,11 +248,14 @@ class BillingRepository:
         items = result.get("Items", [])
         return [item for item in items if isinstance(item, dict)]
 
-    def get_username_claim(self, username_lc: str) -> Optional[Dict[str, Any]]:
+    def get_username_claim(self, username_lc: str, *, consistent_read: bool = False) -> Optional[Dict[str, Any]]:
         normalized = str(username_lc or "").strip().lower()
         if not normalized or self._username_claims is None:
+            if consistent_read:
+                raise RuntimeError("USERNAME_CLAIMS_TABLE is not configured.")
             return None
-        return self._username_claims.get_item(Key={"username_lc": normalized}).get("Item")
+        return self._username_claims.get_item(Key={"username_lc": normalized},
+            **({"ConsistentRead": True} if consistent_read else {})).get("Item")
 
     def get_user_profile_by_username(self, username_lc: str) -> Optional[Dict[str, Any]]:
         claim = self.get_username_claim(username_lc)
@@ -264,10 +271,13 @@ class BillingRepository:
             return
         self._users.delete_item(Key={"user_id": user_id})
 
-    def get_auth_account(self, user_id: str) -> Optional[Dict[str, Any]]:
+    def get_auth_account(self, user_id: str, *, consistent_read: bool = False) -> Optional[Dict[str, Any]]:
         if self._auth_accounts is None:
+            if consistent_read:
+                raise RuntimeError("AUTH_ACCOUNTS_TABLE is not configured.")
             return None
-        item = self._auth_accounts.get_item(Key={"user_id": user_id}).get("Item")
+        item = self._auth_accounts.get_item(Key={"user_id": user_id},
+            **({"ConsistentRead": True} if consistent_read else {})).get("Item")
         return item if isinstance(item, dict) else None
 
     def get_auth_account_by_email(self, email_lc: str) -> Optional[Dict[str, Any]]:
@@ -298,15 +308,54 @@ class BillingRepository:
         payload.setdefault("updated_at", _utc_now_iso())
         self._auth_accounts.put_item(Item=payload)
 
+    def create_auth_account_with_cloud_quota(self, record: Dict[str, Any]) -> None:
+        """Create only a freshly generated identity, with unused Owner accounting.
+
+        Existing and migrated identities must use put_auth_account and explicit
+        quota reconciliation. Neither transaction item can replace existing data.
+        """
+        if self._auth_accounts is None or not config.COLLABORATION_TABLE:
+            raise RuntimeError("Account and cloud accounting tables must be configured.")
+        payload = dict(record)
+        user_id = payload.get("user_id")
+        if not isinstance(user_id, str) or not user_id or user_id != user_id.strip():
+            raise ValueError("Invalid fresh account identity.")
+        payload.setdefault("updated_at", _utc_now_iso())
+        quota = {
+            "entity_id": "cloud_project_quota#" + user_id,
+            "entity_type": "cloud_project_quota",
+            "owner_user_id": user_id,
+            "ready": True,
+            "mutation_version": 0,
+            "project_count": 0,
+            "published_bytes": 0,
+            "reserved_bytes": 0,
+            "updated_at": payload["updated_at"],
+        }
+        operations = [{"Put": {
+            "TableName": self._auth_accounts.name,
+            "Item": {key: self._serializer.serialize(value) for key, value in payload.items()},
+            "ConditionExpression": "attribute_not_exists(user_id)",
+        }}, {"Put": {
+            "TableName": config.COLLABORATION_TABLE,
+            "Item": {key: self._serializer.serialize(value) for key, value in quota.items()},
+            "ConditionExpression": "attribute_not_exists(entity_id)",
+        }}]
+        request_id = hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode()).hexdigest()[:36]
+        self._ddb_client.transact_write_items(TransactItems=operations, ClientRequestToken=request_id)
+
     def delete_auth_account(self, user_id: str) -> None:
         if self._auth_accounts is None:
             return
         self._auth_accounts.delete_item(Key={"user_id": user_id})
 
-    def get_auth_session(self, session_id: str) -> Optional[Dict[str, Any]]:
+    def get_auth_session(self, session_id: str, *, consistent_read: bool = False) -> Optional[Dict[str, Any]]:
         if self._auth_sessions is None:
+            if consistent_read:
+                raise RuntimeError("AUTH_SESSIONS_TABLE is not configured.")
             return None
-        item = self._auth_sessions.get_item(Key={"session_id": session_id}).get("Item")
+        item = self._auth_sessions.get_item(Key={"session_id": session_id},
+            **({"ConsistentRead": True} if consistent_read else {})).get("Item")
         return item if isinstance(item, dict) else None
 
     def put_auth_session(self, record: Dict[str, Any]) -> None:

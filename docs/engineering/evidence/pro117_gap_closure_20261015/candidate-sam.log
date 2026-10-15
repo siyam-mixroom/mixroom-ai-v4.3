@@ -1,0 +1,2 @@
+[[W2001: Check if Parameters are Used] (Parameter StibeeAccessToken not used.) matched 63, [W2001: Check if Parameters are Used] (Parameter PostHogPersonalApiKey not used.) matched 230, [W2001: Check if Parameters are Used] (Parameter StibeeWebhookSharedSecret not used.) matched 391, [W2001: Check if Parameters are Used] (Parameter PostmarkServerToken not used.) matched 457]
+Error: Linting failed. At least one linting rule was matched to the provided template.

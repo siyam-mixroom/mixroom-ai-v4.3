@@ -25,6 +25,31 @@ Widget harness(
 );
 
 void main() {
+  testWidgets(
+    'read-only inspector actions ignore taps and re-enable for editing',
+    (tester) async {
+      var calls = 0;
+      for (final canEdit in [false, true, false]) {
+        await tester.pumpWidget(
+          harness(
+            EditorPanelAction(
+              label: 'Reverse',
+              onTap: canEdit ? () => calls++ : null,
+              child: const Text('Reverse'),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final button = tester.widget<GlassButton>(find.byType(GlassButton));
+        expect(button.enabled, canEdit);
+        final before = calls;
+        await tester.tap(find.text('Reverse'), warnIfMissed: false);
+        await tester.pumpAndSettle();
+        expect(calls, before + (canEdit ? 1 : 0));
+        expect(tester.takeException(), isNull);
+      }
+    },
+  );
   for (final width in [180.0, 280.0]) {
     for (final scale in [1.0, 2.0]) {
       testWidgets(

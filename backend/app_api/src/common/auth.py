@@ -171,7 +171,15 @@ def json_response(
     }
 
 
-def _verify_native_session_claims(token: str) -> Dict[str, Any]:
+def verify_app_bearer(header: str) -> Dict[str, Any]:
+    """Verify an actual bearer, with authoritative reads and no auth cleanup writes."""
+    parts = str(header or "").split()
+    if len(parts) != 2 or parts[0].lower() != "bearer" or len(parts[1]) > 8192 or not parts[1].isascii():
+        raise AppAuthTokenError("Missing app bearer token.")
+    return _verify_native_session_claims(parts[1], read_only=True)
+
+
+def _verify_native_session_claims(token: str, *, read_only: bool = False) -> Dict[str, Any]:
     payload = verify_token(token)
     if not isinstance(payload, dict):
         raise AppAuthTokenError("Token payload is invalid.")
@@ -183,12 +191,14 @@ def _verify_native_session_claims(token: str) -> Dict[str, Any]:
     if not user_id or not session_id:
         raise AppAuthTokenError("Token session is invalid.")
 
-    session = _repo.get_auth_session(session_id)
+    session = _repo.get_auth_session(session_id, consistent_read=True) if read_only else _repo.get_auth_session(session_id)
     if not session:
         raise AppAuthTokenError("Session no longer exists.")
     if str(session.get("user_id") or "").strip() != user_id:
         raise AppAuthTokenError("Session user is invalid.")
-    if not _repo.get_auth_account(user_id):
-        _repo.delete_auth_session(session_id)
+    account = _repo.get_auth_account(user_id, consistent_read=True) if read_only else _repo.get_auth_account(user_id)
+    if not account:
+        if not read_only:
+            _repo.delete_auth_session(session_id)
         raise AppAuthTokenError("Account no longer exists.")
     return payload

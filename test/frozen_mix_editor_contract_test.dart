@@ -185,7 +185,7 @@ void main() {
   test('manual save and back never write a listen-only mix', () {
     final save = _methodBody(
       editor,
-      'Future<void> _saveProject({bool showSnackBar = true}) async',
+      'Future<void> _saveProject({bool showSnackBar = true, bool propagateFailure = false}) async',
     );
     expect(save, isNot(contains('writeCompatibleProjection')));
     // Dirty listen-only -> ask for a Frozen mix; clean -> just tell the user.

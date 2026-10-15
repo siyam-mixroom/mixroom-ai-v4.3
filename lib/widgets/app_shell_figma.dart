@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui';
 
 import 'package:flutter/foundation.dart';
@@ -677,6 +678,12 @@ const kMixroomFeedbackTint = Color.fromRGBO(244, 244, 244, 0.30);
 const kMixroomFeedbackNeutralTint = Color.fromRGBO(244, 244, 244, 0.12);
 const kMixroomFeedbackPrimaryTint = Color.fromRGBO(0, 149, 255, 0.60);
 const kMixroomFeedbackDangerTint = Color.fromRGBO(196, 74, 74, 0.60);
+// Button padding centers the font's natural line box. Body-copy leading should
+// separate wrapped lines without shifting the first/last line inside a pill.
+const kMixroomActionTextHeightBehavior = TextHeightBehavior(
+  applyHeightToFirstAscent: false,
+  applyHeightToLastDescent: false,
+);
 const kMixroomFeedbackBodyStyle = TextStyle(
   fontFamily: 'Pretendard',
   color: Color.fromRGBO(244, 244, 244, 0.82),
@@ -747,13 +754,14 @@ class MixroomFeedbackAction extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
           child: DefaultTextStyle(
             textAlign: TextAlign.center,
+            textHeightBehavior: kMixroomActionTextHeightBehavior,
             style: const TextStyle(
               fontFamily: 'Pretendard',
               color: Color(0xFFF4F4F4),
               fontSize: 15,
               fontWeight: FontWeight.w600,
             ),
-            child: child,
+            child: Center(widthFactor: 1, heightFactor: 1, child: child),
           ),
         ),
       ),
@@ -1047,6 +1055,9 @@ class MixroomShellSegmentedControl<T> extends StatelessWidget {
     required this.labelBuilder,
     required this.onChanged,
     this.liquidGlass = false,
+    this.wrapLabels = false,
+    this.wrappedLabelFontSize = 14,
+    this.wrappedLabelMaxLines = 2,
   });
 
   final T value;
@@ -1055,6 +1066,11 @@ class MixroomShellSegmentedControl<T> extends StatelessWidget {
   final ValueChanged<T> onChanged;
   final bool liquidGlass;
 
+  /// Allow the glass labels to wrap and grow with the system text size.
+  final bool wrapLabels;
+  final double wrappedLabelFontSize;
+  final int wrappedLabelMaxLines;
+
   @override
   Widget build(BuildContext context) =>
       EditorWindowDragExclusion(child: _buildControl(context));
@@ -1062,78 +1078,169 @@ class MixroomShellSegmentedControl<T> extends StatelessWidget {
   Widget _buildControl(BuildContext context) {
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
     final selectedIndex = options.indexOf(value).clamp(0, options.length - 1);
-    if (liquidGlass) {
-      return Stack(
-        clipBehavior: Clip.none,
-        children: [
-          Positioned.fill(
-            child: IgnorePointer(
-              child: GlassContainer(
-                useOwnLayer: true,
-                quality: GlassQuality.standard,
-                clipBehavior: Clip.antiAlias,
-                shape: const LiquidRoundedRectangle(borderRadius: 24),
-                settings: _kMixroomShellStandardGlassSettings.copyWith(
-                  glassColor: const Color.fromRGBO(244, 244, 244, 0.20),
+    Widget buildGlassControl(double height, {double? verticalWidth}) {
+      return SizedBox(
+        height: height,
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Positioned.fill(
+              child: IgnorePointer(
+                child: GlassContainer(
+                  useOwnLayer: true,
+                  quality: GlassQuality.standard,
+                  clipBehavior: Clip.antiAlias,
+                  shape: const LiquidRoundedRectangle(borderRadius: 24),
+                  settings: _kMixroomShellStandardGlassSettings.copyWith(
+                    glassColor: const Color.fromRGBO(244, 244, 244, 0.20),
+                  ),
+                  child: const SizedBox.expand(),
                 ),
-                child: const SizedBox.expand(),
               ),
             ),
-          ),
-          if (options.length == 1)
-            Semantics(
-              selected: true,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 48),
-                child: Center(
-                  heightFactor: 1,
-                  child: Text(
-                    labelBuilder(options.single),
-                    style: const TextStyle(
-                      fontFamily: 'Pretendard',
-                      color: Color.fromRGBO(244, 244, 244, 0.98),
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
+            if (options.length == 1)
+              Semantics(
+                selected: true,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(minHeight: height),
+                  child: Center(
+                    heightFactor: 1,
+                    child: Text(
+                      labelBuilder(options.single),
+                      style: TextStyle(
+                        fontFamily: 'Pretendard',
+                        color: const Color.fromRGBO(244, 244, 244, 0.98),
+                        fontSize: wrapLabels ? wrappedLabelFontSize : 14,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
                 ),
+              )
+            else
+              GlassSegmentedControl(
+                segments: [
+                  for (final option in options)
+                    wrapLabels
+                        ? GlassSegment(
+                            id: option,
+                            semanticLabel: labelBuilder(option),
+                            icon: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 4,
+                              ),
+                              child: Text(
+                                labelBuilder(option),
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontFamily: 'Pretendard',
+                                  fontSize: wrappedLabelFontSize,
+                                  height: 1.25,
+                                  letterSpacing: 0,
+                                  fontWeight: option == value
+                                      ? FontWeight.w600
+                                      : FontWeight.w400,
+                                  color: Color.fromRGBO(
+                                    244,
+                                    244,
+                                    244,
+                                    option == value ? 0.98 : 0.50,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          )
+                        : GlassSegment(label: labelBuilder(option)),
+                ],
+                selectedIndex: selectedIndex,
+                onSegmentSelected: (index) {
+                  if (index == selectedIndex) return;
+                  HapticFeedback.selectionClick();
+                  onChanged(options[index]);
+                },
+                height: verticalWidth ?? height,
+                direction: verticalWidth == null
+                    ? Axis.horizontal
+                    : Axis.vertical,
+                borderRadius: 24,
+                padding: const EdgeInsets.all(2),
+                selectedTextStyle: const TextStyle(
+                  fontFamily: 'Pretendard',
+                  color: Color.fromRGBO(244, 244, 244, 0.98),
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                ),
+                unselectedTextStyle: const TextStyle(
+                  fontFamily: 'Pretendard',
+                  color: Color.fromRGBO(244, 244, 244, 0.50),
+                  fontSize: 14,
+                  fontWeight: FontWeight.w400,
+                ),
+                backgroundColor: Colors.transparent,
+                quality: GlassQuality.standard,
+                useOwnLayer: true,
+                interactionBehavior: reduceMotion
+                    ? GlassInteractionBehavior.none
+                    : GlassInteractionBehavior.full,
               ),
-            )
-          else
-            GlassSegmentedControl(
-              segments: [
-                for (final option in options)
-                  GlassSegment(label: labelBuilder(option)),
-              ],
-              selectedIndex: selectedIndex,
-              onSegmentSelected: (index) {
-                if (index == selectedIndex) return;
-                HapticFeedback.selectionClick();
-                onChanged(options[index]);
-              },
-              height: 48,
-              borderRadius: 24,
-              padding: const EdgeInsets.all(2),
-              selectedTextStyle: const TextStyle(
-                fontFamily: 'Pretendard',
-                color: Color.fromRGBO(244, 244, 244, 0.98),
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
-              ),
-              unselectedTextStyle: const TextStyle(
-                fontFamily: 'Pretendard',
-                color: Color.fromRGBO(244, 244, 244, 0.50),
-                fontSize: 14,
-                fontWeight: FontWeight.w400,
-              ),
-              backgroundColor: Colors.transparent,
-              quality: GlassQuality.standard,
-              useOwnLayer: true,
-              interactionBehavior: reduceMotion
-                  ? GlassInteractionBehavior.none
-                  : GlassInteractionBehavior.full,
-            ),
-        ],
+          ],
+        ),
+      );
+    }
+
+    if (liquidGlass) {
+      if (!wrapLabels) return buildGlassControl(48);
+      return LayoutBuilder(
+        builder: (context, constraints) {
+          TextPainter measure(T option, double width, {int? maxLines, String? word}) =>
+              TextPainter(
+                text: TextSpan(
+                  text: word ?? labelBuilder(option),
+                  style: TextStyle(
+                    fontFamily: 'Pretendard',
+                    fontSize: wrappedLabelFontSize,
+                    height: 1.25,
+                    letterSpacing: 0,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                textDirection: Directionality.of(context),
+                textAlign: TextAlign.center,
+                textScaler: MediaQuery.textScalerOf(context),
+                maxLines: maxLines,
+              )..layout(maxWidth: math.max(1, width));
+          final cellWidth = (constraints.maxWidth - 4) / options.length - 8;
+          var height = 48.0, vertical = false;
+          for (final option in options) {
+            final text = measure(option, cellWidth, maxLines: wrappedLabelMaxLines);
+            vertical |= text.didExceedMaxLines;
+            height = math.max(height, text.height + 16);
+            text.dispose();
+            // Latin words should remain intact; CJK labels retain their normal
+            // character wrapping. Use the existing accessible full-width rows
+            // if a word would otherwise split across narrow segment columns.
+            for (final word in RegExp(r'[A-Za-z]+').allMatches(labelBuilder(option))) {
+              final measured = measure(option, cellWidth, maxLines: 1, word: word.group(0));
+              vertical |= measured.didExceedMaxLines;
+              measured.dispose();
+            }
+          }
+          // At accessibility sizes, full-width rows keep words readable instead
+          // of fragmenting each label into a tall, narrow column.
+          if (vertical) {
+            height = 48;
+            for (final option in options) {
+              final text = measure(option, constraints.maxWidth - 12);
+              height = math.max(height, text.height + 16);
+              text.dispose();
+            }
+            return buildGlassControl(
+              height * options.length + 4,
+              verticalWidth: constraints.maxWidth,
+            );
+          }
+          return buildGlassControl(height);
+        },
       );
     }
 

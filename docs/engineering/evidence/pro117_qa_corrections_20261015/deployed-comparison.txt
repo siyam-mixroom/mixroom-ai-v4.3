@@ -1,0 +1,9 @@
+Source-only comparison authorized by the user. No production logs or records read.
+Deployed artifact modification: 2026-10-15 00:09:45 KST.
+Artifact SHA256: 74eff7a9d5f842a858b5f49087df69a810f1aa15171a242d61f94947d3047780
+Deployed guard: source.get("member_kind") != "original"
+Corrected guard: source.get("member_kind", "original") != "original"
+The safe public wrapper matches local; only the missing-kind guard and its comment differ in the compared session module.
+Expected legacy regression against deployed implementation: 403 OWNER_REQUIRED.
+Corrected branch: public-boundary and actual DynamoDB Local legacy publication pass.
+No deployment performed. Downloaded source remains only in private local scratch storage.

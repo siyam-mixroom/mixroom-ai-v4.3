@@ -1,21 +1,26 @@
 import 'package:mixroom/helpers/project_manager.dart';
+import 'package:mixroom/helpers/shared_cloud_cache_paths.dart';
 
 bool projectIsFrozenMix(ProjectMeta meta) {
   return (meta.mixKind ?? '').trim() == ProjectManager.mixKindFrozen;
 }
 
 String? projectFamilyId(ProjectMeta meta) {
+  // Recipient Originals are separately bound protected caches. Family metadata
+  // shipped by the Owner cannot attach them to this device's local family.
+  if (SharedCloudCachePaths.isManaged(meta.dir)) { return null; }
   final id = (meta.familyId ?? '').trim();
   return id.isEmpty ? null : id;
 }
 
 class ProjectFamilyGroup {
-  ProjectFamilyGroup({required List<ProjectMeta> members})
+  ProjectFamilyGroup({required List<ProjectMeta> members, this.verifiedCloudGroupId})
     : members = List<ProjectMeta>.unmodifiable(_sortedMembers(members));
 
   final List<ProjectMeta> members;
+  final String? verifiedCloudGroupId;
 
-  String? get familyId => projectFamilyId(members.first);
+  String? get familyId => verifiedCloudGroupId ?? projectFamilyId(members.first);
 
   bool get isLinkedFamily => familyId != null;
 
@@ -59,10 +64,18 @@ class ProjectFamilyGroup {
   }
 }
 
-List<ProjectFamilyGroup> groupProjectsByFamily(Iterable<ProjectMeta> projects) {
+List<ProjectFamilyGroup> groupProjectsByFamily(Iterable<ProjectMeta> projects, {
+  Map<String, String> verifiedCloudGroups = const {},
+}) {
   final grouped = <String, List<ProjectMeta>>{};
+  final managed = <String, List<ProjectMeta>>{};
   final ungrouped = <ProjectFamilyGroup>[];
   for (final project in projects) {
+    final verified = verifiedCloudGroups[project.dir.path];
+    if (SharedCloudCachePaths.isManaged(project.dir) && verified != null) {
+      managed.putIfAbsent(verified, () => []).add(project);
+      continue;
+    }
     final familyId = projectFamilyId(project);
     if (familyId == null) {
       ungrouped.add(ProjectFamilyGroup(members: <ProjectMeta>[project]));
@@ -71,6 +84,9 @@ List<ProjectFamilyGroup> groupProjectsByFamily(Iterable<ProjectMeta> projects) {
     grouped.putIfAbsent(familyId, () => <ProjectMeta>[]).add(project);
   }
   final groups = <ProjectFamilyGroup>[];
+  for (final entry in managed.entries) {
+    groups.add(ProjectFamilyGroup(members: entry.value, verifiedCloudGroupId: entry.key));
+  }
   for (final members in grouped.values) {
     // A family is only a group when its Original is here. Frozen mixes left
     // on their own (Original deleted or never on this device) are shown as

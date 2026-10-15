@@ -2026,6 +2026,50 @@ Widget _buildFxParamsHeader({
   );
 }
 
+Widget _readOnlyEffectsInspection({
+  required BuildContext context,
+  required List<String> effects,
+  required int? selected,
+  required List<Map<String, dynamic>> parameters,
+  required bool loading,
+  required Future<void> Function(int) inspect,
+  required VoidCallback back,
+}) {
+  const nameStyle = TextStyle(fontFamily: 'Pretendard', color: _kFxPanelText,
+    fontSize: 14, fontWeight: FontWeight.w500, height: 1.35);
+  final inspecting = selected != null && selected >= 0 && selected < effects.length;
+  return Semantics(readOnly: true, child: SingleChildScrollView(
+    padding: const EdgeInsets.all(8),
+    child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (!inspecting) ...[
+        if (effects.isEmpty) Padding(padding: const EdgeInsets.all(16),
+          child: Text(L10n.translate(context, 'No effects'), style: nameStyle, textAlign: TextAlign.center)),
+        for (var index = 0; index < effects.length; index++)
+          Container(margin: const EdgeInsets.only(bottom: 6),
+            decoration: EditorPanelStyle.insetDecoration(radius: 18),
+            child: Material(color: Colors.transparent, child: ListTile(
+              title: Text(effects[index], maxLines: 2, overflow: TextOverflow.ellipsis, style: nameStyle),
+              trailing: const Icon(Icons.chevron_right, color: _kFxPanelText, size: 20),
+              onTap: () => inspect(index),
+            ))),
+      ] else ...[
+        _buildFxParamsHeader(context: context, title: effects[selected], onBack: back),
+        const SizedBox(height: 8),
+        if (loading) const Padding(padding: EdgeInsets.all(16), child: Center(child: CircularProgressIndicator())),
+        for (final parameter in parameters)
+          Container(margin: const EdgeInsets.only(bottom: 6), padding: const EdgeInsets.all(12),
+            decoration: EditorPanelStyle.insetDecoration(radius: 18),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Text('${parameter['name'] ?? parameter['id'] ?? ''}',
+                style: nameStyle.copyWith(fontSize: 12, color: _kFxPanelText.withValues(alpha: .70))),
+              const SizedBox(height: 4),
+              Text('${parameter['value'] ?? ''}', style: nameStyle),
+            ])),
+      ],
+    ]),
+  ));
+}
+
 class _EffectInfoCopy {
   const _EffectInfoCopy({
     required this.summary,
@@ -2694,6 +2738,7 @@ Future<double?> _showGainPercentDialog({
 }
 
 class RowEffectsPanel extends StatefulWidget {
+  final bool Function()? canEdit;
   final int rowIndex;
   final String mode;
   final bool? isProEntitled;
@@ -2765,6 +2810,7 @@ class RowEffectsPanel extends StatefulWidget {
 
   const RowEffectsPanel({
     Key? key,
+    this.canEdit,
     required this.rowIndex,
     required this.mode,
     this.isProEntitled,
@@ -3439,6 +3485,7 @@ class _RowEffectsPanelState extends State<RowEffectsPanel>
     String paramId,
     dynamic value,
   ) async {
+    if (widget.canEdit?.call() == false) return;
     _rememberPendingParamOverride(effectIndex, paramId, value);
     _extendParamRefreshHold();
     await widget.setTrackEffectParam(row, effectIndex, paramId, value);
@@ -3543,6 +3590,7 @@ class _RowEffectsPanelState extends State<RowEffectsPanel>
   }
 
   Future<void> _tryOpenTrackPluginEditor(int idx) async {
+    if (widget.canEdit?.call() == false) return;
     final opener = widget.openTrackPluginEditor;
     if (opener == null || !_isLikelyExternalEffectSlot(idx)) return;
     await opener(widget.rowIndex, idx);
@@ -5248,6 +5296,7 @@ class _RowEffectsPanelState extends State<RowEffectsPanel>
   }
 
   Future<void> _toggleDeviceBypass(int idx) async {
+    if (widget.canEdit?.call() == false) return;
     if (idx < 0 || idx >= _bypassed.length) return;
     final previous = _bypassed[idx];
     final next = !previous;
@@ -5262,6 +5311,7 @@ class _RowEffectsPanelState extends State<RowEffectsPanel>
 
   Future<void> _handleEffectSelected(int idx) async {
     final liveIdx = await _resolveLiveEffectIndex(idx);
+    if (!mounted) return;
     final targetIdx = liveIdx >= 0 ? liveIdx : idx;
     widget.onEffectSelected?.call(targetIdx);
     if (!widget.openSelectedEffectInline) return;
@@ -5291,7 +5341,12 @@ class _RowEffectsPanelState extends State<RowEffectsPanel>
 
     return ConstrainedBox(
       constraints: BoxConstraints(minHeight: widget.minHeight),
-      child: _buildContent(context),
+      child: widget.canEdit?.call() == false
+          ? _readOnlyEffectsInspection(context: context, effects: _effects,
+              selected: _selectedEffectIndex, parameters: _currentParams,
+              loading: _paramsLoading, inspect: _handleEffectSelected,
+              back: () => setState(() { _selectedEffectIndex = null; widget.onEffectDeselected?.call(); }))
+          : _buildContent(context),
     );
   }
 
@@ -5727,6 +5782,7 @@ class _RowEffectsPanelState extends State<RowEffectsPanel>
   // =========================
 
   Future<void> _showAddEffectModal() async {
+    if (widget.canEdit?.call() == false) return;
     List<Map<String, dynamic>> plugins;
     try {
       plugins = await widget.scanPlugins();
@@ -5853,7 +5909,7 @@ class _RowEffectsPanelState extends State<RowEffectsPanel>
         idx < _effectKeys.length &&
         _effectKeys[idx] == effectKey;
 
-    if (_isLikelyExternalEffectSlot(idx)) {
+    if (_isLikelyExternalEffectSlot(idx) && widget.canEdit?.call() != false) {
       _stopCompressorMetering();
       _stopEqWaveformPolling();
       _stopStereoScopePolling();
@@ -7086,6 +7142,7 @@ class _RowEffectsPanelState extends State<RowEffectsPanel>
 }
 
 class MasterEffectsPanel extends StatefulWidget {
+  final bool Function()? canEdit;
   final String mode;
   final bool? isProEntitled;
   final VoidCallback? onUpgradeRequested;
@@ -7142,6 +7199,7 @@ class MasterEffectsPanel extends StatefulWidget {
 
   const MasterEffectsPanel({
     Key? key,
+    this.canEdit,
     required this.mode,
     this.isProEntitled,
     this.onUpgradeRequested,
@@ -7754,6 +7812,7 @@ class _MasterEffectsPanelState extends State<MasterEffectsPanel>
   }
 
   Future<void> _tryOpenMasterPluginEditor(int idx) async {
+    if (widget.canEdit?.call() == false) return;
     final opener = widget.openMasterPluginEditor;
     if (opener == null || !_isLikelyExternalEffectSlot(idx)) return;
     await opener(idx);
@@ -8603,6 +8662,13 @@ class _MasterEffectsPanelState extends State<MasterEffectsPanel>
 
   @override
   Widget build(BuildContext context) {
+    if (widget.canEdit?.call() == false) {
+      return _readOnlyEffectsInspection(context: context, effects: _effects,
+        selected: _selectedEffectIndex, parameters: _currentParams,
+        loading: _paramsLoading, inspect: _openPluginParams,
+        back: () => setState(() => _selectedEffectIndex = null),
+      );
+    }
     // If an effect is selected → show parameter page (no inner scroll)
     if (_selectedEffectIndex != null) {
       return _buildEffectParamsPage(context, _selectedEffectIndex!);
@@ -9266,7 +9332,7 @@ class _MasterEffectsPanelState extends State<MasterEffectsPanel>
         idx < _effectKeys.length &&
         _effectKeys[idx] == effectKey;
 
-    if (_isLikelyExternalEffectSlot(idx)) {
+    if (_isLikelyExternalEffectSlot(idx) && widget.canEdit?.call() != false) {
       _stopCompressorMetering();
       _stopEqWaveformPolling();
       _stopStereoScopePolling();

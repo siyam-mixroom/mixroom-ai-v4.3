@@ -1,0 +1,1605 @@
+{
+  "date": "2026-10-14",
+  "branch": "pro-117-shared-cloud-projects",
+  "head": "d6697834e4aa26ad8666fa11f1f7ff541120bb66",
+  "status": "UI consistency corrections pass affected checks; corrected real-account macOS build and desktop visual inspection completed.",
+  "scope": "Presentation and confirmation visibility only. No backend deployment, grant/link/request mutation, real email, push or remote PR in this follow-up. The authorized synthetic local save used existing save/sync behavior.",
+  "operation_directory": "/private/tmp/pro117-ui-consistency-gujspr53",
+  "figma": {
+    "file": "D69q61kQxsnUPSLCkQu9rb",
+    "high_fidelity_nodes": [
+      "858:30649",
+      "858:30679"
+    ],
+    "sparse_parent_not_used_for_implementation": "858:29892",
+    "existing_close_asset": "assets/app_shell/project_selection_close.svg",
+    "asset_sha256": "9f576eeef52d0334d37e4bb9be6108324ee3926c9b1c6c743d20f9e1419771ae",
+    "figma_download_sha256": "9f576eeef52d0334d37e4bb9be6108324ee3926c9b1c6c743d20f9e1419771ae",
+    "changes": "Existing exact SVG; balanced header/48px close target, 14px Share | Export padding, 10px gaps, 18px action and 12px caption typography. Existing app glass action component reused."
+  },
+  "corrections": [
+    "Replace inherited blue text and flat default actions with existing AccountGlassAction; primary/neutral/danger hierarchy and white labels.",
+    "White loading indicators on new cloud surfaces; no global theme change.",
+    "Reveal role/removal and request-decision confirmations after long-list selection, respecting current session and reduced motion.",
+    "Put Review Requests before People rows and hide duplicate decision actions while confirming that request.",
+    "Readable, noninteractive Pending/approved status surfaces with semantic live updates.",
+    "Consistent spacing, inset confirmations, larger existing close controls and Share | Export header alignment.",
+    "Cloud member/group delete confirms use danger glass, preserve localization, and cancel without DELETE."
+  ],
+  "reviewed_inventory": [
+    "Projects Recent/Browse/Shared navigation, source selection, search/error/Retry/Load more",
+    "Owner/Viewer/Editor and local/cloud/Recent cards; family expand/collapse/member menus; role and draft/freshness labels",
+    "Preparation, partial progress, cancellation, conflict and acknowledgement recovery",
+    "Owner invitation field/send/View-Edit selector/results/errors/retries",
+    "People Owner/avatar/roles, role and removal menus/confirmation",
+    "Restricted/Anyone/copy/enable/disable/reset/unconfigured/error and retry",
+    "No-access/request/pending/declined/approved/closed/unavailable; review/approve/decline and pagination",
+    "Destination/opening/deleted member/conflict notices",
+    "DAW role/Owner/save/Auto/access refresh/recovery banners and action menus; Frozen creation/retry controls"
+  ],
+  "renders": {
+    "total": 356,
+    "by_suite": {
+      "direct": 33,
+      "layout": 29,
+      "library": 72,
+      "links": 54,
+      "people": 6,
+      "daw": 162
+    },
+    "contact_sheets": 81,
+    "review": "All contact sheets visually inspected. Changed approval/status/header/deletion/submission/removal/link surfaces rechecked after corrections. Scrolling at constrained height is intentional; tested controls remain reachable.",
+    "viewports": "320/390/402 phone; 640 landscape; 768/820 tablet; 1180/1280/1360 desktop, including 160% text and keyboard inset cases.",
+    "all_local_renders": [
+      {
+        "file": "daw/banner-1280-0-actions.png",
+        "sha256": "5a5267ea972aae2cc7399b3de3ec747916e4d8570ea8f71cb5cc9413bf2097a6"
+      },
+      {
+        "file": "daw/banner-1280-0.png",
+        "sha256": "4c7d0a2cb0b5c045e69aba7adaef17c2580e9b29aab0d41e0c86558dc9c23d5e"
+      },
+      {
+        "file": "daw/banner-1280-1-actions.png",
+        "sha256": "a9417e7e5918b05d94062003e67f819d623efd7ad3f1030b01ff0ae55411ee2e"
+      },
+      {
+        "file": "daw/banner-1280-1.png",
+        "sha256": "51b295834d505875ca4b05aba089476a14b9c257e81a81190ddc4b4303a02d57"
+      },
+      {
+        "file": "daw/banner-1280-10-actions.png",
+        "sha256": "4fdfade87f0429abba98c6983714e6d29506288e5508b9f07ba0c4cfa619052d"
+      },
+      {
+        "file": "daw/banner-1280-10.png",
+        "sha256": "307b40ff19ed097c8ad38f905a66e373e2a41c51259a120ac01e64ff49e6608e"
+      },
+      {
+        "file": "daw/banner-1280-11-actions.png",
+        "sha256": "e4068b2c3bc3a53ef3976c7de736c6b6cc399c2849c469906e06889b8c0de7af"
+      },
+      {
+        "file": "daw/banner-1280-11.png",
+        "sha256": "27a5f9a1a3a2f4b87f57f5185527c4297e9495fe4683ee0fd6e5dbbaca0d5283"
+      },
+      {
+        "file": "daw/banner-1280-12-actions.png",
+        "sha256": "bc8e3c5f23caf9f6f84f555ca65e6d8b33783081a9ea3f074e749d5ca4bbf298"
+      },
+      {
+        "file": "daw/banner-1280-12.png",
+        "sha256": "40aaa902bc3d46c32d5e300ecf714c30f429ac98392d3b54c861cd244f91283f"
+      },
+      {
+        "file": "daw/banner-1280-13-actions.png",
+        "sha256": "88b3a3efa7135b2c22b98f3257838169b59f62c4635d836576d0c0745c57713d"
+      },
+      {
+        "file": "daw/banner-1280-13.png",
+        "sha256": "cb5c4f1c93702c0c0ebb4878fdd8fe4b44a50801fdeaad79d5897a61eadd49ab"
+      },
+      {
+        "file": "daw/banner-1280-14-actions.png",
+        "sha256": "ffefb3ac6aaf85b90e43e7b18d38979ffae9cb9799e12be3c36291ba59de6d80"
+      },
+      {
+        "file": "daw/banner-1280-14.png",
+        "sha256": "ac50163730cd48107543b5fb6dc1d2f977183ea556d13c57a0751a863ed28ba6"
+      },
+      {
+        "file": "daw/banner-1280-15-actions.png",
+        "sha256": "eabcf30ccd60407903f59bb9f197406bba82269ed9dacc0db4e96639463b248e"
+      },
+      {
+        "file": "daw/banner-1280-15.png",
+        "sha256": "3e73773e4ccc78cdade8cfcdcefbad72a13a969cef380fe42a714e58e192720e"
+      },
+      {
+        "file": "daw/banner-1280-16-actions.png",
+        "sha256": "ee797bec1286cd5a1ce970aaaad5885299ed4774f0398dce6a1e4f510a8b74bd"
+      },
+      {
+        "file": "daw/banner-1280-16.png",
+        "sha256": "e4ac917982d9eb0d46742a53e4468bffb0af50a067f39936d83116988d3b6061"
+      },
+      {
+        "file": "daw/banner-1280-17-actions.png",
+        "sha256": "be4c9b7a8e858c4b57a109571e40fcf83eddd0f74cb7a244ab5782f78b239c70"
+      },
+      {
+        "file": "daw/banner-1280-17.png",
+        "sha256": "acf4d69a488e0ec8898080af9902f4687204cb4c7cc94af76bbeef76fb43e3ff"
+      },
+      {
+        "file": "daw/banner-1280-18-actions.png",
+        "sha256": "41e7158ce2c46d5b7fe0144c6247173ec84c3efdd6536337f53b2eb63a87ff7f"
+      },
+      {
+        "file": "daw/banner-1280-18.png",
+        "sha256": "7b4f3c6430f62bd3b74a2761f711298710f16590add272b67f270c4e41add9d6"
+      },
+      {
+        "file": "daw/banner-1280-19-actions.png",
+        "sha256": "31cddf63401633d66e27076614a3a5336bc51ed29b933d547e3739caecfb6347"
+      },
+      {
+        "file": "daw/banner-1280-19.png",
+        "sha256": "da537e3b71ea31f232656ced87f87ad2f2abeff56b09210747fd508f9edf6cd7"
+      },
+      {
+        "file": "daw/banner-1280-2-actions.png",
+        "sha256": "f9644c27e1495c4c8ed28616df1b63c1649e500a6f693828a01a5cc38dec357f"
+      },
+      {
+        "file": "daw/banner-1280-2.png",
+        "sha256": "70bedc7f2c8e8d5ca027d1550d1a34e54d0d364fcdb5c0be65c25c49dd1d0afd"
+      },
+      {
+        "file": "daw/banner-1280-20-actions.png",
+        "sha256": "7e84de414d47497eb809a8ebd44c763eab4ff869609cfa1161d42d1249101ea9"
+      },
+      {
+        "file": "daw/banner-1280-20.png",
+        "sha256": "cfe6f92733df450cc0e0b9827f1d48e48ab4a0ed24ef8f93260ef3d69ba96686"
+      },
+      {
+        "file": "daw/banner-1280-21-actions.png",
+        "sha256": "f46cf4bd54c1787cc92d218679c64d294b36df6c15f69fb69016ef996e1eb512"
+      },
+      {
+        "file": "daw/banner-1280-21.png",
+        "sha256": "a95a7328aba1857200d2862553aee2d5174279d7611c6c76b74ea1c2be593aee"
+      },
+      {
+        "file": "daw/banner-1280-22-actions.png",
+        "sha256": "7aaa7e2f5efbe4003ab228416df5e238f4e5ee204f17b3c94abd51b1bba834b6"
+      },
+      {
+        "file": "daw/banner-1280-22.png",
+        "sha256": "72c3ef44902a5873a2dd472a723595e3f24ae4f96329f2dac90d9e5bb163a5ed"
+      },
+      {
+        "file": "daw/banner-1280-23-actions.png",
+        "sha256": "a0505ddd2774baad7ba7942100db792c8041d2491c1d2310e97ffe4c3f885299"
+      },
+      {
+        "file": "daw/banner-1280-23.png",
+        "sha256": "e42560a1062f4aa0e6fcb7a0e03ceb46ea6c68ba82f06e96dd2273893fd8c1b6"
+      },
+      {
+        "file": "daw/banner-1280-24-actions.png",
+        "sha256": "c91d8481c7c3cf280779412533b985fd28796135c23dd01c2485d4e7d6db8599"
+      },
+      {
+        "file": "daw/banner-1280-24.png",
+        "sha256": "5d0e56feca8276533e9fe35f2a7189ad53a31bc8d75393f7864e8f2243297d7b"
+      },
+      {
+        "file": "daw/banner-1280-25-actions.png",
+        "sha256": "d619ab57921c9ea0545d9273ed82cb289737ff1a5fccaf53516602fd74b78992"
+      },
+      {
+        "file": "daw/banner-1280-25.png",
+        "sha256": "ab37a53084ea6b2659f3e039177a01a7a7b58437b6249fda87b763c40315d73d"
+      },
+      {
+        "file": "daw/banner-1280-3-actions.png",
+        "sha256": "4bfee293ced85a778ade4a3a48cf91deae0f0b07ce0ebbd1981af8df07a7d952"
+      },
+      {
+        "file": "daw/banner-1280-3.png",
+        "sha256": "d51a2c2b613703507b7ddaace7746050e79083cb66be4ae6dde519f7a3bf894a"
+      },
+      {
+        "file": "daw/banner-1280-4-actions.png",
+        "sha256": "03fb2628ee28acad4563d81319efed6eb6f87b6a2a9c3f7f36b8d33f7e8cb37e"
+      },
+      {
+        "file": "daw/banner-1280-4.png",
+        "sha256": "ea6f894ad83bc0af42707eb97f5f65ec07fafd7bf6423db72f6f8e245f70f470"
+      },
+      {
+        "file": "daw/banner-1280-5-actions.png",
+        "sha256": "9bee2cc3fa6f70a4318cbb8f8df58ea6c5330d775cca8e74adce5db49a438e1d"
+      },
+      {
+        "file": "daw/banner-1280-5.png",
+        "sha256": "b3a3a0e9da370cb91923140726017c80e2fceadd0c460edafc1f3e0b8a738de9"
+      },
+      {
+        "file": "daw/banner-1280-6-actions.png",
+        "sha256": "204b82669f10a23f78a6cb86993f2563f9b7aa11c9e3aff0953a0e5553f2622d"
+      },
+      {
+        "file": "daw/banner-1280-6.png",
+        "sha256": "57c992e522d3bcfb5d630e8a8b4307f6e33d490fe7fc6c904409f063f2f9d4cf"
+      },
+      {
+        "file": "daw/banner-1280-7-actions.png",
+        "sha256": "6cf4ee09e9a44433e540d5276a24e3cf601efd68e15e1c4a6822beedc0575694"
+      },
+      {
+        "file": "daw/banner-1280-7.png",
+        "sha256": "ee9235e23148efa43c2be349c4957803721ce6b50b4c72baf1ff1f953d7ac990"
+      },
+      {
+        "file": "daw/banner-1280-8-actions.png",
+        "sha256": "da99b0b7520a21363acd77f9b5cf3d8bdae903ebef62bfac8a1fad5460cc9df3"
+      },
+      {
+        "file": "daw/banner-1280-8.png",
+        "sha256": "0876ead60690a6eaa0a4b5285826e8f3a351bdb28b5df18a0e7931ffc6771b88"
+      },
+      {
+        "file": "daw/banner-1280-9-actions.png",
+        "sha256": "20ab2c4f75f33c79886c5b0bdb1ac5be9960557c414f2fe092c0a4905b3e2888"
+      },
+      {
+        "file": "daw/banner-1280-9.png",
+        "sha256": "b7680cecbb2643f45c8455a0f3627645b2c5a0e14ae306cbf1dd4852aa0d63ca"
+      },
+      {
+        "file": "daw/banner-320-0-actions.png",
+        "sha256": "e8bdf4b6d66fcb96b4c77d6482ff4b5a0c031b663b715e6a6891de9503979406"
+      },
+      {
+        "file": "daw/banner-320-0.png",
+        "sha256": "6ce7e4700677f2bd502a1eeae1438669bbadc1145f0991b967ff49806a3e8080"
+      },
+      {
+        "file": "daw/banner-320-1-actions.png",
+        "sha256": "b88eee475c3ca049825ae0a6deff976d0936799311516700ba371c8611acbabc"
+      },
+      {
+        "file": "daw/banner-320-1.png",
+        "sha256": "c935d8ce39a0187216894c7738dea91a13a01ae1e6a742677f1e7e54bf79468e"
+      },
+      {
+        "file": "daw/banner-320-10-actions.png",
+        "sha256": "f9985294b7c0053df0302100e118c2b888fc3522ae9cb5cda7bea0e94689540d"
+      },
+      {
+        "file": "daw/banner-320-10.png",
+        "sha256": "8e232f38f73b5792dc290c719bee941f9963d0a017f6f529e07c36bd3cfffd91"
+      },
+      {
+        "file": "daw/banner-320-11-actions.png",
+        "sha256": "2fd9c451b5b5520ac32c8f9153c7ee2a9b6751de99505962af353c8e529d222b"
+      },
+      {
+        "file": "daw/banner-320-11.png",
+        "sha256": "e687f77bc0e6c28f52fb6e6df2c6d351d3c444020ba4983ce2af029a928da325"
+      },
+      {
+        "file": "daw/banner-320-12-actions.png",
+        "sha256": "abfa5e18cfcb7e7aead7b1348a24ee53c0cbca97afaefa5b67a907298b0c3452"
+      },
+      {
+        "file": "daw/banner-320-12.png",
+        "sha256": "caae62fc5ee6a5d7189b93c8eab4c14845cb2625d1cb0ee00201a1b568047cd1"
+      },
+      {
+        "file": "daw/banner-320-13-actions.png",
+        "sha256": "11da36032320157337799671e888aeac110160f8a0c76fdbe0b266984c67bacd"
+      },
+      {
+        "file": "daw/banner-320-13.png",
+        "sha256": "eee168b1bf91fb6d6fd6c3f8eaf8534a45c733348220dd3f532953119e5cf3fe"
+      },
+      {
+        "file": "daw/banner-320-14-actions.png",
+        "sha256": "6e42d07aa0b144f816a232f6f4ca0c19c65dfd02aaec3832fe175e7a6d3673b2"
+      },
+      {
+        "file": "daw/banner-320-14.png",
+        "sha256": "fd442063f4834c257ddadaede87c0c31fb6c84995cf8a85c507a638293e95452"
+      },
+      {
+        "file": "daw/banner-320-15-actions.png",
+        "sha256": "30c642daa94d66e747abbcebe6e0aa53db76c1fefec50d099789772248ae0ab5"
+      },
+      {
+        "file": "daw/banner-320-15.png",
+        "sha256": "272da344b543cef214d971cce1286afdeaa72d6de1ad07d10693caca3ae32795"
+      },
+      {
+        "file": "daw/banner-320-16-actions.png",
+        "sha256": "13c7842fa06a7052cfa47200388a0de1c09a8371a950257977287385d3758e0a"
+      },
+      {
+        "file": "daw/banner-320-16.png",
+        "sha256": "b282df227f0a79d1f82a7221f15010773584f97cce73d9f2951eb4da2f96dc9a"
+      },
+      {
+        "file": "daw/banner-320-17-actions.png",
+        "sha256": "c4405c68bb5e08b1c03a763366efe2e05940e1ce676f53d3f9f0b7538d9239e3"
+      },
+      {
+        "file": "daw/banner-320-17.png",
+        "sha256": "ea172521cda2aa4f4376a982af440eecf89c2ecbd539ca5ea47cf737fa25f449"
+      },
+      {
+        "file": "daw/banner-320-18-actions.png",
+        "sha256": "0bdea7681dc3a45c82e5f211c794cccccca7997a8fb2d3b6734bee3ad6b57a03"
+      },
+      {
+        "file": "daw/banner-320-18.png",
+        "sha256": "b4672b2cd2b0cce93f3f58d07f1c309cb080cf3cf35ddcdfd99be9f21e419564"
+      },
+      {
+        "file": "daw/banner-320-19-actions.png",
+        "sha256": "43e44f5e929361e972e4fb40d7596496e2a978714feae79f7588c1e1cb78a824"
+      },
+      {
+        "file": "daw/banner-320-19.png",
+        "sha256": "9c7e03b8b31a99075215219efb20a92ac7aa2b1594101df44931d0ff7c64fae0"
+      },
+      {
+        "file": "daw/banner-320-2-actions.png",
+        "sha256": "222cb551e19cfb5c94aab2e9a33ded3d9337ba37eb1e62fc1168e4b938ca1e0f"
+      },
+      {
+        "file": "daw/banner-320-2.png",
+        "sha256": "d1a15fc41532eabc0da680d8fc69c6a16de6886bbd325190192a89aa6a8b2ce0"
+      },
+      {
+        "file": "daw/banner-320-20-actions.png",
+        "sha256": "8995f53c35af1adbc21f637a5d2b4062f06c31cb6294b2fdf7960baa17500c79"
+      },
+      {
+        "file": "daw/banner-320-20.png",
+        "sha256": "b4a85aa6c696c22386d2313005c8945d9e32bfb089421a14cfb816d9c81b0689"
+      },
+      {
+        "file": "daw/banner-320-21-actions.png",
+        "sha256": "db1feaa80551b768f417ce7b56db465c6d74fe33a952dd00b9105c30154da643"
+      },
+      {
+        "file": "daw/banner-320-21.png",
+        "sha256": "dc33e03860623079e6065e8e7e98f2b15ca1b79a1e9bca14d69c6da9d55dc4da"
+      },
+      {
+        "file": "daw/banner-320-22-actions.png",
+        "sha256": "5bec9cdb2b683680f4a3881f7804ab007936aa378a357dd326aceceba35bbdd3"
+      },
+      {
+        "file": "daw/banner-320-22.png",
+        "sha256": "d31d16aba66704b620c14aab460bb2cc9b7fa6eee9f73e15df40342da58f220c"
+      },
+      {
+        "file": "daw/banner-320-23-actions.png",
+        "sha256": "88fa8413012a582f33725c690cb089b4c9387c10269134372091ca875e8bfd82"
+      },
+      {
+        "file": "daw/banner-320-23.png",
+        "sha256": "596941825e37bbe259c5d826474c0ff86bf2a3816f85eb7c17ca9676e4b919fc"
+      },
+      {
+        "file": "daw/banner-320-24-actions.png",
+        "sha256": "717d8ddd3bff593a88df292bcaff06365c096015c36caeb866d7c9fc1f362dcc"
+      },
+      {
+        "file": "daw/banner-320-24.png",
+        "sha256": "3525747e3dc8ab21021256ce28985526a4f8dce693ed9757caf685d91da20d71"
+      },
+      {
+        "file": "daw/banner-320-25-actions.png",
+        "sha256": "ce444b02828b5ee47acc64cf5541622e44031d83c79e712c4c7a9468ebb34fba"
+      },
+      {
+        "file": "daw/banner-320-25.png",
+        "sha256": "8f9a5cb252b94ff647fac430c27288ecd514ae8475d181cbb62bbae091171a80"
+      },
+      {
+        "file": "daw/banner-320-3-actions.png",
+        "sha256": "5b442b89168cb8ab5230ef4d006dfaa9e42e5aca88416c6983f703b0e3dc8bfb"
+      },
+      {
+        "file": "daw/banner-320-3.png",
+        "sha256": "5c00d976571b54ee34723a2c2490ef6be63af2cde8ca3f74bc0f522158c0e90b"
+      },
+      {
+        "file": "daw/banner-320-4-actions.png",
+        "sha256": "0203cc6030956feecde43450d60ae50e2a6b102c66a86369d0ac0b2a1106014a"
+      },
+      {
+        "file": "daw/banner-320-4.png",
+        "sha256": "c39a8d1f18c7641bf460f3c57e9464378a98cb0f9e4bcf0187a72f5cf4d4ca10"
+      },
+      {
+        "file": "daw/banner-320-5-actions.png",
+        "sha256": "fe1f5485863dad9c60e98ad83a9b294b4a29e4874fdb1d688b5b5845a2c5c91d"
+      },
+      {
+        "file": "daw/banner-320-5.png",
+        "sha256": "f614d951390c501a7f65d00139622f186b1222da2bf35b2c8c66a43630a45add"
+      },
+      {
+        "file": "daw/banner-320-6-actions.png",
+        "sha256": "e3ab660078136c3d3b2cb2ef2fac9d97ae21c691cfc7078b8109aa6d7de4e141"
+      },
+      {
+        "file": "daw/banner-320-6.png",
+        "sha256": "ef9e11f96a73a996d9d0e4c760b4bf19b8e6c1d1c6c57069cb4f53a731602d46"
+      },
+      {
+        "file": "daw/banner-320-7-actions.png",
+        "sha256": "93803f3075b681fc0947914932467dd668f21dde6108fa8677b1681fe12ff330"
+      },
+      {
+        "file": "daw/banner-320-7.png",
+        "sha256": "cfeb87f8dc42b317adc9ca87c74687f3c69b6e40314bfab1566a843357175b6d"
+      },
+      {
+        "file": "daw/banner-320-8-actions.png",
+        "sha256": "99cb223139e469cfaa8cfe4539c015f29fb3154711a6279fb0d761c021c87412"
+      },
+      {
+        "file": "daw/banner-320-8.png",
+        "sha256": "a78724873d7dbfb58f19f005780a5c804a6aff1e41a064c6ec3c2c52df5ccbe1"
+      },
+      {
+        "file": "daw/banner-320-9-actions.png",
+        "sha256": "b27f649e28b78cb32b26812a14f3d47d0aa17ff0830182637e9135bc39e4516c"
+      },
+      {
+        "file": "daw/banner-320-9.png",
+        "sha256": "ff13ad4ff0bf14c1a0bb577b0cbedc37bf3f34d7e214f764f7f4371564ae8702"
+      },
+      {
+        "file": "daw/banner-768-0-actions.png",
+        "sha256": "bb2ac469793d402d316cbf86652fcd7a76983bf25de9e1efa64b50d33379f4cd"
+      },
+      {
+        "file": "daw/banner-768-0.png",
+        "sha256": "809a794786ff8db66d91b11ccb3460d010b121d154f4022605ad9211a542f3ce"
+      },
+      {
+        "file": "daw/banner-768-1-actions.png",
+        "sha256": "6a25d912cf7ee5f01704003e4fdb5272732e39d57ba5027e26df4d8999cf2d84"
+      },
+      {
+        "file": "daw/banner-768-1.png",
+        "sha256": "334fcc7e8158d5415885445441c32c6fd4f85adba0be758d856c6b6806950065"
+      },
+      {
+        "file": "daw/banner-768-10-actions.png",
+        "sha256": "746d666fd05832240d2e084b699ea56cdc3bb8a5d227045d5fd2c50fbe5e5c33"
+      },
+      {
+        "file": "daw/banner-768-10.png",
+        "sha256": "a1cec9782a02f981fd0fd2e59d08cc330c31f07d3d59fab609e0029fef0b1dbb"
+      },
+      {
+        "file": "daw/banner-768-11-actions.png",
+        "sha256": "b2b1259275b887d1eb291b47a7d4993526b1cacd742bbf46280cbb73098466c8"
+      },
+      {
+        "file": "daw/banner-768-11.png",
+        "sha256": "1e538e43c173cdf7073eb3919bc25f23599c21a5a3b1234becfa4f2a8d108401"
+      },
+      {
+        "file": "daw/banner-768-12-actions.png",
+        "sha256": "4927a004ce2317a571086738e6fffbf10ff38a34c97d2727567d5c1f4a11ea08"
+      },
+      {
+        "file": "daw/banner-768-12.png",
+        "sha256": "5ba962af4a6500ef391f29fa0a6ee1f97bf3c8c591863e2334360b53d58fdcea"
+      },
+      {
+        "file": "daw/banner-768-13-actions.png",
+        "sha256": "6d2949a62f65598f22de7cdcb99668c3c048eb480cdd62e46e59062b848df762"
+      },
+      {
+        "file": "daw/banner-768-13.png",
+        "sha256": "0705abade36c44b51c44cde1744b241dff00917c487e610c145a51a11e8fa7dd"
+      },
+      {
+        "file": "daw/banner-768-14-actions.png",
+        "sha256": "2edd71449c9c47b4f8490a23b2301ecd8e7f05f82d869192d386818bdbf5ea77"
+      },
+      {
+        "file": "daw/banner-768-14.png",
+        "sha256": "573903daf1bb24861aee8568a14ad5c8c287b543d88978e1e61cf429833402df"
+      },
+      {
+        "file": "daw/banner-768-15-actions.png",
+        "sha256": "dc7b95ba12757cb08bae741f2fe71f3eade580abf74745646e07c02ac7300941"
+      },
+      {
+        "file": "daw/banner-768-15.png",
+        "sha256": "e9cab08ed721f514966f42047348d1330d56fcc5e028bad31c8cb5ab4c397d98"
+      },
+      {
+        "file": "daw/banner-768-16-actions.png",
+        "sha256": "64ad945e4ab0d8d9f4935ce149dee7a3b916feef8286a47d6eae6d933d1d2949"
+      },
+      {
+        "file": "daw/banner-768-16.png",
+        "sha256": "0770538bdfd51c4fee8c57d951312d33359af083db49eeaf9f765fe237ebbfa2"
+      },
+      {
+        "file": "daw/banner-768-17-actions.png",
+        "sha256": "903e8b136b25acef8d6e19a790fde8e649898f77af92db76de3470e2ec3318df"
+      },
+      {
+        "file": "daw/banner-768-17.png",
+        "sha256": "a210d3ced45c9d9229047ee26f40e371b00b1493f3f051d2746a2468f2a2f80d"
+      },
+      {
+        "file": "daw/banner-768-18-actions.png",
+        "sha256": "23f897ed8ce896eb31816029e87764882d77a584fedc77e5562ea674344ba47e"
+      },
+      {
+        "file": "daw/banner-768-18.png",
+        "sha256": "b2275d9448e35111b035e1e13d2fe42ac8f7d1c4d77b5a2493e9c4ad95b2df89"
+      },
+      {
+        "file": "daw/banner-768-19-actions.png",
+        "sha256": "22ecf681b199a7a1e4fe7a4be928cd6bd955b99f70baf146b179fc52090e0593"
+      },
+      {
+        "file": "daw/banner-768-19.png",
+        "sha256": "6daea8644953b658ee2c3036aab8fd4509af22d93348634be7703c50001a87d6"
+      },
+      {
+        "file": "daw/banner-768-2-actions.png",
+        "sha256": "db88448800e739f6cd0dc8df82cee9e98e5709479a2b9a10227f3b13a1390077"
+      },
+      {
+        "file": "daw/banner-768-2.png",
+        "sha256": "22cf68e3c5dd9edb3316f4b02385ffb118c14728b79fbad7f5bc484902cf23d9"
+      },
+      {
+        "file": "daw/banner-768-20-actions.png",
+        "sha256": "4b5248386f8b29fa4a2fa8f574092aecba4dbfe06d826a332ca3d968b773efe2"
+      },
+      {
+        "file": "daw/banner-768-20.png",
+        "sha256": "d62c00c71e58e25b6d2193dbd79db06d678994eba4b3f017a3d485142e68bbff"
+      },
+      {
+        "file": "daw/banner-768-21-actions.png",
+        "sha256": "d3f189abf859f9671c2e16b6531831f7853089dc62a03a43d5fce3a00cf744c9"
+      },
+      {
+        "file": "daw/banner-768-21.png",
+        "sha256": "c577a4833403f045b2d354493d14854cc9df9c8ebd7e655c97ff272dee2623ec"
+      },
+      {
+        "file": "daw/banner-768-22-actions.png",
+        "sha256": "a74d8a5e278c8ea856f2d1653ae4f258e1d342991bbd434d3d342a6119487dd2"
+      },
+      {
+        "file": "daw/banner-768-22.png",
+        "sha256": "806cd6ce1c1f9553680c2ed12c4d05f80ba38aec18d141d06bc9cc0a747f765c"
+      },
+      {
+        "file": "daw/banner-768-23-actions.png",
+        "sha256": "5edfbe5e5621fc32086dff8b45a2d02ca16e6c85352c85f5cf12b923446e66f2"
+      },
+      {
+        "file": "daw/banner-768-23.png",
+        "sha256": "7f7a1bde288dc0fac30d7c05102e147b063908353d492faee6e03d35cc50379d"
+      },
+      {
+        "file": "daw/banner-768-24-actions.png",
+        "sha256": "418f04e97347092470c3b33674f0f952b7119c4dbcb5484815b2c2c721e1512d"
+      },
+      {
+        "file": "daw/banner-768-24.png",
+        "sha256": "22cfab57f7c3716961ab22d99574ece140c5358dbb07fb0374c81fe9257280d0"
+      },
+      {
+        "file": "daw/banner-768-25-actions.png",
+        "sha256": "91be1523f0cb84ac7b278be511d838ccf68e7604b50acac73b91fef70793fefb"
+      },
+      {
+        "file": "daw/banner-768-25.png",
+        "sha256": "4b86f7531e111816cbda30b7b60ba449e8a714498db142330f5c794cc6f2e9ce"
+      },
+      {
+        "file": "daw/banner-768-3-actions.png",
+        "sha256": "307ad7c90b791cd77aae72e9d25e827b428f1ce7aea0335b5305d6640fbe9f4c"
+      },
+      {
+        "file": "daw/banner-768-3.png",
+        "sha256": "9fd3be57fc2a70651d9027c39fadd272402b8d6f4caf0a78ccb4cad75200169b"
+      },
+      {
+        "file": "daw/banner-768-4-actions.png",
+        "sha256": "5f12ee8d4e102dbe01d93bcc4848091d51becd769ca7bc1cc431d9cb0434a5e7"
+      },
+      {
+        "file": "daw/banner-768-4.png",
+        "sha256": "9e0eba12983326cf17378e86c439547c628182aaa548f4cf8b610b9808607f24"
+      },
+      {
+        "file": "daw/banner-768-5-actions.png",
+        "sha256": "bb2723b91f3631328410707b60885d7db4fff97d701d54876f04d1a35da96eeb"
+      },
+      {
+        "file": "daw/banner-768-5.png",
+        "sha256": "24bfc8cb7f86f9ac4cb470fb899ec91470f15002f3837221957f11ad709dba8f"
+      },
+      {
+        "file": "daw/banner-768-6-actions.png",
+        "sha256": "26a5a3a8b100d5ea320ec4d36c605962ae18fddcf18a62400b944eaeb0089273"
+      },
+      {
+        "file": "daw/banner-768-6.png",
+        "sha256": "54346326a707c5e3cf30bd8203e55b8fc44e898db560d1654f562fe81705e0b0"
+      },
+      {
+        "file": "daw/banner-768-7-actions.png",
+        "sha256": "bb6ade28a40d64d126890b7c69e1bf9e7e462c7012d8c08f142975f6ae8f9735"
+      },
+      {
+        "file": "daw/banner-768-7.png",
+        "sha256": "b3795b161d18e67334d3e59e8248530c4df96404328ee7021c9903d96f3ac7b9"
+      },
+      {
+        "file": "daw/banner-768-8-actions.png",
+        "sha256": "386e0756561cbd8629eee03c1d74fab15cce80196cb57cf0e9de4aa5944316bd"
+      },
+      {
+        "file": "daw/banner-768-8.png",
+        "sha256": "3b3fd123c594eed8cc4c3da6d17364225fc57bcd343593127fd879e87f013f64"
+      },
+      {
+        "file": "daw/banner-768-9-actions.png",
+        "sha256": "c9e29fbc7d4aec2c49c4b20e6dc3a54ab8c6027a80a7eb62e221460de1008e4f"
+      },
+      {
+        "file": "daw/banner-768-9.png",
+        "sha256": "74fc758ced53d9fdc1358dc1f9b6b130a171a58a4c9657c46edd4d3c5d56ac8f"
+      },
+      {
+        "file": "daw/frozen-recovery-1280-1.0.png",
+        "sha256": "850d09b929dbcb6272862d9a39fed3261e3c744ea23c07b789becef946390003"
+      },
+      {
+        "file": "daw/frozen-recovery-1280-1.6.png",
+        "sha256": "9b4d31ae6d19e97704beec13e45d0a2ab26c4452a2ec407b105eafda99d8bfab"
+      },
+      {
+        "file": "daw/frozen-recovery-320-1.0.png",
+        "sha256": "f90caaef6e41b58814e1f97ed4ed54721d0181e19eb58ed2695239238c372596"
+      },
+      {
+        "file": "daw/frozen-recovery-320-1.6.png",
+        "sha256": "be250e40ffb189e11814f57c4ff3680550b8290b24f117b5fad331eed3a58049"
+      },
+      {
+        "file": "daw/frozen-recovery-768-1.0.png",
+        "sha256": "c8dc466562962f02680f97080156e23b21488f2ed7bfea2e5706611fedc0e3c0"
+      },
+      {
+        "file": "daw/frozen-recovery-768-1.6.png",
+        "sha256": "930a76d7e9e3120e7eef3e71a1db0b66f984c5734a0003752175946fdbf66888"
+      },
+      {
+        "file": "direct/request-approved-1280.png",
+        "sha256": "da9b185e40f54526e70958ab545d95a875a9c080564e7df5c9d271605c71c06c"
+      },
+      {
+        "file": "direct/request-approved-320.png",
+        "sha256": "b8882f07018b9350d91d7762ebe76c4fc03edb6e84d238cf4977099662132a36"
+      },
+      {
+        "file": "direct/request-approved-768.png",
+        "sha256": "fef5d676571c2cd3c32e2840d7df3287cc71e6a87f96c330e1ad4d9a0b93f5a4"
+      },
+      {
+        "file": "direct/request-closed-1280.png",
+        "sha256": "e83eb2678d68d5ef70f859d37af41276d5df2f3c298585e9655a1f7faa578666"
+      },
+      {
+        "file": "direct/request-closed-320.png",
+        "sha256": "97f1b373df6399124a15d870d1b092200e80369d6f30d5415f937cb93711bc69"
+      },
+      {
+        "file": "direct/request-closed-768.png",
+        "sha256": "0a681fda97da4eb459a1ece6270f08e70450dab43d6464240c39541255eac48d"
+      },
+      {
+        "file": "direct/request-declined-1280.png",
+        "sha256": "fe3fb871f578120d8574e9c11341f26230aa19c984dc2fc912aa7a59c0b73f01"
+      },
+      {
+        "file": "direct/request-declined-320.png",
+        "sha256": "68e703ccaa4732ee3884ce1d7c74deeab724ca7a2a5ca6d143343baef80b89dc"
+      },
+      {
+        "file": "direct/request-declined-768.png",
+        "sha256": "a8a9abd20cbca2b043f48180d879a5749a849ec2341c324167ec8f64afd2c30f"
+      },
+      {
+        "file": "direct/request-pending-1280.png",
+        "sha256": "f453411c3fed5f2f6f8a83ad4f707fa16fd783279fecb797f114a652ae904c8b"
+      },
+      {
+        "file": "direct/request-pending-320.png",
+        "sha256": "37c28b2755c06dc902ddc90f6890a3f85109c8fecbb69cf68da225171d43de0f"
+      },
+      {
+        "file": "direct/request-pending-768.png",
+        "sha256": "244495dc3a08243df595c59a99852f5da7c83a3064fc84542c8618fd11ddd193"
+      },
+      {
+        "file": "direct/request-ready-1280.png",
+        "sha256": "e52632541a4fecaf8299fefad657540653ac43b9309c72862de70867358e97ac"
+      },
+      {
+        "file": "direct/request-ready-320.png",
+        "sha256": "ecd6a23cf874018d2c0916a598e90221cfae6252eecacea938bdcd5deec69afd"
+      },
+      {
+        "file": "direct/request-ready-768.png",
+        "sha256": "5b69136c0a4859e16f40a50e3b317cc67188ccfb435b52e23c89e1bbb8f31fa4"
+      },
+      {
+        "file": "direct/request-unavailable-1280.png",
+        "sha256": "f7e5568693baff434fa97fe7eada0083bdeba4db8f5c259740ee137d0ec39e25"
+      },
+      {
+        "file": "direct/request-unavailable-320.png",
+        "sha256": "273c2a124cae56809d5485f853ea0025d4e55a44b3a47482479addaf8c3ea8ff"
+      },
+      {
+        "file": "direct/request-unavailable-768.png",
+        "sha256": "f34dcd35e1b1783de8c51b8451abb9c40c08d01cf20e20ae1a7ca31e6c14bd35"
+      },
+      {
+        "file": "direct/review-confirmation-1280.png",
+        "sha256": "e2f18f98d801b0fa12367f7b197ca133dd3327de62b17f50cfceaad8a40b86dd"
+      },
+      {
+        "file": "direct/review-confirmation-320.png",
+        "sha256": "8e8f653329f69e40c85ad89f92234e56d110b6155044ef49ed831eaf3a88b3ab"
+      },
+      {
+        "file": "direct/review-confirmation-768.png",
+        "sha256": "78a0d770f88a04fc07cbbd28975930e437602e763c7bd4394d2a63f6f25907d8"
+      },
+      {
+        "file": "direct/review-pending-1280.png",
+        "sha256": "4f8d555dbdce4a144ba17e5964ea301e52f43474d2c7d7389ecb51563542bc8a"
+      },
+      {
+        "file": "direct/review-pending-320.png",
+        "sha256": "6e2769f9a5e894aa32c229dd9fd22b49978b2567eee6a9e0bdc403d0d9a087a0"
+      },
+      {
+        "file": "direct/review-pending-768.png",
+        "sha256": "2821d288b1fac7be0e4ef3fdc5dc49569a66fcf039fc1e02cd8b05cae76b7fbb"
+      },
+      {
+        "file": "direct/review-success-1280.png",
+        "sha256": "4a56557931d105d7d83d78e5d3cdc310d7ba145a571caae98b2b7c1308d5c6ad"
+      },
+      {
+        "file": "direct/review-success-320.png",
+        "sha256": "d37b1879a9b59b77e71ae15f4614fa5ebe49de37eac0d94e570ac80f48cbd37e"
+      },
+      {
+        "file": "direct/review-success-768.png",
+        "sha256": "b83b67472151d07eedda72ab8581ac7313dd72321e82d4eb44d3380e0ade95aa"
+      },
+      {
+        "file": "direct/role-confirm-1280.png",
+        "sha256": "79b4c49d8dd81e4fdd36ff9cdbcfaf50135587d9b07ecffd0732474c016e684e"
+      },
+      {
+        "file": "direct/role-confirm-320.png",
+        "sha256": "b14666c59210de64e659fde4744fb5300e69d3a8729247c0478297584af9d9ae"
+      },
+      {
+        "file": "direct/role-confirm-768.png",
+        "sha256": "14f032efc823456844374d2ad6237467a3cf67929564142d2a9d4d3debc9c75b"
+      },
+      {
+        "file": "direct/role-menu-1280.png",
+        "sha256": "ad978a1b0953ceda512bc32b35629aedaee2f27e6ee88405a9951b60b7d4e290"
+      },
+      {
+        "file": "direct/role-menu-320.png",
+        "sha256": "1e9e07e0f50587a84e931acd3ecc3255edf560ce0b559bed04bfa725a39ff181"
+      },
+      {
+        "file": "direct/role-menu-768.png",
+        "sha256": "93e1bcfbd1e3f3c0859ad6b60e733a4dee346d0d069507e7a90dac83cba33cca"
+      },
+      {
+        "file": "layout/cloud-conflict-1280.png",
+        "sha256": "3045bd9312223c7f3fe453c011a185414a776589b0489abfe1fab3a342f4b8e2"
+      },
+      {
+        "file": "layout/cloud-conflict-320.png",
+        "sha256": "5298b9245fdc19c83fadf9a4cbe335a27c4eb5f321462d0f5011540036196c09"
+      },
+      {
+        "file": "layout/cloud-conflict-640.png",
+        "sha256": "9073151b83187cdc842115b95a2f41e94f389b17d06fab614ec0ccc99efeacda"
+      },
+      {
+        "file": "layout/cloud-conflict-768.png",
+        "sha256": "8c051cad6a6fda5c82935c5634b7e7609600d7956287032c55ca1ab9b9fe03ff"
+      },
+      {
+        "file": "layout/opening-error-1280.png",
+        "sha256": "4c10d4e81f6830c937f331211637b9de9396be994d68713a3212f70258e4a658"
+      },
+      {
+        "file": "layout/opening-error-320.png",
+        "sha256": "b776854bb421a38e7956a7ec9e62358f0fce305ebe43b185ae58ff8a6b9975b5"
+      },
+      {
+        "file": "layout/opening-error-640.png",
+        "sha256": "271734c9ff32d3355a6ab422f4246e44e98ca8ab6da734f1bc09d5024a060c25"
+      },
+      {
+        "file": "layout/opening-error-768.png",
+        "sha256": "1f70c87ec29797564b9582184ab08c85a58bdfd783ff2286a78c08cb76b013b9"
+      },
+      {
+        "file": "layout/owner-share-export-1280.png",
+        "sha256": "f9e7eb6857b75767c832724c74d6863983821b9a66f91720dbbbd98499bb5e7d"
+      },
+      {
+        "file": "layout/owner-share-export-320.png",
+        "sha256": "8cb5e6d90397cd34084f1a504ed1032665d3012290bcdf0f6314c49942b8843e"
+      },
+      {
+        "file": "layout/owner-share-export-640.png",
+        "sha256": "8e1dbe254a40f7d5a5f78baa86296ece57a69ada19a26e6576ad918386658dd9"
+      },
+      {
+        "file": "layout/owner-share-export-768.png",
+        "sha256": "960d83f76a8db9359afbfef0e4920cc7c1400fa0759c7f5930ad2d22cbf4ca1f"
+      },
+      {
+        "file": "layout/people-long-list-1280.png",
+        "sha256": "c997c98b052f3cbd9f110cd40c799d78219e59427b1329c75cd06d6c5e25205a"
+      },
+      {
+        "file": "layout/people-long-list-320.png",
+        "sha256": "ca1bf3b66c17a6571827ebe611f15e81f3f7c8ef31a36096e05b7b4efba691ef"
+      },
+      {
+        "file": "layout/people-long-list-640.png",
+        "sha256": "c51b059fb33b9e21fa7bb2f5983a47a94c230f406b1dc3eccb3478114b0cf8a7"
+      },
+      {
+        "file": "layout/people-long-list-768.png",
+        "sha256": "e0bc9e26b84ce99dab80a9fe7a11f0cd5420c17e7f05fa33602a62f6295c1359"
+      },
+      {
+        "file": "layout/preparation-1280.png",
+        "sha256": "5916c5ae4ab5eec4b81947fbfd5bd3229b22224149d49589a7a292559097a808"
+      },
+      {
+        "file": "layout/preparation-320.png",
+        "sha256": "8812e28d31b29663b9991782c5922094e804a9cf3e8ef81679049e026692ca37"
+      },
+      {
+        "file": "layout/preparation-640.png",
+        "sha256": "417e140e9a0023dc0f522d962d51117d420d5d178cce3c18e6a4cd8bea1228b4"
+      },
+      {
+        "file": "layout/preparation-768.png",
+        "sha256": "ae527b168cb2205963ac1095a1bb006bc489df4f1b4ed57e782c2e00db729ed3"
+      },
+      {
+        "file": "layout/request-edit-1280.png",
+        "sha256": "f47504b699344fd756c1eb133c9d828dd5c3ccb5a801fae5bcc5c7b83b4d58f8"
+      },
+      {
+        "file": "layout/request-edit-320.png",
+        "sha256": "6ef8f4ba05ce487f5b7a57e0f95f189512d9247d4a48911c8bd059f4c52c044f"
+      },
+      {
+        "file": "layout/request-edit-640.png",
+        "sha256": "d2da8596afd282938b12815d98dfbd05e749fd2f51303dc8b0b7edc65790e024"
+      },
+      {
+        "file": "layout/request-edit-768.png",
+        "sha256": "4f604853499b0be7cc19a1407e895bd79a851fde3ab94ce5b6c1d5956f94b535"
+      },
+      {
+        "file": "layout/review-requests-1280.png",
+        "sha256": "de468ff0d0b57283deab564369955302da2e4ba007fe39d7e6f2b229938bb7bc"
+      },
+      {
+        "file": "layout/review-requests-320.png",
+        "sha256": "637dea8e2fdee37dcb20cea485711a6bb1e04d85e2a733d1116e44868d020f54"
+      },
+      {
+        "file": "layout/review-requests-640.png",
+        "sha256": "9f4f85e5d6150986e908c137d41b06ea75255b0673b89b6d1fe50541aea3b4b4"
+      },
+      {
+        "file": "layout/review-requests-768.png",
+        "sha256": "796f8da5570cee58e52c61b437b89d1b4b9b71c3be3592921b0bdba5a647d136"
+      },
+      {
+        "file": "layout/share-keyboard-320.png",
+        "sha256": "3f75ab13e06735a164eb98591a8486f9257b1971b11f0dd922bf62b100592bdb"
+      },
+      {
+        "file": "library/corrections-collapsed-owner-1280.png",
+        "sha256": "c2e8d43fc56edb5d252ffcaafca36cfd269b0fbba832e3d09598efc44fa9062c"
+      },
+      {
+        "file": "library/corrections-collapsed-owner-320.png",
+        "sha256": "b827370febea0c1c4422e9def68dd6440b3c60b68fea16db07f896049258a4c9"
+      },
+      {
+        "file": "library/corrections-collapsed-owner-768.png",
+        "sha256": "e77e8a4fc0b69f0cec841c9c34268a46e47d4bb845d4f841521ad32233e87640"
+      },
+      {
+        "file": "library/corrections-family-search-keyboard-1280.png",
+        "sha256": "5c046cf6e9b142d0453b3d5f34eedb139d3ace77e2491d873e65cf8b29fe7e6e"
+      },
+      {
+        "file": "library/corrections-family-search-keyboard-320.png",
+        "sha256": "d72a5666af4e144398b0954dda069d27ac10fc38cc73f40cd7028c4792f5598b"
+      },
+      {
+        "file": "library/corrections-family-search-keyboard-768.png",
+        "sha256": "6c01ab9f36510ce48cc5eca0ddd4970fd11b0fd6aec2615326182c3d2f50db88"
+      },
+      {
+        "file": "library/corrections-search-incomplete-1280.png",
+        "sha256": "4f8f7f8cbbb348974009e75df3ab353053f6a7f3bd4f7eb5113a880456cda7a8"
+      },
+      {
+        "file": "library/corrections-search-incomplete-320.png",
+        "sha256": "071d53550ded9ed5073646d417f952a4651f11e565fad7a4f52548f4303d94eb"
+      },
+      {
+        "file": "library/corrections-search-incomplete-768.png",
+        "sha256": "977211acce04bb928535ef5f912d0fe7ab72782fe37448ac2498882aa9772474"
+      },
+      {
+        "file": "library/device-final-browse-1280.png",
+        "sha256": "14d30422d396edd0540e3d2b9293ca914d7879a5f38eb63238bd28fbbc281ab9"
+      },
+      {
+        "file": "library/device-final-browse-320.png",
+        "sha256": "7ab2989ce147b272281a7b917cf633612df2c1af1586bf249948c1e577981244"
+      },
+      {
+        "file": "library/device-final-browse-768.png",
+        "sha256": "2ca4d7abd89eb44b3da4b6c473ad40ec73b53505393b65eacff3fef20edf361c"
+      },
+      {
+        "file": "library/device-final-browse-source-menu-desktop.png",
+        "sha256": "fd26b0d7ea310a56fcf9153961f584c4a8d2ce73e5ba7fde0a76ad1873576b40"
+      },
+      {
+        "file": "library/device-final-recent-1280.png",
+        "sha256": "88f44c0b1eee25362dc9c562e22426cafedfa0a3adfb1accaf7bce204cc702cf"
+      },
+      {
+        "file": "library/device-final-recent-320.png",
+        "sha256": "a5876c5d2c79442f198d8f2fe07d8ad3f4c7ca9a9e7d51f4bd0f0a85f0b3c378"
+      },
+      {
+        "file": "library/device-final-recent-768.png",
+        "sha256": "c7d309a28d6a34e1f9f732e7462c4140c9fa0d85c6ed105d97a3c0e55f7992c1"
+      },
+      {
+        "file": "library/device-final-recent-empty-desktop.png",
+        "sha256": "e16a248517e74b06010f24895cb6250f8edc34b8f3b0987f0195f13a03053294"
+      },
+      {
+        "file": "library/device-final-shared-1280.png",
+        "sha256": "ce273be5fa2adebc607192574205a43283da6f618e73d82cb1b4d46ebc7b4f8e"
+      },
+      {
+        "file": "library/device-final-shared-320.png",
+        "sha256": "913bb3b7b924f76f37d1a07469950055034608e1bcaf046ec36193d5f7204217"
+      },
+      {
+        "file": "library/device-final-shared-768.png",
+        "sha256": "d1659352963266e52c437912874d1cc1325c0692755f8c7ccecc712353e9c19e"
+      },
+      {
+        "file": "library/device-first-publication-prepare.png",
+        "sha256": "749e8331401ea5a03b9842ed85d03ab5684c5d2a6223fffdb4a18f788bec2fe4"
+      },
+      {
+        "file": "library/editor-device-draft-1280.png",
+        "sha256": "253ef64abc7c97feaf7af0debf88605ce467b627bb087585fbef32a3825f10fa"
+      },
+      {
+        "file": "library/editor-device-draft-320.png",
+        "sha256": "18a2c4bd6483b008116582f694d72eaf737cc9a436d0ab4d876dd19bf595e86b"
+      },
+      {
+        "file": "library/editor-device-draft-768.png",
+        "sha256": "63d2b4365aae0a8584d23c07dcbf00e4b266ff4b841416bb6c9c767f525c65fa"
+      },
+      {
+        "file": "library/editor-invitation-confirmed-1280.png",
+        "sha256": "aebd9f2b64e84969b88e9eb269a3a515eec0782c862fd5bb78f310ec6659d631"
+      },
+      {
+        "file": "library/editor-invitation-confirmed-320.png",
+        "sha256": "0d7491c01185c2996d643d881dbe62875ca6c8226071d247d05f7efe9708b3df"
+      },
+      {
+        "file": "library/editor-invitation-confirmed-768.png",
+        "sha256": "94f710a7fb568899ca6936c55bd303048c09a88905aa72ba2bc73431bf979f59"
+      },
+      {
+        "file": "library/editor-invitation-retry-1280.png",
+        "sha256": "536361caeee0a384ff088eaf6b844bc181e37685a81023163b05e8da57b6b991"
+      },
+      {
+        "file": "library/editor-invitation-retry-320.png",
+        "sha256": "3daf6e57a0ae81ffca4142a83c5353f18be45f7cbc58a095fe4462e7a8ec2cad"
+      },
+      {
+        "file": "library/editor-invitation-retry-768.png",
+        "sha256": "4a05644ea4be9beb784d99f5577a125f2c17bdd0650ce14b06b161c1d37e7c6f"
+      },
+      {
+        "file": "library/editor-invitation-role-conflict-1280.png",
+        "sha256": "1b2015345d24d1b735ea0331e93df8793976b1b4a76f89243e988b43fb6393c5"
+      },
+      {
+        "file": "library/editor-invitation-role-conflict-320.png",
+        "sha256": "29b2b0557b3bc5951b8feb208aee55d4e8edea4eec9a3401ae04ecf24be5e329"
+      },
+      {
+        "file": "library/editor-invitation-role-conflict-768.png",
+        "sha256": "a4f346718af1656e0fa2f4b98168dc1ce6921de88288f816e3c7a86ea825a15a"
+      },
+      {
+        "file": "library/editor-invitation-submitting-1280.png",
+        "sha256": "9624aca67ee73b07795f6e9cc0d73c72558a3495d414657c56a5ce69f13d6192"
+      },
+      {
+        "file": "library/editor-invitation-submitting-320.png",
+        "sha256": "e718b0782931a35e5f7b94e7b3206eb38645b261fb0433b4894410488d01b627"
+      },
+      {
+        "file": "library/editor-invitation-submitting-768.png",
+        "sha256": "10c5275754391760d910a5fd58183012979b55f147353c295a928cfb193104c7"
+      },
+      {
+        "file": "library/editor-recent-draft-1280.png",
+        "sha256": "e16c6ad0c26cefd9f22181f5973b2eb039cba806c415fb914df2b3a9562b4e21"
+      },
+      {
+        "file": "library/editor-recent-draft-320.png",
+        "sha256": "13a92bb3782e5b98f4ff2cf05a374fb9226dfa60a8014111b98935bd0aa08674"
+      },
+      {
+        "file": "library/editor-recent-draft-768.png",
+        "sha256": "7a7a74f230110e2e58fc24bf5ae20abc986605d0180757ae9e51b6f526902129"
+      },
+      {
+        "file": "library/editor-role-menu-1280.png",
+        "sha256": "445d7ea7d08b0bb9b3c4783076085b89c42c22f67467ba157835d2a8b18c69b1"
+      },
+      {
+        "file": "library/editor-role-menu-320.png",
+        "sha256": "b5874d423b6298a28175fc402b9b5b5015d02380b8d6d1a12c47e0764b30245d"
+      },
+      {
+        "file": "library/editor-role-menu-768.png",
+        "sha256": "2fba1c1356dda675241d5e7390ea211d3349e5246ddfea327448f7a1d94772ad"
+      },
+      {
+        "file": "library/editor-shared-draft-1280.png",
+        "sha256": "83b3a9cc9abdea8c735bc5489be90dbb16a559edb1d63534f76c15609aafe059"
+      },
+      {
+        "file": "library/editor-shared-draft-320.png",
+        "sha256": "587e76ec211793d862396ecbc82f65b8ae8fe800bb43151b1b0148dc0aa5797d"
+      },
+      {
+        "file": "library/editor-shared-draft-768.png",
+        "sha256": "7c949cc65fc05e0043f607e25d44ead2cfd77c0fe2255f6a9505286e42f816f0"
+      },
+      {
+        "file": "library/family-expanded-1280.png",
+        "sha256": "f3c4f7f53cb2e24651b30eb13fb26b0aa65645d7588102abce9b9c2a6c89690b"
+      },
+      {
+        "file": "library/family-expanded-320.png",
+        "sha256": "eb5c6bf0d03b44934a1798de978aa032b485e46d65360f41e46cc3168438cb13"
+      },
+      {
+        "file": "library/family-expanded-768.png",
+        "sha256": "74c3e0dd25174f8f64b835d246c76124091dffb8419fb5797ec7005c39adfed7"
+      },
+      {
+        "file": "library/family-preparation-failure-1280.png",
+        "sha256": "bd4023c099f048381b7653879db17b989cdae4d1313ca6061910c8c20e785f69"
+      },
+      {
+        "file": "library/family-preparation-failure-320.png",
+        "sha256": "20802e79d6243b206231186afd1463d111cb12fe0e80f4f67bf1bff20a2ebf84"
+      },
+      {
+        "file": "library/family-preparation-failure-768.png",
+        "sha256": "5cf27ac4cd2f6a105b8143e0f6f3cd58fa050224d3631560ee8c55db4ea1daf3"
+      },
+      {
+        "file": "library/figma-reference-cards-1280.png",
+        "sha256": "87f7bd70644774451dfe38e750cbb15e6346803654e6bee0398f34daa156a250"
+      },
+      {
+        "file": "library/figma-reference-cards-402.png",
+        "sha256": "725f1369d0dd85e85913dfe330e60198f163b97742881b11756bed1eca943ae1"
+      },
+      {
+        "file": "library/figma-reference-cards-768.png",
+        "sha256": "a0dfbda9f6720543fab7edcad27d30770289af572de0a3423a1b340dae55d28c"
+      },
+      {
+        "file": "library/invite-1180.png",
+        "sha256": "d1f7faf739af000bc427c8bc9cc28e3939f72d29dfc1b961df30c5dfb2a473a0"
+      },
+      {
+        "file": "library/invite-390.png",
+        "sha256": "df9907120814b361f357fe44dba1a5e596a5141924b55204f8617a01b0f3cac7"
+      },
+      {
+        "file": "library/invite-820.png",
+        "sha256": "ad73793725c47373b1e42de26f86f2b8a42c39d640f3f68c5dba65b01c5e7d23"
+      },
+      {
+        "file": "library/invite-ready.png",
+        "sha256": "d1f7faf739af000bc427c8bc9cc28e3939f72d29dfc1b961df30c5dfb2a473a0"
+      },
+      {
+        "file": "library/owner-delete-group-confirmation-1280.png",
+        "sha256": "01863e3d245bc1960b36fc1d500c7de27f2c0098a2146356cb51f9e8e0eeec9b"
+      },
+      {
+        "file": "library/owner-delete-group-confirmation-320.png",
+        "sha256": "4cef4c8591919547111f5dcf0d7384299e089dd5d7ff1ace18a485521f467d47"
+      },
+      {
+        "file": "library/owner-delete-member-confirmation-1280.png",
+        "sha256": "2297cd8e4ab518f01bea4e6cba02454a4ad9960889a1bd2b78ed7bfbd3cf728e"
+      },
+      {
+        "file": "library/owner-delete-member-confirmation-320.png",
+        "sha256": "a28285e6f08f8bfef76c084bebdd7f2308e9868dee504b37f62a89a38b51373b"
+      },
+      {
+        "file": "library/owner-family-menu-1280.png",
+        "sha256": "d267ecefeecc4161b17a245a14ce6e50041ebdd7cb3866f45358dd8e8f942c80"
+      },
+      {
+        "file": "library/owner-family-menu-320.png",
+        "sha256": "69ca2ec846ebeac83f303f15a3bcc67a5723d7b32ccf75452d333171ad86f584"
+      },
+      {
+        "file": "library/owner-member-menu-1280.png",
+        "sha256": "04f6db842c62687ebcbe84e553de2e4a83fa170dbc40bf444019db004380d37b"
+      },
+      {
+        "file": "library/owner-member-menu-320.png",
+        "sha256": "5a42aeac053f71cc0ee377dad3970398fa882dc8262f06958066b766da42f663"
+      },
+      {
+        "file": "library/recent-local-before-cloud-response.png",
+        "sha256": "6ef69875760163e4b2524dee120fb46f0ac4260f7c4f10fd26c4a68cba123e65"
+      },
+      {
+        "file": "library/shared-1180.png",
+        "sha256": "ff5f69a8bc7166a6a07cefca5ba7e4a0ebed578fa2cbac42b344c243582a5d24"
+      },
+      {
+        "file": "library/shared-390.png",
+        "sha256": "087c38758d390d0521261f8f4f13555d753c0ed2eb36f2f3a86996a6decd92bf"
+      },
+      {
+        "file": "library/shared-820.png",
+        "sha256": "b50c51a2b89f4de5a9376adcfd60a4af7fe842e81009f88376ed8c553b722867"
+      },
+      {
+        "file": "library/shared-family-opening-waits-for-save.png",
+        "sha256": "0cf3a59579c9ae3dcf64297c2a9d08b38f9aec000790290dc1435df3d05e69b6"
+      },
+      {
+        "file": "library/shared-family-save-in-progress.png",
+        "sha256": "82538ee8065cabb54bcd04eb195ab9e0e8ecaa40d2b9677f874f86657e7c1823"
+      },
+      {
+        "file": "links/access-approved-editor-1360.png",
+        "sha256": "0ad5af5ffa53e98129d5e3bc04c07ad17527d6e4020f297ecea7e6a7ae0ddc51"
+      },
+      {
+        "file": "links/access-approved-editor-320.png",
+        "sha256": "b27fcf09bc106ac9f494272d4c0ce298a951fa3b9adf53d1dfe744e4ccfb401e"
+      },
+      {
+        "file": "links/access-approved-editor-768.png",
+        "sha256": "2c793e047d02d2e186fe6273d9df72c1a2f0a572f166cd1b271a1c748540eb70"
+      },
+      {
+        "file": "links/access-approved-viewer-1360.png",
+        "sha256": "9659aa7e281b51ffcc55788586aaecff7bb4b1fcd7f2cc49f04905f2c481d1d3"
+      },
+      {
+        "file": "links/access-approved-viewer-320.png",
+        "sha256": "9290e321b60357a8d6ba119c1d80fa0aa6d656571a0fd6c5f4b44c2f3b09e479"
+      },
+      {
+        "file": "links/access-approved-viewer-768.png",
+        "sha256": "14d29acd80dfd9f5adbc670a4cea31a49beaf5c0289e4bd92c20274c5b4de9a6"
+      },
+      {
+        "file": "links/access-declined-1360.png",
+        "sha256": "31cca1f43f9fb96172606b44b74332c3988ae4bb8ac8b03c758615d5ed3e5f15"
+      },
+      {
+        "file": "links/access-declined-320.png",
+        "sha256": "66bf9ac72d784ffb85a220079ff6760e74b6059aebf9eed25de0d7e7b23dcf1f"
+      },
+      {
+        "file": "links/access-declined-768.png",
+        "sha256": "613b3239c8cced4028ad38eba61a862245db2cef550b929beea790b62549fd7a"
+      },
+      {
+        "file": "links/access-error-1360.png",
+        "sha256": "c35d392168a53006ea4c79f2cd460a6df45196331bfc24b071d53f14bfed7934"
+      },
+      {
+        "file": "links/access-error-320.png",
+        "sha256": "7a55adc8643654688cb5a83339d212dd140a438d003c8a78c606cd6f2f9e2d61"
+      },
+      {
+        "file": "links/access-error-768.png",
+        "sha256": "c858fd60a79e12ee632a97ac6259909b27bb0a91665016c55e0d5e9a62d1009e"
+      },
+      {
+        "file": "links/access-pending-1360.png",
+        "sha256": "88a9e2f0683bb94af23d3c839cf45bd26361aebb544c8c093124ccc294a45d53"
+      },
+      {
+        "file": "links/access-pending-320.png",
+        "sha256": "2f601313310ec9e33ad281b33c78c29982ba623bf02a8ad3a4c6b8699a1b8837"
+      },
+      {
+        "file": "links/access-pending-768.png",
+        "sha256": "5b175f4b068c3c483b880f3562caa713af46cacb338525457a2f5c40af7a7d9a"
+      },
+      {
+        "file": "links/access-ready-1360.png",
+        "sha256": "1dcc24e8117e59060ec4e0749cf930d5dd3259a5c32d41f07a9d828c7857c279"
+      },
+      {
+        "file": "links/access-ready-320.png",
+        "sha256": "3dc3310b387bcd751d0e16c221aca3ca19cb466726455dbfca3b2c175db00f13"
+      },
+      {
+        "file": "links/access-ready-768.png",
+        "sha256": "0dbc0546af908a73038977d777acfd8eace18d8456bbb5ad5e82bdbd8f36ad25"
+      },
+      {
+        "file": "links/link-anyone-1360.png",
+        "sha256": "dd9c87fb020b9572d80f3cf4874c27d842403bde30f432388ecf1c446d38b167"
+      },
+      {
+        "file": "links/link-anyone-320.png",
+        "sha256": "583b571a91f6b2c03d6068fe84de93d1337371d1331b593aa18169c79ba2c471"
+      },
+      {
+        "file": "links/link-anyone-768.png",
+        "sha256": "1bf229149970033f2280e8e1faff7eda57df34a4196d904984603a0a65870429"
+      },
+      {
+        "file": "links/link-disable-confirm-1360.png",
+        "sha256": "0249e55831c89c8c15bd18d853ea700e09461d5e5b989f9b048b1d938dd71474"
+      },
+      {
+        "file": "links/link-disable-confirm-320.png",
+        "sha256": "5c6d59e2fc6843590c558dead66f4c7884e0da257cfe2be8adfd1f9e6b968790"
+      },
+      {
+        "file": "links/link-disable-confirm-768.png",
+        "sha256": "77a96102ca8e8b05953713cf7c95e911334bc18fc186dfcd54227aa0e4614781"
+      },
+      {
+        "file": "links/link-disabled-1360.png",
+        "sha256": "ac4f06c4f279f023b4634c4918323f5453a7ea146846fe281ed03d842be10db5"
+      },
+      {
+        "file": "links/link-disabled-320.png",
+        "sha256": "cdde0813891daf172bd5e3803321ee15d80320ddfc91a9adb41d2fb5c2d47e92"
+      },
+      {
+        "file": "links/link-disabled-768.png",
+        "sha256": "07803ea591469c114eff12e6ae5d6a815fccb94d9700c04416eae375717da3f5"
+      },
+      {
+        "file": "links/link-error-1360.png",
+        "sha256": "4ea3ad27aa45b70316673e466a3ffcc70bd6807f95de31d946cc04f4ce49cda3"
+      },
+      {
+        "file": "links/link-error-320.png",
+        "sha256": "f79106c164c77c7aef501464d686fd68319fcc37f2ac2a4ccfcb0403d9a491e1"
+      },
+      {
+        "file": "links/link-error-768.png",
+        "sha256": "56d1e608a3a5e76753d1f2ef01265ab8e8b4fba1d6d9009650c5140be18c362f"
+      },
+      {
+        "file": "links/link-mode-menu-1360.png",
+        "sha256": "6ecf827103fe45d7f5a58b4801a04ce99b5d9c2c8b174a497fbb53c6e11f850c"
+      },
+      {
+        "file": "links/link-mode-menu-320.png",
+        "sha256": "dfb5c4c584a29d6c6f5743232e7c3890eb4e9726662f9433e18e424e1df0c84e"
+      },
+      {
+        "file": "links/link-mode-menu-768.png",
+        "sha256": "426381ee3b1622f640f71e354354906cb5a2c96e5360d1a7cd6e13e267db974c"
+      },
+      {
+        "file": "links/link-reset-confirm-1360.png",
+        "sha256": "0bf468b28c2d4ca8b6da34f25dd34ba95ae03ab873fab3fba1cf187d76a60c0a"
+      },
+      {
+        "file": "links/link-reset-confirm-320.png",
+        "sha256": "31414c9de05653eeb1c74ad82e3ff173750d17736e8b47fdad9dd500a9a266fe"
+      },
+      {
+        "file": "links/link-reset-confirm-768.png",
+        "sha256": "46ea611bc43cd1e9368ed772c5abdd0f6c53cf561952da778c60ef68d5412ddb"
+      },
+      {
+        "file": "links/link-restricted-1360.png",
+        "sha256": "544fb04cef6ac96a4d69445c77ae8bd357ce3707835fdb494e644926a33ac40d"
+      },
+      {
+        "file": "links/link-restricted-320.png",
+        "sha256": "623738254902e87437ed1a70ece0b636e9de56aa0f1727ae4b67432ed3cf33c5"
+      },
+      {
+        "file": "links/link-restricted-768.png",
+        "sha256": "39122d7a75c1277070f45f0e20fa9e7f27c2dcc8610baa94b166bbccfc94df8e"
+      },
+      {
+        "file": "links/link-unconfigured-1360.png",
+        "sha256": "ef08ca20a5c667c2cb940f2985a34649612d64c020979986755955a6315d4ae3"
+      },
+      {
+        "file": "links/link-unconfigured-320.png",
+        "sha256": "03c534182dff3a9eaebe2d9d406c1f2b27eb2053cafe86c51a9f80dabcc3c0bb"
+      },
+      {
+        "file": "links/link-unconfigured-768.png",
+        "sha256": "712fcfa789073a8d3aa316061b38e289fa339aa3c30a9581ce4e46e35514a581"
+      },
+      {
+        "file": "links/owner-share-export-1280.png",
+        "sha256": "a12b80eb359bc5571f206e58e26ef02c3811a270b8d5df3080238001fffa8023"
+      },
+      {
+        "file": "links/owner-share-export-320.png",
+        "sha256": "98a9b5dea3f2b6de384e5e07b6b0b6882ba77e59e774294f32ba60b070b68a90"
+      },
+      {
+        "file": "links/owner-share-export-768.png",
+        "sha256": "54836c59700ab5a5f74a70deb0584c257f601fb6e14d3a6adaa5d1eb69133635"
+      },
+      {
+        "file": "links/review-access-1360.png",
+        "sha256": "6e9a65188bb94f89b4a121a59fe5be03c523723099663d2dd335eb609a689419"
+      },
+      {
+        "file": "links/review-access-320.png",
+        "sha256": "406cd6f915f8c42419f6446f06e4915c20b3226cc704d19bd07aedfa00651051"
+      },
+      {
+        "file": "links/review-access-768.png",
+        "sha256": "a37335e4560ec96b8d6fbfe99aa564d2b28917ad77113556f96cb3da23ee6548"
+      },
+      {
+        "file": "links/review-approve-edit-1360.png",
+        "sha256": "52b2323715fa5eab1379d2c1d683198185e628c022b6e8e1c059b4c680e5ad2e"
+      },
+      {
+        "file": "links/review-approve-edit-320.png",
+        "sha256": "b6d5a7ec86f800e64763ae29f9145f860f812414b2437f15331f96baa05ca91d"
+      },
+      {
+        "file": "links/review-approve-edit-768.png",
+        "sha256": "9e57ef6c01987052243e4a140aba00780f23675219dc2087647f46f00e6fe0d3"
+      },
+      {
+        "file": "links/review-approve-view-1360.png",
+        "sha256": "58a13c3076b7877ac5a457ce9bbc3b31a369c5f7e85f57e7c6c3335d2cf1dad1"
+      },
+      {
+        "file": "links/review-approve-view-320.png",
+        "sha256": "13c893e324b93564aa8ec2480b5a65b81403cc43116497d6d3d292008bd74abc"
+      },
+      {
+        "file": "links/review-approve-view-768.png",
+        "sha256": "cefdb0db3d7ceb4eb1d853e24ea3fd1510448aeb6cb9cb271584dfac6137f01a"
+      },
+      {
+        "file": "people/editor-remove-confirm-1280.png",
+        "sha256": "b55dca38714eb55e5837a97e67c1b6c394dbeeb0f258a692926d0219c0c4359d"
+      },
+      {
+        "file": "people/editor-remove-confirm-320.png",
+        "sha256": "0f6972fbf464564bbe22de780f5a366c92b737dd96649bd66a5f52df20f1e01a"
+      },
+      {
+        "file": "people/editor-remove-confirm-768.png",
+        "sha256": "2854da39bdfa7c080849ea7fed1fe44da1dede6527e1b917c62aa3a31e42935e"
+      },
+      {
+        "file": "people/people-1180.png",
+        "sha256": "d4cda27d2dffdc5e4e68c48d7fd3d4ec171d568f253e6cf0feea3bdff6a1737d"
+      },
+      {
+        "file": "people/people-390.png",
+        "sha256": "490b0683e3b43c8f82d88c3973ae2eaefc6e5abe893086ff7c0dbacb4d5af3f9"
+      },
+      {
+        "file": "people/people-820.png",
+        "sha256": "43549d9240898beaa4cdb98f990acf1742c4b7ba3ad9bcad077aeb8437520a7a"
+      }
+    ],
+    "selected_contact_sheets": [
+      "direct-surfaces-01.jpg",
+      "direct-surfaces-03.jpg",
+      "direct-surfaces-05.jpg",
+      "layout-surfaces-01.jpg",
+      "layout-surfaces-03.jpg",
+      "layout-surfaces-04.jpg",
+      "library-surfaces-09.jpg",
+      "library-surfaces-15.jpg",
+      "library-surfaces-16.jpg",
+      "links-surfaces-09.jpg",
+      "people-surfaces-01.jpg",
+      "daw-banners-05.jpg",
+      "daw-menus-12.jpg"
+    ]
+  },
+  "executed": {
+    "affected_distinct_checks": 162,
+    "suites": [
+      "test/cloud_project_ui_layout_test.dart",
+      "test/cloud_project_direct_access_test.dart",
+      "test/cloud_project_link_sharing_test.dart",
+      "test/cloud_project_access_management_test.dart",
+      "test/cloud_project_sharing_ui_test.dart",
+      "test/shared_project_access_banner_test.dart"
+    ],
+    "overlapping_reruns": [
+      {
+        "count": 68,
+        "suite": "cloud_project_sharing_ui_test.dart"
+      },
+      {
+        "count": 2,
+        "scope": "cloud deletion confirmations after preserving localization"
+      }
+    ],
+    "new_regressions": [
+      "Long 25-person list reveals removal confirmation (before fix bottom 1666 in 720-high viewport).",
+      "Long 25-request list reveals selected confirmation without submitting.",
+      "Cloud delete confirmations assert danger glass and canceled confirmations make zero DELETE requests."
+    ],
+    "analysis": {
+      "findings": 193,
+      "errors": 0,
+      "diagnostics_on_edited_lines": 0,
+      "note": "193 inherited warnings/info; existing lines compared with this operation checkpoint."
+    },
+    "macos_debug_build": "passed; normal lib/main.dart real-account configuration, not integration-test binary",
+    "whitespace": "Tracked git diff --check and independent check of all changed UI/test files passed"
+  },
+  "desktop_inspection": {
+    "method": "Actual macOS application via CUA, screenshots inspected in tool transcript. No audio journey was rerun.",
+    "surfaces": [
+      "Recent cards/loading",
+      "Owner project menu",
+      "Share invitation/link/People surface",
+      "People role menu",
+      "Edit-to-View Change access/Cancel confirmation (canceled)",
+      "Review Requests empty state/Refresh/Close"
+    ],
+    "result": "Readable app glass, white action text, correct spacing and confirmation visibility. No access transition committed.",
+    "final_app": "Latest real-account build launched and left at Projects.",
+    "synthetic_project_preservation": "User confirmed all open projects synthetic; saved Untitled Project #168 under its existing name before restart. Its card later showed Cloud synced through existing save behavior. Initial save review rejection was resolved by the user clarification."
+  },
+  "reuse": {
+    "previous_ui_evidence": "docs/engineering/evidence/pro117_ui_complete_20261013/review.json",
+    "matching_source_sha256": {
+      "lib/screens/signed_in_shell.dart": "2abdd04f239e539a9a06735b3f5d47aeea1276898aa946e7158842fa2eaf96b5",
+      "lib/widgets/effects_panel.dart": "3910ef9007444e17761198e549235f2859083b84e54c134f66e03b3ce4dd716b",
+      "lib/widgets/shared_project_access_banner.dart": "8a308b6216dd001b31b0a8604289f47c82105bb76c537662659d4656d5563de0",
+      "test/shared_project_access_banner_test.dart": "1fe8c6edc6cb034998d7cf0fe5fd879f0c2fc45c0161d10ec3d8ab57a5183f40"
+    },
+    "backend_audio_auto": "No backend, protocol, scheduling, persistence or native audio behavior modified; retained evidence remains separate and was not counted as newly executed."
+  },
+  "source_sha256": {
+    "lib/screens/audio_editor.dart": "9758f6f5b83b95e32cf783685907ee0ffbe1ddeb9e490fb910b7078ea5b8c45b",
+    "lib/screens/projects.dart": "f4796119702e1efb9f022711d3ab5ad15fdf2516e342963ea906614bb937faae",
+    "lib/widgets/cloud_project_access_panels.dart": "d02d9ddd26a9a269b3f6701b4ddb78cc70fe9550e4d2e8a15513ea0d853c8518",
+    "lib/widgets/cloud_project_link_controls.dart": "96b2eb92aafacff9c48643337b07a8ccaae284b8fae317cc9359edb647f4ee5b",
+    "lib/widgets/cloud_project_notice_dialog.dart": "99e4af71a4ac4783d54099b78346cd3ebc0c813ae9d449e4522a128d86f67045",
+    "lib/widgets/cloud_project_preparation_panel.dart": "a6c11d42bc3d6a27e60ab16478e7c1f86139c6af80ab082b22758600d1e95f00",
+    "lib/widgets/cloud_project_share_export_panel.dart": "176ed37d737a95928230d23a445d8b9eadcfc75b70a85e9919a66672560b1bb5",
+    "lib/widgets/cloud_project_share_panel.dart": "72dcb295c3b6938c3e3671d02d59138a885f585fd9718f190240641959c76c1d",
+    "test/cloud_project_access_management_test.dart": "4681260b563d59c8f0356710ecba3e2021f20202052e167ced95a5de3d7312aa",
+    "test/cloud_project_direct_access_test.dart": "fffe09ad101507c5ce1ccf8d8ec61c6fee9f07a214f72b6c4d3463425e22c07e",
+    "test/cloud_project_sharing_ui_test.dart": "a3017d26376fa5b10a8e57cb47e636b32121f1aeb78b370a314898ab344361a0",
+    "test/cloud_project_ui_layout_test.dart": "535341aaa8b342b11e4b3fd648a7ca8106c3271c4fccfb7eff0faa453de3680c"
+  },
+  "artifact": {
+    "executable": "build/macos/Build/Products/Debug/Mixroom.app/Contents/MacOS/Mixroom",
+    "sha256": "3cd9ebb0113f0b1e2e7e87b13eede4bacc3e5a4edf2a7d94ecee5cb22e905636",
+    "configuration_sha256": "d268326af74ed52f51ebc5b4b64993324008ee18955d4fc4ac4e5e4cf6a3895d"
+  },
+  "logs": {
+    "verified-final-visual.log": "cbd6c35ded0a2e708e4c858a396716f95265789d248274a97fd6a3688fd886a7",
+    "final-library.log": "09882d8487da64706c759d0b90b82c5ba25caa8e1d85d0a3cbef0cfd33804f45",
+    "final-deletion.log": "4cb695ac960d8a4e30cd9010eeb4980b0b75666d42e13aa5148698c3610f503a",
+    "analysis.log": "3be62cd06f667840f9197e734baff8417f80547a7f9d390dd773b737930c84e8",
+    "macos-build.log": "0220d59aa9dab6b02c8dae5e0892500d427927ece7b905a8509b781012c8a7cf"
+  },
+  "limitations": [
+    "Responsive production-widget renders are not mobile runtime validation.",
+    "Actual desktop inspection used existing synthetic accounts/projects; no access, link, request or deletion action was committed. The authorized synthetic project save followed existing save/sync behavior.",
+    "No exhaustive assertion that every possible runtime state is visually perfect; reviewed surface/state inventory is explicit.",
+    "No rerun or new claim of released-client, live-provider/IAM/Postmark, installed-plugin, audible-listening or full Auto-timer validation."
+  ],
+  "documentation": {
+    "focused_watch_check": "Broad path-watch tool flags ten docs; reviewed and recorded unchanged-contract justifications rather than editing unrelated architecture documents.",
+    "updated": [
+      "docs/engineering/cloud_project_final_audit.md",
+      "docs/engineering/testing_debugging_playbook.md"
+    ],
+    "unchanged_documents": {
+      "docs/engineering/app_architecture.md": "Existing screen/state/service ownership retained; only action presentation and confirmation reveal change.",
+      "docs/engineering/audio_engine_architecture.md": "No playback, recording, plugin, rendering/export, MIDI, routing or JUCE behavior change.",
+      "docs/engineering/flutter_native_bridge.md": "No method/event channel, payload or platform forwarding change.",
+      "docs/engineering/project_file_model.md": "No project, registry, journal, recovery, import/export or persistence schema/behavior change.",
+      "docs/engineering/adr/0002-ai-v3-architecture.md": "No AI context, plan, command, retrieval or transaction boundary change.",
+      "docs/engineering/ai_v3_adaptive_planner.md": "No planner, command, staged job or provider change.",
+      "docs/engineering/ai_v3_capability_matrix.md": "No AI capability or outcome change.",
+      "docs/engineering/cloud_project_rollback.md": "No flags, access/publication/accounting schemas or protected rollback-floor change; existing floor remains applicable.",
+      "docs/engineering/cloud_project_sharing_app_api.md": "Existing typed requests, roles, retry identities, callbacks, session checks and gates retained. Updated visual/long-list behavior is documented in final audit and testing playbook.",
+      "docs/engineering/cloud_project_compatibility.md": "No released-client contract, supported inventory, platform gate or compatibility behavior change."
+    },
+    "log_sha256": "830b9b7c24ba9ab1608a344ed423c2eb00d86bc492f32da35b7dcc6c06e5f380"
+  }
+}

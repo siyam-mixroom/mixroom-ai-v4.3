@@ -1,0 +1,311 @@
+{
+  "platform": "macOS",
+  "dart_version": "3.13.3 (stable) (Tue Sep 1 01:07:17 2026 -0700) on \"macos_arm64\"",
+  "steps": [
+    {
+      "name": "family-owner-native-playback",
+      "transport_delta": 0.5688888888888892,
+      "peak": 0.020011166110634804,
+      "callback_delta": 82,
+      "sample_rate": 44100,
+      "local_project_count": 2,
+      "grouped_cache_count": 0,
+      "caches": [
+        {
+          "local_project_id": "source-id",
+          "folder": "Owner Original",
+          "cloud_account": null,
+          "cloud_group": null,
+          "cloud_project": null,
+          "revision": null,
+          "tempo": 120,
+          "family": "source-id",
+          "forked_from": null
+        },
+        {
+          "local_project_id": "1791886869177979",
+          "folder": "Owner Original Copy",
+          "cloud_account": null,
+          "cloud_group": null,
+          "cloud_project": null,
+          "revision": null,
+          "tempo": 120,
+          "family": "source-id",
+          "forked_from": "source-id"
+        }
+      ]
+    },
+    {
+      "name": "family-partial-preparation-owner-only",
+      "local_project_count": 2,
+      "grouped_cache_count": 1,
+      "caches": [
+        {
+          "local_project_id": "source-id",
+          "folder": "Owner Original",
+          "cloud_account": "owner",
+          "cloud_group": "personal-e7325bf10989a88353ca5706",
+          "cloud_project": "personal-e7325bf10989a88353ca5706",
+          "revision": 1,
+          "tempo": 120,
+          "family": "source-id",
+          "forked_from": null
+        },
+        {
+          "local_project_id": "1791886869177979",
+          "folder": "Owner Original Copy",
+          "cloud_account": null,
+          "cloud_group": null,
+          "cloud_project": null,
+          "revision": null,
+          "tempo": 120,
+          "family": "source-id",
+          "forked_from": "source-id"
+        }
+      ]
+    },
+    {
+      "name": "frozen-owner-committed-acknowledgement-interrupted",
+      "local_project_count": 2,
+      "grouped_cache_count": 2,
+      "caches": [
+        {
+          "local_project_id": "source-id",
+          "folder": "Owner Original",
+          "cloud_account": "owner",
+          "cloud_group": "personal-e7325bf10989a88353ca5706",
+          "cloud_project": "personal-e7325bf10989a88353ca5706",
+          "revision": 1,
+          "tempo": 120,
+          "family": "source-id",
+          "forked_from": null
+        },
+        {
+          "local_project_id": "1791886869177979",
+          "folder": "Owner Original Copy",
+          "cloud_account": "owner",
+          "cloud_group": "personal-e7325bf10989a88353ca5706",
+          "cloud_project": "personal-23bf25786a32a7d1c0fa655f",
+          "revision": 1,
+          "tempo": 120,
+          "family": "source-id",
+          "forked_from": "source-id"
+        }
+      ]
+    },
+    {
+      "name": "frozen-owner-real-process-restart-requested",
+      "local_project_count": 2,
+      "grouped_cache_count": 2,
+      "caches": [
+        {
+          "local_project_id": "source-id",
+          "folder": "Owner Original",
+          "cloud_account": "owner",
+          "cloud_group": "personal-e7325bf10989a88353ca5706",
+          "cloud_project": "personal-e7325bf10989a88353ca5706",
+          "revision": 1,
+          "tempo": 120,
+          "family": "source-id",
+          "forked_from": null
+        },
+        {
+          "local_project_id": "1791886869177979",
+          "folder": "Owner Original Copy",
+          "cloud_account": "owner",
+          "cloud_group": "personal-e7325bf10989a88353ca5706",
+          "cloud_project": "personal-23bf25786a32a7d1c0fa655f",
+          "revision": 1,
+          "tempo": 120,
+          "family": "source-id",
+          "forked_from": "source-id"
+        }
+      ]
+    }
+  ],
+  "limitations": [
+    "Local auth/storage fixtures; actual DynamoDB transactions, Worker and JUCE.",
+    "No audible listening claim, installed third-party plugin verification, live provider/IAM, deployment, or other-platform proof."
+  ],
+  "journey": "committed Owner/Editor Frozen recovery → link-only exact-member Recent reopening",
+  "native_shutdowns": [
+    {
+      "completed": true,
+      "milliseconds": 1
+    },
+    {
+      "completed": true,
+      "milliseconds": 0
+    }
+  ],
+  "restart_requested": true,
+  "completed": false,
+  "download_outcomes": [
+    {
+      "method": "GET",
+      "path": "/v1/cloud-projects/personal-e7325bf10989a88353ca5706/upload-sessions/67d01d17-c7d7-4ec1-9774-85e9c5bf30a1",
+      "status": 404
+    },
+    {
+      "method": "POST",
+      "path": "/v1/cloud-projects/personal-e7325bf10989a88353ca5706/upload-sessions",
+      "status": 200,
+      "operation_id": "67d01d17-c7d7-4ec1-9774-85e9c5bf30a1"
+    },
+    {
+      "method": "PUT",
+      "path": "/0",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/v1/cloud-projects/personal-e7325bf10989a88353ca5706/upload-sessions/67d01d17-c7d7-4ec1-9774-85e9c5bf30a1/complete",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/v1/cloud-projects/groups/personal-e7325bf10989a88353ca5706/members/personal-e7325bf10989a88353ca5706/downloads",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/v1/cloud-projects/personal-23bf25786a32a7d1c0fa655f/upload-sessions/3bcb0bc7-11b1-492a-a8c5-01200c0f3043",
+      "status": 404
+    },
+    {
+      "method": "POST",
+      "path": "/v1/cloud-projects/groups/personal-e7325bf10989a88353ca5706/members/personal-e7325bf10989a88353ca5706/downloads",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/v1/cloud-projects/personal-23bf25786a32a7d1c0fa655f/upload-sessions",
+      "status": 200,
+      "operation_id": "3bcb0bc7-11b1-492a-a8c5-01200c0f3043"
+    },
+    {
+      "method": "PUT",
+      "path": "/1",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/v1/cloud-projects/personal-23bf25786a32a7d1c0fa655f/upload-sessions/3bcb0bc7-11b1-492a-a8c5-01200c0f3043/complete",
+      "status": 503
+    },
+    {
+      "method": "GET",
+      "path": "/v1/cloud-projects/personal-23bf25786a32a7d1c0fa655f/upload-sessions/3bcb0bc7-11b1-492a-a8c5-01200c0f3043",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/v1/cloud-projects/personal-23bf25786a32a7d1c0fa655f/upload-sessions/3bcb0bc7-11b1-492a-a8c5-01200c0f3043",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/v1/cloud-projects/groups/personal-e7325bf10989a88353ca5706/members/personal-e7325bf10989a88353ca5706/downloads",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/v1/cloud-projects/personal-23bf25786a32a7d1c0fa655f/upload-sessions",
+      "status": 200,
+      "operation_id": "3bcb0bc7-11b1-492a-a8c5-01200c0f3043"
+    },
+    {
+      "method": "PUT",
+      "path": "/2",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/v1/cloud-projects/personal-23bf25786a32a7d1c0fa655f/upload-sessions/3bcb0bc7-11b1-492a-a8c5-01200c0f3043/complete",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/v1/cloud-projects/groups/personal-e7325bf10989a88353ca5706/link",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/v1/cloud-projects/groups/personal-e7325bf10989a88353ca5706/members/personal-e7325bf10989a88353ca5706/downloads",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/v1/cloud-projects/groups/personal-e7325bf10989a88353ca5706/access",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/v1/cloud-projects/groups/personal-e7325bf10989a88353ca5706/grants",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/v1/cloud-projects/groups/personal-e7325bf10989a88353ca5706/access",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/v1/cloud-projects/groups/personal-e7325bf10989a88353ca5706/grants",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/v1/cloud-projects/groups/personal-e7325bf10989a88353ca5706/access",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/v1/cloud-projects/groups/personal-e7325bf10989a88353ca5706/members/personal-e7325bf10989a88353ca5706",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/v1/cloud-projects/groups/personal-e7325bf10989a88353ca5706/members/personal-e7325bf10989a88353ca5706/downloads",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/v1/cloud-projects/groups/personal-e7325bf10989a88353ca5706",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/v1/cloud-projects/groups/personal-e7325bf10989a88353ca5706/members/personal-e7325bf10989a88353ca5706/downloads",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/v1/cloud-projects/personal-66f172e7190095f0af4d9ef2/upload-sessions/91dd4991-75c2-4e6c-9530-e78b8c373990",
+      "status": 404
+    },
+    {
+      "method": "POST",
+      "path": "/v1/cloud-projects/groups/personal-e7325bf10989a88353ca5706/members/personal-e7325bf10989a88353ca5706/downloads",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/v1/cloud-projects/personal-66f172e7190095f0af4d9ef2/upload-sessions",
+      "status": 200,
+      "operation_id": "91dd4991-75c2-4e6c-9530-e78b8c373990"
+    },
+    {
+      "method": "PUT",
+      "path": "/3",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/v1/cloud-projects/personal-66f172e7190095f0af4d9ef2/upload-sessions/91dd4991-75c2-4e6c-9530-e78b8c373990/complete",
+      "status": 200
+    }
+  ],
+  "verified_downloads": [],
+  "external_hosts_rejected": []
+}

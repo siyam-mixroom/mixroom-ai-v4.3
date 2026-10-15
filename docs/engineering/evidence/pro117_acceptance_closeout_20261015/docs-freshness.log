@@ -1,0 +1,37 @@
+Running build hooks...Running build hooks...Docs freshness check failed.
+Update the flagged docs in this change, or record why the current docs still apply.
+
+docs/engineering/audio_engine_architecture.md
+  owner: Audio Engineering
+  update trigger: Playback, recording, plugin scanning, rendering/export, MIDI, routing, bundled native libraries, or JUCE build inputs change.
+  changed files:
+  - lib/screens/audio_editor.dart
+  - lib/widgets/effects_panel.dart
+
+docs/engineering/build_release_process.md
+  owner: Release Engineering
+  update trigger: Build commands, release targets, signing, store requirements, compliance gates, SDK requirements, deployment steps, or release ownership changes.
+  changed files:
+  - backend/app_api/template.yaml
+  - docs/engineering/cloud_project_rollback.md
+  - lib/helpers/owner_cloud_publication.dart
+  - tool/run_owner_cloud_native_verification.mjs
+  - tool/test/cloud_rollout_contract_test.py
+
+docs/engineering/adr/0002-ai-v3-architecture.md
+  owner: AI Engineering
+  update trigger: The V3 planner boundary, context model, PlanV3 schema, capability inventory, command-handler ownership, retrieval protocol, transaction semantics, or evaluation gates change.
+  changed files:
+  - lib/screens/audio_editor.dart
+
+docs/engineering/ai_v3_adaptive_planner.md
+  owner: AI Engineering
+  update trigger: The adaptive V3 compact core, common command surface, immutable planning snapshot, capability domains, retrieval protocol, planner continuation, music provider boundary, performance targets, or migration phases change.
+  changed files:
+  - lib/screens/audio_editor.dart
+
+docs/engineering/ai_v3_capability_matrix.md
+  owner: AI Engineering
+  update trigger: A V3 command, non-mutating outcome, retrieval type, staged job, editor expansion, capability status, limit, or evidence claim changes.
+  changed files:
+  - lib/screens/audio_editor.dart

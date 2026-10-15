@@ -1,0 +1,10 @@
+{
+  "executed": 201,
+  "failures": [],
+  "errors": [],
+  "skipped": [],
+  "blocked_missing_historical_artifacts": [
+    "test_cloud_access_dynamodb.AccessManagementDynamoDBTests.test_previous_protected_backend_preserves_removed_reinvited_and_receipted_records",
+    "test_cloud_sharing_dynamodb.CloudSharingDynamoDBTests.test_previous_protected_backend_retains_invites_pending_events_and_uploads"
+  ]
+}

@@ -1,0 +1,50 @@
+{
+  "date": "2026-10-14",
+  "scope": "Explicitly approved View invitation for a synthetic project and one email to the approved work inbox. No backlog sweep.",
+  "event_delivery": {
+    "outcome": "accepted",
+    "provider_calls": 1,
+    "attempt_count": 2,
+    "historical_events_unchanged": true
+  },
+  "provider_tag_search_count": 1,
+  "accepted_retry": {
+    "outcome": "ignored",
+    "provider_calls": 0,
+    "accepted_record_unchanged": true,
+    "global_configuration_changed": false
+  },
+  "deployment": {
+    "code_sha256": "2Wx47QoCHeb2vs9LxGGyxVcMCt4uoAi78j/fyqx8uBU=",
+    "configuration_unchanged": true,
+    "changed_zip_entries": [
+      "common/cloud_project_email.py"
+    ],
+    "delivery_enabled": false,
+    "schedule": "DISABLED",
+    "last_update_status": "Successful"
+  },
+  "observations": [
+    "Actual invitation submitted in Owner Share UI; recipient grant appears in authoritative people list.",
+    "Postmark initially rejected canonical 90-character event ID in metadata. Corrected metadata to the 64-character suffix, retaining full canonical ID in Tag.",
+    "One corrected real outbox send accepted; message received in approved work inbox at 14:59 KST.",
+    "Email HTTPS landing and native handoff opened the matching-account Viewer project, revision 5, through production authenticated services.",
+    "Seven historical email records remained unchanged.",
+    "The delivery class ran in a guarded operator process against real records/provider; scheduled Lambda execution-role sending was not established by this check."
+  ],
+  "verification": {
+    "focused_cloud_checks": 344,
+    "actual_dynamodb_email_checks": 12,
+    "wider_api_passed": 832,
+    "wider_api_total": 833,
+    "inherited_failure": "Toss same-plan legacy one-time renewal",
+    "sam_lint": "passed",
+    "counts_note": "Overlapping suites are not additive; these are retained executed results from the email correction, not rerun for documentation."
+  },
+  "remaining": [
+    "Validate scheduled Lambda execution role and sweep on controlled events.",
+    "Exercise controlled request/decision/change/removal automatic delivery.",
+    "Review retained eligible backlog before general activation. General flag and schedule remain disabled."
+  ],
+  "source_sha256": "ad537b932d96fd1bc246f74a02f019c8928a5b79aeaea22c8916c10c1d9d81f8"
+}

@@ -1,0 +1,16 @@
+{
+  "local_only_review_snapshot": true,
+  "backend_deployed": true,
+  "base_review_commit": "c4a7bb3b6b452311e6c09653e0f82ed6d5b4de3f",
+  "archive": "/private/tmp/pro117-gap-release-20261014/cloud-only-gap-closure-review-source.tar.gz",
+  "archive_sha256": "0b5eb2d97874d214ca67f46557269832a1955b2c70705051cb62ed75627ec9a6",
+  "text_patch": "/private/tmp/pro117-gap-release-20261014/cloud-only-gap-closure-review.patch",
+  "patch_sha256": "8d45c25e6a1187e9b1258d82a7c8ed7914f8374785f032c31a093afc75ce6348",
+  "files": 322,
+  "binary_files_in_archive": 42,
+  "git_index_and_branches_unchanged": true,
+  "pushed": false,
+  "remote_pr_created": false,
+  "seven_backend_source_bytes_match_deployed_zip": true,
+  "scope": "Prior cloud-only corrected/localized review paths plus public enabled build profile, infrastructure/profile regression and current sanitized evidence/docs. Unrelated dirty files and private configuration excluded."
+}

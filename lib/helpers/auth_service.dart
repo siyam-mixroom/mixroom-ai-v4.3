@@ -42,6 +42,25 @@ class AuthService extends ChangeNotifier {
   bool _lastSocialSignInRequiresSignupCompletion = false;
   Future<CognitoSession?>? _sessionRefreshInFlight;
 
+  int _sessionGeneration = 0;
+
+  /// Non-secret identity fence for account-bound asynchronous operations.
+  int get sessionGeneration => _sessionGeneration;
+
+  void _invalidateSessionOperations() {
+    _sessionGeneration += 1;
+    notifyListeners();
+  }
+
+  String _sessionIdentity(CognitoTokens? tokens) {
+    final refresh = tokens?.refreshToken.trim() ?? '';
+    if (refresh.startsWith('rt_')) {
+      final separator = refresh.indexOf('_', 3);
+      if (separator > 3) return refresh.substring(0, separator);
+    }
+    return refresh;
+  }
+
   bool get isInitializing => _isInitializing;
   bool get isBusy => _isBusy;
   bool get isSignedIn => signedInUser != null;
@@ -366,6 +385,7 @@ class AuthService extends ChangeNotifier {
       throw const FormatException('Sign-in response is incomplete.');
     }
 
+    _invalidateSessionOperations();
     _tokens = session.tokens;
     _currentUser = session.user;
     _lastSocialSignInRequiresSignupCompletion = false;
@@ -705,6 +725,7 @@ class AuthService extends ChangeNotifier {
           throw const FormatException('Social sign-in response is incomplete.');
         }
 
+        _invalidateSessionOperations();
         _tokens = socialSession.tokens;
         _currentUser = socialSession.user;
         _lastSocialSignInRequiresSignupCompletion =
@@ -887,6 +908,7 @@ class AuthService extends ChangeNotifier {
   }
 
   Future<void> signOut() async {
+    _invalidateSessionOperations();
     await _runBusyTask(() async {
       final previousUser = _currentUser;
       try {
@@ -953,6 +975,7 @@ class AuthService extends ChangeNotifier {
 
   Future<void> devBypassSignIn() async {
     await _runBusyTask(() async {
+      _invalidateSessionOperations();
       _currentUser = _debugUser;
       _tokens = null;
       _lastSocialSignInRequiresSignupCompletion = false;
@@ -1083,6 +1106,7 @@ class AuthService extends ChangeNotifier {
   }
 
   Future<void> _clearSession() async {
+    _invalidateSessionOperations();
     _currentUser = null;
     _tokens = null;
     _pendingEmailUsername = null;
@@ -1187,6 +1211,7 @@ class AuthService extends ChangeNotifier {
       refreshed,
       provider: provider,
       createdAt: expectedCreatedAt,
+      isTokenRefresh: true,
     );
     await _persistSession();
     return refreshed;
@@ -1196,7 +1221,13 @@ class AuthService extends ChangeNotifier {
     CognitoSession session, {
     required AuthProviderType provider,
     required DateTime createdAt,
+    bool isTokenRefresh = false,
   }) {
+    if (!isTokenRefresh ||
+        _currentUser?.userId != session.user.sub ||
+        _sessionIdentity(_tokens) != _sessionIdentity(session.tokens)) {
+      _invalidateSessionOperations();
+    }
     _pendingEmailUsername = null;
     _lastSocialSignInRequiresSignupCompletion = false;
     _tokens = session.tokens;
@@ -1212,6 +1243,7 @@ class AuthService extends ChangeNotifier {
     required String displayName,
     required String pendingUsername,
   }) {
+    _invalidateSessionOperations();
     _tokens = null;
     _lastSocialSignInRequiresSignupCompletion = false;
     _pendingEmailUsername = pendingUsername.trim().isEmpty
@@ -1375,6 +1407,10 @@ class AuthService extends ChangeNotifier {
     CognitoTokens? tokens,
     String? pendingEmailUsername,
   }) {
+    if (_currentUser?.userId != user?.userId ||
+        _sessionIdentity(_tokens) != _sessionIdentity(tokens)) {
+      _invalidateSessionOperations();
+    }
     _currentUser = user;
     _tokens = tokens;
     _pendingEmailUsername = pendingEmailUsername;

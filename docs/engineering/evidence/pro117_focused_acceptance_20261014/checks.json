@@ -1,0 +1,234 @@
+{
+  "status": "focused_macos_acceptance_and_controlled_automatic_email_acceptance_passed",
+  "date": "2026-10-14",
+  "corrections": [
+    "Automation lane actions and gestures check current policy; inspection/copy/navigation stay available",
+    "Publication callbacks retain central policy checks",
+    "Single load notice names its issue; multiple use neutral loading notices",
+    "Repair stale source-test method-signature delimiter without changing production load rollback"
+  ],
+  "executed": {
+    "affected_app_unique": 264,
+    "additional_repeated_app_checks": 61,
+    "email_unit": 37,
+    "actual_dynamodb_including_scheduled_http_fixture": 26,
+    "scheduled_event_variants": 11,
+    "analysis": {
+      "errors": 0,
+      "existing_warnings_information": 248
+    },
+    "layout_widths": [
+      240,
+      320,
+      520,
+      640,
+      768,
+      1280
+    ],
+    "enlarged_text": 1.6,
+    "resolved_test_failure": "One stale source-inspection delimiter; corrected and all 38 policy checks passed"
+  },
+  "native": {
+    "status": "passed",
+    "completed": true,
+    "runner": {
+      "native_exit": 0,
+      "native_process_exit": 0,
+      "native_report_completed": true,
+      "ordinary_build_exit": 0,
+      "isolated_services": true,
+      "foreground_activations": 0,
+      "native_restarts": 0
+    },
+    "journey_steps": [
+      "family-owner-native-playback",
+      "family-partial-preparation-owner-only",
+      "ui-owner-share-people-links",
+      "ui-invitation-role-menu",
+      "ui-people-role-menu",
+      "ui-role-change-confirmation",
+      "ui-review-requests-empty",
+      "acceptance-owner-clean-share-no-publication",
+      "family-frozen-only-viewer-playback",
+      "ui-viewer-actions",
+      "ui-viewer-project-access",
+      "ui-viewer-audio-export",
+      "family-frozen-only-protected-reopen",
+      "ui-viewer-effects-chain",
+      "ui-viewer-effect-parameters",
+      "acceptance-viewer-track-mix-automation-inspection",
+      "ui-viewer-effects-source-unchanged",
+      "corrections-editor-frozen-playback",
+      "tempo-numeric-entry-1",
+      "tempo-applied-1",
+      "acceptance-editor-immediate-auto-exit-same-cache",
+      "tempo-numeric-entry-2",
+      "tempo-applied-2",
+      "corrections-reduced-frozen-playback",
+      "corrections-frozen-receipt-retains-viewer",
+      "corrections-viewer-frozen-delivery",
+      "corrections-independent-copy-and-delivery",
+      "complete"
+    ],
+    "playback": [
+      {
+        "name": "family-owner-native-playback",
+        "transport_delta": 0.5688888888888892,
+        "callback_delta": 61,
+        "peak": 0.020011166110634804
+      },
+      {
+        "name": "family-frozen-only-viewer-playback",
+        "transport_delta": 0.5456689342403631,
+        "callback_delta": 58,
+        "peak": 0.02001214027404785
+      },
+      {
+        "name": "corrections-editor-frozen-playback",
+        "transport_delta": 0.5572789115646262,
+        "callback_delta": 58,
+        "peak": 0.020012570545077324
+      },
+      {
+        "name": "corrections-reduced-frozen-playback",
+        "transport_delta": 0.5572789115646262,
+        "callback_delta": 60,
+        "peak": 0.020012570545077324
+      },
+      {
+        "name": "corrections-viewer-frozen-delivery",
+        "transport_delta": 0.5456689342403631,
+        "callback_delta": 58,
+        "peak": 0.02001214027404785
+      }
+    ],
+    "evidence_directory": "/var/folders/rj/z5s4167d3lqdjlk57nqb0xt00000gn/T/mixroom_owner_native_evidence_JMAAxX",
+    "harness_final_change": "After execution, the added Auto scenario was wrapped in its existing Editor-Auto test flag; accepted execution had that flag true. Production sources unchanged."
+  },
+  "production_email": {
+    "enabled": true,
+    "schedule": "ENABLED",
+    "deployed_source_matches": true,
+    "deployed_code_sha256": "2Wx47QoCHeb2vs9LxGGyxVcMCt4uoAi78j/fyqx8uBU=",
+    "backlog_reviewed": 8,
+    "pending_eligible": 3,
+    "pending_superseded": 2,
+    "skipped": 2,
+    "accepted": 1,
+    "reserved_concurrency": 1,
+    "eventbridge_permission_verified": true,
+    "activation_executed": true,
+    "observed_scheduled_cycles": 92,
+    "scheduled_errors": 0.0,
+    "scheduled_throttles": 0.0,
+    "complete_bounded_sweep": true,
+    "eligible_backlog_accepted": 3,
+    "superseded_backlog_skipped": 2,
+    "old_accepted_event_unchanged": true,
+    "normal_resend_observed": false,
+    "controlled_approval": {
+      "message_id": "489c91d1-3109-4933-bd7f-06261e0a7f0c",
+      "accepted_at": "2026-10-14T09:35:48.536726+00:00",
+      "inbox_observed": true,
+      "copy": "You now have Edit access to Untitled Project #169. Reopen the project in Mixroom to use your verified access.",
+      "destination": "configured HTTPS group destination"
+    },
+    "controlled_owner_request": {
+      "status": "passed",
+      "method": "normal authenticated synthetic-account sign-in, Restricted-link resolution, request creation and self-status; automatic EventBridge scheduled delivery",
+      "project": "synthetic #165",
+      "requester": "@mixroomqatest3",
+      "owner": "@nariman",
+      "group_id": "personal-b7fcd5d39700cc4e3e2f107e",
+      "operation_id": "69252e61-66f6-427b-af0b-c5cfe7bb32cc",
+      "request_cycle_id": "cloud_project_access_operation#c41d86023dd790003071d407545f84c65cfc3f86010bb26c1f9a933bb455cb3b",
+      "request_kind": "access",
+      "request_status": "pending",
+      "self_status_confirmed": true,
+      "owner_review_ui_confirmed": true,
+      "private_project_data_not_disclosed_by_restricted_resolution": true,
+      "event_id": "cloud_project_email_event#5ad24bb1740f3940bf444d3933b179231b41c05ab0f59de350cde22a0d1e407a",
+      "provider_message_id": "fbb6740c-f808-46bc-bed8-220fb2c28b91",
+      "accepted_at": "2026-10-14T10:52:48.660326+00:00",
+      "attempt_count": 1,
+      "provider_submission_count": 1,
+      "sender_manually_invoked": false,
+      "inbox_observed": true,
+      "inbox_time_kst": "2026-10-14 19:52",
+      "subject": "Mixroom: project access requested",
+      "copy": "mixroomqatest3 requested access to Untitled Project #165. Open Mixroom and choose Share project \u2192 Review Requests to approve or decline.",
+      "destination": "configured HTTPS group destination; verified group matches request",
+      "app_session_unchanged": true,
+      "work_account_password_used": false,
+      "client_download_or_grant_requests": 0,
+      "remaining_test_state": "Pending synthetic request remains reviewable; no access granted or account settings changed.",
+      "later_scheduled_sweeps_observed": true,
+      "normal_resend_observed": false
+    },
+    "pending_events": 0,
+    "accepted_events_current": 6,
+    "observed_at": "2026-10-14T10:55:10.863002+00:00"
+  },
+  "source_sha256": {
+    "lib/screens/audio_editor.dart": "4945258f0e6712eeabc4d4f878756a9b982549c22fdf1d6dbcec53e2834c9e21",
+    "lib/screens/audio_timeline_pro.dart": "35863a373acdfddfb365babe725d317d9830ffb51d273a7cdb6c98781e95fb46",
+    "test/project_opening_notice_test.dart": "e89a08d0ef89f5dce98319c13b3d055ec88a92011e4bca697f5d855fff2746f1",
+    "test/viewer_automation_inspection_test.dart": "99a11a4e8ea0bcbf5b5f16fa8640a2940043f124250bf82edddd4694d65067ec",
+    "test/audio_editor_regression_policy_test.dart": "c31ac597ab6fdbc3651f32031831ea373bb0f06d16cdb64f941b8541ebb64c40",
+    "backend/app_api/tests/integration/test_cloud_email_schedule_dynamodb.py": "71c4c2105d641d49765a5998abb799972e0701d813f90310108d521ce57bece2",
+    "backend/app_api/src/common/cloud_project_email.py": "ad537b932d96fd1bc246f74a02f019c8928a5b79aeaea22c8916c10c1d9d81f8",
+    "integration_test/owner_cloud_download_macos_test.dart": "86a7ee062645aafa17d1b844ac7f9bd83a6f80357b46826d5cf933e6c2e35af8",
+    "tool/run_owner_cloud_native_verification.mjs": "cd3d1ed6807c40ce9cf4cb1e810ce2d8c4ec9246c5e97b41e4efcdb5233d7d36",
+    "lib/widgets/cloud_project_link_controls.dart": "5655df78165631b8ee83cdee4c27ab1addaadc4d832f05a3ddaa815a1dbfe09e",
+    "lib/widgets/shared_project_access_banner.dart": "4131c78ee9ed531a2c6e0a03074ca1bb99df75da78d07e86257e8b2dc1bdad0b",
+    "test/cloud_project_link_sharing_test.dart": "1a74a06924f3851a6978e15f1c10df5c72f1b23684df2f3a3fe9e8aa5eb3ef16",
+    "test/shared_project_access_banner_test.dart": "09ea28bd65d6938689392669bc2f00801ccc8dce65d4affb2d881c7abfa12758",
+    "test/cloud_project_ui_layout_test.dart": "3cbd5d05ada31f6fde427bd8f770d6904383dad2e411a54c17e37ff76d588560"
+  },
+  "reused": [
+    {
+      "path": "docs/engineering/evidence/pro117_save_reopen_20261014/checks.json",
+      "scope": "Full real Auto timer interval; production Auto/lifecycle/publication source unchanged by this pass"
+    },
+    {
+      "path": "docs/engineering/evidence/pro117_real_invitation_email_20261014/checks.json",
+      "scope": "Actual inbox invitation and email-to-native authenticated opening; not proof of automatic scheduling"
+    }
+  ],
+  "remaining": [
+    "Mobile runtime, exact released-client compatibility and peer review remain separate"
+  ],
+  "raw_evidence": "/var/folders/rj/z5s4167d3lqdjlk57nqb0xt00000gn/T/pro117-focused-acceptance-gnj9ibrs",
+  "analysis": "No errors; 248 existing warnings/information across editor and timeline. No diagnostic in new tests/harness.",
+  "normal_real_account_debug_artifact": {
+    "path": "build/macos/Build/Products/Debug/Mixroom.app/Contents/Frameworks/App.framework/App",
+    "sha256": "87094607fd615075ff9ae27ca0890cfe01f39c06ffefed19d5dac0434d2637b1",
+    "signed_release": false
+  },
+  "actual_project_loading_notice": {
+    "project": "synthetic #169",
+    "title": "Project exceeds Free track limit",
+    "detail": "All 10 tracks were restored and will be preserved when you save. Free can add up to 5 tracks per project; upgrade to add more.",
+    "observed_in": "Actual macOS Project Settings \u2192 Recovery & Missing Assets",
+    "data_loss_reported": false
+  },
+  "ui_followup": {
+    "unique_checks_in_this_review": 110,
+    "successful_repeated_check_executions": 42,
+    "counts_overlap_previous_evidence": true,
+    "geometry_regression_reproduced_before_fix": 6,
+    "corrections": [
+      "Separate 44px secondary link controls with explicit spacing, quieter typography and neutral style; Figma Copy remains 48px",
+      "Include actual glass-menu end padding and item gaps to prevent last-action clipping"
+    ],
+    "analysis": "No issues found in corrected widgets/tests",
+    "macos_debug_build": "passed, normal real-account defines",
+    "phone_render_states_visually_reviewed": 77,
+    "additional_review": "Selected tablet/desktop production renders; actual desktop Share panel; actual Project Recovery details",
+    "mobile_runtime": false,
+    "account_switch_limitation": "Only the active account session is stored. No saved second-account password or session is available; no authentication bypass attempted.",
+    "actual_final_macos_post_copy": "actual-macos-post-copy.png",
+    "final_app_state": "normal real-account build, @nariman, existing #165 Share panel open"
+  },
+  "completion_scope": "Focused macOS/native/visual acceptance and automatic scheduled email acceptance; mobile runtime, exact released-client compatibility and peer review remain open."
+}

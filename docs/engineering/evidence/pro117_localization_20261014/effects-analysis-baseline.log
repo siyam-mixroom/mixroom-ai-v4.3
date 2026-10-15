@@ -1,0 +1,40 @@
+WARNING|STATIC_WARNING|UNUSED_IMPORT|/private/tmp/pro117-localization-effects-baseline/effects_panel.dart|22|8|46|Unused import: 'package:mixroom/widgets/app_shell_figma.dart'.
+WARNING|STATIC_WARNING|UNUSED_ELEMENT|/private/tmp/pro117-localization-effects-baseline/effects_panel.dart|3672|7|19|The declaration '_delayDivisionIndex' isn't referenced.
+WARNING|STATIC_WARNING|UNUSED_ELEMENT|/private/tmp/pro117-localization-effects-baseline/effects_panel.dart|10778|8|22|The declaration '_buildEqChoiceSelector' isn't referenced.
+WARNING|STATIC_WARNING|UNUSED_ELEMENT|/private/tmp/pro117-localization-effects-baseline/effects_panel.dart|10962|8|24|The declaration '_buildEqSlopeControlsRow' isn't referenced.
+WARNING|STATIC_WARNING|UNUSED_ELEMENT|/private/tmp/pro117-localization-effects-baseline/effects_panel.dart|11137|8|17|The declaration '_buildEqAuxSlider' isn't referenced.
+WARNING|STATIC_WARNING|UNUSED_ELEMENT|/private/tmp/pro117-localization-effects-baseline/effects_panel.dart|11237|8|10|The declaration '_toQuadPos' isn't referenced.
+WARNING|STATIC_WARNING|UNUSED_ELEMENT|/private/tmp/pro117-localization-effects-baseline/effects_panel.dart|11242|8|12|The declaration '_fromQuadPos' isn't referenced.
+WARNING|STATIC_WARNING|UNUSED_ELEMENT|/private/tmp/pro117-localization-effects-baseline/effects_panel.dart|11247|8|10|The declaration '_toSkewPos' isn't referenced.
+WARNING|STATIC_WARNING|UNUSED_ELEMENT|/private/tmp/pro117-localization-effects-baseline/effects_panel.dart|11254|8|12|The declaration '_fromSkewPos' isn't referenced.
+WARNING|STATIC_WARNING|UNUSED_ELEMENT_PARAMETER|/private/tmp/pro117-localization-effects-baseline/effects_panel.dart|13433|11|3|A value for optional parameter 'key' isn't ever given.
+WARNING|STATIC_WARNING|UNUSED_ELEMENT_PARAMETER|/private/tmp/pro117-localization-effects-baseline/effects_panel.dart|13783|11|3|A value for optional parameter 'key' isn't ever given.
+INFO|HINT|DEPRECATED_MEMBER_USE|/private/tmp/pro117-localization-effects-baseline/effects_panel.dart|1726|62|6|'always' is deprecated and shouldn't be used. Use ShowValueIndicator.onDrag. This feature was deprecated after v3.28.0-1.0.pre.
+INFO|LINT|USE_SUPER_PARAMETERS|/private/tmp/pro117-localization-effects-baseline/effects_panel.dart|2811|9|15|Parameter 'key' could be a super parameter.
+INFO|LINT|NON_CONSTANT_IDENTIFIER_NAMES|/private/tmp/pro117-localization-effects-baseline/effects_panel.dart|2892|11|18|The variable name '_EQParamStartValue' isn't a lowerCamelCase identifier.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/private/tmp/pro117-localization-effects-baseline/effects_panel.dart|3081|9|27|Don't use 'BuildContext's across async gaps.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/private/tmp/pro117-localization-effects-baseline/effects_panel.dart|3081|20|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/private/tmp/pro117-localization-effects-baseline/effects_panel.dart|3103|18|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/private/tmp/pro117-localization-effects-baseline/effects_panel.dart|3109|40|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|CURLY_BRACES_IN_FLOW_CONTROL_STRUCTURES|/private/tmp/pro117-localization-effects-baseline/effects_panel.dart|4157|61|7|Statements in an if should be enclosed in a block.
+INFO|HINT|DEPRECATED_MEMBER_USE|/private/tmp/pro117-localization-effects-baseline/effects_panel.dart|4845|23|9|'onReorder' is deprecated and shouldn't be used. Use the onReorderItem callback instead. The onReorderItem callback adjusts the newIndex parameter for a removed item at the oldIndex. This feature was deprecated after v3.41.0-0.0.pre.
+INFO|HINT|DEPRECATED_MEMBER_USE|/private/tmp/pro117-localization-effects-baseline/effects_panel.dart|4992|39|9|'onReorder' is deprecated and shouldn't be used. Use the onReorderItem callback instead. The onReorderItem callback adjusts the newIndex parameter for a removed item at the oldIndex. This feature was deprecated after v3.41.0-0.0.pre.
+INFO|LINT|SORT_CHILD_PROPERTIES_LAST|/private/tmp/pro117-localization-effects-baseline/effects_panel.dart|5365|7|594|The 'child' argument should be last in widget constructor invocations.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/private/tmp/pro117-localization-effects-baseline/effects_panel.dart|5455|16|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/private/tmp/pro117-localization-effects-baseline/effects_panel.dart|5547|18|7|Don't use 'BuildContext's across async gaps.
+INFO|HINT|DEPRECATED_MEMBER_USE|/private/tmp/pro117-localization-effects-baseline/effects_panel.dart|5659|23|11|'activeColor' is deprecated and shouldn't be used. Use activeThumbColor instead. This feature was deprecated after v3.31.0-2.0.pre.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/private/tmp/pro117-localization-effects-baseline/effects_panel.dart|5801|16|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|USE_SUPER_PARAMETERS|/private/tmp/pro117-localization-effects-baseline/effects_panel.dart|7201|9|18|Parameter 'key' could be a super parameter.
+INFO|LINT|PREFER_FINAL_FIELDS|/private/tmp/pro117-localization-effects-baseline/effects_panel.dart|7248|10|18|The private field _panelHeight could be 'final'.
+INFO|LINT|NON_CONSTANT_IDENTIFIER_NAMES|/private/tmp/pro117-localization-effects-baseline/effects_panel.dart|7260|11|18|The variable name '_EQParamStartValue' isn't a lowerCamelCase identifier.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/private/tmp/pro117-localization-effects-baseline/effects_panel.dart|7437|9|27|Don't use 'BuildContext's across async gaps.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/private/tmp/pro117-localization-effects-baseline/effects_panel.dart|7437|20|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/private/tmp/pro117-localization-effects-baseline/effects_panel.dart|7459|18|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/private/tmp/pro117-localization-effects-baseline/effects_panel.dart|7465|40|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|CURLY_BRACES_IN_FLOW_CONTROL_STRUCTURES|/private/tmp/pro117-localization-effects-baseline/effects_panel.dart|8228|61|7|Statements in an if should be enclosed in a block.
+INFO|HINT|DEPRECATED_MEMBER_USE|/private/tmp/pro117-localization-effects-baseline/effects_panel.dart|8730|9|9|'onReorder' is deprecated and shouldn't be used. Use the onReorderItem callback instead. The onReorderItem callback adjusts the newIndex parameter for a removed item at the oldIndex. This feature was deprecated after v3.41.0-0.0.pre.
+INFO|LINT|SORT_CHILD_PROPERTIES_LAST|/private/tmp/pro117-localization-effects-baseline/effects_panel.dart|8831|7|594|The 'child' argument should be last in widget constructor invocations.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/private/tmp/pro117-localization-effects-baseline/effects_panel.dart|8921|16|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/private/tmp/pro117-localization-effects-baseline/effects_panel.dart|9012|18|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|USE_BUILD_CONTEXT_SYNCHRONOUSLY|/private/tmp/pro117-localization-effects-baseline/effects_panel.dart|9246|16|7|Don't use 'BuildContext's across async gaps.
+INFO|LINT|UNNECESSARY_STRING_INTERPOLATIONS|/private/tmp/pro117-localization-effects-baseline/effects_panel.dart|13885|15|15|Unnecessary use of string interpolation.

@@ -1,0 +1,203 @@
+{
+  "status": "local backward-compatibility preflight passed; no deployment/activation",
+  "deployed_baseline": {
+    "logical_function": "CollaborationApiFunction",
+    "last_modified": "2026-09-09T18:49:21.000+0000",
+    "runtime": "python3.12",
+    "handler": "handlers/api_collaboration.handler",
+    "code_sha256_base64": "a8UcmxUjH8dHqu9jESRE9udgw5olnZdlFekZxOtNpMo=",
+    "archive_sha256": "6bc51c9b15231fc747aaef63112444f6e760c39a259d976515e919c4eb4da4ca",
+    "source_files": 66,
+    "auth_account_tables_in_stack": {
+      "AuthAccountsTable": true,
+      "AuthSessionsTable": true,
+      "UsersTable": true,
+      "UsernameClaimsTable": true
+    },
+    "writes_performed": false
+  },
+  "structural_comparison": {
+    "removed_resources": [],
+    "type_changes": [],
+    "added_resources": [
+      "CloudProjectDownloadAuthorizationFunction",
+      "CloudProjectEmailDeliveryFunction",
+      "CloudProjectInvitationDestinationFunction",
+      "CloudProjectMaintenanceFunction",
+      "CloudProjectOwnerUploadsFunction",
+      "CloudProjectSharingFunction",
+      "ProducerTrainingApiFunction",
+      "ProducerTrainingBucket",
+      "ProducerTrainingSessionsTable",
+      "ProducerTrainingVerifyFunction"
+    ],
+    "table_contracts": {
+      "UsersTable": {
+        "identity_changes": [],
+        "retention_changes": [],
+        "removed_indexes": []
+      },
+      "AuthAccountsTable": {
+        "identity_changes": [],
+        "retention_changes": [],
+        "removed_indexes": []
+      },
+      "FeedbackSubmissionsTable": {
+        "identity_changes": [],
+        "retention_changes": [],
+        "removed_indexes": []
+      },
+      "UsernameClaimsTable": {
+        "identity_changes": [],
+        "retention_changes": [],
+        "removed_indexes": []
+      },
+      "CatalogMappingsTable": {
+        "identity_changes": [],
+        "retention_changes": [],
+        "removed_indexes": []
+      },
+      "UserTombstonesTable": {
+        "identity_changes": [],
+        "retention_changes": [],
+        "removed_indexes": []
+      },
+      "CollaborationTable": {
+        "identity_changes": [],
+        "retention_changes": [],
+        "removed_indexes": []
+      },
+      "CustomerLinksTable": {
+        "identity_changes": [],
+        "retention_changes": [],
+        "removed_indexes": []
+      },
+      "PurchaseTokensTable": {
+        "identity_changes": [],
+        "retention_changes": [],
+        "removed_indexes": []
+      },
+      "AuthRateLimitsTable": {
+        "identity_changes": [],
+        "retention_changes": [],
+        "removed_indexes": []
+      },
+      "SubscriptionsTable": {
+        "identity_changes": [],
+        "retention_changes": [],
+        "removed_indexes": []
+      },
+      "EntitlementsCurrentTable": {
+        "identity_changes": [],
+        "retention_changes": [],
+        "removed_indexes": []
+      },
+      "ReconciliationJobsTable": {
+        "identity_changes": [],
+        "retention_changes": [],
+        "removed_indexes": []
+      },
+      "BillingEventsTable": {
+        "identity_changes": [],
+        "retention_changes": [],
+        "removed_indexes": []
+      },
+      "ProducerCaptureWhitelistTable": {
+        "identity_changes": [],
+        "retention_changes": [],
+        "removed_indexes": []
+      },
+      "FeatureFlagsTable": {
+        "identity_changes": [],
+        "retention_changes": [],
+        "removed_indexes": []
+      },
+      "AdminEntitlementOverridesTable": {
+        "identity_changes": [],
+        "retention_changes": [],
+        "removed_indexes": []
+      },
+      "AdminAllowlistTable": {
+        "identity_changes": [],
+        "retention_changes": [],
+        "removed_indexes": []
+      },
+      "AuthSessionsTable": {
+        "identity_changes": [],
+        "retention_changes": [],
+        "removed_indexes": []
+      }
+    },
+    "removed_or_rebound_routes": [],
+    "legacy_api_routes_retained": 92
+  },
+  "cloud_only_candidate": {
+    "status": "review-only; not a CloudFormation change set",
+    "changed_existing_resources": [
+      "AdminBillingApiFunction",
+      "CollaborationApiFunction",
+      "CollaborationTable"
+    ],
+    "added_resources": [
+      "CloudProjectDownloadAuthorizationFunction",
+      "CloudProjectEmailDeliveryFunction",
+      "CloudProjectInvitationDestinationFunction",
+      "CloudProjectMaintenanceFunction",
+      "CloudProjectOwnerUploadsFunction",
+      "CloudProjectSharingFunction"
+    ],
+    "unrelated_added_resources_excluded": [
+      "ProducerTrainingApiFunction",
+      "ProducerTrainingBucket",
+      "ProducerTrainingSessionsTable",
+      "ProducerTrainingVerifyFunction"
+    ],
+    "unchanged_existing_resources_preserved": 61,
+    "existing_parameter_values": "UsePreviousValue, no stored secret values",
+    "candidate_sha256": "9a058510b6ca0199e58af6921cc0c866a96f8bfd07fd4f3b7e4eeb05545ff85e",
+    "new_flags": "all false",
+    "requires_before_deployment": [
+      "review current writer inventory/IAM",
+      "check remote drift and exact change set",
+      "validate runtime on Lambda",
+      "retain protected artifacts",
+      "approve environment and deployment"
+    ]
+  },
+  "verification": {
+    "backend_unit_checks": 123,
+    "infrastructure_contract_checks": 4,
+    "actual_dynamodb_checks": 5,
+    "skipped": 0,
+    "unique_executed_total": 132,
+    "deployed_repository_bridge": "actual deployed source creates synthetic personal/workspace uploads; current source completes them against DynamoDB Local",
+    "sam_source_lint": "passed",
+    "sam_built_lint": "passed",
+    "sam_cloud_only_candidate_lint": "passed",
+    "python_3_12_built_sources_compile": 88
+  },
+  "diagnostics": [
+    "TLS download initially lacked Python system CA configuration; retried using installed certifi roots with verification enabled.",
+    "First transaction command named a nonexistent existing test; corrected command passes. Diagnostic retained separately."
+  ],
+  "remaining": [
+    "approved environment/configuration and deployment",
+    "remote drift/change-set review",
+    "live IAM/storage/authentication/Worker checks",
+    "exact released-client/mobile runtime execution",
+    "explicit owner reconciliation after all writers are compatible"
+  ],
+  "operation_root": "/private/tmp/pro117-real-account-readiness-rxdNWJ",
+  "reused_evidence": [
+    "unchanged Viewer/Editor/family/receipt native and backend evidence; no production logic changed in this preflight"
+  ],
+  "changes": "new sanitized deployed-contract fixture and fast infrastructure regression checks; no production API/auth/accounting changes",
+  "source_hashes": {
+    "backend/app_api/template.yaml": "8ca7473c3475ad37ba17bb626125e6f3887957b00163ab9ed5819bced6481a6c",
+    "backend/app_api/src/handlers/api_collaboration.py": "c3b5532d35eaa3135605267eddfe91834dc48804e34f4004b31eaac9f6f10790",
+    "backend/app_api/src/common/auth.py": "110b3bf2c5d49011fd9467d6e7295739c5c79a4269747ef6d9f34368e0758398",
+    "backend/app_api/src/common/collaboration_repository.py": "945df302ecfe4b584325c84a5ac45979b77588d432c09187d29edc2d0c9159f2",
+    "tool/test/cloud_rollout_contract_test.py": "a664dfd1124475903f1dd8274462f12e0371007bca3edf65ed214029a6c44f2c",
+    "backend/app_api/tests/fixtures/deployed_cloud_contract_20261013.json": "ed654144325e5ceb5fe53719d60ecc867ed273a0903a848d7ad4f1fec69979a4"
+  }
+}

@@ -62,6 +62,19 @@ def put_object_extra_args() -> Dict[str, str]:
     return {"ServerSideEncryption": _S3_MANAGED_SSE}
 
 
+def object_client_matches_location(client: Any, location: Dict[str, Any]) -> bool:
+    """An R2 credential override must not change a captured object namespace."""
+    if location.get("provider") != _R2_PROVIDER:
+        return True
+    endpoint = location.get("r2_endpoint") or (
+        f'https://{location["r2_account"]}.r2.cloudflarestorage.com'
+        if location.get("r2_account") else ""
+    )
+    actual = getattr(getattr(client, "meta", None), "endpoint_url", None)
+    return (isinstance(endpoint, str) and bool(endpoint)
+            and isinstance(actual, str) and actual.rstrip("/") == endpoint.rstrip("/"))
+
+
 def upload_headers(content_type: str) -> Dict[str, str]:
     headers = {"content-type": content_type}
     if cloud_project_storage_provider() != _R2_PROVIDER:

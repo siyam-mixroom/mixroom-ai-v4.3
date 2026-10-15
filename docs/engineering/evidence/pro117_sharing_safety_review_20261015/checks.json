@@ -1,0 +1,33 @@
+{
+  "date": "2026-10-15",
+  "status": "source_fixed_device_acceptance_pending",
+  "app": {
+    "sequential_passed": 534,
+    "sharing_ui_passed": 79,
+    "final_overlapping_subset_passed": 67,
+    "extra_alias_case": 1,
+    "aggregate_nonoverlapping_reported": 614
+  },
+  "focused_backend": {
+    "passed": 349
+  },
+  "wider_backend": {
+    "executed": 838,
+    "passed": 837,
+    "inherited_failed": 1
+  },
+  "infrastructure_contracts": {
+    "passed": 10
+  },
+  "analysis": {
+    "inherited": 193,
+    "warnings": 49,
+    "info": 144,
+    "new": 0,
+    "errors": 0
+  },
+  "device_rebuild": false,
+  "native_acceptance_this_pass": false,
+  "production_changes": false,
+  "remote_git_changes": false
+}

@@ -50,7 +50,7 @@ import AVFAudio
 
   @discardableResult
   func handleIncomingURL(_ url: URL) -> Bool {
-    if isMixroomEducationInviteURL(url) {
+    if isMixroomIncomingURL(url) {
       deliverURL(url.absoluteString)
       return true
     }
@@ -114,9 +114,11 @@ import AVFAudio
     }
   }
 
-  private func isMixroomEducationInviteURL(_ url: URL) -> Bool {
-    guard url.scheme == "mixroom", url.host == "education" else { return false }
-    return url.pathComponents.dropFirst().first == "invites"
+  private func isMixroomIncomingURL(_ url: URL) -> Bool {
+    guard url.scheme == "mixroom" else { return false }
+    return (url.host == "education" && url.pathComponents.dropFirst().first == "invites") ||
+      (url.host == "projects" && (url.pathComponents.count == 2 || url.pathComponents.count == 4 && url.pathComponents[2] == "members")) ||
+          (url.host == "share" && url.pathComponents.count == 2 && url.pathComponents[1].count <= 256)
   }
 
   private func performHapticImpact(style: String) {

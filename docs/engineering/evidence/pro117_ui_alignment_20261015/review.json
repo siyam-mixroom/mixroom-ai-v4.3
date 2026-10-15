@@ -1,0 +1,136 @@
+{
+  "scope": "PRO-117 sharing UI alignment review; local corrections only",
+  "reviewed_source": "42237520c3278b86bea8a61d00f7684b089d68e1",
+  "workspace_isolation": "The current workspace is on pro-11-project-comments. Investigation used an exact PRO-117 snapshot; the five existing touched files were verified identical before applying only these changes. Other work remains intact.",
+  "findings": [
+    {
+      "component": "AccountGlassAction",
+      "issue": "Inherited body-copy line-height shifts the natural font box inside the centered label.",
+      "fix": "Trim extra leading from the outer text lines; retain normal spacing between wrapped lines and the existing minimum target."
+    },
+    {
+      "component": "MixroomFeedbackAction / EditorPopupButton",
+      "issue": "Short text and non-text children can be top aligned inside the minimum-height padded content box.",
+      "fix": "Center the content and apply the same natural-font text-height policy."
+    },
+    {
+      "component": "visual-test font loading",
+      "issue": "The large-text cloud harness loaded only the regular face; a Japanese test helper used a Unicode-normalization-sensitive hardcoded system-font path. Mixed-language test isolates can also retain earlier font registrations.",
+      "fix": "Load declared font weights, find the installed Japanese face, and execute Japanese visual evidence in a fresh filtered process."
+    }
+  ],
+  "reviewed_surfaces": [
+    "Share/Export entry and loading/unavailable states",
+    "Invitations: input/send/role menu, busy, success, uncertain retry, different-role conflict",
+    "People: avatars/fallbacks, long names/list, View/Edit/Remove menus, role/removal confirmations",
+    "Requests: requester states, review/approve/decline confirmations, View/Edit choice",
+    "Links: Restricted/Anyone, mode menu, Copy/Enable/Disable/Reset, confirmation/error/unconfigured states",
+    "Opening conflicts/errors, preparation/retry/progress, deletion confirmations, removed-cache recovery",
+    "Recent/Browse/Shared navigation, source selection, collapsed/expanded family cards, Owner/role/save labels, search/keyboard/pagination/errors",
+    "Viewer access dock and transient-notice clearance, Editor settings/status/actions, Frozen recovery menus",
+    "Viewer Track/Master FX inspection, long saved parameter names/values and bounded scrolling"
+  ],
+  "layout_coverage": {
+    "phone_widths": [
+      240,
+      320,
+      390,
+      402,
+      412
+    ],
+    "landscape": [
+      640,
+      360
+    ],
+    "tablet_widths": [
+      768,
+      820
+    ],
+    "desktop_widths": [
+      1180,
+      1280,
+      1360
+    ],
+    "text_scales": [
+      1,
+      1.6,
+      2
+    ],
+    "localized_review": [
+      "en",
+      "ko",
+      "ja"
+    ],
+    "assets": "Compared affected Share surfaces with the existing Figma references and exact reused SVG assets; no new art or redesign."
+  },
+  "verification": {
+    "unique_passing_checks": 360,
+    "breakdown": {
+      "sharing_library_access_layout_notice_and_inspector": 242,
+      "additional_Korean_Japanese_layout": 8,
+      "account_editor_popup_confirmation_and_material": 78,
+      "font_and_content_alignment": 16,
+      "shell_controls": 6,
+      "Viewer_FX_inspection": 10
+    },
+    "reproduced_before_fix": "5 of the 9 original natural-font baseline cases failed. The corrected alignment matrix passes for all 4 action components, including the unchanged inspector action reference.",
+    "analysis": "No issues found in the 6 affected production/test files in the actual worktree.",
+    "whitespace": "Scoped diff contains no whitespace warnings. Existing unrelated formatting was preserved.",
+    "actual_worktree_confirmation": {
+      "passed": 73,
+      "scope": [
+        "glass_action_alignment_test.dart",
+        "editor_popup_ui_test.dart",
+        "account_glass_ui_test.dart"
+      ],
+      "overlap": "These repeat checks already included in the unique total; not added again."
+    },
+    "logs_sha256": {
+      "alignment-before.log": "cd7c38eeb5fec44ac5ec85a7a57cec211b2fc5c05c77964337072e6a5b043cd4",
+      "alignment-after.log": "1f8b766ac86bbb9b180659cf17ce5f8fb66c78624b90675a7f2439925a3eb96e",
+      "after-render-tests.log": "68ad52799c1429f4b0df965bfb0c4b333c95529469a02a4f31477a8b057fd8eb",
+      "layout-ko.log": "1802926b76aff580709e3fd89dd2529df6bb0307f16b57d15336182a29d03f3c",
+      "layout-ja.log": "f6e386749591988da5bcfdede952394bab619106670cf65fc028e24459d0180d",
+      "alignment-final.log": "f2d67c7a11662f74e9761464cc9b24c6a05226b078a0683a8d9d0af251537b48",
+      "inspection-render-tests.log": "2c0efff8014fa2f360a0061ade5dd0358a58c16ba1de0f0092547c18dc10bdae",
+      "alignment-placement-final.log": "8530b95c84d4e01b993dbe42f30a3818558878b6624e205fcfb5b2da78ea95e4",
+      "placement-ja.log": "4902e0c90cff2f7e522f9d5c18b7d1c3db0e9c69856cd5c9e96bd3df6c4aa953",
+      "library-ja.log": "8a558c531bad75a6cdea6e132de6e4e304f656e6cdadc06f4c7b0a9548457595",
+      "analysis-final.log": "47dd2c5c4707b2319c9404903ab4679bd7601c6fd5230603ec243b9fc4a21f68",
+      "worktree-tests.log": "b233cab849f29ef850584ca148ac2e12609d8e3e71a3ee4df46ffb98310e0f9b"
+    }
+  },
+  "commands": [
+    "flutter test --no-pub test/cloud_project_direct_access_test.dart test/cloud_project_link_sharing_test.dart test/cloud_project_access_management_test.dart test/cloud_project_ui_layout_test.dart test/cloud_project_sharing_ui_test.dart test/shared_project_access_banner_test.dart test/shared_project_access_placement_test.dart test/shared_project_notice_layout_test.dart test/editor_panel_ui_test.dart --concurrency=2",
+    "CLOUD_UI_REVIEW_LOCALE=ko flutter test --no-pub test/cloud_project_ui_layout_test.dart",
+    "CLOUD_UI_REVIEW_LOCALE=ja flutter test --no-pub test/cloud_project_ui_layout_test.dart",
+    "flutter test --no-pub test/glass_action_alignment_test.dart test/account_glass_ui_test.dart test/editor_popup_ui_test.dart test/app_confirm_dialog_test.dart test/popup_glass_material_test.dart test/shell_segmented_glass_test.dart test/desktop_frontend_shell_test.dart",
+    "flutter test --no-pub test/daw_viewer_effect_inspection_test.dart",
+    "CLOUD_SHARING_UI_LOCALE=ja flutter test --no-pub test/cloud_project_sharing_ui_test.dart --plain-name 'library header stays readable in ja'",
+    "flutter test --no-pub test/shared_project_access_placement_test.dart --name 'Editor settings first section wraps at.* / ja'",
+    "flutter analyze --no-pub lib/widgets/account_glass_ui.dart lib/widgets/app_shell_figma.dart lib/widgets/editor_popup_ui.dart test/glass_action_alignment_test.dart test/cloud_project_ui_layout_test.dart test/shared_project_access_placement_test.dart"
+  ],
+  "source_sha256": {
+    "lib/widgets/account_glass_ui.dart": "27a11449f3a4c6a2ae5a0aeb3ee7c668218b8490bf25619d3980fcba805f59e8",
+    "lib/widgets/app_shell_figma.dart": "1e7d0d86aad1a83d710c35428a5663971e6f393c3e4ec972e28a9288b4434139",
+    "lib/widgets/editor_popup_ui.dart": "fc43383c340772018aedace4f6d29ea9cc20e83e8a63522351e1025c61302ce3",
+    "test/cloud_project_ui_layout_test.dart": "dc9d835435f87e074cfd95c9cbfdce2263e47d5847275f44bed73460fcf7fff6",
+    "test/shared_project_access_placement_test.dart": "2cfe5fbfe947c4cc8b708ed4e44b4eda3e79651f80fc26593a4de08b371059a2",
+    "test/glass_action_alignment_test.dart": "a2ffc6147d0fe144318f7851567c4b23379aaa3bc0d44090f2fc88bc9ecdfea1"
+  },
+  "evidence_sha256": {
+    "review-before.png": "78a0d770f88a04fc07cbbd28975930e437602e763c7bd4394d2a63f6f25907d8",
+    "review-after.png": "2dfe84e3f5ad7e09e85b53ed3ed7ad072f4f903da5dc2c0994c68f4e748c21ff",
+    "review-phone-ko.png": "b62ff343a43cd2d421f2aa12bfaf79c2653dbfd89ab8e433abafdfd6197e8021",
+    "review-phone-ja.png": "92a541610b8b2748d18b4d4d9a25865a6136c65c6722564d4fbfdb5382aa6ce9",
+    "buttons-large-text.png": "896bd0b9b48d7033bcf7f320de4a5591f482a1538d02560f74db722a625870a2",
+    "viewer-large-text.png": "aaa4561c07821525cf321b3befb687559709de00e1d8b932a62aee6ce31151e9",
+    "editor-settings-phone-ja.png": "6e9d16cd01ca734307dc7ad3feea8c11e7ae2ad2bdd7dcb02835220b2595d122"
+  },
+  "limits": [
+    "Production-widget/font/layout evidence; no new physical-device or native app walkthrough in this pass.",
+    "Unchanged full Auto-timer/backend/audio evidence reused; this patch does not change those boundaries.",
+    "No push, PR update, deployment, configuration change, live-account mutation or email send."
+  ],
+  "local_artifacts": "/private/tmp/pro117-ui-alignment-20261015"
+}

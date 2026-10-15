@@ -1,0 +1,61 @@
+{
+  "status": "passed",
+  "stack_status": "UPDATE_COMPLETE",
+  "verified_epoch": 1791990840,
+  "functions": {
+    "CloudProjectOwnerUploadsFunction": {
+      "name": "mixroom-app-api-prod-CloudProjectOwnerUploadsFunct-jxLE85UjtROP",
+      "code_sha256": "dO/3qdX4QqhYtfSQh99pqBDxqhUXGiQtYflJR9MEd4A=",
+      "update_status": "Successful",
+      "state": "Active",
+      "last_modified": "2026-10-14T15:09:45.000+0000"
+    },
+    "CloudProjectSharingFunction": {
+      "name": "mixroom-app-api-prod-CloudProjectSharingFunction-5XuMSWmtbzjz",
+      "code_sha256": "dO/3qdX4QqhYtfSQh99pqBDxqhUXGiQtYflJR9MEd4A=",
+      "update_status": "Successful",
+      "state": "Active",
+      "last_modified": "2026-10-14T15:09:46.000+0000"
+    },
+    "CloudProjectInvitationDestinationFunction": {
+      "name": "mixroom-app-api-prod-CloudProjectInvitationDestina-yWC2OmgHPPHq",
+      "code_sha256": "dO/3qdX4QqhYtfSQh99pqBDxqhUXGiQtYflJR9MEd4A=",
+      "update_status": "Successful",
+      "state": "Active",
+      "last_modified": "2026-10-14T15:10:13.000+0000"
+    },
+    "CloudProjectEmailDeliveryFunction": {
+      "name": "mixroom-app-api-prod-CloudProjectEmailDeliveryFunc-fB8iuHGvsl0D",
+      "code_sha256": "dO/3qdX4QqhYtfSQh99pqBDxqhUXGiQtYflJR9MEd4A=",
+      "update_status": "Successful",
+      "state": "Active",
+      "last_modified": "2026-10-14T15:09:46.000+0000"
+    },
+    "CloudProjectDownloadAuthorizationFunction": {
+      "name": "mixroom-app-api-prod-CloudProjectDownloadAuthoriza-UJyJhWwpS2RQ",
+      "code_sha256": "dO/3qdX4QqhYtfSQh99pqBDxqhUXGiQtYflJR9MEd4A=",
+      "update_status": "Successful",
+      "state": "Active",
+      "last_modified": "2026-10-14T15:09:46.000+0000"
+    },
+    "CloudProjectMaintenanceFunction": {
+      "name": "mixroom-app-api-prod-CloudProjectMaintenanceFuncti-gsDAFleb1yyQ",
+      "code_sha256": "dO/3qdX4QqhYtfSQh99pqBDxqhUXGiQtYflJR9MEd4A=",
+      "update_status": "Successful",
+      "state": "Active",
+      "last_modified": "2026-10-14T15:09:47.000+0000"
+    }
+  },
+  "all_environment_values_preserved_except_required_destination_key": true,
+  "signing_key_policy_verification": "caller cannot simulate; actual deployed narrow IAM policy verified",
+  "signing_key_secure_parameter_exists": true,
+  "signing_key_value_not_read": true,
+  "email_parameter": "true",
+  "email_runtime_flag": "true",
+  "email_rule": "ENABLED rate(1 minute)",
+  "email_target_matches": true,
+  "existing_api_body_unchanged": true,
+  "tables_unchanged": 19,
+  "legacy_function_definitions_unchanged": true,
+  "runtime_sha256": "74eff7a9d5f842a858b5f49087df69a810f1aa15171a242d61f94947d3047780"
+}

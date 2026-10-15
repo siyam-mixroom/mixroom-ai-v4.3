@@ -1,0 +1,32 @@
+{
+  "status": "passed",
+  "template_identical": true,
+  "code_unchanged": true,
+  "only_parameter_change": "CloudProjectEmailDeliveryEnabled false -> true (runtime already true)",
+  "changes": [
+    {
+      "logical_id": "CloudProjectEmailDeliveryFunctionProjectEmailDeliveryPermission",
+      "replacement": "Conditional",
+      "properties": [
+        "SourceArn"
+      ]
+    },
+    {
+      "logical_id": "CloudProjectEmailDeliveryFunctionProjectEmailDelivery",
+      "replacement": "False",
+      "properties": [
+        "State",
+        "Targets"
+      ]
+    },
+    {
+      "logical_id": "CloudProjectEmailDeliveryFunction",
+      "replacement": "False",
+      "properties": [
+        "Environment"
+      ]
+    }
+  ],
+  "permission_note": "Only conditional schedule SourceArn reevaluation; rule name and function ARN remain stable",
+  "executed": false
+}

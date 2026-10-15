@@ -1,0 +1,13 @@
+{
+  "status": "PASS",
+  "owned_listing_http": 200,
+  "settings_http": 200,
+  "branded_origin": "https://www.mixroom.ai",
+  "legacy_origin_retained": true,
+  "same_capability_and_link_version": true,
+  "repeated_read_unchanged": true,
+  "legacy_landing_http": 200,
+  "legacy_native_destination_matches": true,
+  "new_publication_grant_link_or_email_operations": 0,
+  "real_tokens_in_public_logs_or_evidence": false
+}

@@ -1,0 +1,77 @@
+[
+  {
+    "case": "landing_en",
+    "status": 200,
+    "content_language": "en",
+    "localized_copy": true,
+    "private_no_store": true
+  },
+  {
+    "case": "landing_ko",
+    "status": 200,
+    "content_language": "ko",
+    "localized_copy": true,
+    "private_no_store": true
+  },
+  {
+    "case": "landing_ja",
+    "status": 200,
+    "content_language": "ja",
+    "localized_copy": true,
+    "private_no_store": true
+  },
+  {
+    "case": "share_landing_en",
+    "status": 200,
+    "content_language": "en",
+    "localized_copy": true,
+    "private_no_store": true
+  },
+  {
+    "case": "share_landing_ko",
+    "status": 200,
+    "content_language": "ko",
+    "localized_copy": true,
+    "private_no_store": true
+  },
+  {
+    "case": "share_landing_ja",
+    "status": 200,
+    "content_language": "ja",
+    "localized_copy": true,
+    "private_no_store": true
+  },
+  {
+    "case": "sharing_auth",
+    "status": 401,
+    "code": "AUTHENTICATION_REQUIRED"
+  },
+  {
+    "case": "exact_member_auth",
+    "status": 401,
+    "code": "AUTHENTICATION_REQUIRED"
+  },
+  {
+    "case": "owner_upload_auth",
+    "status": 401,
+    "code": "AUTHENTICATION_REQUIRED"
+  },
+  {
+    "case": "legacy_cloud_list_auth",
+    "status": 401
+  },
+  {
+    "case": "worker_manifest_auth",
+    "status": 401,
+    "code": "AUTHENTICATION_REQUIRED"
+  },
+  {
+    "case": "worker_content_get_auth",
+    "status": 401,
+    "code": "AUTHENTICATION_REQUIRED"
+  },
+  {
+    "case": "worker_content_head_auth",
+    "status": 401
+  }
+]

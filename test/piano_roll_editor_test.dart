@@ -45,6 +45,7 @@ Future<AudioTrack> _buildMidiTrack(
 Widget _buildEditor({
   required AudioTrack clip,
   required MidiCommitCallback onCommit,
+  bool Function()? canEdit,
   double projectPlayheadMs = 0,
   ValueListenable<Duration>? projectPlayheadListenable,
   bool isPlaying = false,
@@ -80,7 +81,7 @@ Widget _buildEditor({
           width: width,
           height: height,
           child: PianoRollEditor(
-            clip: clip,
+            canEdit: canEdit,            clip: clip,
             availableInstruments: availableInstruments,
             bpm: 120,
             beatsPerBar: 4,
@@ -200,6 +201,21 @@ MidiNote _noteById(List<MidiNote> notes, String id) {
 }
 
 void main() {
+  testWidgets('Viewer note drags and MIDI auditions never commit or forward input', (tester) async {
+    final clip = await _buildMidiTrack([MidiNote(id: 'view', pitch: 84, startBeat: 2, lengthBeats: 1, velocity: 0.7)]);
+    var commits = 0; var notes = 0;
+    await tester.pumpWidget(_buildEditor(clip: clip, canEdit: () => false,
+      onPreviewNote: (_, __) async { notes++; },
+      onCommit: ({required notes, required instrumentParams, required instrumentId, required instrumentName}) async { commits++; }));
+    await tester.pumpAndSettle();
+    final note = find.byKey(const ValueKey('piano_note_view'));
+    final point = tester.getCenter(note);
+    await tester.dragFrom(point, const Offset(70, -20)); await tester.pumpAndSettle();
+    expect(commits, 0); expect(notes, 0);
+    expect(clip.midiNotes.single.pitch, 84); expect(clip.midiNotes.single.startBeat, 2);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('large clips cull notes, retain offscreen selection and full data', (tester) async {
     final notes = List.generate(600, (i) => MidiNote(id: 'large_$i', pitch: 84,
       startBeat: i * 2.0, lengthBeats: 1, velocity: .8));
@@ -338,6 +354,40 @@ void main() {
       const ValueKey<String>('instrument_preset_mixroom.basic_synth')),
       findsOneWidget);
     expect(commits, 0);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Viewer instrument search cannot select a preset or open native UI', (tester) async {
+    final clip = await _buildMidiTrack(_twoSelectableNotes(),
+      instrumentId: 'mixroom.basic_synth', instrumentName: 'Basic Synth');
+    var commits = 0;
+    var nativeWindows = 0;
+    await tester.pumpWidget(_buildEditor(
+      clip: clip, initialTab: 2, canEdit: () => false,
+      availableInstruments: const [
+        {'id': 'mixroom.basic_synth', 'name': 'Basic Synth', 'category': 'synth'},
+        {'id': 'plugin.studio_bass', 'name': 'Studio Bass', 'pickerCategory': 'Bass',
+          'format': 'VST3', 'isExternalPlugin': true},
+      ],
+      onOpenCurrentInstrumentUi: () async { nativeWindows++; return true; },
+      onCommit: ({required notes, required instrumentParams,
+        required instrumentId, required instrumentName}) async { commits++; },
+    ));
+    await tester.pumpAndSettle();
+    final search = find.descendant(of: find.byKey(const ValueKey('piano_roll_instrument_search')),
+      matching: find.byType(TextField));
+    await tester.enterText(search, 'bass'); await tester.pump();
+    final preset = find.byKey(const ValueKey('instrument_preset_plugin.studio_bass'));
+    expect(preset, findsOneWidget);
+    await tester.tap(preset); await tester.pumpAndSettle();
+    final openUi = controlWithLabel('Open UI');
+    if (openUi.evaluate().isNotEmpty) {
+      await tester.tap(openUi); await tester.pumpAndSettle();
+    }
+    expect(commits, 0);
+    expect(nativeWindows, 0);
+    expect(clip.instrumentId, 'mixroom.basic_synth');
+    expect(clip.instrumentName, 'Basic Synth');
     expect(tester.takeException(), isNull);
   });
 

@@ -1,0 +1,183 @@
+00:00 +0: loading <repo>/test/cloud_project_family_preparation_test.dart
+00:00 +0: <repo>/test/cloud_project_family_preparation_test.dart: whole saved family publishes sequentially without moving folders or local identities
+00:00 +1: <repo>/test/cloud_project_family_preparation_test.dart: Original and Frozen sharing needs no compatibility mix and retains plugin state
+00:00 +2: <repo>/test/cloud_project_family_preparation_test.dart: available audio preparation runs before packaging and is included in the shared bundle
+00:00 +3: <repo>/test/cloud_project_family_preparation_test.dart: cancellation during optional audio preparation cannot start publication
+00:00 +4: <repo>/test/cloud_project_family_preparation_test.dart: partial publication retains same immutable operation and original receipt across retry
+00:00 +5: <repo>/test/cloud_project_localization_test.dart: sharing translations cover supported locales and preserve placeholders
+00:00 +6: <repo>/test/cloud_project_family_preparation_test.dart: lost successful member completion resolves status without another publication
+00:00 +7: <repo>/test/owner_cloud_publication_test.dart: first publication attaches the existing Original without replacing work or family
+00:00 +8: <repo>/test/owner_cloud_publication_test.dart: first publication attaches the existing Original without replacing work or family
+00:00 +9: <repo>/test/cloud_project_localization_test.dart: dynamic sharing status uses ko without translating names
+00:00 +10: <repo>/test/cloud_project_localization_test.dart: dynamic sharing status uses ko without translating names
+00:00 +11: <repo>/test/cloud_project_localization_test.dart: dynamic sharing status uses ko without translating names
+00:00 +12: <repo>/test/cloud_project_localization_test.dart: dynamic sharing status uses ko without translating names
+00:00 +13: <repo>/test/cloud_project_localization_test.dart: dynamic sharing status uses ko without translating names
+00:00 +14: <repo>/test/cloud_project_localization_test.dart: dynamic sharing status uses ko without translating names
+00:00 +15: <repo>/test/cloud_project_localization_test.dart: dynamic sharing status uses ko without translating names
+00:00 +16: <repo>/test/cloud_project_localization_test.dart: dynamic sharing status uses ko without translating names
+00:00 +17: <repo>/test/cloud_project_localization_test.dart: dynamic sharing status uses ko without translating names
+00:00 +18: <repo>/test/cloud_project_localization_test.dart: dynamic sharing status uses ko without translating names
+00:00 +19: <repo>/test/cloud_project_localization_test.dart: dynamic sharing status uses ko without translating names
+00:00 +20: <repo>/test/cloud_project_localization_test.dart: dynamic sharing status uses ko without translating names
+00:00 +21: <repo>/test/cloud_project_localization_test.dart: dynamic sharing status uses ko without translating names
+00:00 +22: <repo>/test/cloud_project_sharing_ui_test.dart: Owner cloud list loads near the bottom without a storage-panel button at width 320.0
+00:00 +23: <repo>/test/cloud_project_sharing_ui_test.dart: Owner cloud list loads near the bottom without a storage-panel button at width 320.0
+00:00 +24: <repo>/test/cloud_project_sharing_ui_test.dart: Owner cloud list loads near the bottom without a storage-panel button at width 320.0
+00:00 +25: <repo>/test/cloud_project_sharing_ui_test.dart: Owner cloud list loads near the bottom without a storage-panel button at width 320.0
+00:00 +26: <repo>/test/cloud_project_sharing_ui_test.dart: Owner cloud list loads near the bottom without a storage-panel button at width 320.0
+00:00 +27: <repo>/test/cloud_project_sharing_ui_test.dart: Owner cloud list loads near the bottom without a storage-panel button at width 320.0
+00:00 +28: <repo>/test/cloud_project_sharing_ui_test.dart: Owner cloud list loads near the bottom without a storage-panel button at width 320.0
+00:00 +29: <repo>/test/cloud_project_sharing_ui_test.dart: Owner cloud list loads near the bottom without a storage-panel button at width 320.0
+00:00 +30: <repo>/test/cloud_project_sharing_ui_test.dart: Owner cloud list loads near the bottom without a storage-panel button at width 320.0
+00:00 +31: <repo>/test/cloud_project_sharing_ui_test.dart: Owner cloud list loads near the bottom without a storage-panel button at width 320.0
+00:00 +32: <repo>/test/cloud_project_sharing_ui_test.dart: Owner cloud list loads near the bottom without a storage-panel button at width 320.0
+00:00 +33: <repo>/test/cloud_project_sharing_ui_test.dart: Owner cloud list loads near the bottom without a storage-panel button at width 320.0
+00:00 +34: <repo>/test/cloud_project_sharing_ui_test.dart: Owner cloud list loads near the bottom without a storage-panel button at width 320.0
+00:00 +35: <repo>/test/cloud_project_sharing_ui_test.dart: Owner cloud list loads near the bottom without a storage-panel button at width 320.0
+00:00 +36: <repo>/test/cloud_project_sharing_ui_test.dart: Owner cloud list loads near the bottom without a storage-panel button at width 320.0
+00:00 +37: <repo>/test/cloud_project_sharing_ui_test.dart: Owner cloud list loads near the bottom without a storage-panel button at width 320.0
+00:00 +38: <repo>/test/cloud_project_sharing_ui_test.dart: Owner cloud list loads near the bottom without a storage-panel button at width 320.0
+00:00 +39: <repo>/test/cloud_project_sharing_ui_test.dart: Owner cloud list loads near the bottom without a storage-panel button at width 320.0
+00:00 +40: <repo>/test/cloud_project_sharing_ui_test.dart: Owner cloud list loads near the bottom without a storage-panel button at width 320.0
+00:00 +41: <repo>/test/cloud_project_sharing_ui_test.dart: Owner cloud list loads near the bottom without a storage-panel button at width 320.0
+00:00 +42: <repo>/test/cloud_project_sharing_ui_test.dart: Owner cloud list loads near the bottom without a storage-panel button at width 320.0
+00:00 +43: <repo>/test/cloud_project_sharing_ui_test.dart: Owner cloud list loads near the bottom without a storage-panel button at width 320.0
+00:00 +44: <repo>/test/cloud_project_sharing_ui_test.dart: Owner cloud list loads near the bottom without a storage-panel button at width 320.0
+00:00 +45: <repo>/test/cloud_project_sharing_ui_test.dart: Owner cloud list loads near the bottom without a storage-panel button at width 320.0
+00:00 +46: <repo>/test/cloud_project_sharing_ui_test.dart: Owner cloud list loads near the bottom without a storage-panel button at width 320.0
+00:00 +47: <repo>/test/cloud_project_sharing_ui_test.dart: Owner cloud list loads near the bottom without a storage-panel button at width 320.0
+00:00 +48: <repo>/test/cloud_project_sharing_ui_test.dart: Owner cloud list loads near the bottom without a storage-panel button at width 320.0
+00:00 +49: <repo>/test/cloud_project_sharing_ui_test.dart: Owner cloud list loads near the bottom without a storage-panel button at width 320.0
+00:00 +50: <repo>/test/cloud_project_sharing_ui_test.dart: Owner cloud list loads near the bottom without a storage-panel button at width 320.0
+00:00 +51: <repo>/test/cloud_project_sharing_ui_test.dart: Owner cloud list loads near the bottom without a storage-panel button at width 320.0
+00:00 +52: <repo>/test/cloud_project_sharing_ui_test.dart: Owner cloud list loads near the bottom without a storage-panel button at width 320.0
+00:00 +53: <repo>/test/cloud_project_sharing_ui_test.dart: Owner cloud list loads near the bottom without a storage-panel button at width 320.0
+00:00 +54: <repo>/test/cloud_project_sharing_ui_test.dart: Owner cloud list loads near the bottom without a storage-panel button at width 320.0
+00:00 +55: <repo>/test/cloud_project_sharing_ui_test.dart: Owner cloud list loads near the bottom without a storage-panel button at width 320.0
+00:00 +56: <repo>/test/cloud_project_sharing_ui_test.dart: Owner cloud list loads near the bottom without a storage-panel button at width 320.0
+00:00 +57: <repo>/test/cloud_project_sharing_ui_test.dart: Owner cloud list loads near the bottom without a storage-panel button at width 320.0
+00:00 +58: <repo>/test/cloud_project_sharing_ui_test.dart: Owner cloud list loads near the bottom without a storage-panel button at width 320.0
+00:00 +59: <repo>/test/cloud_project_sharing_ui_test.dart: Owner cloud list loads near the bottom without a storage-panel button at width 320.0
+00:00 +60: <repo>/test/cloud_project_sharing_ui_test.dart: Owner cloud list loads near the bottom without a storage-panel button at width 320.0
+00:00 +61: <repo>/test/cloud_project_sharing_ui_test.dart: Owner cloud list loads near the bottom without a storage-panel button at width 320.0
+00:00 +62: <repo>/test/cloud_project_sharing_ui_test.dart: Owner cloud list loads near the bottom without a storage-panel button at width 320.0
+00:01 +63: <repo>/test/cloud_project_sharing_ui_test.dart: Owner cloud list loads near the bottom without a storage-panel button at width 320.0
+00:01 +64: <repo>/test/cloud_project_sharing_ui_test.dart: Owner cloud list loads near the bottom without a storage-panel button at width 320.0
+00:01 +65: <repo>/test/cloud_project_sharing_ui_test.dart: Owner cloud list loads near the bottom without a storage-panel button at width 320.0
+00:01 +66: <repo>/test/cloud_project_sharing_ui_test.dart: Owner cloud list loads near the bottom without a storage-panel button at width 320.0
+00:01 +67: <repo>/test/cloud_project_sharing_ui_test.dart: Owner cloud list loads near the bottom without a storage-panel button at width 320.0
+00:01 +68: <repo>/test/cloud_project_sharing_ui_test.dart: Owner cloud list loads near the bottom without a storage-panel button at width 320.0
+00:01 +69: <repo>/test/cloud_project_sharing_ui_test.dart: Owner cloud list loads near the bottom without a storage-panel button at width 320.0
+00:01 +70: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:01 +71: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:02 +72: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:02 +73: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:02 +74: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:02 +75: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:02 +76: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:03 +77: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:03 +78: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:04 +79: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:04 +80: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:04 +81: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:04 +82: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:05 +83: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:05 +84: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:05 +85: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:05 +86: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:05 +87: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:05 +88: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:06 +89: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:06 +90: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:06 +91: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:06 +92: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:06 +93: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:06 +94: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:06 +95: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:07 +96: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:07 +97: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:07 +98: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:07 +99: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:07 +100: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:07 +101: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:08 +102: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:08 +103: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:08 +104: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:08 +105: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:08 +106: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:08 +107: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:09 +108: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:09 +109: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:09 +110: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:09 +111: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:09 +112: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:10 +113: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:11 +114: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:11 +115: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:11 +116: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:11 +117: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:11 +118: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:11 +119: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:11 +120: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:11 +121: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:11 +122: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:13 +123: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:15 +124: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:17 +125: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:18 +126: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:19 +127: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:19 +128: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:19 +129: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:20 +130: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:20 +131: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:20 +132: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:20 +133: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:21 +134: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:21 +135: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:21 +136: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:21 +137: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:22 +138: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:22 +139: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:22 +140: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:22 +141: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:22 +142: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:22 +143: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:22 +144: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:22 +145: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:23 +146: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:23 +147: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:23 +148: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:23 +149: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:23 +150: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:23 +151: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:24 +152: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:24 +153: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:24 +154: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:24 +155: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:24 +156: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:24 +157: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:24 +158: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:24 +159: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:24 +160: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:25 +161: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:25 +162: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:25 +163: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:26 +164: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:27 +165: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:29 +166: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:30 +167: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:32 +168: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:34 +169: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:35 +170: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:36 +171: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:36 +172: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:37 +173: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:38 +174: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:40 +175: <repo>/test/owner_cloud_publication_test.dart: confirmed preparation continues to Share without closing or republishing
+00:46 +176: <repo>/test/owner_cloud_publication_test.dart: opening and closing preparation never initializes publication
+00:46 +177: <repo>/test/owner_cloud_publication_test.dart: an already-moved Owner intent recovers its committed result without transfer
+00:46 +178: <repo>/test/owner_cloud_publication_test.dart: Owner directory rename rejects a retained uncertain intent without moving work
+00:46 +179: <repo>/test/owner_cloud_publication_test.dart: relocated intent refuses ambiguous local bindings and retains its receipt
+00:46 +180: <repo>/test/owner_cloud_publication_test.dart: retained legacy asset scope is repaired only from its immutable snapshot
+00:46 +181: All tests passed!

@@ -1,0 +1,16 @@
+00:00 +0: loading <repo>/test/cloud_project_ui_layout_test.dart
+00:00 +0: (setUpAll)
+00:00 +0: sharing surfaces fit larger text and constrained viewport en Size(320.0, 568.0)
+00:01 +1: sharing surfaces fit larger text and constrained viewport en Size(640.0, 360.0)
+00:02 +2: sharing surfaces fit larger text and constrained viewport en Size(768.0, 1024.0)
+00:03 +3: sharing surfaces fit larger text and constrained viewport en Size(1280.0, 800.0)
+00:05 +4: sharing surfaces fit larger text and constrained viewport ko Size(320.0, 568.0)
+00:06 +5: sharing surfaces fit larger text and constrained viewport ko Size(640.0, 360.0)
+00:07 +6: sharing surfaces fit larger text and constrained viewport ko Size(768.0, 1024.0)
+00:08 +7: sharing surfaces fit larger text and constrained viewport ko Size(1280.0, 800.0)
+00:09 +8: sharing surfaces fit larger text and constrained viewport ja Size(320.0, 568.0)
+00:10 +9: sharing surfaces fit larger text and constrained viewport ja Size(640.0, 360.0)
+00:11 +10: sharing surfaces fit larger text and constrained viewport ja Size(768.0, 1024.0)
+00:12 +11: sharing surfaces fit larger text and constrained viewport ja Size(1280.0, 800.0)
+00:13 +12: (tearDownAll)
+00:13 +12: All tests passed!

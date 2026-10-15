@@ -8185,6 +8185,9 @@ static JuceAudioEnginePlugin* _sharedInstance = nil;
         result(@([JuceBridge setMidiClipPluginStateObjC:clip
                                             stateBase64:stateBase64]));
 #endif
+    } else if ([call.method isEqualToString:@"closeHostedPluginEditors"]) {
+        [JuceBridge closeHostedPluginEditorsObjC];
+        result(nil);
     } else if ([call.method isEqualToString:@"setHostedPluginWindowsDetached"]) {
         BOOL detached = [args[@"detached"] boolValue];
         [JuceBridge setHostedPluginWindowsDetachedObjC:detached];

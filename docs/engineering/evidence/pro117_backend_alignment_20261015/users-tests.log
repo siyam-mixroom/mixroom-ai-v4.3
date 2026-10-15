@@ -1,0 +1,20 @@
+test_allows_single_character_username (test_users.BuildUserProfileFromClaimsTests.test_allows_single_character_username) ... ok
+test_apply_patch_accepts_student_music_profile (test_users.BuildUserProfileFromClaimsTests.test_apply_patch_accepts_student_music_profile) ... ok
+test_apply_patch_allows_signup_completion_without_birthdate (test_users.BuildUserProfileFromClaimsTests.test_apply_patch_allows_signup_completion_without_birthdate) ... ok
+test_apply_patch_keeps_existing_display_name_when_setting_username (test_users.BuildUserProfileFromClaimsTests.test_apply_patch_keeps_existing_display_name_when_setting_username) ... ok
+test_apply_patch_normalizes_username_and_bio (test_users.BuildUserProfileFromClaimsTests.test_apply_patch_normalizes_username_and_bio) ... ok
+test_apply_patch_preserves_legacy_welcome_seen_marker (test_users.BuildUserProfileFromClaimsTests.test_apply_patch_preserves_legacy_welcome_seen_marker) ... ok
+test_apply_patch_records_legal_consent (test_users.BuildUserProfileFromClaimsTests.test_apply_patch_records_legal_consent) ... ok
+test_apply_patch_sets_display_name_from_username_when_display_name_is_email_fallback (test_users.BuildUserProfileFromClaimsTests.test_apply_patch_sets_display_name_from_username_when_display_name_is_email_fallback) ... ok
+test_builds_minimal_profile_from_claims (test_users.BuildUserProfileFromClaimsTests.test_builds_minimal_profile_from_claims) ... ok
+test_claim_sync_preserves_cloud_avatar_reference (test_users.BuildUserProfileFromClaimsTests.test_claim_sync_preserves_cloud_avatar_reference) ... ok
+test_preserves_existing_platform_fields (test_users.BuildUserProfileFromClaimsTests.test_preserves_existing_platform_fields) ... ok
+test_rejects_invalid_username_shape (test_users.BuildUserProfileFromClaimsTests.test_rejects_invalid_username_shape) ... ok
+test_rejects_reserved_username (test_users.BuildUserProfileFromClaimsTests.test_rejects_reserved_username) ... ok
+test_rejects_underage_birthdate (test_users.BuildUserProfileFromClaimsTests.test_rejects_underage_birthdate) ... ok
+test_rejects_unsupported_music_profile (test_users.BuildUserProfileFromClaimsTests.test_rejects_unsupported_music_profile) ... ok
+
+----------------------------------------------------------------------
+Ran 15 tests in 0.000s
+
+OK

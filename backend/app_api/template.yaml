@@ -299,8 +299,70 @@ Parameters:
   CloudProjectR2SecretAccessKeyParameterName:
     Type: String
     Default: ''
+  CloudProjectUploadSessionsEnabled:
+    Type: String
+    AllowedValues: ['true', 'false']
+    Default: 'false'
+  CloudProjectEditorUploadsEnabled:
+    Type: String
+    AllowedValues: ['true', 'false']
+    Default: 'false'
+  CloudProjectMaintenanceEnabled:
+    Type: String
+    AllowedValues: ['true', 'false']
+    Default: 'false'
+  CloudProjectAuthenticatedDownloadsEnabled:
+    Type: String
+    AllowedValues: ['true', 'false']
+    Default: 'false'
+  CloudProjectSharingEnabled:
+    Type: String
+    AllowedValues: ['true', 'false']
+    Default: 'false'
+  CloudProjectInvitationLinksEnabled:
+    Type: String
+    AllowedValues: ['true', 'false']
+    Default: 'false'
+  CloudProjectEmailDeliveryEnabled:
+    Type: String
+    AllowedValues: ['true', 'false']
+    Default: 'false'
+  CloudProjectShareLinkSigningKeyParameterName:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^/[A-Za-z0-9_./-]+$'
+    Description: Dedicated stable SSM SecureString key for account-required View links; retain during rollback.
+  CloudProjectPublicApiBaseUrl:
+    Type: String
+    Default: ''
+    Description: Explicit HTTPS App API origin including the stage path for invitation emails.
+  CloudProjectPublicLinkBaseUrl:
+    Type: String
+    Default: ''
+    Description: Optional verified HTTPS website origin for branded project links; enable only after its handoff routes work.
+  CloudProjectDownloadGatewayKeyParameterName:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^/[A-Za-z0-9_./-]+$'
+  CloudProjectDownloadR2SecretArn:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^arn:aws[a-zA-Z-]*:secretsmanager:[^:]+:[0-9]{12}:secret:.+$'
+    Description: Dedicated read-only R2 credential JSON for private downloads; never reuse the writer key.
+  CloudProjectDownloadR2SecretParameterName:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^/[A-Za-z0-9_./-]+$'
+    Description: SSM SecureString alternative containing the read-only R2 access key pair.
 
 Conditions:
+  HasShareLinkSigningParameter: !Not [!Equals [!Ref CloudProjectShareLinkSigningKeyParameterName, '']]
+  CloudProjectEmailDeliveryEnabledCondition: !Equals [!Ref CloudProjectEmailDeliveryEnabled, 'true']
+  CloudProjectMaintenanceEnabledCondition: !Equals [!Ref CloudProjectMaintenanceEnabled, 'true']
+  HasCloudProjectDownloadGatewayKeyParameter: !Not [!Equals [!Ref CloudProjectDownloadGatewayKeyParameterName, '']]
+  HasDownloadAppAuthParameter: !Not [!Equals [!Ref AppAuthSecretParameterName, '']]
+  HasDownloadR2Parameter: !Not [!Equals [!Ref CloudProjectDownloadR2SecretParameterName, '']]
+  HasDownloadR2SecretArn: !Not [!Equals [!Ref CloudProjectDownloadR2SecretArn, '']]
   ApiDetailedMetricsEnabledCondition: !Equals [!Ref ApiDetailedMetricsEnabled, 'true']
   HasAiUsageStateTableName: !Not [!Equals [!Ref AiUsageStateTableName, '']]
   HasAiUsageEventsTableName: !Not [!Equals [!Ref AiUsageEventsTableName, '']]
@@ -751,6 +813,8 @@ Resources:
           AttributeType: S
         - AttributeName: workspace_id
           AttributeType: S
+        - AttributeName: group_id
+          AttributeType: S
       KeySchema:
         - AttributeName: entity_id
           KeyType: HASH
@@ -787,6 +851,14 @@ Resources:
               KeyType: RANGE
           Projection:
             ProjectionType: ALL
+        - IndexName: group_entity_idx
+          KeySchema:
+            - AttributeName: group_id
+              KeyType: HASH
+            - AttributeName: entity_id
+              KeyType: RANGE
+          Projection:
+            ProjectionType: KEYS_ONLY
 
   CustomerLinksTable:
     Type: AWS::DynamoDB::Table
@@ -1751,6 +1823,15 @@ Resources:
       Policies:
         - Statement:
             - Effect: Allow
+              Action: dynamodb:PutItem
+              Resource: !GetAtt CollaborationTable.Arn
+              Condition:
+                StringEquals:
+                  dynamodb:EnclosingOperation: TransactWriteItems
+                ForAllValues:StringLike:
+                  dynamodb:LeadingKeys: ['cloud_project_quota#*']
+        - Statement:
+            - Effect: Allow
               Action:
                 - ssm:GetParameter
               Resource:
@@ -2701,6 +2782,600 @@ Resources:
       Targets:
         - Arn: !Ref BillingSuccessTopicArn
           Id: billing-purchase-success-slack
+
+  CloudProjectOwnerUploadsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: handlers/api_cloud_project_uploads.handler
+      Timeout: 120
+      LoggingConfig:
+        LogFormat: JSON
+        ApplicationLogLevel: INFO
+      Environment:
+        Variables:
+          CLOUD_PROJECT_UPLOAD_SESSIONS_ENABLED: !Ref CloudProjectUploadSessionsEnabled
+          CLOUD_PROJECT_EDITOR_UPLOADS_ENABLED: !Ref CloudProjectEditorUploadsEnabled
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:ConditionCheckItem]
+              Resource:
+                - !GetAtt CollaborationTable.Arn
+                - !GetAtt AuthAccountsTable.Arn
+                - !GetAtt AuthSessionsTable.Arn
+                - !GetAtt EntitlementsCurrentTable.Arn
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:Scan]
+              Resource: !GetAtt CatalogMappingsTable.Arn
+            - Effect: Allow
+              Action: [dynamodb:PutItem, dynamodb:UpdateItem]
+              Resource: !GetAtt CollaborationTable.Arn
+              Condition:
+                StringEquals:
+                  dynamodb:EnclosingOperation: TransactWriteItems
+                ForAllValues:StringLike:
+                  dynamodb:LeadingKeys: ['cloud_project#*', 'cloud_project_group#*', 'cloud_project_upload#*', 'cloud_project_quota#*']
+            - Effect: Allow
+              Action: [s3:GetObject, s3:GetObjectVersion, s3:PutObject, s3:DeleteObject]
+              Resource:
+                - !Sub '${CloudProjectDocumentsBucket.Arn}/pending-uploads/sessions/*'
+                - !Sub '${CloudProjectDocumentsBucket.Arn}/cloud-project-groups/*'
+            - Effect: Allow
+              Action: ssm:GetParameter
+              Resource:
+                - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/mixroom/*/app-auth
+                - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/mixroom/*/r2/cloud-projects/secret-access-key
+            - Effect: Allow
+              Action: kms:Decrypt
+              Resource: '*'
+              Condition:
+                StringEquals:
+                  kms:ViaService: !Sub ssm.${AWS::Region}.amazonaws.com
+                  kms:CallerAccount: !Ref AWS::AccountId
+        - !If
+          - HasAppAuthSecretArn
+          - Statement:
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref AppAuthSecretArn
+          - !Ref AWS::NoValue
+        - !If
+          - HasCloudProjectR2SecretAccessKeySecretArn
+          - Statement:
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref CloudProjectR2SecretAccessKeySecretArn
+          - !Ref AWS::NoValue
+      Events:
+        OwnerUploadInitialize:
+          Type: Api
+          Properties:
+            RestApiId: !Ref BillingApi
+            Path: /v1/cloud-projects/{project_id}/upload-sessions
+            Method: post
+        OwnerUploadStatus:
+          Type: Api
+          Properties:
+            RestApiId: !Ref BillingApi
+            Path: /v1/cloud-projects/{project_id}/upload-sessions/{operation_id}
+            Method: get
+        OwnerUploadComplete:
+          Type: Api
+          Properties:
+            RestApiId: !Ref BillingApi
+            Path: /v1/cloud-projects/{project_id}/upload-sessions/{operation_id}/complete
+            Method: post
+        OwnerUploadAbort:
+          Type: Api
+          Properties:
+            RestApiId: !Ref BillingApi
+            Path: /v1/cloud-projects/{project_id}/upload-sessions/{operation_id}/abort
+            Method: post
+
+  CloudProjectSharingFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: handlers/api_cloud_project_sharing.handler
+      Environment:
+        Variables:
+          CLOUD_PROJECT_SHARING_ENABLED: !Ref CloudProjectSharingEnabled
+          CLOUD_PROJECT_INVITATION_LINKS_ENABLED: !Ref CloudProjectInvitationLinksEnabled
+          CLOUD_PROJECT_SHARE_LINK_SIGNING_KEY_PARAMETER_NAME: !Ref CloudProjectShareLinkSigningKeyParameterName
+          CLOUD_PROJECT_PUBLIC_API_BASE_URL: !Ref CloudProjectPublicApiBaseUrl
+          CLOUD_PROJECT_PUBLIC_LINK_BASE_URL: !Ref CloudProjectPublicLinkBaseUrl
+          CLOUD_PROJECT_R2_SECRET_ACCESS_KEY_PARAMETER_NAME: !Ref CloudProjectDownloadR2SecretParameterName
+          CLOUD_PROJECT_R2_SECRET_ACCESS_KEY_SECRET_ARN: !Ref CloudProjectDownloadR2SecretArn
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: s3:GetObject
+              Resource: !Sub '${CloudProjectDocumentsBucket.Arn}/profile-avatars/users/*'
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:ConditionCheckItem]
+              Resource:
+                - !GetAtt CollaborationTable.Arn
+                - !GetAtt UsersTable.Arn
+                - !GetAtt AuthAccountsTable.Arn
+                - !GetAtt AuthSessionsTable.Arn
+                - !GetAtt UsernameClaimsTable.Arn
+            - Effect: Allow
+              Action: dynamodb:Query
+              Resource:
+                - !Sub '${CollaborationTable.Arn}/index/user_updated_idx'
+                - !Sub '${CollaborationTable.Arn}/index/group_entity_idx'
+                - !Sub '${AuthAccountsTable.Arn}/index/email_idx'
+            - Effect: Allow
+              Action: dynamodb:PutItem
+              Resource: !GetAtt CollaborationTable.Arn
+              Condition:
+                StringEquals:
+                  dynamodb:EnclosingOperation: TransactWriteItems
+                ForAllValues:StringLike:
+                  dynamodb:LeadingKeys: ['cloud_project_grant#*', 'cloud_project_invitation#*', 'cloud_project_removal#*', 'cloud_project_email_event#*', 'cloud_project_edit_request#*', 'cloud_project_access_operation#*', 'cloud_project_share_link#*', 'cloud_project_link_operation#*', 'cloud_project#*', 'cloud_project_group#*', 'cloud_project_quota#*', 'cloud_project_deletion#*']
+            - Effect: Allow
+              Action: dynamodb:UpdateItem
+              Resource: !GetAtt CollaborationTable.Arn
+              Condition:
+                StringEquals:
+                  dynamodb:EnclosingOperation: TransactWriteItems
+                ForAllValues:StringLike:
+                  dynamodb:LeadingKeys: ['cloud_project_group#*', 'cloud_project_grant#*']
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:PutItem]
+              Resource: !GetAtt AuthRateLimitsTable.Arn
+            - Effect: Allow
+              Action: kms:Decrypt
+              Resource: '*'
+              Condition:
+                StringEquals:
+                  kms:ViaService: !Sub ssm.${AWS::Region}.amazonaws.com
+                  kms:CallerAccount: !Ref AWS::AccountId
+        - !If
+          - HasDownloadAppAuthParameter
+          - Statement:
+              - Effect: Allow
+                Action: ssm:GetParameter
+                Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${AppAuthSecretParameterName}
+          - !Ref AWS::NoValue
+        - !If
+          - HasAppAuthSecretArn
+          - Statement:
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref AppAuthSecretArn
+          - !Ref AWS::NoValue
+        - !If
+          - HasShareLinkSigningParameter
+          - Statement:
+              - Effect: Allow
+                Action: ssm:GetParameter
+                Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${CloudProjectShareLinkSigningKeyParameterName}
+          - !Ref AWS::NoValue
+        - !If
+          - HasDownloadR2Parameter
+          - Statement:
+              - Effect: Allow
+                Action: ssm:GetParameter
+                Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${CloudProjectDownloadR2SecretParameterName}
+          - !Ref AWS::NoValue
+        - !If
+          - HasDownloadR2SecretArn
+          - Statement:
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref CloudProjectDownloadR2SecretArn
+          - !Ref AWS::NoValue
+      Events:
+        GroupDescriptor:
+          Type: Api
+          Properties:
+            RestApiId: !Ref BillingApi
+            Path: /v1/cloud-projects/groups/{group_id}
+            Method: get
+        MemberList:
+          Type: Api
+          Properties:
+            RestApiId: !Ref BillingApi
+            Path: /v1/cloud-projects/groups/{group_id}/members
+            Method: get
+        MemberDelete:
+          Type: Api
+          Properties:
+            RestApiId: !Ref BillingApi
+            Path: /v1/cloud-projects/groups/{group_id}/members/{project_id}
+            Method: delete
+        GroupDelete:
+          Type: Api
+          Properties:
+            RestApiId: !Ref BillingApi
+            Path: /v1/cloud-projects/groups/{group_id}
+            Method: delete
+        InviteViewer:
+          Type: Api
+          Properties:
+            RestApiId: !Ref BillingApi
+            Path: /v1/cloud-projects/groups/{group_id}/grants
+            Method: post
+        ListSharedWithMe:
+          Type: Api
+          Properties:
+            RestApiId: !Ref BillingApi
+            Path: /v1/cloud-projects/groups/me
+            Method: get
+        ListProjectAccess:
+          Type: Api
+          Properties:
+            RestApiId: !Ref BillingApi
+            Path: /v1/cloud-projects/groups/{group_id}/access
+            Method: get
+        RemoveViewerAccess:
+          Type: Api
+          Properties:
+            RestApiId: !Ref BillingApi
+            Path: /v1/cloud-projects/groups/{group_id}/grants/{user_id}
+            Method: delete
+        ChangeProjectRole:
+          Type: Api
+          Properties:
+            RestApiId: !Ref BillingApi
+            Path: /v1/cloud-projects/groups/{group_id}/grants/{user_id}
+            Method: patch
+        CreateEditRequest:
+          Type: Api
+          Properties:
+            RestApiId: !Ref BillingApi
+            Path: /v1/cloud-projects/groups/{group_id}/requests
+            Method: post
+        ListEditRequests:
+          Type: Api
+          Properties:
+            RestApiId: !Ref BillingApi
+            Path: /v1/cloud-projects/groups/{group_id}/requests
+            Method: get
+        GetOwnEditRequest:
+          Type: Api
+          Properties:
+            RestApiId: !Ref BillingApi
+            Path: /v1/cloud-projects/groups/{group_id}/requests/me
+            Method: get
+        DecideEditRequest:
+          Type: Api
+          Properties:
+            RestApiId: !Ref BillingApi
+            Path: /v1/cloud-projects/groups/{group_id}/requests/{request_id}
+            Method: patch
+
+        GetProjectLink:
+          Type: Api
+          Properties:
+            RestApiId: !Ref BillingApi
+            Path: /v1/cloud-projects/groups/{group_id}/link
+            Method: get
+        ChangeProjectLink:
+          Type: Api
+          Properties:
+            RestApiId: !Ref BillingApi
+            Path: /v1/cloud-projects/groups/{group_id}/link
+            Method: patch
+        ResetProjectLink:
+          Type: Api
+          Properties:
+            RestApiId: !Ref BillingApi
+            Path: /v1/cloud-projects/groups/{group_id}/link/reset
+            Method: post
+        ResolveProjectLink:
+          Type: Api
+          Properties:
+            RestApiId: !Ref BillingApi
+            Path: /v1/cloud-projects/share/resolve
+            Method: post
+        ProjectShareLanding:
+          Type: Api
+          Properties:
+            RestApiId: !Ref BillingApi
+            Path: /v1/cloud-projects/share/open
+            Method: get
+
+  CloudProjectInvitationDestinationFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: handlers/api_cloud_project_sharing.handler
+      LoggingConfig:
+        LogFormat: JSON
+        ApplicationLogLevel: INFO
+      Environment:
+        Variables:
+          CLOUD_PROJECT_SHARING_ENABLED: !Ref CloudProjectSharingEnabled
+          CLOUD_PROJECT_INVITATION_LINKS_ENABLED: !Ref CloudProjectInvitationLinksEnabled
+          CLOUD_PROJECT_SHARE_LINK_SIGNING_KEY_PARAMETER_NAME: !Ref CloudProjectShareLinkSigningKeyParameterName
+          CLOUD_PROJECT_R2_SECRET_ACCESS_KEY_PARAMETER_NAME: !Ref CloudProjectDownloadR2SecretParameterName
+          CLOUD_PROJECT_R2_SECRET_ACCESS_KEY_SECRET_ARN: !Ref CloudProjectDownloadR2SecretArn
+      Policies:
+        - !If
+          - HasDownloadR2Parameter
+          - Statement:
+              - Effect: Allow
+                Action: ssm:GetParameter
+                Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${CloudProjectDownloadR2SecretParameterName}
+          - !Ref AWS::NoValue
+        - !If
+          - HasDownloadR2SecretArn
+          - Statement:
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref CloudProjectDownloadR2SecretArn
+          - !Ref AWS::NoValue
+        - !If
+          - HasShareLinkSigningParameter
+          - Statement:
+              - Effect: Allow
+                Action: ssm:GetParameter
+                Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${CloudProjectShareLinkSigningKeyParameterName}
+          - !Ref AWS::NoValue
+        - Statement:
+            - Effect: Allow
+              Action: s3:GetObject
+              Resource: !Sub '${CloudProjectDocumentsBucket.Arn}/profile-avatars/users/*'
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !GetAtt CollaborationTable.Arn
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: [!GetAtt UsersTable.Arn, !GetAtt AuthAccountsTable.Arn, !GetAtt AuthSessionsTable.Arn]
+            - Effect: Allow
+              Action: kms:Decrypt
+              Resource: '*'
+              Condition:
+                StringEquals:
+                  kms:ViaService: !Sub ssm.${AWS::Region}.amazonaws.com
+                  kms:CallerAccount: !Ref AWS::AccountId
+        - !If
+          - HasDownloadAppAuthParameter
+          - Statement:
+              - Effect: Allow
+                Action: ssm:GetParameter
+                Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${AppAuthSecretParameterName}
+          - !Ref AWS::NoValue
+        - !If
+          - HasAppAuthSecretArn
+          - Statement:
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref AppAuthSecretArn
+          - !Ref AWS::NoValue
+      Events:
+        InvitationLanding:
+          Type: Api
+          Properties:
+            RestApiId: !Ref BillingApi
+            Path: /v1/cloud-projects/open
+            Method: get
+        ResolveInvitationProject:
+          Type: Api
+          Properties:
+            RestApiId: !Ref BillingApi
+            Path: /v1/cloud-projects/groups/{group_id}/members/{project_id}
+            Method: get
+
+  CloudProjectEmailDeliveryFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: handlers/cloud_project_email_delivery.handler
+      Timeout: 120
+      ReservedConcurrentExecutions: 1
+      LoggingConfig:
+        LogFormat: JSON
+        ApplicationLogLevel: INFO
+      Environment:
+        Variables:
+          CLOUD_PROJECT_SHARING_ENABLED: !Ref CloudProjectSharingEnabled
+          CLOUD_PROJECT_INVITATION_LINKS_ENABLED: !Ref CloudProjectInvitationLinksEnabled
+          CLOUD_PROJECT_EMAIL_DELIVERY_ENABLED: !Ref CloudProjectEmailDeliveryEnabled
+          CLOUD_PROJECT_PUBLIC_API_BASE_URL: !Ref CloudProjectPublicApiBaseUrl
+          CLOUD_PROJECT_PUBLIC_LINK_BASE_URL: !Ref CloudProjectPublicLinkBaseUrl
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:ConditionCheckItem]
+              Resource:
+                - !GetAtt CollaborationTable.Arn
+                - !GetAtt UsersTable.Arn
+                - !GetAtt AuthAccountsTable.Arn
+            - Effect: Allow
+              Action: dynamodb:Query
+              Resource: !Sub '${CollaborationTable.Arn}/index/type_updated_idx'
+            - Effect: Allow
+              Action: dynamodb:UpdateItem
+              Resource: !GetAtt CollaborationTable.Arn
+              Condition:
+                StringEquals:
+                  dynamodb:EnclosingOperation: TransactWriteItems
+                ForAllValues:StringLike:
+                  dynamodb:LeadingKeys: ['cloud_project_email_event#*']
+            - Effect: Allow
+              Action: dynamodb:PutItem
+              Resource: !GetAtt CollaborationTable.Arn
+              Condition:
+                ForAllValues:StringEquals:
+                  dynamodb:LeadingKeys: ['cloud_project_email_delivery#cursor']
+            - Effect: Allow
+              Action: kms:Decrypt
+              Resource: '*'
+              Condition:
+                StringEquals:
+                  kms:ViaService: !Sub ssm.${AWS::Region}.amazonaws.com
+                  kms:CallerAccount: !Ref AWS::AccountId
+        - !If
+          - HasPostmarkServerTokenParameterName
+          - Statement:
+              - Effect: Allow
+                Action: ssm:GetParameter
+                Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${PostmarkServerTokenParameterName}
+          - !Ref AWS::NoValue
+        - !If
+          - HasPostmarkServerTokenSecretArn
+          - Statement:
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref PostmarkServerTokenSecretArn
+          - !Ref AWS::NoValue
+      Events:
+        ProjectEmailDelivery:
+          Type: Schedule
+          Properties:
+            Schedule: rate(1 minute)
+            State: !If [CloudProjectEmailDeliveryEnabledCondition, ENABLED, DISABLED]
+            Name: !Sub mixroom-cloud-project-email-${StageName}
+
+  CloudProjectDownloadAuthorizationFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: handlers/cloud_project_download_authorization.handler
+      Environment:
+        Variables:
+          CLOUD_PROJECT_AUTHENTICATED_DOWNLOADS_ENABLED: !Ref CloudProjectAuthenticatedDownloadsEnabled
+          CLOUD_PROJECT_SHARING_ENABLED: !Ref CloudProjectSharingEnabled
+          CLOUD_PROJECT_INVITATION_LINKS_ENABLED: !Ref CloudProjectInvitationLinksEnabled
+          CLOUD_PROJECT_SHARE_LINK_SIGNING_KEY_PARAMETER_NAME: !Ref CloudProjectShareLinkSigningKeyParameterName
+          CLOUD_PROJECT_DOWNLOAD_GATEWAY_KEY_PARAMETER_NAME: !Ref CloudProjectDownloadGatewayKeyParameterName
+          CLOUD_PROJECT_R2_SECRET_ACCESS_KEY_PARAMETER_NAME: !Ref CloudProjectDownloadR2SecretParameterName
+          CLOUD_PROJECT_R2_SECRET_ACCESS_KEY_SECRET_ARN: !Ref CloudProjectDownloadR2SecretArn
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !GetAtt CollaborationTable.Arn
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: [!GetAtt AuthAccountsTable.Arn, !GetAtt AuthSessionsTable.Arn]
+            - Effect: Allow
+              Action: [s3:GetObject, s3:GetObjectVersion]
+              Resource: !Sub '${CloudProjectDocumentsBucket.Arn}/cloud-project-groups/*'
+            - Effect: Allow
+              Action: kms:Decrypt
+              Resource: '*'
+              Condition:
+                StringEquals:
+                  kms:ViaService: !Sub ssm.${AWS::Region}.amazonaws.com
+                  kms:CallerAccount: !Ref AWS::AccountId
+        - !If
+          - HasShareLinkSigningParameter
+          - Statement:
+              - Effect: Allow
+                Action: ssm:GetParameter
+                Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${CloudProjectShareLinkSigningKeyParameterName}
+          - !Ref AWS::NoValue
+        - !If
+          - HasDownloadAppAuthParameter
+          - Statement:
+              - Effect: Allow
+                Action: ssm:GetParameter
+                Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${AppAuthSecretParameterName}
+          - !Ref AWS::NoValue
+        - !If
+          - HasDownloadR2Parameter
+          - Statement:
+              - Effect: Allow
+                Action: ssm:GetParameter
+                Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${CloudProjectDownloadR2SecretParameterName}
+          - !Ref AWS::NoValue
+        - !If
+          - HasCloudProjectDownloadGatewayKeyParameter
+          - Statement:
+              - Effect: Allow
+                Action: ssm:GetParameter
+                Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${CloudProjectDownloadGatewayKeyParameterName}
+          - !Ref AWS::NoValue
+        - !If
+          - HasAppAuthSecretArn
+          - Statement:
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref AppAuthSecretArn
+          - !Ref AWS::NoValue
+        - !If
+          - HasDownloadR2SecretArn
+          - Statement:
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref CloudProjectDownloadR2SecretArn
+          - !Ref AWS::NoValue
+      Events:
+        AuthorizeDownload:
+          Type: Api
+          Properties:
+            RestApiId: !Ref BillingApi
+            Path: /v1/internal/cloud-project-downloads/authorize
+            Method: post
+
+  CloudProjectMaintenanceFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: handlers/cloud_project_maintenance.handler
+      Timeout: 120
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:ConditionCheckItem]
+              Resource: !GetAtt CollaborationTable.Arn
+            - Effect: Allow
+              Action: dynamodb:Query
+              Resource: !Sub '${CollaborationTable.Arn}/index/type_updated_idx'
+            - Effect: Allow
+              Action: dynamodb:PutItem
+              Resource: !GetAtt CollaborationTable.Arn
+              Condition:
+                StringEquals:
+                  dynamodb:EnclosingOperation: TransactWriteItems
+                ForAllValues:StringLike:
+                  dynamodb:LeadingKeys: ['cloud_project_upload#*', 'cloud_project_quota#*']
+            - Effect: Allow
+              Action: dynamodb:PutItem
+              Resource: !GetAtt CollaborationTable.Arn
+              Condition:
+                ForAllValues:StringEquals:
+                  dynamodb:LeadingKeys: ['cloud_upload_maintenance#cursor']
+            - Effect: Allow
+              Action: [s3:ListBucket, s3:ListBucketVersions]
+              Resource: !Sub arn:${AWS::Partition}:s3:::${CloudProjectDocumentsBucket}
+              Condition:
+                StringLike:
+                  s3:prefix: ['pending-uploads/sessions/*', 'cloud-project-groups/*']
+            - Effect: Allow
+              Action: [s3:DeleteObject, s3:DeleteObjectVersion]
+              Resource:
+                - !Sub arn:${AWS::Partition}:s3:::${CloudProjectDocumentsBucket}/pending-uploads/sessions/*
+                - !Sub arn:${AWS::Partition}:s3:::${CloudProjectDocumentsBucket}/cloud-project-groups/*
+            - Effect: Allow
+              Action: ssm:GetParameter
+              Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/mixroom/*/r2/cloud-projects/secret-access-key
+            - Effect: Allow
+              Action: kms:Decrypt
+              Resource: '*'
+              Condition:
+                StringEquals:
+                  kms:ViaService: !Sub ssm.${AWS::Region}.amazonaws.com
+                  kms:CallerAccount: !Ref AWS::AccountId
+        - !If
+          - HasCloudProjectR2SecretAccessKeySecretArn
+          - Statement:
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref CloudProjectR2SecretAccessKeySecretArn
+          - !Ref AWS::NoValue
+      Events:
+        HourlyMaintenance:
+          Type: Schedule
+          Properties:
+            Schedule: rate(1 hour)
+            State: !If [CloudProjectMaintenanceEnabledCondition, ENABLED, DISABLED]
+            Name: !Sub mixroom-cloud-project-maintenance-${StageName}
 
   ReconcileFunction:
     Type: AWS::Serverless::Function

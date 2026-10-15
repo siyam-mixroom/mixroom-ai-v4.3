@@ -1,0 +1,44 @@
+{
+  "executed_final": {
+    "backend": 365,
+    "legacy_cloud": 34,
+    "users": 15,
+    "infrastructure": 11,
+    "dynamodb": 6,
+    "app": 72
+  },
+  "skipped_required": 0,
+  "live_read_only_cases": 13,
+  "live_authenticated_checks": [
+    "owned listing",
+    "People with actual uploaded avatar",
+    "exact-member resolution",
+    "returned photo HTTP 200 without app headers/cookies"
+  ],
+  "reused": [
+    "earlier native/Auto-timer/app UI acceptance outside these unchanged production boundaries",
+    "broader released-client evidence remains limited to its recorded scope"
+  ],
+  "not_claimed": [
+    "new full native sharing journey",
+    "complete mobile runtime/released-binary compatibility",
+    "new scheduled-email inbox message",
+    "absence of defects beyond tested scope"
+  ],
+  "validation": {
+    "dart_analysis": "no issues",
+    "sam_lint": "same four inherited W2001 unused parameters; exit 1 in baseline and candidate",
+    "new_sam_findings": 0,
+    "toss": "not rerun; prior unrelated known failure remains",
+    "docs_freshness": "passed with tracked and untracked changed-file list; default tracked-only invocation omitted existing new docs",
+    "changed_file_whitespace": "passed"
+  },
+  "deployment_sequence_note": "Final eight-function structural check overlapped execution because of an orchestration sequencing mistake. The exact applied template was then fully compared with the saved baseline and validated, followed by live configuration/hash/API/photo checks. No unexpected difference was found.",
+  "private_operation_root": "/private/tmp/pro117-backend-alignment-20261015",
+  "push": false,
+  "pr_updated": false,
+  "new_project_grant_or_email_operation": false,
+  "runtime_sha256": "4c4cbff593ad7794ff7f9e8c1ebfa0322c9908d6472d6adf89ebfea306dd07e6",
+  "users_runtime_sha256": "2708b118529504328c4a2c1f9ec453dba5dbd52765fec6449d8a8ba396a115eb",
+  "protected_source_archive_sha256": "3c1f947d49abc4cf93a2b444b412646550e2df0de99b19e3787a02f145757501"
+}

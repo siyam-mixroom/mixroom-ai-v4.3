@@ -1,0 +1,1025 @@
+{
+  "provenance": {
+    "source": "deployed mixroom-app-api-prod Original template; read-only 2026-10-13",
+    "template_sha256": "88e23e5f6cb8664ef5d9f2d280325990580dc9d5447b3c7cbe4189dd9b1e28aa"
+  },
+  "resource_types": {
+    "BillingApi": "AWS::Serverless::Api",
+    "BillingApiWebAclAssociation": "AWS::WAFv2::WebACLAssociation",
+    "BillingEventsDlq": "AWS::SQS::Queue",
+    "BillingProjectionQueue": "AWS::SQS::Queue",
+    "BillingEventsTable": "AWS::DynamoDB::Table",
+    "SubscriptionsTable": "AWS::DynamoDB::Table",
+    "EntitlementsCurrentTable": "AWS::DynamoDB::Table",
+    "UsersTable": "AWS::DynamoDB::Table",
+    "UsernameClaimsTable": "AWS::DynamoDB::Table",
+    "AuthAccountsTable": "AWS::DynamoDB::Table",
+    "AuthSessionsTable": "AWS::DynamoDB::Table",
+    "AuthRateLimitsTable": "AWS::DynamoDB::Table",
+    "CatalogMappingsTable": "AWS::DynamoDB::Table",
+    "FeatureFlagsTable": "AWS::DynamoDB::Table",
+    "CollaborationTable": "AWS::DynamoDB::Table",
+    "CustomerLinksTable": "AWS::DynamoDB::Table",
+    "PurchaseTokensTable": "AWS::DynamoDB::Table",
+    "ReconciliationJobsTable": "AWS::DynamoDB::Table",
+    "AdminAllowlistTable": "AWS::DynamoDB::Table",
+    "ProducerCaptureWhitelistTable": "AWS::DynamoDB::Table",
+    "UserTombstonesTable": "AWS::DynamoDB::Table",
+    "AdminEntitlementOverridesTable": "AWS::DynamoDB::Table",
+    "FeedbackSubmissionsTable": "AWS::DynamoDB::Table",
+    "TelemetryProjectSnapshotsBucket": "AWS::S3::Bucket",
+    "CloudProjectDocumentsBucket": "AWS::S3::Bucket",
+    "EntitlementApiFunction": "AWS::Serverless::Function",
+    "BillingCatalogApiFunction": "AWS::Serverless::Function",
+    "FeatureFlagsApiFunction": "AWS::Serverless::Function",
+    "CollaborationApiFunction": "AWS::Serverless::Function",
+    "UsersApiFunction": "AWS::Serverless::Function",
+    "FeedbackApiFunction": "AWS::Serverless::Function",
+    "ContactApiFunction": "AWS::Serverless::Function",
+    "ProjectTelemetryApiFunction": "AWS::Serverless::Function",
+    "SocialAuthApiFunction": "AWS::Serverless::Function",
+    "AdminOverviewApiFunction": "AWS::Serverless::Function",
+    "AdminUsersApiFunction": "AWS::Serverless::Function",
+    "AdminBillingApiFunction": "AWS::Serverless::Function",
+    "AdminFeedbackApiFunction": "AWS::Serverless::Function",
+    "AdminAiPromptLimitsApiFunction": "AWS::Serverless::Function",
+    "AdminAiRuntimeApiFunction": "AWS::Serverless::Function",
+    "AdminProducerCaptureWhitelistApiFunction": "AWS::Serverless::Function",
+    "BillingApiFunction": "AWS::Serverless::Function",
+    "WebhooksFunction": "AWS::Serverless::Function",
+    "ProjectorFunction": "AWS::Serverless::Function",
+    "BillingPurchaseSuccessRule": "AWS::Events::Rule",
+    "ReconcileFunction": "AWS::Serverless::Function",
+    "AppApi5xxAlarm": "AWS::CloudWatch::Alarm",
+    "BillingEventsDlqVisibleMessagesAlarm": "AWS::CloudWatch::Alarm",
+    "AppApiHighLatencyAlarm": "AWS::CloudWatch::Alarm",
+    "UsersApiFunctionErrorsAlarm": "AWS::CloudWatch::Alarm",
+    "UsersApiFunctionThrottlesAlarm": "AWS::CloudWatch::Alarm",
+    "SocialAuthApiFunctionErrorsAlarm": "AWS::CloudWatch::Alarm",
+    "SocialAuthApiFunctionThrottlesAlarm": "AWS::CloudWatch::Alarm",
+    "EntitlementApiFunctionErrorsAlarm": "AWS::CloudWatch::Alarm",
+    "EntitlementApiFunctionThrottlesAlarm": "AWS::CloudWatch::Alarm",
+    "BillingApiFunctionErrorsAlarm": "AWS::CloudWatch::Alarm",
+    "BillingApiFunctionThrottlesAlarm": "AWS::CloudWatch::Alarm",
+    "WebhooksFunctionErrorsAlarm": "AWS::CloudWatch::Alarm",
+    "WebhooksFunctionThrottlesAlarm": "AWS::CloudWatch::Alarm",
+    "ProjectorFunctionErrorsAlarm": "AWS::CloudWatch::Alarm",
+    "ProjectorFunctionThrottlesAlarm": "AWS::CloudWatch::Alarm",
+    "ReconcileFunctionErrorsAlarm": "AWS::CloudWatch::Alarm",
+    "ReconcileFunctionThrottlesAlarm": "AWS::CloudWatch::Alarm",
+    "NativeAuthDynamoDbThrottleAlarm": "AWS::CloudWatch::Alarm"
+  },
+  "routes": [
+    [
+      "EntitlementApiFunction",
+      "/v1/entitlements/me",
+      "get",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "BillingCatalogApiFunction",
+      "/v1/billing/catalog",
+      "get",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "FeatureFlagsApiFunction",
+      "/v1/feature-flags",
+      "get",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "CollaborationApiFunction",
+      "/v1/organizations/me",
+      "get",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "CollaborationApiFunction",
+      "/v1/organizations/me/admin",
+      "get",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "CollaborationApiFunction",
+      "/v1/organizations/me/invites",
+      "post",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "CollaborationApiFunction",
+      "/v1/organizations/me/memberships",
+      "post",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "CollaborationApiFunction",
+      "/v1/education/me",
+      "get",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "CollaborationApiFunction",
+      "/v1/education/me/invites",
+      "post",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "CollaborationApiFunction",
+      "/v1/education/me/memberships",
+      "post",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "CollaborationApiFunction",
+      "/v1/education/invites/{invite_token}",
+      "get",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "CollaborationApiFunction",
+      "/v1/education/invites/{invite_token}/accept",
+      "post",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "CollaborationApiFunction",
+      "/v1/workspaces/me",
+      "get",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "CollaborationApiFunction",
+      "/v1/cloud-projects/me",
+      "get",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "CollaborationApiFunction",
+      "/v1/cloud-projects/me",
+      "post",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "CollaborationApiFunction",
+      "/v1/cloud-projects/{project_id}",
+      "get",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "CollaborationApiFunction",
+      "/v1/cloud-projects/{project_id}",
+      "put",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "CollaborationApiFunction",
+      "/v1/cloud-projects/{project_id}",
+      "delete",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "CollaborationApiFunction",
+      "/v1/cloud-projects/{project_id}/complete",
+      "post",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "CollaborationApiFunction",
+      "/v1/cloud-projects/{project_id}/download",
+      "get",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "UsersApiFunction",
+      "/v1/users/username-availability",
+      "get",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "UsersApiFunction",
+      "/v1/users/me",
+      "any",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "UsersApiFunction",
+      "/v1/users/me/avatar",
+      "any",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "UsersApiFunction",
+      "/v1/users/me/producer-capture-ui-access",
+      "get",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "FeedbackApiFunction",
+      "/v1/feedback",
+      "post",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "ContactApiFunction",
+      "/v1/contact",
+      "post",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "ContactApiFunction",
+      "/v1/contact",
+      "options",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "ProjectTelemetryApiFunction",
+      "/v1/telemetry/project-snapshots",
+      "post",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "SocialAuthApiFunction",
+      "/v1/auth/sign-up",
+      "post",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "SocialAuthApiFunction",
+      "/v1/auth/confirm-sign-up",
+      "post",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "SocialAuthApiFunction",
+      "/v1/auth/resend-sign-up-code",
+      "post",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "SocialAuthApiFunction",
+      "/v1/auth/sign-in",
+      "post",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "SocialAuthApiFunction",
+      "/v1/auth/password-reset/request",
+      "post",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "SocialAuthApiFunction",
+      "/v1/auth/password-reset/confirm",
+      "post",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "SocialAuthApiFunction",
+      "/v1/auth/change-password",
+      "post",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "SocialAuthApiFunction",
+      "/v1/auth/resend-email-verification",
+      "post",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "SocialAuthApiFunction",
+      "/v1/auth/refresh",
+      "post",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "SocialAuthApiFunction",
+      "/v1/auth/sign-out",
+      "post",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "SocialAuthApiFunction",
+      "/v1/auth/social/sign-in",
+      "post",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "AdminOverviewApiFunction",
+      "/v1/internal/admin/overview",
+      "get",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "AdminOverviewApiFunction",
+      "/v1/internal/admin/live-presence",
+      "get",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "AdminOverviewApiFunction",
+      "/v1/internal/company-dashboard/summary",
+      "get",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "AdminUsersApiFunction",
+      "/v1/internal/admin/users",
+      "get",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "AdminUsersApiFunction",
+      "/v1/internal/admin/users/create-username-account",
+      "post",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "AdminUsersApiFunction",
+      "/v1/internal/admin/users/delete",
+      "post",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "AdminUsersApiFunction",
+      "/v1/internal/admin/users/grant-prompts",
+      "post",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "AdminUsersApiFunction",
+      "/v1/internal/admin/users/entitlement-override",
+      "post",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "AdminBillingApiFunction",
+      "/v1/internal/admin/billing/education-invites",
+      "post",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "AdminBillingApiFunction",
+      "/v1/internal/admin/settings/billing-catalog",
+      "get",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "AdminBillingApiFunction",
+      "/v1/internal/admin/settings/billing-catalog",
+      "put",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "AdminBillingApiFunction",
+      "/v1/internal/admin/billing/one-time-products",
+      "get",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "AdminBillingApiFunction",
+      "/v1/internal/admin/billing/one-time-products",
+      "post",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "AdminBillingApiFunction",
+      "/v1/internal/admin/billing/one-time-products/{code}",
+      "patch",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "AdminBillingApiFunction",
+      "/v1/internal/admin/settings/feature-flags",
+      "get",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "AdminBillingApiFunction",
+      "/v1/internal/admin/settings/feature-flags",
+      "put",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "AdminBillingApiFunction",
+      "/v1/internal/admin/billing/organizations",
+      "get",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "AdminBillingApiFunction",
+      "/v1/internal/admin/billing/organizations",
+      "post",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "AdminBillingApiFunction",
+      "/v1/internal/admin/billing/education-provisioning",
+      "post",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "AdminBillingApiFunction",
+      "/v1/internal/admin/billing/memberships",
+      "get",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "AdminBillingApiFunction",
+      "/v1/internal/admin/billing/memberships",
+      "post",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "AdminBillingApiFunction",
+      "/v1/internal/admin/billing/workspaces",
+      "get",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "AdminBillingApiFunction",
+      "/v1/internal/admin/billing/workspaces",
+      "post",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "AdminBillingApiFunction",
+      "/v1/internal/admin/billing/cloud-projects",
+      "get",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "AdminBillingApiFunction",
+      "/v1/internal/admin/billing/cloud-projects",
+      "post",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "AdminFeedbackApiFunction",
+      "/v1/internal/admin/feedback",
+      "get",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "AdminAiPromptLimitsApiFunction",
+      "/v1/internal/admin/settings/ai-prompt-limits",
+      "get",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "AdminAiPromptLimitsApiFunction",
+      "/v1/internal/admin/settings/ai-prompt-limits",
+      "put",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "AdminAiPromptLimitsApiFunction",
+      "/v1/internal/admin/settings/ai-prompt-limits",
+      "delete",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "AdminAiRuntimeApiFunction",
+      "/v1/internal/admin/settings/ai-runtime",
+      "get",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "AdminAiRuntimeApiFunction",
+      "/v1/internal/admin/settings/ai-runtime",
+      "put",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "AdminProducerCaptureWhitelistApiFunction",
+      "/v1/internal/admin/settings/producer-capture-whitelist",
+      "get",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "AdminProducerCaptureWhitelistApiFunction",
+      "/v1/internal/admin/settings/producer-capture-whitelist",
+      "put",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "BillingApiFunction",
+      "/v1/billing/public/one-time-products/{code}",
+      "get",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "BillingApiFunction",
+      "/v1/billing/public/toss/checkout-intents",
+      "post",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "BillingApiFunction",
+      "/v1/billing/web/checkout-session",
+      "post",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "BillingApiFunction",
+      "/v1/billing/web/subscription/change",
+      "post",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "BillingApiFunction",
+      "/v1/billing/web/subscription/change/preview",
+      "post",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "BillingApiFunction",
+      "/v1/billing/web/toss/confirm",
+      "post",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "BillingApiFunction",
+      "/v1/billing/web/toss/billing-key",
+      "post",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "BillingApiFunction",
+      "/v1/billing/web/toss/subscription",
+      "post",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "BillingApiFunction",
+      "/v1/billing/web/toss/cancel",
+      "post",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "BillingApiFunction",
+      "/v1/billing/mobile/apple/verify",
+      "post",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "BillingApiFunction",
+      "/v1/billing/mobile/google/verify",
+      "post",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "BillingApiFunction",
+      "/v1/billing/restore",
+      "post",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "BillingApiFunction",
+      "/v1/billing/portal-url",
+      "get",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "BillingApiFunction",
+      "/v1/billing/me",
+      "get",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "BillingApiFunction",
+      "/v1/billing/subscriptions",
+      "get",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "WebhooksFunction",
+      "/v1/webhooks/stibee",
+      "post",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "WebhooksFunction",
+      "/v1/webhooks/apple",
+      "post",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "WebhooksFunction",
+      "/v1/webhooks/google",
+      "post",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "WebhooksFunction",
+      "/v1/webhooks/paddle",
+      "post",
+      {
+        "Ref": "BillingApi"
+      }
+    ],
+    [
+      "WebhooksFunction",
+      "/v1/webhooks/toss",
+      "post",
+      {
+        "Ref": "BillingApi"
+      }
+    ]
+  ],
+  "tables": {
+    "UsersTable": {
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain",
+      "Properties": {
+        "TableName": {
+          "Fn::Sub": "mixroom-users-${StageName}"
+        },
+        "KeySchema": [
+          {
+            "AttributeName": "user_id",
+            "KeyType": "HASH"
+          }
+        ],
+        "BillingMode": "PAY_PER_REQUEST",
+        "DeletionProtectionEnabled": true,
+        "GlobalSecondaryIndexes": [
+          {
+            "IndexName": "email_idx",
+            "KeySchema": [
+              {
+                "AttributeName": "email_lc",
+                "KeyType": "HASH"
+              }
+            ],
+            "Projection": {
+              "ProjectionType": "ALL"
+            }
+          },
+          {
+            "IndexName": "status_last_seen_idx",
+            "KeySchema": [
+              {
+                "AttributeName": "profile_status",
+                "KeyType": "HASH"
+              },
+              {
+                "AttributeName": "last_seen_at",
+                "KeyType": "RANGE"
+              }
+            ],
+            "Projection": {
+              "ProjectionType": "ALL"
+            }
+          }
+        ]
+      }
+    },
+    "UsernameClaimsTable": {
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain",
+      "Properties": {
+        "TableName": {
+          "Fn::Sub": "mixroom-user-username-claims-${StageName}"
+        },
+        "KeySchema": [
+          {
+            "AttributeName": "username_lc",
+            "KeyType": "HASH"
+          }
+        ],
+        "BillingMode": "PAY_PER_REQUEST",
+        "DeletionProtectionEnabled": true
+      }
+    },
+    "AuthAccountsTable": {
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain",
+      "Properties": {
+        "TableName": {
+          "Fn::Sub": "mixroom-auth-accounts-${StageName}"
+        },
+        "KeySchema": [
+          {
+            "AttributeName": "user_id",
+            "KeyType": "HASH"
+          }
+        ],
+        "BillingMode": "PAY_PER_REQUEST",
+        "DeletionProtectionEnabled": true,
+        "GlobalSecondaryIndexes": [
+          {
+            "IndexName": "email_idx",
+            "KeySchema": [
+              {
+                "AttributeName": "email_lc",
+                "KeyType": "HASH"
+              }
+            ],
+            "Projection": {
+              "ProjectionType": "ALL"
+            }
+          }
+        ]
+      }
+    },
+    "AuthSessionsTable": {
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain",
+      "Properties": {
+        "TableName": {
+          "Fn::Sub": "mixroom-auth-sessions-${StageName}"
+        },
+        "KeySchema": [
+          {
+            "AttributeName": "session_id",
+            "KeyType": "HASH"
+          }
+        ],
+        "BillingMode": "PAY_PER_REQUEST",
+        "DeletionProtectionEnabled": true,
+        "TimeToLiveSpecification": {
+          "AttributeName": "expires_at_ttl",
+          "Enabled": true
+        },
+        "GlobalSecondaryIndexes": [
+          {
+            "IndexName": "user_idx",
+            "KeySchema": [
+              {
+                "AttributeName": "user_id",
+                "KeyType": "HASH"
+              }
+            ],
+            "Projection": {
+              "ProjectionType": "ALL"
+            }
+          }
+        ]
+      }
+    },
+    "CollaborationTable": {
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain",
+      "Properties": {
+        "TableName": {
+          "Fn::Sub": "mixroom-collaboration-${StageName}"
+        },
+        "KeySchema": [
+          {
+            "AttributeName": "entity_id",
+            "KeyType": "HASH"
+          }
+        ],
+        "BillingMode": "PAY_PER_REQUEST",
+        "DeletionProtectionEnabled": true,
+        "GlobalSecondaryIndexes": [
+          {
+            "IndexName": "type_updated_idx",
+            "KeySchema": [
+              {
+                "AttributeName": "entity_type",
+                "KeyType": "HASH"
+              },
+              {
+                "AttributeName": "updated_at",
+                "KeyType": "RANGE"
+              }
+            ],
+            "Projection": {
+              "ProjectionType": "ALL"
+            }
+          },
+          {
+            "IndexName": "user_updated_idx",
+            "KeySchema": [
+              {
+                "AttributeName": "user_id",
+                "KeyType": "HASH"
+              },
+              {
+                "AttributeName": "updated_at",
+                "KeyType": "RANGE"
+              }
+            ],
+            "Projection": {
+              "ProjectionType": "ALL"
+            }
+          },
+          {
+            "IndexName": "organization_updated_idx",
+            "KeySchema": [
+              {
+                "AttributeName": "organization_id",
+                "KeyType": "HASH"
+              },
+              {
+                "AttributeName": "updated_at",
+                "KeyType": "RANGE"
+              }
+            ],
+            "Projection": {
+              "ProjectionType": "ALL"
+            }
+          },
+          {
+            "IndexName": "workspace_updated_idx",
+            "KeySchema": [
+              {
+                "AttributeName": "workspace_id",
+                "KeyType": "HASH"
+              },
+              {
+                "AttributeName": "updated_at",
+                "KeyType": "RANGE"
+              }
+            ],
+            "Projection": {
+              "ProjectionType": "ALL"
+            }
+          }
+        ]
+      }
+    }
+  }
+}

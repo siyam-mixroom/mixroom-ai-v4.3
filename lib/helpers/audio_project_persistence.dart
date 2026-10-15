@@ -4,6 +4,8 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
+import 'package:mixroom/helpers/project_file_operations.dart';
+import 'package:mixroom/helpers/cloud_publication_provenance.dart';
 
 enum AudioProjectSaveMode { autosave, checkpoint }
 
@@ -50,6 +52,9 @@ abstract class AudioProjectPersistence {
 }
 
 class JsonAudioProjectPersistence implements AudioProjectPersistence {
+  JsonAudioProjectPersistence({this.requireWrite});
+
+  final void Function()? requireWrite;
   static const String _recoveryDirName = '.mixroom_recovery';
   static const int _autosaveHistoryLimit = 8;
   static const int _checkpointHistoryLimit = 6;
@@ -94,26 +99,58 @@ class JsonAudioProjectPersistence implements AudioProjectPersistence {
     required Directory projectDir,
     required Map<String, dynamic> projectState,
     required AudioProjectSaveMode mode,
+  }) => ProjectFileOperations.exclusive(
+    projectDir,
+    () => _saveProjectState(
+      projectDir: projectDir,
+      projectState: projectState,
+      mode: mode,
+    ),
+  );
+
+  Future<void> _saveProjectState({
+    required Directory projectDir,
+    required Map<String, dynamic> projectState,
+    required AudioProjectSaveMode mode,
   }) async {
+    requireWrite?.call();
+    final state = Map<String, dynamic>.from(projectState);
+    final primary = File(p.join(projectDir.path, 'project.json'));
+    if (await primary.exists()) {
+      dynamic current;
+      try {
+        current = jsonDecode(await primary.readAsString());
+      } on FormatException {
+        // Existing recovery can replace a damaged primary from a valid backup.
+      }
+      if (current is Map) preserveCloudPublication(state, current);
+    }
     final target = File(p.join(projectDir.path, 'project.json'));
     final temp = File('${target.path}.tmp');
     final encoded = await compute<Map<String, dynamic>, String>(
       _encodeProjectState,
-      Map<String, dynamic>.from(projectState),
+      state,
       debugLabel: switch (mode) {
         AudioProjectSaveMode.autosave => 'project-autosave-json-encode',
         AudioProjectSaveMode.checkpoint => 'project-checkpoint-json-encode',
       },
     );
 
-    await temp.writeAsString(encoded, flush: true);
+    requireWrite?.call();
     try {
+      await temp.writeAsString(encoded, flush: true);
+      requireWrite?.call();
       await temp.rename(target.path);
     } on FileSystemException {
+      requireWrite?.call();
       if (await target.exists()) {
+        requireWrite?.call();
         await target.delete();
       }
+      requireWrite?.call();
       await temp.rename(target.path);
+    } finally {
+      if (await temp.exists()) await temp.delete();
     }
     await _writeRecoverySnapshot(
       projectDir: projectDir,
@@ -170,6 +207,7 @@ class JsonAudioProjectPersistence implements AudioProjectPersistence {
     required String encodedProjectState,
     required AudioProjectSaveMode mode,
   }) async {
+    requireWrite?.call();
     final dir = _recoveryDir(projectDir, mode);
     if (!await dir.exists()) {
       await dir.create(recursive: true);
@@ -180,6 +218,7 @@ class JsonAudioProjectPersistence implements AudioProjectPersistence {
         '${DateTime.now().millisecondsSinceEpoch}_${mode.name}.json',
       ),
     );
+    requireWrite?.call();
     await file.writeAsString(encodedProjectState, flush: true);
     await _trimRecoverySnapshots(projectDir, mode);
   }
@@ -201,6 +240,7 @@ class JsonAudioProjectPersistence implements AudioProjectPersistence {
       AudioProjectSaveMode.checkpoint => _checkpointHistoryLimit,
     };
     for (var i = maxCount; i < files.length; i++) {
+      requireWrite?.call();
       try {
         await files[i].delete();
       } catch (_) {}
@@ -211,18 +251,20 @@ class JsonAudioProjectPersistence implements AudioProjectPersistence {
 class AutosaveCoordinator {
   final Future<void> Function() performSave;
   final void Function(Object error, StackTrace stackTrace)? onError;
+  final bool Function()? canSave;
 
   Timer? _timer;
   bool _dirty = false;
   bool _inFlight = false;
   Completer<void>? _activeSaveCompleter;
 
-  AutosaveCoordinator({required this.performSave, this.onError});
+  AutosaveCoordinator({required this.performSave, this.onError, this.canSave});
 
   bool get isDirty => _dirty;
   bool get isInFlight => _inFlight;
 
   void markDirty() {
+    if (canSave?.call() == false) return;
     _dirty = true;
   }
 
@@ -233,6 +275,7 @@ class AutosaveCoordinator {
   }
 
   void schedule({Duration debounce = const Duration(seconds: 1)}) {
+    if (canSave?.call() == false) return;
     _dirty = true;
     _timer?.cancel();
     _timer = Timer(debounce, () {
@@ -254,6 +297,10 @@ class AutosaveCoordinator {
         }
       }
 
+      if (canSave?.call() == false) {
+        clearDirty();
+        return;
+      }
       if (!_dirty) {
         return;
       }
@@ -265,7 +312,7 @@ class AutosaveCoordinator {
       try {
         await performSave();
       } catch (error, stackTrace) {
-        _dirty = true;
+        _dirty = canSave?.call() != false;
         onError?.call(error, stackTrace);
         return;
       } finally {

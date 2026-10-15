@@ -1,0 +1,15 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "cloud-project-downloads",
+  "main": "src/index.js",
+  "compatibility_date": "2026-08-31",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [],
+  "vars": {
+    "DOWNLOADS_ENABLED": "false",
+    "BACKEND_ORIGIN": "",
+    "AUTHORIZATION_URL": "",
+    "STORAGE_ORIGINS": "[]"
+  }
+}

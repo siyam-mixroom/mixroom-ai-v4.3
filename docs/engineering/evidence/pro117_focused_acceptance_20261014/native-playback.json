@@ -1,0 +1,32 @@
+[
+  {
+    "name": "family-owner-native-playback",
+    "transport_delta": 0.5688888888888892,
+    "callback_delta": 61,
+    "peak": 0.020011166110634804
+  },
+  {
+    "name": "family-frozen-only-viewer-playback",
+    "transport_delta": 0.5456689342403631,
+    "callback_delta": 58,
+    "peak": 0.02001214027404785
+  },
+  {
+    "name": "corrections-editor-frozen-playback",
+    "transport_delta": 0.5572789115646262,
+    "callback_delta": 58,
+    "peak": 0.020012570545077324
+  },
+  {
+    "name": "corrections-reduced-frozen-playback",
+    "transport_delta": 0.5572789115646262,
+    "callback_delta": 60,
+    "peak": 0.020012570545077324
+  },
+  {
+    "name": "corrections-viewer-frozen-delivery",
+    "transport_delta": 0.5456689342403631,
+    "callback_delta": 58,
+    "peak": 0.02001214027404785
+  }
+]

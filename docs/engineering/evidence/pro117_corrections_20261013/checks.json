@@ -1,0 +1,106 @@
+{
+  "status": "four corrections and current native journey pass; released/mobile compatibility remains partial",
+  "branch": "pro-117-shared-cloud-projects",
+  "main": "b959440369199ee8959eb9938622416b49fe900f",
+  "head": "d6697834e4aa26ad8666fa11f1f7ff541120bb66",
+  "executed": {
+    "current_app_unit_widget": 276,
+    "real_dart_delivery": 11,
+    "backend_legacy_api": 31,
+    "actual_dynamodb": 14,
+    "runner": 2,
+    "release_source_contract": 1,
+    "current_reader_of_old_saved_file": 1,
+    "native_journeys": 1,
+    "native_steps": 12
+  },
+  "overlap": "current_reader_of_old_saved_file is included in app_unit_widget; repeated diagnostics/layout renders are not extra tests",
+  "native": {
+    "completed": true,
+    "runner": {
+      "native_exit": 0,
+      "native_process_exit": 0,
+      "native_report_completed": true,
+      "ordinary_build_exit": 0,
+      "isolated_services": true,
+      "foreground_activations": 5
+    },
+    "playback": [
+      {
+        "name": "family-owner-native-playback",
+        "transport_delta": 0.5804988662131523,
+        "peak": 0.02001163363456726,
+        "callback_delta": 61,
+        "sample_rate": 44100.0
+      },
+      {
+        "name": "family-frozen-only-viewer-playback",
+        "transport_delta": 0.5572789115646262,
+        "peak": 0.020012570545077324,
+        "callback_delta": 59,
+        "sample_rate": 44100.0
+      },
+      {
+        "name": "corrections-editor-frozen-playback",
+        "transport_delta": 0.5572789115646262,
+        "peak": 0.020012570545077324,
+        "callback_delta": 58,
+        "sample_rate": 44100.0
+      },
+      {
+        "name": "corrections-reduced-frozen-playback",
+        "transport_delta": 0.5682902494331068,
+        "peak": 0.020011331886053085,
+        "callback_delta": 59,
+        "sample_rate": 44100.0
+      },
+      {
+        "name": "corrections-viewer-frozen-delivery",
+        "transport_delta": 0.5456689342403631,
+        "peak": 0.02001214027404785,
+        "callback_delta": 58,
+        "sample_rate": 44100.0
+      }
+    ],
+    "scope_note": "Final metadata-search incompleteness handling is covered by focused production-widget tests; native opening/publication/policy paths remain unchanged."
+  },
+  "analysis": {
+    "baseline": 192,
+    "current": 192,
+    "added": [],
+    "removed": []
+  },
+  "reused": {
+    "evidence": "Prior family milestone with matching relevant source hashes",
+    "focused_backend": 406,
+    "sdk": 2,
+    "worker": 21,
+    "native_lifecycle": 64,
+    "authentication_ui": 3,
+    "protected_readers": 190,
+    "source_comparison": "reused-source-hashes.json",
+    "note": "related backend/Worker contracts unchanged; fresh fixture and display/policy checks executed"
+  },
+  "platforms": {
+    "android": "merged manifest and Kotlin compile pass; full APK/runtime not established",
+    "ios": "unchanged forwarding source and typed validation; runtime/released artifact not executed",
+    "macos": "current native journey and disabled build pass; published +60 binary not executed",
+    "windows": "outside supported scope; deferred"
+  },
+  "blocked": [
+    "exact published +60 source/binary compatibility (nearby source says +61; Sparkle signature valid but codesign verify failed)",
+    "released mobile artifact inventory and mobile runtime/auth-return",
+    "live providers/IAM/Postmark, audible listening, installed third-party plugins, signed-release rollback, deployment/activation"
+  ],
+  "production_switches": "disabled",
+  "artifact_hashes": {
+    "protected_source": "9dbcdbcb14b2914c6058faa469f4c117fea0c032f43e2072496987a38c377623",
+    "disabled_main_binary": "e14cabf546342f0f31ebaae6dfb56920bd91fba48f1a3c05059a79451fcd6c5b",
+    "disabled_app_framework": "859447cae1296271020df7dc11a3fc4220460d5da71fe419cbda1ede1c7d8629"
+  },
+  "known_inherited": [
+    "Toss same-plan renewal failure",
+    "192 unchanged analysis findings",
+    "8 inherited OpenAPI findings"
+  ]
+}

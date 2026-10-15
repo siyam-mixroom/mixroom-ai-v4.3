@@ -1,0 +1,71 @@
+{
+  "baseline_findings": 8,
+  "candidate_findings": 8,
+  "new_findings": [],
+  "current_findings": [
+    {
+      "path": [
+        "paths",
+        "/v1/billing/mobile/apple/verify",
+        "post"
+      ],
+      "message": "'responses' is a required property"
+    },
+    {
+      "path": [
+        "paths",
+        "/v1/billing/mobile/google/verify",
+        "post"
+      ],
+      "message": "'responses' is a required property"
+    },
+    {
+      "path": [
+        "paths",
+        "/v1/billing/restore",
+        "post"
+      ],
+      "message": "'responses' is a required property"
+    },
+    {
+      "path": [
+        "paths",
+        "/v1/billing/portal-url",
+        "get"
+      ],
+      "message": "'responses' is a required property"
+    },
+    {
+      "path": [
+        "paths",
+        "/v1/webhooks/apple",
+        "post"
+      ],
+      "message": "'responses' is a required property"
+    },
+    {
+      "path": [
+        "paths",
+        "/v1/webhooks/google",
+        "post"
+      ],
+      "message": "'responses' is a required property"
+    },
+    {
+      "path": [
+        "paths",
+        "/v1/webhooks/paddle",
+        "post"
+      ],
+      "message": "'responses' is a required property"
+    },
+    {
+      "path": [
+        "paths",
+        "/v1/webhooks/toss",
+        "post"
+      ],
+      "message": "'responses' is a required property"
+    }
+  ]
+}

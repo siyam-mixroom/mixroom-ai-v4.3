@@ -1,0 +1,70 @@
+{
+  "journey": "legacy and local Share entry \u2192 Viewer row FX layout \u2192 library scrolling",
+  "completed": true,
+  "native_result": {
+    "native_exit": 0,
+    "native_process_exit": 0,
+    "native_report_completed": true,
+    "isolated_services": true,
+    "foreground_activations": 0,
+    "native_restarts": 0,
+    "ordinary_build_exit": 0
+  },
+  "steps": [
+    {
+      "name": "qa-legacy-owner-share-prepared"
+    },
+    {
+      "name": "qa-existing-share-no-publication"
+    },
+    {
+      "name": "qa-device-only-share-prepared"
+    },
+    {
+      "name": "qa-library-scroll-top"
+    },
+    {
+      "name": "qa-library-scroll-middle"
+    },
+    {
+      "name": "qa-cloud-library-scroll-top"
+    },
+    {
+      "name": "qa-cloud-library-scroll-middle"
+    },
+    {
+      "name": "qa-viewer-native-playback",
+      "transport_delta": 0.5688888888888892,
+      "peak": 0.022677574306726456,
+      "callback_delta": 60,
+      "sample_rate": 44100.0
+    },
+    {
+      "name": "qa-viewer-row-effects-chain"
+    },
+    {
+      "name": "qa-viewer-row-effects-parameters"
+    },
+    {
+      "name": "qa-viewer-source-unchanged",
+      "source_unchanged": true,
+      "initialization_count": 2
+    }
+  ],
+  "verified_downloads": [
+    {
+      "account": "recipient",
+      "group": "cp-1",
+      "project": "cp-1",
+      "revision": 5,
+      "size": 12296,
+      "content_md5": "geihVe5V8N5WYe7GaqK3Ew==",
+      "checksum_and_size_match": true
+    }
+  ],
+  "transport_counts": {
+    "initialize": 2,
+    "complete": 2,
+    "put": 2
+  }
+}

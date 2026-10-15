@@ -10,10 +10,14 @@ void main() {
   });
 
   test('thinking keeps the reused chat composer editable and focusable', () {
-    expect(
-      RegExp(r'readOnly: _dawTutorialChatPromptLocked,').allMatches(editor),
-      hasLength(1),
-    );
+    // View-only projects also lock editing. Thinking itself must not lock an
+    // otherwise writable composer or prevent drafting the next message.
+    final readOnlyArguments = RegExp(
+      r'readOnly:\s*([^,\n]*_dawTutorialChatPromptLocked[^,\n]*),',
+    ).allMatches(editor).toList();
+    expect(readOnlyArguments, hasLength(1));
+    expect(readOnlyArguments.single.group(1), isNot(contains('_isThinking')));
+    expect(readOnlyArguments.single.group(1), contains('!_canMutateProject'));
     expect(
       editor,
       isNot(contains('readOnly: _dawTutorialChatPromptLocked || _isThinking')),
@@ -29,7 +33,12 @@ void main() {
       ),
     );
 
-    expect(editor, contains('onTapBar: _handleBottomChatBarTap,'));
+    final tapArgument = RegExp(
+      r'onTapBar:\s*([^,\n]*_handleBottomChatBarTap[^,\n]*),',
+    ).firstMatch(editor)?.group(1);
+    expect(tapArgument, isNotNull);
+    expect(tapArgument, contains('_canMutateProject'));
+    expect(tapArgument, isNot(contains('_isThinking')));
 
     final bottomTapStart = editor.indexOf(
       'void _handleBottomChatBarTap({bool trackUiClick = true})',
@@ -54,15 +63,13 @@ void main() {
       isTrue,
     );
     expect(
-      RegExp(
-        r'onSubmitted: isThinking\s+\? null\s+: \(_\) => onSubmit\(\)',
-      ).hasMatch(editor),
+      RegExp(r'onSubmitted: isThinking\s+\? null\s+: \(_\) => onSubmit\(\)')
+          .hasMatch(editor),
       isTrue,
     );
     expect(
-      RegExp(
-        r'onTap: enabled\s+\? \(isThinking\s+\? onStop\s+: onSubmit\)',
-      ).hasMatch(editor),
+      RegExp(r'onTap: enabled\s+\? \(isThinking\s+\? onStop\s+: onSubmit\)')
+          .hasMatch(editor),
       isTrue,
     );
 

@@ -1,0 +1,64 @@
+{
+  "date": "2026-10-13",
+  "branch": "pro-117-shared-cloud-projects",
+  "head": "d6697834e4aa26ad8666fa11f1f7ff541120bb66",
+  "remote_main": "b959440369199ee8959eb9938622416b49fe900f",
+  "local_only": true,
+  "deployed": false,
+  "pushed": false,
+  "index_preserved": true,
+  "runtime_code_changed": [],
+  "ticket_fully_complete": false,
+  "findings": [
+    {
+      "id": "F01",
+      "priority": "P1",
+      "state": "reproduced",
+      "boundary": "Frozen creation receipt/journal recovery",
+      "probes_failed": 2
+    },
+    {
+      "id": "F02",
+      "priority": "P2",
+      "state": "sibling capability reproduced; Recent member mismatch source-traced",
+      "boundary": "Group link retention and exact-member Recent reopening",
+      "probes_failed": 1
+    },
+    {
+      "id": "F03",
+      "priority": "P2",
+      "state": "reproduced",
+      "boundary": "Removal email claims denial while valid Anyone link authorizes View"
+    }
+  ],
+  "executed": {
+    "app_checks_passed": 270,
+    "focused_backend_passed": 339,
+    "actual_dynamodb_passed": 66,
+    "sdk_passed": 2,
+    "integration_skips": 0,
+    "audit_probes_failed": 3
+  },
+  "transaction_cleanup": {
+    "owned_java_exited": true
+  },
+  "reused_ui_report": "docs/engineering/evidence/pro117_ui_review_20261013/review.json",
+  "reuse_scope": "evidence-reuse.json",
+  "evidence_root": "/var/folders/rj/z5s4167d3lqdjlk57nqb0xt00000gn/T/pro117-final-audit-8s6tz93s",
+  "report": "docs/engineering/cloud_project_final_audit.md",
+  "diagnostics": [
+    "First transaction run used incorrect version-pinned artifacts in two tests; corrected run passed."
+  ],
+  "open_release_gates": [
+    "Android/iOS runtime and authentication return",
+    "Exact supported released-client execution",
+    "Live IAM/storage/provider/Postmark and inbox checks",
+    "Installed third-party plugins and audible listening",
+    "Signed-release artifact/rollback validation",
+    "Deployment and activation"
+  ],
+  "documents_sha256": {
+    "docs/engineering/cloud_project_final_audit.md": "cd641c999b52ec860b83b824a4bd5527c8b2b3c2525d1208dfa204b8578e232c",
+    "docs/engineering/shared_cloud_projects_implementation_plan.md": "7dbfaf66d498e33e982c6d34e8c078f6d9cb05a721e6cd36cf748dfea177b264"
+  }
+}

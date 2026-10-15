@@ -1,0 +1,35 @@
+{
+  "status": "PASS",
+  "origin": "https://www.mixroom.ai",
+  "checks": [
+    {
+      "path": "/share",
+      "status": 200,
+      "exact_tested_content": true,
+      "security_headers": true,
+      "content_sha256": "5f4ad5ef872322f06a89ba9069e0d8efc7f5535d8347af405bdb17022534cc61"
+    },
+    {
+      "path": "/projects/website-verification",
+      "status": 200,
+      "exact_tested_content": true,
+      "security_headers": true,
+      "content_sha256": "5f4ad5ef872322f06a89ba9069e0d8efc7f5535d8347af405bdb17022534cc61"
+    },
+    {
+      "path": "/projects/website-verification/members/frozen-verification",
+      "status": 200,
+      "exact_tested_content": true,
+      "security_headers": true,
+      "content_sha256": "5f4ad5ef872322f06a89ba9069e0d8efc7f5535d8347af405bdb17022534cc61"
+    },
+    {
+      "path": "/share/handoff.js",
+      "status": 200,
+      "exact_tested_content": true,
+      "security_headers": true,
+      "content_sha256": "f69bee3eaa3d2e0ca5ac9bc3d7247182745b704826dac382f876f53dd7e62284"
+    }
+  ],
+  "real_capabilities_or_project_lookups": 0
+}

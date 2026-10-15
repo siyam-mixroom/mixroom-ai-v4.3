@@ -1,0 +1,83 @@
+00:00 +0: loading /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart
+00:00 +0: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: (setUpAll)
+00:00 +0: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: link settings validate stage, origin, identity and mode
+00:00 +1: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: branded share URL is preferred while the legacy URL remains compatible
+00:00 +2: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: branded share URL cannot redirect or substitute another capability
+00:00 +3: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: restricted resolution is minimal and cannot establish an editable descriptor
+00:00 +4: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: authorized resolution preserves current direct role and rejects unsupported Editor
+00:00 +5: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: share native URLs stay typed and cannot reach education acceptance
+00:00 +6: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: share handoff survives relaunch, deduplicates and expires without entering ordinary preferences
+00:00 +7: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: a direct destination replaces a retained link; old completion cannot clear it
+00:00 +8: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: authenticated resolution retains a bound capability outside content and registry
+00:00 +9: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: exact-member resolution uses retained group capability rather than the default member
+00:00 +10: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: logout during resolution prevents capability retention
+00:00 +11: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: entry disable fetches no object and never attempts raw-storage fallback
+00:00 +12: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: manifest alone receives the retained share header, with pinned verified metadata
+00:00 +13: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_service_test.dart: sharing is disabled by default
+00:00 +14: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_service_test.dart: sharing is disabled by default
+00:00 +15: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: no-access request stays protected and confirms Pending at Size(320.0, 720.0)
+00:00 +16: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: no-access request stays protected and confirms Pending at Size(320.0, 720.0)
+00:00 +17: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: no-access request stays protected and confirms Pending at Size(320.0, 720.0)
+00:00 +18: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: no-access request stays protected and confirms Pending at Size(320.0, 720.0)
+00:00 +19: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: no-access request stays protected and confirms Pending at Size(320.0, 720.0)
+00:00 +20: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: no-access request stays protected and confirms Pending at Size(320.0, 720.0)
+00:00 +21: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: no-access request stays protected and confirms Pending at Size(320.0, 720.0)
+00:00 +22: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: no-access request stays protected and confirms Pending at Size(320.0, 720.0)
+00:00 +23: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: no-access request stays protected and confirms Pending at Size(320.0, 720.0)
+00:00 +24: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: no-access request stays protected and confirms Pending at Size(320.0, 720.0)
+00:00 +25: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: no-access request stays protected and confirms Pending at Size(320.0, 720.0)
+00:00 +26: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: no-access request stays protected and confirms Pending at Size(320.0, 720.0)
+00:00 +27: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: no-access request stays protected and confirms Pending at Size(320.0, 720.0)
+00:00 +28: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: no-access request stays protected and confirms Pending at Size(320.0, 720.0)
+00:00 +29: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: no-access request stays protected and confirms Pending at Size(320.0, 720.0)
+00:00 +30: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: no-access request stays protected and confirms Pending at Size(320.0, 720.0)
+00:00 +31: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: no-access request stays protected and confirms Pending at Size(320.0, 720.0)
+00:00 +32: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: no-access request stays protected and confirms Pending at Size(320.0, 720.0)
+00:00 +33: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: no-access request stays protected and confirms Pending at Size(320.0, 720.0)
+00:00 +34: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: no-access request stays protected and confirms Pending at Size(320.0, 720.0)
+00:00 +35: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: no-access request stays protected and confirms Pending at Size(320.0, 720.0)
+00:00 +36: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: no-access request stays protected and confirms Pending at Size(320.0, 720.0)
+00:00 +37: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: no-access request stays protected and confirms Pending at Size(320.0, 720.0)
+00:00 +38: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: no-access request stays protected and confirms Pending at Size(320.0, 720.0)
+00:00 +39: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: no-access request stays protected and confirms Pending at Size(320.0, 720.0)
+00:00 +40: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: no-access request stays protected and confirms Pending at Size(320.0, 720.0)
+00:00 +41: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: no-access request stays protected and confirms Pending at Size(320.0, 720.0)
+00:00 +42: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: no-access request stays protected and confirms Pending at Size(320.0, 720.0)
+00:00 +43: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: no-access request stays protected and confirms Pending at Size(320.0, 720.0)
+00:00 +44: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: no-access request stays protected and confirms Pending at Size(320.0, 720.0)
+00:00 +45: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: no-access request stays protected and confirms Pending at Size(320.0, 720.0)
+00:00 +46: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: no-access request stays protected and confirms Pending at Size(320.0, 720.0)
+00:00 +47: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: no-access request stays protected and confirms Pending at Size(320.0, 720.0)
+00:00 +48: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: no-access request stays protected and confirms Pending at Size(320.0, 720.0)
+00:00 +49: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: no-access request stays protected and confirms Pending at Size(320.0, 720.0)
+00:00 +50: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: no-access request stays protected and confirms Pending at Size(320.0, 720.0)
+00:00 +51: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: no-access request stays protected and confirms Pending at Size(320.0, 720.0)
+00:00 +52: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: no-access request stays protected and confirms Pending at Size(320.0, 720.0)
+00:00 +53: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: no-access request stays protected and confirms Pending at Size(320.0, 720.0)
+00:00 +54: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: no-access request stays protected and confirms Pending at Size(320.0, 720.0)
+00:00 +55: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: no-access request stays protected and confirms Pending at Size(320.0, 720.0)
+00:00 +56: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: no-access request stays protected and confirms Pending at Size(320.0, 720.0)
+00:00 +57: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: no-access request stays protected and confirms Pending at Size(320.0, 720.0)
+00:00 +58: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: no-access request stays protected and confirms Pending at Size(320.0, 720.0)
+00:00 +59: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: no-access request stays protected and confirms Pending at Size(320.0, 720.0)
+00:00 +60: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: no-access request stays protected and confirms Pending at Size(320.0, 720.0)
+00:00 +61: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: no-access request stays protected and confirms Pending at Size(320.0, 720.0)
+00:00 +62: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: no-access request stays protected and confirms Pending at Size(320.0, 720.0)
+00:00 +63: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: no-access request stays protected and confirms Pending at Size(320.0, 720.0)
+00:00 +64: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: no-access request stays protected and confirms Pending at Size(320.0, 720.0)
+00:00 +65: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: no-access request stays protected and confirms Pending at Size(320.0, 720.0)
+00:00 +66: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: no-access request stays protected and confirms Pending at Size(320.0, 720.0)
+00:00 +67: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: no-access request stays protected and confirms Pending at Size(320.0, 720.0)
+00:00 +68: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: no-access request stays protected and confirms Pending at Size(320.0, 720.0)
+00:00 +69: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: no-access request stays protected and confirms Pending at Size(320.0, 720.0)
+00:00 +70: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: Share | Export selects an action without initiating persistence at Size(320.0, 720.0)
+00:00 +71: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: no-access request stays protected and confirms Pending at Size(768.0, 1024.0)
+00:00 +72: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: Share | Export selects an action without initiating persistence at Size(768.0, 1024.0)
+00:00 +73: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: no-access request stays protected and confirms Pending at Size(1280.0, 800.0)
+00:00 +74: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: Share | Export selects an action without initiating persistence at Size(1280.0, 800.0)
+00:00 +75: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: first Copy is explicit, creates Restricted link and retries the same intent
+00:00 +76: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: production link/request/approval layouts at Size(320.0, 720.0)
+00:01 +77: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: production link/request/approval layouts at Size(768.0, 1024.0)
+00:01 +78: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: production link/request/approval layouts at Size(1360.0, 800.0)
+00:01 +79: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_link_sharing_test.dart: (tearDownAll)
+00:01 +79: All tests passed!

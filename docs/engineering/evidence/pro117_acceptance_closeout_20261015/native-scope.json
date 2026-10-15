@@ -1,0 +1,10 @@
+{
+  "only_production_source_change_after_native_run": "lib/helpers/project_library_paths.dart",
+  "before_sha256": "7a316ed5ebc33d07ee903361d796089a299b798d92dcaa6ec6ca11ac4cc7d7a9",
+  "after_sha256": "bb807b5941cde04da8e029fe4d42f1133c9cbcf99c7819943c3b71ae4b26084b",
+  "scope": "same-device CoreSimulator container relocation; Mac paths unchanged; physical iOS tests retained",
+  "macos_scheduling_or_lifecycle_changed": false,
+  "full_auto_timer_rerun": false,
+  "prior_auto_evidence": "docs/engineering/evidence/pro117_final_pr_20261015/README.md",
+  "fresh_editor_auto_exit_native": true
+}

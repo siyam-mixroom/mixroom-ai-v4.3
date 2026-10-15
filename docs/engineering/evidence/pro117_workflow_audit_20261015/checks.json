@@ -1,0 +1,109 @@
+{
+  "date": "2026-10-15",
+  "workflow_categories_reviewed": 28,
+  "app": {
+    "broad_passed": 1167,
+    "initial_integration_skipped": 11,
+    "real_delivery_rerun_passed": 11,
+    "real_delivery_rerun_skipped": 0,
+    "aggregate_reported_passed": 1179,
+    "new_recent_loading_regression_passed": 1
+  },
+  "focused_backend": {
+    "before_fix_passed": 349,
+    "after_fix_passed": 350
+  },
+  "actual_dynamodb": {
+    "executed": 199,
+    "failed": [],
+    "errors": [],
+    "skipped": [],
+    "blocked_missing_historical_artifacts": [
+      "test_cloud_access_dynamodb.AccessManagementDynamoDBTests.test_previous_protected_backend_preserves_removed_reinvited_and_receipted_records",
+      "test_cloud_sharing_dynamodb.CloudSharingDynamoDBTests.test_previous_protected_backend_retains_invites_pending_events_and_uploads"
+    ]
+  },
+  "sdk": {
+    "passed": 2,
+    "skipped": 0
+  },
+  "worker": {
+    "passed": 21,
+    "skipped": 0
+  },
+  "runner_contracts": {
+    "passed": 4,
+    "skipped": 0
+  },
+  "rollout_contracts": {
+    "passed": 10
+  },
+  "wider_backend": {
+    "executed": 839,
+    "passed": 838,
+    "inherited_failure": "test_toss_same_plan_legacy_one_time_renewal_starts_billing_checkout"
+  },
+  "production_changes": false,
+  "live_email_sends": false,
+  "remote_git_changes": false,
+  "native_status": "passed",
+  "remaining_external_gates": [
+    "physical mobile acceptance",
+    "exact released-client binary compatibility",
+    "two-physical-device save acceptance",
+    "live validation/deployment of this local backend correction",
+    "peer review"
+  ],
+  "native": {
+    "native_exit": 0,
+    "native_process_exit": 0,
+    "native_report_completed": true,
+    "isolated_services": true,
+    "foreground_activations": 3,
+    "native_restarts": 0,
+    "ordinary_build_exit": 0
+  },
+  "corrected_source_archive_replays": {
+    "passed": 4,
+    "overlaps_actual_dynamodb": true
+  },
+  "layout_rerun": {
+    "passed": 21,
+    "overlaps_app_total": true
+  },
+  "backend_artifact": {
+    "file": "protected-workflow-corrected-backend.tar.gz",
+    "sha256": "f999cc00fba41935388c984d1012c3bb732d08c8212758f66542c595e307b392",
+    "runtime_files": 92,
+    "purpose": "local protected source snapshot; not deployed or signed release"
+  },
+  "analysis": {
+    "affected_findings": 193,
+    "new_findings": 0,
+    "errors": 0,
+    "comparison": "fresh analysis compared by severity/code/file/message, ignoring line movement",
+    "native_harness_findings": 0
+  },
+  "layout_japanese_rerun": {
+    "passed": 4,
+    "overlaps_app_total": true
+  },
+  "native_harness_frame_policy": "original_onlyPumps",
+  "native_accessibility_inspection_during_accepted_run": false,
+  "new_production_corrections": [
+    "W01: accept absent legacy member_kind as Original only after existing explicit Owner/source validation during family preparation",
+    "W02: retain Recent loading until the first authoritative history read, including account-change and error states"
+  ],
+  "recent_projects_followup": {
+    "passed": 114,
+    "failed": 0,
+    "log": "recent-regressions-final.log",
+    "overlaps_app_except_new_case": true
+  },
+  "normal_build_final": {
+    "exit": 0,
+    "profile": "config/cloud_project_sharing.production.json",
+    "recent_loading_then_rows_observed": true
+  },
+  "whitespace": "passed"
+}

@@ -1,3 +1,9 @@
+import 'package:mixroom/helpers/shared_cloud_cache_store.dart';
+import 'package:mixroom/helpers/shared_cloud_draft_recovery.dart';
+import 'package:mixroom/helpers/editor_cloud_auto_save.dart';
+import 'package:mixroom/helpers/shared_cloud_access_refresh.dart';
+import 'package:mixroom/helpers/cloud_publication_provenance.dart';
+import 'package:mixroom/helpers/cloud_project_cache.dart' show acknowledgeLegacyCloudUpload;
 import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
@@ -46,6 +52,9 @@ import 'package:mixroom/helpers/transport_loop.dart';
 import 'package:mixroom/helpers/app_user_service.dart';
 import 'package:mixroom/helpers/app_haptics.dart';
 import 'package:mixroom/helpers/auth_service.dart';
+import 'package:mixroom/helpers/daw_project_access.dart';
+import 'package:mixroom/helpers/daw_project_copy.dart';
+import 'package:mixroom/helpers/shared_cloud_cache_paths.dart';
 import 'package:mixroom/helpers/audio_import_target.dart';
 import 'package:mixroom/helpers/audio_startup_retry_policy.dart';
 import 'package:mixroom/helpers/daw_add_menu_config.dart';
@@ -131,6 +140,7 @@ import 'package:mixroom/ffmpeg/ffmpeg.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:accessing_security_scoped_resource/accessing_security_scoped_resource.dart';
 import 'package:flutter/material.dart';
+import 'package:mixroom/widgets/account_glass_ui.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:mixroom/helpers/app_popup.dart';
@@ -145,6 +155,20 @@ import 'package:mixroom/config/llm_config.dart';
 import 'package:mixroom/config/app_api_config.dart';
 import 'package:mixroom/helpers/audio_project_persistence.dart';
 import 'package:mixroom/helpers/cloud_project_service.dart';
+import 'package:mixroom/helpers/owner_cloud_publication.dart';
+import 'package:mixroom/helpers/project_file_operations.dart';
+import 'package:mixroom/helpers/cloud_project_family_preparation.dart';
+import 'package:mixroom/helpers/shared_cloud_frozen_creation.dart';
+import 'package:mixroom/helpers/project_recent_history.dart';
+import 'package:mixroom/models/cloud_owner_upload.dart';
+import 'package:mixroom/helpers/authenticated_cloud_download.dart';
+import 'package:mixroom/widgets/shared_project_access_banner.dart';
+import 'package:mixroom/widgets/cloud_project_access_panels.dart';
+import 'package:mixroom/widgets/cloud_project_share_panel.dart';
+import 'package:mixroom/widgets/cloud_project_preparation_panel.dart';
+import 'package:mixroom/widgets/cloud_project_share_entry.dart';
+import 'package:mixroom/widgets/cloud_project_share_export_panel.dart';
+import 'package:mixroom/models/cloud_project_sharing_models.dart';
 import 'package:mixroom/helpers/cloud_sync_preferences.dart';
 import 'package:mixroom/helpers/desktop_file_ingress_service.dart';
 import 'package:mixroom/helpers/effect_parameter_exposure.dart';
@@ -3330,7 +3354,8 @@ class _PitchEstimate {
   const _PitchEstimate({required this.frequencyHz, required this.clarity});
 }
 
-enum AudioEditorInitialAction { exportWav, exportMp3 }
+enum AudioEditorInitialAction { exportWav, exportMp3, saveCopy }
+enum AudioEditorExitAction { openLatest }
 
 const double _kDesktopTopBarExtraTopPadding = 2.0;
 // Inspected tablet Figma reference: all top controls use a 48px capsule/circle.
@@ -4142,6 +4167,9 @@ bool audioEditorPlayheadAtOrPastTransportEnd({
 }
 
 class AudioEditorScreen extends StatefulWidget {
+  final CloudProjectService? cloudProjectService;
+  final DawProjectAccessContext? projectAccess;
+  final bool requiresSharedAccess;
   final String mode;
   final Directory projectDir;
   final bool? isProEntitled;
@@ -4153,9 +4181,12 @@ class AudioEditorScreen extends StatefulWidget {
   final AudioEditorBasicPitchOverride? basicPitchOverride;
 
   const AudioEditorScreen({
+    this.cloudProjectService,
     Key? key,
     required this.mode,
     required this.projectDir,
+    this.projectAccess,
+    this.requiresSharedAccess = false,
     this.isProEntitled,
     this.initialAction,
     this.onUpgradeRequested,
@@ -4382,6 +4413,15 @@ class _TopPopupLayout {
   final double connectorLeft;
 }
 
+@visibleForTesting
+String audioEditorProjectOpeningNotice(List<String> titles) {
+  if (titles.isEmpty) return '';
+  if (titles.length == 1) {
+    return 'Project opened: ${titles.single}. See Project Settings for details.';
+  }
+  return 'Project opened with ${titles.length} loading notices. See Project Settings for details.';
+}
+
 enum _ProjectLoadIssueType {
   missingAudio,
   missingPlugin,
@@ -4490,6 +4530,1103 @@ enum _DesktopPluginBrowserFilter {
 
 class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     with WidgetsBindingObserver {
+  late final DawProjectAccessPolicy _projectAccessPolicy;
+  String? _projectAccessError;
+  Future<Directory>? _viewerWorkingDirectory;
+  bool _viewerCopyInFlight = false;
+  bool _engineHandedOffToCopy = false;
+  final Map<int, bool> _viewerRowMuted = {};
+  final Map<int, bool> _viewerRowSoloed = {};
+  final Map<String, bool> _viewerGroupMuted = {};
+  final Map<String, bool> _viewerGroupSoloed = {};
+  final Map<String, bool> _viewerGroupCollapsed = {};
+  bool _listeningMuted(int row) => _usesSessionListening
+      ? (_viewerRowMuted[_rowIdAt(row)] ?? _rowMuted[row]) : _rowMuted[row];
+  bool _listeningSoloed(int row) => _usesSessionListening
+      ? (_viewerRowSoloed[_rowIdAt(row)] ?? _rowSoloed[row]) : _rowSoloed[row];
+  List<TrackGroup> get _listeningTrackGroups => !_usesSessionListening ? _trackGroups : [
+    for (final group in _trackGroups) TrackGroup(
+      id: group.id, name: group.name, color: group.color,
+      rowIds: List<int>.from(group.rowIds), gain: group.gain, pan: group.pan,
+      muted: _viewerGroupMuted[group.id] ?? group.muted,
+      soloed: _viewerGroupSoloed[group.id] ?? group.soloed,
+      collapsed: _viewerGroupCollapsed[group.id] ?? group.collapsed, effects: group.effects,
+    ),
+  ];
+  bool get _isSharedEditor => _projectAccessPolicy.context?.role == DawProjectRole.editor;
+  bool get _canMutateProject => mounted && _projectAccessPolicy.canEdit && !(_isSharedEditor && _usingCompatibilityAudio);
+  SharedCloudCacheRecord? _editorCacheRecord;
+  Future<void>? _editorDraftPreservation;
+  Future<void>? _editorCaptureQuiescence;
+  String? _accessLossPendingTake;
+
+  Future<void> _quiesceInvalidatedEditorCapture() =>
+      _editorCaptureQuiescence ??= _performInvalidatedEditorCaptureQuiescence();
+
+  Future<void> _performInvalidatedEditorCaptureQuiescence() async {
+    try {
+      // Retain the detached take until native shutdown succeeds, including Retry.
+      _accessLossPendingTake ??= _detachPendingUnpublishedRecordingPath();
+      if (_isMidiClipRecording) {
+        _endMidiRecordingForV2SafetyBoundary();
+      } else if (_accessLossPendingTake != null || _isRecording) {
+        await JuceAudioEngine.stopRecording();
+      }
+      await _releaseAllDesktopMidiNotes();
+      await JuceAudioEngine.disarmLiveMidiInstrumentRow();
+      _stopRecordingPeakPolling(clearSamples: true);
+      _stopRecordingRoutePolicyPolling();
+      _isRecording = false;
+      _isMidiClipRecording = false;
+      if (_platformCapabilities.nativePluginEditor) await JuceAudioEngine.closeHostedPluginEditors();
+      if (PlatformCapabilities.current.isDesktop) await JuceAudioEngine.setDesktopKeyboardMidiForwardingEnabled(false);
+      _accessLossPendingTake = null;
+    } catch (_) {
+      _editorCaptureQuiescence = null;
+      rethrow;
+    }
+  }
+
+  Future<void> _preserveInvalidatedEditorDraft() async {
+    final record = _editorCacheRecord;
+    if ((!_isSharedEditor && !_editorPermissionLost) || record == null || !_loadedOnce) { return; }
+    try {
+      await _quiesceInvalidatedEditorCapture();
+      final store = SharedCloudCacheStore(await ProjectManager.libraryDirectory());
+      // Only confirmed publication bookkeeping may advance provenance here.
+      // No import or content replacement is initiated by access loss.
+      await store.recoverPublicationAcknowledgement(record.directory, record.verified.accountId,
+        requireCurrent: () { if (_editorCacheRecord?.key != record.key) throw const ProjectAccessDenied(); });
+      final retained = await store.readFor(record.directory, record.verified.accountId);
+      final state = await _buildProjectJsonSnapshot();
+      await _captureNativeStateForPrivateRecovery(state);
+      preserveCloudPublication(state, await ProjectManager.readProjectJson(record.directory));
+      _attachPersistedUndoHistoryToProjectJson(state);
+      await SharedCloudDraftRecovery.preserve(retained, state: state);
+      _editorCacheRecord = retained;
+      if (_editorPermissionLost) {
+        _sharedAccessStatus = retained.currentRole == 'none'
+          ? 'Cloud access removed · Save a copy to keep editing'
+          : 'View Only · Save a copy to keep editing';
+      }
+      if (mounted) { setState(() { _projectAccessError = null; }); }
+      else { _projectAccessError = null; }
+      if (mounted && !_editorPermissionLost && !_editorPublicationNeedsRecovery) {
+        _showSmallNotice('Your session changed. Your draft is kept in device recovery.');
+      }
+    } catch (error) {
+      const message = 'Draft recovery failed; keep this window open and retry recovery.';
+      if (mounted) { setState(() { _projectAccessError = message; }); }
+      else { _projectAccessError = message; }
+    }
+  }
+  Future<void> _captureNativeStateForPrivateRecovery(Map<String, dynamic> state) async {
+    // These getters preserve opaque hosted state in the private snapshot only.
+    // A listening projection must retain its packaged canonical plugin state.
+    if (_usingCompatibilityAudio) return;
+    final rows = (state['rows'] as List).cast<Map<String, dynamic>>();
+    final tracks = (state['tracks'] as List).cast<Map<String, dynamic>>();
+    final capturedRows = <int>{};
+    for (final clip in _audioTracks) {
+      if (!_hostedInstrumentStatePersistenceSupported || !_clipUsesExternalPluginInstrument(clip) ||
+          clip.engineClipId < 0 || !capturedRows.add(clip.rowId)) { continue; }
+      final hosted = (await JuceAudioEngine.getMidiClipPluginState(clip.engineClipId)).trim();
+      if (hosted.isEmpty) continue;
+      for (final row in rows) {
+        if (row['rowId'] == clip.rowId) row['hostedInstrumentStateB64'] = hosted;
+      }
+      for (final track in tracks) {
+        if (track['rowId'] == clip.rowId && track['instrumentId'] == clip.instrumentId) {
+          track['hostedInstrumentStateB64'] = hosted;
+        }
+      }
+    }
+    state['rowEffects'] = [
+      for (var row = 0; row < _rowCount; row++)
+        (await captureRowSnapshot(row, rowId: _rowIdAt(row), forceIndividualRow: true)).toJson(),
+    ];
+    final groups = (state['trackGroups'] as List).cast<Map<String, dynamic>>();
+    for (final group in _trackGroups) {
+      final lead = _trackGroupLeadRowIndex(group);
+      if (!_isValidRowIndex(lead)) continue;
+      final effects = await captureRowSnapshot(lead, rowId: _rowIdAt(lead));
+      for (final json in groups) {
+        if (json['id'] == group.id) json['effects'] = effects.effects.map((effect) => effect.toJson()).toList();
+      }
+    }
+    (state['master'] as Map<String, dynamic>)['effects'] = (await captureMasterSnapshot()).toJson();
+  }
+  bool get _isViewOnly => _projectAccessPolicy.isViewer;
+  bool get _usesSessionListening => _isViewOnly || (_isSharedEditor && _usingCompatibilityAudio);
+  void _requireProjectSourceWrite() {
+    _projectAccessPolicy.requireSourceWrite();
+    if (_isSharedEditor && _usingCompatibilityAudio) {
+      throw const ProjectAccessDenied('Save an independent rendered copy to edit this project.');
+    }
+  }
+  bool _allowProjectMutation() {
+    if (_canMutateProject) { return true; }
+    return false;
+  }
+  Widget _readOnlyEditingControl(Widget child) => _canMutateProject
+      ? child
+      : Semantics(enabled: false, readOnly: true,
+          child: IgnorePointer(child: Opacity(opacity: 0.5, child: child)));
+
+  void _handleProjectAccessInvalidated() {
+    _editorAutoSave.pause('ACCESS_DENIED');
+    _recordStartCancelRequested = true;
+    if (_isSharedEditor || (_editorPermissionLost && !_projectAccessPolicy.isValid)) _editorDraftPreservation ??= _preserveInvalidatedEditorDraft();
+    _cloudAutoSyncTimer?.cancel();
+    _tempoUndoCommitTimer?.cancel();
+    _pendingTempoUndoBefore = null;
+    _projectAutosaveCoordinator.clearDirty();
+    _midiRecordingGeneration.invalidate();
+    _stopMidiDeviceConnectionPolling();
+    _midiInputPollTimer?.cancel();
+    _midiHeldNoteRefreshTimer?.cancel();
+    _producerCollector.setEnabled(false);
+    _stopActiveChatFlow();
+    if (mounted) { setState(() {}); }
+  }
+
+  Future<void> _saveViewerCopy({bool ownerConflict = false}) async {
+    if ((!_isViewOnly && !_isSharedEditor && !(ownerConflict && _ownerShareEntryAvailable)) || _viewerCopyInFlight) { return; }
+    if (_sharedAccessChecking || _pendingSharedAccessReduction != null || (_editorPermissionLost && _projectAccessError != null)) { _showSmallNotice('Finish access checking or retry draft recovery before saving a copy.'); return; }
+    final ownerOperation = ownerConflict ? CloudDownloadOperation(context.read<AuthService>()) : null;
+    void checkCopy() { _projectAccessPolicy.requireCurrentSession(); ownerOperation?.check(); }
+    _viewerCopyInFlight = true;
+    try {
+      if ((_isSharedEditor || ownerConflict) && !_usingCompatibilityAudio) { await _saveProject(showSnackBar: false, propagateFailure: true); }
+      checkCopy();
+      if (_pendingSharedAccessReduction != null || _projectAccessError != null) throw const ProjectAccessDenied('Finish draft recovery before saving a copy.');
+      final recovery = _editorPermissionLost && _editorCacheRecord != null ? await SharedCloudDraftRecovery.latest(_editorCacheRecord!) : null;
+      final copy = recovery != null ? await SharedCloudDraftRecovery.recoverCopy(recovery,
+        accountId: _projectAccessPolicy.context!.accountId, maxProjects: _localProjectLimit(),
+        requireCurrent: _projectAccessPolicy.requireCurrentSession) : await saveIndependentDawProjectCopy(
+        source: _projectDir, access: _projectAccessPolicy,
+        maxProjects: _localProjectLimit(), useCompatibleAudio: _usingCompatibilityAudio,
+      );
+      if (!mounted) { return; }
+      checkCopy();
+      if (_pendingSharedAccessReduction != null || _projectAccessError != null) throw const ProjectAccessDenied('The independent copy was created. Finish draft recovery before leaving this window.');
+      await _shutdownAudioEngineV2Aware();
+      if (!mounted) { return; }
+      checkCopy();
+      _isPlaying = false;
+      _transportTicker?.stop();
+      _projectAccessPolicy.dispose();
+      // pushReplacement builds the copy before disposing this route. The old
+      // route must not issue another shutdown against that new engine.
+      _engineHandedOffToCopy = true;
+      await Navigator.of(context).pushReplacement(MaterialPageRoute<void>(
+        builder: (_) => AudioEditorScreen(mode: widget.mode, projectDir: copy,
+          isProEntitled: widget.isProEntitled, onUpgradeRequested: widget.onUpgradeRequested),
+      ));
+    } catch (error) {
+      if (mounted) { _showSmallNotice('$error'); }
+    } finally {
+      ownerOperation?.dispose();
+      _viewerCopyInFlight = false;
+    }
+  }
+
+  Future<void> _exportViewerBundle() async {
+    if ((!_isViewOnly && !_isSharedEditor) || _projectAccessError != null || _pendingSharedAccessReduction != null) { return; }
+    Directory? operation;
+    try {
+      _projectAccessPolicy.requireCurrentSession();
+      if (_isSharedEditor && !_usingCompatibilityAudio) { await _saveProject(showSnackBar: false, propagateFailure: true); }
+      operation = await (await getTemporaryDirectory()).createTemp('mixroom_viewer_bundle_');
+      final output = await ProjectBundle.exportMixroomBundle(
+        projectDir: _projectDir, audioMode: BundleAudioMode.preserveAsIs,
+        independent: true, outputDirectory: operation,
+      );
+      _projectAccessPolicy.requireCurrentSession();
+      if (!mounted || _projectAccessError != null || _pendingSharedAccessReduction != null) { return; }
+      await ExportSaveDialog.saveExportedFile(sourceFilePath: output,
+        suggestedFileName: ExportSaveDialog.buildSuggestedFileName(baseName: _projectName, extension: 'mixroom'),
+        desktopDialogTitle: L10n.translate(context, 'Save project export'));
+    } catch (error) {
+      if (mounted) { _showSmallNotice('$error'); }
+    } finally {
+      if (operation != null && await operation.exists()) {
+        await operation.delete(recursive: true);
+      }
+    }
+  }
+
+  String _editorPublicationStatus = '';
+  bool _editorHasUnpublishedChanges = false;
+  bool _editorPublicationInFlight = false;
+  bool _editorSnapshotPrepared = false;
+  bool _editorPublicationNeedsRecovery = false;
+  bool _editorPermissionLost = false;
+  SharedCloudAccessRefresh? _activeAccessRefresh;
+  Future<void>? _sharedAccessRefreshFuture;
+  Future<void>? _sharedAccessReductionFuture;
+  int _sharedAccessReductionGeneration = 0;
+  bool _sharedAccessChecking = false, _sharedAccessRefreshDeferred = false;
+  int _sharedAccessRequestGeneration = 0;
+  String _sharedAccessStatus = '';
+  int? _sharedAccessKnownRevision;
+  String get _sharedAccessDisplayStatus => [
+    if (_sharedAccessStatus.isNotEmpty) _sharedAccessStatus,
+    if (_sharedAccessKnownRevision != null &&
+        _sharedAccessKnownRevision! > (_projectAccessPolicy.context?.revision ?? 0))
+      'A newer cloud revision is available',
+  ].join('\n');
+  String? _pendingSharedAccessReduction;
+  final _editorAutoSave = EditorCloudAutoSave();
+  bool _cloudSyncModeLoaded = false;
+  bool _cloudSyncModeSaving = false;
+  bool _editorAutoForeground = true;
+  bool _editorAutoLeaving = false;
+  bool _editorPublicationAutomatic = false;
+  int _editorDraftGeneration = 0, _editorScheduledGeneration = -1;
+  AudioEditorExitAction? _requestedEditorExitAction;
+  CloudDownloadOperation? _editorPublicationOperation;
+  Completer<void>? _editorPublicationPreparing;
+  String get _sharedSaveStatus {
+    final status = _editorPermissionLost && _sharedAccessStatus.isNotEmpty && !_editorPublicationNeedsRecovery
+      ? '' : _editorPublicationStatus.isNotEmpty
+      ? _editorPublicationStatus
+      : _isSharedEditor
+          ? ((_projectAutosaveCoordinator.isDirty || _projectAutosaveCoordinator.isInFlight) ? 'Unsaved device changes'
+              : _editorHasUnpublishedChanges ? 'Saved on this device' : 'Up to date in cloud')
+          : '';
+    // Keep recovery failures visible without overlaying the access banner or
+    // describing a publication bookkeeping failure as a session change.
+    final modeStatus = _isSharedEditor && _editorAutoPublicationAvailable &&
+        _cloudSyncModeLoaded && _cloudSyncMode == CloudSyncMode.auto
+        ? '${_editorAutoSave.pausedCode != null ? 'Auto paused' :
+            !_editorPublicationInFlight && _editorAutoSave.retryScheduled ? 'Auto retrying' :
+            _editorAutoSave.dirty && !_canAttemptEditorAutoSave ? 'Auto deferred' : 'Auto cloud saves'} · $status'
+        : status;
+    final accessAndModeStatus = [if (modeStatus.isNotEmpty) modeStatus, if (_sharedAccessDisplayStatus.isNotEmpty) _sharedAccessDisplayStatus].join('\n');
+    return _editorCacheRecord != null && _projectAccessError != null
+        ? [if (accessAndModeStatus.isNotEmpty) accessAndModeStatus, _projectAccessError!].join('\n')
+        : accessAndModeStatus;
+  }
+  Future<void> _refreshEditorDeviceDraftStatus() async {
+    final record = _editorCacheRecord;
+    if (!mounted || !_isSharedEditor || record == null || _editorPublicationInFlight) return;
+    final changed = await record.hasLocalChanges();
+    if (mounted && identical(_editorCacheRecord, record) && !_editorPublicationInFlight) {
+      setState(() { _editorHasUnpublishedChanges = changed || _projectAutosaveCoordinator.isDirty; });
+      if (changed && !_compatibilityPreparationActive &&
+          (_editorScheduledGeneration != _editorDraftGeneration || !_editorAutoSave.dirty)) {
+        _editorScheduledGeneration = _editorDraftGeneration;
+        _editorAutoSave.changed();
+      }
+      _scheduleEditorAutoSave();
+    }
+  }
+
+  bool get _editorPublicationAvailable => widget.cloudProjectService?.editorPublicationEnabled ??
+      (AppApiConfig.cloudProjectEditorUploadsEnabled && AppApiConfig.cloudProjectUploadSessionsEnabled &&
+       AppApiConfig.cloudProjectEditorOpeningEnabled && AppApiConfig.authenticatedCloudDownloadsEnabled &&
+       AppApiConfig.cloudProjectSharingEnabled && AppApiConfig.cloudProjectInvitationLinksEnabled &&
+       cloudProjectViewModeEnabled && AppApiConfig.cloudProjectsEnabled);
+
+  bool get _editorAutoPublicationAvailable => widget.cloudProjectService?.editorAutoPublicationEnabled ??
+      (AppApiConfig.cloudProjectEditorAutoUploadsEnabled && _editorPublicationAvailable);
+
+  bool get _canAttemptEditorAutoSave => _canPrepareEditorAutoSave();
+
+  bool _canPrepareEditorAutoSave({bool exiting = false}) => mounted && _isSharedEditor && _canMutateProject &&
+      _editorCacheRecord != null && _editorAutoPublicationAvailable && _cloudSyncModeLoaded &&
+      _cloudSyncMode == CloudSyncMode.auto && _editorAutoForeground && (exiting || !_editorAutoLeaving) &&
+      _loadedOnce && _editorSessionReady && !_isProjectLoading && !_viewerCopyInFlight &&
+      (_mixKind != ProjectManager.mixKindFrozen || _editorCacheRecord?.verified.memberKind == 'frozen') && !_sourceRequiresUnhostedPlugins &&
+      _cloudProjectsFeatureEnabled && !_isPlaying && !_transportDesiredPlaying &&
+      !_transportNativeCommandInFlight && !_isRecording && !_isMidiClipRecording && !_recordStartVisualPending &&
+      !_recordTransitionInFlight && !_compatibilityPreparationActive && !_usingCompatibilityAudio &&
+      _projectAccessError == null && _editorAutoSave.pausedCode == null && !_sharedAccessChecking;
+
+  void _scheduleEditorAutoSave() {
+    if (!_isSharedEditor) return;
+    _cloudAutoSyncTimer?.cancel();
+    _cloudAutoSyncTimer = null;
+    if (!_canAttemptEditorAutoSave || _editorPublicationInFlight) return;
+    final delay = _editorAutoSave.delay;
+    if (delay == null) return;
+    _cloudAutoSyncTimer = Timer(delay, () {
+      _cloudAutoSyncTimer = null;
+      if (_canAttemptEditorAutoSave && !_editorPublicationInFlight) {
+        unawaited(_saveEditorToCloud(automatic: true));
+      }
+    });
+  }
+
+  void _quiesceEditorAutoPreparation() {
+    if (!_isSharedEditor && !_editorPublicationAutomatic) return;
+    _cloudAutoSyncTimer?.cancel();
+    _cloudAutoSyncTimer = null;
+    if (_editorPublicationAutomatic && !_editorSnapshotPrepared) _editorPublicationOperation?.cancel();
+  }
+
+  Future<void> _setEditorCloudSyncMode(CloudSyncMode mode) async {
+    if (!_isSharedEditor || !_editorAutoPublicationAvailable || _cloudSyncModeSaving) return;
+    _projectAccessPolicy.requireCurrentSession();
+    final previous = _cloudSyncMode;
+    if (mode == CloudSyncMode.manual) _quiesceEditorAutoPreparation();
+    setState(() { _cloudSyncMode = mode; _cloudSyncModeLoaded = false; _cloudSyncModeSaving = true; });
+    try {
+      await CloudSyncPreferences.saveMode(mode);
+      if (!mounted) return;
+      _projectAccessPolicy.requireCurrentSession();
+      setState(() { _cloudSyncModeLoaded = true; });
+    } catch (_) {
+      if (mounted) { setState(() {
+        _cloudSyncMode = previous;
+        _editorPublicationStatus = 'Cloud save mode unavailable · Device draft kept';
+      }); }
+    } finally {
+      _cloudSyncModeSaving = false;
+      if (mounted) { _scheduleEditorAutoSave(); setState(() {}); }
+    }
+  }
+
+  String? get _editorCloudSaveBlockedReason => _isPlaying || _isRecording || _isMidiClipRecording
+      ? 'Stop playback or recording first'
+      : _compatibilityPreparationActive ? 'Finish compatible-version preparation first'
+      : _usingCompatibilityAudio ? 'Save an independent rendered copy to edit'
+      : !_canMutateProject && !_editorPublicationNeedsRecovery ? 'Edit access is unavailable' : null;
+
+  bool _sharedFrozenCreationActive = false;
+  String _sharedFrozenCreationProgress = '';
+  String? _sharedFrozenCreationError;
+  CloudDownloadOperation? _sharedFrozenOperation;
+  bool _sharedFrozenRecoveryAvailable = false;
+  bool _sharedFrozenRecoveryBlocked = false;
+  int? _sharedFrozenRecoveryGeneration;
+  String? _sharedFrozenRecoveryAccount;
+  bool get _canRetrySharedFrozenRecovery => _sharedFrozenRecoveryAvailable &&
+      _projectAccessPolicy.isValid && context.read<AuthService>().isSignedIn &&
+      context.read<AuthService>().sessionGeneration == _sharedFrozenRecoveryGeneration &&
+      context.read<AuthService>().signedInUser?.userId == _sharedFrozenRecoveryAccount;
+  bool get _sharedFrozenEntryAvailable => !_sharedFrozenRecoveryAvailable && !_sharedFrozenRecoveryBlocked &&
+      _cloudGroupId.isNotEmpty && !_isViewOnly &&
+      _projectAccessPolicy.isValid && _projectAccessError == null &&
+      (widget.cloudProjectService?.invitationEntryEnabled ?? false) &&
+      (_isSharedEditor ? _editorPublicationAvailable : widget.cloudProjectService?.ownerUploadsEnabled == true);
+
+  CloudProjectAccessItem _sharedFrozenSource() {
+    final access = _projectAccessPolicy.context;
+    return CloudProjectAccessItem.fromJson({
+      'project_id': access?.projectId ?? _cloudProjectId,
+      'group_id': access?.groupId ?? _cloudGroupId,
+      'user_id': access?.ownerId ?? _cloudAccountId,
+      'member_kind': access?.memberKind ?? _mixKind,
+      'status': 'active', 'storage_mode': 'blob_mixroom', 'name': _projectName,
+    });
+  }
+
+  Future<void> _checkSharedFrozenRecovery() async {
+    if (!mounted || _cloudGroupId.isEmpty) { return; }
+    final auth = context.read<AuthService>();
+    if (!auth.isSignedIn || (_projectAccessPolicy.context?.accountId ?? _cloudAccountId) != auth.signedInUser?.userId) { return; }
+    final operation = CloudDownloadOperation(auth);
+    try {
+      final retained = await retainedSharedFrozenCandidate(operation: operation, sourceProject: _sharedFrozenSource());
+      operation.check();
+      if (mounted) { setState(() {
+        _sharedFrozenRecoveryAvailable = retained != null; _sharedFrozenRecoveryBlocked = false;
+        _sharedFrozenRecoveryGeneration = operation.generation; _sharedFrozenRecoveryAccount = operation.accountId;
+      }); }
+    } catch (error) {
+      if (mounted && auth.sessionGeneration == operation.generation && auth.signedInUser?.userId == operation.accountId) { setState(() {
+        _sharedFrozenRecoveryBlocked = true;
+        _sharedFrozenCreationError = 'The retained Frozen mix needs recovery. Files are kept; no new mix will be created.';
+      }); }
+    } finally { operation.dispose(); }
+  }
+
+  Future<void> _createSharedFrozenMix({bool recoverOnly = false}) async {
+    if (!(recoverOnly ? _canRetrySharedFrozenRecovery : _sharedFrozenEntryAvailable) ||
+        _sharedFrozenCreationActive || _isPlaying || _isRecording ||
+        _isMidiClipRecording || _editorPublicationInFlight || _sharedAccessChecking || _compatibilityPreparationActive) {
+      return;
+    }
+    final service = widget.cloudProjectService ?? CloudProjectService();
+    final auth = context.read<AuthService>();
+    final operation = CloudDownloadOperation(auth);
+    _sharedFrozenOperation = operation;
+    setState(() { _sharedFrozenCreationActive = true; _sharedFrozenCreationError = null;
+      _sharedFrozenCreationProgress = recoverOnly ? 'Recovering Frozen mix…' : 'Preparing Frozen mix…'; });
+    try {
+      if (!recoverOnly) {
+      if (!_usingCompatibilityAudio) await _saveProject(showSnackBar: false, propagateFailure: true);
+      operation.check();
+      if (ProjectCompatibilityService.inspect(await ProjectManager.readProjectJson(_projectDir)).needsPluginAudio &&
+          !await ProjectCompatibilityService.isCurrent(_projectDir)) {
+        if (_usingCompatibilityAudio || _sourceRequiresUnhostedPlugins) {
+          throw const CloudSharingException('COMPATIBILITY_NOT_READY', 'Current compatible audio is required. Open this project with its plugins and prepare it first.');
+        }
+        await _prepareCompatibilityAudioManually();
+      }
+      }
+      operation.check();
+      final contextAccess = _projectAccessPolicy.context;
+      final source = recoverOnly ? _sharedFrozenSource() : contextAccess == null
+          ? await service.resolveInvitation(operation: operation, groupId: _cloudGroupId, projectId: _cloudProjectId)
+          : CloudProjectAccessItem.fromJson({'project_id': contextAccess.projectId, 'group_id': contextAccess.groupId,
+              'user_id': contextAccess.ownerId, 'member_kind': contextAccess.memberKind,
+              'status': 'active', 'storage_mode': 'blob_mixroom', 'name': _projectName});
+      final destination = await createSharedFrozenMix(auth: auth, service: service, sourceProject: source,
+          sourceDirectory: _projectDir, access: _projectAccessPolicy, maxProjects: _localProjectLimit(),
+          operation: operation, recoverOnly: recoverOnly, onProgress: (value) {
+            if (mounted && identical(operation, _sharedFrozenOperation)) setState(() => _sharedFrozenCreationProgress = value);
+          });
+      operation.check();
+      if (!mounted) return;
+      DawProjectAccessContext? destinationAccess;
+      if (SharedCloudCachePaths.isManaged(destination)) {
+        final record = await SharedCloudCacheStore(await ProjectManager.libraryDirectory()).readFor(destination, operation.accountId);
+        operation.check();
+        destinationAccess = record.context(auth);
+      }
+      if (recoverOnly && _projectAutosaveCoordinator.isDirty) {
+        await _checkSharedFrozenRecovery();
+        if (mounted) _showSmallNotice('Frozen mix recovered on this device. Your unsaved source work remains open.');
+        return;
+      }
+      if (!recoverOnly) await _projectAutosaveCoordinator.flush();
+      operation.check();
+      if (!mounted) return;
+      await _shutdownAudioEngineV2Aware();
+      operation.check();
+      if (!mounted) return;
+      _projectAccessPolicy.dispose(); _engineHandedOffToCopy = true;
+      await Navigator.of(context).pushReplacement(MaterialPageRoute<void>(builder: (_) => AudioEditorScreen(
+          mode: widget.mode, projectDir: destination, isProEntitled: widget.isProEntitled,
+          onUpgradeRequested: widget.onUpgradeRequested, projectAccess: destinationAccess, cloudProjectService: service)));
+    } catch (error) {
+      if (mounted && _isSharedEditor && _projectAccessPolicy.isValid && error is CloudSharingException &&
+          {'ACCESS_CHANGED', 'ACCESS_DENIED', 'AUTHENTICATION_REQUIRED', 'PROJECT_NOT_FOUND', 'GROUP_NOT_FOUND'}.contains(error.code)) {
+        await _performSharedAccessRefresh();
+      }
+      if (mounted) {
+        final message = error is CloudSharingException ? error.message
+            : error is StateError ? error.message.toString()
+            : 'The Frozen mix needs recovery. Your source and candidate are kept.';
+        setState(() => _sharedFrozenCreationError = message);
+        _showSmallNotice(message);
+        await _checkSharedFrozenRecovery();
+      }
+    } finally {
+      if (identical(operation, _sharedFrozenOperation)) _sharedFrozenOperation = null;
+      operation.dispose();
+      // A handed-off destination still uses this service, including saves
+      // finishing after Back. Do not close its client from the old editor.
+      if (widget.cloudProjectService == null && !_engineHandedOffToCopy) service.close();
+      if (mounted) setState(() { _sharedFrozenCreationActive = false; _sharedFrozenCreationProgress = ''; });
+    }
+  }
+
+  Widget _buildSharedAccessPanel() {
+    final owner = _projectAccessPolicy.context!.ownerDisplayName;
+    final actions = _buildSharedProjectActionsMenu();
+    return _isSharedEditor
+        ? SharedProjectEditorSettings(
+            key: const Key('daw_edit_access_settings'),
+            owner: owner,
+            status: _sharedSaveStatus,
+            actions: actions,
+          )
+        : SharedProjectAccessBanner(
+            key: const Key('daw_view_only_banner'),
+            editor: false,
+            owner: owner,
+            status: _sharedSaveStatus,
+            actions: actions,
+          );
+  }
+
+  Widget _buildSharedProjectActionsMenu() => SharedProjectActionsMenu(
+    status: _sharedSaveStatus,
+    triggerKey: const Key('daw_viewer_actions'),
+    onSelected: (action) {
+      if (action == 'recover') { unawaited(_retrySharedDraftRecovery()); }
+      if (action == 'refresh-access') unawaited(_refreshSharedProjectAccess());
+      if (action == 'request-edit') unawaited(_requestViewerEditAccess());
+      if (action == 'cloud' || action == 'recover-cloud') unawaited(_saveEditorToCloud());
+      if (action == 'cancel-cloud') unawaited(_cancelEditorCloudSave());
+      if (action == 'auto') unawaited(_setEditorCloudSyncMode(CloudSyncMode.auto));
+      if (action == 'manual') unawaited(_setEditorCloudSyncMode(CloudSyncMode.manual));
+      if (action == 'resolve-cloud') unawaited(_showEditorCloudConflict());
+      if (action == 'copy') unawaited(_saveViewerCopy());
+      if (action == 'audio') unawaited(_exportAndNavigate());
+      if (action == 'bundle') unawaited(_exportViewerBundle());
+      if (action == 'frozen') unawaited(_createSharedFrozenMix());
+      if (action == 'recover-frozen') unawaited(_createSharedFrozenMix(recoverOnly: true));
+    },
+    actions: [
+      if(!_isSharedEditor && widget.cloudProjectService?.editorEntryEnabled==true)
+        const SharedProjectAction('request-edit', 'Request Edit Access'),
+      if (_sharedAccessRefreshEnabled)
+        sharedAccessRefreshMenuItem(checking: _sharedAccessChecking),
+      if (_isSharedEditor && _editorAutoPublicationAvailable)
+        ...editorCloudSaveModeItems(mode: _cloudSyncMode, enabled: _cloudSyncModeLoaded && !_cloudSyncModeSaving),
+      if (_editorAutoSave.pausedCode == 'REVISION_CONFLICT')
+        const SharedProjectAction('resolve-cloud', 'Resolve cloud conflict'),
+      if (_isSharedEditor && _editorPublicationAvailable)
+        SharedProjectAction('cloud', 'Save to cloud',
+          enabled: !_editorPublicationInFlight && _editorCloudSaveBlockedReason == null,
+          detail: _editorCloudSaveBlockedReason),
+      if (_sharedFrozenEntryAvailable)
+        SharedProjectAction('frozen', _sharedFrozenCreationActive ? _sharedFrozenCreationProgress : 'Create Frozen mix in shared project', enabled: !_sharedFrozenCreationActive && !_editorPublicationInFlight &&
+            !_isPlaying && !_isRecording && !_sharedAccessChecking && !_compatibilityPreparationActive),
+      if (_canRetrySharedFrozenRecovery)
+        SharedProjectAction('recover-frozen', _sharedFrozenCreationActive ? _sharedFrozenCreationProgress : 'Retry Frozen mix recovery',
+          enabled: !_sharedFrozenCreationActive && !_editorPublicationInFlight && !_isPlaying && !_isRecording && !_sharedAccessChecking),
+      if (_sharedFrozenCreationError != null)
+        SharedProjectAction('frozen-error', 'Frozen mix: ${_sharedFrozenCreationError!}', enabled: false),
+      if (_editorPublicationNeedsRecovery && !_editorPublicationInFlight)
+        SharedProjectAction('recover-cloud', 'Recover cloud save', enabled: _editorCloudSaveBlockedReason == null),
+      if (_editorPublicationInFlight || _editorPublicationNeedsRecovery)
+        const SharedProjectAction('cancel-cloud', 'Cancel cloud save'),
+      if (_editorCacheRecord != null && _projectAccessError != null)
+        const SharedProjectAction('recover', 'Retry draft recovery'),
+      SharedProjectAction('copy', 'Save a copy', enabled: !_viewerCopyInFlight && !_editorPublicationInFlight && _projectAccessError == null && !_sharedAccessChecking),
+      SharedProjectAction('audio', 'Export audio', enabled: !_editorPublicationInFlight && _projectAccessError == null),
+      SharedProjectAction('bundle', 'Export project', enabled: !_editorPublicationInFlight && _projectAccessError == null),
+    ],
+  );
+
+  final _ownerShareAttempts=<String,CloudViewerInvitationAttempt>{};
+  final _ownerShareRemovals=<String,Map<String,CloudViewerRemovalAttempt>>{};
+  bool _ownerSharePublicationActive=false;
+  bool _isBundledDemoProject=false;
+  bool get _ownerShareEntryAvailable => _loadedOnce && !_isViewOnly && !_isSharedEditor &&
+      !SharedCloudCachePaths.isManaged(_projectDir) && (_mixKind!=ProjectManager.mixKindFrozen || _cloudGroupId.isNotEmpty) &&
+      !_isBundledDemoProject && (_cloudProjectId.isNotEmpty ||
+        (widget.cloudProjectService?.ownerUploadsEnabled ?? AppApiConfig.cloudProjectUploadSessionsEnabled)) &&
+      _cloudWorkspaceId.isEmpty && _cloudOrganizationId.isEmpty &&
+      (widget.cloudProjectService?.invitationEntryEnabled ?? (AppApiConfig.cloudProjectInvitationLinksEnabled &&
+        AppApiConfig.cloudProjectSharingEnabled && AppApiConfig.authenticatedCloudDownloadsEnabled &&
+        cloudProjectViewModeEnabled && AppApiConfig.cloudProjectsEnabled));
+
+  Future<void> _ownerShareExport(Future<void> Function() export) async {
+    if(!_ownerShareEntryAvailable){await export();return;}
+    final auth=context.read<AuthService>();
+    final generation=auth.sessionGeneration,account=auth.signedInUser?.userId;
+    final choice=await showDialog<String>(context:context,barrierColor:Colors.black54,
+      builder:(_)=>const CloudProjectShareExportPanel());
+    if(!mounted || auth.sessionGeneration!=generation || auth.signedInUser?.userId!=account)return;
+    if(choice=='export')await export();
+    if(choice=='share')await _shareOwnerFromDaw();
+  }
+
+  Future<void> _prepareAudioForSharing(Directory directory, CloudDownloadOperation operation,
+      void Function(String) onProgress) async {
+    void check() {
+      operation.check();
+      if (!mounted || !p.equals(directory.absolute.path, _projectDir.absolute.path)) {
+        throw const CloudDownloadException('CANCELLED', 'Sharing was cancelled.');
+      }
+      _requireProjectSourceWrite();
+    }
+    operation.check();
+    // A library family can include other saved mixes. Never render one using
+    // the active member's native graph; canonical source sharing still works.
+    if (!p.equals(directory.absolute.path, _projectDir.absolute.path)) {
+      return;
+    }
+    check();
+    bool pluginsReady() => !_sourceRequiresUnhostedPlugins && _activePluginRestoreNoticeCount == 0 &&
+        !_projectLoadIssues.any((issue) => issue.type == _ProjectLoadIssueType.missingPlugin ||
+            issue.type == _ProjectLoadIssueType.partialPluginRestore);
+    if (!_platformCapabilities.externalPluginHosting || _usingCompatibilityAudio || !pluginsReady()) return;
+    try {
+      final source = await ProjectManager.readProjectJson(directory);
+      if (!ProjectCompatibilityService.inspect(source).needsPluginAudio ||
+          await ProjectCompatibilityService.isCurrent(directory)) {
+        return;
+      }
+    } on TypeError {
+      return; // The existing packaging boundary reports malformed source data.
+    }
+    check();
+    onProgress('Preparing audio for sharing…');
+    _setStateAndRefreshProjectSettings(() {
+      _compatibilityPreparationActive = true;
+      _compatibilityPreparationProgress = 0.01;
+    });
+    try {
+      await _refreshHostedInstrumentStatesForPersistence();
+      check();
+      await _saveProject(showSnackBar: false, propagateFailure: true);
+      check();
+      await _ensureCompatibilityAudioForPublish(requireCurrent: () {
+        check();
+        if (!pluginsReady()) throw StateError('plugin_audio_unavailable');
+      }, onProgress: (progress) {
+        check();
+        _setStateAndRefreshProjectSettings(() => _compatibilityPreparationProgress = progress);
+      });
+      check();
+      await _refreshCompatibilityAudioStatus();
+    } catch (_) {
+      // Rendering is optional for sharing the intact source. Cancellation or
+      // permission loss still stops publication instead of becoming a warning.
+      check();
+    } finally {
+      if (mounted) {
+        _setStateAndRefreshProjectSettings(() {
+          _compatibilityPreparationActive = false;
+          _compatibilityPreparationProgress = 0.0;
+        });
+      }
+    }
+  }
+
+  Future<void> _shareOwnerFromDaw() async {
+    if(!_ownerShareEntryAvailable)return;
+    final auth=context.read<AuthService>();
+    final service=widget.cloudProjectService ?? CloudProjectService();
+    final operation=CloudDownloadOperation(auth);
+    final directory=_projectDir;
+    final creation=_cloudProjectId.isEmpty;
+    final cloudId=creation ? personalCloudProjectId(operation.accountId,_projectId) : _cloudProjectId;
+    void check(){operation.check();if(!mounted || _projectDir.path!=directory.path ||
+        (_cloudProjectId!=cloudId && !(creation && _cloudProjectId.isEmpty)))
+      { throw const CloudDownloadException('CANCELLED','Sharing was cancelled.'); }}
+    try {
+      final result = await showDialog<Object>(context: context, barrierDismissible: false,
+        barrierColor: Colors.black54,
+        builder: (_) => CloudProjectShareEntry(
+          auth: auth,
+          isEnabled: () => mounted && _ownerShareEntryAvailable,
+          resolve: (resolving) async {
+            check();
+            if (creation || _cloudGroupId.isEmpty) {
+              if (!creation && _cloudDocumentRevision == null) {
+                throw const CloudSharingException('SOURCE_VERSION_UNKNOWN',
+                  'Open the verified cloud version before preparing this Original.');
+              }
+              return null;
+            }
+            final project = await service.resolveInvitation(operation: resolving,
+              groupId: _cloudGroupId, projectId: cloudId);
+            check();
+            if (project.ownerUserId != operation.accountId || project.workspaceId.isNotEmpty ||
+                project.organizationId.isNotEmpty || project.status != 'active' ||
+                !project.isBundleStorage || !{'original', 'frozen'}.contains(project.memberKind)) {
+              throw const CloudSharingException('OWNER_REQUIRED',
+                'This Original is not available for sharing under this account.');
+            }
+            if (project.memberKind == 'frozen') {
+              final group = await service.resolveProjectGroup(operation: resolving, groupId: project.groupId);
+              check();
+              if (!group.preparationComplete) {
+                throw const CloudSharingException('FAMILY_PREPARATION_INCOMPLETE',
+                  'Open the Original and resume Prepare for sharing to finish the saved family.');
+              }
+            }
+            final familyPending = await CloudProjectFamilyPreparation.hasPending(
+              directory, operation.accountId, cloudId);
+            check();
+            return familyPending ? null : project;
+          },
+          prepare: (onPrepared) => CloudProjectPreparationPanel(
+            auth: auth, service: service, projectId: cloudId, directory: directory,
+            title: _projectName, createOriginal: creation, onPrepared: onPrepared, startImmediately: true,
+            prepareAudio: _prepareAudioForSharing,
+            onPublishingChanged:(publishing){
+              if(publishing){
+                check();
+                if(_cloudAutoSyncInFlight)throw const CloudSharingException('PUBLICATION_IN_PROGRESS','A cloud save is in progress. Wait before preparing another.');
+                _ownerSharePublicationActive=true;_cloudAutoSyncInFlight=true;
+                _cloudAutoSyncTimer?.cancel();_cloudAutoSyncTimer=null;
+                ProjectManager.beginCloudProjectSync(cloudId);
+              }else if(_ownerSharePublicationActive){
+                _ownerSharePublicationActive=false;_cloudAutoSyncInFlight=false;
+                ProjectManager.endCloudProjectSync(cloudId);
+                if(mounted && _cloudAutoSyncDirty && _canAttemptAutoCloudSync())_scheduleCloudAutoSync(reason:'pending-owner-save',immediate:true);
+              }
+            },
+            flush:()async{
+              check();_requireProjectSourceWrite();
+              if(_isPlaying || _isRecording || _isMidiClipRecording || _compatibilityPreparationActive || _usingCompatibilityAudio)
+                { throw const CloudSharingException('LOCAL_WORK_CHANGED','Stop playback or recording, and finish compatibility preparation before uploading.'); }
+              await _saveProject(showSnackBar:false,propagateFailure:true);check();
+            },
+            onPublished:(accepted)async{
+              check();final json=await ProjectManager.readProjectJson(directory);check();
+              _cloudAccountId=(json['cloudAccountId']??'').toString();_cloudGroupId=(json['cloudGroupId']??'').toString();
+              _cloudProjectId=(json['cloudProjectId']??'').toString();
+              _cloudPublicationId=(json['cloudPublicationId']??'').toString();_cloudPublishedName=(json['cloudPublishedName']??'').toString();
+              _cloudDocumentRevision=json['cloudDocumentRevision'];_cloudSourceFingerprint=(json['cloudChangeFingerprint']??'').toString();
+              _cloudSyncedAt=(json['cloudSyncedAt']??'').toString();_cloudAutoSyncDirty=accepted.hasLocalChanges;
+              setState((){});
+            }),
+          share: (ready, hasPluginPlaybackLimitations) => CloudProjectSharePanel(
+            auth: auth, service: service, project: ready,
+            hasPluginPlaybackLimitations: hasPluginPlaybackLimitations,
+            attempt: _ownerShareAttempts.putIfAbsent(ready.groupId, CloudViewerInvitationAttempt.new),
+            removalAttempts: _ownerShareRemovals.putIfAbsent(ready.groupId, () => {}),
+            isEnabled: () => mounted && _ownerShareEntryAvailable &&
+              auth.sessionGeneration == operation.generation && auth.signedInUser?.userId == operation.accountId),
+        ));
+      check();
+      if (result == 'copy') { await _saveViewerCopy(ownerConflict: true); return; }
+      if (result == 'latest') {
+        await _saveProject(showSnackBar: false, propagateFailure: true); check();
+        _requestedEditorExitAction = AudioEditorExitAction.openLatest;
+        await _handleBackPressed();
+      }
+    }catch(e){if(mounted && auth.sessionGeneration==operation.generation)_showSmallNotice(cloudAccessError(e));}
+    finally{operation.dispose();if(widget.cloudProjectService==null)service.close();}
+  }
+
+  final _viewerEditRequestAttempt=CloudEditRequestAttempt();
+  Future<void> _requestViewerEditAccess() async {
+    final service=widget.cloudProjectService, access=_projectAccessPolicy.context;
+    if(!mounted || service==null || !service.editorEntryEnabled || access==null || _isSharedEditor || !_projectAccessPolicy.isValid)return;
+    final cloud=CloudProjectAccessItem.fromJson({'project_id':access.projectId,'group_id':access.groupId,
+      'user_id':access.ownerId,'owner_user_id':access.ownerId,'member_kind':access.memberKind,'status':'active',
+      'storage_mode':'blob_mixroom','name':_projectName});
+    await showDialog<void>(context:context,barrierColor:Colors.black54,builder:(_)=>CloudViewerAccessPanel(
+      auth:context.read<AuthService>(),service:service,project:cloud,attempt:_viewerEditRequestAttempt,onCopy:_saveViewerCopy,
+      isCurrent:()=>mounted && _projectAccessPolicy.isValid));
+  }
+
+  Future<void> _editorPublicationAccessLost(String role) async {
+    await _reduceSharedProjectAccess(role);
+  }
+
+  bool get _sharedAccessRefreshEnabled => widget.cloudProjectService?.accessRefreshEnabled ?? AppApiConfig.cloudProjectAccessRefreshEnabled;
+  bool _pendingSharedGroupDenial = false;
+
+  void _cancelSharedAccessRefresh() {
+    _sharedAccessRequestGeneration++;
+    _sharedAccessRefreshDeferred = false;
+    _activeAccessRefresh?.cancel();
+  }
+
+  Future<void> _refreshSharedProjectAccess() {
+    if (_sharedAccessRefreshFuture != null) return _sharedAccessRefreshFuture!;
+    if (!mounted || !_sharedAccessRefreshEnabled || !_projectAccessPolicy.isValid ||
+        _editorAutoLeaving || _projectAccessPolicy.context == null ||
+        !SharedCloudCachePaths.isManaged(_projectDir)) { return Future.value(); }
+    if (!_editorSessionReady || !_loadedOnce || _editorCacheRecord == null) {
+      _sharedAccessRefreshDeferred = true;
+      return Future.value();
+    }
+    return _sharedAccessRefreshFuture = _performSharedAccessRefresh().whenComplete(() { _sharedAccessRefreshFuture = null; });
+  }
+
+  Future<void> _performSharedAccessRefresh() async {
+    final auth = context.read<AuthService>();
+    final service = widget.cloudProjectService ?? CloudProjectService();
+    final refresh = SharedCloudAccessRefresh(service, auth);
+    final request = ++_sharedAccessRequestGeneration;
+    final binding = _editorCacheRecord!;
+    _activeAccessRefresh = refresh;
+    void current() {
+      if (!mounted || _editorAutoLeaving || request != _sharedAccessRequestGeneration) {
+        throw const CloudDownloadException('CANCELLED', 'Access checking was cancelled.');
+      }
+      _projectAccessPolicy.requireCurrentSession();
+    }
+    setState(() { _sharedAccessChecking = true; _sharedAccessStatus = 'Checking access…'; });
+    _scheduleEditorAutoSave();
+    try {
+      final result = await refresh.refresh(binding);
+      current();
+      if (result.outcome == SharedAccessRefreshOutcome.denied) {
+        _pendingSharedGroupDenial = _pendingSharedGroupDenial || result.denialCode == 'GROUP_NOT_FOUND';
+        await _reduceSharedProjectAccess('none', cancelPublication: true);
+        current();
+        _sharedAccessStatus = 'Cloud access removed · Save a copy to keep editing';
+      } else if (result.outcome == SharedAccessRefreshOutcome.verified) {
+        final publication = result.publication!;
+        _sharedAccessKnownRevision = publication.revision;
+        if (publication.role == 'viewer' && _isSharedEditor) {
+          await _reduceSharedProjectAccess('viewer', cancelPublication: true);
+          current();
+        }
+        final retainedRole = await SharedCloudCacheStore(await ProjectManager.libraryDirectory())
+          .retainAccessCheck(binding, publication.role, requireCurrent: current);
+        current();
+        if (retainedRole != 'editor' && _isSharedEditor) {
+          await _reduceSharedProjectAccess(retainedRole, cancelPublication: true);
+          current();
+        }
+        _sharedAccessStatus = publication.role == 'editor' && !_isSharedEditor
+          ? 'Edit access available · Reopen the project to verify it'
+          : retainedRole == 'none' ? 'Cloud access removed · Save a copy to keep editing'
+          : _editorPermissionLost ? 'View Only · Save a copy to keep editing' : 'Access verified';
+      } else if (result.outcome == SharedAccessRefreshOutcome.invalid) {
+        _editorAutoSave.pause('INVALID_RESPONSE');
+        _sharedAccessStatus = 'Access could not be verified · Refresh access to retry';
+      } else {
+        _sharedAccessStatus = 'Access check unavailable · Device work kept · Retry Refresh access';
+      }
+    } catch (error) {
+      if (mounted && request == _sharedAccessRequestGeneration) {
+        _sharedAccessStatus = _editorPermissionLost ? 'Access changed · Retry draft recovery' : 'Access check unavailable · Refresh access to retry';
+      }
+    } finally {
+      refresh.dispose();
+      if (widget.cloudProjectService == null) service.close();
+      if (identical(_activeAccessRefresh, refresh)) _activeAccessRefresh = null;
+      _sharedAccessChecking = false;
+      if (mounted) { setState(() {}); _scheduleEditorAutoSave(); }
+    }
+  }
+
+  Future<void> _reduceSharedProjectAccess(String role, {bool cancelPublication = false}) {
+    final generation = ++_sharedAccessReductionGeneration;
+    final reduction = _performSharedAccessReduction(role, generation, cancelPublication: cancelPublication);
+    _sharedAccessReductionFuture = reduction;
+    return reduction.whenComplete(() {
+      if (identical(_sharedAccessReductionFuture, reduction)) _sharedAccessReductionFuture = null;
+    });
+  }
+
+  Future<void> _performSharedAccessReduction(String role, int generation, {bool cancelPublication = false}) async {
+    if (!mounted || _editorCacheRecord == null) return;
+    _projectAccessPolicy.requireCurrentSession();
+    final wasEditor = _isSharedEditor;
+    final binding = _editorCacheRecord!;
+    final firstLoss = wasEditor && !_editorPermissionLost;
+    final resolvePublication = cancelPublication && _editorPublicationInFlight;
+    _pendingSharedAccessReduction = role == 'none' || _pendingSharedAccessReduction == 'none' ? 'none' : 'viewer';
+    if (firstLoss) _editorPermissionLost = true;
+    _projectAccessPolicy.reduceToViewer();
+    _sharedFrozenOperation?.cancel();
+    _handleProjectAccessInvalidated();
+    if (cancelPublication) _editorPublicationOperation?.cancel();
+    try {
+      Object? quiescenceError;
+      if (_editorPermissionLost) {
+        try { await _quiesceInvalidatedEditorCapture(); }
+        catch (error) { quiescenceError = error; }
+      }
+      // A native shutdown failure must not prevent retaining the reduced role.
+      final accessStore = SharedCloudCacheStore(await ProjectManager.libraryDirectory());
+      if (_pendingSharedGroupDenial) {
+        await accessStore.recordGroupAccessDenied(binding.verified.accountId, binding.verified.groupId,
+            requireCurrent: _projectAccessPolicy.requireCurrentSession);
+        _pendingSharedGroupDenial = false;
+      }
+      await accessStore.retainAccessCheck(
+        binding, _pendingSharedAccessReduction!, requireCurrent: _projectAccessPolicy.requireCurrentSession);
+      if (quiescenceError != null) throw quiescenceError;
+      if (_editorPermissionLost) {
+        _editorDraftPreservation ??= _preserveInvalidatedEditorDraft();
+        await _editorDraftPreservation;
+      }
+      if (!mounted) return;
+      if (!_editorPublicationNeedsRecovery) { setState(() { _editorPublicationStatus = 'Access changed · Save a copy to keep editing'; }); }
+      if (_projectAccessError != null) throw StateError(_projectAccessError!);
+      if (generation == _sharedAccessReductionGeneration) _pendingSharedAccessReduction = null;
+    } catch (_) {
+      if (mounted) setState(() { _projectAccessError = 'Draft recovery failed; keep this window open and retry recovery.'; });
+      rethrow;
+    } finally {
+      if (resolvePublication) {
+        // The same-account journal survives cancellation. Conditional abort
+        // records a winning receipt if completion already committed.
+        unawaited(_closeAccessLostPublication(binding));
+      }
+    }
+  }
+
+  Future<void> _closeAccessLostPublication(SharedCloudCacheRecord binding) async {
+    final service = widget.cloudProjectService ?? CloudProjectService();
+    try {
+      _projectAccessPolicy.requireCurrentSession();
+      final status = await OwnerCloudPublication(service).cancel(auth: context.read<AuthService>(), cloudProjectId: binding.verified.projectId, editor: binding);
+      _projectAccessPolicy.requireCurrentSession();
+      if (mounted && status?.completed == true) setState(() { _editorPublicationNeedsRecovery = true; _editorPublicationStatus = 'Published; Retry to recover local sync metadata'; });
+    } catch (_) { /* Retain uncertain journal and reservation for same-account recovery. */ }
+    finally { if (widget.cloudProjectService == null) service.close(); }
+  }
+
+  Future<void> _retrySharedDraftRecovery() async {
+    _editorDraftPreservation = null;
+    _editorCaptureQuiescence = null;
+    try {
+      if (_pendingSharedAccessReduction != null) { await _reduceSharedProjectAccess(_pendingSharedAccessReduction!); }
+      else { _editorDraftPreservation = _preserveInvalidatedEditorDraft(); await _editorDraftPreservation; }
+    } catch (_) { /* The persistent recovery message keeps the editor protected. */ }
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _saveEditorToCloud({bool automatic = false, bool exiting = false}) async {
+    if (automatic && !_canPrepareEditorAutoSave(exiting: exiting)) return;
+    if ((!_isSharedEditor && !_editorPublicationNeedsRecovery) || _editorPublicationInFlight ||
+        (!_editorPublicationAvailable && !_editorPublicationNeedsRecovery)) { return; }
+    if (_editorCloudSaveBlockedReason != null) {
+      _showSmallNotice(_usingCompatibilityAudio ? 'Save an independent rendered copy to edit this project.'
+        : 'Stop playback or recording and finish compatible-version preparation before saving to cloud.');
+      return;
+    }
+    final auth = context.read<AuthService>();
+    final service = widget.cloudProjectService ?? CloudProjectService();
+    final directory = _projectDir;
+    final record = _editorCacheRecord;
+    if (record == null) { if (widget.cloudProjectService == null) { service.close(); } return; }
+    final operation = CloudDownloadOperation(auth);
+    _cloudAutoSyncTimer?.cancel();
+    _cloudAutoSyncTimer = null;
+    if (!automatic) _editorAutoSave.explicitRetry();
+    _editorAutoSave.started();
+    _editorPublicationAutomatic = automatic;
+    _editorPublicationOperation = operation;
+    _editorSnapshotPrepared = false;
+    final preparing = Completer<void>();
+    _editorPublicationPreparing = preparing;
+    setState(() { _editorPublicationInFlight = true; _editorPublicationStatus = 'Preparing cloud save…'; });
+    ProjectManager.beginCloudProjectSync(record.verified.projectId);
+    try {
+      final result = await OwnerCloudPublication(service).publish(
+        auth: auth, directory: directory, cloudProjectId: record.verified.projectId,
+        operation: operation, editor: record,
+        onlyIfChanged: automatic, automatic: automatic,
+        flush: () async {
+          if (!mounted) { operation.cancel(); operation.check(); }
+          if (automatic && !_canPrepareEditorAutoSave(exiting: exiting)) {
+            throw const CloudSharingException('LOCAL_WORK_CHANGED', 'Auto save deferred until the editor is ready.');
+          }
+          _requireProjectSourceWrite();
+          if (_isPlaying || _isRecording || _compatibilityPreparationActive) { throw const CloudSharingException('LOCAL_WORK_CHANGED', 'Stop playback or recording before preparing the save.'); }
+          await _saveProject(showSnackBar: false, propagateFailure: true);
+          operation.check();
+        },
+        onAccessLost: (role) async {
+          if (mounted && !_editorAutoLeaving) { await _editorPublicationAccessLost(role); }
+          else { await SharedCloudDraftRecovery.preserve(record, requireCurrent: operation.check); }
+        },
+        onPrepared: () {
+          _editorSnapshotPrepared = true;
+          if (!preparing.isCompleted) preparing.complete();
+        },
+        onProgress: (message) { if (mounted) { setState(() { _editorPublicationStatus = message; }); } },
+      );
+      operation.check();
+      if (!mounted || _editorAutoLeaving) { return; }
+      if (result == null) {
+        _editorAutoSave.completed(newerDraft: _projectAutosaveCoordinator.isDirty);
+        _editorPublicationStatus = '';
+        return;
+      }
+      if (!result.metadataRecovered) {
+        setState(() { _editorPublicationStatus = 'Published; local sync metadata needs recovery'; _editorPublicationNeedsRecovery = true; });
+        _projectAccessPolicy.freezeSourceWrites();
+        _handleProjectAccessInvalidated();
+        _editorAutoSave.pause('INTENT_RECOVERY_REQUIRED');
+        return;
+      }
+      final retained = result.cacheRecord!;
+      _projectAccessPolicy.acknowledgeRetainedContext(retained.context(auth));
+      _editorCacheRecord = retained;
+      _editorPublicationNeedsRecovery = false;
+      if (!_editorPermissionLost) {
+        _projectAccessPolicy.resumeSourceWritesAfterAcknowledgement();
+        _projectAccessError = null;
+        _editorDraftPreservation = null;
+      }
+      final json = await ProjectManager.readProjectJson(directory);
+      operation.check();
+      if (!mounted || _editorAutoLeaving) { return; }
+      _cloudDocumentRevision = json['cloudDocumentRevision'];
+      _cloudPublicationId = (json['cloudPublicationId'] ?? '').toString();
+      _cloudSourceFingerprint = (json['cloudChangeFingerprint'] ?? '').toString();
+      _cloudPublishedName = (json['cloudPublishedName'] ?? '').toString();
+      _cloudSyncedAt = (json['cloudSyncedAt'] ?? '').toString();
+      final working = await _buildProjectJsonSnapshot();
+      operation.check();
+      if (!mounted || _editorAutoLeaving) { return; }
+      final newerDraft = result.hasLocalChanges || _projectAutosaveCoordinator.isDirty ||
+        ProjectCompatibilityService.cloudChangeFingerprint(working) != retained.fingerprint ||
+        working['name'] != retained.baselineTitle;
+      _editorAutoSave.completed(newerDraft: newerDraft);
+      if ((result.knownCloudRevision ?? retained.verified.revision) > retained.verified.revision) {
+        _editorAutoSave.pause('REVISION_CONFLICT');
+      }
+      setState(() { _editorHasUnpublishedChanges = newerDraft;
+        _editorPublicationStatus = retained.currentRole != 'editor'
+          ? 'Access changed · Save a copy to keep editing'
+          : (result.knownCloudRevision ?? retained.verified.revision) > retained.verified.revision
+            ? 'A newer cloud revision is available · Device draft kept' : ''; });
+      if (newerDraft && retained.currentRole == 'editor') { _markProjectDirty(); }
+    } catch (error) {
+      if (mounted) {
+        if (automatic && !_editorSnapshotPrepared &&
+            (!_editorAutoForeground || _editorAutoLeaving || _cloudSyncMode == CloudSyncMode.manual)) {
+          _editorAutoSave.failed(const CloudSharingException('LOCAL_WORK_CHANGED', 'Auto save deferred.'));
+        } else {
+          _editorAutoSave.failed(error);
+        }
+        setState(() { _editorPublicationStatus = error is CloudSharingException ? error.message : 'Cloud save unavailable. Your device draft is kept.'; });
+        if (!automatic && error is CloudSharingException && error.code == 'REVISION_CONFLICT') { await _showEditorCloudConflict(); }
+      }
+    } finally {
+      if (!preparing.isCompleted) preparing.complete();
+      if (identical(_editorPublicationPreparing, preparing)) _editorPublicationPreparing = null;
+      operation.dispose();
+      ProjectManager.endCloudProjectSync(record.verified.projectId);
+      if (widget.cloudProjectService == null) service.close();
+      if (identical(_editorPublicationOperation, operation)) _editorPublicationOperation = null;
+      _editorPublicationInFlight = false;
+      _editorPublicationAutomatic = false;
+      if (mounted && !_editorAutoLeaving) {
+        try { await _refreshEditorDeviceDraftStatus(); } catch (_) { /* Keep recovery/error status and the retained draft. */ }
+        if (mounted) { setState(() {}); }
+        _scheduleEditorAutoSave();
+      }
+    }
+  }
+
+  Future<void> _cancelEditorCloudSave() async {
+    final record = _editorCacheRecord;
+    if (record == null) { return; }
+    _editorAutoSave.pause('CANCELLED');
+    _cloudAutoSyncTimer?.cancel();
+    _cloudAutoSyncTimer = null;
+    _editorPublicationOperation?.cancel();
+    final service = widget.cloudProjectService ?? CloudProjectService();
+    try {
+      final result = await OwnerCloudPublication(service).cancel(auth: context.read<AuthService>(),
+        cloudProjectId: record.verified.projectId, editor: record);
+      if (mounted) { setState(() { _editorPublicationNeedsRecovery = result?.completed == true;
+        _editorPublicationStatus = result?.completed == true
+        ? 'Published; Retry to recover local sync metadata' : 'Cloud save cancelled · Device draft kept'; }); }
+    } catch (_) {
+      if (mounted) { setState(() { _editorPublicationStatus = 'Cancellation unconfirmed · Retry to check the same save'; }); }
+    } finally { if (widget.cloudProjectService == null) { service.close(); } }
+  }
+
+  Future<void> _showEditorCloudConflict() async {
+    final choice = await showMixroomFeedbackDialog<String>(context: context, builder: (dialog) => MixroomShellDialog(
+      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+       Text(L10n.translate(context, "Cloud project changed"), style: TextStyle(fontFamily: 'Pretendard', color: Color(0xFFF4F4F4), fontSize: 18, fontWeight: FontWeight.w600)),
+      const SizedBox(height: 8),
+       Text(L10n.translate(context, "Your device draft is kept. Open the latest cloud version or save an independent copy."), style: kMixroomFeedbackBodyStyle),
+      const SizedBox(height: 12),
+      Wrap(alignment: WrapAlignment.end, spacing: 8, children: [AccountGlassAction(onPressed: () => Navigator.pop(dialog, 'cancel'), child:  Text(L10n.translate(context, "Cancel"))),
+        AccountGlassAction(onPressed: () => Navigator.pop(dialog, 'copy'), child:  Text(L10n.translate(context, "Save a copy"))),
+        AccountGlassAction(primary: true, onPressed: () => Navigator.pop(dialog, 'latest'), child:  Text(L10n.translate(context, "Open latest")))]),
+      ]),
+    ));
+    if (!mounted) { return; }
+    _projectAccessPolicy.requireCurrentSession();
+    if (choice == 'copy') { await _saveViewerCopy(); }
+    if (choice == 'latest') {
+      await _saveProject(showSnackBar: false, propagateFailure: true);
+      final record = _editorCacheRecord!;
+      await SharedCloudDraftRecovery.preserve(record, requireCurrent: _projectAccessPolicy.requireCurrentSession);
+      _projectAccessPolicy.freezeSourceWrites();
+      _projectAutosaveCoordinator.clearDirty();
+      _requestedEditorExitAction = AudioEditorExitAction.openLatest;
+      await _handleBackPressed();
+    }
+  }
   static const bool _kForceRenderedMidiPlaybackForBeta = false;
   static const bool _kAllowSampledNativeRenderFallbackForBeta = false;
   static const Key _editorScaffoldKey = Key('audio_editor_screen');
@@ -4808,6 +5945,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   String _projectId = '';
   String _projectName = "Untitled Project";
   int _generatedClipIdCounter = 0;
+  String _cloudAccountId = '';
+  String _cloudGroupId = '';
+  String _cloudPublicationId = '', _cloudPublishedName = '';
+  Completer<void>? _ownerPublicationPreparing;
   String _cloudProjectId = '';
   String _cloudWorkspaceId = '';
   String _cloudOrganizationId = '';
@@ -5459,6 +6600,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _renameAudioClipFromPanel(String clipId, String rawName) async {
+    if (!_allowProjectMutation()) return;
     final clipIndex = _clipIndexForPersistentId(clipId);
     if (!_isValidClipIndex(clipIndex)) return;
     final oldLabel = _audioTracks[clipIndex].label;
@@ -5494,6 +6636,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   void _beginTabletAudioClipRename() {
+    if (!_allowProjectMutation()) return;
     if (_tabletAudioClipOptionsIndex() == null) return;
     setState(() {
       _tabletAudioClipOptionsRenaming = true;
@@ -7475,12 +8618,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       groupId: group.id,
       gain: group.gain,
       pan: group.pan,
-      muted: muted ?? group.muted,
-      soloed: soloed ?? group.soloed,
+      muted: muted ?? _viewerGroupMuted[group.id] ?? group.muted,
+      soloed: soloed ?? _viewerGroupSoloed[group.id] ?? group.soloed,
     );
   }
 
   void _applyTrackGroupGainState(String groupId, double gain) {
+    if (!_allowProjectMutation()) return;
     final safeGain = gain.clamp(_kGainUiMin, _kGainUiMax).toDouble();
     final nextGroups = _trackGroups
         .map((group) {
@@ -7513,6 +8657,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _setTrackGroupGainNative(String groupId, double gain) async {
+    if (!_allowProjectMutation()) return;
     final group = _trackGroups.firstWhere(
       (item) => item.id == groupId,
       orElse: () => TrackGroup(id: groupId, name: groupId),
@@ -7527,6 +8672,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   void _applyTrackGroupPanState(String groupId, double pan) {
+    if (!_allowProjectMutation()) return;
     final safePan = pan.clamp(0.0, 1.0).toDouble();
     final nextGroups = _trackGroups
         .map((group) {
@@ -7559,6 +8705,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _setTrackGroupPanNative(String groupId, double pan) async {
+    if (!_allowProjectMutation()) return;
     final group = _trackGroups.firstWhere(
       (item) => item.id == groupId,
       orElse: () => TrackGroup(id: groupId, name: groupId),
@@ -8732,6 +9879,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _beginDesktopPluginRescan() async {
+    if (!_allowProjectMutation()) return;
     if (_desktopPluginScanInProgress) return;
     if (!PlatformCapabilities.current.isDesktop ||
         !_platformCapabilities.externalPluginHosting) {
@@ -9196,6 +10344,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   bool _desktopKeyboardMidiCanCapture() {
+    if (!_allowProjectMutation()) return false;
     if (!PlatformCapabilities.current.isDesktop ||
         !_desktopKeyboardMidiEnabled) {
       return false;
@@ -9257,6 +10406,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     required int pitch,
     required double velocity,
   }) async {
+    if (!_allowProjectMutation()) return false;
     if (!_liveMidiEventPlaybackSupported ||
         !_liveMidiRowVoiceIsArmedForSelectedRow()) {
       return false;
@@ -9339,6 +10489,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _performEditorUndo() async {
+    if (!_allowProjectMutation()) return;
     if (_v3ExecutionInProgress) return;
     await _commitPendingProjectTempoUndo();
     final action = await _undoManager.undo();
@@ -9382,6 +10533,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _performEditorRedo() async {
+    if (!_allowProjectMutation()) return;
     if (_v3ExecutionInProgress) return;
     await _commitPendingProjectTempoUndo();
     final action = await _undoManager.redo();
@@ -9433,6 +10585,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   void _showUndoRedoHistorySheet({required bool isUndo}) {
+    if (!_projectAccessPolicy.canReadHistory) return;
     final entries = isUndo
         ? _undoManager.undoHistoryNewestFirst
         : _undoManager.redoHistoryNewestFirst;
@@ -9630,12 +10783,24 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   void _handleDesktopPasteSelectedClipsShortcut() {
+    if (!_allowProjectMutation()) return;
     if (_isEditorTextEntryActive()) return;
     _timelineController.pasteCopiedClipsAfterSelection();
   }
 
   Future<void> _setRowMutedFromUi(int row, bool muted) async {
     if (!_isValidRowIndex(row)) return;
+    if (_usesSessionListening) {
+      _projectAccessPolicy.requireCurrentSession();
+      final group = _trackGroupForLeadRowIndex(row);
+      setState(() {
+        _viewerRowMuted[_rowIdAt(row)] = muted;
+        if (group != null) _viewerGroupMuted[group.id] = muted;
+      });
+      await _recomputeAudibleState();
+      if (group != null) await _setTrackGroupMuteSoloNative(group.id, muted: muted);
+      return;
+    }
     final rowId = _rowIdAt(row);
     final group = _trackGroupForLeadRowIndex(row);
     final oldMuted = _rowMuted[row];
@@ -9678,6 +10843,17 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   Future<void> _setRowSoloedFromUi(int row, bool soloed) async {
     if (!_isValidRowIndex(row)) return;
+    if (_usesSessionListening) {
+      _projectAccessPolicy.requireCurrentSession();
+      final group = _trackGroupForLeadRowIndex(row);
+      setState(() {
+        _viewerRowSoloed[_rowIdAt(row)] = soloed;
+        if (group != null) _viewerGroupSoloed[group.id] = soloed;
+      });
+      await _recomputeAudibleState();
+      if (group != null) await _setTrackGroupMuteSoloNative(group.id, soloed: soloed);
+      return;
+    }
     final rowId = _rowIdAt(row);
     final group = _trackGroupForLeadRowIndex(row);
     final oldSoloed = _rowSoloed[row];
@@ -9726,13 +10902,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   Future<void> _toggleSelectedRowMuteFromShortcut() async {
     if (!_isValidRowIndex(_selectedRow)) return;
     final row = _selectedRow;
-    await _setRowMutedFromUi(row, !_rowMuted[row]);
+    await _setRowMutedFromUi(row, !_listeningMuted(row));
   }
 
   Future<void> _toggleSelectedRowSoloFromShortcut() async {
     if (!_isValidRowIndex(_selectedRow)) return;
     final row = _selectedRow;
-    await _setRowSoloedFromUi(row, !_rowSoloed[row]);
+    await _setRowSoloedFromUi(row, !_listeningSoloed(row));
   }
 
   void _handleDesktopOpenChatShortcut() {
@@ -10081,6 +11257,16 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   @override
   void initState() {
     super.initState();
+    _editorAutoForeground = WidgetsBinding.instance.lifecycleState == null ||
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+    try {
+      _projectAccessPolicy = widget.projectAccess != null || widget.requiresSharedAccess || SharedCloudCachePaths.isManaged(widget.projectDir)
+          ? DawProjectAccessPolicy.shared(widget.projectAccess, context.read<AuthService>())
+          : DawProjectAccessPolicy.local();
+    } on ProjectAccessDenied catch (error) {
+      _projectAccessPolicy = DawProjectAccessPolicy.blocked();
+      _projectAccessError = error.message;
+    }
     _startManualPerformanceMonitoring();
     _waveformDetailProvider = WaveformDetailProvider(
       loadTile: _extractWaveformDetailTile,
@@ -10145,21 +11331,25 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
     _projectDir = widget.projectDir;
     _projectCreatedAtMs = DateTime.now().millisecondsSinceEpoch;
-    _projectPersistence = JsonAudioProjectPersistence();
+    _projectPersistence = JsonAudioProjectPersistence(
+      requireWrite: _requireProjectSourceWrite,
+    );
     _projectAutosaveCoordinator = AutosaveCoordinator(
       performSave: _performAutosaveWrite,
+      canSave: () => _canMutateProject,
       onError: (error, _) {
         debugPrint('Project autosave failed: $error');
       },
     );
     unawaited(_loadCloudSyncMode());
     _undoManager.mutationGate = _listenOnlyMutationGate;
+    _undoManager.canMutate = () => _canMutateProject;
     _undoManager.addListener(_handleUndoHistoryChanged);
 
     _classifier = InstrumentClassifier();
     _spleeterStemSeparator = SpleeterStemSeparator();
     // Warm model availability early so stem separation doesn't block on first tap.
-    unawaited(_spleeterStemSeparator.prewarm(includeSession: false));
+    if (_canMutateProject) unawaited(_spleeterStemSeparator.prewarm(includeSession: false));
     // _classifier.debugLog = (msg) {
     //   print('msg: $msg');
     //   ScaffoldMessenger.of(context).showSnackBar(
@@ -10194,13 +11384,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       projectId: _projectId,
       projectDir: _projectDir,
     );
-    _producerCollector.setEnabled(_producerDataMode);
+    _producerCollector.setEnabled(_producerDataMode && _canMutateProject && !SharedCloudCachePaths.isManaged(_projectDir));
     unawaited(
-      _producerTrainingUploadService
+      (_canMutateProject && !SharedCloudCachePaths.isManaged(_projectDir) ? _producerTrainingUploadService
           .drainPending(
             auth: _producerCaptureAuth,
             collector: _producerCollector,
-          )
+          ) : Future<void>.value())
           .catchError((Object _) {}),
     );
     final baseMagnitudePredictor = !kUseLearnedMagnitudePredictor
@@ -10351,6 +11541,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     _meters = MeterBus(numRows: 0);
     // _startMeterPolling();
 
+    _projectAccessPolicy.onInvalidated = _handleProjectAccessInvalidated;
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       await _startEditorSession();
     });
@@ -10377,6 +11568,20 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       });
     }
     try {
+      if (_projectAccessError != null) {
+        throw ProjectAccessDenied(_projectAccessError!);
+      }
+      // Entry flags gate new delivery. Retained verified Viewer caches must
+      // remain usable read-only in disabled builds and supported rollbacks.
+      await _projectAccessPolicy.validateProject(_projectDir);
+      if (_isSharedEditor || (_isViewOnly && SharedCloudCachePaths.isManaged(_projectDir))) {
+        _editorCacheRecord = await SharedCloudCacheStore(await ProjectManager.libraryDirectory())
+          .readFor(_projectDir, widget.projectAccess!.accountId);
+        _editorHasUnpublishedChanges = await _editorCacheRecord!.hasLocalChanges();
+        _editorPublicationNeedsRecovery = await OwnerCloudPublication.hasIntent(widget.projectAccess!.accountId, _editorCacheRecord!.verified.projectId);
+        if (_editorPublicationNeedsRecovery) _editorPublicationStatus = 'Cloud save needs confirmation · Recover save';
+      }
+      _projectAccessPolicy.requireCurrentSession();
       final bluetoothSession = await _bluetoothImplementationSessionResolverV2
           .loadSession();
       if (!mounted) return;
@@ -10413,6 +11618,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         }
       }
       if (!mounted) return;
+      _projectAccessPolicy.requireCurrentSession();
       startupStage = 'engine_initialization';
       var engineInitialised = false;
       while (true) {
@@ -10496,9 +11702,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         }
         await _refreshSystemSelectedRouteInfoV2();
       }
+      _projectAccessPolicy.requireCurrentSession();
       startupStage = 'editor_services';
       await _refreshPlatformCapabilities();
-      if (!_isBluetoothV2Session) {
+      if (!_isBluetoothV2Session && _canMutateProject) {
         await _refreshMicrophonePermissionState();
         await _maybePromptMicrophonePermissionOnDawEntry();
         await _loadInputDevicesFromJuce(scheduleRecordingPrewarm: true);
@@ -10514,12 +11721,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           '🎹 Live MIDI clip playback disabled for beta quality; using rendered MIDI WAV playback.',
         );
       }
-      if (_liveMidiEventPlaybackSupported) {
+      if (_liveMidiEventPlaybackSupported && _canMutateProject) {
         _startMidiDeviceConnectionPolling();
       }
       await _reloadRowsFromEngine();
       await _refreshProducerCaptureUiAllowlistAccess();
       await _sampleBrowserPreferencesFuture;
+      _projectAccessPolicy.requireCurrentSession();
       startupStage = 'project_load';
       projectLoadBegan = true;
       final projectLoaded = await _loadProjectIfAny();
@@ -10547,6 +11755,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         );
         return;
       }
+      _projectAccessPolicy.requireCurrentSession();
       final sessionReady = await _completeEditorSessionAfterProjectLoad(
         startupStage: startupStage,
         startupAttempt: startupAttempt,
@@ -10652,13 +11861,23 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         );
       }
     }
-    if (!_isBluetoothV2Session) {
+    if (!_isBluetoothV2Session && _canMutateProject) {
       _scheduleRecordingInputPrewarm(reason: 'projectLoaded');
     }
     if (!mounted) return false;
     _editorSessionReady = true;
+    if (_sharedAccessRefreshDeferred) {
+      _sharedAccessRefreshDeferred = false;
+      unawaited(_refreshSharedProjectAccess());
+    }
+    if (_isSharedEditor && (_editorHasUnpublishedChanges || _editorPublicationNeedsRecovery)) {
+      _editorAutoSave.changed();
+      _scheduleEditorAutoSave();
+    }
     setState(() => _isLoadingNextScreen = false);
-    if (!_usingCompatibilityAudio) {
+    // Loading a verified recipient bundle must not turn hydration/defaults
+    // into an Editor draft. Real mutations use the normal autosave boundary.
+    if (!_usingCompatibilityAudio && (!_isSharedEditor || _editorHasUnpublishedChanges)) {
       _scheduleProjectAutosave(debounce: const Duration(seconds: 3));
     }
     _trackSuccessfulProjectOpen();
@@ -10799,6 +12018,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   void _trackSuccessfulProjectOpen() {
     if (_successfulProjectOpenTracked || !_editorSessionReady) return;
     _successfulProjectOpenTracked = true;
+    if (widget.initialAction == null) {
+      unawaited(_recordRecentProjectOpen());
+    }
     unawaited(
       AnalyticsService.instance.trackScreen(
         AnalyticsScreenNames.projectEditor,
@@ -10815,11 +12037,45 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     );
   }
 
+  Future<void> _recordRecentProjectOpen() async {
+    final auth=context.read<AuthService>();
+    final generation=auth.sessionGeneration,account=auth.signedInUser?.userId;
+    final directory=_projectDir,localId=_projectId,opened=DateTime.now().toUtc();
+    final access=widget.projectAccess;
+    try {
+      final library=await ProjectManager.libraryDirectory();
+      final source=await ProjectManager.readProjectJson(directory);
+      if(!mounted || !_editorSessionReady || !_projectAccessPolicy.isValid ||
+          _projectDir.path!=directory.path || auth.sessionGeneration!=generation ||
+          auth.signedInUser?.userId!=account) { return; }
+      final cloud=(source['cloudProjectId'] ?? source['cloud_project_id'] ?? '').toString();
+      if(cloud.isNotEmpty && (account==null || account.isEmpty)) return;
+      final cloudAccount=access?.accountId ?? account;
+      final managed=SharedCloudCachePaths.isManaged(directory);
+      String kind=cloud.isEmpty ? (source['bundledDemoAssetPath']!=null ? 'demo' : 'local') : 'owner';
+      if(managed) {
+        if(access==null || access.accountId!=account || access.sessionGeneration!=generation) return;
+        final record=await SharedCloudCacheStore(library).readFor(directory,access.accountId);
+        kind=record.verified.accessSource=='link' ? 'link' : 'shared';
+      }
+      if(!mounted || auth.sessionGeneration!=generation || auth.signedInUser?.userId!=account) return;
+      await ProjectRecentHistory(library).recordOpened(RecentProjectReference(kind:kind,
+        localProjectId:localId,directory:p.normalize(directory.absolute.path),openedAt:opened,
+        accountId:cloud.isEmpty ? null : cloudAccount,cloudProjectId:cloud.isEmpty ? null : cloud,
+        groupId:cloud.isEmpty ? null : (source['cloudGroupId'] as String?)));
+    } catch (_) { /* Recent failures must not turn DAW startup into failure. */ }
+  }
+
   Future<void> _runInitialActionIfNeeded() async {
     if (_handledInitialAction || !mounted) return;
     final action = widget.initialAction;
     if (action == null) return;
     _handledInitialAction = true;
+
+    if (action == AudioEditorInitialAction.saveCopy) {
+      await _saveViewerCopy();
+      return;
+    }
 
     final nextFormat = action == AudioEditorInitialAction.exportMp3
         ? _ExportAudioFormat.mp3
@@ -13348,6 +14604,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _maybeShowDawOnboarding() async {
+    if (!_canMutateProject) return;
     if (!mounted ||
         widget.initialAction != null ||
         _kDawTutorialSequence.isEmpty) {
@@ -14042,6 +15299,17 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   @override
   void dispose() {
+    unawaited(
+      _closeAndUploadProducerSession(
+        'screen_dispose',
+        awaitUpload: true,
+      ).whenComplete(_producerTrainingUploadService.close),
+    );
+    _cancelSharedAccessRefresh();
+    _activeAccessRefresh?.dispose();
+    if (!_editorSnapshotPrepared) _editorPublicationOperation?.cancel();
+    _sharedFrozenOperation?.cancel();
+    _projectAccessPolicy.dispose();
     _manualNavigationIdleTimer?.cancel();
     _manualNavigationIdleTimer = null;
     if (kDawPerformanceMetricsEnabled) {
@@ -14069,12 +15337,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     }
     unawaited(_releaseAllDesktopMidiNotes());
     unawaited(_setIOSSystemGestureDeferral(false));
-    unawaited(
-      _closeAndUploadProducerSession(
-        'screen_dispose',
-        awaitUpload: true,
-      ).whenComplete(_producerTrainingUploadService.close),
-    );
     WidgetsBinding.instance.removeObserver(this);
     _undoManager.removeListener(_handleUndoHistoryChanged);
     _amplitudeSub?.cancel();
@@ -14173,7 +15435,15 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     _transportClock.dispose();
     _activePianoRollGridResolution.dispose();
     _timelineController.dispose();
-    unawaited(_shutdownAudioEngineV2Aware());
+    final shutdown = _engineHandedOffToCopy
+        ? Future<void>.value() : _shutdownAudioEngineV2Aware();
+    unawaited(shutdown.whenComplete(() async {
+      final workingDirectory = _viewerWorkingDirectory;
+      if (workingDirectory != null) {
+        final directory = await workingDirectory;
+        if (await directory.exists()) await directory.delete(recursive: true);
+      }
+    }));
     super.dispose();
   }
 
@@ -14190,6 +15460,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           // This editor must still close its own coordinator and engine.
         }
       }
+      try { await _sharedAccessReductionFuture; } catch (_) { /* Back retains the recovery error and working window. */ }
+      await _editorDraftPreservation;
       await _performAudioEngineShutdownV2Aware();
     })();
     _audioEngineShutdownFuture = shutdown;
@@ -14247,6 +15519,14 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    final wasForeground = _editorAutoForeground;
+    _editorAutoForeground = state == AppLifecycleState.resumed;
+    if (!_editorAutoForeground) {
+      _quiesceEditorAutoPreparation();
+    } else {
+      if (!wasForeground) unawaited(_refreshSharedProjectAccess());
+      _scheduleEditorAutoSave();
+    }
     if (defaultTargetPlatform == TargetPlatform.macOS &&
         (state == AppLifecycleState.inactive ||
             _isEditorBackgroundState(state))) {
@@ -14269,7 +15549,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         unawaited(_handleAndroidEditorResumed());
       } else if (_isEditorBackgroundState(state) ||
           (state == AppLifecycleState.inactive && !_isBluetoothV2Session)) {
-        _markProjectDirty(immediate: true);
+        if (_isSharedEditor) {
+          unawaited(_projectAutosaveCoordinator.flush());
+        } else {
+          _markProjectDirty(immediate: true);
+        }
         _scheduleCloudAutoSync(reason: 'background', immediate: true);
         _flushAndRequestLocalVersionSnapshot(
           reason: ProjectVersionReason.background,
@@ -14304,7 +15588,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         }
       } else if (_isEditorBackgroundState(state) ||
           (state == AppLifecycleState.inactive && !_isBluetoothV2Session)) {
-        _markProjectDirty(immediate: true);
+        if (_isSharedEditor) {
+          unawaited(_projectAutosaveCoordinator.flush());
+        } else {
+          _markProjectDirty(immediate: true);
+        }
         _scheduleCloudAutoSync(reason: 'background', immediate: true);
         _flushAndRequestLocalVersionSnapshot(
           reason: ProjectVersionReason.background,
@@ -15017,6 +16305,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     required bool allowlisted,
     required String username,
   }) {
+    if (!_allowProjectMutation()) return;
     final normalizedUsername = _normalizedProducerCaptureUsername(username);
     final shouldDisableUi = !allowlisted && _showProducerCaptureUi;
     final shouldDisableMode = !allowlisted && _producerDataMode;
@@ -15059,6 +16348,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _refreshProducerCaptureUiAllowlistAccess() async {
+    if (!_canMutateProject || SharedCloudCachePaths.isManaged(_projectDir)) return;
     final fallbackUsername = _fallbackProducerCaptureUsername();
     var resolvedUsername = fallbackUsername;
     var allowlisted = kDefaultProducerCaptureUsernameAllowlist.contains(
@@ -15160,7 +16450,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     ScaffoldMessenger.of(context).showSnackBar(
       buildAppSnackBar(
         content: Text(
-          'Project opened with ${_projectLoadIssues.length} recovery notice${_projectLoadIssues.length == 1 ? '' : 's'}. See Project Settings for details.',
+          audioEditorProjectOpeningNotice([
+            for (final issue in _projectLoadIssues) issue.title,
+          ]),
         ),
         duration: const Duration(seconds: 4),
       ),
@@ -15269,6 +16561,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         return false;
       }
       final json = compatibilityOpen.projectState;
+      _isBundledDemoProject=(json['bundledDemoAssetPath'] ?? '').toString().isNotEmpty;
       _usingCompatibilityAudio = compatibilityOpen.usingCompatibleAudio;
       _compatibilityAudioRequired =
           !_usingCompatibilityAudio && sourceInspect.needsPluginAudio;
@@ -15325,6 +16618,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         clearAutomation: true,
       );
       _projectName = (json["name"] ?? "Untitled Project") as String;
+      _cloudAccountId = (json['cloudAccountId'] ?? '').toString().trim();
+      _cloudGroupId = (json['cloudGroupId'] ?? '').toString().trim();
+      _cloudPublicationId = (json['cloudPublicationId'] ?? '').toString();
+      _cloudPublishedName = (json['cloudPublishedName'] ?? '').toString();
       _cloudProjectId =
           (json["cloudProjectId"] ?? json["cloud_project_id"] ?? '')
               .toString()
@@ -15385,7 +16682,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       _showProducerCaptureUi =
           _canShowProducerCaptureUiSetting && savedProducerCaptureUi;
       _desktopKeyboardMidiEnabled =
-          PlatformCapabilities.current.isDesktop &&
+          _canMutateProject && PlatformCapabilities.current.isDesktop &&
           ((uiSettings?["desktopKeyboardMidiEnabled"] as bool?) ?? false);
       unawaited(
         JuceAudioEngine.setDesktopKeyboardMidiForwardingEnabled(
@@ -15696,6 +16993,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               await ensureTrackRowReady(rowIndex);
               final beforeCount = _audioTracks.length;
               await _addMidiTrack(
+                // Reuse the saved identity for a missing MIDI render. A fresh
+                // timestamped placeholder on every open looks like an edit.
+                // Protected listening keeps its existing private render target.
+                renderedFile: !_usesSessionListening && fileName.isNotEmpty
+                    ? audioFile
+                    : null,
                 instrumentId: instrumentId,
                 instrumentName: instrumentName,
                 instrumentParams: instrumentParams.isNotEmpty
@@ -16129,6 +17432,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       _listenOnlyBaselineUndoDepth = _undoManager.undoDepth;
       _listenOnlyInMemoryDirty = false;
       _loadedOnce = true;
+      unawaited(_checkSharedFrozenRecovery());
       setState(() {});
       projectLoadedSuccessfully = true;
       _loadedProjectTrackCount = ProjectManager.extractTrackCount(json);
@@ -16173,6 +17477,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   void _queueCompatibilityAudioOpenNotice() {
+    if (_isViewOnly) return;
     if (_compatibilityOpenNoticeQueued) return;
     _compatibilityOpenNoticeQueued = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -16183,7 +17488,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           title: L10n.translate(context, 'Listen only'),
           message: L10n.translate(
             context,
-            'You can play this mix. Editing needs a Frozen mix copy.',
+            _isSharedEditor
+                ? 'You can play this mix. Use Save a copy to edit a rendered copy on this device.'
+                : 'You can play this mix. Editing needs a Frozen mix copy.',
           ),
           icon: Icons.graphic_eq_rounded,
         ),
@@ -16386,6 +17693,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<bool> _promoteCompatibilityAudioIntoCurrentProject() async {
+    if (!_allowProjectMutation()) return false;
     final promoted =
         await ProjectCompatibilityService.promoteAudioForEditedCopy(
           sourceProjectDir: _projectDir,
@@ -16411,6 +17719,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   /// On failure the half-made copy is removed and the editor stays on the
   /// listen-only original.
   Future<bool> _forkCompatibilityProjectForEdits() async {
+    if (_isSharedEditor) return false;
+    if (!_allowProjectMutation()) return false;
     if (!_usingCompatibilityAudio || _compatibilityForkInFlight) return false;
     _compatibilityForkInFlight = true;
     Directory? copyDir;
@@ -16435,7 +17745,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         forkJson: forkJson,
       );
       ProjectManager.stripCloudSyncMetadata(forkJson);
-      await ProjectManager.writeProjectJson(oldProjectDir, originalJson);
+      await ProjectManager.writeProjectJson(oldProjectDir, originalJson, requireWrite: _requireProjectSourceWrite);
       await ProjectManager.writeProjectJson(forkDir, forkJson);
       await _remapCompatibilityForkAudioPaths(
         oldProjectDir: oldProjectDir,
@@ -16457,6 +17767,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       _mixKind = ProjectManager.mixKindFrozen;
       _forkedFromProjectId = originalProjectId;
       _sourceRequiresUnhostedPlugins = false;
+      _cloudAccountId = '';
+      _cloudGroupId = '';
       _cloudProjectId = '';
       _cloudWorkspaceId = '';
       _cloudOrganizationId = '';
@@ -16745,6 +18057,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     bool clearPendingEvents = true,
     bool force = false,
   }) async {
+    if (!_allowProjectMutation()) return false;
     if (!_liveMidiEventPlaybackSupported) return false;
     final safeClipId = clipId < 0 ? -1 : clipId;
     if (!force && _lastLiveMidiInputTargetClipId == safeClipId) {
@@ -16765,6 +18078,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _syncLiveMidiInputTargetClip() async {
+    if (!_allowProjectMutation()) return;
     if (!_liveMidiEventPlaybackSupported || _isMidiClipRecording) return;
     final row = resolveSelectedInstrumentLaneRecordingRow(
       rows: _rows,
@@ -16854,9 +18168,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     Duration debounce = const Duration(seconds: 1),
     bool immediate = false,
   }) {
+    if (!_allowProjectMutation()) return;
     if (!_loadedOnce || !_editorSessionReady) return;
     if (_isProjectLoading) return;
     _projectAutosaveCoordinator.markDirty();
+    if (_isSharedEditor) { _editorHasUnpublishedChanges = true; _editorDraftGeneration++; }
     if (immediate) {
       unawaited(_projectAutosaveCoordinator.flush());
       return;
@@ -16867,7 +18183,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   void _scheduleProjectAutosave({
     Duration debounce = const Duration(seconds: 1),
   }) {
+    if (!_allowProjectMutation()) return;
     if (!_loadedOnce || !_editorSessionReady || _isProjectLoading) return;
+    if (_isSharedEditor) _editorDraftGeneration++;
     if (_usingCompatibilityAudio) {
       _listenOnlyInMemoryDirty = true;
       unawaited(_scheduleListenOnlyEditAutosave(debounce: debounce));
@@ -16884,12 +18202,14 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   bool _listenOnlyMutationGate(EditorUndoAction action) {
+    if (!_allowProjectMutation()) return false;
     if (!_usingCompatibilityAudio) return true;
     unawaited(_confirmFrozenMixCopyForEditsAndReplay());
     return false;
   }
 
   Future<void> _confirmFrozenMixCopyForEditsAndReplay() async {
+    if (!_allowProjectMutation()) return;
     // Called unawaited from the mutation gate: nothing may escape.
     try {
       final allowed = await _confirmFrozenMixCopyForEdits();
@@ -16910,6 +18230,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   Future<void> _scheduleListenOnlyEditAutosave({
     required Duration debounce,
   }) async {
+    if (!_allowProjectMutation()) return;
     // Called unawaited from _markProjectDirty: nothing may escape.
     try {
       final allowed = await _confirmFrozenMixCopyForEdits();
@@ -16939,6 +18260,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<bool> _promptFrozenMixCopyForEdits() async {
+    if (!_allowProjectMutation()) return false;
     if (!_usingCompatibilityAudio) return true;
     if (!mounted) return false;
     final confirmed = await showAppConfirmDialog(
@@ -17034,8 +18356,18 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _loadCloudSyncMode() async {
-    final mode = await CloudSyncPreferences.loadMode();
-    _cloudSyncMode = mode;
+    try {
+      final mode = await CloudSyncPreferences.loadMode();
+      if (!mounted || _cloudSyncModeSaving) return;
+      _cloudSyncMode = mode;
+      _cloudSyncModeLoaded = true;
+      _scheduleEditorAutoSave();
+      if (_isSharedEditor) setState(() {});
+    } catch (_) {
+      if (mounted && _isSharedEditor) { setState(() {
+        _editorPublicationStatus = 'Cloud save mode unavailable · Device draft kept';
+      }); }
+    }
   }
 
   bool get _cloudProjectsFeatureEnabled {
@@ -17047,6 +18379,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   bool _cloudAutoSyncTargetIsWritable() {
+    if (_isSharedEditor || SharedCloudCachePaths.isManaged(_projectDir)) return false;
+    if (_cloudGroupId.isNotEmpty) {
+      return
+      (widget.cloudProjectService?.ownerUploadsEnabled ?? AppApiConfig.cloudProjectUploadSessionsEnabled) &&
+      _projectAccessPolicy.context?.role != DawProjectRole.editor &&
+      !SharedCloudCachePaths.isManaged(_projectDir);
+    }
     final cloudProjectId = _cloudProjectId.trim();
     final cloudWorkspaceId = _cloudWorkspaceId.trim();
     if (cloudProjectId.isEmpty && cloudWorkspaceId.isEmpty) return true;
@@ -17055,7 +18394,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       if (cloudProjectId.isNotEmpty) {
         for (final project in entitlement.effectiveCloudProjects) {
           if (project.projectId != cloudProjectId) continue;
-          return project.canWrite;
+          return !project.isGrouped && project.canWrite;
         }
       }
       if (cloudWorkspaceId.isNotEmpty) {
@@ -17080,7 +18419,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if (!_loadedOnce || !_editorSessionReady || _isProjectLoading) {
       return false;
     }
-    if (_mixKind == ProjectManager.mixKindFrozen) return false;
+    if (_mixKind == ProjectManager.mixKindFrozen && _cloudGroupId.isEmpty) return false;
     if (_sourceRequiresUnhostedPlugins) return false;
     // Compatibility renders take a live graph snapshot. Do not start that
     // work in the middle of transport playback. The autosave remains dirty
@@ -17107,11 +18446,16 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   /// start of [_runCloudAutoSync]; subsequent checks only guard mutable editor
   /// conditions that can make packaging unsafe.
   bool _canContinueCloudAutoSync() {
+    if (_cloudGroupId.isNotEmpty &&
+        (!(widget.cloudProjectService?.ownerUploadsEnabled ?? AppApiConfig.cloudProjectUploadSessionsEnabled) ||
+          _projectAccessPolicy.context?.role == DawProjectRole.editor || SharedCloudCachePaths.isManaged(_projectDir))) {
+      return false;
+    }
     if (_usingCompatibilityAudio) return false;
     if (!_loadedOnce || !_editorSessionReady || _isProjectLoading) {
       return false;
     }
-    if (_mixKind == ProjectManager.mixKindFrozen) return false;
+    if (_mixKind == ProjectManager.mixKindFrozen && _cloudGroupId.isEmpty) return false;
     if (_sourceRequiresUnhostedPlugins) return false;
     if (_isPlaying) return false;
     if (_isRecording ||
@@ -17174,6 +18518,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     Duration debounce = const Duration(seconds: 60),
     bool immediate = false,
   }) {
+    if (_isSharedEditor) { _scheduleEditorAutoSave(); return; }
+    if (SharedCloudCachePaths.isManaged(_projectDir)) return;
+    if (!_allowProjectMutation()) return;
     _cloudAutoSyncDirty = true;
     _resumeCloudAutoSyncIfEnvironmentChanged();
     // Saving while transport is running deliberately defers the expensive
@@ -17197,7 +18544,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     });
   }
 
-  void _requestCloudAutoSyncNow(String reason) {
+  Future<void> _requestCloudAutoSyncNow(String reason) async {
+    if (_isSharedEditor || SharedCloudCachePaths.isManaged(_projectDir)) return;
+    if (!_allowProjectMutation()) return;
     _cloudAutoSyncDirty = true;
     // Manual saves and explicit compatibility preparation are deliberate
     // requests, so allow one new attempt after a plan, quota, or permission
@@ -17207,7 +18556,17 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if (!_canAttemptAutoCloudSync()) return;
     _cloudAutoSyncTimer?.cancel();
     _cloudAutoSyncTimer = null;
-    unawaited(_runCloudAutoSync(reason: reason));
+    final prepared = Completer<void>();
+    void finishPreparation() {
+      if (!prepared.isCompleted) prepared.complete();
+    }
+    unawaited(_runCloudAutoSync(reason: reason, onPrepared: finishPreparation)
+        .then<void>((_) => finishPreparation(), onError: (Object error, StackTrace stack) {
+          _cloudAutoSyncDirty = true;
+          finishPreparation();
+          debugPrint('Cloud save preparation failed; local work is kept.');
+        }));
+    await prepared.future;
   }
 
   bool _isCloudAutoSyncNonRetryable(Object error) {
@@ -17223,6 +18582,15 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   /// A revision-only difference is rebased when the canonical source inside
   /// the current cloud bundle is identical to this local source.
   Future<bool> _hasCurrentCloudRevisionForAutoSync(AuthService auth) async {
+    if (!_allowProjectMutation()) return false;
+    if (_cloudGroupId.isNotEmpty) {
+      return
+      (widget.cloudProjectService?.ownerUploadsEnabled ?? AppApiConfig.cloudProjectUploadSessionsEnabled) &&
+      _projectAccessPolicy.context?.role != DawProjectRole.editor &&
+      !SharedCloudCachePaths.isManaged(_projectDir);
+    }
+    final currentSource = await ProjectManager.readProjectJson(_projectDir);
+    if ((currentSource['cloudGroupId'] ?? '').toString().isNotEmpty) return false;
     final cloudProjectId = _cloudProjectId.trim();
     if (cloudProjectId.isEmpty) return true;
 
@@ -17236,6 +18604,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           break;
         }
       }
+      if (remote?.isGrouped ?? false) return false;
       // A locally remembered cloud ID that is absent from a successful cloud
       // listing is stale. Clear it before upload so the service can create or
       // reactivate the deterministic personal project for this local project
@@ -17249,7 +18618,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         _cloudAutoSyncConflict = false;
         final localProject = await ProjectManager.readProjectJson(_projectDir);
         ProjectManager.stripCloudSyncMetadata(localProject);
-        await ProjectManager.writeProjectJson(_projectDir, localProject);
+        await ProjectManager.writeProjectJson(_projectDir, localProject, requireWrite: _requireProjectSourceWrite);
         debugPrint(
           'Cloud auto sync detached a stale local cloud link and will '
           'publish a fresh personal project.',
@@ -17346,17 +18715,97 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     return Duration(minutes: minutes);
   }
 
-  Future<void> _runCloudAutoSync({required String reason}) async {
+  Future<void> _runOwnerPublication(AuthService auth,String reason, {VoidCallback? onPrepared}) async {
+    _cloudAutoSyncInFlight = true;
+    _cloudAutoSyncDirty = false;
+    final service = widget.cloudProjectService ?? CloudProjectService();
+    final cloudId = _cloudProjectId;
+    final directory = _projectDir;
+    final prepared=Completer<void>();
+    _ownerPublicationPreparing=prepared;
+    try {
+      final publisher=OwnerCloudPublication(service);
+      var result = await publisher.publish(auth:auth,directory:directory,
+        cloudProjectId:cloudId,flush:() async {
+          await _projectAutosaveCoordinator.flush();
+          if (!_canContinueCloudAutoSync()) throw const CloudSharingException('LOCAL_WORK_CHANGED','Cloud save deferred until playback or recording stops.');
+        },onlyIfChanged:true,onPrepared:() {
+          if (!prepared.isCompleted) prepared.complete();
+          onPrepared?.call();
+        });
+      // One follow-up captures already-saved edits from the newly acknowledged
+      // base. It can finish after Back without consulting a disposed screen.
+      if (result?.metadataRecovered == true && result!.hasLocalChanges &&
+          (!mounted || _canContinueCloudAutoSync())) {
+        result=await publisher.publish(auth:auth,directory:directory,cloudProjectId:cloudId,onlyIfChanged:true);
+      }
+      if (result != null && result.metadataRecovered) {
+        final json = await ProjectManager.readProjectJson(directory);
+        // No callbacks into a disposed editor; write guards preserve receipt
+        // metadata for any already-queued local save.
+        if (mounted && _projectDir.path == directory.path && _cloudProjectId == cloudId) {
+          _cloudAccountId=(json['cloudAccountId'] ?? '').toString();
+          _cloudGroupId=(json['cloudGroupId'] ?? '').toString();
+          _cloudPublicationId=(json['cloudPublicationId'] ?? '').toString();
+          _cloudPublishedName=(json['cloudPublishedName'] ?? '').toString();
+          _cloudDocumentRevision=json['cloudDocumentRevision'];
+          _cloudSourceFingerprint=(json['cloudChangeFingerprint'] ?? '').toString();
+          _cloudSyncedAt=(json['cloudSyncedAt'] ?? '').toString();
+          _cloudAutoSyncDirty = _cloudAutoSyncDirty || result.hasLocalChanges;
+        }
+        ProjectManager.notifyProjectLibraryChanged();
+      } else if (result != null) {
+        _cloudAutoSyncDirty=true;
+        _cloudAutoSyncPausedAfterTerminalFailure=true;
+        if (mounted) _showSmallNotice('Published; local sync metadata needs recovery.');
+      }
+      _cloudAutoSyncFailureCount=0;
+    } catch (e) {
+      _cloudAutoSyncDirty=true;
+      final code = e is CloudSharingException ? e.code : '';
+      _cloudAutoSyncConflict = code == 'REVISION_CONFLICT';
+      _cloudAutoSyncPausedAfterTerminalFailure = _cloudAutoSyncConflict ||
+        {'OWNER_REQUIRED','PUBLICATION_DISABLED','ACCOUNTING_NOT_READY','UNSUPPORTED_PROJECT','QUOTA_EXCEEDED','STORAGE_QUOTA_EXCEEDED','PROJECT_QUOTA_EXCEEDED','CLOUD_CAPABILITY_REQUIRED','INTENT_RECOVERY_REQUIRED'}.contains(code);
+      _cloudAutoSyncFailureCount=math.min(4,_cloudAutoSyncFailureCount+1);
+      _cloudAutoSyncBackoffUntil=DateTime.now().add(_nextCloudAutoSyncBackoff());
+      if (mounted) _showSmallNotice(e is CloudSharingException ? e.message : 'Cloud save could not be confirmed. Your work is kept.');
+    } finally {
+      if (!prepared.isCompleted) prepared.complete();
+      if (identical(_ownerPublicationPreparing,prepared)) _ownerPublicationPreparing=null;
+      if (widget.cloudProjectService == null) service.close();
+      _cloudAutoSyncInFlight=false;
+      if (mounted && _cloudAutoSyncDirty && _canAttemptAutoCloudSync()) {
+        _scheduleCloudAutoSync(reason:'pending-owner-save',immediate:true);
+      }
+    }
+  }
+
+  Future<void> _runCloudAutoSync({required String reason, VoidCallback? onPrepared}) async {
+    if (_isSharedEditor) {
+      if (_canAttemptEditorAutoSave && !_editorPublicationInFlight && _editorAutoSave.dirty) {
+        await _saveEditorToCloud(automatic: true);
+      }
+      return;
+    }
+    if (!_allowProjectMutation()) return;
     if (!_cloudAutoSyncDirty || !_canAttemptAutoCloudSync()) return;
     if (_cloudAutoSyncInFlight) return;
 
     final auth = context.read<AuthService>();
     final entitlement = context.read<EntitlementService>();
-    if (!auth.isSignedIn ||
-        !entitlement.areCloudProjectsEnabled ||
-        !entitlement.canUseCapability(SubscriptionCapability.cloudProjects)) {
+    if (!auth.isSignedIn || !entitlement.areCloudProjectsEnabled) return;
+    if (_cloudProjectId.isEmpty && await OwnerCloudPublication.hasCreationIntentFor(_projectDir)) {
+      // Only an explicit Prepare/Retry may initiate the first publication.
+      _cloudAutoSyncDirty=true;
       return;
     }
+    final ownerProtocol = _cloudGroupId.isNotEmpty ||
+        (_cloudProjectId.isNotEmpty && await OwnerCloudPublication.hasAnyIntent(_cloudProjectId));
+    if (ownerProtocol) {
+      await _runOwnerPublication(auth, reason, onPrepared: onPrepared);
+      return;
+    }
+    if (!entitlement.canUseCapability(SubscriptionCapability.cloudProjects)) return;
 
     final syncActivityId = _cloudProjectId.trim().isNotEmpty
         ? _cloudProjectId.trim()
@@ -17365,7 +18814,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     _cloudAutoSyncInFlight = true;
     _cloudAutoSyncDirty = false;
     Duration? retryDelay;
+    CloudDownloadOperation? legacyOperation;
+    final directory = _projectDir;
     try {
+      final operation = CloudDownloadOperation(auth);
+      legacyOperation = operation;
       await _projectAutosaveCoordinator.flush();
       if (!_canContinueCloudAutoSync()) {
         _cloudAutoSyncDirty = true;
@@ -17378,7 +18831,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           ProjectCompatibilityService.cloudChangeFingerprint(
             sourceBeforePublish,
           );
-      if (_cloudSourceFingerprint == sourceFingerprintBeforePreparation) {
+      if (_cloudSourceFingerprint == sourceFingerprintBeforePreparation &&
+          (_cloudPublishedName.isEmpty || _cloudPublishedName == sourceBeforePublish['name'])) {
         return;
       }
       if (!await _hasCurrentCloudRevisionForAutoSync(auth)) return;
@@ -17401,7 +18855,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       _projectId = projectId;
 
       final bundlePath = await ProjectBundle.exportMixroomBundle(
-        projectDir: _projectDir,
+        projectDir: directory,
         audioMode: BundleAudioMode.flacLossless,
         requireCurrentCompatibility: false,
       );
@@ -17409,6 +18863,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       if (!await bundleFile.exists() || await bundleFile.length() <= 0) {
         return;
       }
+      if (sourceFingerprint != ProjectCompatibilityService.cloudChangeFingerprint(
+          await ProjectManager.readProjectJson(directory))) {
+        throw const CloudSharingException('LOCAL_WORK_CHANGED',
+            'The source changed while preparing the copy. Please retry.');
+      }
+      operation.check();
+      onPrepared?.call();
 
       final service = CloudProjectService();
       try {
@@ -17439,11 +18900,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             }
           }
         }
+        operation.check();
         final result = await service.uploadBundle(
           auth: auth,
           bundleFile: bundleFile,
           projectId: projectId,
-          name: _projectName,
+          name: sourceForPublish['name'] as String,
           cloudProjectId: cloudProjectId,
           workspaceId: uploadWorkspaceId.isEmpty ? null : uploadWorkspaceId,
           organizationId: uploadOrganizationId.isEmpty
@@ -17451,36 +18913,27 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               : uploadOrganizationId,
           expectedRevision: _cloudDocumentRevision,
         );
-        final syncedAt = DateTime.now().toUtc().toIso8601String();
-        _cloudProjectId = result.project.projectId;
-        _cloudWorkspaceId = result.project.workspaceId.trim();
-        _cloudOrganizationId = result.project.organizationId.trim();
-        _cloudDocumentRevision = result.project.documentRevision;
-        _cloudSyncedAt = syncedAt;
-        _cloudSourceFingerprint = sourceFingerprint;
+        operation.check();
+        await acknowledgeLegacyCloudUpload(directory: directory,
+            snapshot: sourceForPublish, publication: result.project,
+            operation: operation);
+        operation.check();
+        final acknowledged = await ProjectManager.readProjectJson(directory);
+        operation.check();
+        _cloudProjectId = (acknowledged['cloudProjectId'] ?? '').toString();
+        _cloudAccountId = operation.accountId;
+        _cloudWorkspaceId = (acknowledged['cloudWorkspaceId'] ?? '').toString();
+        _cloudOrganizationId = (acknowledged['cloudOrganizationId'] ?? '').toString();
+        _cloudDocumentRevision = acknowledged['cloudDocumentRevision'];
+        _cloudSyncedAt = (acknowledged['cloudSyncedAt'] ?? '').toString();
+        _cloudSourceFingerprint = (acknowledged['cloudChangeFingerprint'] ?? '').toString();
+        _cloudPublishedName = (acknowledged['cloudPublishedName'] ?? '').toString();
         _cloudAutoSyncFailureCount = 0;
         _cloudAutoSyncBackoffUntil = null;
         _cloudAutoSyncConflict = false;
         _cloudAutoSyncPausedAfterTerminalFailure = false;
         _cloudAutoSyncTerminalFailureEnvironment = '';
 
-        final json = await ProjectManager.readProjectJson(_projectDir);
-        json['cloudProjectId'] = _cloudProjectId;
-        if (_cloudWorkspaceId.isNotEmpty) {
-          json['cloudWorkspaceId'] = _cloudWorkspaceId;
-        } else {
-          json.remove('cloudWorkspaceId');
-        }
-        if (_cloudOrganizationId.isNotEmpty) {
-          json['cloudOrganizationId'] = _cloudOrganizationId;
-        } else {
-          json.remove('cloudOrganizationId');
-        }
-        json['cloudDocumentRevision'] = _cloudDocumentRevision;
-        json['cloudSyncedAt'] = _cloudSyncedAt;
-        json['cloudChangeFingerprint'] = _cloudSourceFingerprint;
-        json.remove('cloudSourceFingerprint');
-        await ProjectManager.writeProjectJson(_projectDir, json);
         ProjectManager.notifyProjectLibraryChanged();
       } finally {
         service.close();
@@ -17509,14 +18962,15 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       }
       debugPrint('Cloud auto sync skipped after $reason: $error');
     } finally {
+      legacyOperation?.dispose();
       _cloudAutoSyncInFlight = false;
-      if (retryDelay != null && _canAttemptAutoCloudSync()) {
+      if (mounted && retryDelay != null && _canAttemptAutoCloudSync()) {
         _cloudAutoSyncTimer?.cancel();
         _cloudAutoSyncTimer = Timer(retryDelay, () {
           _cloudAutoSyncTimer = null;
           unawaited(_runCloudAutoSync(reason: 'retry'));
         });
-      } else if (_cloudAutoSyncDirty && _canAttemptAutoCloudSync()) {
+      } else if (mounted && _cloudAutoSyncDirty && _canAttemptAutoCloudSync()) {
         // Do not lose an edit made while the preceding upload was in flight.
         // The follow-up run re-reads the canonical source before publishing.
         _cloudAutoSyncTimer?.cancel();
@@ -17531,13 +18985,24 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   Future<void> _ensureCompatibilityAudioForPublish({
     ValueChanged<double>? onProgress,
+    VoidCallback? requireCurrent,
   }) async {
+    void check() {
+      requireCurrent?.call();
+      _requireProjectSourceWrite();
+    }
+    if (!_allowProjectMutation()) return;
+    check();
     if (!_platformCapabilities.externalPluginHosting) return;
     final inFlight = _compatibilityRenderInFlight;
     if (inFlight != null) {
-      return inFlight;
+      await inFlight;
+      check();
+      return;
     }
 
+    Directory? stagedAudioRoot;
+    final sharedEditor = _isSharedEditor;
     final task = () async {
       onProgress?.call(0.03);
       final source = await ProjectManager.readProjectJson(_projectDir);
@@ -17549,7 +19014,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       }
       final prefs = await SharedPreferences.getInstance();
       const noticeKey = 'third_party_plugin_audio_notice_seen_v1';
-      if (prefs.getBool(noticeKey) != true) {
+      if (requireCurrent == null && prefs.getBool(noticeKey) != true) {
         await prefs.setBool(noticeKey, true);
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -17562,11 +19027,16 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         }
       }
 
+      check();
       await _prepareNativeEngineStateForExport((_) {});
       onProgress?.call(0.08);
       final clipSnapshotJson = _buildNativeExportClipSnapshotJson();
-      await ProjectCompatibilityService.audioDirectoryFor(_projectDir)
-          .create(recursive: true);
+      check();
+      if (sharedEditor || requireCurrent != null) {
+        stagedAudioRoot = await _projectDir.parent.createTemp('.compatibility_stage_');
+      }
+      final renderRoot = stagedAudioRoot ?? _projectDir;
+      await ProjectCompatibilityService.audioDirectoryFor(renderRoot).create(recursive: true);
       final existingManifest = await ProjectCompatibilityService.readManifest(
         _projectDir,
       );
@@ -17694,14 +19164,16 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             .fold<double>(double.infinity, math.min);
         if (!boundaryStartSeconds.isFinite) return;
         final fileName = 'compatibility/audio/$outputName.wav';
-        final output = File(p.join(_projectDir.path, fileName));
+        final output = File(p.join(renderRoot.path, fileName));
         // AudioFormatWriter overwrites an existing WAV but does not guarantee
         // truncation when the replacement is shorter. Start from a fresh file
         // so a compatibility artifact cannot retain stale audio or an invalid
         // trailing data chunk from an earlier render.
         if (await output.exists()) {
+          check();
           await output.delete();
         }
+        check();
         final rendered = await renderWithProgress(
           () => JuceAudioEngine.exportMix(
             output.path,
@@ -17805,10 +19277,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       }
       if (masterDependencies.isNotEmpty) {
         referenceMix = 'compatibility/audio/original_mix_reference.wav';
-        final reference = File(p.join(_projectDir.path, referenceMix));
+        final reference = File(p.join(renderRoot.path, referenceMix));
         if (await reference.exists()) {
+          check();
           await reference.delete();
         }
+        check();
         final rendered = await renderWithProgress(
           () => JuceAudioEngine.exportMix(
             reference.path,
@@ -17840,7 +19314,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         throw StateError('Could not render every third-party plugin path.');
       }
       await ProjectCompatibilityService.writeCompatibleCopy(
+        requireWrite: check,
         projectDir: _projectDir,
+        stagedAudioRoot: stagedAudioRoot,
         sourceProject: source,
         artifacts: artifacts,
         referenceMixFileName: referenceMix,
@@ -17851,6 +19327,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     try {
       await task;
     } finally {
+      if (stagedAudioRoot != null && await stagedAudioRoot!.exists()) {
+        await stagedAudioRoot!.delete(recursive: true);
+      }
       if (identical(_compatibilityRenderInFlight, task)) {
         _compatibilityRenderInFlight = null;
       }
@@ -17886,6 +19365,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _prepareCompatibilityAudioManually() async {
+    if (!_allowProjectMutation()) return;
     if (_compatibilityPreparationActive || _usingCompatibilityAudio) return;
     if (_isPlaying ||
         _isRecording ||
@@ -17911,11 +19391,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       // Let the settings card paint its progress state before any native
       // snapshot or plug-in work begins.
       await WidgetsBinding.instance.endOfFrame;
+      _requireProjectSourceWrite();
       await _projectAutosaveCoordinator.flush();
       // Persist every hosted instrument's current state before reading the
       // canonical source and constructing the offline export snapshot. The
       // ordinary autosave path captures only the active MIDI instrument.
       await _refreshHostedInstrumentStatesForPersistence();
+      _requireProjectSourceWrite();
       _projectAutosaveCoordinator.markDirty();
       await _projectAutosaveCoordinator.flush();
       await _ensureCompatibilityAudioForPublish(
@@ -17928,6 +19410,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           });
         },
       );
+      _requireProjectSourceWrite();
       await _refreshCompatibilityAudioStatus();
       if (!_compatibilityAudioCurrent) {
         throw StateError(
@@ -17937,8 +19420,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       // A source-only cloud autosave may already have published this exact
       // project revision. Force one follow-up upload to add the newly prepared
       // portable audio without requiring another edit.
-      _cloudSourceFingerprint = '';
-      _requestCloudAutoSyncNow('compatible-version-ready');
+      if (!_isSharedEditor) {
+        _cloudSourceFingerprint = '';
+        _requestCloudAutoSyncNow('compatible-version-ready');
+      }
       if (mounted) {
         showAppSnackBar(
           context,
@@ -17968,6 +19453,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         _compatibilityPreparationActive = false;
         _compatibilityPreparationProgress = 0.0;
       }
+      _scheduleEditorAutoSave();
     }
   }
 
@@ -18189,6 +19675,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _retryDesktopPluginRestoreFromSavedSnapshots() async {
+    if (!_allowProjectMutation()) return;
     if (!mounted ||
         !PlatformCapabilities.current.isDesktop ||
         !_platformCapabilities.externalPluginHosting) {
@@ -18588,8 +20075,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     );
   }
 
-  Future<Map<String, dynamic>> _buildProjectJsonSnapshot() async {
-    _migrateAutomationClipsToLanePoints();
+  Future<Map<String, dynamic>> _buildProjectJsonSnapshot({bool migrateAutomation = true}) async {
+    if (migrateAutomation && _canMutateProject) { _migrateAutomationClipsToLanePoints(); }
     final now = DateTime.now().millisecondsSinceEpoch;
     final rowsForSave = await _rowsWithMidiInstrumentMetadataForSave();
     final rowsJson = rowsForSave
@@ -18777,6 +20264,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         "loopEndMs": _loopEndMs,
       },
     };
+    if (_cloudPublicationId.isNotEmpty) json['cloudPublicationId'] = _cloudPublicationId;
+    if (_cloudPublishedName.isNotEmpty) json['cloudPublishedName'] = _cloudPublishedName;
+    if (_cloudAccountId.isNotEmpty) json['cloudAccountId'] = _cloudAccountId;
+    if (_cloudGroupId.isNotEmpty) json['cloudGroupId'] = _cloudGroupId;
     if (_cloudProjectId.isNotEmpty) {
       json["cloudProjectId"] = _cloudProjectId;
     }
@@ -18817,6 +20308,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _performAutosaveWrite() async {
+    if (!_allowProjectMutation()) return;
     if (!_loadedOnce || !_editorSessionReady) {
       debugPrint('Skipping autosave because the editor is not ready.');
       return;
@@ -18848,6 +20340,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       minInterval: ProjectVersionStore.defaultPeriodicInterval,
     );
     await _persistUndoHistory();
+    await _refreshEditorDeviceDraftStatus();
   }
 
   void _attachPersistedUndoHistoryToProjectJson(Map<String, dynamic> json) {
@@ -18885,9 +20378,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _persistUndoHistory() async {
+    if (!_allowProjectMutation()) return;
     try {
       await _projectUndoHistoryStore.save(
         projectDir: _projectDir,
+        requireWrite: _requireProjectSourceWrite,
         undo: _undoManager.persistableUndoRecords,
         redo: _undoManager.persistableRedoRecords,
         maxEntries: _undoManager.maxHistory,
@@ -20256,6 +21751,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
     final clip = _audioTracks[index];
     await _requireNativeClipRemoval(<int>[clip.engineClipId]);
+    _requireProjectSourceWrite();
     clip.audioStartTimer?.cancel();
     if (_activeMidiClipEngineId == clip.engineClipId) {
       _closeMidiClipEditor();
@@ -20273,6 +21769,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _setRowGainLive(int row, double gain) async {
+    if (!_allowProjectMutation()) return;
     if (!_isValidRowIndex(row)) return;
     final group = _trackGroupForLeadRowIndex(row);
     if (group != null) {
@@ -20289,6 +21786,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     double newGain, {
     String source = 'row_gain',
   }) async {
+    if (!_allowProjectMutation()) return;
     if (!_isValidRowIndex(row)) return;
     final safeOldGain = oldGain.clamp(_kGainUiMin, _kGainUiMax).toDouble();
     final safeNewGain = newGain.clamp(_kGainUiMin, _kGainUiMax).toDouble();
@@ -20404,6 +21902,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     double newPan, {
     String source = 'row_pan',
   }) async {
+    if (!_allowProjectMutation()) return;
     if (!_isValidRowIndex(row)) return;
     final safeOldPan = oldPan.clamp(0.0, 1.0).toDouble();
     final safeNewPan = newPan.clamp(0.0, 1.0).toDouble();
@@ -20577,6 +22076,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     required ProjectVersionReason reason,
     required Duration minInterval,
   }) {
+    if (!_allowProjectMutation() || !_projectAccessPolicy.canReadHistory) return;
     if (!_loadedOnce || !_editorSessionReady || _isProjectLoading) return;
     if (_usingCompatibilityAudio) return;
     if (_localVersionSnapshotInFlight) return;
@@ -20586,6 +22086,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         if (!await ProjectVersionPreferences.isEnabled()) return;
         await _projectVersionStore.maybeCreateSnapshot(
           projectDir: _projectDir,
+          requireWrite: _requireProjectSourceWrite,
           reason: reason,
           minInterval: minInterval,
         );
@@ -20601,6 +22102,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     required ProjectVersionReason reason,
     required Duration minInterval,
   }) {
+    if (!_allowProjectMutation() || !_projectAccessPolicy.canReadHistory) return;
     if (!_loadedOnce || !_editorSessionReady || _isProjectLoading) return;
     if (_usingCompatibilityAudio) return;
     if (_localVersionSnapshotInFlight) return;
@@ -20611,6 +22113,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         await _projectAutosaveCoordinator.flush();
         await _projectVersionStore.maybeCreateSnapshot(
           projectDir: _projectDir,
+          requireWrite: _requireProjectSourceWrite,
           reason: reason,
           minInterval: minInterval,
         );
@@ -20625,6 +22128,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   Future<void> _uploadProjectTelemetrySnapshot(
     Map<String, dynamic> json,
   ) async {
+    if (!_allowProjectMutation() || SharedCloudCachePaths.isManaged(_projectDir)) return;
     if (!mounted) return;
     final auth = context.read<AuthService>();
     try {
@@ -20659,8 +22163,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _normalizeProjectAudioAssetsForCheckpoint() async {
+    if (!_allowProjectMutation()) return;
     final audioDir = ProjectManager.audioDir(_projectDir);
     if (!await audioDir.exists()) {
+      _requireProjectSourceWrite();
       await audioDir.create(recursive: true);
     }
 
@@ -20694,8 +22200,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       final dst = File(p.join(audioDir.path, fileName));
       if (src.path != dst.path) {
         if (await dst.exists()) {
+          _requireProjectSourceWrite();
           await dst.delete();
         }
+        _requireProjectSourceWrite();
         await src.copy(dst.path);
       }
     }
@@ -20705,6 +22213,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       final name = p.basename(f.path);
       if (!referenced.contains(name)) {
         try {
+          _requireProjectSourceWrite();
           await f.delete();
         } catch (_) {}
       }
@@ -20719,12 +22228,25 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     await _refreshPersistedMasterEffectSnapshot();
   }
 
-  Future<void> _saveProject({bool showSnackBar = true}) async {
+  Future<void> _saveProject({bool showSnackBar = true, bool propagateFailure = false}) async {
+    if (!_allowProjectMutation()) {
+      if (propagateFailure) throw const ProjectAccessDenied();
+      return;
+    }
     if (!_loadedOnce || !_editorSessionReady) {
       debugPrint('Skipping project save because the editor is not ready.');
+      if (propagateFailure) throw StateError('The editor is not ready to save.');
       return;
     }
     try {
+      // An unchanged device checkpoint (including Back) preserves the verified
+      // representation. Hydrated native defaults are not user edits.
+      if (_isSharedEditor && !propagateFailure && !_projectAutosaveCoordinator.isDirty &&
+          await _editorCacheRecord!.hasLocalChanges() == false &&
+          !_projectAutosaveCoordinator.isDirty) {
+        _requireProjectSourceWrite();
+        return;
+      }
       if (_usingCompatibilityAudio) {
         // Listen-only: the prepared projection on disk is the source of
         // truth. Unsaved in-memory edits can only be kept by making a
@@ -20750,7 +22272,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       }
       await _projectAutosaveCoordinator.flush();
       await _promoteCompatibilityAudioIntoCurrentProject();
-      await _normalizeProjectAudioAssetsForCheckpoint();
+      await ProjectFileOperations.exclusive(
+        _projectDir,
+        _normalizeProjectAudioAssetsForCheckpoint,
+      );
       await _refreshAllPersistedEffectSnapshots();
       await _refreshHostedInstrumentStatesForPersistence();
       final json = await _buildProjectJsonSnapshot();
@@ -20762,12 +22287,16 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       );
       _projectAutosaveCoordinator.clearDirty();
       await _uploadProjectTelemetrySnapshot(json);
-      _requestCloudAutoSyncNow('save');
+      await _requestCloudAutoSyncNow('save');
+      // Finish the operation-owned snapshot before native teardown. Network
+      // publication continues independently after this point.
+      await _ownerPublicationPreparing?.future;
       _requestLocalVersionSnapshot(
         reason: ProjectVersionReason.manualSave,
         minInterval: ProjectVersionStore.defaultSaveInterval,
       );
       await _persistUndoHistory();
+      await _refreshEditorDeviceDraftStatus();
 
       if (mounted && showSnackBar) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -20775,6 +22304,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         );
       }
     } catch (e) {
+      if (propagateFailure) rethrow;
       debugPrint("Project save failed: $e");
       if (mounted && showSnackBar) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -20848,6 +22378,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     String nextName, {
     bool showSuccessSnackBar = true,
   }) async {
+    if (!_allowProjectMutation()) return false;
     final renamed = nextName.trim();
     if (renamed.isEmpty) return false;
 
@@ -20860,8 +22391,27 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     }
 
     try {
+      if (_isSharedEditor) {
+        final access = _projectAccessPolicy.context!;
+        await ProjectManager.renameManagedProject(_projectDir, renamed,
+            localProjectId: _projectId, revision: access.revision, requireWrite: _requireProjectSourceWrite);
+        _requireProjectSourceWrite();
+        if (!mounted) return false;
+        _setStateAndRefreshProjectSettings(() {
+          _projectName = renamed;
+          _requiresProjectNaming = false;
+        });
+        _scheduleProjectAutosave();
+        _scheduleEditorAutoSave();
+        return true;
+      }
       final oldProjectDir = _projectDir;
-      final newDir = await ProjectManager.renameProject(_projectDir, renamed);
+      final newDir = _cloudProjectId.isNotEmpty
+          ? await OwnerCloudPublication.renameOwnerProject(
+              auth: context.read<AuthService>(), directory: _projectDir,
+              name: renamed, projectId: _cloudProjectId,
+              requireWrite: _requireProjectSourceWrite)
+          : await ProjectManager.renameProject(_projectDir, renamed, requireWrite: _requireProjectSourceWrite);
       _setStateAndRefreshProjectSettings(() {
         _projectDir = newDir;
         _projectName = p.basename(newDir.path);
@@ -20916,13 +22466,34 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       return;
     }
     if (_isDialogOpen) return;
+    _cancelSharedAccessRefresh();
+    _editorAutoLeaving = true;
+    _quiesceEditorAutoPreparation();
+    if (!_editorSnapshotPrepared) _editorPublicationOperation?.cancel();
     _isDialogOpen = true;
+    // A canceled pre-snapshot attempt must settle before the exit flush starts.
+    // A prepared transfer keeps its independent account-bound lifecycle.
+    if (!_editorSnapshotPrepared) await _editorPublicationPreparing?.future;
+    if (!mounted) return;
 
-    if (!_loadedOnce || !_editorSessionReady) {
+    if (!_loadedOnce || !_editorSessionReady || !_canMutateProject) {
       debugPrint('Exiting without saving because the editor is not ready.');
       _projectAutosaveCoordinator.clearDirty();
+      try { await _sharedAccessReductionFuture; } catch (_) { /* Recovery remains visible below. */ }
+      await _editorDraftPreservation;
+      if (_editorCacheRecord != null && (_projectAccessError != null || _pendingSharedAccessReduction != null)) {
+        _isDialogOpen = false;
+        _editorAutoLeaving = false;
+        _showSmallNotice(_projectAccessError ?? 'Finish draft recovery before leaving this window.');
+        return;
+      }
       try {
         await _shutdownAudioEngineV2Aware();
+        // Open latest immediately starts another DAW. The outgoing route must
+        // not shut down that new graph when its pop animation finally disposes.
+        if (_requestedEditorExitAction == AudioEditorExitAction.openLatest) {
+          _engineHandedOffToCopy = true;
+        }
       } catch (error, stackTrace) {
         debugPrint('Audio shutdown failed during safe editor exit: $error');
         unawaited(
@@ -20933,7 +22504,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         );
       }
       if (!mounted) return;
-      Navigator.of(context).pop();
+      Navigator.of(context).pop(_requestedEditorExitAction);
       return;
     }
 
@@ -20945,6 +22516,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     final canExit = await _ensureProjectNamedOnFirstExit();
     if (!canExit) {
       _isDialogOpen = false;
+      _editorAutoLeaving = false;
+      _scheduleEditorAutoSave();
       return;
     }
 
@@ -20958,6 +22531,21 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       _projectAutosaveCoordinator.clearDirty();
     } else if (_loadedOnce && _editorSessionReady) {
       await _saveProject(showSnackBar: false);
+      if (_canPrepareEditorAutoSave(exiting: true) &&
+          !_editorPublicationInFlight && _editorAutoSave.canFlushOnExit) {
+        unawaited(_saveEditorToCloud(automatic: true, exiting: true));
+      }
+      // Native teardown may proceed once the immutable snapshot is durable.
+      // The existing account-bound operation owns transfer/acknowledgement.
+      await _editorPublicationPreparing?.future;
+      if (!mounted) return;
+      if (_editorCacheRecord != null &&
+          (_projectAccessError != null || _pendingSharedAccessReduction != null)) {
+        _isDialogOpen = false;
+        _editorAutoLeaving = false;
+        _showSmallNotice(_projectAccessError ?? 'Finish draft recovery before leaving this window.');
+        return;
+      }
     } else {
       debugPrint(
         'Skipping project save on back because the project never loaded.',
@@ -20979,7 +22567,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         track.audioStartTimer?.cancel();
       }
       await _shutdownAudioEngineV2Aware();
-      Navigator.of(context).pop();
+      Navigator.of(context).pop(_requestedEditorExitAction);
     }
   }
 
@@ -21223,6 +22811,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     // }
 
     final targetPlaying = !_isPlaying;
+    if (targetPlaying) _quiesceEditorAutoPreparation();
     if (targetPlaying && _rejectTransportStartWhileProjectLoading()) {
       return;
     }
@@ -21314,6 +22903,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       }
     } finally {
       _transportNativeCommandInFlight = false;
+      _scheduleEditorAutoSave();
     }
   }
 
@@ -23313,6 +24903,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     AudioTrack track,
     String videoAudioPath,
   ) async {
+    if (!_allowProjectMutation()) return;
     int syncOffset = await findBestSyncOffset(videoAudioPath, track.file.path);
     final int audioLengthMs = track.audioDuration.inMilliseconds;
     final int offsetLimit = 180000; // 180 seconds
@@ -23858,6 +25449,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     required int pitch,
     required double velocity,
   }) {
+    if (!_allowProjectMutation()) return;
     if (Platform.isAndroid && noteOn && clip.engineClipId >= 0) {
       unawaited(
         JuceAudioEngine.playPreviewMidiNote(
@@ -23947,6 +25539,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   bool _pullMidiClipStartToTransport(AudioTrack clip, double transportSec) {
+    if (!_allowProjectMutation()) return false;
     final extension = midiRecordStartExtension(
       offsetSec: clip.offset,
       trimEnd: clip.trimEnd,
@@ -24033,6 +25626,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     AudioTrack clip,
     double transportSec,
   ) {
+    if (!_allowProjectMutation()) return false;
     final wrapped = _wrappedMidiRecordTransport(transportSec);
     final pulled = _pullMidiClipStartToTransport(clip, wrapped);
     final closed = _closeHeldMidiNotesForLoopWrap(clip, wrapped);
@@ -24049,6 +25643,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     required double transportSec,
     double? startBeat,
   }) {
+    if (!_allowProjectMutation()) return false;
     _prepareMidiClipForRecordTransport(clip, transportSec);
     final wrappedTransportSec = _wrappedMidiRecordTransport(transportSec);
     final beat = startBeat != null && startBeat.isFinite
@@ -24091,6 +25686,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     required int pitch,
     required double transportSec,
   }) {
+    if (!_allowProjectMutation()) return false;
     _prepareMidiClipForRecordTransport(clip, transportSec);
     final wrappedTransportSec = _wrappedMidiRecordTransport(transportSec);
     final key = _midiRecordHeldKey(source, channel, pitch);
@@ -24131,6 +25727,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     double velocity, {
     double? startBeat,
   }) async {
+    if (!_allowProjectMutation()) return;
     final clipIndex = _resolvedMidiRecordingClipIndex(
       requestedClip: requestedClip,
     );
@@ -24293,6 +25890,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     double currentBeat, {
     bool closeAll = false,
   }) {
+    if (!_allowProjectMutation()) return false;
     bool changed = false;
     final keys = _midiHeldNotesByKey.keys.toList(growable: false);
     for (final key in keys) {
@@ -24497,6 +26095,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     AudioTrack clip,
     int clipIndex,
   ) async {
+    if (!_allowProjectMutation()) return false;
     if (!_liveMidiEventPlaybackSupported || clip.engineClipId < 0) {
       return false;
     }
@@ -24594,6 +26193,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _startMidiClipRecording(int clipIndex) async {
+    if (!_allowProjectMutation()) return;
     if (clipIndex < 0 || clipIndex >= _audioTracks.length) return;
 
     final clip = _audioTracks[clipIndex];
@@ -24739,6 +26339,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     List<_DeferredMidiTakeNote> notes, {
     required double timeMs,
   }) async {
+    if (!_allowProjectMutation()) return false;
     if (notes.isEmpty || !mounted) return false;
     final created = await _createSelectedInstrumentLaneMidiRecordingClip(
       rowId,
@@ -24823,10 +26424,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     String? existingClipId,
     int? instrumentLaneRowId,
   }) async {
+    if (!_allowProjectMutation()) return;
     if (_rejectTransportStartWhileProjectLoading()) return;
     if (_recordTransitionInFlight) return;
     if ((existingClipId == null) == (instrumentLaneRowId == null)) return;
 
+    _quiesceEditorAutoPreparation();
     _recordTransitionInFlight = true;
     _recordStartCancelRequested = false;
     final transportWasPlaying = _isPlaying;
@@ -25038,11 +26641,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       unawaited(_syncNativeLoopRegion());
       _recordStartCancelRequested = false;
       _recordTransitionInFlight = false;
+      _scheduleEditorAutoSave();
     }
   }
 
   Future<void> _stopMidiClipRecording({bool keepPlaying = true}) async {
     if (_recordTransitionInFlight) return;
+    _quiesceEditorAutoPreparation();
     _recordTransitionInFlight = true;
     var hadMidiChanges = false;
     try {
@@ -25051,6 +26656,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       );
     } finally {
       _recordTransitionInFlight = false;
+      _scheduleEditorAutoSave();
     }
     if (hadMidiChanges) {
       _scheduleProjectAutosave();
@@ -25177,6 +26783,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _startRecordingJuce() async {
+    if (!_allowProjectMutation()) return;
     if (_rejectTransportStartWhileProjectLoading()) return;
     final explicitAudioRowSelected =
         _isValidRowIndex(_selectedRow) &&
@@ -25282,6 +26889,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<bool> _prepareAudioRecordingStartPreflight() async {
+    if (!_allowProjectMutation()) return false;
     if (Platform.isMacOS && !await _validateMacRecordingChannels()) {
       return false;
     }
@@ -25585,7 +27193,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _startAudioRecordingJuce() async {
+    if (!_allowProjectMutation()) return;
     if (_recordTransitionInFlight) return;
+    _quiesceEditorAutoPreparation();
     _recordTransitionInFlight = true;
     _recordStartCancelRequested = false;
     try {
@@ -25666,8 +27276,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       }
 
       // 4) Prepare file path (CHANGE → WAV)
+      _requireProjectSourceWrite();
       final audioDir = ProjectManager.audioDir(_projectDir);
-      if (!await audioDir.exists()) await audioDir.create(recursive: true);
+      if (!await audioDir.exists()) {
+        _requireProjectSourceWrite();
+        await audioDir.create(recursive: true);
+      }
+      _requireProjectSourceWrite();
       final filePath = p.join(
         audioDir.path,
         'mixroom_rec_${DateTime.now().millisecondsSinceEpoch}.wav',
@@ -25697,7 +27312,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         return;
       }
 
-      // 5) Arm the native recorder.
+      // 5) Arm the native recorder. Access may have changed during route
+      // preparation; a canceled start must never arm after that transition.
+      _requireProjectSourceWrite();
       final ok = await JuceAudioEngine.startRecording(
         filePath,
         _isBluetoothV2Session
@@ -25840,6 +27457,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       unawaited(_syncNativeLoopRegion());
       _recordStartCancelRequested = false;
       _recordTransitionInFlight = false;
+      _scheduleEditorAutoSave();
     }
   }
 
@@ -26007,6 +27625,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   Future<void> _stopAudioRecordingJuce({bool keepPlaying = true}) async {
     if (!_isRecording || _recordTransitionInFlight) return;
+    _quiesceEditorAutoPreparation();
     _recordTransitionInFlight = true;
     try {
       _midiHeldNotesByKey.clear();
@@ -26242,6 +27861,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       }
     } finally {
       _recordTransitionInFlight = false;
+      _scheduleEditorAutoSave();
       _audioRecordingTargetRowId = null;
       final pendingArmRowId = _pendingLiveMidiArmRowId;
       _pendingLiveMidiArmRowId = null;
@@ -26315,6 +27935,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     bool notifyUi = true,
     bool deferFadeSync = false,
   }) async {
+    if (!_allowProjectMutation()) return;
     if (pausePlaybackBeforeInsert && _isPlaying) {
       await _pausePlayback();
     }
@@ -26537,6 +28158,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     Duration? trimEndRequested,
     String? clipId,
   }) async {
+    if (!_allowProjectMutation()) return;
     if (!await _ensureRowIndexExists(row)) return;
     await _ensureRowExistsForClipInsertion();
     final safeRow = _rowCount == 0 ? 0 : row.clamp(0, _rowCount - 1);
@@ -28294,7 +29916,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<File> _nextInstrumentRenderFile(String instrumentId) async {
-    final audioDir = ProjectManager.audioDir(_projectDir);
+    final audioDir = _usesSessionListening
+        ? await (_viewerWorkingDirectory ??= (await getTemporaryDirectory()).createTemp('mixroom_viewer_render_'))
+        : ProjectManager.audioDir(_projectDir);
     if (!await audioDir.exists()) await audioDir.create(recursive: true);
     final stem = instrumentId.replaceAll('.', '_');
     final path = p.join(
@@ -28590,7 +30214,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     ByteData sourceData,
   ) async {
     final tempDir = await getTemporaryDirectory();
-    final cacheDir = Directory(p.join(tempDir.path, 'mixroom_sfz_cache'));
+    final cacheDir = _usesSessionListening
+        ? await (_viewerWorkingDirectory ??= Directory.systemTemp.createTemp('mixroom_viewer_render_'))
+        : Directory(p.join(tempDir.path, 'mixroom_sfz_cache'));
     if (!await cacheDir.exists()) {
       await cacheDir.create(recursive: true);
     }
@@ -29770,6 +31396,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       () => JuceAudioEngine.getMidiClipPluginState(clip.engineClipId),
     );
     final trimmed = state.trim();
+    if (!_isProjectLoading && !_allowProjectMutation()) return trimmed;
     if (trimmed.isEmpty && clip.hostedInstrumentStateBase64.trim().isNotEmpty) {
       final existing = clip.hostedInstrumentStateBase64.trim();
       if (syncLane) _syncHostedInstrumentStateToLane(clip, existing);
@@ -29854,6 +31481,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   Future<void> _refreshHostedInstrumentStatesForPersistence({
     bool captureAll = true,
   }) async {
+    if (!_allowProjectMutation()) return;
     if (!_hostedInstrumentStatePersistenceSupported) return;
 
     Iterable<AudioTrack> clipsToCapture = _audioTracks;
@@ -29921,6 +31549,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<bool> _openMidiClipPluginEditor(AudioTrack clip) async {
+    if (!_allowProjectMutation()) return false;
     if (!PlatformCapabilities.current.isDesktop ||
         !_platformCapabilities.nativePluginEditor ||
         !_clipUsesExternalPluginInstrument(clip) ||
@@ -29935,13 +31564,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       } catch (_) {}
     }
     await Future<void>.delayed(const Duration(milliseconds: 60));
-    if (_isProjectLoading || !mounted || !_audioTracks.contains(clip)) {
+    if (!_allowProjectMutation() || _isProjectLoading || !_audioTracks.contains(clip)) {
       return false;
     }
     if (_liveMidiEventPlaybackSupported && clip.engineClipId >= 0) {
       final liveReady = await _ensureLiveMidiClipReadyForPreview(clip);
       if (!liveReady) return false;
-      if (_isProjectLoading || !mounted || !_audioTracks.contains(clip)) {
+      if (!_allowProjectMutation() || _isProjectLoading || !_audioTracks.contains(clip)) {
         return false;
       }
       _activeMidiClipEngineId = clip.engineClipId;
@@ -29951,11 +31580,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       );
     }
     await _refreshHostedInstrumentStateForInteractiveUse(clip);
-    if (_isProjectLoading || !mounted || !_audioTracks.contains(clip)) {
+    if (!_allowProjectMutation() || _isProjectLoading || !_audioTracks.contains(clip)) {
       return false;
     }
     for (int attempt = 0; attempt < 18; attempt++) {
-      if (!mounted || _isProjectLoading || !_audioTracks.contains(clip)) {
+      if (!_allowProjectMutation() || _isProjectLoading || !_audioTracks.contains(clip)) {
         return false;
       }
       final opened = await _runWithAndroidEngineCriticalSection(
@@ -29970,6 +31599,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   bool _canOpenMidiInstrumentUiForClipIndex(int clipIndex) {
+    if (!_allowProjectMutation()) return false;
     if (clipIndex < 0 || clipIndex >= _audioTracks.length) return false;
     final clip = _audioTracks[clipIndex];
     return PlatformCapabilities.current.isDesktop &&
@@ -29980,11 +31610,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<bool> _openMidiInstrumentUiForClipIndex(int clipIndex) async {
+    if (!_allowProjectMutation()) return false;
     if (!_canOpenMidiInstrumentUiForClipIndex(clipIndex)) return false;
     return _openMidiClipPluginEditor(_audioTracks[clipIndex]);
   }
 
   Future<void> _openMidiClipPluginEditorAfterRefresh(AudioTrack clip) async {
+    if (!_allowProjectMutation()) return;
     if (_isProjectLoading) return;
     final pending = _midiClipEngineRefreshChains[clip.engineClipId];
     if (pending != null) {
@@ -29992,11 +31624,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         await pending;
       } catch (_) {}
     }
+    if (!_allowProjectMutation()) return;
     if (_liveMidiEventPlaybackSupported && clip.engineClipId >= 0) {
       await _setLiveMidiInputTargetClipIfNeeded(clip.engineClipId);
     }
     await Future<void>.delayed(const Duration(milliseconds: 120));
-    if (!mounted || _isProjectLoading || !_audioTracks.contains(clip)) return;
+    if (!_allowProjectMutation() || _isProjectLoading || !_audioTracks.contains(clip)) return;
     await _openMidiClipPluginEditor(clip);
   }
 
@@ -31522,7 +33155,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   void _handleTempoPickerPointerSignal(PointerSignalEvent event) {
-    if (event is! PointerScrollEvent ||
+    if (!_canMutateProject || event is! PointerScrollEvent ||
         !_usesTabletDesktopDawShell(context) ||
         !_tempoPickerController.hasClients) {
       return;
@@ -31779,6 +33412,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _setProjectKeyFromUi(String key) async {
+    if (!_allowProjectMutation()) return;
     final next = normalizeProjectKey(key);
     final before = normalizeProjectKey(_projectKey);
     if (next == before) return;
@@ -31805,6 +33439,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _promptTempoInput() async {
+    if (!_allowProjectMutation()) { return; }
     final raw = await showEditorGlassDialog<String>(
       context: context,
       builder: (ctx) =>
@@ -31825,7 +33460,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _detectAndSetProjectTempo() async {
-    if (_projectTempoDetectionInFlight) return;
+    if (!_allowProjectMutation() || _projectTempoDetectionInFlight) { return; }
     final audioClips = _audioTracks.where((clip) => !clip.isMidi).toList();
     if (audioClips.isEmpty) {
       if (mounted) {
@@ -31944,6 +33579,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     double bpm, {
     bool recordUndo = false,
   }) async {
+    if (!_allowProjectMutation()) return;
     final next = _clampTempo(bpm);
     final previous = _clampTempo(_tempo);
     if ((next - previous).abs() < 0.0001) return;
@@ -32037,6 +33673,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _commitPendingProjectTempoUndo() async {
+    if (!_allowProjectMutation()) return;
     _tempoUndoCommitTimer?.cancel();
     _tempoUndoCommitTimer = null;
     final before = _pendingTempoUndoBefore;
@@ -32059,6 +33696,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   void _setProjectTempoFromUi(double bpm) {
+    if (!_allowProjectMutation()) return;
     final next = _clampTempo(bpm);
     if ((next - _clampTempo(_tempo)).abs() < 0.0001) return;
     _pendingTempoUndoBefore ??= _captureProjectTempoSnapshot();
@@ -32067,6 +33705,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   void _setProjectTimeSignatureFromUi(int numerator, int denominator) {
+    if (!_allowProjectMutation()) return;
     final nextNumerator = _normalizeTimeSignatureNumerator(numerator);
     final nextDenominator = _normalizeTimeSignatureDenominator(denominator);
     if (nextNumerator == _timeSignatureNumerator &&
@@ -32088,6 +33727,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     required bool enabled,
     required bool preservePitch,
   }) async {
+    if (!_allowProjectMutation()) return;
     final follows = _audioTracks
         .where((clip) => !clip.isMidi && clip.stretchToProjectTempo)
         .toList();
@@ -32460,6 +34100,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _setClipGainLive(int clipIndex, double gain) async {
+    if (!_allowProjectMutation()) return;
     if (clipIndex < 0 || clipIndex >= _audioTracks.length) return;
     final clip = _audioTracks[clipIndex];
     if (clip.engineClipId < 0) return;
@@ -32629,6 +34270,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _setClipPitchLive(int clipIndex, double semitones) async {
+    if (!_allowProjectMutation()) return;
     if (clipIndex < 0 || clipIndex >= _audioTracks.length) return;
     final clip = _audioTracks[clipIndex];
     if (clip.engineClipId < 0) return;
@@ -33104,6 +34746,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   Future<void> _exportAndNavigate({
     _AudioExportSettings? selectedSettingsOverride,
   }) async {
+    if (!_projectAccessPolicy.isValid || _projectAccessError != null || _pendingSharedAccessReduction != null) return;
     _AudioExportSettings? selectedSettings = selectedSettingsOverride;
     if (selectedSettings == null) {
       try {
@@ -33144,8 +34787,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         }
       }
     }
-    if (!mounted || selectedSettings == null) {
+    if (!mounted || !_projectAccessPolicy.isValid || _projectAccessError != null || _pendingSharedAccessReduction != null || selectedSettings == null) {
       return;
+    }
+    if (_isSharedEditor && !_usingCompatibilityAudio) {
+      try { await _saveProject(showSnackBar: false, propagateFailure: true); }
+      catch (error) { if (mounted) _showSmallNotice('$error'); return; }
+      if (!mounted || !_projectAccessPolicy.isValid) return;
     }
     final effectiveSettings = _normalizeAudioExportSettings(selectedSettings);
     final exportFormat = effectiveSettings.fileExtension;
@@ -33205,8 +34853,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         ),
       );
     }
-    if (!mounted) {
+    if (!mounted || !_projectAccessPolicy.isValid) {
       _activeAudioExportSettings = null;
+      if (exportPath != null && exportPath.isNotEmpty) _deleteContainedExportFileIfSafe(exportPath);
       return;
     }
 
@@ -34247,6 +35896,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<String?> _ensureProjectAudioFolderPath() async {
+    if (!_allowProjectMutation()) return null;
     try {
       final audioDir = ProjectManager.audioDir(_projectDir);
       if (!await audioDir.exists()) {
@@ -34391,6 +36041,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _handleDesktopFinderDragEvent(DesktopFileDragEvent event) async {
+    if (!_allowProjectMutation()) return;
     if (!mounted || !PlatformCapabilities.current.isDesktop) return;
     assert(() {
       debugPrint(
@@ -34477,6 +36128,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _handleDesktopFinderDragDrop(DesktopFileDragEvent event) async {
+    if (!_allowProjectMutation()) return;
     final dragData = _finderSampleDragData;
     _clearDesktopFinderDragPreview();
 
@@ -34511,6 +36163,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     double? dropTimeMs,
     bool skipAudio = false,
   }) async {
+    if (!_allowProjectMutation()) return;
     if (!mounted || !PlatformCapabilities.current.isDesktop || items.isEmpty) {
       return;
     }
@@ -36310,6 +37963,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _addInstrumentClipFromPicker() async {
+    if (!_allowProjectMutation()) return;
     if (!_canAddRows()) {
       _showRowLimitReachedNotice();
       return;
@@ -36338,6 +37992,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     int row, {
     required bool above,
   }) async {
+    if (!_allowProjectMutation()) return;
     if (!_canAddRows()) {
       _showRowLimitReachedNotice();
       return;
@@ -36365,6 +38020,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _changeInstrumentLaneFromPicker(int row) async {
+    if (!_allowProjectMutation()) return;
     if (row < 0 || row >= _rows.length) return;
     if (!_rows[row].isInstrumentLane) return;
 
@@ -36395,6 +38051,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     required bool preserveRowName,
     required bool recordManualEdit,
   }) async {
+    if (!_allowProjectMutation()) return;
     if (row < 0 || row >= _rows.length) {
       throw StateError('instrument_lane_target_missing');
     }
@@ -36561,6 +38218,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   Future<void> _executeInstrumentLaneChangeActions(
     List<EditorUndoAction> actions,
   ) async {
+    if (!_allowProjectMutation()) return;
     final completed = <EditorUndoAction>[];
     try {
       for (final action in actions) {
@@ -36597,6 +38255,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     bool openEditor = true,
     int editorTab = 0,
   }) async {
+    if (!_allowProjectMutation()) return;
     await _measureManualPerformanceOperation<void>(
       'add_clip',
       () => _createMidiClipInInstrumentLaneUnmeasured(
@@ -36615,6 +38274,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     bool openEditor = true,
     int editorTab = 0,
   }) async {
+    if (!_allowProjectMutation()) return;
     if (row < 0 || row >= _rows.length) return;
     final lane = _rows[row];
     if (!lane.isInstrumentLane) return;
@@ -36778,6 +38438,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     int row, {
     bool allowDuringRecording = false,
   }) async {
+    if (!_allowProjectMutation()) return;
     if (_deferLiveMidiArmForAudioTake() && !allowDuringRecording) return;
     if (_isMidiClipRecording && !allowDuringRecording) return;
     final armEpoch = ++_liveMidiRowArmEpoch;
@@ -36857,6 +38518,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _openInstrumentUiForRow(int row) async {
+    if (!_allowProjectMutation()) return;
     if (row < 0 || row >= _rows.length || !_rows[row].isInstrumentLane) {
       return;
     }
@@ -36901,6 +38563,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   bool _canOpenInstrumentUiForRow(int row) {
+    if (!_allowProjectMutation()) return false;
     return row >= 0 &&
         row < _rows.length &&
         _rows[row].isInstrumentLane &&
@@ -37154,6 +38817,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _forceBypassAllFx(bool bypass) async {
+    if (!_allowProjectMutation()) return;
     for (int row = 0; row < _rowCount; row++) {
       // --- FX ---
       final effects = await JuceAudioEngine.getTrackEffectsForRow(row);
@@ -37185,6 +38849,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _restoreFxBypassState() async {
+    if (!_allowProjectMutation()) return;
     // --- Rows ---
     for (int row = 0; row < _rowCount; row++) {
       // FX
@@ -37210,6 +38875,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _toggleGlobalFxBypass(bool enable) async {
+    if (!_allowProjectMutation()) return;
     if (enable) {
       await _snapshotFxBypassState();
       await _forceBypassAllFx(true);
@@ -37284,6 +38950,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                 materialTapTargetSize:
                                     MaterialTapTargetSize.shrinkWrap,
                                 onChanged: (v) async {
+ if (!_allowProjectMutation()) return;
                                   await _toggleGlobalFxBypass(v);
                                 },
                               ),
@@ -37406,6 +39073,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                         controlId: 'export_button',
                         surface: 'right_panel',
                       );
+                      unawaited(_ownerShareExport(() async {
                       if (_tabletRightPanelTab == 'export' &&
                           _containedExportPanelStage !=
                               _ContainedExportPanelStage.exporting) {
@@ -37425,6 +39093,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                         return;
                       }
                       _openTabletExportPanel();
+                      }));
                     },
                     active: _isTabletExportControlActive,
                     size: exportButtonSize,
@@ -37470,80 +39139,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             return Column(
               children: [
                 const SizedBox(height: 10),
-                PrettyGainSlider(
-                  value: gain,
-                  showStepButtons: showStepButtons,
-                  stackedLayout: true,
-                  label: L10n.translate(context, 'Gain'),
-                  onChangeStart: (v) {
-                    _tabletMixerRowGainDragStart[row] = v;
-                  },
-                  onChanged: (v) {
-                    if (row >= _rowGain.length && group == null) return;
-                    if (group != null) {
-                      _applyTrackGroupGainState(group.id, v);
-                      unawaited(_setTrackGroupGainNative(group.id, v));
-                    } else {
-                      setState(() => _rowGain[row] = v);
-                      unawaited(_setRowGainLive(row, v));
-                    }
-                  },
-                  onChangeEnd: (v) {
-                    final oldGain =
-                        _tabletMixerRowGainDragStart.remove(row) ?? v;
-                    final latestGroup = group == null
-                        ? null
-                        : _trackGroupById(group.id);
-                    final newGain =
-                        latestGroup?.gain ??
-                        (row < _rowGain.length ? _rowGain[row] : v);
-                    unawaited(
-                      _commitRowGainFromUi(
-                        row,
-                        oldGain,
-                        newGain,
-                        source: 'right_panel_mixer_gain',
-                      ),
-                    );
-                  },
-                ),
+                _readOnlyEditingControl(PrettyGainSlider(value: gain, showStepButtons: showStepButtons, stackedLayout: true, label: L10n.translate(context, 'Gain'), onChangeStart: (v) {
+ if (!_allowProjectMutation()) return;_tabletMixerRowGainDragStart[row] = v;}, onChanged: (v) {
+ if (!_allowProjectMutation()) return;if (row >= _rowGain.length && group == null) return; if (group != null) {_applyTrackGroupGainState(group.id, v); unawaited(_setTrackGroupGainNative(group.id, v));} else {setState(() => _rowGain[row] = v); unawaited(_setRowGainLive(row, v));}}, onChangeEnd: (v) {
+ if (!_allowProjectMutation()) return;final oldGain = _tabletMixerRowGainDragStart.remove(row) ?? v; final latestGroup = group == null ? null : _trackGroupById(group.id); final newGain = latestGroup?.gain ?? (row < _rowGain.length ? _rowGain[row] : v); unawaited(_commitRowGainFromUi(row, oldGain, newGain, source: 'right_panel_mixer_gain'));})),
                 const SizedBox(height: 9),
-                PrettyStereoSlider(
-                  value: pan,
-                  showStepButtons: showStepButtons,
-                  stackedLayout: true,
-                  label: L10n.translate(context, 'Pan'),
-                  onChangeStart: (v) {
-                    _tabletMixerRowPanDragStart[row] = v;
-                  },
-                  onChanged: (v) {
-                    if (row >= _rowPan.length && group == null) return;
-                    if (group != null) {
-                      _applyTrackGroupPanState(group.id, v);
-                      unawaited(_setTrackGroupPanNative(group.id, v));
-                    } else {
-                      setState(() => _rowPan[row] = v);
-                      unawaited(JuceAudioEngine.setRowPan(row, v));
-                    }
-                  },
-                  onChangeEnd: (v) {
-                    final oldPan = _tabletMixerRowPanDragStart.remove(row) ?? v;
-                    final latestGroup = group == null
-                        ? null
-                        : _trackGroupById(group.id);
-                    final newPan =
-                        latestGroup?.pan ??
-                        (row < _rowPan.length ? _rowPan[row] : v);
-                    unawaited(
-                      _commitRowPanFromUi(
-                        row,
-                        oldPan,
-                        newPan,
-                        source: 'right_panel_mixer_pan',
-                      ),
-                    );
-                  },
-                ),
+                _readOnlyEditingControl(PrettyStereoSlider(value: pan, showStepButtons: showStepButtons, stackedLayout: true, label: L10n.translate(context, 'Pan'), onChangeStart: (v) {if (!_allowProjectMutation()) return; _tabletMixerRowPanDragStart[row] = v;}, onChanged: (v) {if (!_allowProjectMutation()) return; if (row >= _rowPan.length && group == null) return; if (group != null) {_applyTrackGroupPanState(group.id, v); unawaited(_setTrackGroupPanNative(group.id, v));} else {setState(() => _rowPan[row] = v); unawaited(JuceAudioEngine.setRowPan(row, v));}}, onChangeEnd: (v) {if (!_allowProjectMutation()) return; final oldPan = _tabletMixerRowPanDragStart.remove(row) ?? v; final latestGroup = group == null ? null : _trackGroupById(group.id); final newPan = latestGroup?.pan ?? (row < _rowPan.length ? _rowPan[row] : v); unawaited(_commitRowPanFromUi(row, oldPan, newPan, source: 'right_panel_mixer_pan'));})),
               ],
             );
           },
@@ -37779,7 +39380,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       Color color = const Color(0xFFF4F4F4),
     }) => EditorPanelAction(
       label: L10n.translate(context, label),
-      onTap: onTap,
+      onTap: _canMutateProject ? onTap : null,
       height: EditorControlDensity.textHeight(context, 33,
           fontSize: EditorControlDensity.fontSize(context, 11.5)),
       radius: 13,
@@ -37804,7 +39405,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     }) => Expanded(
       child: EditorPanelAction(
         label: L10n.translate(context, label),
-        onTap: onTap,
+        onTap: _canMutateProject ? onTap : null,
         selected: selected,
         height: EditorControlDensity.textHeight(context, 40,
             fontSize: EditorControlDensity.fontSize(context, 10.5)),
@@ -37822,7 +39423,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     }) => EditorPanelAction(
       label: L10n.translate(context,
           icon == Icons.remove_rounded ? 'Decrease pitch' : 'Increase pitch'),
-      onTap: onTap,
+      onTap: _canMutateProject ? onTap : null,
       width: EditorControlDensity.extent(context, 30),
       height: EditorControlDensity.extent(context, 30),
       radius: 10,
@@ -37948,9 +39549,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                 const SizedBox(height: 12),
                 TextFormField(
                   key: ValueKey('tablet_audio_clip_name_$clipId'),
+                  enabled: _canMutateProject,
                   controller: _tabletAudioClipNameController,
                   focusNode: _tabletAudioClipNameFocusNode,
-                  readOnly: !_tabletAudioClipOptionsRenaming,
+                  readOnly: !_canMutateProject || !_tabletAudioClipOptionsRenaming,
                   maxLength: 48,
                   onTap: () {
                     if (!_tabletAudioClipOptionsRenaming) {
@@ -37958,6 +39560,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                     }
                   },
                   onChanged: (value) {
+ if (!_allowProjectMutation()) return;
                     _tabletAudioClipOptionsNameDraft = value;
                   },
                   onFieldSubmitted: (value) {
@@ -37995,7 +39598,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                         size: 17,
                       ),
                       color: const Color(0xFFF4F4F4),
-                      onPressed: _tabletAudioClipOptionsRenaming
+                      onPressed: !_canMutateProject ? null : _tabletAudioClipOptionsRenaming
                           ? () => unawaited(
                               _finishTabletAudioClipRename(
                                 clipId,
@@ -38032,7 +39635,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             title: 'Tone',
             trailing: isMidi
                 ? null
-                : Material(
+                : _readOnlyEditingControl(Material(
                     color: Colors.transparent,
                     child: InkWell(
                       borderRadius: BorderRadius.circular(999),
@@ -38092,30 +39695,14 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                         ),
                       ),
                     ),
-                  ),
+                  )),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                PrettyGainSlider(
-                  key: ValueKey('tablet_clip_gain_$clipId'),
-                  value: gain,
-                  trackColor: accent,
-                  inactiveTrackColor: Colors.white.withValues(alpha: 0.16),
-                  thumbColor: const Color(0xFFF4F4F4),
-                  onChangeStart: (_) {
-                    _tabletAudioClipOptionsGainStart = gain;
-                    _tabletAudioClipOptionsGainStartClipId = clipId;
-                  },
-                  onChanged: (value) {
-                    final currentIndex = _clipIndexForPersistentId(clipId);
-                    if (_isValidClipIndex(currentIndex)) {
-                      unawaited(_setClipGainLive(currentIndex, value));
-                    }
-                  },
-                  onChangeEnd: (_) {
-                    unawaited(_commitTabletAudioClipGain(clipId));
-                  },
-                ),
+                _readOnlyEditingControl(PrettyGainSlider(key: ValueKey('tablet_clip_gain_$clipId'), value: gain, trackColor: accent, inactiveTrackColor: Colors.white.withValues(alpha: 0.16), thumbColor: const Color(0xFFF4F4F4), onChangeStart: (_) {
+ if (!_allowProjectMutation()) return;_tabletAudioClipOptionsGainStart = gain; _tabletAudioClipOptionsGainStartClipId = clipId;}, onChanged: (value) {
+ if (!_allowProjectMutation()) return;final currentIndex = _clipIndexForPersistentId(clipId); if (_isValidClipIndex(currentIndex)) {unawaited(_setClipGainLive(currentIndex, value));}}, onChangeEnd: (_) {
+ if (!_allowProjectMutation()) return;unawaited(_commitTabletAudioClipGain(clipId));})),
                 const SizedBox(height: 10),
                 Row(
                   children: [
@@ -38166,23 +39753,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                           thumbColor: const Color(0xFFF4F4F4),
                           overlayShape: SliderComponentShape.noOverlay,
                         ),
-                        child: DesktopScrollableSlider(
-                          key: ValueKey('tablet_clip_pitch_$clipId'),
-                          value: pitch,
-                          min: _kClipPitchMinSemitones,
-                          max: _kClipPitchMaxSemitones,
-                          divisions: 48,
-                          onChangeStart: (_) {
-                            _tabletAudioClipOptionsPitchStart = pitch;
-                            _tabletAudioClipOptionsPitchStartClipId = clipId;
-                          },
-                          onChanged: (value) {
-                            unawaited(applyPitch(value));
-                          },
-                          onChangeEnd: (_) {
-                            unawaited(_commitTabletAudioClipPitch(clipId));
-                          },
-                        ),
+                        child: _readOnlyEditingControl(DesktopScrollableSlider(key: ValueKey('tablet_clip_pitch_$clipId'), value: pitch, min: _kClipPitchMinSemitones, max: _kClipPitchMaxSemitones, divisions: 48, onChangeStart: (_) {
+ if (!_allowProjectMutation()) return;_tabletAudioClipOptionsPitchStart = pitch; _tabletAudioClipOptionsPitchStartClipId = clipId;}, onChanged: (value) {
+ if (!_allowProjectMutation()) return;unawaited(applyPitch(value));}, onChangeEnd: (_) {
+ if (!_allowProjectMutation()) return;unawaited(_commitTabletAudioClipPitch(clipId));})),
                       ),
                     ),
                     const SizedBox(width: 7),
@@ -38473,6 +40047,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           physics: const ClampingScrollPhysics(),
           padding: const EdgeInsets.fromLTRB(0, 0, 0, 12),
           child: RowEffectsPanel(
+            canEdit: () => _canMutateProject,
             key: ValueKey('tablet_right_row_fx_params_${row}_$selectedFxIndex'),
             rowIndex: row,
             mode: _resolvedMode,
@@ -38605,10 +40180,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             openTrackPluginEditor:
                 PlatformCapabilities.current.isDesktop &&
                     _platformCapabilities.nativePluginEditor
-                ? (row, effectIndex) =>
-                      JuceAudioEngine.openTrackPluginEditor(row, effectIndex)
+                ? (row, effectIndex) async { if (!_allowProjectMutation()) return false; return await JuceAudioEngine.openTrackPluginEditor(row, effectIndex); }
                 : null,
             setTrackEffectParam: (row, effectIndex, paramId, value) async {
+ if (!_allowProjectMutation()) return;
               await JuceAudioEngine.setTrackEffect(
                 row,
                 effectIndex,
@@ -39227,6 +40802,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                         options: sampleRateOptions,
                         textBuilder: (value) => '$value Hz',
                         onChanged: (value) {
+
                           if (value != null) applySettings(sampleRate: value);
                         },
                       ),
@@ -39258,6 +40834,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                               ? L10n.translate(context, 'Stereo')
                               : L10n.translate(context, 'Mono'),
                           onChanged: (value) {
+
                             if (value != null) {
                               applySettings(channelMode: value);
                             }
@@ -39279,28 +40856,14 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                             }
                           },
                           onChanged: (value) {
+
                             if (value != null) {
                               applySettings(resampleQuality: value);
                             }
                           },
                         ),
                         const SizedBox(height: 2),
-                        SwitchListTile(
-                          dense: true,
-                          contentPadding: EdgeInsets.zero,
-                          title: Text(
-                            L10n.translate(context, 'Normalize loudness'),
-                            style: TextStyle(
-                              color: mutedText,
-                              fontFamily: 'Pretendard',
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          value: settings.normalize,
-                          activeColor: exportBlue,
-                          onChanged: (value) => applySettings(normalize: value),
-                        ),
+                        SwitchListTile(dense: true, contentPadding: EdgeInsets.zero, title: Text(L10n.translate(context, 'Normalize loudness'), style: TextStyle(color: mutedText, fontFamily: 'Pretendard', fontSize: 12.5, fontWeight: FontWeight.w700)), value: settings.normalize, activeColor: exportBlue, onChanged: (value) {applySettings(normalize: value);}),
                       ],
                       if (!nativeWavOnly &&
                           highQualityExport &&
@@ -39320,19 +40883,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                             overlayColor: exportBlue.withValues(alpha: 0.16),
                             trackHeight: 4,
                           ),
-                          child: DesktopScrollableSlider(
-                            value: settings.normalizeTargetDb,
-                            min: _kExportNormalizeTargetDbMin,
-                            max: _kExportNormalizeTargetDbMax,
-                            divisions: 17,
-                            label:
-                                '${settings.normalizeTargetDb.toStringAsFixed(1)} dB',
-                            onChanged: (value) => applySettings(
-                              normalizeTargetDb: double.parse(
-                                value.toStringAsFixed(1),
-                              ),
-                            ),
-                          ),
+                          child: DesktopScrollableSlider(value: settings.normalizeTargetDb, min: _kExportNormalizeTargetDbMin, max: _kExportNormalizeTargetDbMax, divisions: 17, label: '${settings.normalizeTargetDb.toStringAsFixed(1)} dB', onChanged: (value) {applySettings(normalizeTargetDb: double.parse(value.toStringAsFixed(1)));}),
                         ),
                         Wrap(
                           spacing: 6,
@@ -39376,29 +40927,14 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                           options: _kExportWavBitDepths,
                           textBuilder: (value) => '$value-bit',
                           onChanged: (value) {
+
                             if (value != null) {
                               applySettings(wavBitDepth: value);
                             }
                           },
                         ),
                         const SizedBox(height: 2),
-                        SwitchListTile(
-                          dense: true,
-                          contentPadding: EdgeInsets.zero,
-                          title: Text(
-                            L10n.translate(context, 'Enable dithering'),
-                            style: TextStyle(
-                              color: mutedText,
-                              fontFamily: 'Pretendard',
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          value: settings.wavDithering,
-                          activeColor: exportBlue,
-                          onChanged: (value) =>
-                              applySettings(wavDithering: value),
-                        ),
+                        SwitchListTile(dense: true, contentPadding: EdgeInsets.zero, title: Text(L10n.translate(context, 'Enable dithering'), style: TextStyle(color: mutedText, fontFamily: 'Pretendard', fontSize: 12.5, fontWeight: FontWeight.w700)), value: settings.wavDithering, activeColor: exportBlue, onChanged: (value) {applySettings(wavDithering: value);}),
                       ] else ...[
                         dropdownField<_ExportMp3Mode>(
                           label: 'Encoding mode',
@@ -39407,6 +40943,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                           textBuilder: (value) =>
                               value == _ExportMp3Mode.cbr ? 'CBR' : 'VBR',
                           onChanged: (value) {
+
                             if (value != null) applySettings(mp3Mode: value);
                           },
                         ),
@@ -39418,6 +40955,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                             options: _kExportMp3Bitrates,
                             textBuilder: (value) => '$value kbps',
                             onChanged: (value) {
+
                               if (value != null) {
                                 applySettings(mp3BitrateKbps: value);
                               }
@@ -39431,6 +40969,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                             textBuilder: (value) =>
                                 'V$value (${L10n.translate(context, value == 0 ? "highest" : "smaller file")})',
                             onChanged: (value) {
+
                               if (value != null) {
                                 applySettings(mp3VbrQuality: value);
                               }
@@ -39640,15 +41179,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                 ),
               ),
               const SizedBox(width: 8),
-              Switch(
-                key: const ValueKey<String>('desktop_master_fx_bypass_switch'),
-                value: _globalFxBypass,
-                activeColor: Colors.orangeAccent,
-                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                onChanged: (v) async {
-                  await _toggleGlobalFxBypass(v);
-                },
-              ),
+              _readOnlyEditingControl(Switch(key: const ValueKey<String>('desktop_master_fx_bypass_switch'), value: _globalFxBypass, activeColor: Colors.orangeAccent, materialTapTargetSize: MaterialTapTargetSize.shrinkWrap, onChanged: (v) async {if (!_allowProjectMutation()) return; await _toggleGlobalFxBypass(v);})),
             ],
           ),
         ),
@@ -39691,51 +41222,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                 children: [
                   Builder(
                     builder: (context) {
-                      Widget child = PrettyGainSlider(
-                        value: _masterGain,
-                        showStepButtons: showStepButtons,
-                        stackedLayout: true,
-                        label: L10n.translate(context, 'Master Gain'),
-                        onLongPress: () => _showMasterMixAutomationSheet(
-                          paramId: 'gain',
-                          label: 'Master Gain',
-                          haloKeys: <String>[
-                            'master:gain',
-                            'master:param:gain',
-                          ],
-                        ),
-                        onChangeStart: (v) {
-                          _masterGainDragStart = v;
-                        },
-                        onChanged: (v) {
-                          setState(() => _masterGain = v);
-                          JuceAudioEngine.setMasterGain(v);
-                        },
-                        onChangeEnd: (v) {
-                          final oldGain = _masterGainDragStart ?? v;
-                          final newGain = _masterGain;
-                          if ((newGain - oldGain).abs() < 0.00001) {
-                            _masterGainDragStart = null;
-                            return;
-                          }
-                          _undoManager.execute(
-                            SetMasterGainAction(
-                              oldGain: oldGain,
-                              newGain: newGain,
-                              applyToState: (g) {
-                                setState(() {
-                                  _masterGain = g;
-                                });
-                              },
-                            ),
-                          );
-                          _recordProducerManualEdit('master_gain', {
-                            'old_gain': oldGain,
-                            'new_gain': newGain,
-                          });
-                          _masterGainDragStart = null;
-                        },
-                      );
+                      Widget child = _readOnlyEditingControl(PrettyGainSlider(value: _masterGain, showStepButtons: showStepButtons, stackedLayout: true, label: L10n.translate(context, 'Master Gain'), onLongPress: () => _showMasterMixAutomationSheet(paramId: 'gain', label: 'Master Gain', haloKeys: <String>['master:gain', 'master:param:gain']), onChangeStart: (v) {
+ if (!_allowProjectMutation()) return;_masterGainDragStart = v;}, onChanged: (v) {
+ if (!_allowProjectMutation()) return;setState(() => _masterGain = v); JuceAudioEngine.setMasterGain(v);}, onChangeEnd: (v) {
+ if (!_allowProjectMutation()) return;final oldGain = _masterGainDragStart ?? v; final newGain = _masterGain; if ((newGain - oldGain).abs() < 0.00001) {_masterGainDragStart = null; return;} _undoManager.execute(SetMasterGainAction(oldGain: oldGain, newGain: newGain, applyToState: (g) {setState(() {_masterGain = g;});})); _recordProducerManualEdit('master_gain', {'old_gain' : oldGain, 'new_gain' : newGain}); _masterGainDragStart = null;}));
                       child = MultiHalo(
                         highlighter: _mixHighlighter,
                         haloKeys: const <HaloKey>[
@@ -39751,48 +41241,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                   const SizedBox(height: 10),
                   Builder(
                     builder: (context) {
-                      Widget child = PrettyStereoSlider(
-                        value: _masterPan,
-                        showStepButtons: showStepButtons,
-                        stackedLayout: true,
-                        label: L10n.translate(context, 'Master Pan'),
-                        onLongPress: () => _showMasterMixAutomationSheet(
-                          paramId: 'pan',
-                          label: 'Master Pan',
-                          haloKeys: <String>['master:pan', 'master:param:pan'],
-                        ),
-                        onChangeStart: (v) {
-                          _masterPanDragStart = v;
-                        },
-                        onChanged: (v) {
-                          setState(() => _masterPan = v);
-                          JuceAudioEngine.setMasterPan(v);
-                        },
-                        onChangeEnd: (v) {
-                          final oldPan = _masterPanDragStart ?? v;
-                          final newPan = _masterPan;
-                          if ((newPan - oldPan).abs() < 0.00001) {
-                            _masterPanDragStart = null;
-                            return;
-                          }
-                          _undoManager.execute(
-                            SetMasterPanAction(
-                              oldPan: oldPan,
-                              newPan: newPan,
-                              applyToState: (p) {
-                                setState(() {
-                                  _masterPan = p;
-                                });
-                              },
-                            ),
-                          );
-                          _recordProducerManualEdit('master_pan', {
-                            'old_pan': oldPan,
-                            'new_pan': newPan,
-                          });
-                          _masterPanDragStart = null;
-                        },
-                      );
+                      Widget child = _readOnlyEditingControl(PrettyStereoSlider(value: _masterPan, showStepButtons: showStepButtons, stackedLayout: true, label: L10n.translate(context, 'Master Pan'), onLongPress: () => _showMasterMixAutomationSheet(paramId: 'pan', label: 'Master Pan', haloKeys: <String>['master:pan', 'master:param:pan']), onChangeStart: (v) {if (!_allowProjectMutation()) return; _masterPanDragStart = v;}, onChanged: (v) {if (!_allowProjectMutation()) return; setState(() => _masterPan = v); JuceAudioEngine.setMasterPan(v);}, onChangeEnd: (v) {if (!_allowProjectMutation()) return; final oldPan = _masterPanDragStart ?? v; final newPan = _masterPan; if ((newPan - oldPan).abs() < 0.00001) {_masterPanDragStart = null; return;} _undoManager.execute(SetMasterPanAction(oldPan: oldPan, newPan: newPan, applyToState: (p) {setState(() {_masterPan = p;});})); _recordProducerManualEdit('master_pan', {'old_pan' : oldPan, 'new_pan' : newPan}); _masterPanDragStart = null;}));
                       child = MultiHalo(
                         highlighter: _mixHighlighter,
                         haloKeys: const <HaloKey>[
@@ -40139,39 +41588,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                 padding: const EdgeInsets.symmetric(horizontal: 2),
                 child: Builder(
                   builder: (context) {
-                    Widget child = PrettyGainSlider(
-                      value: _masterGain,
-                      onLongPress: () => _showMasterMixAutomationSheet(
-                        paramId: 'gain',
-                        label: 'Master Gain',
-                        haloKeys: <String>['master:gain', 'master:param:gain'],
-                      ),
-                      onChangeStart: (v) {
-                        _masterGainDragStart = v;
-                      },
-                      onChanged: (v) {
-                        setState(() => _masterGain = v);
-                        JuceAudioEngine.setMasterGain(v);
-                      },
-                      onChangeEnd: (v) {
-                        _undoManager.execute(
-                          SetMasterGainAction(
-                            oldGain: _masterGainDragStart!,
-                            newGain: _masterGain,
-                            applyToState: (g) {
-                              setState(() {
-                                _masterGain = g;
-                              });
-                            },
-                          ),
-                        );
-                        _recordProducerManualEdit('master_gain', {
-                          'old_gain': _masterGainDragStart,
-                          'new_gain': _masterGain,
-                        });
-                        _masterGainDragStart = null;
-                      },
-                    );
+                    Widget child = _readOnlyEditingControl(PrettyGainSlider(value: _masterGain, onLongPress: () => _showMasterMixAutomationSheet(paramId: 'gain', label: 'Master Gain', haloKeys: <String>['master:gain', 'master:param:gain']), onChangeStart: (v) {if (!_allowProjectMutation()) return; _masterGainDragStart = v;}, onChanged: (v) {if (!_allowProjectMutation()) return; setState(() => _masterGain = v); JuceAudioEngine.setMasterGain(v);}, onChangeEnd: (v) {if (!_allowProjectMutation()) return; _undoManager.execute(SetMasterGainAction(oldGain: _masterGainDragStart!, newGain: _masterGain, applyToState: (g) {setState(() {_masterGain = g;});})); _recordProducerManualEdit('master_gain', {'old_gain' : _masterGainDragStart, 'new_gain' : _masterGain}); _masterGainDragStart = null;}));
                     child = MultiHalo(
                       highlighter: _mixHighlighter,
                       haloKeys: const <HaloKey>[
@@ -40190,39 +41607,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                 padding: const EdgeInsets.symmetric(horizontal: 2),
                 child: Builder(
                   builder: (context) {
-                    Widget child = PrettyStereoSlider(
-                      value: _masterPan,
-                      onLongPress: () => _showMasterMixAutomationSheet(
-                        paramId: 'pan',
-                        label: 'Master Pan',
-                        haloKeys: <String>['master:pan', 'master:param:pan'],
-                      ),
-                      onChangeStart: (v) {
-                        _masterPanDragStart = v;
-                      },
-                      onChanged: (v) {
-                        setState(() => _masterPan = v);
-                        JuceAudioEngine.setMasterPan(v);
-                      },
-                      onChangeEnd: (v) {
-                        _undoManager.execute(
-                          SetMasterPanAction(
-                            oldPan: _masterPanDragStart!,
-                            newPan: _masterPan,
-                            applyToState: (p) {
-                              setState(() {
-                                _masterPan = p;
-                              });
-                            },
-                          ),
-                        );
-                        _recordProducerManualEdit('master_pan', {
-                          'old_pan': _masterPanDragStart,
-                          'new_pan': _masterPan,
-                        });
-                        _masterPanDragStart = null;
-                      },
-                    );
+                    Widget child = _readOnlyEditingControl(PrettyStereoSlider(value: _masterPan, onLongPress: () => _showMasterMixAutomationSheet(paramId: 'pan', label: 'Master Pan', haloKeys: <String>['master:pan', 'master:param:pan']), onChangeStart: (v) {if (!_allowProjectMutation()) return; _masterPanDragStart = v;}, onChanged: (v) {if (!_allowProjectMutation()) return; setState(() => _masterPan = v); JuceAudioEngine.setMasterPan(v);}, onChangeEnd: (v) {if (!_allowProjectMutation()) return; _undoManager.execute(SetMasterPanAction(oldPan: _masterPanDragStart!, newPan: _masterPan, applyToState: (p) {setState(() {_masterPan = p;});})); _recordProducerManualEdit('master_pan', {'old_pan' : _masterPanDragStart, 'new_pan' : _masterPan}); _masterPanDragStart = null;}));
                     child = MultiHalo(
                       highlighter: _mixHighlighter,
                       haloKeys: const <HaloKey>[
@@ -40353,13 +41738,16 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               value: _rowGain[row],
               showLabel: false,
               onChangeStart: (v) {
+ if (!_allowProjectMutation()) return;
                 _masterRackRowGainDragStart[row] = v;
               },
               onChanged: (v) {
+ if (!_allowProjectMutation()) return;
                 setState(() => _rowGain[row] = v);
                 unawaited(_setRowGainLive(row, v));
               },
               onChangeEnd: (v) {
+ if (!_allowProjectMutation()) return;
                 final oldGain = _masterRackRowGainDragStart.remove(row) ?? v;
                 final newGain = _rowGain[row];
                 if ((newGain - oldGain).abs() < 0.00001) return;
@@ -40553,6 +41941,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     }
 
     return MasterEffectsPanel(
+      canEdit: () => _canMutateProject,
       key: ValueKey("master_effects_panel"),
       mode: _resolvedMode,
       isProEntitled: _isProEntitled,
@@ -40636,11 +42025,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       openMasterPluginEditor:
           PlatformCapabilities.current.isDesktop &&
               _platformCapabilities.nativePluginEditor
-          ? (effectIndex) => JuceAudioEngine.openMasterPluginEditor(effectIndex)
+          ? (effectIndex) async { if (!_allowProjectMutation()) return false; return await JuceAudioEngine.openMasterPluginEditor(effectIndex); }
           : null,
       getMasterPluginParameters: (i) =>
           JuceAudioEngine.getMasterPluginParameters(i),
       setMasterEffectParam: (i, id, v) async {
+ if (!_allowProjectMutation()) return;
         await JuceAudioEngine.setMasterEffect(i, id, v);
         _updateAutomationTargetBaselineForEffectParameter(
           effectIndex: i,
@@ -40758,7 +42148,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Widget _buildExpandedChatHistoryOverlay() {
-    if (!_chatWarm || !_chatExpanded) {
+    if (_isViewOnly || !_chatWarm || !_chatExpanded) {
       return const SizedBox.shrink();
     }
 
@@ -42698,6 +44088,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                               controlId: 'export_button',
                               surface: 'top_bar',
                             );
+                            unawaited(_ownerShareExport(() async {
                             if (_tabletRightPanelTab == 'export' &&
                                 !_tabletRightPanelCollapsed &&
                                 _containedExportPanelStage !=
@@ -42718,6 +44109,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                               return;
                             }
                             _openTabletExportPanel();
+                            }));
                           },
                           active: _isTabletExportControlActive,
                           size: layoutSpec.topBarActionButtonSize,
@@ -42738,7 +44130,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                               controlId: 'export_button',
                               surface: 'top_bar',
                             );
-                            _exportAndNavigate();
+                            unawaited(_ownerShareExport(() async { await _exportAndNavigate(); }));
                           },
                           active:
                               _isExportSheetOpen || connectedTopPanelVisible,
@@ -43137,6 +44529,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                   haloKey: const HaloKey('tutorial:piano_roll'),
                   borderRadius: BorderRadius.circular(18),
                   child: PianoRollEditor(
+                    canEdit: () => _canMutateProject,
                     key: ValueKey<int>(
                       clip.engineClipId >= 0 ? clip.engineClipId : idx,
                     ),
@@ -43607,6 +45000,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                               ),
                             ),
                             const SizedBox(height: 10),
+                            if (_isSharedEditor && _editorSessionReady) ...[
+                              _buildSharedAccessPanel(),
+                              const SizedBox(height: 12),
+                              const Divider(color: Colors.white24, height: 1),
+                              const SizedBox(height: 12),
+                            ],
                             if (PlatformCapabilities.current.isDesktop &&
                                 _compatibilityAudioRequired &&
                                 !_compatibilityAudioCurrent) ...[
@@ -43617,14 +45016,35 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                               _buildAudioRoutingLauncher(),
                               const SizedBox(height: 10),
                             ],
+                            if (_sharedFrozenEntryAvailable && !_isSharedEditor) ...[
+                              AccountGlassAction(key: const Key('daw_create_shared_frozen'),
+                                onPressed: _sharedFrozenCreationActive || _isPlaying || _isRecording ? null : () => unawaited(_createSharedFrozenMix()),
+                                child: Text(_sharedFrozenCreationActive ? L10n.cloudProjectMessage(context, _sharedFrozenCreationProgress) : L10n.translate(context, "Create Frozen mix in shared project"))),
+                              const SizedBox(height: 10),
+                            ],
+                            if (_canRetrySharedFrozenRecovery && !_isSharedEditor && !_isViewOnly) ...[
+                              AccountGlassAction(key: const Key('daw_retry_shared_frozen'),
+                                onPressed: _sharedFrozenCreationActive || _isPlaying || _isRecording ? null :
+                                    () => unawaited(_createSharedFrozenMix(recoverOnly: true)),
+                                child: Text(_sharedFrozenCreationActive ? L10n.cloudProjectMessage(context, _sharedFrozenCreationProgress) : L10n.translate(context, "Retry Frozen mix recovery"))),
+                              const SizedBox(height: 10),
+                            ],
+                            if (_sharedFrozenCreationError != null && !_isSharedEditor && !_isViewOnly) ...[
+                              Text(L10n.cloudProjectMessage(context, _sharedFrozenCreationError!), textAlign: TextAlign.center,
+                                style: const TextStyle(fontFamily: 'Pretendard', fontSize: 14, height: 1.35, color: Colors.white70)),
+                              const SizedBox(height: 10),
+                            ],
                             TextFormField(
                               key: _projectSettingsNameFieldKey,
+                              enabled: _canMutateProject,
                               initialValue: _projectSettingsDraftName,
                               textInputAction: TextInputAction.done,
                               onChanged: (value) {
+ if (!_allowProjectMutation()) return;
                                 _projectSettingsDraftName = value;
                               },
                               onFieldSubmitted: (_) {
+ if (!_allowProjectMutation()) return;
                                 unawaited(_commitProjectSettingsName());
                               },
                               onTapOutside: (_) {
@@ -43724,6 +45144,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                               width: double.infinity,
                               child: EditorPopupButton(
                                 onPressed: () {
+ if (!_allowProjectMutation()) return;
                                   unawaited(
                                     _closeProjectSettings(reopenDawTour: true),
                                   );
@@ -43744,6 +45165,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                 width: double.infinity,
                                 child: EditorPopupButton(
                                   onPressed: () {
+ if (!_allowProjectMutation()) return;
                                     unawaited(
                                       _debugShowDawOnboardingStartDialog(),
                                     );
@@ -43931,6 +45353,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               value: _metronomeEnabled,
               activeTrackColor: const Color(0xFF1F89E3),
               onChanged: (v) {
+ if (!_allowProjectMutation()) return;
                 _setStateAndRefreshProjectSettings(() => _metronomeEnabled = v);
                 JuceAudioEngine.setMetronomeEnabled(v);
                 _scheduleProjectAutosave();
@@ -44154,16 +45577,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               overlayColor: Colors.white.withValues(alpha: 0.08),
               trackHeight: 6,
             ),
-            child: Slider(
-              value: _metronomeVolume,
-              min: 0.0,
-              max: 1.0,
-              onChanged: (v) {
-                _setStateAndRefreshProjectSettings(() => _metronomeVolume = v);
-                JuceAudioEngine.setMetronomeVolume(v);
-                _scheduleProjectAutosave();
-              },
-            ),
+            child: _readOnlyEditingControl(Slider(value: _metronomeVolume, min: 0.0, max: 1.0, onChanged: (v) {if (!_allowProjectMutation()) return; _setStateAndRefreshProjectSettings(() => _metronomeVolume = v); JuceAudioEngine.setMetronomeVolume(v); _scheduleProjectAutosave();})),
           ),
         ],
       ),
@@ -44227,6 +45641,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             value: _desktopKeyboardMidiEnabled,
             activeTrackColor: const Color(0xFF1F89E3),
             onChanged: (v) {
+ if (!_allowProjectMutation()) return;
               _setStateAndRefreshProjectSettings(
                 () => _desktopKeyboardMidiEnabled = v,
               );
@@ -46941,6 +48356,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     required String reason,
     bool rescheduleOnConfigChange = false,
   }) {
+    if (!_allowProjectMutation()) return Future<bool>.value(false);
     if (_isBluetoothV2Session) return Future<bool>.value(false);
     _recordingInputPrewarmInFlight = true;
 
@@ -46995,6 +48411,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   void _scheduleRecordingInputPrewarm({required String reason}) {
+    if (!_allowProjectMutation()) return;
     if (_isBluetoothV2Session) return;
     if (!mounted || _isRecording) return;
     final desiredInputChannels = _desiredRecordingInputOpenChannels();
@@ -47473,6 +48890,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               tooltip: L10n.translate(context, 'Refresh audio devices'),
               icon: const Icon(Icons.refresh, color: Colors.white70),
               onPressed: () {
+ if (!_allowProjectMutation()) return;
                 unawaited(_refreshSystemSelectedRouteInfoV2());
               },
             ),
@@ -47532,7 +48950,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               tooltip: L10n.translate(context, 'Refresh audio devices'),
               icon: const Icon(Icons.refresh, color: Colors.white70),
               onPressed: selectionEnabled
-                  ? () => unawaited(_loadMacV2AudioDevices())
+                  ? () { if (!_allowProjectMutation()) return; unawaited(_loadMacV2AudioDevices()); }
                   : null,
             ),
           ),
@@ -47551,11 +48969,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               )
               .toList(growable: false),
           onChanged: selectionEnabled
-              ? (value) => unawaited(
-                  _selectMacV2InputDevice(
-                    value == null || value.isEmpty ? null : devicesByUID[value],
-                  ),
-                )
+              ? (value) { if (!_allowProjectMutation()) return; unawaited(_selectMacV2InputDevice(value == null || value.isEmpty ? null : devicesByUID[value])); }
               : null,
         ),
       );
@@ -47612,6 +49026,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             tooltip: L10n.translate(context, 'Refresh audio devices'),
             icon: const Icon(Icons.refresh, color: Colors.white70),
             onPressed: () async {
+ if (!_allowProjectMutation()) return;
               _loadInputDevicesFromJuce(scheduleRecordingPrewarm: true);
               print("audio devices reloaded from JUCE");
             },
@@ -47626,6 +49041,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             )
             .toList(),
         onChanged: (name) async {
+ if (!_allowProjectMutation()) return;
           if (name == null) return;
 
           if (Platform.isMacOS && _looksLikeBluetoothDeviceName(name)) {
@@ -47805,6 +49221,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             labelText: L10n.translate(context, 'Input Channel'),
           ),
           onChanged: (option) {
+ if (!_allowProjectMutation()) return;
             if (!_macInputChannelsValid(option) ||
                 !_macV2InputSelectionEnabled) {
               return;
@@ -47858,6 +49275,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         onChanged: _isRecording || _v2LiveMonitoringActive
             ? null
             : (option) {
+ if (!_allowProjectMutation()) return;
                 if (option == null) return;
                 _setStateAndRefreshProjectSettings(() {
                   _selectedChannelStart = option.channelStart;
@@ -48021,6 +49439,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             onChanged: deviceControlsDisabled
                 ? null
                 : (sampleRate) async {
+ if (!_allowProjectMutation()) return;
                     if (sampleRate == null ||
                         !_availableDawSampleRates.contains(sampleRate) ||
                         (sampleRate == _preferredDawSampleRate &&
@@ -48069,6 +49488,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           onChanged: deviceControlsDisabled
               ? null
               : (bufferSize) async {
+ if (!_allowProjectMutation()) return;
                   if (bufferSize == null ||
                       bufferSize == _preferredDawBufferSize) {
                     return;
@@ -48101,6 +49521,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           onChanged: _audioEngineSettingsApplying
               ? null
               : (channel) async {
+ if (!_allowProjectMutation()) return;
                   if (channel == null || channel == _midiInputChannelFilter) {
                     return;
                   }
@@ -48546,6 +49967,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _setRoutingSheetMonitoring(bool enabled) async {
+    if (!_allowProjectMutation()) return;
     if (_isBluetoothV2Session) {
       if (Platform.isAndroid || Platform.isIOS || Platform.isMacOS) {
         await _setV2LiveMonitoring(enabled);
@@ -48621,6 +50043,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     required int channelCount,
     bool notifyOnUnavailable = true,
   }) async {
+    if (!_allowProjectMutation()) return false;
     if (Platform.isMacOS) {
       await _loadMacV2AudioDevices();
       if (!mounted ||
@@ -48764,6 +50187,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _setV2LiveMonitoring(bool enabled) async {
+    if (!_allowProjectMutation()) return;
     if (_v2LiveMonitoringTransitionInFlight) return;
     final coordinator = _audioRouteCoordinatorV2;
     if (coordinator == null ||
@@ -49180,30 +50604,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             borderRadius: BorderRadius.circular(12),
             border: Border.all(color: Colors.white24, width: 1),
           ),
-          child: CupertinoPicker(
-            scrollController: _tempoPickerController,
-            itemExtent: 36,
-            magnification: 1.15,
-            squeeze: 1.2,
-            useMagnifier: true,
-            backgroundColor: Colors.transparent,
-            onSelectedItemChanged: (index) {
-              _setProjectTempoFromUi(_tempoPickerBpmForItem(index));
-            },
-            children: [
-              for (
-                int bpm = _kTempoPickerMaxBpm;
-                bpm >= _kTempoPickerMinBpm;
-                bpm--
-              )
-                Center(
-                  child: Text(
-                    "$bpm",
-                    style: const TextStyle(color: Colors.white, fontSize: 20),
-                  ),
-                ),
-            ],
-          ),
+          child: _readOnlyEditingControl(CupertinoPicker(scrollController: _tempoPickerController, itemExtent: 36, magnification: 1.15, squeeze: 1.2, useMagnifier: true, backgroundColor: Colors.transparent, onSelectedItemChanged: (index) {_setProjectTempoFromUi(_tempoPickerBpmForItem(index));}, children: [for (int bpm = _kTempoPickerMaxBpm; bpm >= _kTempoPickerMinBpm; bpm--) Center(child: Text('$bpm', style: const TextStyle(color: Colors.white, fontSize: 20)))])),
         ),
       ],
     );
@@ -49425,8 +50826,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         label: label,
         semanticLabel: '${L10n.translate(context, 'Time Signature')} $label',
         selected: selected,
-        onPressed: () =>
-            _setProjectTimeSignatureFromUi(numerator, denominator),
+        onPressed: () { if (!_allowProjectMutation()) return; _setProjectTimeSignatureFromUi(numerator, denominator); },
       );
     }
 
@@ -49489,7 +50889,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                               padding: EdgeInsets.zero,
                               splashRadius: 14,
                               color: const Color(0xB8F4F4F4),
-                              onPressed: _promptTempoInput,
+                              onPressed: _canMutateProject ? _promptTempoInput : null,
                               icon: const Icon(Icons.dialpad_rounded, size: 16),
                             ),
                           ],
@@ -49504,7 +50904,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                               color: Colors.white.withValues(alpha: 0.12),
                             ),
                           ),
-                          child: Listener(
+                          child: IgnorePointer(ignoring: !_canMutateProject, child: Listener(
                             onPointerSignal: _handleTempoPickerPointerSignal,
                             child: CupertinoPicker.builder(
                               scrollController: _tempoPickerController,
@@ -49560,13 +50960,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                               },
                               childCount: 980,
                             ),
-                          ),
+                          )),
                         ),
                         const SizedBox(height: 12),
                         ConstrainedBox(
                           constraints: const BoxConstraints(minHeight: 44),
                           child: EditorPopupButton(
-                            onPressed: _projectTempoDetectionInFlight
+                            onPressed: !_canMutateProject || _projectTempoDetectionInFlight
                                 ? null
                                 : _detectAndSetProjectTempo,
                             child: Row(
@@ -49802,13 +51202,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                       buildModeOption(
                                         label: L10n.translate(context, 'Off'),
                                         optionIndex: 0,
-                                        onTap: () => unawaited(
-                                          _setTempoStretchUiMode(
-                                            enabled: false,
-                                            preservePitch:
-                                                _tempoStretchPreservePitchDefault,
-                                          ),
-                                        ),
+                                        onTap: () { if (!_allowProjectMutation()) return; unawaited(_setTempoStretchUiMode(enabled: false, preservePitch: _tempoStretchPreservePitchDefault)); },
                                       ),
                                       buildModeOption(
                                         label: L10n.translate(
@@ -49816,12 +51210,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                           'Resample',
                                         ),
                                         optionIndex: 1,
-                                        onTap: () => unawaited(
-                                          _setTempoStretchUiMode(
-                                            enabled: true,
-                                            preservePitch: false,
-                                          ),
-                                        ),
+                                        onTap: () { if (!_allowProjectMutation()) return; unawaited(_setTempoStretchUiMode(enabled: true, preservePitch: false)); },
                                       ),
                                       buildModeOption(
                                         label: L10n.translate(
@@ -49829,12 +51218,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                           'Stretch',
                                         ),
                                         optionIndex: 2,
-                                        onTap: () => unawaited(
-                                          _setTempoStretchUiMode(
-                                            enabled: true,
-                                            preservePitch: true,
-                                          ),
-                                        ),
+                                        onTap: () { if (!_allowProjectMutation()) return; unawaited(_setTempoStretchUiMode(enabled: true, preservePitch: true)); },
                                       ),
                                     ],
                                   ),
@@ -49856,6 +51240,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _onRecordPressed() async {
+    if (!_allowProjectMutation()) return;
     await _handleRecordPressed(keepPlayingOnStop: false);
   }
 
@@ -49864,6 +51249,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _handleRecordPressed({required bool keepPlayingOnStop}) async {
+    if (!_allowProjectMutation()) return;
     if (!_isRecording &&
         !_recordStartVisualPending &&
         _rejectTransportStartWhileProjectLoading()) {
@@ -59051,6 +60437,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     Map<String, dynamic> data, {
     AiV3WorkflowRuntime? workflowRuntime,
   }) async {
+    if (!_allowProjectMutation()) throw const ProjectAccessDenied();
     final target = _actionTarget(data);
     final rawIds =
         data['source_clip_ids'] ?? target['source_clip_ids'] ?? const [];
@@ -59413,6 +60800,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     Map<String, dynamic> data, {
     AiV3WorkflowRuntime? workflowRuntime,
   }) async {
+    if (!_allowProjectMutation()) throw const ProjectAccessDenied();
     final target = _actionTarget(data);
     final clipId = (target['clip_id'] ?? data['clip_id']).toString().trim();
     final clipIndex = _clipIndexForPersistentId(clipId);
@@ -59803,6 +61191,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   Future<Map<String, dynamic>> _applyAiV3ClipConvertToMidiAction(
     Map<String, dynamic> data,
   ) async {
+    if (!_allowProjectMutation()) throw const ProjectAccessDenied();
     final target = _actionTarget(data);
     final clipId = (target['clip_id'] ?? data['source_clip_id'])
         .toString()
@@ -62075,6 +63464,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     List<AutomationPoint>? oldPointsOverride,
     int? stableRowId,
   }) async {
+    if (!_allowProjectMutation()) return;
     if (row < 0 || row >= _rowCount) return;
     if (targetId == 'volume') {
       await _setRowAutomationWithUndo(row, newPoints, stableRowId: stableRowId);
@@ -62478,6 +63868,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     int row,
     _CopiedRowEffectsEntry entry,
   ) async {
+    if (!_allowProjectMutation()) return;
     if (row < 0 || row >= _rowCount) return;
 
     await _restoreRowSnapshot(
@@ -62573,6 +63964,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _pasteRowEffects(int row) async {
+    if (!_allowProjectMutation()) return;
     if (row < 0 || row >= _rowCount) return;
     final clipboard = _copiedEffects;
     if (clipboard == null) {
@@ -62638,6 +64030,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _clearRowEffects(int row) async {
+    if (!_allowProjectMutation()) return;
     if (row < 0 || row >= _rowCount) return;
     final before = await _captureCopiedRowEffectsEntry(row);
     final hasEffects = before.effects.effects.isNotEmpty;
@@ -62701,6 +64094,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _pasteMasterEffects(VoidCallback onChange) async {
+    if (!_allowProjectMutation()) return;
     final clipboard = _copiedEffects;
     if (clipboard == null) {
       _showSmallNotice('Copy effects first.');
@@ -62738,6 +64132,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _clearMasterEffects(VoidCallback onChange) async {
+    if (!_allowProjectMutation()) return;
     final before = await captureMasterSnapshot();
     if (before.effects.isEmpty) {
       _showSmallNotice('Master has no effects to clear.');
@@ -62766,6 +64161,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     List<AutomationClipSnapshot> newClips, {
     List<AutomationClipSnapshot>? oldClipsOverride,
   }) async {
+    if (!_allowProjectMutation()) return;
     if (row < 0 || row >= _rowCount) return;
     final oldClips = _copyAutomationClipList(
       oldClipsOverride ?? _clipsForAutomationTarget(row, targetId),
@@ -62988,6 +64384,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     double? lengthMs,
     double? initialNormalized,
   }) async {
+    if (!_allowProjectMutation()) return;
     if (row < 0 || row >= _rowCount) return;
     if (_isMasterAutomationTarget(targetId)) {
       await _ensureMasterAutomationLaneForTarget(
@@ -63007,6 +64404,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _requestMasterMixAutomationClip(String paramId) async {
+    if (!_allowProjectMutation()) return;
     if (_rowCount <= 0) {
       _showSmallNotice('Add a row before automating parameters.');
       return;
@@ -63037,6 +64435,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     String paramId,
     String paramName,
   ) async {
+    if (!_allowProjectMutation()) return;
     if (row < 0 || row >= _rowCount) {
       _showSmallNotice('Select a valid row before automating parameters.');
       return;
@@ -63359,6 +64758,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     String paramId,
     String paramName,
   ) async {
+    if (!_allowProjectMutation()) return;
     if (_rowCount <= 0) {
       _showSmallNotice('Add a row before automating parameters.');
       return;
@@ -63548,6 +64948,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     List<AutomationPoint> newPoints, {
     int? stableRowId,
   }) async {
+    if (!_allowProjectMutation()) return;
     if (row < 0 || row >= _rowVolumeAutomation.length) return;
     final oldPoints = _rowVolumeAutomation[row]
         .map((p) => AutomationPoint(x: p.x, volume: p.volume))
@@ -66248,6 +67649,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     Map<String, dynamic> target,
     int? chatFlowId,
   ) async {
+    if (!_allowProjectMutation()) return;
     final sourceClip = _audioTracks[sourceClipIndex];
     if (sourceClip.isMidi) {
       _insertAssistantChatText('Audio-to-MIDI only works on audio clips.');
@@ -66569,6 +67971,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<File> _nextPitchLabRenderFile(AudioTrack clip) async {
+    if (!_allowProjectMutation()) throw const ProjectAccessDenied();
     final audioDir = ProjectManager.audioDir(_projectDir);
     if (!await audioDir.exists()) {
       await audioDir.create(recursive: true);
@@ -66973,6 +68376,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     required File renderedFile,
     required Duration renderedDuration,
   }) async {
+    if (!_allowProjectMutation()) return;
     final sourceRow = sourceClip.rowIndex;
     if (sourceRow < 0 || sourceRow >= _rowCount) {
       _showSmallNotice('Could not resolve a row for the rendered clip.');
@@ -67100,6 +68504,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     Duration trimStart = Duration.zero,
     Duration? trimDuration,
   }) async {
+    if (!_allowProjectMutation()) return null;
     if (!sourceFile.existsSync()) return null;
 
     final audioDir = ProjectManager.audioDir(_projectDir);
@@ -67263,6 +68668,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _replaceSamplerSourceForClip(int clipIndex) async {
+    if (!_allowProjectMutation()) return;
     if (!_canReplaceSamplerSource(clipIndex)) {
       _showSmallNotice('Select a sampler clip first.');
       return;
@@ -67516,6 +68922,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _createSamplerFromAudioClip(int sourceClipIndex) async {
+    if (!_allowProjectMutation()) return;
     if (sourceClipIndex < 0 || sourceClipIndex >= _audioTracks.length) return;
     final sourceClip = _audioTracks[sourceClipIndex];
     if (sourceClip.isMidi) return;
@@ -67758,6 +69165,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _applyAudioEnhancementAction(Map<String, dynamic> data) async {
+    if (!_allowProjectMutation()) return;
     final operation = (data['operation'] ?? 'phone_mic_cleanup')
         .toString()
         .toLowerCase();
@@ -67852,6 +69260,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _warmAudioEnhancementCacheForClips(List<int> clipIndices) async {
+    if (!_allowProjectMutation()) return;
     if (clipIndices.isEmpty) return;
     final cacheDir = Directory(
       p.join(ProjectManager.audioDir(_projectDir).path, 'enhanced_cache'),
@@ -67935,6 +69344,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     int clipIndex, {
     bool showInlineFailureNotice = true,
   }) async {
+    if (!_allowProjectMutation()) return false;
     if (clipIndex < 0 || clipIndex >= _audioTracks.length) return false;
     final clip = _audioTracks[clipIndex];
     if (clip.isMidi) {
@@ -68174,6 +69584,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     bool stageEffectEnsures = false,
     bool batchUndoGraphMutations = false,
   }) async {
+    if (!_allowProjectMutation()) throw const ProjectAccessDenied();
     if (mix.isNoOp || mix.actions.isEmpty) {
       return const MixApplyReport(attempted: 0, applied: 0);
     }
@@ -70453,6 +71864,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   void _recordProducerManualEdit(String kind, Map<String, dynamic> payload) {
+    if (!_allowProjectMutation()) return;
     if (!_producerDataMode ||
         _v3ExecutionInProgress ||
         Zone.current[_producerAiMutationZone] == true)
@@ -71096,6 +72508,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     Map<String, dynamic> handoff, {
     int? chatFlowId,
   }) async {
+    if (!_allowProjectMutation()) return;
     if (handoff['schema_version'] != 'ai_v3_handoff_prototype_1') {
       _insertAiFailureSystemText(
         'The assistant returned an invalid change request. Nothing was changed.',
@@ -71260,6 +72673,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     required Map<String, dynamic> bundle,
     required int? chatFlowId,
   }) async {
+    if (!_allowProjectMutation()) return;
     final expectedDigest = bundle['state_digest']?.toString().trim() ?? '';
     if (expectedDigest.isEmpty ||
         expectedDigest != _freshAiV3StateFingerprint()) {
@@ -76724,6 +78138,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _clearChatHistory() async {
+    if (!_allowProjectMutation()) return;
     _aiV3ClarificationSession.clear();
     await _setChatMessages(const <Message>[], animated: false);
     _chatPipeline.clearConversation();
@@ -77698,6 +79113,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     String reason, {
     bool awaitUpload = false,
   }) async {
+    if (SharedCloudCachePaths.isManaged(_projectDir) || !_allowProjectMutation()) return;
     try {
       await _producerCollector.closeSession(reason: reason);
       final upload = _producerTrainingUploadService
@@ -78214,6 +79630,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     bool enabled, {
     String closeReason = 'ui_toggle',
   }) async {
+    if (!_allowProjectMutation()) return;
     if (enabled == _producerDataMode) return;
     if (_producerUiBusy) return;
     setState(() => _producerUiBusy = true);
@@ -78226,6 +79643,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           _producerUploadProgress.value = null;
         }
         _setDawPanelVisible('producer_capture', false);
+        if (SharedCloudCachePaths.isManaged(_projectDir)) return;
         await _producerCollector.setEnabled(true);
         await _producerCollector.beginSession(
           initialSnapshot: await _buildProducerSnapshot(),
@@ -78633,6 +80051,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   Future<void> _submitCurrentProducerGuidedPrompt({
     bool autoAdvanced = false,
   }) async {
+    if (!_allowProjectMutation()) return;
     if (!_producerDataMode) return;
     if (_producerCollector.hasPendingPromptCycle) {
       _showSmallNotice(
@@ -78996,6 +80415,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<bool> _submitChatPrompt(String userText) async {
+    if (!_allowProjectMutation()) return false;
     final trimmed = userText.trim();
     if (trimmed.isEmpty) return false;
     final promptTraceId = const Uuid().v4();
@@ -79981,6 +81401,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> runOneButtonMix() async {
+    if (!_allowProjectMutation()) return;
     // optional: show system “Mixing…” message
     _insertSystemChatText(
       L10n.translate(context, 'Mixing…'),
@@ -80418,6 +81839,15 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     );
   }
 
+  Widget _buildBottomControlDock(double keyboardLift) => Material(
+    type: MaterialType.transparency,
+    child: RepaintBoundary(
+      child: _buildBottomChatAndTransport(
+        chatBarKeyboardOffset: keyboardLift,
+      ),
+    ),
+  );
+
   Widget _buildBottomChatAndTransport({
     bool includeChatBar = true,
     bool includeTransport = true,
@@ -80528,6 +81958,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _toggleMetronomeFromBottomBar() async {
+    if (!_allowProjectMutation()) return;
     final next = !_metronomeEnabled;
     _trackUiClick(
       controlId: 'bottom_metronome',
@@ -80678,6 +82109,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _submitBottomChatPrompt() async {
+    if (!_allowProjectMutation()) return;
     if (_isThinking) {
       _stopActiveChatFlow();
       return;
@@ -80695,6 +82127,15 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Widget _buildBottomChatBarSurface() {
+    // Viewers inspect and listen; use the AI slot for their trusted access
+    // context instead of presenting an AI input they cannot use.
+    if (_isViewOnly) {
+      return Center(
+        child: _editorSessionReady
+            ? _buildSharedAccessPanel()
+            : const SizedBox.shrink(),
+      );
+    }
     final chatBarExpanded = _chatExpanded && (_chatInputActive || _isThinking);
     Widget chatBar = _ChatBar(
       expanded: chatBarExpanded,
@@ -80702,7 +82143,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       isThinking: _isThinking,
       controller: _chatTextController,
       focusNode: _chatFocusNode,
-      readOnly: _dawTutorialChatPromptLocked,
+      readOnly: !_canMutateProject || _dawTutorialChatPromptLocked,
       tutorialHighlighter: _mixHighlighter,
       promptRateLimitStatus: _promptRateLimitStatus,
       promptRateLimitLoading: _promptRateLimitLoading,
@@ -80713,7 +82154,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       onShowCapabilities: () {
         unawaited(_showChatCapabilitiesDialog());
       },
-      onTapBar: _handleBottomChatBarTap,
+      onTapBar: _canMutateProject ? _handleBottomChatBarTap : () {},
       onSubmit: _submitBottomChatPrompt,
       onStop: _stopActiveChatFlow,
     );
@@ -80725,14 +82166,15 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         child: chatBar,
       );
     }
-    return _wrapDesktopChatSurfaceKeyboardHandler(child: chatBar);
+    return _wrapDesktopChatSurfaceKeyboardHandler(child: _canMutateProject ? chatBar : _readOnlyEditingControl(chatBar));
   }
 
   bool _shouldFloatTabletDesktopChatBar(BuildContext context) {
     final usesTabletDesktopBottomRow =
         PlatformCapabilities.current.isDesktop ||
         mixroomUsesTabletLandscapeShell(context);
-    return usesTabletDesktopBottomRow &&
+    return !_isViewOnly &&
+        usesTabletDesktopBottomRow &&
         _chatExpanded &&
         (_chatInputActive || _isThinking);
   }
@@ -80832,6 +82274,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   void _handleBottomAddButtonTap() {
+    if (!_allowProjectMutation()) return;
     _trackUiClick(
       controlId: 'add_button',
       surface: 'bottom_bar',
@@ -80857,6 +82300,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   Future<void> _runOneButtonMixFromBottomBar({
     BuildContext? anchorContext,
   }) async {
+    if (!_allowProjectMutation()) return;
     final run = await _confirmOneButtonMix(anchorContext: anchorContext);
     if (!run) return;
     ScaffoldMessenger.of(
@@ -80941,7 +82385,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                   child: SizedBox(
                     key: _bottomChatBarAnchorKey,
                     width: double.infinity,
-                    height: _kChatBarFixedHeight,
+                    height: _isViewOnly ? null : _kChatBarFixedHeight,
                     child: floatChatBar
                         ? const SizedBox.expand()
                         : _buildBottomChatBarSurface(),
@@ -81045,8 +82489,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               semanticIdentifier: 'daw.transport.undo',
               semanticLabel: 'Undo',
               onTap: canUndo ? () => unawaited(_performEditorUndo()) : null,
-              onLongPress: canUndo ? () => _showUndoHistorySheet() : null,
-              onSecondaryTap: PlatformCapabilities.current.isDesktop && canUndo
+              onLongPress: canUndo && _projectAccessPolicy.canReadHistory ? () => _showUndoHistorySheet() : null,
+              onSecondaryTap: PlatformCapabilities.current.isDesktop && canUndo && _projectAccessPolicy.canReadHistory
                   ? () => _showUndoHistorySheet()
                   : null,
               radius: const BorderRadius.only(
@@ -81064,8 +82508,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               semanticIdentifier: 'daw.transport.redo',
               semanticLabel: 'Redo',
               onTap: canRedo ? () => unawaited(_performEditorRedo()) : null,
-              onLongPress: canRedo ? () => _showRedoHistorySheet() : null,
-              onSecondaryTap: PlatformCapabilities.current.isDesktop && canRedo
+              onLongPress: canRedo && _projectAccessPolicy.canReadHistory ? () => _showRedoHistorySheet() : null,
+              onSecondaryTap: PlatformCapabilities.current.isDesktop && canRedo && _projectAccessPolicy.canReadHistory
                   ? () => _showRedoHistorySheet()
                   : null,
               radius: const BorderRadius.only(
@@ -81128,7 +82572,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           semanticLabel: _recordButtonVisuallyActive
               ? 'Stop recording'
               : 'Record',
-          onTap: _onRecordPressed,
+          onTap: _canMutateProject ? _onRecordPressed : null,
           radius: const BorderRadius.only(
             topRight: Radius.circular(24),
             bottomRight: Radius.circular(24),
@@ -81489,6 +82933,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     bool showFeedback = true,
     bool useExistingSourceTempo = false,
   }) async {
+    if (!_allowProjectMutation()) return;
     if (clipIndex < 0 || clipIndex >= _audioTracks.length) return;
     final clip = _audioTracks[clipIndex];
     if (clip.isMidi) return;
@@ -81565,6 +83010,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _handleDisableClipTempoFollow(int clipIndex) async {
+    if (!_allowProjectMutation()) return;
     if (clipIndex < 0 || clipIndex >= _audioTracks.length) return;
     final clip = _audioTracks[clipIndex];
     if (clip.isMidi) return;
@@ -81643,6 +83089,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _setClipSourceTempo(int clipIndex, double sourceTempoBpm) async {
+    if (!_allowProjectMutation()) return;
     if (clipIndex < 0 || clipIndex >= _audioTracks.length) return;
     final clip = _audioTracks[clipIndex];
     if (clip.isMidi ||
@@ -81688,6 +83135,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     required bool preservePitch,
     double? newStartMs,
   }) async {
+    if (!_allowProjectMutation()) return false;
     if (clipIndex < 0 || clipIndex >= _audioTracks.length) return false;
     final clip = _audioTracks[clipIndex];
     if (clip.isMidi) return false;
@@ -81785,6 +83233,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _handleStretchClipResizeCommit(int clipIndex) async {
+    if (!_allowProjectMutation()) return;
     if (clipIndex < 0 || clipIndex >= _audioTracks.length) return;
     final clip = _audioTracks[clipIndex];
     if (clip.isMidi) return;
@@ -82346,6 +83795,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     AudioTrack clip,
     String stateBase64,
   ) async {
+    if (!_allowProjectMutation()) return false;
     final trimmed = stateBase64.trim();
     clip.hostedInstrumentStateBase64 = trimmed;
     if (trimmed.isEmpty ||
@@ -82522,6 +83972,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _handleMoveClips(List<TimelineClipMoveRequest> moves) async {
+    if (!_allowProjectMutation()) return;
     for (final move in moves) {
       final clipIndex = move.clipIndex;
       if (clipIndex < 0 || clipIndex >= _audioTracks.length) continue;
@@ -82643,6 +84094,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     double oldOffsetMs, {
     double? newStartMs,
   }) async {
+    if (!_allowProjectMutation()) return;
     if (index < 0 || index >= _audioTracks.length) return;
     final clip = _audioTracks[index];
     final clipId = clip.clipId;
@@ -83030,6 +84482,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _handleDeleteClipsUnmeasured(List<int> clipIndices) async {
+    if (!_allowProjectMutation()) return;
     final validDescending =
         clipIndices
             .where((i) => i >= 0 && i < _audioTracks.length)
@@ -83235,6 +84688,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     required String fileStem,
     required bool includeRowAndMasterFx,
   }) async {
+    if (!_allowProjectMutation()) return null;
     final audioDir = ProjectManager.audioDir(_projectDir);
     await audioDir.create(recursive: true);
     final outFile = File(
@@ -83265,6 +84719,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _handleBounceSelectedToTimeline() async {
+    if (!_allowProjectMutation()) return;
     if (_captureDeckBusy || _isRecording) return;
     final selected = _captureDeckSelectedClipIndices();
     if (selected.isEmpty) {
@@ -83318,6 +84773,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _handleCleanUpSelectedRecording() async {
+    if (!_allowProjectMutation()) return;
     if (_captureDeckBusy || _isRecording) return;
     final selected = _captureDeckSelectedClipIndices()
         .where(
@@ -83412,6 +84868,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _handleCaptureMixToTimeline() async {
+    if (!_allowProjectMutation()) return;
     if (_captureDeckBusy || _isRecording) return;
     if (_audioTracks.isEmpty) {
       _showSmallNotice('Nothing to capture yet.');
@@ -83465,6 +84922,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _handleGlueClips(List<int> clipIndices) async {
+    if (!_allowProjectMutation()) return;
     final valid =
         clipIndices
             .where((i) => i >= 0 && i < _audioTracks.length)
@@ -83577,6 +85035,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _handleCutClipAt(int clipIndex, double cutTimeMs) async {
+    if (!_allowProjectMutation()) return;
     if (clipIndex < 0 || clipIndex >= _audioTracks.length) return;
     final clip = _audioTracks[clipIndex];
     final startMs = clip.offset * 1000.0;
@@ -83628,6 +85087,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<bool> _handlePasteClipAt(int row, double timeMs) {
+    if (!_allowProjectMutation()) return Future<bool>.value(false);
     return _enqueueClipPaste(() async {
       final beforeCount = _audioTracks.length;
       final safePasteTimeMs = math.max(0.0, timeMs);
@@ -83693,6 +85153,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     List<int> clipIndices,
     double pasteStartMs,
   ) {
+    if (!_allowProjectMutation()) return Future<bool>.value(false);
     return _enqueueClipPaste(() async {
       final valid = clipIndices
           .where((i) => i >= 0 && i < _audioTracks.length)
@@ -83985,6 +85446,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     required String instrumentId,
     required String instrumentName,
   }) async {
+    if (!_allowProjectMutation()) return;
     if (_activePitchLabClipEngineId == null) return;
     _activeMidiClipEngineId = _activePitchLabClipEngineId;
     _activeMidiClipIndex = _activePitchLabClipIndex;
@@ -83997,6 +85459,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<bool> _prepareLiveMidiPreviewRoute() async {
+    if (!_allowProjectMutation()) return false;
     if (!_liveMidiEventPlaybackSupported) return false;
     if (kIsWeb) return true;
     if (!midiPreviewNeedsPlaybackReadiness(
@@ -84125,6 +85588,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     required String instrumentId,
     required String instrumentName,
   }) async {
+    if (!_allowProjectMutation()) return;
     if (_activeMidiClipEngineId == null) return;
     final index = _clipIndexForEngineId(_activeMidiClipEngineId!);
     if (index < 0 || index >= _audioTracks.length) return;
@@ -84228,7 +85692,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _recomputeAudibleState() async {
-    final soloActive = _rowSoloed.any((s) => s);
+    final soloActive = List.generate(_rowCount, _listeningSoloed).any((s) => s);
     final futures = <Future<void>>[];
 
     for (int row = 0; row < _rowCount; row++) {
@@ -84236,10 +85700,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
       if (soloActive) {
         // SOLO MODE: mute everything that is NOT soloed
-        shouldMute = !_rowSoloed[row];
+        shouldMute = !_listeningSoloed(row);
       } else {
         // NORMAL MODE: respect mute buttons
-        shouldMute = _rowMuted[row];
+        shouldMute = _listeningMuted(row);
       }
 
       if (row < _rowMuteApplied.length && _rowMuteApplied[row] == shouldMute) {
@@ -84368,6 +85832,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     required String description,
     required Future<bool> Function() perform,
   }) async {
+    if (!_allowProjectMutation()) return;
     final before = await _captureRowLayoutSnapshot();
     _activePerformanceSpan?.checkpoint('undo_before_snapshot');
     final changed = await perform();
@@ -84385,6 +85850,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<bool> _addRowImpl({int? preferredRowId}) async {
+    if (!_allowProjectMutation()) return false;
     if (!_canAddRows()) return false;
     final nextIndex = _rowCount + 1;
     final rowName = 'Track $nextIndex';
@@ -84468,6 +85934,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     TimelineRow instrumentRow, {
     int? preferredRowId,
   }) async {
+    if (!_allowProjectMutation()) return false;
     if (!_canAddRows()) {
       _showRowLimitReachedNotice();
       return false;
@@ -84492,6 +85959,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     required bool above,
     int? preferredRowId,
   }) async {
+    if (!_allowProjectMutation()) return false;
     if (!_canAddRows()) {
       _showRowLimitReachedNotice();
       return false;
@@ -84523,6 +85991,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<bool> _insertRowAboveImpl(int row, {int? preferredRowId}) async {
+    if (!_allowProjectMutation()) return false;
     if (!_canAddRows()) return false;
     if (row < 0 || row >= _rowCount) return false;
     final refRowId = _rowIdAt(row);
@@ -84565,6 +86034,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<bool> _insertRowBelowImpl(int row, {int? preferredRowId}) async {
+    if (!_allowProjectMutation()) return false;
     if (!_canAddRows()) return false;
     if (row < 0 || row >= _rowCount) return false;
     final refRowId = _rowIdAt(row);
@@ -84658,7 +86128,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   String _localizedNoticeMessage(String message) {
-    final exact = L10n.translate(context, message);
+    final exact = L10n.cloudProjectMessage(context, message);
     if (exact != message) return exact;
 
     final projectTempoMatch = RegExp(r'^Project tempo set to ([0-9]+) BPM\.$')
@@ -84696,6 +86166,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _clearRowContent(int row) async {
+    if (!_allowProjectMutation()) return;
     if (row < 0 || row >= _rowCount) return;
     final rowId = _rowIdAt(row);
 
@@ -84712,6 +86183,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       }
     }
     await _requireNativeClipRemoval(removedEngineClipIds);
+    if (!_allowProjectMutation()) return;
     for (final clip in removedClips) {
       clip.audioStartTimer?.cancel();
       _audioTracks.remove(clip);
@@ -84722,10 +86194,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     // Clear row FX chain.
     final fx = await JuceAudioEngine.getTrackEffectsForRow(row);
     for (int i = fx.length - 1; i >= 0; i--) {
+      if (!_allowProjectMutation()) return;
       await JuceAudioEngine.removeTrackEffect(row, i);
     }
 
     // Reset row controls.
+    if (!_allowProjectMutation()) return;
     _rowMuted[row] = false;
     _rowSoloed[row] = false;
     _rowGain[row] = _kGainUiUnity;
@@ -84736,7 +86210,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     _rowSelectedAutomationTarget[row] = 'volume';
 
     await JuceAudioEngine.setRowGain(row, _kGainUiUnity);
+    if (!_allowProjectMutation()) return;
     await JuceAudioEngine.setRowPan(row, 0.5);
+    if (!_allowProjectMutation()) return;
     await _syncNativeAutomationForRow(row);
     await _recomputeAudibleState();
   }
@@ -85292,6 +86768,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<bool> _deleteRowImpl(int row) async {
+    if (!_allowProjectMutation()) return false;
     if (row < 0 || row >= _rowCount) return false;
     final deletingRowId = _rowIdAt(row);
     if (deletingRowId < 0) return false;
@@ -85409,6 +86886,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<bool> _renameRowImpl(int row, String name) async {
+    if (!_allowProjectMutation()) return false;
     if (row < 0 || row >= _rowCount) return false;
     final ok = await JuceAudioEngine.renameRow(_rowIdAt(row), name);
     if (ok) {
@@ -85432,6 +86910,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<bool> _renameRowGroupImpl(String groupId, String name) async {
+    if (!_allowProjectMutation()) return false;
     final normalizedGroupId = groupId.trim();
     final normalizedName = name.trim();
     if (normalizedGroupId.isEmpty || normalizedName.isEmpty) return false;
@@ -85464,6 +86943,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _renameRowGroup(String groupId, String name) async {
+    if (!_allowProjectMutation()) return;
     await _runRowLayoutActionWithUndo(
       description: 'Rename row group',
       perform: () => _renameRowGroupImpl(groupId, name),
@@ -85471,6 +86951,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<bool> _setRowIconImpl(int row, int iconId) async {
+    if (!_allowProjectMutation()) return false;
     if (row < 0 || row >= _rowCount) return false;
     final ok = await JuceAudioEngine.setRowIcon(_rowIdAt(row), iconId);
     if (ok) {
@@ -85487,6 +86968,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _setRowIcon(int row, int iconId) async {
+    if (!_allowProjectMutation()) return;
     await _runRowLayoutActionWithUndo(
       description: 'Change row icon',
       perform: () => _setRowIconImpl(row, iconId),
@@ -85508,6 +86990,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _setRowColor(int row, int color) async {
+    if (!_allowProjectMutation()) return;
     await _runRowLayoutActionWithUndo(
       description: 'Change row color',
       perform: () => _setRowColorImpl(row, color),
@@ -85751,6 +87234,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     String? name,
     int? color,
   }) async {
+    if (!_allowProjectMutation()) return false;
     final orderedRows =
         rows.where((row) => row >= 0 && row < _rowCount).toSet().toList()
           ..sort();
@@ -85841,6 +87325,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     String? name,
     int? color,
   }) async {
+    if (!_allowProjectMutation()) return;
     await _runRowLayoutActionWithUndo(
       description: 'Create row group',
       perform: () => _createRowGroupImpl(rows, name: name, color: color),
@@ -85893,6 +87378,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _removeRowFromGroup(int row) async {
+    if (!_allowProjectMutation()) return;
     await _runRowLayoutActionWithUndo(
       description: 'Remove row from group',
       perform: () => _removeRowFromGroupImpl(row),
@@ -85900,6 +87386,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<bool> _toggleRowGroupCollapsedImpl(String groupId) async {
+    if (!_allowProjectMutation()) return false;
     final normalizedGroupId = groupId.trim();
     if (normalizedGroupId.isEmpty) return false;
     var changed = false;
@@ -85930,6 +87417,14 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _toggleRowGroupCollapsed(String groupId) async {
+    if (_isViewOnly) {
+      _projectAccessPolicy.requireCurrentSession();
+      final group = _trackGroupById(groupId);
+      if (group != null) setState(() {
+        _viewerGroupCollapsed[groupId] = !(_viewerGroupCollapsed[groupId] ?? group.collapsed);
+      });
+      return;
+    }
     await _runRowLayoutActionWithUndo(
       description: 'Fold row group',
       perform: () => _toggleRowGroupCollapsedImpl(groupId),
@@ -86098,6 +87593,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     _DeletedRowSnapshot snapshot,
     int afterIndex,
   ) async {
+    if (!_allowProjectMutation()) return -1;
     if (afterIndex < 0 || afterIndex >= _rowCount) return -1;
     final refRowId = _rowIdAt(afterIndex);
     if (refRowId < 0) return -1;
@@ -86183,6 +87679,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _duplicateRows(List<int> rows) async {
+    if (!_allowProjectMutation()) return;
     final ordered =
         rows.where((row) => row >= 0 && row < _rowCount).toSet().toList()
           ..sort();
@@ -86414,7 +87911,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                         16,
                         0,
                         16,
-                        snackBottomInset,
+                        _isViewOnly ? 16 + keyboardLift : snackBottomInset,
                       ),
                     ),
                   ),
@@ -86423,6 +87920,17 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                     backgroundColor: Colors.transparent,
                     extendBody: true,
                     resizeToAvoidBottomInset: false,
+                    // Let Scaffold measure the Viewer dock itself so queued
+                    // notices also clear it, regardless of their own margins.
+                    bottomNavigationBar: _isViewOnly
+                        ? Padding(
+                            padding: EdgeInsets.only(
+                              right: tabletBottomDockRightInset,
+                              bottom: tabletDawBottomInset,
+                            ),
+                            child: _buildBottomControlDock(keyboardLift),
+                          )
+                        : null,
                     body: SafeArea(
                       bottom: false,
                       child: Builder(
@@ -86476,6 +87984,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                         ),
                                         borderRadius: BorderRadius.circular(12),
                                         child: AudioCanvasTimeline(
+                                          canEdit: () => _canMutateProject,
                                           useTabletDawLayout:
                                               usesTabletDawLayout,
                                           tabletSidePanelWidth:
@@ -86512,7 +88021,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                           onFrozenRowInfoPressed: (row) {
                                             unawaited(_showFrozenRowInfo(row));
                                           },
-                                          trackGroups: _trackGroups,
+                                          trackGroups: _listeningTrackGroups,
                                           clips: _audioTracks, // your list
                                           clipTopologyRevision:
                                               _clipTopologyRevision,
@@ -86556,6 +88065,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                                       .map((p) => p.copy())
                                                       .toList(growable: false),
                                           setAutomationPointsForTarget: (row, targetId, points) {
+ if (!_allowProjectMutation()) return;
                                             if (row < 0 || row >= _rowCount)
                                               return;
                                             final safePoints =
@@ -86693,6 +88203,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                                 newStartMs,
                                                 newRowIndex,
                                               ) async {
+ if (!_allowProjectMutation()) return;
                                                 await _handleMoveClips(
                                                   <TimelineClipMoveRequest>[
                                                     TimelineClipMoveRequest(
@@ -86711,6 +88222,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                                 e, {
                                                 double? newStartMs,
                                               }) async {
+ if (!_allowProjectMutation()) return;
                                             final clip = _audioTracks[i];
 
                                             // 1. Update the internal trim values (where in the source file we start/end)
@@ -87036,6 +88548,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                                 paramId,
                                                 value,
                                               ) async {
+ if (!_allowProjectMutation()) return;
                                                 await JuceAudioEngine.setTrackEffect(
                                                   row,
                                                   effectIndex,
@@ -87203,17 +88716,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                                       .isDesktop &&
                                                   _platformCapabilities
                                                       .nativePluginEditor
-                                              ? (row, effectIndex) =>
-                                                    JuceAudioEngine.openTrackPluginEditor(
-                                                      row,
-                                                      effectIndex,
-                                                    )
+                                              ? (row, effectIndex) async { if (!_allowProjectMutation()) return false; return await JuceAudioEngine.openTrackPluginEditor(row, effectIndex); }
                                               : null,
 
                                           setTrackAutomationPoints: (
                                                     row,
                                             points,
-                                          ) => _syncNativeAutomationForRow(row),
+                                          ) async { if (!_allowProjectMutation()) return; await _syncNativeAutomationForRow(row); },
 
                                           onAutomationCommit: (row, oldPoints, newPoints) {
                                                 _undoManager.execute(
@@ -87268,14 +88777,15 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                           muteRow: _setRowMutedFromUi,
 
                                           // isRowMuted: (row) => JuceAudioEngine.isRowMuted(row),
-                                          rowMuted: _rowMuted,
+                                          rowMuted: List.generate(_rowCount, _listeningMuted),
 
                                           soloRow: _setRowSoloedFromUi,
 
                                           // isRowMuted: (row) => JuceAudioEngine.isRowMuted(row),
-                                          rowSoloed: _rowSoloed,
+                                          rowSoloed: List.generate(_rowCount, _listeningSoloed),
 
-                                          setRowPan: (row, newPan) {
+                                          setRowPan: (row, newPan) async {
+ if (!_allowProjectMutation()) return;
                                             final group =
                                                 _trackGroupForLeadRowIndex(row);
                                             if (group != null) {
@@ -87563,6 +89073,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                                 gridMode,
                                                 fixedQuantizeDivisionsPerBar,
                                               ) {
+ if (!_allowProjectMutation()) return;
                                                 if (_timelineMagnetEnabled ==
                                                         magnetEnabled &&
                                                     _timelineGridMode ==
@@ -88124,6 +89635,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                       ),
                                       borderRadius: BorderRadius.circular(18),
                                       child: PianoRollEditor(
+                  canEdit: () => _canMutateProject,
                                         key: ValueKey<int>(
                                           clip.engineClipId >= 0
                                               ? clip.engineClipId
@@ -88320,6 +89832,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                           .toDouble();
 
                                       final pitchLabChild = PitchBlobEditor(
+                  canEdit: () => _canMutateProject,
                                         key: ValueKey<String>(
                                           _pitchLabAudioMode
                                               ? 'audio_${clip.engineClipId >= 0 ? clip.engineClipId : idx}'
@@ -88607,33 +90120,15 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                         },
                       ),
                     ),
-                    // floatingActionButton: Padding(
-                    //   padding: const EdgeInsets.only(bottom: 0.0, right: 0.0), // above bottom nav
-                    //   child: FloatingActionButton(
-                    //     onPressed: () => _showAddMediaOptions(),
-                    //     backgroundColor: const Color.fromARGB(255, 212, 212, 212),
-                    //     child: const Icon(Icons.add, color: Colors.black),
-                    //     shape: const CircleBorder(),
-                    //     elevation: 4,
-                    //   ),
-                    // ),
                   ),
                 ),
-                Positioned(
-                  left: 0,
-                  right: usesTabletDawLayout ? tabletBottomDockRightInset : 0,
-                  bottom: tabletDawBottomInset,
-                  child: Material(
-                    type: MaterialType.transparency,
-                    child: RepaintBoundary(
-                      child: _buildBottomChatAndTransport(
-                        includeChatBar: true,
-                        includeTransport: true,
-                        chatBarKeyboardOffset: keyboardLift,
-                      ),
-                    ),
+                if (!_isViewOnly)
+                  Positioned(
+                    left: 0,
+                    right: usesTabletDawLayout ? tabletBottomDockRightInset : 0,
+                    bottom: tabletDawBottomInset,
+                    child: _buildBottomControlDock(keyboardLift),
                   ),
-                ),
                 if (showProducerCapture)
                   Positioned(
                     right: tabletBottomDockRightInset + 16.0,
@@ -88729,7 +90224,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                   ),
                 _buildProgressIndicator(),
                 _buildAiBatchProcessingOverlay(),
-                if (_chatExpanded && !_v3ExecutionInProgress)
+                if (!_isViewOnly && _chatExpanded && !_v3ExecutionInProgress)
                   Positioned(
                     left: usesTabletDawLayout ? tabletSidePanelWidth : 0,
                     right: usesTabletDawLayout
@@ -91817,11 +93312,13 @@ class EditorUndoManager extends ChangeNotifier {
   Object? _captureOwnerToken;
   EditorUndoAction? _lastAction;
   bool Function(EditorUndoAction action)? mutationGate;
+  // Permission denial is never queued. Compatibility still uses mutationGate.
+  bool Function()? canMutate;
 
   EditorUndoManager({this.maxHistory = 5});
 
-  bool get canUndo => _capturedActions == null && _undo.isNotEmpty;
-  bool get canRedo => _capturedActions == null && _redo.isNotEmpty;
+  bool get canUndo => canMutate?.call() != false && _capturedActions == null && _undo.isNotEmpty;
+  bool get canRedo => canMutate?.call() != false && _capturedActions == null && _redo.isNotEmpty;
   bool get isCapturingActions => _capturedActions != null;
   int get undoDepth => _undo.length;
   EditorUndoAction? get lastAction => _lastAction;
@@ -91911,6 +93408,7 @@ class EditorUndoManager extends ChangeNotifier {
   }
 
   bool _allowMutation(EditorUndoAction action, {required bool queueIfBlocked}) {
+    if (canMutate?.call() == false) return false;
     final gate = mutationGate;
     if (gate == null || gate(action)) return true;
     if (queueIfBlocked && !_pendingGatedActions.contains(action)) {
@@ -91925,6 +93423,7 @@ class EditorUndoManager extends ChangeNotifier {
   Future<List<EditorUndoAction>> captureActions(
     Future<void> Function() perform,
   ) async {
+    if (canMutate?.call() == false) return const <EditorUndoAction>[];
     if (_capturedActions != null) {
       throw StateError('undo_action_capture_already_active');
     }
@@ -91976,6 +93475,7 @@ class EditorUndoManager extends ChangeNotifier {
   }
 
   Future<EditorUndoAction?> undo() async {
+    if (canMutate?.call() == false) return null;
     if (_capturedActions != null) return null;
     if (_undo.isEmpty) return null;
     final entry = _undo.removeLast();
@@ -91988,6 +93488,7 @@ class EditorUndoManager extends ChangeNotifier {
   }
 
   Future<EditorUndoAction?> redo() async {
+    if (canMutate?.call() == false) return null;
     if (_capturedActions != null) return null;
     if (_redo.isEmpty) return null;
     final entry = _redo.removeLast();

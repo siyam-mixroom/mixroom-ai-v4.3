@@ -1,0 +1,152 @@
+{
+  "date": "2026-10-14",
+  "scope": "Focused macOS save/reopen correction acceptance",
+  "completed": true,
+  "production_code_changes_this_pass": false,
+  "changes": [
+    "Optional missing-render MIDI fixture in existing bundle helper",
+    "Regression: verified MIDI placeholders preserve clean cache baseline and identity on reopening",
+    "Existing native timer journey adds real MIDI load and same-cache On Device reopening checks",
+    "Bound waitFor frame stalls to 20 seconds with diagnostic reason; no weakened assertions"
+  ],
+  "executed": {
+    "draft_cache_app_checks": 53,
+    "new_checks_in_that_count": 1,
+    "completed_native_journeys": 1,
+    "native_elapsed_seconds": 164,
+    "macos_normal_build_restoration": true
+  },
+  "reused": {
+    "prior_app_checks": 190,
+    "overlap_with_executed": 52,
+    "unique_app_checks_across_prior_and_current": 191,
+    "evidence": "../pro117_share_readiness_20261014/review.json",
+    "production_source_hashes_match": true,
+    "backend_worker_sdk_proxy": "No production/backend/protocol change; unchanged evidence reused",
+    "full_auto_matrix": "Not repeated; this run includes one normal real-time Auto interval"
+  },
+  "native": {
+    "runner": {
+      "native_exit": 0,
+      "native_process_exit": 0,
+      "native_report_completed": true,
+      "ordinary_build_exit": 0,
+      "isolated_services": true,
+      "foreground_activations": 0,
+      "native_restarts": 0
+    },
+    "steps": [
+      {
+        "name": "editor-auto-native-playback",
+        "transport_delta": 0.5921088435374153,
+        "peak": 0.08405431360006332,
+        "callback_delta": 61,
+        "sample_rate": 44100.0,
+        "local_project_count": 1,
+        "grouped_cache_count": 1
+      },
+      {
+        "name": "editor-auto-clean-startup-no-upload",
+        "local_project_count": 1,
+        "grouped_cache_count": 1
+      },
+      {
+        "name": "tempo-numeric-entry-1",
+        "local_project_count": 1,
+        "grouped_cache_count": 1
+      },
+      {
+        "name": "tempo-applied-1",
+        "local_project_count": 1,
+        "grouped_cache_count": 1
+      },
+      {
+        "name": "editor-normal-auto-interval",
+        "elapsed_milliseconds": 65346,
+        "revision": 7,
+        "initializations": 1,
+        "post_commit_access_outage_acknowledged": true,
+        "local_project_count": 1,
+        "grouped_cache_count": 1
+      },
+      {
+        "name": "editor-auto-saved-device-reopen",
+        "revision": 7,
+        "local_id": "1791956104971441",
+        "local_project_count": 1,
+        "grouped_cache_count": 1
+      },
+      {
+        "name": "editor-timer-delivered-owner",
+        "transport_delta": 0.5340589569161001,
+        "peak": 0.09961673617362976,
+        "callback_delta": 56,
+        "sample_rate": 44100.0,
+        "local_project_count": 2,
+        "grouped_cache_count": 2
+      },
+      {
+        "name": "owner-unchanged-reopening-shares-without-publication",
+        "revision": 7,
+        "local_project_count": 2,
+        "grouped_cache_count": 2
+      },
+      {
+        "name": "editor-timer-delivered-recipient",
+        "transport_delta": 0.5456689342403631,
+        "peak": 0.09538572281599045,
+        "callback_delta": 59,
+        "sample_rate": 44100.0,
+        "local_project_count": 3,
+        "grouped_cache_count": 3
+      }
+    ],
+    "clean_startup_exact_project_json_unchanged": true,
+    "midi_filename": "saved-midi-placeholder.wav",
+    "reopened_cache_clean": true,
+    "reopened_editor_base_and_identity_retained": true,
+    "no_upload_on_clean_editor_back_reopen": true,
+    "owner_share_requires_no_republication": true,
+    "owner_and_viewer_received_revision": 7,
+    "current_run_has_no_app_restart": true,
+    "isolation": "Actual DynamoDB Local, Worker, production authorization/download/import/publication and JUCE. Controlled direct Editor grant, synthetic accounts. No live-user or provider activity."
+  },
+  "prior_interruption": {
+    "completion_report": false,
+    "termination": "NSApplication termination followed by SIGABRT in ONNX environment teardown",
+    "conclusion": "Interrupted application; does not establish a save/publication failure",
+    "test_policy": "Incomplete reports remain failures. No production shutdown/ONNX rewrite in this pass."
+  },
+  "visual_review": {
+    "desktop": "Inspected captured production Owner Share and tempo/Editor UI; no new layout change in this pass",
+    "mobile": "No runtime or new render execution claimed"
+  },
+  "remaining_gates": [
+    "Controlled actual invitation/request email outbox-to-inbox and authenticated destination acceptance; general delivery remains disabled",
+    "Exact released-binary compatibility",
+    "iOS/Android runtime, deferred by user",
+    "Broader live multi-account/provider/installed-plugin acceptance; isolated native evidence does not establish these"
+  ],
+  "source_sha256": {
+    "lib/screens/audio_editor.dart": "6e6dd5cd5a791b30e51f557ede2c0d7e4576da845723346584caf60fab07dbb0",
+    "lib/helpers/owner_cloud_publication.dart": "d435a79624d31bd5c1f6fb25f2d5ca45a05a8e028aeb61b4f208dce05ff8eb1d",
+    "test/support/cloud_bundle_fixture.dart": "96a1188d8d521bd62942fee0c02825f4e41148022b15ab22efa4155ec84ca0c4",
+    "test/editor_cloud_draft_test.dart": "f3a4bc8df7a4449c101bb40a1bb5682b26a15cb567d98072c9b65f57af504c23",
+    "integration_test/owner_cloud_download_macos_test.dart": "eec6a962c9ef35b112778296be6149e6efb92ed527de52963e61df89c8e2d778",
+    "tool/run_owner_cloud_native_verification.mjs": "cd3d1ed6807c40ce9cf4cb1e810ce2d8c4ec9246c5e97b41e4efcdb5233d7d36"
+  },
+  "restored_debug_app_framework_sha256": "9d07f44b2ec71303d99a82f8c97b06c5565b7361c6a90b51d53e0debf165f99a",
+  "artifact_kind": "Local debug build restored with existing private real-account configuration; not a signed release artifact",
+  "raw_evidence": "/var/folders/rj/z5s4167d3lqdjlk57nqb0xt00000gn/T/mixroom_owner_native_evidence_rpOsp1",
+  "operation_evidence": "/var/folders/rj/z5s4167d3lqdjlk57nqb0xt00000gn/T/pro117-save-reopen-gpi8c7o4",
+  "analysis": {
+    "affected_harness_fixture_draft_tests": "0 issues, exit 0, 3.4 seconds",
+    "production_source": "Unchanged from the prior 190-check/188 inherited diagnostic evidence"
+  },
+  "whitespace": "git diff --check passed",
+  "evidence_sha256": {
+    "editor-normal-auto-interval.png": "02e6fd8564a76efa8f1718fb52481ac4ffb037932e7cf4c7bb6f9ef86e59c06f",
+    "editor-auto-saved-device-reopen.png": "1cc40da36d62621668bf3bf9d440cf331acf54fb8d0b870da14c1b95e67b4688",
+    "owner-unchanged-reopening-shares-without-publication.png": "6327a7024e5d3fde3f0356de9b20eec86811a4564e2c0db9b1725f715227e586"
+  }
+}

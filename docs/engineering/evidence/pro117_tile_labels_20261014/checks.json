@@ -1,0 +1,24 @@
+{
+  "change": "Remove redundant downloaded-device copy from Recent and managed On Device tiles; preserve ownership, role, opening time and Editor save/recovery status. Ordinary Owner/local metadata and Shared-list freshness remain unchanged.",
+  "checks": {
+    "selected_ui_tests": 6,
+    "roles": [
+      "viewer",
+      "editor"
+    ],
+    "widths": [
+      320,
+      402,
+      768,
+      1280
+    ],
+    "analysis": "Five existing Projects warnings/info; no errors.",
+    "renders": "Actual production card renders inspected at phone/tablet/desktop widths.",
+    "mobile_runtime": "Not executed; shared Flutter presentation changed."
+  },
+  "source_sha256": {
+    "lib/screens/projects.dart": "8c327fa4dac40cbbdab08f0320733c57a1417181e7fedbe4fa928a6627e44657",
+    "test/cloud_project_sharing_ui_test.dart": "fd48719feb4ef774ba80c42b3cce77b3f24583671115c712c7397b3fb745f74a"
+  },
+  "command": "CLOUD_SHARING_UI_SCREENSHOTS=<owned-output> flutter test --no-pub test/cloud_project_sharing_ui_test.dart --name 'Figma reference Recent cards|Shared Editor draft status stays distinct' --reporter expanded"
+}

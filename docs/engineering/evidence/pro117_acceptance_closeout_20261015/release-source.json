@@ -1,0 +1,13 @@
+{
+  "source_commit": "6a22d97d71e1afdb01e77c15b1fc64afc97a3de7",
+  "service_sha256": "c0e761620f37ce91a0ea3bc942489ed6b31113a0cd8bbf01f0c1183fa9273d5b",
+  "source_pubspec_version": "version: 1.3.10+61",
+  "dependency_versions": "current installed package configuration",
+  "authentication": "fixture session bearer, validated by production backend; login UI untested",
+  "released_binary_execution": false,
+  "consumer_exit": 0,
+  "actual_dynamodb": true,
+  "executed": 1,
+  "current_reader_test_exit": 0,
+  "current_reader_tests": 1
+}

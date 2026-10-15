@@ -46,7 +46,7 @@ class BillingCatalogRepository:
         if self._ddb is not None and config.CATALOG_MAPPINGS_TABLE:
             self._table = self._ddb.Table(config.CATALOG_MAPPINGS_TABLE)
 
-    def get_catalog(self) -> Dict[str, Any]:
+    def get_catalog(self, *, strict: bool = False) -> Dict[str, Any]:
         catalog = billing_catalog.default_catalog()
         if self._table is None:
             catalog["configurable"] = False
@@ -59,7 +59,7 @@ class BillingCatalogRepository:
         support = billing_catalog.default_support_settings()
         updated_at = ""
 
-        for item in self._scan_managed_items():
+        for item in (self._scan_managed_items(strict=True) if strict else self._scan_managed_items()):
             key = _safe_str(item.get("provider_product_key"))
             payload = item.get("payload") if isinstance(item.get("payload"), dict) else {}
             updated_at = max(updated_at, _safe_str(item.get("updated_at")))
@@ -333,21 +333,25 @@ class BillingCatalogRepository:
         )
         return items
 
-    def _scan_managed_items(self) -> list[Dict[str, Any]]:
+    def _scan_managed_items(self, *, strict: bool = False) -> list[Dict[str, Any]]:
         if self._table is None:
             return []
         items: list[Dict[str, Any]] = []
         start_key = None
         while True:
-            kwargs: Dict[str, Any] = {}
+            kwargs: Dict[str, Any] = {"ConsistentRead": True} if strict else {}
             if start_key:
                 kwargs["ExclusiveStartKey"] = start_key
             try:
                 response = self._table.scan(**kwargs)
             except (BotoCoreError, ClientError):
+                if strict:
+                    raise
                 return []
             response_items = response.get("Items", [])
             if not isinstance(response_items, list):
+                if strict:
+                    raise ValueError("Invalid cloud entitlement catalog response.")
                 return []
             for item in response_items:
                 if not isinstance(item, dict):

@@ -1,0 +1,130 @@
+{
+  "date": "2026-10-13",
+  "branch": "pro-117-shared-cloud-projects",
+  "head": "d6697834e4aa26ad8666fa11f1f7ff541120bb66",
+  "local_only": true,
+  "pushed": false,
+  "deployed": false,
+  "findings": {
+    "F01": "corrected; old incomplete receipts recovered without another upload",
+    "F02": "corrected; exact Frozen Recent reopening and restriction/reset/direct precedence passed",
+    "F03": "corrected; neutral English/Korean copy and accepted/superseded events passed"
+  },
+  "executed": {
+    "app_main_suite": 361,
+    "new_pending_retry": 1,
+    "focused_visual": 3,
+    "focused_backend": 342,
+    "actual_dynamodb": 67,
+    "sdk": 2,
+    "wider_backend_total": 825,
+    "wider_backend_passed": 824,
+    "wider_backend_inherited_failures": 1,
+    "protected_app_replay": 200,
+    "native_journeys": 1,
+    "native_process_starts": 2,
+    "native_steps": 14,
+    "integration_skips": 0
+  },
+  "overlap": "The 15 receipt/family regressions and 200 protected-source replays overlap the main app coverage. Repeated diagnostic native attempts are not additional passing journeys.",
+  "native": {
+    "evidence_root": "/var/folders/rj/z5s4167d3lqdjlk57nqb0xt00000gn/T/mixroom_owner_native_evidence_NwMT5k",
+    "runner": {
+      "native_exit": 0,
+      "native_process_exit": 0,
+      "native_report_completed": true,
+      "ordinary_build_exit": 0,
+      "isolated_services": true,
+      "foreground_activations": 6,
+      "native_restarts": 1
+    },
+    "playback": [
+      {
+        "name": "family-owner-native-playback",
+        "transport_delta": 0.5688888888888892,
+        "callback_delta": 82,
+        "peak": 0.020011166110634804,
+        "sample_rate": 44100
+      },
+      {
+        "name": "frozen-owner-recovered-native-playback",
+        "transport_delta": 0.5688888888888892,
+        "callback_delta": 61,
+        "peak": 0.020011166110634804,
+        "sample_rate": 44100.0
+      },
+      {
+        "name": "frozen-editor-recovered-as-viewer-native-playback",
+        "transport_delta": 0.5688888888888892,
+        "callback_delta": 60,
+        "peak": 0.020011167973279953,
+        "sample_rate": 44100.0
+      },
+      {
+        "name": "family-link-only-frozen-native-playback",
+        "transport_delta": 0.5572789115646262,
+        "callback_delta": 58,
+        "peak": 0.020012570545077324,
+        "sample_rate": 44100.0
+      }
+    ]
+  },
+  "static": {
+    "dart_analysis_inherited": 192,
+    "new_analysis_findings": 0,
+    "openapi_inherited": 8,
+    "new_openapi_findings": 0,
+    "sam": "passed",
+    "whitespace": "passed"
+  },
+  "protected_source_artifacts": {
+    "app": {
+      "sha256": "76f7d9de6bc8f03e702a19545461f5b40e6d0324f533285964aec4a2ceedfe0a",
+      "archive": "/var/folders/rj/z5s4167d3lqdjlk57nqb0xt00000gn/T/pro117-f01-f03-qq4ks_2p/protected-frozen-recovery-app-source.tar.gz",
+      "files": 362,
+      "source_version": "pro117-frozen-recovery-20261013"
+    },
+    "backend_archive": "/var/folders/rj/z5s4167d3lqdjlk57nqb0xt00000gn/T/pro117-f01-f03-qq4ks_2p/protected-frozen-recovery-backend.tar.gz",
+    "backend_sha256": "ea0a85c729e0902577e5895973676c2cf062ed878cb50d9b185b7f59ee46a9ff",
+    "disabled_debug_app": {
+      "configuration": "ordinary disabled macOS debug",
+      "signed_release_or_deployed": false,
+      "archive": "/var/folders/rj/z5s4167d3lqdjlk57nqb0xt00000gn/T/pro117-f01-f03-qq4ks_2p/protected-frozen-recovery-disabled-debug-app.tar.gz",
+      "sha256": "cdd551aae78ccfdebc744074bcacd6cc5cdd481bf64a437db9c28766aecceeff",
+      "executable_sha256": "a2945f19273edf7a85db2145516c46bcd40291087c10c11d11a16bba9a8d2719",
+      "files": 1966,
+      "source_version": "pro117-frozen-recovery-20261013"
+    }
+  },
+  "reused": [
+    "Unchanged Worker/proxy checks and prior independent-copy/export/plugin compatibility/native Auto timer evidence; affected app regression suites and actual Worker streaming executed.",
+    "Previous complete branch UI audit; affected new recovery menu rendered at 320/768/1280 and actual desktop screenshots inspected."
+  ],
+  "inherited_failure": "test_toss_same_plan_legacy_one_time_renewal_starts_billing_checkout",
+  "remaining_gates": [
+    "Mobile runtime",
+    "Exact supported released-client execution",
+    "Live providers/IAM/Postmark/inbox",
+    "Installed third-party plugins and audible listening",
+    "Signed release rollback, deployment and activation"
+  ],
+  "source_sha256": {
+    "lib/models/cloud_owner_upload.dart": "43a581d1c6e0ef50786e6fec94d92565e9ef59ffa5e13c1ce1e4861d7e6185c4",
+    "lib/helpers/owner_cloud_publication.dart": "02a9bf5f85e5b139cc345d730b6e9c697e7dd51898030fc99d80a92a90a9d7b5",
+    "lib/helpers/shared_cloud_frozen_creation.dart": "d6022efa271e5cae78b96ff24abec7a26543f348c7cc931ad9b3d773d4dfa6f9",
+    "lib/helpers/cloud_project_share_capabilities.dart": "3a19854f5943ef4c343122a73177118ab4b1515e844034b3c42f81845820a7cc",
+    "lib/helpers/cloud_project_service.dart": "fc846f3215df1ec0a4aec74af0ed4cd162847a39bb2cd8a14154a053aad236c5",
+    "lib/screens/audio_editor.dart": "31337cb68c5e98557187a68ddb5c3b66f4fb4c5a487839439dcc58bff8143d82",
+    "lib/screens/projects.dart": "fee709a7c166a9191a291678457f9102efa0d748f2b6c917add04866f29e7f5f",
+    "backend/app_api/src/common/cloud_project_sharing.py": "744e95284e55e1ac5168baefe30d480b29146a65c143bd5e2a86416bffeb1c96",
+    "backend/app_api/src/handlers/api_cloud_project_sharing.py": "28421e031d0469dce66438ab9b71a07937c21869034250b4238ecde3b3c33f83",
+    "backend/app_api/src/common/cloud_project_email.py": "8dbaad39e4f206342ed950324866d5a1dea4231460bf3c2b58af97c189a4188e",
+    "integration_test/owner_cloud_download_macos_test.dart": "95ffc1a90080304df819f1d28f7c34d6cf69ac0b6f5151f231ea2783933820de",
+    "tool/run_owner_cloud_native_verification.mjs": "6bee3ee6c43143d27002722d72a266e0a98d1cbfb40eaad321b27965fbf6d912"
+  },
+  "diagnostics": [
+    "Native comparison reproduced an extra source autosave flush; Retry now omits it and keeps unsaved source work open.",
+    "Earlier incomplete native attempts exposed harness handoff timing, relocated group menu and omitted URL initialization; they are retained only as diagnostics.",
+    "Extracted source replay first needed canonical /private/var package-root URIs."
+  ]
+}

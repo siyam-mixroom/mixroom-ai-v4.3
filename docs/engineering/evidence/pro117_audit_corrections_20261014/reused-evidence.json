@@ -1,0 +1,55 @@
+{
+  "files": {
+    "backend/app_api/src/common/cloud_object_storage.py": {
+      "sha256": "6ba14755046a2aed33a408df2b1bb6836709079a7834c5d81cf12725c850695f",
+      "matches_checkpoint_or_head": true
+    },
+    "backend/app_api/tests/integration/test_cloud_upload_storage.py": {
+      "sha256": "fec67cf71803c3871c7d3a95d3d578535ca971deae64d9de72248af7270f3e76",
+      "matches_checkpoint_or_head": true
+    },
+    "cloudflare/cloud-project-downloads-worker/src/index.js": {
+      "sha256": "e7c4850fddcefa3dbb49cc80097d200bad1785577af91d472d07beb8c50943c6",
+      "matches_checkpoint_or_head": true
+    },
+    "cloudflare/cloud-project-downloads-worker/test/worker.test.js": {
+      "sha256": "304bb27ca81ab6be4ee9525c9c43eaa009867d165a0ab1dfc57e72aed3849baa",
+      "matches_checkpoint_or_head": true
+    },
+    "cloudflare/cloud-project-downloads-worker/package.json": {
+      "sha256": "dc1b09bf65ee4fc27c6b8b33903fe6bed12b0fa51063dccd7ef0ed1d33fb44dc",
+      "matches_checkpoint_or_head": true
+    },
+    "cloudflare/cloud-project-downloads-worker/package-lock.json": {
+      "sha256": "c7450d4abbeaf58566c823fecbb0624abdfebf7e2419d4f26079bea9411b787c",
+      "matches_checkpoint_or_head": true
+    },
+    "lib/helpers/editor_cloud_auto_save.dart": {
+      "sha256": "bb9fa068e41cc6f8ec38e43de0d33c5de017f006c6a4161065a38c0f6b9d8af3",
+      "matches_checkpoint_or_head": true
+    },
+    "lib/helpers/auth_service.dart": {
+      "sha256": "c5db7d86b439ad3cda67da3a70da3c556e62d4a9f9c639cdc0fc99f5200c32d8",
+      "matches_checkpoint_or_head": true
+    },
+    "lib/config/app_api_config.dart": {
+      "sha256": "fa7c17c60030a0e402f2a2ba4d485c129223fdbb493c5926720d7d6f9f935bd5",
+      "matches_checkpoint_or_head": true
+    }
+  },
+  "timer_regions": {
+    "owner_auto": {
+      "matching": true,
+      "sha256": "b61bf0879a802ad5c997d3921c75f20bf263683ee153e7a4c10704262ea7b686"
+    },
+    "editor_auto": {
+      "matching": true,
+      "sha256": "581f36f2ebb16165a5d547f422d317e51152c9fbfa1e6c281c659ea9e31ebe8d"
+    },
+    "foreground_lifecycle": {
+      "matching": true,
+      "sha256": "ef3a4dc1da573662974a403af3d7dec84e295c9560bb572d69a6458ed148b799"
+    }
+  },
+  "scope": "Unchanged two SDK/21 Worker and full timer scheduling evidence reused; affected publication/import/permission behavior executed again."
+}

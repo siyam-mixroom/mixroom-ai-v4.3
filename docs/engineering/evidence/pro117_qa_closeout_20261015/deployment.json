@@ -1,0 +1,12 @@
+{
+  "deployed": true,
+  "state": "Active",
+  "update_status": "Successful",
+  "previous_code_sha256": "74eff7a9d5f842a858b5f49087df69a810f1aa15171a242d61f94947d3047780",
+  "deployed_code_sha256": "c07dcb9811e63cff4a87189dab0997b0dc0a3585de99e1d92d3492e84cb363fa",
+  "changed_entries": [
+    "common/cloud_project_upload_sessions.py"
+  ],
+  "configuration_unchanged": true,
+  "last_modified": "2026-10-15T08:23:56.000+0000"
+}

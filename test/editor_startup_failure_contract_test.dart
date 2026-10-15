@@ -65,7 +65,11 @@ void main() {
 
   test('back does not save a project that never loaded', () {
     final body = _methodBody(editor, 'Future<void> _handleBackPressed() async');
-    final guard = body.indexOf('if (!_loadedOnce || !_editorSessionReady)');
+    final guard =
+        RegExp(
+          r'if \(!_loadedOnce \|\| !_editorSessionReady(?: \|\| !_canMutateProject)?\)',
+        ).firstMatch(body)?.start ??
+        -1;
     final naming = body.indexOf('_ensureProjectNamedOnFirstExit()');
     final save = body.indexOf('_saveProject(showSnackBar: false)');
     expect(guard, greaterThanOrEqualTo(0));
@@ -84,7 +88,7 @@ void main() {
   test('save and autosave refuse to write before the project loaded', () {
     final save = _methodBody(
       editor,
-      'Future<void> _saveProject({bool showSnackBar = true}) async',
+      'Future<void> _saveProject({bool showSnackBar = true, bool propagateFailure = false}) async',
     );
     expect(save, contains('if (!_loadedOnce || !_editorSessionReady)'));
     expect(

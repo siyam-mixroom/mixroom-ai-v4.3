@@ -1,0 +1,156 @@
+{
+  "status": "PASS: website live and production backend branding activated and verified",
+  "website": {
+    "repository": "eric-mixroom/Mixroom-website",
+    "branch": "pro-117-branded-project-links",
+    "base_commit": "f7334428fb015cb5a61c284948b41650b319ced1",
+    "commit": "ac907c166340558aa91bed7ec5b05c258c360d06",
+    "pushed": true,
+    "pr_created": false,
+    "source_sha256": {
+      ".vercelignore": "8d4026694d147b8c31a0548e3601931bb91e513054b3b0b95126d82e80fd47db",
+      "vercel.json": "1b650d1c1b73dd2603796f98b356c5e40d8e5d40af5b7566f5d7fbaf2d7b294b",
+      "share/index.html": "5f4ad5ef872322f06a89ba9069e0d8efc7f5535d8347af405bdb17022534cc61",
+      "share/handoff.js": "f69bee3eaa3d2e0ca5ac9bc3d7247182745b704826dac382f876f53dd7e62284",
+      "share/README.md": "1fcd6aa3ddd6dd1f1051bd1b911f68c73529a4af8d733971bcf3cf1180026a0c",
+      "test/project-links.test.cjs": "c390ea59414246baaac39c75c86ff1099da0d954ef806282318af7122c3946a0"
+    },
+    "main_commit": "ac907c166340558aa91bed7ec5b05c258c360d06",
+    "main_verified_by": "git ls-remote origin refs/heads/main",
+    "production_deployment_verified": true,
+    "deployment_handoff": "Andrew deployed using existing contributor access; no paid seat added",
+    "observed_remote_main": "718e1fc25e8d58f9ab6b75b31e4d333c37e4f1df",
+    "initial_preview_status": "BLOCKED"
+  },
+  "backend": {
+    "prepared_zip_sha256": "e12d4a89e741ea192a154f94a9861b116ee5128693b0562aaf0941bc99857e3c",
+    "deployed": true,
+    "public_link_base": "https://www.mixroom.ai",
+    "changed_resources": [
+      "CloudProjectSharingFunction",
+      "CloudProjectEmailDeliveryFunction"
+    ],
+    "changed_runtime_files": [
+      "common/config.py",
+      "common/cloud_project_links.py",
+      "common/cloud_project_destinations.py",
+      "common/cloud_project_email.py"
+    ],
+    "tables_routes_iam_schedules_changed": false,
+    "verified": {
+      "status": "PASS",
+      "verified_utc": "2026-10-15T13:27:19.227776+00:00",
+      "stack_status": "UPDATE_COMPLETE",
+      "updated_functions": [
+        "CloudProjectEmailDeliveryFunction",
+        "CloudProjectSharingFunction"
+      ],
+      "unchanged_functions_verified": 24,
+      "runtime_zip_sha256": "e12d4a89e741ea192a154f94a9861b116ee5128693b0562aaf0941bc99857e3c",
+      "public_origin": "https://www.mixroom.ai",
+      "other_parameters_unchanged": true,
+      "tables_routes_iam_unchanged": true,
+      "email_schedule": {
+        "state": "ENABLED",
+        "expression": "rate(1 minute)",
+        "target_unchanged": true
+      }
+    }
+  },
+  "executed": {
+    "app_checks": 79,
+    "backend_checks": 100,
+    "packaged_backend_recheck": {
+      "count": 100,
+      "overlaps_backend_checks": true
+    },
+    "infrastructure_checks": 12,
+    "website_checks": 6,
+    "dart_analysis": "PASS: no issues",
+    "sam_validate_lint": "PASS",
+    "macos_debug_build": "PASS: existing production profile",
+    "vercel_config_schema": {
+      "config_result": "PASS",
+      "validator": "Draft4Validator",
+      "schema_meta_check": {
+        "status": "UPSTREAM_SCHEMA_ERROR",
+        "path": [
+          "properties",
+          "services",
+          "additionalProperties"
+        ],
+        "keyword": "anyOf"
+      },
+      "schema_url": "https://openapi.vercel.sh/vercel.json",
+      "schema_sha256": "4fe0327a23099e2a3f59fe62914eff614eea6f5d15eb90e02e641434a7fc5340",
+      "config_errors": []
+    },
+    "local_visual_widths_css_px": [
+      320,
+      768,
+      1512
+    ],
+    "live_public_routes_and_asset_checks": 4,
+    "actual_deployed_dto_dart_check": 1,
+    "controlled_live_link_verification": {
+      "status": "PASS",
+      "owned_listing_http": 200,
+      "settings_http": 200,
+      "branded_origin": "https://www.mixroom.ai",
+      "legacy_origin_retained": true,
+      "same_capability_and_link_version": true,
+      "repeated_read_unchanged": true,
+      "legacy_landing_http": 200,
+      "legacy_native_destination_matches": true,
+      "new_publication_grant_link_or_email_operations": 0,
+      "real_tokens_in_public_logs_or_evidence": false
+    }
+  },
+  "not_executed": [
+    "new physical-mobile/native/audio journey",
+    "new live invitation or email send",
+    "app PR peer-review approval or merge"
+  ],
+  "source_sha256": {
+    "backend/app_api/src/common/config.py": "d2c2a8ea7f3e198f7c89d44be9fc4681c9a1cef01accf592be638428fda09926",
+    "backend/app_api/src/common/cloud_project_links.py": "1f2fcf01c70bc7fd3e5c136d4319d0c7fd5d9d20ea2ca13188336d84eae449a5",
+    "backend/app_api/src/common/cloud_project_destinations.py": "30ad7b63573550952b68aa639d1b24a9d187dcd6276257d25bf38e502cfce6c7",
+    "backend/app_api/src/common/cloud_project_email.py": "9e5aa3bef30afd044aae6ccdc597b46c15aba14ab6c01e814cec0b921edb0d6c",
+    "backend/app_api/template.yaml": "30a1c9dc03b6efa84104273744c8b40af1de519ffcf1e9c2ac43b6fbb0f02b50",
+    "backend/app_api/openapi.yaml": "615b7b773a54f8f3d3997c196d573dfb30ab6ea0f9818119947c7b73e2009dc1",
+    "lib/models/cloud_project_sharing_models.dart": "f32f235d380511d28a6b11b7b48c922c8049955d51afb09c094d045b2a7124ac",
+    "lib/config/app_api_config.dart": "be0e4fcca90e7e970b04ca6427d2aa4903572684fde3ba4cda7bf8633889d258",
+    "lib/helpers/cloud_project_service.dart": "30b90c2763ed66c5837c2f72f6883262ec6163ece7f4720e35c72d77030ebed3",
+    "test/cloud_project_link_sharing_test.dart": "3cbc42e7ef218821a17632887b6186bfe8e1839595d6eb98b4514ed478989f0f",
+    "backend/app_api/tests/test_cloud_project_links.py": "6744b0c747eac8631cdd8a0b772cf4cfba018bc8c1256febe24a348b549d71c9",
+    "backend/app_api/tests/test_cloud_project_destinations.py": "9308a2ab17095bc3182eb5ebed9b377c7ef33a3a11dfab9dd4da7660d63b8f42",
+    "backend/app_api/tests/test_cloud_project_email.py": "c4bd4ae0336f45cb3486b3671b56749d6ba0bf9dcd888e569bb0021da463e792",
+    "backend/app_api/tests/test_cloud_project_direct_access.py": "a549510517691984f024b547524614604333ee69005beeb38d84f5a97064dbcf",
+    "config/cloud_project_sharing.production.json": "413abd8cf00b4de1573b2b677dedf33c300ccc5e92d1933be940807e1cd794e0",
+    "tool/test/cloud_rollout_contract_test.py": "1c1a8fc75037943f411c6ea7f71ecdc3c3e37ca57acab09a5e2e0bd2fc88b687"
+  },
+  "evidence_sha256": {
+    "handoff-desktop.png": "9da8150029aabf974b6093241ef2ac109f3370c12796c8db0f2708007d6a400f",
+    "handoff-tablet-768.png": "875f1c91b86e435d715f063477db0aff6538e0f5e4a599c9523e67e71fada32b",
+    "handoff-live-desktop.png": "b4959827619c824fee86ace5f617a66f209fa5d9b36eb86fd45e2819d6080714",
+    "handoff-phone-320.png": "784ad7212bbffd33fc806b3848384189cc802c386b11c9ca248fa609a5b5b195"
+  },
+  "cleanup": {
+    "local_visual_tab_closed": true,
+    "local_visual_server_stopped": true,
+    "no_paid_seat_added": true,
+    "no_email_or_access_mutation": true,
+    "running_real_account_app_not_restarted": true
+  },
+  "evidence_raw_log_sha256": {
+    "analysis.log": "9f67e409c89f5b72763be9ba7ea2dd0be553147856c7e4d49b32a74f578a1e94",
+    "live-consumer-tests.log": "d29f78de9153551920c48c4d3fa324f1940b238872152e861809eb351c101656",
+    "website-tests.log": "773a9541ae24248fea74eb599fd35dee996d82c88b623882392e5ceef6b5cddf",
+    "app-tests-final.log": "4d7aa939df407ecf1d6c5fc33834cfccd5171bc7add97c49e196f80c2986eda7",
+    "sam.log": "7e6e3e15e109699a3ea834641345149cc689abbbb6564cdc3d4cd3cb024c494f",
+    "infrastructure-tests.log": "58c22eb8061f0de8bb04732b273704c123165f0e7c77b4db0aa029c43357961b",
+    "backend-tests-final.log": "185731d5e2e7e502649d96f2dc52d863346a058aafba18022c32432d58c33f24",
+    "macos-build.log": "0220d59aa9dab6b02c8dae5e0892500d427927ece7b905a8509b781012c8a7cf",
+    "vercel-schema.log": "887055f341fd7181891776d4c7def3d9fa903f6e9add3b3251b822df162b3153"
+  }
+}

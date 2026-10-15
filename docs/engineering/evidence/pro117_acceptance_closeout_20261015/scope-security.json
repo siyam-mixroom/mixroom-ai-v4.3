@@ -1,0 +1,10 @@
+{
+  "changed_files": 155,
+  "pattern_findings": [],
+  "known_private_credential_matches": [],
+  "private_path_findings": [],
+  "review_parent": "48eb8d3f4efe25c1f7f68b719e95c58c54715b5a",
+  "real_index_bytes_unchanged": false,
+  "real_index_staged_diff_from_original_head": 0,
+  "index_note": "No staged changes in the real checkout; git status refreshed stat-cache bytes, so its raw file hash differs. All staging used the alternate index."
+}

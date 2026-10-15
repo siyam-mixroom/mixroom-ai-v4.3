@@ -87,8 +87,10 @@ class _StepSequencerLane {
 }
 
 class PianoRollEditor extends StatefulWidget {
+  final bool Function()? canEdit;
   const PianoRollEditor({
     super.key,
+    this.canEdit,
     required this.clip,
     required this.availableInstruments,
     required this.bpm,
@@ -152,6 +154,9 @@ class PianoRollEditor extends StatefulWidget {
 
 class _PianoRollEditorState extends State<PianoRollEditor>
     with TickerProviderStateMixin {
+  bool _allowProjectMutation() => widget.canEdit?.call() != false;
+  Widget _readOnlyEditingControl(Widget child) => _allowProjectMutation() ? child : Semantics(enabled: false, readOnly: true, child: IgnorePointer(child: Opacity(opacity: 0.5, child: child)));
+
   static const String _preferredPianoInstrumentId = 'sfz.vsco.upright_piano';
   static const int _absoluteMinPitch = 0;
   static const int _absoluteMaxPitch = 127;
@@ -967,6 +972,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
   }
 
   void _setInstrumentFromSpec(Map<String, dynamic> spec) {
+    if (!_allowProjectMutation()) return;
     final id = (spec['id'] as String?)?.trim();
     if (id == null || id.isEmpty) return;
     final name = (spec['name'] as String?)?.trim();
@@ -1572,6 +1578,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
   }
 
   void _setSingleSequencerPitch(int pitch) {
+    if (!_allowProjectMutation()) return;
     if (widget.isRecording) return;
     final next = pitch.clamp(0, 127).toInt();
     if (next == _effectiveSingleSequencerPitch) return;
@@ -1586,6 +1593,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
   }
 
   void _extendSequencerWhenNeeded() {
+    if (!_allowProjectMutation()) return;
     if (!_sequencerHorizontalController.hasClients) return;
     final position = _sequencerHorizontalController.position;
     if (position.maxScrollExtent <= 0) return;
@@ -1890,6 +1898,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
   }
 
   void _queueCommit({bool immediate = false}) {
+    if (!_allowProjectMutation()) return;
     _commitDebounce?.cancel();
     if (widget.isRecording) {
       _commitQueued = false;
@@ -1903,6 +1912,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
   }
 
   Future<void> _commitNow() async {
+    if (!_allowProjectMutation()) return;
     if (widget.isRecording) return;
     if (_commitInFlight) {
       _commitQueued = true;
@@ -2134,6 +2144,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
     double velocity = 0.9,
     bool keyboardSource = false,
   }) {
+    if (!_allowProjectMutation()) return;
     if (keyboardSource && _pressedKeyboardPitches.contains(pitch)) {
       return;
     }
@@ -2185,6 +2196,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
   }
 
   void _handlePianoKeyPointerDown(PointerDownEvent event, int pitch) {
+    if (!_allowProjectMutation()) return;
     if ((event.buttons & kPrimaryButton) == 0) return;
     if (!_isPitchPlayable(pitch)) return;
     final previousPitch = _pianoKeyPitchByPointer[event.pointer];
@@ -2774,6 +2786,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
     required double width,
     required double handleWidth,
   }) {
+    if (!_allowProjectMutation()) return;
     if (widget.isRecording) return;
     final selectedIds = _effectiveSelectedIds;
     if (!selectedIds.contains(note.id)) {
@@ -2801,6 +2814,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
   }
 
   void _updateNoteDrag(MidiNote anchor, DragUpdateDetails details) {
+    if (!_allowProjectMutation()) return;
     if (widget.isRecording) return;
     if (_activeDragNoteId != anchor.id) return;
     if (_dragStartNotesById == null || _dragStartNotesById!.isEmpty) return;
@@ -2837,6 +2851,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
   }
 
   void _endNoteDrag({required bool commit}) {
+    if (!_allowProjectMutation()) return;
     final shouldCommit = commit && _didMoveDuringDrag;
     if (shouldCommit && _activeDragIsResize && _activeDragNoteId != null) {
       final resized = _noteById(_activeDragNoteId!);
@@ -2863,6 +2878,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
   }
 
   void _addNoteAt(Offset local) {
+    if (!_allowProjectMutation()) return;
     if (widget.isRecording) return;
     if (_pinchZoomActive) return;
     if (_boxSelectStartLocal != null || _boxSelectCurrentLocal != null) return;
@@ -2899,6 +2915,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
   }
 
   void _deleteSelectedNotes() {
+    if (!_allowProjectMutation()) return;
     final selected = _effectiveSelectedIds;
     if (selected.isEmpty) return;
     setState(() {
@@ -2971,6 +2988,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
   }
 
   void _setSelectedVelocity(double velocity) {
+    if (!_allowProjectMutation()) return;
     final selected = _effectiveSelectedIds;
     if (selected.isEmpty) return;
     final safe = velocity.clamp(0.05, 1.0);
@@ -3095,6 +3113,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
   }
 
   bool _humanizeVelocity({bool selectedOnly = false, double amount = 0.12}) {
+    if (!_allowProjectMutation()) return false;
     final targetIds = _targetNoteIds(selectedOnly: selectedOnly);
     if (targetIds.isEmpty) return false;
     final random = math.Random(DateTime.now().microsecondsSinceEpoch);
@@ -3711,7 +3730,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
             ),
           ),
           if (onMidiLayerTab) ...[
-            if (_currentInstrumentIsExternalPlugin &&
+            if (_allowProjectMutation() && _currentInstrumentIsExternalPlugin &&
                 widget.onOpenCurrentInstrumentUi != null) ...[
               _toolbarIconButton(
                 icon: Icons.open_in_new_rounded,
@@ -4702,12 +4721,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
                                   overlayRadius: 9,
                                 ),
                               ),
-                              child: DesktopScrollableSlider(
-                                min: 0.05,
-                                max: 1.0,
-                                value: velocity,
-                                onChanged: _setSelectedVelocity,
-                              ),
+                              child: _readOnlyEditingControl(DesktopScrollableSlider(min: 0.05, max: 1.0, value: velocity, onChanged: _setSelectedVelocity)),
                             ),
                           ),
                           SizedBox(
@@ -4838,7 +4852,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
     return PianoRollControl(
       label: tooltip,
       showHoverHint: true,
-      onTap: enabled ? onTap : null,
+      onTap: enabled && _allowProjectMutation() ? onTap : null,
       width: 22,
       height: 22,
       danger: danger,
@@ -4958,7 +4972,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
                     ],
                   ),
                 ),
-                if (externalPlugin && widget.onOpenCurrentInstrumentUi != null)
+                if (_allowProjectMutation() && externalPlugin && widget.onOpenCurrentInstrumentUi != null)
                   Padding(
                     padding: const EdgeInsets.only(right: 8),
                     child: PianoRollControl(
@@ -6306,13 +6320,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
                 child: MergeSemantics(
                   child: Semantics(
                     label: name,
-                    child: DesktopScrollableSlider(
-                      value: value.clamp(min, max),
-                      min: min,
-                      max: max,
-                      semanticFormatterCallback: valueLabelBuilder,
-                      onChanged: onChanged,
-                    ),
+                    child: _readOnlyEditingControl(DesktopScrollableSlider(value: value.clamp(min, max), min: min, max: max, semanticFormatterCallback: valueLabelBuilder, onChanged: onChanged)),
                   ),
                 ),
               ),
@@ -6383,12 +6391,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
               trackHeight: 3.2,
               thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
             ),
-            child: DesktopScrollableSlider(
-              value: value.clamp(min, max),
-              min: min,
-              max: max,
-              onChanged: onChanged,
-            ),
+            child: _readOnlyEditingControl(DesktopScrollableSlider(value: value.clamp(min, max), min: min, max: max, onChanged: onChanged)),
           ),
         ],
       ),
@@ -7213,7 +7216,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
     return PianoRollControl(
       key: key,
       label: tooltip,
-      onTap: enabled ? onTap : null,
+      onTap: enabled && _allowProjectMutation() ? onTap : null,
       height: 26,
       minWidth: 34,
       radius: 6,
@@ -7259,12 +7262,7 @@ class _PianoRollEditorState extends State<PianoRollEditor>
                 trackHeight: 2.5,
                 thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
               ),
-              child: DesktopScrollableSlider(
-                value: value.clamp(min, max),
-                min: min,
-                max: max,
-                onChanged: enabled ? onChanged : null,
-              ),
+              child: _readOnlyEditingControl(DesktopScrollableSlider(value: value.clamp(min, max), min: min, max: max, onChanged: enabled ? onChanged : null)),
             ),
           ),
           SizedBox(

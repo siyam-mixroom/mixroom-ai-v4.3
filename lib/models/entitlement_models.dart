@@ -810,11 +810,13 @@ class CloudProjectUserSummary {
     required this.userId,
     required this.username,
     required this.displayName,
+    this.avatarUrl,
   });
 
   final String userId;
   final String username;
   final String displayName;
+  final String? avatarUrl;
 
   bool get hasLabel =>
       username.trim().isNotEmpty || displayName.trim().isNotEmpty;
@@ -833,7 +835,22 @@ class CloudProjectUserSummary {
       userId: (json['user_id'] ?? '').toString(),
       username: (json['username'] ?? '').toString(),
       displayName: (json['display_name'] ?? '').toString(),
+      avatarUrl: json['available'] == false ? null : _avatarUrl(json['avatar_url']),
     );
+  }
+
+  static String? _avatarUrl(Object? value) {
+    if (value is! String) return null;
+    final url = value.trim();
+    if (url.isEmpty || url.length > 2048 || RegExp(r'\s').hasMatch(url)) {
+      return null;
+    }
+    final uri = Uri.tryParse(url);
+    if (uri == null || !{'https', 'http'}.contains(uri.scheme) ||
+        uri.host.isEmpty || uri.userInfo.isNotEmpty) {
+      return null;
+    }
+    return url;
   }
 }
 
@@ -857,6 +874,12 @@ class CloudProjectAccessItem {
     required this.updatedByProfile,
     this.createdAt,
     this.updatedAt,
+    this.groupId = '',
+    this.memberKind = '',
+    this.documentUploadSessionId = '',
+    this.discoveryRole = '',
+    this.memberVersion = '',
+    this.familyDisplayName = '',
   });
 
   final String projectId;
@@ -877,6 +900,44 @@ class CloudProjectAccessItem {
   final CloudProjectUserSummary updatedByProfile;
   final DateTime? createdAt;
   final DateTime? updatedAt;
+  final String groupId;
+  final String memberKind;
+  final String documentUploadSessionId;
+  /// A listing/display hint. Verified download/cache access authorizes the DAW.
+  final String discoveryRole;
+  final String memberVersion;
+  final String familyDisplayName;
+  String get displayName => familyDisplayName.isEmpty ? name : familyDisplayName;
+
+  bool get isGrouped => groupId.trim().isNotEmpty;
+
+  CloudProjectAccessItem withPublication(int revision, int size) =>
+      CloudProjectAccessItem(
+        projectId: projectId,
+        workspaceId: workspaceId,
+        organizationId: organizationId,
+        ownerUserId: ownerUserId,
+        updatedByUserId: updatedByUserId,
+        name: name,
+        familyDisplayName: familyDisplayName,
+        status: status,
+        visibility: visibility,
+        storageMode: storageMode,
+        storageProvider: storageProvider,
+        documentRevision: revision,
+        documentSizeBytes: size,
+        localProjectId: localProjectId,
+        canWrite: canWrite,
+        ownerProfile: ownerProfile,
+        updatedByProfile: updatedByProfile,
+        createdAt: createdAt,
+        updatedAt: updatedAt,
+        groupId: groupId,
+        memberKind: memberKind,
+        // The manifest can select a newer receipt than the listing.
+        documentUploadSessionId: '',
+        discoveryRole: discoveryRole,
+      );
 
   factory CloudProjectAccessItem.fromJson(Object? raw) {
     final json = _asStringDynamicMap(raw);
@@ -905,6 +966,13 @@ class CloudProjectAccessItem {
           CloudProjectUserSummary.fromJson(json['updated_by_profile']),
       createdAt: _parseDate(json['created_at']),
       updatedAt: _parseDate(json['updated_at']),
+      groupId: (json['group_id'] ?? '').toString(),
+      memberKind: (json['member_kind'] ?? '').toString(),
+      memberVersion: (json['member_version'] ?? '').toString(),
+      familyDisplayName: json['display_name'] is String ? json['display_name'] as String : '',
+      documentUploadSessionId: (json['document_upload_session_id'] ?? '')
+          .toString(),
+      discoveryRole: json['role'] is String ? json['role'] as String : '',
     );
   }
 

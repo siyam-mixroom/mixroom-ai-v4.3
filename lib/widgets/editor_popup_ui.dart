@@ -286,13 +286,15 @@ class EditorPopupButton extends StatelessWidget {
                     : EditorPopupStyle.foreground,
               ),
               child: DefaultTextStyle.merge(
+                textAlign: TextAlign.center,
+                textHeightBehavior: kMixroomActionTextHeightBehavior,
                 style: EditorPopupStyle.text.copyWith(
                   fontWeight: FontWeight.w600,
                   color: selected
                       ? EditorPopupStyle.selectedForeground
                       : EditorPopupStyle.foreground,
                 ),
-                child: child,
+                child: Center(widthFactor: 1, heightFactor: 1, child: child),
               ),
             ),
           ),

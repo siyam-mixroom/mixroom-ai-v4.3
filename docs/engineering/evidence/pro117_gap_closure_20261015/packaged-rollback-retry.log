@@ -1,0 +1,6 @@
+test_previous_protected_artifact_preserves_and_closes_retained_sessions (test_cloud_owner_upload_dynamodb.OwnerUploadDynamoDBTests.test_previous_protected_artifact_preserves_and_closes_retained_sessions) ... ok
+
+----------------------------------------------------------------------
+Ran 1 test in 0.309s
+
+OK

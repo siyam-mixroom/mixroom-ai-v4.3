@@ -1,0 +1,14 @@
+{
+  "node": "v24.21.0",
+  "flutter": "3.47.4",
+  "dart": "3.13.3",
+  "python": "Python 3.14.6",
+  "java": "openjdk version \"21.0.10\" 2026-01-20\nOpenJDK Runtime Environment (build 21.0.10+-117844308-b1163.108)\nOpenJDK 64-Bit Server VM (build 21.0.10+-117844308-b1163.108, mixed mode)",
+  "xcode": "Xcode 26.6\nBuild version 17F113",
+  "macos": "26.5.1",
+  "dynamodb_local": "3.3.1",
+  "worker": {
+    "wrangler": "4.148.0",
+    "miniflare": "5.20261006.0-alpha"
+  }
+}

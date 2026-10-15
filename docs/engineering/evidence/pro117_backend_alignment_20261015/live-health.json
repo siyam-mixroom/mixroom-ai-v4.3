@@ -1,0 +1,47 @@
+{
+  "start_utc": "2026-10-15T10:22:00+00:00",
+  "end_utc": "2026-10-15T10:23:32.422291+00:00",
+  "metrics": {
+    "CloudProjectDownloadAuthorizationFunction": {
+      "invocations": 0,
+      "errors": 0,
+      "throttles": 0
+    },
+    "CloudProjectEmailDeliveryFunction": {
+      "invocations": 0,
+      "errors": 0,
+      "throttles": 0
+    },
+    "CloudProjectInvitationDestinationFunction": {
+      "invocations": 0,
+      "errors": 0,
+      "throttles": 0
+    },
+    "CloudProjectMaintenanceFunction": {
+      "invocations": 0,
+      "errors": 0,
+      "throttles": 0
+    },
+    "CloudProjectOwnerUploadsFunction": {
+      "invocations": 0,
+      "errors": 0,
+      "throttles": 0
+    },
+    "CloudProjectSharingFunction": {
+      "invocations": 0,
+      "errors": 0,
+      "throttles": 0
+    },
+    "CollaborationApiFunction": {
+      "invocations": 0,
+      "errors": 0,
+      "throttles": 0
+    },
+    "UsersApiFunction": {
+      "invocations": 0,
+      "errors": 0,
+      "throttles": 0
+    }
+  },
+  "metric_latency_limit": "Recent CloudWatch datapoints may arrive late; zero invocations is not runtime execution evidence."
+}

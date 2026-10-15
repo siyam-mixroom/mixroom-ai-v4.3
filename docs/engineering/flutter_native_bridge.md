@@ -2,7 +2,7 @@
 
 Owner: Engineering  
 Status: Draft  
-Last reviewed: 2026-09-01  
+Last reviewed: 2026-10-10
 Update trigger: Update this when method-channel names, payloads, event payloads,
 platform implementations, or native social/auth bridge behavior changes.
 
@@ -29,6 +29,13 @@ Platform-level wrapper:
 
 The iOS plugin podspec preserves the prebuilt JUCE archives and links the
 correct archive through sdk/config-specific `OTHER_LDFLAGS`.
+
+PRO-117 native verification corrected device shutdown lock ordering inside
+`JuceEngine::shutdownEngine`: release the callback lock before closing CoreAudio,
+then reacquire the existing graph guards for cleanup. `shutdownEngine` channel
+names, arguments, results and platform dispatch remain unchanged. The native
+Projects journeys now await and record actual shutdown after returning from
+the DAW; see [Audio engine architecture](audio_engine_architecture.md).
 
 ## Transport Loop Region
 
@@ -94,3 +101,47 @@ When changing a bridge method:
 4. Run `dart analyze` and relevant Flutter tests.
 5. Update [Known platform issues](known_platform_issues.md) if behavior differs
    by platform.
+
+
+## Identifier-only cloud project URLs
+
+The existing `mixroom/open_file` channel also forwards
+`mixroom://projects/{group_id}/members/{project_id}` on macOS, iOS and Android.
+Native code recognizes the project shape; Dart validates exact scheme/host/path,
+identifiers and absence of credentials/query/fragment before classifying it.
+Cold URLs use `getInitialMixroomUrl`; warm URLs use `openMixroomUrl`. Native
+forwarding carries no bearer, transfer token or permission. Typed education links,
+social authentication and ordinary file/audio ingress remain supported. macOS
+channel behavior is exercised in the isolated native email journey. iOS/Android
+runtime URL delivery and Windows registration remain separate verification/work.
+
+## Hosted-editor shutdown on shared access loss
+
+The `juce_audio_engine` method `closeHostedPluginEditors` takes no arguments and
+returns no payload. Dart forwards it through the shared iOS/macOS Objective-C
+bridge to `JuceEngine::closeHostedPluginEditors`, which calls the existing hosted
+window close path. It does not rebuild the graph, save a project or change device
+configuration. The DAW invokes it with existing recording/MIDI quiescence before
+waiting for reduced-access registry persistence, and retains recovery-required
+state if shutdown fails. Playback hydration APIs remain available. The bridge is
+compiled/exercised on macOS; installed-plugin and mobile/Windows runtime
+verification remain explicit activation gates.
+
+Share destinations extend the existing URL forwarding allowlist on macOS, iOS and
+Android with `mixroom://share/{token}`. Dart classifies bounded versioned tokens
+before education routing. Method-channel names and audio payloads are unchanged.
+Native verification delivers Apple events to its owned PID through an owned file,
+keeping share capabilities out of subprocess arguments and diagnostic output.
+
+## Device-only sharing bridge review (2026-10-13)
+
+No method-channel names, URL payloads or platform forwarding contracts change in
+this increment. Typed project/share destinations remain ahead of education parsing.
+The pending-destination file-write queue releases completed futures while preserving
+serialized writes/errors, so a later UI session can retain its target. New deterministic
+project IDs are handled only by isolated fixture transport routing; production
+transport continues enforcing configured HTTPS origins and authenticated resolution.
+
+## Shared-family increment (2026-10-13)
+
+Project URL forwarding now also accepts the typed group target `mixroom://projects/{group}`. The existing identifier-only method channel and exact-member, education, social and file callbacks are preserved. Group targets pass through pending authentication and current backend resolution; the native channel establishes no permission. Windows URL registration remains unfinished.

@@ -529,7 +529,7 @@ class AdminUserRepositoryTests(unittest.TestCase):
         )
 
         self.assertTrue(payload["created"])
-        account = billing_repo.put_auth_account.call_args.args[0]
+        account = billing_repo.create_auth_account_with_cloud_quota.call_args.args[0]
         profile = billing_repo.upsert_user_profile.call_args.args[0]
         self.assertEqual(account["username"] if "username" in account else profile["username"], "student_1")
         self.assertEqual(account["email"], "student@example.com")
@@ -559,7 +559,7 @@ class AdminUserRepositoryTests(unittest.TestCase):
             created_by_email="admin@example.com",
         )
 
-        account = billing_repo.put_auth_account.call_args.args[0]
+        account = billing_repo.create_auth_account_with_cloud_quota.call_args.args[0]
         self.assertEqual(account["email"], "")
         self.assertNotIn("email_lc", account)
         self.assertTrue(account["email_verified"])

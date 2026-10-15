@@ -32,6 +32,10 @@ except ModuleNotFoundError:  # pragma: no cover - local dev/test fallback
 
 from .access_period import access_period_active, saved_access_expiry, earliest_access_expiry, parse_access_expiry
 from . import config
+from .cloud_project_permissions import resolve_cloud_project_group_access
+from .cloud_project_upload_sessions import (
+    CloudProjectUploadSessions, PROJECT_STATE_FIELDS, condition_failed, snapshot_condition, personal_cloud_project_id,
+)
 from .cloud_object_storage import (
     cloud_project_storage_mode,
     cloud_project_storage_provider,
@@ -481,9 +485,25 @@ class CollaborationRepository:
         organization = self.get_organization(safe_organization_id)
         if not organization:
             raise ValueError("Organization not found.")
-        for project in self.list_cloud_projects(organization_id=safe_organization_id):
-            if not _is_cloud_project_bundle(project):
+        for candidate in self.list_cloud_projects(organization_id=safe_organization_id):
+            project_id = _safe_str(candidate.get("project_id"))
+            project = self.get_cloud_project(project_id) if project_id else {}
+            if (not project or project.get("entity_type") != "cloud_project"
+                    or project.get("project_id") != project_id
+                    or not _is_cloud_project_bundle(project)):
                 continue
+            # Workspace indexes can retain a project after its scope changes.
+            # Purging an organization must never delete a personal/shared source.
+            workspace_id = _safe_str(project.get("workspace_id"))
+            # A scope read failure must not look like a skipped project followed
+            # by a successful organization purge.
+            workspace = self._get_cloud_project_record(self._entity_id("workspace", workspace_id)) if workspace_id else {}
+            if (not workspace or workspace.get("entity_type") != "workspace"
+                    or workspace.get("workspace_id") != workspace_id
+                    or workspace.get("organization_id") != safe_organization_id
+                    or _safe_str(project.get("organization_id") or workspace.get("organization_id")) != safe_organization_id):
+                continue
+            self._delete_legacy_cloud_project(project)
             bucket = _safe_str(project.get("document_bucket"))
             keys = {
                 _safe_str(project.get("document_key")),
@@ -493,9 +513,6 @@ class CollaborationRepository:
                 for key in keys:
                     if key:
                         self._delete_s3_key_versions(bucket, key)
-            entity_id = _safe_str(project.get("entity_id"))
-            if entity_id:
-                self._table.delete_item(Key={"entity_id": entity_id})
         return self.transition_organization_lifecycle(
             safe_organization_id,
             "purged",
@@ -983,7 +1000,8 @@ class CollaborationRepository:
             item
             for item in self._list_by_index("user_updated_idx", "user_id", safe_user_id)
             if _safe_str(item.get("entity_type")) == "cloud_project"
-            and _safe_str(item.get("status") or "active") != "archived"
+            and _safe_str(item.get("status") or "active") not in {"archived", "deleted"}
+            and not (item.get("group_id") and item.get("member_kind") == "frozen")
             and _is_cloud_project_bundle(item)
             and (
                 _safe_str(item.get("document_key"))
@@ -1090,7 +1108,7 @@ class CollaborationRepository:
             project_id = (
                 f"workspace-{digest[:24]}"
                 if requested_workspace_id
-                else f"personal-{digest[:24]}"
+                else personal_cloud_project_id(safe_user_id, local_for_id)
             )
         size_bytes = _safe_int(payload.get("size_bytes"), default=-1)
         if size_bytes <= 0:
@@ -1099,6 +1117,7 @@ class CollaborationRepository:
         local_project_id = local_project_id or project_id
         current = self.get_cloud_project(project_id) or {}
         if current:
+            self._require_legacy_cloud_project(current)
             current_workspace_id = _safe_str(current.get("workspace_id"))
             if requested_workspace_id:
                 if current_workspace_id != requested_workspace_id:
@@ -1119,12 +1138,6 @@ class CollaborationRepository:
             raise ValueError("Cloud project revision conflict.")
         old_pending_key = _safe_str(current.get("pending_upload_key"))
         old_bucket = _safe_str(current.get("document_bucket"))
-        if old_bucket and old_pending_key:
-            try:
-                object_client.delete_object(Bucket=old_bucket, Key=old_pending_key)
-            except (BotoCoreError, ClientError):
-                pass
-
         now = _utc_now_iso()
         if requested_workspace_id:
             workspace_component = _safe_object_component(
@@ -1183,7 +1196,12 @@ class CollaborationRepository:
         if requested_workspace_id:
             record["workspace_id"] = requested_workspace_id
             record["organization_id"] = organization_id
-        self._table.put_item(Item=record)
+        self._write_legacy_cloud_project(record, current)
+        if old_bucket and old_pending_key:
+            try:
+                object_client.delete_object(Bucket=old_bucket, Key=old_pending_key)
+            except (BotoCoreError, ClientError):
+                pass
         upload_url = object_client.generate_presigned_url(
             "put_object",
             Params={
@@ -1207,20 +1225,20 @@ class CollaborationRepository:
         project_id: str,
     ) -> Dict[str, Any]:
         context = self._cloud_project_access_context(user_id, project_id)
+        self._require_legacy_cloud_project(context["project"])
         if not context["can_write"]:
             raise PermissionError("Cloud project is read-only for this account.")
         project = context["project"]
         bucket = _safe_str(project.get("document_bucket"))
         pending_key = _safe_str(project.get("pending_upload_key"))
-        final_key = _safe_str(project.get("target_document_key")) or _safe_str(
-            project.get("document_key")
+        # Copy before the database CAS, but never into the published object.
+        # This also protects bodyless/pre-deployment and duplicate completions.
+        workspace_id = _safe_str(project.get("workspace_id"))
+        prefix = (
+            f"workspaces/{_safe_object_component(workspace_id, fallback='workspace')}"
+            if workspace_id else f"users/{_safe_object_component(project.get('user_id'), fallback='user')}"
         )
-        if not final_key:
-            final_key = (
-                f"users/{_safe_object_component(user_id, fallback='user')}/"
-                f"projects/{_safe_object_component(project_id, fallback=uuid4().hex)}/"
-                "latest.mixroom"
-            )
+        final_key = f"{prefix}/projects/{_safe_object_component(project_id, fallback='project')}/{uuid4().hex}.mixroom"
         object_client = self._object_client()
         if not bucket or not pending_key or object_client is None:
             raise FileNotFoundError("Cloud project upload not found.")
@@ -1233,10 +1251,6 @@ class CollaborationRepository:
             raise ValueError("Cloud project upload is empty.")
         expected_size = _safe_int(project.get("pending_upload_size_bytes"), default=0)
         if expected_size > 0 and actual_size != expected_size:
-            try:
-                object_client.delete_object(Bucket=bucket, Key=pending_key)
-            except (BotoCoreError, ClientError):
-                pass
             raise ValueError("Cloud project upload size did not match the reserved size.")
         copy_result = object_client.copy_object(
             Bucket=bucket,
@@ -1246,10 +1260,6 @@ class CollaborationRepository:
             MetadataDirective="REPLACE",
             **copy_object_extra_args(),
         )
-        try:
-            object_client.delete_object(Bucket=bucket, Key=pending_key)
-        except (BotoCoreError, ClientError):
-            pass
         now = _utc_now_iso()
         record = {
             **project,
@@ -1269,7 +1279,11 @@ class CollaborationRepository:
             "updated_at": now,
             "updated_by_user_id": _safe_str(user_id),
         }
-        self._table.put_item(Item=record)
+        self._write_legacy_cloud_project(record, project)
+        try:
+            object_client.delete_object(Bucket=bucket, Key=pending_key)
+        except (BotoCoreError, ClientError):
+            pass
         return {**record, "can_write": True}
 
     def abort_personal_cloud_project_upload(
@@ -1278,30 +1292,31 @@ class CollaborationRepository:
         project_id: str,
     ) -> None:
         context = self._cloud_project_access_context(user_id, project_id)
+        self._require_legacy_cloud_project(context["project"])
         if not context["can_write"]:
             raise PermissionError("Cloud project is read-only for this account.")
         project = context["project"]
         bucket = _safe_str(project.get("document_bucket"))
         pending_key = _safe_str(project.get("pending_upload_key"))
         object_client = self._object_client()
+        if not _safe_str(project.get("document_key")):
+            self._delete_legacy_cloud_project(project)
+        else:
+            record = {
+                **project,
+                "pending_upload": False,
+                "pending_upload_key": "",
+                "pending_upload_size_bytes": 0,
+                "pending_upload_name": "",
+                "pending_upload_started_at": "",
+                "target_document_key": "",
+            }
+            self._write_legacy_cloud_project(record, project)
         if bucket and pending_key and object_client is not None:
             try:
                 object_client.delete_object(Bucket=bucket, Key=pending_key)
             except (BotoCoreError, ClientError):
                 pass
-        if not _safe_str(project.get("document_key")):
-            self._table.delete_item(Key={"entity_id": _safe_str(project.get("entity_id"))})
-            return
-        record = {
-            **project,
-            "pending_upload": False,
-            "pending_upload_key": "",
-            "pending_upload_size_bytes": 0,
-            "pending_upload_name": "",
-            "pending_upload_started_at": "",
-            "target_document_key": "",
-        }
-        self._table.put_item(Item=record)
 
     def get_cloud_project_download_url(
         self,
@@ -1317,11 +1332,13 @@ class CollaborationRepository:
         object_client = self._object_client()
         if not bucket or not key or object_client is None:
             raise FileNotFoundError("Cloud project bundle not found.")
+        version = _safe_str(project.get("document_version_id"))
         download_url = object_client.generate_presigned_url(
             "get_object",
             Params={
                 "Bucket": bucket,
                 "Key": key,
+                **({"VersionId": version} if version and supports_object_versions() else {}),
                 "ResponseContentType": _MIXROOM_CONTENT_TYPE,
                 "ResponseContentDisposition": (
                     "attachment; filename=\""
@@ -1346,6 +1363,7 @@ class CollaborationRepository:
         if _safe_str(context["project"].get("workspace_id")) and not context["can_write"]:
             raise PermissionError("Cloud project is read-only for this account.")
         project = context["project"]
+        self._require_legacy_cloud_project(project)
         if _safe_str(project.get("user_id")) != _safe_str(user_id):
             raise PermissionError("Only the owner can delete this cloud project.")
         if not _is_cloud_project_bundle(project):
@@ -1355,12 +1373,12 @@ class CollaborationRepository:
             _safe_str(project.get("document_key")),
             _safe_str(project.get("pending_upload_key")),
         }
+        self._delete_legacy_cloud_project(project)
         if bucket and self._object_client() is not None:
             for key in keys:
                 if not key:
                     continue
                 self._delete_s3_key_versions(bucket, key)
-        self._table.delete_item(Key={"entity_id": _safe_str(project.get("entity_id"))})
 
     def _delete_s3_key_versions(self, bucket: str, key: str) -> None:
         object_client = self._object_client()
@@ -1423,7 +1441,8 @@ class CollaborationRepository:
         if status not in _PROJECT_STATUSES:
             raise ValueError("Cloud project status is invalid.")
         entity_id = self._entity_id("cloud_project", project_id)
-        current = self._get_item(entity_id)
+        current = self.get_cloud_project(project_id)
+        self._require_legacy_cloud_project(current)
         now = _utc_now_iso()
         document = _coerce_json_document(payload.get("document"))
         document_metadata = self._store_project_document(project_id, document) if document is not None else {}
@@ -1460,11 +1479,376 @@ class CollaborationRepository:
             "updated_by_email": _safe_str(updated_by_email).lower(),
             **document_metadata,
         }
-        self._table.put_item(Item=record)
+        self._write_legacy_cloud_project(record, current)
         return record
 
+    def initialize_cloud_project_upload_session(
+        self, user_id: str, payload: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """Internal owner-only protocol. No public route or migration."""
+        return CloudProjectUploadSessions(self).initialize(user_id, payload)
+
+    def complete_cloud_project_upload_session(
+        self, user_id: str, operation_id: str,
+    ) -> Dict[str, Any]:
+        return CloudProjectUploadSessions(self).complete(user_id, operation_id)
+
+    def abort_cloud_project_upload_session(
+        self, user_id: str, operation_id: str,
+    ) -> Dict[str, Any]:
+        return CloudProjectUploadSessions(self).abort(user_id, operation_id)
+
+    def _legacy_cloud_project_condition(self, current):
+        self._require_legacy_cloud_project(current)
+        if not current:
+            return {"ConditionExpression": "attribute_not_exists(entity_id)"}
+        return snapshot_condition(current, PROJECT_STATE_FIELDS)
+
+    def _legacy_cloud_project_conflict(self, project_id, exc):
+        if not condition_failed(exc):
+            raise exc
+        # Preserve actionable owner errors; old clients interpret foreign or
+        # absent-project responses as a reason to detach/create a duplicate.
+        self._require_legacy_cloud_project(self.get_cloud_project(project_id))
+        raise ValueError("Cloud project revision conflict. Please retry.") from exc
+
+    def _legacy_cloud_project_accounting_error(self, project_id, snapshot, exc):
+        current = self.get_cloud_project(project_id)
+        self._require_legacy_cloud_project(current)
+        if any(current.get(f) != snapshot.get(f) or (f in current) != (f in snapshot)
+               for f in PROJECT_STATE_FIELDS):
+            raise ValueError("Cloud project revision conflict. Please retry.") from exc
+        raise exc
+
+    def _write_legacy_cloud_project(self, record, current):
+        try:
+            from .cloud_project_quota import CloudQuotaContention, contribution, legacy_changes, personal_owner
+            owner = personal_owner(record)
+            before, after = contribution(current), contribution(record)
+            admit = owner and (after[0] > before[0] or after[1] > before[1]
+                               or after[1] + after[2] > before[1] + before[2]
+                               or (record.get("pending_upload_key")
+                                   and record.get("pending_upload_key") != current.get("pending_upload_key")))
+            growth = owner and after[1] + after[2] > before[1]
+            changes = legacy_changes(current, record)
+            if not changes:
+                self._table.put_item(Item=record, **self._legacy_cloud_project_condition(current))
+                return
+            self._cloud_quota().transact([
+                {"Put": {"TableName": self._table.name, "Item": record,
+                         **self._legacy_cloud_project_condition(current)}}],
+                changes, admit=(owner,) if admit else (),
+                growth=(owner,) if growth else ())
+        except ClientError as exc:
+            self._legacy_cloud_project_conflict(record["project_id"], exc)
+        except (ValueError, PermissionError, CloudQuotaContention) as exc:
+            self._legacy_cloud_project_accounting_error(record["project_id"], current, exc)
+
+    def _delete_legacy_cloud_project(self, current):
+        try:
+            from .cloud_project_quota import CloudQuotaContention, legacy_changes
+            changes = legacy_changes(current, {})
+            if not changes:
+                self._table.delete_item(Key={"entity_id": current["entity_id"]},
+                                        **self._legacy_cloud_project_condition(current))
+                return
+            self._cloud_quota().transact([
+                {"Delete": {"TableName": self._table.name, "Key": {"entity_id": current["entity_id"]},
+                            **self._legacy_cloud_project_condition(current)}}], changes)
+        except ClientError as exc:
+            self._legacy_cloud_project_conflict(current["project_id"], exc)
+        except (ValueError, PermissionError, CloudQuotaContention) as exc:
+            self._legacy_cloud_project_accounting_error(current["project_id"], current, exc)
+
+    def _cloud_quota(self):
+        from .cloud_project_quota import CloudProjectQuota
+        return CloudProjectQuota(self)
+
+    def _personal_cloud_quota_entitlement(self, owner):
+        from .billing_catalog_repository import BillingCatalogRepository
+        from .cloud_entitlements import personal_cloud_entitlement
+        from .repository import BillingRepository
+        return personal_cloud_entitlement(owner, BillingRepository(), BillingCatalogRepository(), strict=True)
+
+    def reconcile_cloud_project_owner_quota(self, owner_user_id):
+        """Internal maintenance; deploy every accounting-aware writer first."""
+        return self._cloud_quota().reconcile(owner_user_id)
+
+    def invalidate_cloud_project_owner_quota(self, owner_user_id):
+        """Internal only: mark affected ledgers unready before older writers resume."""
+        return self._cloud_quota().invalidate(owner_user_id)
+
+    def personal_cloud_project_usage(self, owner_user_id):
+        return self._cloud_quota().usage(owner_user_id)
+
+    def preview_personal_cloud_project_quota(self, user_id, project_id, size_bytes):
+        current = self.get_cloud_project(project_id) if project_id else {}
+        self._require_legacy_cloud_project(current)
+        if current and (current.get("user_id") != user_id or current.get("workspace_id")):
+            raise PermissionError("Cloud project belongs to another account.")
+        return self._cloud_quota().preview(user_id, current, size_bytes)
+
     def get_cloud_project(self, project_id: str) -> Dict[str, Any]:
-        return self._get_item(self._entity_id("cloud_project", project_id))
+        return self._get_cloud_project_record(self._entity_id("cloud_project", project_id))
+
+    def get_cloud_project_group(self, group_id: str) -> Dict[str, Any]:
+        return self._get_cloud_project_record(self._entity_id("cloud_project_group", group_id))
+
+    def get_cloud_project_group_grant(
+        self, group_id: str, user_id: str,
+    ) -> Dict[str, Any]:
+        return self._get_cloud_project_record(self._cloud_project_grant_entity_id(group_id, user_id))
+
+    def _get_cloud_project_record(self, entity_id: str) -> Dict[str, Any]:
+        if self._table is None:
+            return {}
+        # A failed read must not look like an absent project/grant: callers
+        # could overwrite an existing project or falsely acknowledge revocation.
+        return self._table.get_item(Key={"entity_id": entity_id}, ConsistentRead=True).get("Item") or {}
+
+    def _cloud_project_grant_entity_id(self, group_id: str, user_id: str) -> str:
+        # Hash an unambiguous pair, rather than joining potentially colon-bearing IDs.
+        pair = json.dumps([_safe_str(group_id), _safe_str(user_id)], separators=(",", ":"))
+        identifier = hashlib.sha256(pair.encode("utf-8")).hexdigest()
+        return self._entity_id("cloud_project_grant", identifier)
+
+    def ensure_cloud_project_group(
+        self, user_id: str, project_id: str, *, authorization_checks=None, require_ready_accounting=False,
+    ) -> Dict[str, Any]:
+        """Prepare an owner-only group for an existing personal cloud snapshot.
+
+        No existing project is migrated/linked here: member association belongs
+        to the conditional upload protocol, so legacy saves cannot erase it.
+        This internal method has no public HTTP route in the foundation release.
+        """
+        from .cloud_upload_errors import UploadError, UploadDenied, UploadMissing
+        if self._table is None:
+            raise RuntimeError("Collaboration table is not configured.")
+        caller, project_id = _safe_str(user_id), _safe_str(project_id)
+        project = self.get_cloud_project(project_id) if caller and project_id else {}
+        if not project or _safe_str(project.get("user_id")) != caller:
+            raise UploadMissing("PROJECT_NOT_FOUND", "Cloud project not found.")
+        if _safe_str(project.get("workspace_id")) or _safe_str(project.get("organization_id")):
+            raise UploadError("UNSUPPORTED_PROJECT", "Workspace-backed sharing requires its storage/access mapping first.")
+        if (
+            project.get("entity_type") != "cloud_project"
+            or _safe_str(project.get("project_id")) != project_id
+            or project.get("status") != "active"
+            or not _is_cloud_project_bundle(project)
+            or not _safe_str(project.get("document_key"))
+        ):
+            raise UploadError("UNSUPPORTED_PROJECT", "A published cloud project is required.")
+        group_id = _safe_str(project.get("group_id")) or project_id
+        current = self.get_cloud_project_group(group_id)
+        if current:
+            access = resolve_cloud_project_group_access(caller, current)
+            if (
+                current.get("group_id") != group_id
+                or current.get("entity_id") != self._entity_id("cloud_project_group", group_id)
+                or not access["can_manage_access"]
+            ) or (
+                "group_id" not in project
+                and _safe_str(current.get("original_project_id")) != project_id
+            ):
+                raise UploadDenied("ACCESS_CHANGED", "Cloud project group ownership does not match.")
+            return current
+        if "group_id" in project:
+            raise UploadMissing("GROUP_NOT_FOUND", "Cloud project group not found.")
+        now = _utc_now_iso()
+        record = {
+            "entity_id": self._entity_id("cloud_project_group", group_id),
+            "entity_type": "cloud_project_group",
+            "group_id": group_id,
+            "owner_user_id": caller,
+            "user_id": caller,
+            "original_project_id": project_id,
+            "name": _safe_str(project.get("name")) or "Untitled Project",
+            "status": "preparing",
+            "access_version": 0,
+            "created_at": now,
+            "updated_at": now,
+        }
+        source_condition = (
+            "#type = :type AND #id = :id AND #owner = :owner AND #status = :active "
+            "AND #key = :key AND attribute_not_exists(#group)"
+        )
+        names = {
+            "#type": "entity_type", "#id": "project_id", "#owner": "user_id",
+            "#status": "status", "#key": "document_key", "#group": "group_id",
+            "#rev": "document_revision",
+        }
+        values = {
+            ":type": "cloud_project", ":id": project_id, ":owner": caller,
+            ":active": "active", ":key": project["document_key"],
+        }
+        if "document_revision" in project:
+            source_condition += " AND #rev = :rev"
+            values[":rev"] = project["document_revision"]
+        else:
+            source_condition += " AND attribute_not_exists(#rev)"
+        for field in ("workspace_id", "organization_id"):
+            names[f"#{field}"] = field
+            if field in project:
+                source_condition += f" AND #{field} = :{field}"
+                values[f":{field}"] = project[field]
+            else:
+                source_condition += f" AND attribute_not_exists(#{field})"
+        try:
+            checks = authorization_checks() if authorization_checks else []
+            if require_ready_accounting:
+                ledger = self._cloud_quota().read(caller)
+                if not ledger.get('ready'):
+                    raise UploadError('ACCOUNTING_NOT_READY', 'Cloud owner accounting needs reconciliation before preparation.', 503)
+                checks.append({'ConditionCheck': {'TableName': self._table.name,
+                    'Key': {'entity_id': ledger['entity_id']},
+                    **snapshot_condition(ledger, ('entity_id', 'entity_type', 'owner_user_id', 'ready'))}})
+            self._table.meta.client.transact_write_items(TransactItems=[
+                {"ConditionCheck": {
+                    "TableName": self._table.name,
+                    "Key": {"entity_id": self._entity_id("cloud_project", project_id)},
+                    "ConditionExpression": source_condition,
+                    "ExpressionAttributeNames": names,
+                    "ExpressionAttributeValues": values,
+                }},
+                {"Put": {
+                    "TableName": self._table.name, "Item": record,
+                    "ConditionExpression": "attribute_not_exists(entity_id)",
+                }},
+            ] + checks)
+        except ClientError as exc:
+            if not self._cloud_group_condition_failed(exc):
+                raise
+            # Recover a concurrent identical preparation, without replacing
+            # another owner, a tombstone, or a changed source association.
+            current = self.get_cloud_project_group(group_id)
+            source = self.get_cloud_project(project_id)
+            if (
+                current.get("group_id") == group_id
+                and current.get("entity_id") == record["entity_id"]
+                and current.get("original_project_id") == project_id
+                and resolve_cloud_project_group_access(caller, current)["can_manage_access"]
+                and source.get("user_id") == caller
+                and source.get("status") == "active"
+                and "group_id" not in source
+                and not _safe_str(source.get("workspace_id"))
+                and not _safe_str(source.get("organization_id"))
+            ):
+                return current
+            raise UploadError("ACCESS_CHANGED", "Cloud project changed while preparing sharing. Please retry.") from exc
+        return record
+
+    def _cloud_project_group_access_context(
+        self, user_id: str, group_id: str,
+    ) -> Dict[str, Any]:
+        group_id, caller = _safe_str(group_id), _safe_str(user_id)
+        group = self.get_cloud_project_group(group_id) if group_id and caller else {}
+        if (
+            not group_id
+            or group.get("group_id") != group_id
+            or group.get("entity_id") != self._entity_id("cloud_project_group", group_id)
+        ):
+            raise FileNotFoundError("Cloud project group not found.")
+        grant = {}
+        if caller != _safe_str(group.get("owner_user_id")) and group.get("status") == "active":
+            grant = self.get_cloud_project_group_grant(group_id, caller)
+        access = resolve_cloud_project_group_access(caller, group, grant)
+        if not access["can_read"]:
+            raise FileNotFoundError("Cloud project group not found.")
+        return {"group": group, "access": access}
+
+    def get_cloud_project_group_access(
+        self, user_id: str, group_id: str,
+    ) -> Dict[str, Any]:
+        context = self._cloud_project_group_access_context(user_id, group_id)
+        group = context["group"]
+        return {
+            "group_id": group["group_id"],
+            "owner_user_id": group["owner_user_id"],
+            "access_version": group["access_version"],
+            **context["access"],
+        }
+
+    def set_cloud_project_group_grant(
+        self, user_id: str, group_id: str, recipient_user_id: str, role: str | None,
+    ) -> Dict[str, Any]:
+        """Owner-only grant/change/revoke for a server-resolved recipient account.
+
+        None explicitly revokes a grant. Recipient lookup, invitation routes and
+        email delivery are later increments; this does not activate sharing.
+        """
+        if self._table is None:
+            raise RuntimeError("Collaboration table is not configured.")
+        context = self._cloud_project_group_access_context(user_id, group_id)
+        if not context["access"]["can_manage_access"]:
+            raise PermissionError("Only the owner can manage project access.")
+        group = context["group"]
+        recipient = _safe_str(recipient_user_id)
+        if not recipient:
+            raise ValueError("Recipient account is required.")
+        if recipient == group["owner_user_id"]:
+            raise ValueError("Owner access cannot be changed using a grant.")
+        if role is not None and role not in ("editor", "viewer"):
+            raise ValueError("Grant role must be editor or viewer.")
+        current = self.get_cloud_project_group_grant(group["group_id"], recipient)
+        if current and (
+            current.get("entity_type") != "cloud_project_grant"
+            or current.get("group_id") != group["group_id"]
+            or current.get("user_id") != recipient
+        ):
+            raise ValueError("Cloud project grant identity does not match.")
+        if role is None and not current:
+            return {}
+        status = "revoked" if role is None else "active"
+        if current.get("status") == status and (role is None or current.get("role") == role):
+            return current
+        version = group["access_version"]
+        now = _utc_now_iso()
+        record = {
+            "entity_id": self._cloud_project_grant_entity_id(group["group_id"], recipient),
+            "entity_type": "cloud_project_grant",
+            "group_id": group["group_id"],
+            "user_id": recipient,
+            "role": role if role is not None else current.get("role"),
+            "status": status,
+            "created_at": _safe_str(current.get("created_at")) or now,
+            "updated_at": now,
+            "updated_by_user_id": group["owner_user_id"],
+        }
+        try:
+            self._table.meta.client.transact_write_items(TransactItems=[
+                {"Update": {
+                    "TableName": self._table.name,
+                    "Key": {"entity_id": group["entity_id"]},
+                    "UpdateExpression": "SET #version = :next, updated_at = :now",
+                    "ConditionExpression": "#owner = :owner AND #status = :status AND #version = :version",
+                    "ExpressionAttributeNames": {"#owner": "owner_user_id", "#status": "status", "#version": "access_version"},
+                    "ExpressionAttributeValues": {
+                        ":owner": group["owner_user_id"], ":status": group["status"],
+                        ":version": version, ":next": version + 1, ":now": now,
+                    },
+                }},
+                {"Put": {"TableName": self._table.name, "Item": record}},
+            ])
+        except ClientError as exc:
+            if self._cloud_group_condition_failed(exc):
+                raise ValueError("Project access changed while saving. Please retry.") from exc
+            raise
+        return record
+
+    @staticmethod
+    def _cloud_group_condition_failed(exc: ClientError) -> bool:
+        return (
+            exc.response.get("Error", {}).get("Code") == "TransactionCanceledException"
+            and any(
+                reason.get("Code") == "ConditionalCheckFailed"
+                for reason in (exc.response.get("CancellationReasons") or [])
+            )
+        )
+
+    @staticmethod
+    def _require_legacy_cloud_project(project: Dict[str, Any]) -> None:
+        if "group_id" in project:
+            raise PermissionError("Update Mixroom to save or delete this shared cloud project. Your local work can be saved as a copy.")
 
     def get_user_cloud_project(self, user_id: str, project_id: str) -> Dict[str, Any]:
         context = self._cloud_project_access_context(user_id, project_id)
@@ -1483,6 +1867,7 @@ class CollaborationRepository:
         if self._table is None:
             raise RuntimeError("Collaboration table is not configured.")
         context = self._cloud_project_access_context(user_id, project_id)
+        self._require_legacy_cloud_project(context["project"])
         if not context["can_write"]:
             raise PermissionError("Cloud project is read-only for this account.")
         document = _coerce_json_document(payload.get("document"))
@@ -1509,7 +1894,7 @@ class CollaborationRepository:
             "updated_by_email": "",
             **document_metadata,
         }
-        self._table.put_item(Item=record)
+        self._write_legacy_cloud_project(record, current)
         return {
             **record,
             "document": document,
@@ -1627,8 +2012,29 @@ class CollaborationRepository:
             project_id = _safe_str(project.get("project_id"))
             if not project_id or project_id in seen_project_ids:
                 continue
+            # GSI candidates may predate attachment, deletion or a scope change.
+            # Re-read every candidate, including ones with no group marker.
+            project = self.get_cloud_project(project_id)
+            if (not project or project.get("entity_type") != "cloud_project"
+                    or project.get("project_id") != project_id
+                    or project.get("user_id") != safe_user_id
+                    or _safe_str(project.get("workspace_id"))
+                    or _safe_str(project.get("status") or "active") in {"archived", "deleted"}
+                    or (project.get("group_id") and project.get("member_kind") == "frozen")
+                    or not _is_cloud_project_bundle(project)
+                    or not (project.get("document_key") or project.get("pending_upload_key"))):
+                continue
+            if "group_id" in project:
+                try:
+                    context = self._cloud_project_access_context(safe_user_id, project_id)
+                except (FileNotFoundError, PermissionError):
+                    continue
+                project = context["project"]
+                can_write = context["can_write"]
+            else:
+                can_write = True
             seen_project_ids.add(project_id)
-            cloud_projects.append({**project, "can_write": True})
+            cloud_projects.append({**project, "can_write": can_write})
         for workspace in workspaces:
             if not _workspace_allows_read(workspace):
                 continue
@@ -1637,6 +2043,15 @@ class CollaborationRepository:
             ):
                 project_id = _safe_str(project.get("project_id"))
                 if not project_id or project_id in seen_project_ids:
+                    continue
+                project = self.get_cloud_project(project_id)
+                if (not project or project.get("entity_type") != "cloud_project"
+                        or project.get("project_id") != project_id
+                        or project.get("workspace_id") != workspace.get("workspace_id")):
+                    continue
+                # Workspace-backed groups are not mapped in this increment.
+                # Never let legacy workspace roles bypass their group ACL.
+                if "group_id" in project:
                     continue
                 if not self._project_visible_to_user(
                     project,
@@ -1673,7 +2088,7 @@ class CollaborationRepository:
         body = json.dumps(document, separators=(",", ":"), ensure_ascii=False).encode(
             "utf-8"
         )
-        key = f"cloud-projects/{project_id}/latest.json"
+        key = f"cloud-projects/{project_id}/{uuid4().hex}.json"
         response = object_client.put_object(
             Bucket=config.CLOUD_PROJECT_DOCUMENTS_BUCKET,
             Key=key,
@@ -1946,6 +2361,31 @@ class CollaborationRepository:
         project = self.get_cloud_project(safe_project_id)
         if not project:
             raise FileNotFoundError("Cloud project not found.")
+        if "group_id" in project:
+            context = self._cloud_project_group_access_context(safe_user_id, project.get("group_id"))
+            group = context["group"]
+            if (
+                project.get("entity_type") != "cloud_project"
+                or project.get("project_id") != safe_project_id
+                or project.get("status") != "active"
+                or project.get("user_id") != group["owner_user_id"]
+                or _safe_str(project.get("workspace_id"))
+                or _safe_str(project.get("organization_id"))
+            ):
+                raise FileNotFoundError("Cloud project not found.")
+            # Grants express the future permission contract. Existing clients
+            # lack View mode and revocable downloads, so collaborator routes
+            # stay closed. Owners can read, but cannot publish/delete through
+            # the legacy unconditional storage protocol.
+            if context["access"]["role"] != "owner":
+                raise PermissionError("Shared project access is not available yet.")
+            return {
+                "project": project,
+                "workspace": {},
+                "organization": {},
+                "membership": {},
+                "can_write": False,
+            }
         if _safe_str(project.get("user_id")) == safe_user_id and not _safe_str(
             project.get("workspace_id")
         ):
@@ -2084,7 +2524,9 @@ class CollaborationRepository:
         if not bucket or not key or object_client is None:
             return None
         try:
-            response = object_client.get_object(Bucket=bucket, Key=key)
+            version = _safe_str(project.get("document_version_id"))
+            response = object_client.get_object(Bucket=bucket, Key=key,
+                **({"VersionId": version} if version and supports_object_versions() else {}))
             body = response.get("Body")
             if body is None:
                 return None

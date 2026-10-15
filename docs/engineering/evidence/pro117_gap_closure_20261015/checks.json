@@ -1,0 +1,56 @@
+{
+  "date": "2026-10-15",
+  "scope": "Operational gap closure; no new runtime feature implementation",
+  "runtime_zip_sha256": "74eff7a9d5f842a858b5f49087df69a810f1aa15171a242d61f94947d3047780",
+  "executed": {
+    "focused_candidate_backend": {
+      "passed": 348
+    },
+    "wider_candidate_app_api": {
+      "total": 837,
+      "passed": 836,
+      "known_failed": 1,
+      "failure": "test_toss_same_plan_legacy_one_time_renewal_starts_billing_checkout expected 200 actual 404"
+    },
+    "actual_dynamodb_local": {
+      "unique_passed": 80,
+      "aggregate_passed": 79,
+      "aggregate_setup_failure": 1,
+      "targeted_retry_passed": 1,
+      "skipped": 0,
+      "note": "Missing rollback archive environment corrected before single targeted rerun"
+    },
+    "legacy_source_bridge": 2,
+    "previous_live_source_retained_record_replays": 4,
+    "infrastructure_and_profile": 10,
+    "macos_debug_enabled_profile": "passed",
+    "live_http_smoke": 13,
+    "scheduled_cycles": 5
+  },
+  "validation": {
+    "candidate_and_baseline_identical_inherited_W2001": 4,
+    "new_validation_findings": 0,
+    "existing_api_methods_unchanged": 213,
+    "tables_unchanged": 19
+  },
+  "reused": {
+    "dart_native_audio_auto_worker_sdk": "No production Dart/Auto/Worker/SDK source changes in this pass; prior scoped evidence retained",
+    "analysis_openapi": "Inherited findings remain; no new source/schema change in those boundaries"
+  },
+  "not_claimed": [
+    "actual released-binary compatibility",
+    "current iOS/Android runtime",
+    "authenticated live link-only corrected journey",
+    "fresh localized live inbox send",
+    "peer review"
+  ],
+  "deployment": "UPDATE_COMPLETE",
+  "source_defaults_disabled": true,
+  "email_activation_persisted": true,
+  "git_push": false,
+  "remote_pr": false,
+  "new_live_event_or_account_mutation": false,
+  "documentation_freshness": "passed (direct Dart script avoids unrelated native-asset hooks)",
+  "whitespace": "passed",
+  "test_database_stopped": true
+}

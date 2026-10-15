@@ -370,20 +370,24 @@ class AdminUserRepository:
             account.pop("email_lc", None)
             profile.pop("email_lc", None)
 
+        account_written = False
         try:
-            self._billing_repo.put_auth_account(account)
+            self._billing_repo.create_auth_account_with_cloud_quota(account)
+            account_written = True
             self._billing_repo.upsert_user_profile(profile)
             if not self._billing_repo.get_entitlement(user_id):
                 self._billing_repo.put_entitlement(
                     free_entitlement(user_id=user_id).to_dict()
                 )
         except UsernameClaimConflictError as exc:
-            self._billing_repo.delete_auth_account(user_id)
-            self._billing_repo.delete_user_profile(user_id)
+            if account_written:
+                self._billing_repo.delete_auth_account(user_id)
+                self._billing_repo.delete_user_profile(user_id)
             raise ValueError("That username is already taken.") from exc
         except Exception:
-            self._billing_repo.delete_auth_account(user_id)
-            self._billing_repo.delete_user_profile(user_id)
+            if account_written:
+                self._billing_repo.delete_auth_account(user_id)
+                self._billing_repo.delete_user_profile(user_id)
             raise
 
         warnings: list[str] = []

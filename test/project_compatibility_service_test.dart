@@ -1,11 +1,113 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mixroom/helpers/project_compatibility_service.dart';
 import 'package:path/path.dart' as p;
+import 'package:mixroom/helpers/project_file_operations.dart';
 
 void main() {
+  for (final mode in ['success', 'revoked', 'locked-revocation']) {
+    test(
+      'staged compatibility commit $mode preserves the source boundary',
+      () async {
+        final root = await Directory.systemTemp.createTemp(
+          'compatibility_staging_test_',
+        );
+        final source = Directory(p.join(root.path, 'source'));
+        final stage = await root.createTemp('.compatibility_stage_');
+        final sourceJson = _sourceProject();
+        final dependencies = ProjectCompatibilityService.inspect(sourceJson)
+            .dependencies;
+        final artifacts = <ProjectCompatibilityArtifact>[];
+        var writable = true;
+        void requireWrite() {
+          if (!writable) throw StateError('Access reduced');
+        }
+
+        try {
+          await ProjectCompatibilityService.audioDirectoryFor(source)
+              .create(recursive: true);
+          await ProjectCompatibilityService.audioDirectoryFor(stage)
+              .create(recursive: true);
+          for (var i = 0; i < dependencies.length; i++) {
+            final name = 'compatibility/audio/staged_$i.wav';
+            await File(p.join(source.path, name))
+                .writeAsBytes(List.filled(64, 1));
+            // Simulate native output completing in its owned sibling directory.
+            await File(p.join(stage.path, name))
+                .writeAsBytes(List.filled(64, 2));
+            artifacts.add(
+              ProjectCompatibilityArtifact(
+                dependencyKey: dependencies[i].key,
+                fileName: name,
+                fingerprint: ProjectCompatibilityService.artifactFingerprint(
+                  sourceJson,
+                  dependencies[i],
+                ),
+              ),
+            );
+          }
+          await File(p.join(source.path, 'project.json'))
+              .writeAsString(_json(sourceJson));
+          final initial = await File(p.join(source.path, 'project.json'))
+              .readAsString();
+          final acquired = Completer<void>(), release = Completer<void>();
+          Future<void>? holding;
+          if (mode == 'locked-revocation') {
+            holding = ProjectFileOperations.exclusive(source, () async {
+              acquired.complete();
+              await release.future;
+            });
+            await acquired.future;
+          }
+          if (mode == 'revoked') writable = false;
+          final commit = ProjectCompatibilityService.writeCompatibleCopy(
+            projectDir: source,
+            sourceProject: sourceJson,
+            artifacts: artifacts,
+            stagedAudioRoot: stage,
+            referenceMixFileName: artifacts.last.fileName,
+            requireWrite: requireWrite,
+          );
+          if (mode == 'locked-revocation') {
+            writable = false;
+            release.complete();
+            await holding;
+          }
+          if (mode == 'success') {
+            await commit;
+            expect(
+              await ProjectCompatibilityService.manifestFileFor(source)
+                  .exists(),
+              true,
+            );
+          } else {
+            await expectLater(commit, throwsStateError);
+            expect(
+              await ProjectCompatibilityService.manifestFileFor(source)
+                  .exists(),
+              false,
+            );
+          }
+          for (final artifact in artifacts) {
+            expect(
+              await File(p.join(source.path, artifact.fileName)).readAsBytes(),
+              List.filled(64, mode == 'success' ? 2 : 1),
+            );
+          }
+          expect(
+            await File(p.join(source.path, 'project.json')).readAsString(),
+            initial,
+          );
+        } finally {
+          await root.delete(recursive: true);
+        }
+      },
+    );
+  }
+
   test('detects third-party dependencies across plugin scopes', () {
     final manifest = ProjectCompatibilityService.inspect(_sourceProject());
 
@@ -91,9 +193,8 @@ void main() {
         final compatibilityAudio =
             ProjectCompatibilityService.audioDirectoryFor(sourceProject);
         await compatibilityAudio.create(recursive: true);
-        await Directory(
-          p.join(editedProject.path, 'audio'),
-        ).create(recursive: true);
+        await Directory(p.join(editedProject.path, 'audio'))
+            .create(recursive: true);
         final referenceMix = File(
           p.join(compatibilityAudio.path, 'original_mix_reference.wav'),
         );
@@ -339,104 +440,96 @@ void main() {
     expect(names[0], containsAll(<String>['Acme Synth', 'Acme Delay']));
   });
 
-  test(
-    'writes a current plugin-free projection and resolves it for a host without plugins',
-    () async {
-      final projectDir = await Directory.systemTemp.createTemp(
-        'mixroom_compat_',
+  test('writes a current plugin-free projection and resolves it for a host without plugins', () async {
+    final projectDir = await Directory.systemTemp.createTemp('mixroom_compat_');
+    try {
+      final source = _sourceProject();
+      await File(p.join(projectDir.path, 'project.json'))
+          .writeAsString(_json(source));
+      final dependencies = ProjectCompatibilityService.inspect(source)
+          .dependencies;
+      final audioDir = ProjectCompatibilityService.audioDirectoryFor(
+        projectDir,
       );
-      try {
-        final source = _sourceProject();
-        await File(
-          p.join(projectDir.path, 'project.json'),
-        ).writeAsString(_json(source));
-        final dependencies = ProjectCompatibilityService.inspect(
-          source,
-        ).dependencies;
-        final audioDir = ProjectCompatibilityService.audioDirectoryFor(
-          projectDir,
-        );
-        await audioDir.create(recursive: true);
-        final artifacts = <ProjectCompatibilityArtifact>[];
-        var referenceMixFileName = '';
-        for (var index = 0; index < dependencies.length; index++) {
-          final fileName = 'compatibility/audio/frozen_$index.wav';
-          await File(p.join(projectDir.path, fileName)).writeAsBytes(<int>[1]);
-          if (dependencies[index].scope == ProjectCompatibilityScope.master) {
-            referenceMixFileName = fileName;
-          }
-          artifacts.add(
-            ProjectCompatibilityArtifact(
-              dependencyKey: dependencies[index].key,
-              fileName: fileName,
-              fingerprint: ProjectCompatibilityService.artifactFingerprint(
-                source,
-                dependencies[index],
-              ),
-              trackJson:
-                  dependencies[index].scope ==
-                      ProjectCompatibilityScope.instrument
-                  ? <String, dynamic>{
-                      'fileName': fileName,
-                      'label': 'Frozen synth',
-                      'clipType': 'audio',
-                      'rowIndex': 0,
-                      'clipId': 'clip-1',
-                    }
-                  : null,
-              replacementRows:
-                  dependencies[index].scope ==
-                      ProjectCompatibilityScope.instrument
-                  ? const <int>[0]
-                  : const <int>[],
-            ),
-          );
+      await audioDir.create(recursive: true);
+      final artifacts = <ProjectCompatibilityArtifact>[];
+      var referenceMixFileName = '';
+      for (var index = 0; index < dependencies.length; index++) {
+        final fileName = 'compatibility/audio/frozen_$index.wav';
+        await File(p.join(projectDir.path, fileName)).writeAsBytes(<int>[1]);
+        if (dependencies[index].scope == ProjectCompatibilityScope.master) {
+          referenceMixFileName = fileName;
         }
-
-        await ProjectCompatibilityService.writeCompatibleCopy(
-          projectDir: projectDir,
-          sourceProject: source,
-          artifacts: artifacts,
-          referenceMixFileName: referenceMixFileName,
+        artifacts.add(
+          ProjectCompatibilityArtifact(
+            dependencyKey: dependencies[index].key,
+            fileName: fileName,
+            fingerprint: ProjectCompatibilityService.artifactFingerprint(
+              source,
+              dependencies[index],
+            ),
+            trackJson:
+                dependencies[index].scope ==
+                    ProjectCompatibilityScope.instrument
+                ? <String, dynamic>{
+                    'fileName': fileName,
+                    'label': 'Frozen synth',
+                    'clipType': 'audio',
+                    'rowIndex': 0,
+                    'clipId': 'clip-1',
+                  }
+                : null,
+            replacementRows:
+                dependencies[index].scope ==
+                    ProjectCompatibilityScope.instrument
+                ? const <int>[0]
+                : const <int>[],
+          ),
         );
-
-        expect(await ProjectCompatibilityService.isCurrent(projectDir), isTrue);
-        // Cloud import can assign a local display name. That metadata must
-        // not make a valid frozen sidecar fall back to the plugin source.
-        source['name'] = 'Renamed cloud copy';
-        source['familyId'] = 'orig-123';
-        source['mixKind'] = 'original';
-        await File(
-          p.join(projectDir.path, 'project.json'),
-        ).writeAsString(_json(source));
-        expect(await ProjectCompatibilityService.isCurrent(projectDir), isTrue);
-        final opened = await ProjectCompatibilityService.resolveForOpen(
-          projectDir: projectDir,
-          sourceProject: source,
-          canHostExternalPlugins: false,
-          hasPlugin: (_) => false,
-        );
-        expect(opened.usingCompatibleAudio, isTrue);
-        expect(opened.playableOnThisDevice, isTrue);
-        final tracks = (opened.projectState['tracks'] as List).cast<Map>();
-        expect(tracks.single['clipType'], 'audio');
-        expect(tracks.single['fileName'], referenceMixFileName);
-        expect(tracks.single['instrumentId'], isEmpty);
-        final rows = (opened.projectState['rows'] as List).cast<Map>();
-        expect(rows, hasLength(1));
-        expect(rows.single['name'], 'Master');
-        expect(tracks.single['rowId'], rows.single['rowId']);
-        final rowEffects = (opened.projectState['rowEffects'] as List)
-            .cast<Map>();
-        expect((rowEffects.single['effects'] as List), isEmpty);
-        final master = opened.projectState['master'] as Map;
-        final masterEffects = (master['effects'] as Map)['effects'] as List;
-        expect(masterEffects, isEmpty);
-      } finally {
-        await projectDir.delete(recursive: true);
       }
-    },
-  );
+
+      await ProjectCompatibilityService.writeCompatibleCopy(
+        projectDir: projectDir,
+        sourceProject: source,
+        artifacts: artifacts,
+        referenceMixFileName: referenceMixFileName,
+      );
+
+      expect(await ProjectCompatibilityService.isCurrent(projectDir), isTrue);
+      // Cloud import can assign a local display name. That metadata must
+      // not make a valid frozen sidecar fall back to the plugin source.
+      source['name'] = 'Renamed cloud copy';
+      source['familyId'] = 'orig-123';
+      source['mixKind'] = 'original';
+      await File(p.join(projectDir.path, 'project.json'))
+          .writeAsString(_json(source));
+      expect(await ProjectCompatibilityService.isCurrent(projectDir), isTrue);
+      final opened = await ProjectCompatibilityService.resolveForOpen(
+        projectDir: projectDir,
+        sourceProject: source,
+        canHostExternalPlugins: false,
+        hasPlugin: (_) => false,
+      );
+      expect(opened.usingCompatibleAudio, isTrue);
+      expect(opened.playableOnThisDevice, isTrue);
+      final tracks = (opened.projectState['tracks'] as List).cast<Map>();
+      expect(tracks.single['clipType'], 'audio');
+      expect(tracks.single['fileName'], referenceMixFileName);
+      expect(tracks.single['instrumentId'], isEmpty);
+      final rows = (opened.projectState['rows'] as List).cast<Map>();
+      expect(rows, hasLength(1));
+      expect(rows.single['name'], 'Master');
+      expect(tracks.single['rowId'], rows.single['rowId']);
+      final rowEffects = (opened.projectState['rowEffects'] as List)
+          .cast<Map>();
+      expect((rowEffects.single['effects'] as List), isEmpty);
+      final master = opened.projectState['master'] as Map;
+      final masterEffects = (master['effects'] as Map)['effects'] as List;
+      expect(masterEffects, isEmpty);
+    } finally {
+      await projectDir.delete(recursive: true);
+    }
+  });
 
   test(
     'missing sidecar on a plugin-less host is not a playable open',
@@ -446,9 +539,8 @@ void main() {
       );
       try {
         final source = _sourceProject();
-        await File(
-          p.join(projectDir.path, 'project.json'),
-        ).writeAsString(_json(source));
+        await File(p.join(projectDir.path, 'project.json'))
+            .writeAsString(_json(source));
         final opened = await ProjectCompatibilityService.resolveForOpen(
           projectDir: projectDir,
           sourceProject: source,
@@ -494,90 +586,85 @@ void main() {
     },
   );
 
-  test(
-    'unready catalog still prefers a current sidecar and blocks raw plugin source',
-    () async {
-      final projectDir = await Directory.systemTemp.createTemp(
-        'mixroom_compat_unready_',
+  test('unready catalog still prefers a current sidecar and blocks raw plugin source', () async {
+    final projectDir = await Directory.systemTemp.createTemp(
+      'mixroom_compat_unready_',
+    );
+    try {
+      final source = _sourceProject();
+      await File(p.join(projectDir.path, 'project.json'))
+          .writeAsString(_json(source));
+      final openedSource = await ProjectCompatibilityService.resolveForOpen(
+        projectDir: projectDir,
+        sourceProject: source,
+        canHostExternalPlugins: true,
+        hasPlugin: (_) => true,
+        pluginCatalogReady: false,
       );
-      try {
-        final source = _sourceProject();
-        await File(
-          p.join(projectDir.path, 'project.json'),
-        ).writeAsString(_json(source));
-        final openedSource = await ProjectCompatibilityService.resolveForOpen(
-          projectDir: projectDir,
-          sourceProject: source,
-          canHostExternalPlugins: true,
-          hasPlugin: (_) => true,
-          pluginCatalogReady: false,
-        );
-        expect(openedSource.usingCompatibleAudio, isFalse);
-        expect(openedSource.playableOnThisDevice, isFalse);
+      expect(openedSource.usingCompatibleAudio, isFalse);
+      expect(openedSource.playableOnThisDevice, isFalse);
 
-        final dependencies = ProjectCompatibilityService.inspect(
-          source,
-        ).dependencies;
-        final audioDir = ProjectCompatibilityService.audioDirectoryFor(
-          projectDir,
-        );
-        await audioDir.create(recursive: true);
-        final artifacts = <ProjectCompatibilityArtifact>[];
-        var referenceMixFileName = '';
-        for (var index = 0; index < dependencies.length; index++) {
-          final fileName = 'compatibility/audio/frozen_$index.wav';
-          await File(p.join(projectDir.path, fileName)).writeAsBytes(<int>[1]);
-          if (dependencies[index].scope == ProjectCompatibilityScope.master) {
-            referenceMixFileName = fileName;
-          }
-          artifacts.add(
-            ProjectCompatibilityArtifact(
-              dependencyKey: dependencies[index].key,
-              fileName: fileName,
-              fingerprint: ProjectCompatibilityService.artifactFingerprint(
-                source,
-                dependencies[index],
-              ),
-              trackJson:
-                  dependencies[index].scope ==
-                      ProjectCompatibilityScope.instrument
-                  ? <String, dynamic>{
-                      'fileName': fileName,
-                      'label': 'Frozen synth',
-                      'clipType': 'audio',
-                      'rowIndex': 0,
-                      'clipId': 'clip-1',
-                    }
-                  : null,
-              replacementRows:
-                  dependencies[index].scope ==
-                      ProjectCompatibilityScope.instrument
-                  ? const <int>[0]
-                  : const <int>[],
-            ),
-          );
+      final dependencies = ProjectCompatibilityService.inspect(source)
+          .dependencies;
+      final audioDir = ProjectCompatibilityService.audioDirectoryFor(
+        projectDir,
+      );
+      await audioDir.create(recursive: true);
+      final artifacts = <ProjectCompatibilityArtifact>[];
+      var referenceMixFileName = '';
+      for (var index = 0; index < dependencies.length; index++) {
+        final fileName = 'compatibility/audio/frozen_$index.wav';
+        await File(p.join(projectDir.path, fileName)).writeAsBytes(<int>[1]);
+        if (dependencies[index].scope == ProjectCompatibilityScope.master) {
+          referenceMixFileName = fileName;
         }
-        await ProjectCompatibilityService.writeCompatibleCopy(
-          projectDir: projectDir,
-          sourceProject: source,
-          artifacts: artifacts,
-          referenceMixFileName: referenceMixFileName,
+        artifacts.add(
+          ProjectCompatibilityArtifact(
+            dependencyKey: dependencies[index].key,
+            fileName: fileName,
+            fingerprint: ProjectCompatibilityService.artifactFingerprint(
+              source,
+              dependencies[index],
+            ),
+            trackJson:
+                dependencies[index].scope ==
+                    ProjectCompatibilityScope.instrument
+                ? <String, dynamic>{
+                    'fileName': fileName,
+                    'label': 'Frozen synth',
+                    'clipType': 'audio',
+                    'rowIndex': 0,
+                    'clipId': 'clip-1',
+                  }
+                : null,
+            replacementRows:
+                dependencies[index].scope ==
+                    ProjectCompatibilityScope.instrument
+                ? const <int>[0]
+                : const <int>[],
+          ),
         );
-
-        final openedSidecar = await ProjectCompatibilityService.resolveForOpen(
-          projectDir: projectDir,
-          sourceProject: source,
-          canHostExternalPlugins: true,
-          hasPlugin: (_) => true,
-          pluginCatalogReady: false,
-        );
-        expect(openedSidecar.usingCompatibleAudio, isTrue);
-        expect(openedSidecar.playableOnThisDevice, isTrue);
-      } finally {
-        await projectDir.delete(recursive: true);
       }
-    },
-  );
+      await ProjectCompatibilityService.writeCompatibleCopy(
+        projectDir: projectDir,
+        sourceProject: source,
+        artifacts: artifacts,
+        referenceMixFileName: referenceMixFileName,
+      );
+
+      final openedSidecar = await ProjectCompatibilityService.resolveForOpen(
+        projectDir: projectDir,
+        sourceProject: source,
+        canHostExternalPlugins: true,
+        hasPlugin: (_) => true,
+        pluginCatalogReady: false,
+      );
+      expect(openedSidecar.usingCompatibleAudio, isTrue);
+      expect(openedSidecar.playableOnThisDevice, isTrue);
+    } finally {
+      await projectDir.delete(recursive: true);
+    }
+  });
 
   test('stale sidecar on a plugin-less host is not a playable open', () async {
     final projectDir = await Directory.systemTemp.createTemp(
@@ -585,25 +672,21 @@ void main() {
     );
     try {
       final source = _sourceProject();
-      await File(
-        p.join(projectDir.path, 'project.json'),
-      ).writeAsString(_json(source));
-      await Directory(
-        p.join(projectDir.path, 'compatibility'),
-      ).create(recursive: true);
-      await File(
-        p.join(projectDir.path, 'compatibility', 'manifest.json'),
-      ).writeAsString(
-        _json(<String, dynamic>{
-          'version': ProjectCompatibilityManifest.version,
-          'sourceFingerprint': 'stale-fingerprint',
-          'dependencies': const <Map<String, dynamic>>[],
-          'artifacts': const <Map<String, dynamic>>[],
-        }),
-      );
-      await File(
-        p.join(projectDir.path, 'compatibility', 'project.json'),
-      ).writeAsString(_json(source));
+      await File(p.join(projectDir.path, 'project.json'))
+          .writeAsString(_json(source));
+      await Directory(p.join(projectDir.path, 'compatibility'))
+          .create(recursive: true);
+      await File(p.join(projectDir.path, 'compatibility', 'manifest.json'))
+          .writeAsString(
+            _json(<String, dynamic>{
+              'version': ProjectCompatibilityManifest.version,
+              'sourceFingerprint': 'stale-fingerprint',
+              'dependencies': const <Map<String, dynamic>>[],
+              'artifacts': const <Map<String, dynamic>>[],
+            }),
+          );
+      await File(p.join(projectDir.path, 'compatibility', 'project.json'))
+          .writeAsString(_json(source));
       final opened = await ProjectCompatibilityService.resolveForOpen(
         projectDir: projectDir,
         sourceProject: source,
@@ -663,9 +746,8 @@ void main() {
           ..['master'] = <String, dynamic>{
             'effects': <String, dynamic>{'effects': <Map<String, dynamic>>[]},
           };
-        await File(
-          p.join(projectDir.path, 'project.json'),
-        ).writeAsString(_json(source));
+        await File(p.join(projectDir.path, 'project.json'))
+            .writeAsString(_json(source));
         final dependency = ProjectCompatibilityService.inspect(source)
             .dependencies
             .firstWhere(
@@ -794,7 +876,10 @@ void main() {
   });
 }
 
-ProjectCompatibilityDependency _dependency(String pluginId, String displayName) {
+ProjectCompatibilityDependency _dependency(
+  String pluginId,
+  String displayName,
+) {
   return ProjectCompatibilityDependency(
     key: pluginId,
     scope: ProjectCompatibilityScope.master,

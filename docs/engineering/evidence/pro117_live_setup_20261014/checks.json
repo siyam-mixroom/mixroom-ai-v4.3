@@ -1,0 +1,379 @@
+{
+  "status": "live setup and unauthenticated boundaries verified; real-account sharing journey awaits personal test",
+  "date": "2026-10-14",
+  "source_hashes": {
+    "backend/app_api/template.yaml": "8268a4364b6e31f6b880c0598316cae75c6b902ef7c898764dd710cb7b04cf7a",
+    "backend/app_api/src/common/repository.py": "3fd0e17feb36f7232ed02e8f98a28b83260659f5acec80c370059e98053bb221",
+    "backend/app_api/src/common/native_auth.py": "8c19fb00843174d79caf2c859356cfb674366a223defcbe3f439b95ebed0f9c2",
+    "backend/app_api/src/common/admin_user_repository.py": "4662292133ad2289f5c6b1796e977ebad5bbf56eb17e76f1071f51a80ed83a5d",
+    "tool/test/cloud_rollout_contract_test.py": "d05b3a556e836f46c704a7e30f5edf1738ba810b8dc1f5d4d8bd2dac69a74f6e",
+    "cloudflare/cloud-project-downloads-worker/src/index.js": "e7c4850fddcefa3dbb49cc80097d200bad1785577af91d472d07beb8c50943c6"
+  },
+  "app_configuration": {
+    "CLOUD_PROJECTS_ENABLED": true,
+    "CLOUD_PROJECT_AUTHENTICATED_DOWNLOADS_ENABLED": true,
+    "CLOUD_PROJECT_VIEW_MODE_ENABLED": true,
+    "CLOUD_PROJECT_EDITOR_OPENING_ENABLED": true,
+    "CLOUD_PROJECT_EDITOR_UPLOADS_ENABLED": true,
+    "CLOUD_PROJECT_EDITOR_AUTO_UPLOADS_ENABLED": true,
+    "CLOUD_PROJECT_ACCESS_REFRESH_ENABLED": true,
+    "CLOUD_PROJECT_UPLOAD_SESSIONS_ENABLED": true,
+    "CLOUD_PROJECT_SHARING_ENABLED": true,
+    "CLOUD_PROJECT_LIBRARY_NAVIGATION_ENABLED": true,
+    "CLOUD_PROJECT_INVITATION_LINKS_ENABLED": true,
+    "APP_API_BASE_URL": "https://guepfr96ah.execute-api.ap-northeast-2.amazonaws.com/prod",
+    "CLOUD_PROJECT_DOWNLOAD_GATEWAY_URL": "https://cloud-project-downloads.mxr-downloads-prod.workers.dev",
+    "CLOUD_PROJECT_UPLOAD_STORAGE_ORIGINS": "https://4b907b155366fa8b00120bffa3a6f8b2.r2.cloudflarestorage.com"
+  },
+  "executed": {
+    "affected_backend_unit_cases": 186,
+    "actual_dynamodb_cases": 9,
+    "infrastructure_cases": 7,
+    "wider_app_api_passed": 830,
+    "wider_app_api_known_toss_failure": 1,
+    "macos_debug_build": "passed",
+    "legacy_transformed_api_method_definitions_preserved": 168,
+    "live_setup": {
+      "gateway-live-deployment.json": {
+        "worker": "cloud-project-downloads",
+        "url": "https://cloud-project-downloads.mxr-downloads-prod.workers.dev",
+        "status": "deployed disabled; service secret configured",
+        "downloads_enabled": false,
+        "source_sha256": "e7c4850fddcefa3dbb49cc80097d200bad1785577af91d472d07beb8c50943c6",
+        "disabled_endpoint": {
+          "http_status": 503,
+          "code": "DOWNLOADS_DISABLED",
+          "client_user_agent": "Dart/3.13 (dart:io)"
+        },
+        "installer_unchanged": {
+          "latest_version": "7e1cbe67-4948-4c3c-a0ce-89c872164553",
+          "matches_recorded_preflight": true
+        },
+        "diagnostic": "Default Python user agent rejected by Cloudflare 1010; actual Dart agent passes. No security settings changed.",
+        "credentials_logged": false
+      },
+      "disabled-backend-changeset.json": {
+        "stack": "mixroom-app-api-prod",
+        "change_set": "pro117-disabled-20261014-1791906957",
+        "id": "arn:aws:cloudformation:ap-northeast-2:353144603233:changeSet/pro117-disabled-20261014-1791906957/172dfd0f-0a15-4796-8962-34c210ae31e8",
+        "executed": true,
+        "runtime_sha256": "709af0cde5efa4742302ee33278723eb634c327b034ebf2d9e914fee91436867",
+        "template_sha256": "dcd57f13ecc16adab0d020c34a7b7f64d289d595c1cb95597034eb15c82dadd6",
+        "existing_table_preserved": true,
+        "all_new_flags": false,
+        "environment_bytes": {
+          "EntitlementApiFunction": 3093,
+          "AdminBillingApiFunction": 3245,
+          "CloudProjectSharingFunction": 3369,
+          "CloudProjectDownloadAuthorizationFunction": 3423,
+          "CloudProjectOwnerUploadsFunction": 3176,
+          "CloudProjectInvitationDestinationFunction": 3170,
+          "AdminUsersApiFunction": 3294,
+          "CollaborationApiFunction": 3093,
+          "SocialAuthApiFunction": 3334,
+          "CloudProjectEmailDeliveryFunction": 3308,
+          "CloudProjectMaintenanceFunction": 3093
+        },
+        "changed_existing_functions": [
+          "AdminBillingApiFunction",
+          "AdminUsersApiFunction",
+          "CollaborationApiFunction",
+          "EntitlementApiFunction",
+          "SocialAuthApiFunction"
+        ],
+        "added_functions": [
+          "CloudProjectDownloadAuthorizationFunction",
+          "CloudProjectEmailDeliveryFunction",
+          "CloudProjectInvitationDestinationFunction",
+          "CloudProjectMaintenanceFunction",
+          "CloudProjectOwnerUploadsFunction",
+          "CloudProjectSharingFunction"
+        ],
+        "review": {
+          "existing_api_methods_preserved": 168,
+          "existing_tables_unchanged": true,
+          "schedules_disabled": true,
+          "no_resource_replacement": true
+        }
+      },
+      "disabled-backend-live-smoke.json": {
+        "status": "passed",
+        "stack_status": "UPDATE_COMPLETE",
+        "functions": {
+          "AdminBillingApiFunction": {
+            "state": "Active",
+            "update_status": "Successful",
+            "environment_bytes": 3245
+          },
+          "AdminUsersApiFunction": {
+            "state": "Active",
+            "update_status": "Successful",
+            "environment_bytes": 3294
+          },
+          "CollaborationApiFunction": {
+            "state": "Active",
+            "update_status": "Successful",
+            "environment_bytes": 3093
+          },
+          "EntitlementApiFunction": {
+            "state": "Active",
+            "update_status": "Successful",
+            "environment_bytes": 3093
+          },
+          "SocialAuthApiFunction": {
+            "state": "Active",
+            "update_status": "Successful",
+            "environment_bytes": 3334
+          },
+          "CloudProjectDownloadAuthorizationFunction": {
+            "state": "Active",
+            "update_status": "Successful",
+            "environment_bytes": 3423
+          },
+          "CloudProjectEmailDeliveryFunction": {
+            "state": "Active",
+            "update_status": "Successful",
+            "environment_bytes": 3308
+          },
+          "CloudProjectInvitationDestinationFunction": {
+            "state": "Active",
+            "update_status": "Successful",
+            "environment_bytes": 3170
+          },
+          "CloudProjectMaintenanceFunction": {
+            "state": "Active",
+            "update_status": "Successful",
+            "environment_bytes": 3093
+          },
+          "CloudProjectOwnerUploadsFunction": {
+            "state": "Active",
+            "update_status": "Successful",
+            "environment_bytes": 3176
+          },
+          "CloudProjectSharingFunction": {
+            "state": "Active",
+            "update_status": "Successful",
+            "environment_bytes": 3369
+          }
+        },
+        "rules": {
+          "CloudProjectEmailDeliveryFunctionProjectEmailDelivery": "DISABLED",
+          "CloudProjectMaintenanceFunctionHourlyMaintenance": "DISABLED"
+        },
+        "http_checks": [
+          {
+            "method": "GET",
+            "path": "/v1/cloud-projects/me",
+            "status": 401,
+            "code": null
+          },
+          {
+            "method": "GET",
+            "path": "/v1/cloud-projects/groups/me?view=shared",
+            "status": 503,
+            "code": "SHARING_DISABLED"
+          },
+          {
+            "method": "POST",
+            "path": "/v1/cloud-projects/check/upload-sessions",
+            "status": 401,
+            "code": "AUTHENTICATION_REQUIRED"
+          },
+          {
+            "method": "GET",
+            "path": "/v1/cloud-projects/check/upload-sessions/check",
+            "status": 401,
+            "code": "AUTHENTICATION_REQUIRED"
+          },
+          {
+            "method": "GET",
+            "path": "/v1/cloud-projects/open?group_id=check&project_id=check",
+            "status": 503,
+            "code": "SHARING_DISABLED"
+          },
+          {
+            "method": "POST",
+            "path": "/v1/internal/cloud-project-downloads/authorize",
+            "status": 503,
+            "code": "DOWNLOADS_DISABLED"
+          }
+        ],
+        "new_features_enabled": false,
+        "emails_sent": false,
+        "storage_objects_fetched": false
+      },
+      "owner-quota-reconciliation.json": {
+        "status": "passed",
+        "owners_discovered": 1380,
+        "owners_reconciled": 1380,
+        "failures": 0,
+        "elapsed_seconds": 25.8,
+        "account_entitlements_projects_and_storage_unchanged": true,
+        "method": "existing per-owner fence and conditional reconciliation; operator only",
+        "throttled_owner_retried": true
+      },
+      "gateway-enabled-verification.json": {
+        "status": "enabled and unauthorized request rejected",
+        "worker": "cloud-project-downloads",
+        "backend_flags": {
+          "CloudProjectInvitationLinksEnabled": "true",
+          "CloudProjectUploadSessionsEnabled": "true",
+          "CloudProjectAuthenticatedDownloadsEnabled": "true",
+          "CloudProjectEmailDeliveryEnabled": "false",
+          "CloudProjectSharingEnabled": "true",
+          "CloudProjectEditorUploadsEnabled": "true",
+          "CloudProjectMaintenanceEnabled": "true"
+        },
+        "previous_disabled_deployments": [
+          {
+            "id": "61cbdeb4-5af6-4b70-860c-01c353cb0628",
+            "versions": [
+              {
+                "version_id": "09f0ff86-06f2-45e7-b056-c5ce9c500195",
+                "percentage": 100
+              }
+            ]
+          },
+          {
+            "id": "71d9e2f5-a6c3-48ea-a157-560e410045ee",
+            "versions": [
+              {
+                "version_id": "dce639dd-7026-4fe0-a606-0917ed8142a0",
+                "percentage": 100
+              }
+            ]
+          },
+          {
+            "id": "c83f7f0e-d3fc-49ad-b907-06c662f6862f",
+            "versions": [
+              {
+                "version_id": "607f94d0-c090-4b13-9ef9-3f7aa8d0dbd5",
+                "percentage": 100
+              }
+            ]
+          }
+        ],
+        "enabled_deployments": [
+          {
+            "id": "61cbdeb4-5af6-4b70-860c-01c353cb0628",
+            "versions": [
+              {
+                "version_id": "09f0ff86-06f2-45e7-b056-c5ce9c500195",
+                "percentage": 100
+              }
+            ]
+          },
+          {
+            "id": "71d9e2f5-a6c3-48ea-a157-560e410045ee",
+            "versions": [
+              {
+                "version_id": "dce639dd-7026-4fe0-a606-0917ed8142a0",
+                "percentage": 100
+              }
+            ]
+          },
+          {
+            "id": "c83f7f0e-d3fc-49ad-b907-06c662f6862f",
+            "versions": [
+              {
+                "version_id": "607f94d0-c090-4b13-9ef9-3f7aa8d0dbd5",
+                "percentage": 100
+              }
+            ]
+          },
+          {
+            "id": "c3b3fccf-969c-4067-bcad-71a081dc0ea9",
+            "versions": [
+              {
+                "version_id": "9cf43af1-d4b5-4298-b1c2-0b43d467782e",
+                "percentage": 100
+              }
+            ]
+          }
+        ],
+        "gateway_http_check": {
+          "status": 401,
+          "code": "AUTHENTICATION_REQUIRED"
+        },
+        "project_emails_enabled": false,
+        "object_downloads_in_smoke_check": false
+      },
+      "backend-activation-changeset.json": {
+        "name": "pro117-real-account-enable-20261014-1791907493",
+        "id": "arn:aws:cloudformation:ap-northeast-2:353144603233:changeSet/pro117-real-account-enable-20261014-1791907493/ad39aefe-11b1-41c6-b70f-3c73da55fb87",
+        "enabled_parameters": [
+          "CloudProjectAuthenticatedDownloadsEnabled",
+          "CloudProjectEditorUploadsEnabled",
+          "CloudProjectInvitationLinksEnabled",
+          "CloudProjectMaintenanceEnabled",
+          "CloudProjectSharingEnabled",
+          "CloudProjectUploadSessionsEnabled"
+        ],
+        "email_delivery_enabled": false,
+        "executed": true,
+        "reviewed_changes": [
+          {
+            "resource": "BillingApi",
+            "action": "Modify",
+            "replacement": "False"
+          },
+          {
+            "resource": "CloudProjectDownloadAuthorizationFunction",
+            "action": "Modify",
+            "replacement": "False"
+          },
+          {
+            "resource": "CloudProjectEmailDeliveryFunctionProjectEmailDeliveryPermission",
+            "action": "Modify",
+            "replacement": "Conditional"
+          },
+          {
+            "resource": "CloudProjectEmailDeliveryFunctionProjectEmailDelivery",
+            "action": "Modify",
+            "replacement": "False"
+          },
+          {
+            "resource": "CloudProjectEmailDeliveryFunction",
+            "action": "Modify",
+            "replacement": "False"
+          },
+          {
+            "resource": "CloudProjectInvitationDestinationFunction",
+            "action": "Modify",
+            "replacement": "False"
+          },
+          {
+            "resource": "CloudProjectMaintenanceFunctionHourlyMaintenancePermission",
+            "action": "Modify",
+            "replacement": "Conditional"
+          },
+          {
+            "resource": "CloudProjectMaintenanceFunctionHourlyMaintenance",
+            "action": "Modify",
+            "replacement": "False"
+          },
+          {
+            "resource": "CloudProjectOwnerUploadsFunction",
+            "action": "Modify",
+            "replacement": "False"
+          },
+          {
+            "resource": "CloudProjectSharingFunction",
+            "action": "Modify",
+            "replacement": "False"
+          }
+        ]
+      }
+    }
+  },
+  "reused": [
+    "unchanged Dart/cloud native/Worker/SDK evidence"
+  ],
+  "not_verified": [
+    "real-account Owner-to-recipient publication",
+    "released-client binaries",
+    "mobile runtime",
+    "live project-email delivery/inbox"
+  ],
+  "credentials_or_account_records_included": false
+}

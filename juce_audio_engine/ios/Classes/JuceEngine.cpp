@@ -3553,14 +3553,20 @@ void JuceEngine::shutdownEngine()
     clearMidiInputCallbacks();
     closeAllHostedPluginEditorWindows();
 
-    GraphMutationScope renderLock(deviceManager.getAudioCallbackLock(), graphRenderMutex);
-    audioPlayer.setProcessor(nullptr);
+    {
+        GraphMutationScope renderLock(deviceManager.getAudioCallbackLock(), graphRenderMutex);
+        audioPlayer.setProcessor(nullptr);
+    }
+    // CoreAudio stops under its device lock, while an in-flight IO callback
+    // acquires AudioDeviceManager's callback lock under that same device lock.
+    // Release our callback lock before stopping the device to avoid inversion.
     deviceManager.closeAudioDevice();
 #if JUCE_IOS
     mixroomIOSSetAudioSessionPolicy(
         MixroomIOSAudioSessionPolicy::legacyManaged);
 #endif
 
+    GraphMutationScope renderLock(deviceManager.getAudioCallbackLock(), graphRenderMutex);
     graph.clear();
 
     // *** IMPORTANT: clear Node::Ptr handles to old graph nodes ***

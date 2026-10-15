@@ -88,6 +88,8 @@ def register_email_account(
     legacy_user = find_legacy_cognito_user_by_email(safe_email)
     now = _utc_now_iso()
     created_new = False
+    new_cloud_owner = False
+    account_written = False
     previous_account = dict(account) if account else None
     if account:
         provider = str(account.get("auth_provider") or "email").strip().lower() or "email"
@@ -138,6 +140,7 @@ def register_email_account(
             "created_at": now,
         }
         created_new = True
+        new_cloud_owner = True
     previous_profile = repo.get_user_profile(user_id) or None
     previous_entitlement = repo.get_entitlement(user_id) or None
 
@@ -163,7 +166,11 @@ def register_email_account(
         }
     )
     try:
-        repo.put_auth_account(account)
+        if new_cloud_owner:
+            repo.create_auth_account_with_cloud_quota(account)
+        else:
+            repo.put_auth_account(account)
+        account_written = True
         _upsert_user_profile(
             repo,
             account,
@@ -180,13 +187,16 @@ def register_email_account(
             locale=locale,
         )
     except Exception:
-        _restore_signup_bootstrap_state(
-            repo,
-            user_id=user_id,
-            previous_account=previous_account,
-            previous_profile=previous_profile,
-            previous_entitlement=previous_entitlement,
-        )
+        # A rejected/uncertain birth must not delete a colliding identity or
+        # compensate a transaction whose authoritative outcome is unknown.
+        if not new_cloud_owner or account_written:
+            _restore_signup_bootstrap_state(
+                repo,
+                user_id=user_id,
+                previous_account=previous_account,
+                previous_profile=previous_profile,
+                previous_entitlement=previous_entitlement,
+            )
         raise
 
     profile = repo.get_user_profile(user_id) or {}
@@ -888,6 +898,7 @@ def upsert_social_account(
 
     existing = repo.get_auth_account_by_email(safe_email)
     requires_signup_completion = False
+    new_cloud_owner = False
     if existing:
         existing_provider = str(existing.get("auth_provider") or "").strip().lower() or "email"
         if existing_provider == normalized_provider:
@@ -908,7 +919,7 @@ def upsert_social_account(
                 verification_required=not bool(existing.get("email_verified")),
             )
     else:
-        account = _create_social_seed_account(
+        account, new_cloud_owner = _create_social_seed_account(
             repo,
             provider=normalized_provider,
             email=safe_email,
@@ -918,7 +929,10 @@ def upsert_social_account(
         requires_signup_completion = True
 
     account["updated_at"] = _utc_now_iso()
-    repo.put_auth_account(account)
+    if new_cloud_owner:
+        repo.create_auth_account_with_cloud_quota(account)
+    else:
+        repo.put_auth_account(account)
     repo.put_customer_link(
         normalized_provider,
         _social_link_key(subject),
@@ -1146,7 +1160,7 @@ def _create_social_seed_account(
     email: str,
     email_verified: bool,
     display_name: str,
-) -> Dict[str, Any]:
+) -> tuple[Dict[str, Any], bool]:
     existing_profile = repo.get_user_profile_by_email(email) or {}
     legacy_user = find_legacy_cognito_user_by_email(email) or {}
     existing_profile_user_id = str(existing_profile.get("user_id") or "").strip()
@@ -1163,7 +1177,7 @@ def _create_social_seed_account(
             },
         )
     user_id = existing_profile_user_id or legacy_user_id or _new_user_id()
-    return _build_migrated_account(
+    account = _build_migrated_account(
         existing={
             "user_id": user_id,
             "created_at": str(
@@ -1185,6 +1199,7 @@ def _create_social_seed_account(
         password="",
         allow_passwordless_email=provider != "email",
     )
+    return account, not (existing_profile_user_id or legacy_user_id)
 
 
 def _resolve_linked_social_email(

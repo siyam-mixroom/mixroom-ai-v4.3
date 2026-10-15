@@ -1,0 +1,15 @@
+{
+  "lib/helpers/daw_project_access.dart": "43df365041b9a5469d2cc91e976c6b5cf0bd24ae5fa29e5e575b85a7d286e7dc",
+  "lib/helpers/editor_cloud_auto_save.dart": "bb9fa068e41cc6f8ec38e43de0d33c5de017f006c6a4161065a38c0f6b9d8af3",
+  "lib/helpers/shared_cloud_access_refresh.dart": "4251ba849d3bf87a7263c2ba6f09602446449efdfb46d07f3bf9e9ce34316ff7",
+  "lib/models/cloud_owner_upload.dart": "43a581d1c6e0ef50786e6fec94d92565e9ef59ffa5e13c1ce1e4861d7e6185c4",
+  "lib/helpers/owner_cloud_publication.dart": "b71a57e7b3f7318ed3f1412d85191c9887867c4099976bdc8dc24d2e91bb6289",
+  "lib/helpers/shared_cloud_cache_store.dart": "4d3aa5eeb27dd9e390983ed492c8a847177acf7cd7c48a388c37aac289f1a2d2",
+  "lib/helpers/shared_cloud_frozen_creation.dart": "6ca94ad14720943abb89f83d2d1f8f91f1f69eb8abf6c49e4f1da79a915c1d5e",
+  "lib/helpers/cloud_project_share_capabilities.dart": "3a19854f5943ef4c343122a73177118ab4b1515e844034b3c42f81845820a7cc",
+  "lib/helpers/cloud_project_upload_client.dart": "18514d918d47382033952f6b70c957cc64a2c8d304de6e22721b8e4f7642b319",
+  "lib/screens/audio_editor.dart": "18fe216a55826c3b949a0e719d2e0c0784aa893dbdb545bd9e0a51cf71030467",
+  "backend/app_api/src/common/cloud_project_owner_uploads.py": "6c7a18c99a96cb5fb9dd00e8eda08017c15c8d46bfdb9cb5e56ba700573d9bf4",
+  "backend/app_api/src/handlers/api_cloud_project_uploads.py": "5dcac9bf3704472099238b38ee9dbb90a0288ed274df531855f77d87049cad30",
+  "cloudflare/cloud-project-downloads-worker/src/index.js": "e7c4850fddcefa3dbb49cc80097d200bad1785577af91d472d07beb8c50943c6"
+}

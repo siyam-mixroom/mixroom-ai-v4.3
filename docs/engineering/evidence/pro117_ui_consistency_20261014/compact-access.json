@@ -1,0 +1,31 @@
+{
+  "date": "2026-10-14",
+  "change": "User-requested compact access banner: exactly two text lines, access then Owner. Save/access/recovery status moves to a noninteractive label in existing actions menu.",
+  "width": 320,
+  "normal_height": 56,
+  "long_owner": "single-line ellipsis and full-name tooltip",
+  "accessibility": "Retained status semantics; 48px existing menu action target; tested 160% text.",
+  "tests": {
+    "executed": 9,
+    "suite": "test/shared_project_access_banner_test.dart",
+    "matrix": "View/Edit and all existing save/access/recovery states at 320/768/1280 widths; 100%/160% text; at most 64px banner height and single-line Owner; status absent until menu opens.",
+    "result": "passed"
+  },
+  "analysis": "No issues found for banner and affected tests.",
+  "macos_build": "passed using existing real-account defines",
+  "native_audio_or_auto_timer_reruns": false,
+  "operation_directory": "/var/folders/rj/z5s4167d3lqdjlk57nqb0xt00000gn/T/pro117-compact-access-_ga8gcsz",
+  "sources": {
+    "lib/widgets/shared_project_access_banner.dart": "22ea6013062ea109a60d3bd7e4ecb0529fc2d42156136dc7a8a9de86c39edf4e",
+    "lib/screens/audio_editor.dart": "2e7728fca38cee7a84356842fcdecdaf41e98165e13d36ba290bee89a52a182f",
+    "test/shared_project_access_banner_test.dart": "70b8c7f0646a8336a3ae178f346ae700adbe2872b6010248a6e2f8da353089d2"
+  },
+  "executable_sha256": "3cd9ebb0113f0b1e2e7e87b13eede4bacc3e5a4edf2a7d94ecee5cb22e905636",
+  "limitations": "Responsive renders are layout evidence; no new mobile runtime claim. Permission, persistence and publication behavior unchanged.",
+  "actual_macos_visual": {
+    "result": "Confirmed compact Edit access / Owned by @mixroomqatest3 overlay in real DAW after production protected cache reopening.",
+    "record": "CUA screenshot/tool transcript",
+    "incidental_action": "A menu-inspection click activated Save a copy; synthetic independent copy retained intact. No access-setting change.",
+    "viewer": "Responsive production-widget coverage; no account switch performed."
+  }
+}

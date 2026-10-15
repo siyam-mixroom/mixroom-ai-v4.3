@@ -1,0 +1,29 @@
+{
+  "checks": [
+    {
+      "mode": "legacy_preparation",
+      "initialize": 200,
+      "status_read": 200,
+      "same_operation_retry": 200,
+      "abort": 200,
+      "final_status": "aborted",
+      "put_requests": 0,
+      "completion_requests": 0
+    },
+    {
+      "mode": "new_original",
+      "initialize": 200,
+      "status_read": 200,
+      "same_operation_retry": 200,
+      "abort": 200,
+      "final_status": "aborted",
+      "put_requests": 0,
+      "completion_requests": 0
+    }
+  ],
+  "unchanged_legacy_publication": true,
+  "unchanged_project_count_and_quota": true,
+  "grants_changed": false,
+  "email_events_created": false,
+  "limitations": "Reservation/status/retry/abort acceptance only; no live object transfer/publication. Complete UI publication used isolated real transactions."
+}

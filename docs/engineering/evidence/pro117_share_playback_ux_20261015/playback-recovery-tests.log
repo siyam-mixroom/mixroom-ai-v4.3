@@ -1,0 +1,76 @@
+00:00 +0: loading <repo>/test/cloud_project_family_preparation_test.dart
+00:00 +0: <repo>/test/editor_cloud_publication_test.dart: verified newer Editor import retires an uninitialized stale intent
+00:00 +1: <repo>/test/editor_cloud_publication_test.dart: verified newer Editor import retires an uninitialized stale intent
+00:00 +2: <repo>/test/editor_cloud_publication_test.dart: verified newer Editor import retires an uninitialized stale intent
+00:00 +3: <repo>/test/editor_cloud_publication_test.dart: verified newer Editor import retires an uninitialized stale intent
+00:00 +4: <repo>/test/editor_cloud_publication_test.dart: verified newer Editor import retires an uninitialized stale intent
+00:00 +5: <repo>/test/editor_cloud_publication_test.dart: verified newer Editor import retires an uninitialized stale intent
+00:00 +6: <repo>/test/editor_cloud_publication_test.dart: verified newer Editor import retires an uninitialized stale intent
+00:00 +7: <repo>/test/editor_cloud_publication_test.dart: verified newer Editor import retires an uninitialized stale intent
+00:00 +8: <repo>/test/editor_cloud_publication_test.dart: verified newer Editor import retires an uninitialized stale intent
+00:00 +9: <repo>/test/editor_cloud_publication_test.dart: verified newer Editor import retires an uninitialized stale intent
+00:00 +10: <repo>/test/editor_cloud_publication_test.dart: verified newer Editor import retires an uninitialized stale intent
+00:00 +11: <repo>/test/editor_cloud_publication_test.dart: verified newer Editor import retires an uninitialized stale intent
+00:00 +12: <repo>/test/editor_cloud_publication_test.dart: verified newer Editor import retires an uninitialized stale intent
+00:00 +13: <repo>/test/editor_cloud_publication_test.dart: verified newer Editor import retires an uninitialized stale intent
+00:00 +14: <repo>/test/editor_cloud_publication_test.dart: verified newer Editor import retires an uninitialized stale intent
+00:00 +15: <repo>/test/editor_cloud_publication_test.dart: verified newer Editor import retires an uninitialized stale intent
+00:00 +16: <repo>/test/editor_cloud_publication_test.dart: verified newer Editor import retires an uninitialized stale intent
+00:00 +17: <repo>/test/editor_cloud_publication_test.dart: verified newer Editor import retires an uninitialized stale intent
+00:00 +18: <repo>/test/editor_cloud_publication_test.dart: verified newer Editor import retires an uninitialized stale intent
+00:00 +19: <repo>/test/editor_cloud_publication_test.dart: verified newer Editor import retires an uninitialized stale intent
+00:00 +20: <repo>/test/editor_cloud_publication_test.dart: verified newer Editor import retires an uninitialized stale intent
+00:00 +21: <repo>/test/editor_cloud_publication_test.dart: verified newer Editor import retires an uninitialized stale intent
+00:00 +22: <repo>/test/editor_cloud_publication_test.dart: verified newer Editor import retires an uninitialized stale intent
+00:00 +23: <repo>/test/cloud_project_family_preparation_test.dart: Original and Frozen sharing needs no compatibility mix and retains plugin state
+00:00 +24: <repo>/test/cloud_project_family_preparation_test.dart: Original and Frozen sharing needs no compatibility mix and retains plugin state
+00:00 +25: <repo>/test/editor_cloud_publication_test.dart: Editor Auto publishes asset-only changes then skips unchanged checkpoints
+00:00 +26: <repo>/test/cloud_project_family_preparation_test.dart: available audio preparation runs before packaging and is included in the shared bundle
+00:00 +27: <repo>/test/cloud_project_family_preparation_test.dart: available audio preparation runs before packaging and is included in the shared bundle
+00:00 +28: <repo>/test/cloud_project_localization_test.dart: sharing translations cover supported locales and preserve placeholders
+00:00 +29: <repo>/test/editor_cloud_publication_test.dart: Editor Auto gate does not disable manual publication
+00:00 +30: <repo>/test/editor_cloud_publication_test.dart: Editor Auto gate does not disable manual publication
+00:00 +31: <repo>/test/cloud_project_localization_test.dart: dynamic sharing status uses ko without translating names
+00:00 +32: <repo>/test/cloud_project_localization_test.dart: dynamic sharing status uses ko without translating names
+00:00 +33: <repo>/test/cloud_project_localization_test.dart: dynamic sharing status uses ko without translating names
+00:00 +34: <repo>/test/cloud_project_localization_test.dart: dynamic sharing status uses ko without translating names
+00:00 +35: <repo>/test/cloud_project_localization_test.dart: dynamic sharing status uses ko without translating names
+00:00 +36: <repo>/test/cloud_project_localization_test.dart: dynamic sharing status uses ko without translating names
+00:00 +37: <repo>/test/cloud_project_localization_test.dart: dynamic sharing status uses ko without translating names
+00:00 +38: <repo>/test/cloud_project_localization_test.dart: dynamic sharing status uses ko without translating names
+00:00 +39: <repo>/test/cloud_project_localization_test.dart: dynamic sharing status uses ko without translating names
+00:00 +40: <repo>/test/editor_cloud_publication_test.dart: consecutive manual saves use newly accepted base
+00:00 +41: <repo>/test/cloud_project_family_preparation_test.dart: owner repairs an incomplete committed Frozen receipt without uploading again
+00:00 +42: <repo>/test/cloud_project_family_preparation_test.dart: owner repairs an incomplete committed Frozen receipt without uploading again
+00:00 +43: <repo>/test/editor_cloud_publication_test.dart: lost completion response resolves the same operation once
+00:00 +44: <repo>/test/cloud_project_family_preparation_test.dart: editor repairs an incomplete committed Frozen receipt without uploading again
+00:00 +45: <repo>/test/cloud_project_family_preparation_test.dart: editor repairs an incomplete committed Frozen receipt without uploading again
+00:00 +46: <repo>/test/editor_cloud_publication_test.dart: later publication remains known while acknowledging the winning snapshot
+00:00 +47: <repo>/test/cloud_project_family_preparation_test.dart: Editor Frozen recovery imports as current Viewer with publication disabled and never writes its source
+00:00 +48: <repo>/test/cloud_project_family_preparation_test.dart: Editor Frozen recovery imports as current Viewer with publication disabled and never writes its source
+00:00 +49: <repo>/test/cloud_project_family_preparation_test.dart: Editor Frozen recovery imports as current Viewer with publication disabled and never writes its source
+00:00 +50: <repo>/test/cloud_project_family_preparation_test.dart: Editor Frozen recovery imports as current Viewer with publication disabled and never writes its source
+00:00 +51: <repo>/test/editor_cloud_publication_test.dart: post-commit access transport failure cannot cancel winning receipt acknowledgement
+00:00 +52: <repo>/test/cloud_project_family_preparation_test.dart: Retry resumes a pending Frozen intent with current write gates and the same immutable operation
+00:00 +53: <repo>/test/cloud_project_family_preparation_test.dart: Retry resumes a pending Frozen intent with current write gates and the same immutable operation
+00:00 +54: <repo>/test/cloud_project_family_preparation_test.dart: Retry resumes a pending Frozen intent with current write gates and the same immutable operation
+00:00 +55: <repo>/test/editor_cloud_publication_test.dart: malformed uploader receipt never advances local provenance
+00:00 +56: <repo>/test/cloud_project_family_preparation_test.dart: a recorded Frozen commit retains all evidence when status is missing
+00:01 +57: <repo>/test/cloud_project_family_preparation_test.dart: a recorded Frozen commit retains all evidence when status is missing
+00:01 +58: <repo>/test/editor_cloud_publication_test.dart: publication bookkeeping crash boundary 2 retains draft and private history
+00:01 +59: <repo>/test/cloud_project_family_preparation_test.dart: a recorded Frozen commit retains all evidence when status is pending
+00:01 +60: <repo>/test/cloud_project_family_preparation_test.dart: a recorded Frozen commit retains all evidence when status is pending
+00:01 +61: <repo>/test/cloud_project_family_preparation_test.dart: a recorded Frozen commit retains all evidence when status is pending
+00:01 +62: <repo>/test/cloud_project_family_preparation_test.dart: a recorded Frozen commit retains all evidence when status is pending
+00:01 +63: <repo>/test/editor_cloud_publication_test.dart: publication bookkeeping crash boundary 6 retains draft and private history
+00:01 +64: <repo>/test/cloud_project_family_preparation_test.dart: a recorded Frozen commit retains all evidence when status is closed
+00:01 +65: <repo>/test/cloud_project_family_preparation_test.dart: a recorded Frozen commit retains all evidence when status is closed
+00:01 +66: <repo>/test/cloud_project_family_preparation_test.dart: a recorded Frozen commit retains all evidence when status is closed
+00:01 +67: <repo>/test/editor_cloud_publication_test.dart: recovery of a closed attempt still records current permission loss
+00:01 +68: <repo>/test/cloud_project_family_preparation_test.dart: a recorded Frozen commit retains all evidence when status is mismatched
+00:01 +69: <repo>/test/editor_cloud_publication_test.dart: queued stale device saves preserve the accepted publication and newer draft
+00:01 +70: <repo>/test/cloud_project_family_preparation_test.dart: a recorded Frozen commit retains all evidence when status is unavailable
+00:01 +71: <repo>/test/cloud_project_family_preparation_test.dart: a recorded Frozen commit retains all evidence when status is unavailable
+00:01 +72: <repo>/test/editor_cloud_publication_test.dart: account replacement stops a pending Editor save and same-account recovery reuses it
+00:01 +73: <repo>/test/editor_cloud_publication_test.dart: stale optional compatibility files do not leave published draft dirty
+00:01 +74: All tests passed!

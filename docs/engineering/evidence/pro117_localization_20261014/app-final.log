@@ -1,0 +1,115 @@
+00:00 +0: loading /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_localization_test.dart
+00:00 +0: /Users/freedom764/Documents/GitHub/mixroom-app/test/locale_rebuild_test.dart: translated widgets rebuild immediately when locale changes
+00:00 +1: /Users/freedom764/Documents/GitHub/mixroom-app/test/locale_rebuild_test.dart: translated widgets rebuild immediately when locale changes
+00:00 +2: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_localization_test.dart: dynamic sharing status uses ko without translating names
+00:00 +3: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_localization_test.dart: dynamic sharing status uses ko without translating names
+00:00 +4: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_localization_test.dart: dynamic sharing status uses ko without translating names
+00:00 +5: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_localization_test.dart: dynamic sharing status uses ko without translating names
+00:00 +6: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_localization_test.dart: dynamic sharing status uses ko without translating names
+00:00 +7: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_localization_test.dart: dynamic sharing status uses ko without translating names
+00:00 +8: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_localization_test.dart: dynamic sharing status uses ko without translating names
+00:00 +9: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_localization_test.dart: dynamic sharing status uses ja without translating names
+00:00 +10: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: (setUpAll)
+00:00 +10: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: Recent shows device projects while the cloud listing is pending
+00:01 +11: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: Recent shows device projects while the cloud listing is pending
+00:01 +12: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: Recent shows device projects while the cloud listing is pending
+00:01 +13: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: Recent shows device projects while the cloud listing is pending
+00:01 +14: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: Recent shows device projects while the cloud listing is pending
+00:01 +15: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: Recent shows device projects while the cloud listing is pending
+00:01 +16: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: Recent shows device projects while the cloud listing is pending
+00:01 +17: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: Recent shows device projects while the cloud listing is pending
+00:01 +18: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: Recent shows device projects while the cloud listing is pending
+00:01 +19: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: Recent shows device projects while the cloud listing is pending
+00:01 +20: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: Recent shows device projects while the cloud listing is pending
+00:01 +21: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: Recent shows device projects while the cloud listing is pending
+00:01 +22: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: Recent shows device projects while the cloud listing is pending
+00:01 +23: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: Recent shows device projects while the cloud listing is pending
+00:01 +24: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: Recent shows device projects while the cloud listing is pending
+00:01 +25: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: Recent shows device projects while the cloud listing is pending
+00:01 +26: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: Recent shows device projects while the cloud listing is pending
+00:01 +27: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: Recent shows device projects while the cloud listing is pending
+00:02 +28: /Users/freedom764/Documents/GitHub/mixroom-app/test/shared_project_access_banner_test.dart: role, status and actions remain readable at width 320.0
+00:02 +29: /Users/freedom764/Documents/GitHub/mixroom-app/test/shared_project_access_banner_test.dart: role, status and actions remain readable at width 320.0
+00:02 +30: /Users/freedom764/Documents/GitHub/mixroom-app/test/shared_project_access_banner_test.dart: role, status and actions remain readable at width 320.0
+00:02 +31: /Users/freedom764/Documents/GitHub/mixroom-app/test/shared_project_access_banner_test.dart: role, status and actions remain readable at width 320.0
+00:02 +32: /Users/freedom764/Documents/GitHub/mixroom-app/test/shared_project_access_banner_test.dart: role, status and actions remain readable at width 320.0
+00:02 +33: /Users/freedom764/Documents/GitHub/mixroom-app/test/shared_project_access_banner_test.dart: role, status and actions remain readable at width 320.0
+00:02 +34: /Users/freedom764/Documents/GitHub/mixroom-app/test/shared_project_access_banner_test.dart: role, status and actions remain readable at width 320.0
+00:02 +35: /Users/freedom764/Documents/GitHub/mixroom-app/test/shared_project_access_banner_test.dart: role, status and actions remain readable at width 320.0
+00:02 +36: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: shared family top padding opens the project
+00:03 +37: /Users/freedom764/Documents/GitHub/mixroom-app/test/shared_project_access_banner_test.dart: role, status and actions remain readable at width 768.0
+00:03 +38: /Users/freedom764/Documents/GitHub/mixroom-app/test/shared_project_access_banner_test.dart: role, status and actions remain readable at width 768.0
+00:03 +39: /Users/freedom764/Documents/GitHub/mixroom-app/test/shared_project_access_banner_test.dart: role, status and actions remain readable at width 768.0
+00:03 +40: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: collapsed shared family search follows empty member pages without bundles
+00:03 +41: /Users/freedom764/Documents/GitHub/mixroom-app/test/shared_project_access_banner_test.dart: role, status and actions remain readable at width 1280.0
+00:03 +42: /Users/freedom764/Documents/GitHub/mixroom-app/test/shared_project_access_banner_test.dart: role, status and actions remain readable at width 1280.0
+00:04 +43: /Users/freedom764/Documents/GitHub/mixroom-app/test/shared_project_access_banner_test.dart: role, status and actions remain readable at width 1280.0
+00:04 +44: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: incomplete indexed family metadata shows Retry instead of a definitive no-match
+00:04 +45: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: search and expansion coalesce and canceled search cannot apply late metadata
+00:04 +46: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: library navigation and source menu use ko
+00:04 +47: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: library navigation and source menu use ja
+00:04 +48: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: final navigation uses Recent Browse Shared and separate source choices
+00:05 +49: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: flag-off navigation and demo-only constraints retain their existing routes
+00:05 +50: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: collapsed family Owner label and search remain readable at Size(320.0, 720.0)
+00:05 +51: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: verified family expansion labels Original and Frozen members at Size(320.0, 720.0)
+00:05 +52: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: collapsed family Owner label and search remain readable at Size(768.0, 1024.0)
+00:05 +53: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: verified family expansion labels Original and Frozen members at Size(768.0, 1024.0)
+00:05 +54: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: collapsed family Owner label and search remain readable at Size(1280.0, 800.0)
+00:06 +55: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: verified family expansion labels Original and Frozen members at Size(1280.0, 800.0)
+00:06 +56: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: Owner family menus distinguish member/group deletion at width 320.0
+00:06 +57: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: Owner family menus distinguish member/group deletion at width 1280.0
+00:06 +58: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: disabled cloud and sharing make no discovery requests in final navigation
+00:06 +59: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: Recent renders current names and no mixed-source selection on narrow layouts
+00:08 +60: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: Recent corruption leaves Browse usable and navigation disable preserves history
+00:08 +61: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: family preparation keeps readable progress and Retry after failure at width 320.0
+00:10 +62: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: family preparation keeps readable progress and Retry after failure at width 768.0
+00:12 +63: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: family preparation keeps readable progress and Retry after failure at width 1280.0
+00:15 +64: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: opening local Share and closing preparation makes no upload request
+00:15 +65: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: invitation destination cancels late work, retries, switches accounts and handles disposal
+00:16 +66: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: invitation verifies readiness without fetching bytes and prevents duplicate clicks
+00:16 +67: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: invitation role is part of the retained intent identity
+00:16 +68: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: Editor submission freezes inputs and explains different-role conflict at Size(320.0, 720.0)
+00:16 +69: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: Editor selection and uncertain Retry retain role and ID at Size(320.0, 720.0)
+00:17 +70: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: Editor submission freezes inputs and explains different-role conflict at Size(768.0, 1024.0)
+00:17 +71: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: Editor selection and uncertain Retry retain role and ID at Size(768.0, 1024.0)
+00:17 +72: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: Editor submission freezes inputs and explains different-role conflict at Size(1280.0, 800.0)
+00:17 +73: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: Editor selection and uncertain Retry retain role and ID at Size(1280.0, 800.0)
+00:17 +74: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: lost response and panel reopening retain the intent; changed input gets a new ID
+00:17 +75: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: reopening an already-had-access receipt does not claim current access
+00:18 +76: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: Shared tab is reachable and readable for Free accounts at Size(390.0, 844.0)
+00:18 +77: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: Shared tab is reachable and readable for Free accounts at Size(820.0, 1180.0)
+00:18 +78: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: Shared tab is reachable and readable for Free accounts at Size(1180.0, 800.0)
+00:18 +79: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: invitation input and close/send controls fit Size(390.0, 844.0)
+00:18 +80: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: invitation input and close/send controls fit Size(820.0, 1180.0)
+00:18 +81: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: invitation input and close/send controls fit Size(1180.0, 800.0)
+00:18 +82: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: pagination follows empty pages, deduplicates and retains rows on failure
+00:18 +83: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: expired pagination retains rows and Retry starts a fresh page
+00:18 +84: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: account replacement clears rows and ignores a pending old response
+00:19 +85: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: Share project is distinct from bundle sharing for an exact associated Owner cache
+00:19 +86: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: session changes close only the invitation panel even with repeated notifications
+00:19 +87: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: dismissal cancels a pending invitation without applying its late receipt
+00:19 +88: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: invitation safely displays RECIPIENT_NOT_FOUND and retains Retry identity
+00:19 +89: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: invitation safely displays RECIPIENT_AMBIGUOUS and retains Retry identity
+00:19 +90: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: invitation safely displays PUBLICATION_NOT_READY and retains Retry identity
+00:19 +91: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: invitation safely displays RATE_LIMITED and retains Retry identity
+00:20 +92: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: invitation safely displays SHARING_DISABLED and retains Retry identity
+00:20 +93: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: invitation safely displays OPERATION_ID_CONFLICT and retains Retry identity
+00:20 +94: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: invitation safely displays SHARING_UNAVAILABLE and retains Retry identity
+00:20 +95: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: invalid input and stale ownership cannot issue an invitation
+00:20 +96: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: shared search and tab refresh never use upload entitlements
+00:20 +97: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: global cloud disable and demoOnly use the same visible page list
+00:20 +98: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: signed-out discovery and disabled sharing expose no requests
+00:20 +99: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: Figma reference Recent cards separate ownership permission and opening time at Size(402.0, 874.0)
+00:22 +100: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: Figma reference Recent cards separate ownership permission and opening time at Size(768.0, 1024.0)
+00:23 +101: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: Figma reference Recent cards separate ownership permission and opening time at Size(1280.0, 800.0)
+00:24 +102: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: Shared Editor draft status stays distinct from cloud revision at Size(320.0, 720.0)
+00:26 +103: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: Shared Editor draft status stays distinct from cloud revision at Size(768.0, 1024.0)
+00:28 +104: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: Shared Editor draft status stays distinct from cloud revision at Size(1280.0, 800.0)
+00:30 +105: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: removed device draft recovery remains readable at Size(320.0, 720.0)
+00:31 +106: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: removed device draft recovery remains readable at Size(768.0, 1024.0)
+00:32 +107: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: removed device draft recovery remains readable at Size(1280.0, 800.0)
+00:32 +108: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: broken Editor assets do not hide ordinary local projects
+00:33 +109: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: confirmed deleted group is removed from uncached Recent
+00:35 +110: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: published Owner Frozen Sync Now reaches publication
+00:36 +111: /Users/freedom764/Documents/GitHub/mixroom-app/test/cloud_project_sharing_ui_test.dart: (tearDownAll)
+00:36 +111: All tests passed!

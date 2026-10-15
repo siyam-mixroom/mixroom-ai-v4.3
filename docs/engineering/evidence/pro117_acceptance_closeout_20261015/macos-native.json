@@ -1,0 +1,132 @@
+{
+  "platform": "macOS",
+  "dart_version": "3.13.3 (stable) (Tue Sep 1 01:07:17 2026 -0700) on \"macos_arm64\"",
+  "completed": true,
+  "limitations": [
+    "Local auth/storage fixtures; actual DynamoDB transactions, Worker and JUCE.",
+    "No audible listening claim, installed third-party plugin verification, live provider/IAM, deployment, or other-platform proof."
+  ],
+  "scope": "Focused correction + Editor immediate Auto-exit journey, not every native mode",
+  "steps": [
+    {
+      "name": "family-owner-native-playback",
+      "transport_delta": 0.5804988662131523,
+      "peak": 0.02001163363456726,
+      "callback_delta": 60,
+      "sample_rate": 44100.0
+    },
+    {
+      "name": "family-partial-preparation-owner-only"
+    },
+    {
+      "name": "ui-owner-share-people-links"
+    },
+    {
+      "name": "ui-invitation-role-menu"
+    },
+    {
+      "name": "ui-people-role-menu"
+    },
+    {
+      "name": "ui-role-change-confirmation"
+    },
+    {
+      "name": "ui-review-requests-empty"
+    },
+    {
+      "name": "acceptance-owner-clean-share-no-publication"
+    },
+    {
+      "name": "family-frozen-only-viewer-playback",
+      "transport_delta": 0.5688888888888892,
+      "peak": 0.020011167973279953,
+      "callback_delta": 59,
+      "sample_rate": 44100.0
+    },
+    {
+      "name": "ui-viewer-actions"
+    },
+    {
+      "name": "ui-viewer-project-access"
+    },
+    {
+      "name": "ui-viewer-audio-export"
+    },
+    {
+      "name": "family-frozen-only-protected-reopen",
+      "source_unchanged": true
+    },
+    {
+      "name": "ui-viewer-effects-chain"
+    },
+    {
+      "name": "ui-viewer-effect-parameters"
+    },
+    {
+      "name": "acceptance-viewer-track-mix-automation-inspection"
+    },
+    {
+      "name": "ui-viewer-effects-source-unchanged"
+    },
+    {
+      "name": "corrections-editor-frozen-playback",
+      "transport_delta": 0.5456689342403631,
+      "peak": 0.02001214027404785,
+      "callback_delta": 60,
+      "sample_rate": 44100.0
+    },
+    {
+      "name": "tempo-numeric-entry-1"
+    },
+    {
+      "name": "tempo-applied-1"
+    },
+    {
+      "name": "acceptance-editor-immediate-auto-exit-same-cache",
+      "revision": 2
+    },
+    {
+      "name": "tempo-numeric-entry-2"
+    },
+    {
+      "name": "tempo-applied-2"
+    },
+    {
+      "name": "corrections-reduced-frozen-playback",
+      "transport_delta": 0.5572789115646262,
+      "peak": 0.020012570545077324,
+      "callback_delta": 59,
+      "sample_rate": 44100.0
+    },
+    {
+      "name": "corrections-frozen-receipt-retains-viewer",
+      "kind": "frozen",
+      "revision": 3,
+      "role": "viewer",
+      "draft_tempo": 126
+    },
+    {
+      "name": "corrections-viewer-frozen-delivery",
+      "transport_delta": 0.522448979591837,
+      "peak": 0.0200099628418684,
+      "callback_delta": 56,
+      "sample_rate": 44100.0
+    },
+    {
+      "name": "corrections-independent-copy-and-delivery",
+      "source_unchanged": true
+    },
+    {
+      "name": "complete"
+    }
+  ],
+  "runner": {
+    "native_exit": 0,
+    "native_process_exit": 0,
+    "native_report_completed": true,
+    "isolated_services": true,
+    "foreground_activations": 0,
+    "native_restarts": 0,
+    "ordinary_build_exit": 0
+  }
+}

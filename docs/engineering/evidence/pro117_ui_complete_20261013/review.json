@@ -1,0 +1,737 @@
+{
+  "status": "Complete local UI review; two completed native journeys and restored disabled build.",
+  "date": "2026-10-13",
+  "branch": "pro-117-shared-cloud-projects",
+  "head": "d6697834e4aa26ad8666fa11f1f7ff541120bb66",
+  "local_only": true,
+  "pushed": false,
+  "deployed": false,
+  "production_flags": "disabled",
+  "figma_file": "D69q61kQxsnUPSLCkQu9rb",
+  "figma_nodes": [
+    "858:29892",
+    "858:32416",
+    "858:27635",
+    "858:26204",
+    "858:31571",
+    "956:12496",
+    "956:102003",
+    "956:34765"
+  ],
+  "design_target": "User supplied Local/Can Edit/View Only glass card reference; high-fidelity Projects, Share, role dropdown, People inset, Project Access, View Only banner and Share | Export contexts.",
+  "inventory": [
+    {
+      "surface": "Projects navigation",
+      "elements": [
+        "Recent/Browse/Shared with Me",
+        "On Device/My Cloud/Demos source menu",
+        "search/sort/refresh/load more",
+        "selected tab and large-text labels"
+      ],
+      "result": "Reviewed. Text-scaled tab widths and automatic selected-tab positioning corrected."
+    },
+    {
+      "surface": "Projects cards and families",
+      "elements": [
+        "collapsed/expanded Original and Frozen rows",
+        "Owner identity and View/Edit badges",
+        "device/cloud freshness and draft status",
+        "Recent identity",
+        "Owner/member/recipient menus"
+      ],
+      "result": "Reviewed. Common title/spacing/badges, separated member rows, and glass deletion menus corrected. Undownloaded Owner deletion and canceled confirmations verified."
+    },
+    {
+      "surface": "Owner sharing and preparation",
+      "elements": [
+        "Share | Export",
+        "explicit preparation/progress/partial success/cancel/Retry",
+        "recipient/send/role selector",
+        "people/avatar fallback/role menus",
+        "role/removal confirmation",
+        "Restricted/Anyone/copy/enable/disable/reset/retry"
+      ],
+      "result": "Reviewed. Scrollable keyboard-aware app dialogs, smaller consistent headings, scalable controls, and SVG effective geometry corrected."
+    },
+    {
+      "surface": "Access requests and opening notices",
+      "elements": [
+        "request/copy panel",
+        "no-access/switch-account",
+        "pending/declined/approved/closed/unavailable",
+        "request list and approval View/Edit",
+        "confirmation/cancel/Retry/load more",
+        "opening failure/deleted member/newer revision/conflict"
+      ],
+      "result": "Reviewed. Flexible request height, glass notices, readable approval selection, separated request rows, and large-text/keyboard layouts corrected."
+    },
+    {
+      "surface": "Shared DAW",
+      "elements": [
+        "View Only/Edit access and Owner banner",
+        "device/cloud/Auto/access-check/conflict/recovery states",
+        "manual save/mode/refresh/cancel/recover/copy/export/Frozen actions",
+        "disabled mutation affordances",
+        "read-only track/master effects",
+        "audio/bundle export and independent copy"
+      ],
+      "result": "Reviewed. Glass action menus and native-overlay underline inheritance corrected; read-only effect names/values use app inset surfaces and wrap independently. Native source protection and copy/publication verified."
+    },
+    {
+      "surface": "Existing host UI used by cloud routes",
+      "elements": [
+        "sign-in/profile destination return",
+        "rename/project settings",
+        "compatibility and dirty-work dialogs",
+        "local limits and recovery/deletion confirmations"
+      ],
+      "result": "Inventoried against branch diff. Existing app surfaces and guards retained; no unrelated DAW, authentication, or navigation redesign."
+    }
+  ],
+  "corrections": [
+    "One owner/permission row across Shared, cloud families, managed On Device and Recent; Can Edit green and View Only red; two dividers; matching 15/12 Pretendard hierarchy.",
+    "Cloud card ellipsis centered beside all content; expandable member rows use darker inset glass rather than compounded pale glass.",
+    "Independent role and draft/freshness states; redundant local Recent subtitle removed; date metadata may wrap at larger text sizes.",
+    "Figma People list inset with 28px avatar fallback, fixed Owner, View/Edit controls and unchanged guarded callbacks.",
+    "Disabled invitation role/send and disabled/unconfigured link copy are visibly muted; unavailable Anyone menu choice disabled.",
+    "Long DAW Owner line can wrap; recovery error/action tested at normal and 160% text; Owner Frozen create/recovery use app glass button styling.",
+    "Save-copy caption matches Project Access hierarchy; incomplete family search uses one error/Retry message.",
+    "Managed recipient cards show Shared Cloud and download presence; they never label source bundle timestamps as recipient last opened."
+  ],
+  "checks": {
+    "distinct_app_checks": 214,
+    "initial_consolidated": 211,
+    "post_date_card_recheck": 96,
+    "large_recovery_checks": 6,
+    "note": "Repeated targeted checks overlap; unique total is 211 + 3 added large-text cases. Diagnostic baseline and intermediate runs are excluded.",
+    "last_metadata_card_recheck": 85
+  },
+  "analysis": {
+    "baseline_findings": 192,
+    "current_findings": 192,
+    "introduced": [],
+    "resolved": [],
+    "comparison": "Same scoped files and diagnostic codes; line numbers shifted. Changed hunks reviewed separately."
+  },
+  "render_counts": {
+    "sharing": 69,
+    "direct": 33,
+    "access": 6,
+    "banners": 162,
+    "links": 54,
+    "stress": 41
+  },
+  "all_local_renders": "/private/tmp/pro117-ui-final-3wx0tozd/final",
+  "native_evidence": "/var/folders/rj/z5s4167d3lqdjlk57nqb0xt00000gn/T/mixroom_owner_native_evidence_WKxMdq",
+  "diagnostic_native_runs": [
+    {
+      "path": "/var/folders/rj/z5s4167d3lqdjlk57nqb0xt00000gn/T/mixroom_owner_native_evidence_ZV1MUh",
+      "completed": false,
+      "reason": "Native hover pointer 0 collided with default synthetic input after restart. Test-owned pointers now use a distinct range; no assertion filtering."
+    }
+  ],
+  "source_sha256": {
+    "lib/screens/projects.dart": "dba48a79d62bb92b2ea0cadaa0db82c262046b5945d2bd5ffbc5437758313b9a",
+    "lib/screens/audio_editor.dart": "1653e7894761a1d5a4a3a926b1790ea2eb07f784007eb95a9a5f0ba1a07983f4",
+    "lib/screens/signed_in_shell.dart": "2abdd04f239e539a9a06735b3f5d47aeea1276898aa946e7158842fa2eaf96b5",
+    "lib/widgets/effects_panel.dart": "3910ef9007444e17761198e549235f2859083b84e54c134f66e03b3ce4dd716b",
+    "lib/widgets/cloud_project_link_controls.dart": "10e55ff29817ab9267e540bed236bdbfd11643e377da116203efd79603d1a3a2",
+    "lib/widgets/cloud_project_access_panels.dart": "0cd7dbb074c448bc52888455e2ba39e96f35126ed1aa44106c3bee72b1294575",
+    "lib/widgets/cloud_project_preparation_panel.dart": "cdd9eb011723b332432325bb8ec433d113705b8e58335c432d47eac7e24798f0",
+    "lib/widgets/cloud_project_notice_dialog.dart": "7404bdac45d6da8040c770dd26f70a93376003c5735d0aba631e82aa6c16b154",
+    "lib/widgets/cloud_project_share_panel.dart": "7e6604510af85649af93dc295936b4a81a9f6b284275655f10ac4a94f6e23e13",
+    "lib/widgets/cloud_project_share_export_panel.dart": "55f193f966171b212cd22826b2af695f575ebdd7f6f51f9710f1098696d5f42f",
+    "lib/widgets/shared_project_access_banner.dart": "8a308b6216dd001b31b0a8604289f47c82105bb76c537662659d4656d5563de0",
+    "test/cloud_project_sharing_ui_test.dart": "906fb23c343b4ce5c497e6f31229fe11c5150c5aa4d4f6df5698c81a8a682bb8",
+    "test/cloud_project_ui_layout_test.dart": "7e450c1b0ec4af61fb55c5d4a9ab6c686c5f78b6edd12ca24248f4aa61b6b33f",
+    "test/shared_project_access_banner_test.dart": "1fe8c6edc6cb034998d7cf0fe5fd879f0c2fc45c0161d10ec3d8ab57a5183f40",
+    "integration_test/owner_cloud_download_macos_test.dart": "2fc6ebc24ff4853a022cc177d420d10d593e6f588090d666ef7a5791ccee27ee"
+  },
+  "reused": {
+    "backend_protocol": "No production backend, storage, auth, publication or Auto scheduling changes in this UI pass. Reuse corrected F01\u2013F03 backend/DynamoDB/SDK evidence with matching source hashes.",
+    "previous_ui": {
+      "previous_report": "docs/engineering/evidence/pro117_ui_review_20261013/review.json",
+      "matching_source_files": [
+        "lib/widgets/cloud_project_notice_dialog.dart",
+        "lib/widgets/cloud_project_preparation_panel.dart",
+        "lib/widgets/cloud_project_share_export_panel.dart",
+        "lib/widgets/effects_panel.dart",
+        "test/cloud_project_ui_layout_test.dart",
+        "test/daw_viewer_effect_inspection_test.dart"
+      ]
+    },
+    "matching_backend_source_sha256": {
+      "backend/app_api/src/common/cloud_project_sharing.py": "744e95284e55e1ac5168baefe30d480b29146a65c143bd5e2a86416bffeb1c96",
+      "backend/app_api/src/handlers/api_cloud_project_sharing.py": "28421e031d0469dce66438ab9b71a07937c21869034250b4238ecde3b3c33f83",
+      "backend/app_api/src/common/cloud_project_email.py": "8dbaad39e4f206342ed950324866d5a1dea4231460bf3c2b58af97c189a4188e"
+    }
+  },
+  "limitations": [
+    "Phone/tablet images are production widget layout evidence, not iOS/Android runtime validation.",
+    "External providers/IAM, released clients, installed third-party plugins and audible listening remain separate gates.",
+    "All existing production entry switches remain off; no user data or real email used."
+  ],
+  "total_production_renders": 365,
+  "selected_screenshots": [
+    "corrections-reduced-frozen-playback.png",
+    "ui-viewer-actions.png",
+    "ui-review-requests-empty.png",
+    "tablet-editor-device-draft.png",
+    "phone-recovery-menu-large-text.png",
+    "ui-people-role-menu.png",
+    "phone-project-access-large-text.png",
+    "tablet-reference-cards.png",
+    "phone-editor-recent-draft.png",
+    "phone-reference-cards.png",
+    "ui-viewer-audio-export.png",
+    "frozen-editor-retry-action-after-downgrade.png",
+    "phone-disabled-link.png",
+    "phone-family-search-keyboard.png",
+    "ui-viewer-effects-chain.png",
+    "ui-viewer-effects-source-unchanged.png",
+    "ui-invitation-role-menu.png",
+    "ui-viewer-effect-parameters.png",
+    "phone-share-keyboard-large-text.png",
+    "frozen-owner-retry-action-after-process-restart.png",
+    "ui-role-change-confirmation.png",
+    "family-recent-reopens-exact-frozen-after-device-removal.png",
+    "ui-viewer-project-access.png",
+    "tablet-share-long-people-list.png",
+    "corrections-independent-copy-and-delivery.png",
+    "ui-owner-share-people-links.png"
+  ],
+  "disabled_debug_executable": {
+    "path": "build/macos/Build/Products/Debug/Mixroom.app/Contents/MacOS/Mixroom",
+    "sha256": "bc6ed5ede7957547d202dea2838894e9a883e46b0963be389039098e950230de"
+  },
+  "protected_source_artifact": {
+    "path": "/private/tmp/pro117-ui-final-3wx0tozd/protected-ui-complete-app-source.tar.gz",
+    "sha256": "6c2bf2a5bfbccf5e7f61dc325ec7f0eb32e2850f95b49fd8b176809dc84dd5a7",
+    "files": 362
+  },
+  "native_journeys": [
+    {
+      "name": "Frozen recovery UI/restart",
+      "path": "/var/folders/rj/z5s4167d3lqdjlk57nqb0xt00000gn/T/mixroom_owner_native_evidence_WKxMdq",
+      "runner": {
+        "native_exit": 0,
+        "native_process_exit": 0,
+        "native_report_completed": true,
+        "ordinary_build_exit": 0,
+        "isolated_services": true,
+        "foreground_activations": 1,
+        "native_restarts": 1
+      },
+      "completed_report_steps": 10,
+      "before_restart_steps": 9,
+      "playback": [
+        {
+          "name": "frozen-owner-recovered-native-playback",
+          "transport_delta": 0.5572789115646262,
+          "peak": 0.020012568682432175,
+          "callback_delta": 58,
+          "sample_rate": 44100.0,
+          "local_project_count": 3,
+          "grouped_cache_count": 3,
+          "caches": [
+            {
+              "local_project_id": "1791891101772027",
+              "folder": "Owner Original Frozen mix 2",
+              "cloud_account": "owner",
+              "cloud_group": "personal-e7325bf10989a88353ca5706",
+              "cloud_project": "personal-00a2a1beaa7021360bf388f2",
+              "revision": 1,
+              "tempo": 120.0,
+              "family": "source-id",
+              "forked_from": "source-id"
+            },
+            {
+              "local_project_id": "source-id",
+              "folder": "Owner Original",
+              "cloud_account": "owner",
+              "cloud_group": "personal-e7325bf10989a88353ca5706",
+              "cloud_project": "personal-e7325bf10989a88353ca5706",
+              "revision": 1,
+              "tempo": 120.0,
+              "family": "source-id",
+              "forked_from": null
+            },
+            {
+              "local_project_id": "1791891008201380",
+              "folder": "Owner Original Copy",
+              "cloud_account": "owner",
+              "cloud_group": "personal-e7325bf10989a88353ca5706",
+              "cloud_project": "personal-dc2aed6312d4841bd1e7c7eb",
+              "revision": 1,
+              "tempo": 120,
+              "family": "source-id",
+              "forked_from": "source-id"
+            }
+          ]
+        },
+        {
+          "name": "frozen-editor-recovered-as-viewer-native-playback",
+          "transport_delta": 0.5572789115646262,
+          "peak": 0.020012570545077324,
+          "callback_delta": 59,
+          "sample_rate": 44100.0,
+          "local_project_count": 5,
+          "grouped_cache_count": 5,
+          "caches": [
+            {
+              "local_project_id": "1791891123219907",
+              "folder": "Owner Original Frozen mix 3",
+              "cloud_account": "editor",
+              "cloud_group": "personal-e7325bf10989a88353ca5706",
+              "cloud_project": "personal-9fdffa65f1e29786918d0a75",
+              "revision": 1,
+              "tempo": 120.0,
+              "family": null,
+              "forked_from": null
+            },
+            {
+              "local_project_id": "1791891111386389",
+              "folder": "Owner Original",
+              "cloud_account": "editor",
+              "cloud_group": "personal-e7325bf10989a88353ca5706",
+              "cloud_project": "personal-e7325bf10989a88353ca5706",
+              "revision": 1,
+              "tempo": 120.0,
+              "family": null,
+              "forked_from": null
+            },
+            {
+              "local_project_id": "1791891101772027",
+              "folder": "Owner Original Frozen mix 2",
+              "cloud_account": "owner",
+              "cloud_group": "personal-e7325bf10989a88353ca5706",
+              "cloud_project": "personal-00a2a1beaa7021360bf388f2",
+              "revision": 1,
+              "tempo": 120.0,
+              "family": "source-id",
+              "forked_from": "source-id"
+            },
+            {
+              "local_project_id": "source-id",
+              "folder": "Owner Original",
+              "cloud_account": "owner",
+              "cloud_group": "personal-e7325bf10989a88353ca5706",
+              "cloud_project": "personal-e7325bf10989a88353ca5706",
+              "revision": 1,
+              "tempo": 120.0,
+              "family": "source-id",
+              "forked_from": null
+            },
+            {
+              "local_project_id": "1791891008201380",
+              "folder": "Owner Original Copy",
+              "cloud_account": "owner",
+              "cloud_group": "personal-e7325bf10989a88353ca5706",
+              "cloud_project": "personal-dc2aed6312d4841bd1e7c7eb",
+              "revision": 1,
+              "tempo": 120,
+              "family": "source-id",
+              "forked_from": "source-id"
+            }
+          ]
+        },
+        {
+          "name": "family-link-only-frozen-native-playback",
+          "transport_delta": 0.5340589569161001,
+          "peak": 0.020012928172945976,
+          "callback_delta": 56,
+          "sample_rate": 44100.0,
+          "local_project_count": 7,
+          "grouped_cache_count": 7,
+          "caches": [
+            {
+              "local_project_id": "1791891146501695",
+              "folder": "Owner Original Copy",
+              "cloud_account": "recipient",
+              "cloud_group": "personal-e7325bf10989a88353ca5706",
+              "cloud_project": "personal-dc2aed6312d4841bd1e7c7eb",
+              "revision": 1,
+              "tempo": 120,
+              "family": null,
+              "forked_from": null
+            },
+            {
+              "local_project_id": "1791891142591230",
+              "folder": "Owner Original",
+              "cloud_account": "recipient",
+              "cloud_group": "personal-e7325bf10989a88353ca5706",
+              "cloud_project": "personal-e7325bf10989a88353ca5706",
+              "revision": 1,
+              "tempo": 120.0,
+              "family": null,
+              "forked_from": null
+            },
+            {
+              "local_project_id": "1791891123219907",
+              "folder": "Owner Original Frozen mix 3",
+              "cloud_account": "editor",
+              "cloud_group": "personal-e7325bf10989a88353ca5706",
+              "cloud_project": "personal-9fdffa65f1e29786918d0a75",
+              "revision": 1,
+              "tempo": 120.0,
+              "family": null,
+              "forked_from": null
+            },
+            {
+              "local_project_id": "1791891111386389",
+              "folder": "Owner Original",
+              "cloud_account": "editor",
+              "cloud_group": "personal-e7325bf10989a88353ca5706",
+              "cloud_project": "personal-e7325bf10989a88353ca5706",
+              "revision": 1,
+              "tempo": 120.0,
+              "family": null,
+              "forked_from": null
+            },
+            {
+              "local_project_id": "1791891101772027",
+              "folder": "Owner Original Frozen mix 2",
+              "cloud_account": "owner",
+              "cloud_group": "personal-e7325bf10989a88353ca5706",
+              "cloud_project": "personal-00a2a1beaa7021360bf388f2",
+              "revision": 1,
+              "tempo": 120.0,
+              "family": "source-id",
+              "forked_from": "source-id"
+            },
+            {
+              "local_project_id": "source-id",
+              "folder": "Owner Original",
+              "cloud_account": "owner",
+              "cloud_group": "personal-e7325bf10989a88353ca5706",
+              "cloud_project": "personal-e7325bf10989a88353ca5706",
+              "revision": 1,
+              "tempo": 120.0,
+              "family": "source-id",
+              "forked_from": null
+            },
+            {
+              "local_project_id": "1791891008201380",
+              "folder": "Owner Original Copy",
+              "cloud_account": "owner",
+              "cloud_group": "personal-e7325bf10989a88353ca5706",
+              "cloud_project": "personal-dc2aed6312d4841bd1e7c7eb",
+              "revision": 1,
+              "tempo": 120,
+              "family": "source-id",
+              "forked_from": "source-id"
+            }
+          ]
+        },
+        {
+          "name": "family-owner-native-playback",
+          "transport_delta": 0.5688888888888892,
+          "peak": 0.020011166110634804,
+          "callback_delta": 61,
+          "sample_rate": 44100,
+          "local_project_count": 2,
+          "grouped_cache_count": 0,
+          "caches": [
+            {
+              "local_project_id": "1791891008201380",
+              "folder": "Owner Original Copy",
+              "cloud_account": null,
+              "cloud_group": null,
+              "cloud_project": null,
+              "revision": null,
+              "tempo": 120,
+              "family": "source-id",
+              "forked_from": "source-id"
+            },
+            {
+              "local_project_id": "source-id",
+              "folder": "Owner Original",
+              "cloud_account": null,
+              "cloud_group": null,
+              "cloud_project": null,
+              "revision": null,
+              "tempo": 120,
+              "family": "source-id",
+              "forked_from": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Final sharing UI, copy/export, publication and reduction",
+      "path": "/var/folders/rj/z5s4167d3lqdjlk57nqb0xt00000gn/T/mixroom_owner_native_evidence_9MqgEx",
+      "runner": {
+        "native_exit": 0,
+        "native_process_exit": 0,
+        "native_report_completed": true,
+        "ordinary_build_exit": 0,
+        "isolated_services": true,
+        "foreground_activations": 0,
+        "native_restarts": 0
+      },
+      "completed_report_steps": 23,
+      "before_restart_steps": 0,
+      "playback": [
+        {
+          "name": "family-owner-native-playback",
+          "transport_delta": 0.5688888888888892,
+          "peak": 0.020011166110634804,
+          "callback_delta": 62,
+          "sample_rate": 44100.0,
+          "local_project_count": 2,
+          "grouped_cache_count": 0,
+          "caches": [
+            {
+              "local_project_id": "1791891373991954",
+              "folder": "Owner Original Copy",
+              "cloud_account": null,
+              "cloud_group": null,
+              "cloud_project": null,
+              "revision": null,
+              "tempo": 120,
+              "family": "source-id",
+              "forked_from": "source-id"
+            },
+            {
+              "local_project_id": "source-id",
+              "folder": "Owner Original",
+              "cloud_account": null,
+              "cloud_group": null,
+              "cloud_project": null,
+              "revision": null,
+              "tempo": 120,
+              "family": "source-id",
+              "forked_from": null
+            }
+          ]
+        },
+        {
+          "name": "family-frozen-only-viewer-playback",
+          "transport_delta": 0.5688888888888892,
+          "peak": 0.020011167973279953,
+          "callback_delta": 60,
+          "sample_rate": 44100.0,
+          "local_project_count": 3,
+          "grouped_cache_count": 3,
+          "caches": [
+            {
+              "local_project_id": "1791891401492678",
+              "folder": "Owner Original Copy",
+              "cloud_account": "recipient",
+              "cloud_group": "personal-e7325bf10989a88353ca5706",
+              "cloud_project": "personal-a8034bb5f61796a7867018c9",
+              "revision": 1,
+              "tempo": 120,
+              "family": null,
+              "forked_from": null
+            },
+            {
+              "local_project_id": "source-id",
+              "folder": "Owner Original",
+              "cloud_account": "owner",
+              "cloud_group": "personal-e7325bf10989a88353ca5706",
+              "cloud_project": "personal-e7325bf10989a88353ca5706",
+              "revision": 1,
+              "tempo": 120.0,
+              "family": "source-id",
+              "forked_from": null
+            },
+            {
+              "local_project_id": "1791891373991954",
+              "folder": "Owner Original Copy",
+              "cloud_account": "owner",
+              "cloud_group": "personal-e7325bf10989a88353ca5706",
+              "cloud_project": "personal-a8034bb5f61796a7867018c9",
+              "revision": 1,
+              "tempo": 120,
+              "family": "source-id",
+              "forked_from": "source-id"
+            }
+          ]
+        },
+        {
+          "name": "corrections-editor-frozen-playback",
+          "transport_delta": 0.522448979591837,
+          "peak": 0.0200099628418684,
+          "callback_delta": 55,
+          "sample_rate": 44100.0,
+          "local_project_count": 5,
+          "grouped_cache_count": 5,
+          "caches": [
+            {
+              "local_project_id": "1791891434896040",
+              "folder": "Owner Original Copy",
+              "cloud_account": "editor",
+              "cloud_group": "personal-e7325bf10989a88353ca5706",
+              "cloud_project": "personal-a8034bb5f61796a7867018c9",
+              "revision": 1,
+              "tempo": 120,
+              "family": null,
+              "forked_from": null
+            },
+            {
+              "local_project_id": "1791891424550779",
+              "folder": "Owner Original",
+              "cloud_account": "recipient",
+              "cloud_group": "personal-e7325bf10989a88353ca5706",
+              "cloud_project": "personal-e7325bf10989a88353ca5706",
+              "revision": 1,
+              "tempo": 120.0,
+              "family": null,
+              "forked_from": null
+            },
+            {
+              "local_project_id": "1791891401492678",
+              "folder": "Owner Original Copy",
+              "cloud_account": "recipient",
+              "cloud_group": "personal-e7325bf10989a88353ca5706",
+              "cloud_project": "personal-a8034bb5f61796a7867018c9",
+              "revision": 1,
+              "tempo": 120,
+              "family": null,
+              "forked_from": null
+            },
+            {
+              "local_project_id": "source-id",
+              "folder": "Owner Original",
+              "cloud_account": "owner",
+              "cloud_group": "personal-e7325bf10989a88353ca5706",
+              "cloud_project": "personal-e7325bf10989a88353ca5706",
+              "revision": 1,
+              "tempo": 120.0,
+              "family": "source-id",
+              "forked_from": null
+            },
+            {
+              "local_project_id": "1791891373991954",
+              "folder": "Owner Original Copy",
+              "cloud_account": "owner",
+              "cloud_group": "personal-e7325bf10989a88353ca5706",
+              "cloud_project": "personal-a8034bb5f61796a7867018c9",
+              "revision": 1,
+              "tempo": 120,
+              "family": "source-id",
+              "forked_from": "source-id"
+            }
+          ]
+        },
+        {
+          "name": "corrections-reduced-frozen-playback",
+          "transport_delta": 0.5455102040816329,
+          "peak": 0.020012138411402702,
+          "callback_delta": 86,
+          "sample_rate": 44100.0,
+          "local_project_count": 5,
+          "grouped_cache_count": 5,
+          "caches": [
+            {
+              "local_project_id": "1791891434896040",
+              "folder": "Owner Original Copy",
+              "cloud_account": "editor",
+              "cloud_group": "personal-e7325bf10989a88353ca5706",
+              "cloud_project": "personal-a8034bb5f61796a7867018c9",
+              "revision": 2,
+              "tempo": 126.0,
+              "family": null,
+              "forked_from": null
+            },
+            {
+              "local_project_id": "1791891424550779",
+              "folder": "Owner Original",
+              "cloud_account": "recipient",
+              "cloud_group": "personal-e7325bf10989a88353ca5706",
+              "cloud_project": "personal-e7325bf10989a88353ca5706",
+              "revision": 1,
+              "tempo": 120.0,
+              "family": null,
+              "forked_from": null
+            },
+            {
+              "local_project_id": "1791891401492678",
+              "folder": "Owner Original Copy",
+              "cloud_account": "recipient",
+              "cloud_group": "personal-e7325bf10989a88353ca5706",
+              "cloud_project": "personal-a8034bb5f61796a7867018c9",
+              "revision": 1,
+              "tempo": 120,
+              "family": null,
+              "forked_from": null
+            },
+            {
+              "local_project_id": "source-id",
+              "folder": "Owner Original",
+              "cloud_account": "owner",
+              "cloud_group": "personal-e7325bf10989a88353ca5706",
+              "cloud_project": "personal-e7325bf10989a88353ca5706",
+              "revision": 1,
+              "tempo": 120.0,
+              "family": "source-id",
+              "forked_from": null
+            },
+            {
+              "local_project_id": "1791891373991954",
+              "folder": "Owner Original Copy",
+              "cloud_account": "owner",
+              "cloud_group": "personal-e7325bf10989a88353ca5706",
+              "cloud_project": "personal-a8034bb5f61796a7867018c9",
+              "revision": 1,
+              "tempo": 120,
+              "family": "source-id",
+              "forked_from": "source-id"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "unchanged_scope": "Native audio/configuration, backend protocols, accounting, caches, persistence and Auto scheduling are unchanged. Existing analysis/Toss/OpenAPI baseline findings remain separate; backend suites were not rerun for visual-only changes.",
+  "preservation": {
+    "head_unchanged": true,
+    "active_branch_unchanged": true,
+    "original_index_unchanged": true
+  },
+  "documentation_check": "Passed for cumulative working-tree changes; UI-only watch triggers for native/audio/AI documentation do not change those boundaries.",
+  "unmodified_documentation": {
+    "docs/engineering/audio_engine_architecture.md": {
+      "sha256": "19ddc3b2635118ff33fb52b7335e335f4ec383112ed02c40db1bd27db78813fc",
+      "reason": "Current architecture still applies. This pass changes visual widgets, labels and test pointer IDs only."
+    },
+    "docs/engineering/flutter_native_bridge.md": {
+      "sha256": "4ee62cfb071fec33063d87cde0736deb24255fa3e777b8818d9f45e7c152975f",
+      "reason": "Current architecture still applies. This pass changes visual widgets, labels and test pointer IDs only."
+    },
+    "docs/engineering/build_release_process.md": {
+      "sha256": "51f108ae4b141f126aa1af29a58d5dac3852fee6cd776d0636e08590379a8e09",
+      "reason": "Current architecture still applies. This pass changes visual widgets, labels and test pointer IDs only."
+    },
+    "docs/engineering/adr/0002-ai-v3-architecture.md": {
+      "sha256": "0db1300ffe4aba26884da4c634d8a110d107abaee99dbf7168b6e4704c884533",
+      "reason": "Current architecture still applies. This pass changes visual widgets, labels and test pointer IDs only."
+    },
+    "docs/engineering/ai_v3_adaptive_planner.md": {
+      "sha256": "51fa1b1f1c3886ca68648c1d018892055b9cdeddbad471f85469be298bd80289",
+      "reason": "Current architecture still applies. This pass changes visual widgets, labels and test pointer IDs only."
+    },
+    "docs/engineering/ai_v3_capability_matrix.md": {
+      "sha256": "d7e7cd6201ca20cfc8d3331c712470badb4524a2a8d56fc189a708b713646c92",
+      "reason": "Current architecture still applies. This pass changes visual widgets, labels and test pointer IDs only."
+    }
+  },
+  "documentation_sha256": {
+    "docs/engineering/app_architecture.md": "0c8e8a179c19970951e4802a38c46db908e3d50fa60e6e12b34cfe023cd4a278",
+    "docs/engineering/testing_debugging_playbook.md": "e4c9d778af89490e3971c356437ea4e0fd9c7498418e5abbec359f2e3ddd7d57",
+    "docs/engineering/shared_cloud_projects_implementation_plan.md": "0153e357c357c6f059bae5686aae906255061a3adb72c558ab093dc069558803",
+    "docs/engineering/cloud_project_rollback.md": "66e3b9be6b2b8516f421e06bceb461054e012143f64e13ec429d32d047f8b6e8",
+    "docs/engineering/cloud_project_sharing_app_api.md": "791b619fdc534663b4818aef70bc3a808e3ba06941aa9818f7553dbb1a11259e",
+    "docs/engineering/project_file_model.md": "5d38c7fc3731b604216ed06a0cbdc6790be956218f72b40ad7ffd1ab05a7120c",
+    "docs/engineering/cloud_project_final_audit.md": "81dfba894b5b5231e309c37db6dbc39cbb731515bd680bdaca9f58c51d582317",
+    "docs/engineering/cloud_project_compatibility.md": "45c69ba6d27a41dcc101de453a66344cd2ff8526a2c25dfa6b4f8fc5a9ed9e72"
+  },
+  "whitespace": "Passed",
+  "inherited_findings": {
+    "analysis": 192,
+    "Toss": "Known billing renewal failure retained from wider backend evidence; not rerun for UI-only corrections.",
+    "OpenAPI": "Eight inherited baseline findings retained from F01\u2013F03; no API change in this pass."
+  }
+}

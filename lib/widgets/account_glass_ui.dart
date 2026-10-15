@@ -171,6 +171,7 @@ class AccountGlassAction extends StatelessWidget {
               child: DefaultTextStyle(
                 style: kAccountValueStyle.copyWith(fontWeight: FontWeight.w600),
                 textAlign: TextAlign.center,
+                textHeightBehavior: kMixroomActionTextHeightBehavior,
                 child: Center(widthFactor: 1, heightFactor: 1, child: child),
               ),
             ),

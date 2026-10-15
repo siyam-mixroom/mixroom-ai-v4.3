@@ -100,6 +100,11 @@ class _FakeRepo:
         self.accounts[payload["user_id"]] = payload
         self.accounts_by_email[payload["email_lc"]] = payload["user_id"]
 
+    def create_auth_account_with_cloud_quota(self, record):
+        if record["user_id"] in self.accounts:
+            raise RuntimeError("Identity already exists")
+        self.put_auth_account(record)
+
     def delete_auth_account(self, user_id):
         account = self.accounts.pop(user_id, None)
         if account:

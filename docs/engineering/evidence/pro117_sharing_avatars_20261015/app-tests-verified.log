@@ -1,0 +1,76 @@
+00:00 +0: loading <repo>/test/cloud_project_access_management_test.dart
+00:00 +0: <repo>/test/cloud_project_sharing_service_test.dart: sharing is disabled by default
+00:00 +1: <repo>/test/cloud_project_sharing_service_test.dart: Editor invitation binds the requested role and retains the operation ID
+00:00 +2: <repo>/test/cloud_project_sharing_service_test.dart: Editor invitation never substitutes View when entry is disabled
+00:00 +3: <repo>/test/cloud_project_sharing_service_test.dart: Invitation receipt must match the requested role
+00:00 +4: <repo>/test/cloud_project_sharing_service_test.dart: Editor listing is explicitly opted in and role remains a display hint
+00:00 +5: <repo>/test/cloud_project_sharing_service_test.dart: owner invitation uses app bearer, exact intent and no redirects
+00:00 +6: <repo>/test/cloud_project_sharing_service_test.dart: Frozen invitation receipts describe their group, including historical default members
+00:00 +7: <repo>/test/cloud_project_sharing_service_test.dart: typed shared listing has encoded account-scoped cursor and no quota
+00:00 +8: <repo>/test/cloud_project_sharing_service_test.dart: closed entry gate (false, true, true) sends no request
+00:00 +9: <repo>/test/cloud_project_sharing_service_test.dart: closed entry gate (true, false, true) sends no request
+00:00 +10: <repo>/test/cloud_project_sharing_service_test.dart: closed entry gate (true, true, false) sends no request
+00:00 +11: <repo>/test/cloud_project_sharing_service_test.dart: reject insecure or credentialled API origin http://api.test
+00:00 +12: <repo>/test/cloud_project_sharing_service_test.dart: reject insecure or credentialled API origin
+00:00 +13: <repo>/test/cloud_project_sharing_service_test.dart: reject insecure or credentialled API origin https://user:secret@api.test
+00:00 +14: <repo>/test/cloud_project_sharing_service_test.dart: reject insecure or credentialled API origin https://api.test?x=y
+00:00 +15: <repo>/test/cloud_project_sharing_service_test.dart: malformed shared descriptor fails closed: {can_write: null}
+00:00 +16: <repo>/test/cloud_project_sharing_service_test.dart: malformed shared descriptor fails closed: {role: editor}
+00:00 +17: <repo>/test/cloud_project_sharing_service_test.dart: malformed shared descriptor fails closed: {owner_user_id: wrong}
+00:00 +18: <repo>/test/cloud_project_sharing_service_test.dart: malformed shared descriptor fails closed: {user_id: recipient, owner_user_id: recipient}
+00:00 +19: <repo>/test/cloud_project_sharing_service_test.dart: malformed shared descriptor fails closed: {member_kind: frozen}
+00:00 +20: <repo>/test/cloud_project_sharing_service_test.dart: malformed shared descriptor fails closed: {workspace_id: workspace}
+00:00 +21: <repo>/test/cloud_project_sharing_service_test.dart: malformed shared descriptor fails closed: {document_revision: 4}
+00:00 +22: <repo>/test/cloud_project_sharing_service_test.dart: malformed shared descriptor fails closed: {document_upload_session_id: pending}
+00:00 +23: <repo>/test/cloud_project_sharing_service_test.dart: malformed shared descriptor fails closed: {document_size_bytes: 0}
+00:00 +24: <repo>/test/cloud_project_sharing_service_test.dart: empty filtered page retains its next cursor
+00:00 +25: <repo>/test/cloud_project_sharing_service_test.dart: wrong invitation receipt cannot be presented as a success
+00:00 +26: <repo>/test/cloud_project_sharing_service_test.dart: username-only and already-Viewer receipts preserve email status
+00:00 +27: <repo>/test/cloud_project_sharing_service_test.dart: structured error hides raw body and carries Retry-After
+00:00 +28: <repo>/test/cloud_project_sharing_service_test.dart: redirect is an unavailable response with no second request
+00:00 +29: <repo>/test/cloud_project_sharing_service_test.dart: late response after account replacement is cancelled
+00:00 +30: <repo>/test/cloud_open_resolver_test.dart: opens local when the project is unlinked or the cloud item is gone
+00:00 +31: <repo>/test/cloud_open_resolver_test.dart: opens local when synced or only this device has edits
+00:00 +32: <repo>/test/cloud_open_resolver_test.dart: updates in place when the cloud is ahead and the device is clean
+00:00 +33: <repo>/test/cloud_open_resolver_test.dart: asks the user when both sides have different edits
+00:00 +34: <repo>/test/cloud_open_resolver_test.dart: asks the user when an older link has no fingerprint and the cloud moved
+00:00 +35: <repo>/test/cloud_open_resolver_test.dart: opens local when an older link has no fingerprint and revisions match
+00:00 +36: <repo>/test/cloud_open_resolver_test.dart: classifies offline and timeout failures as network-unavailable
+00:00 +37: <repo>/test/cloud_project_access_management_test.dart: (setUpAll)
+00:00 +37: <repo>/test/cloud_project_access_management_test.dart: people list uses current owner account without publication readiness or content fetch
+00:00 +38: <repo>/test/cloud_project_access_management_test.dart: removal sends exact version and operation ID without reauthorizing storage
+00:00 +39: <repo>/test/cloud_project_access_management_test.dart: people data supports unavailable accounts and read-only Editor rows only
+00:00 +40: <repo>/test/cloud_project_access_management_test.dart: public profile avatars are optional and malformed URLs retain initials
+00:00 +41: <repo>/test/cloud_project_access_management_test.dart: rejects malformed people group_id without permission defaults
+00:00 +42: <repo>/test/cloud_project_access_management_test.dart: rejects malformed people owner_user_id without permission defaults
+00:00 +43: <repo>/test/cloud_project_access_management_test.dart: rejects malformed people owner_profile without permission defaults
+00:00 +44: <repo>/test/cloud_project_access_management_test.dart: rejects malformed people grants without permission defaults
+00:00 +45: <repo>/test/cloud_project_access_management_test.dart: rejects malformed people next_cursor without permission defaults
+00:00 +46: <repo>/test/cloud_project_access_management_test.dart: rejects invalid grants and duplicate identities
+00:00 +47: <repo>/test/cloud_project_access_management_test.dart: removal receipts reject another recipient version or owner and accept durable no-op
+00:00 +48: <repo>/test/cloud_project_access_management_test.dart: disabled entries and Owner removal are rejected before HTTP
+00:00 +49: <repo>/test/cloud_project_access_management_test.dart: structured conflict is safe and preserves retry inputs
+00:00 +50: <repo>/test/cloud_project_access_management_test.dart: redirected people response is rejected without fallback
+00:00 +51: <repo>/test/cloud_project_access_management_test.dart: account changes cancel a pending people response
+00:00 +52: <repo>/test/cloud_project_access_management_test.dart: People icons use profile photos=false and preserve existing initials fallback
+00:00 +53: <repo>/test/cloud_project_access_management_test.dart: People icons use profile photos=true and preserve existing initials fallback
+00:00 +54: <repo>/test/cloud_project_access_management_test.dart: People avatar loads and decodes a photo without account credentials
+00:01 +55: <repo>/test/cloud_project_access_management_test.dart: Owner fixed row and Viewer confirmation cancellation perform no removal
+00:01 +56: <repo>/test/cloud_project_access_management_test.dart: confirmed removal blocks duplicate clicks and refreshes real listing response
+00:01 +57: <repo>/test/cloud_project_access_management_test.dart: uncertain close reopen retry retains operation ID and exact old grant version
+00:02 +58: <repo>/test/cloud_project_access_management_test.dart: late removal response after dismissal cannot update panel state
+00:02 +59: <repo>/test/cloud_project_access_management_test.dart: late removal response after session change cannot update panel state
+00:02 +60: <repo>/test/cloud_project_access_management_test.dart: access conflict refreshes and requires a new confirmation
+00:02 +61: <repo>/test/cloud_project_access_management_test.dart: storage readiness failure cannot prevent Owner removal
+00:03 +62: <repo>/test/cloud_project_access_management_test.dart: Editor removal without Editor entry fits Size(320.0, 720.0)
+00:03 +63: <repo>/test/cloud_project_access_management_test.dart: Editor removal without Editor entry fits Size(768.0, 1024.0)
+00:03 +64: <repo>/test/cloud_project_access_management_test.dart: Editor removal without Editor entry fits Size(1280.0, 800.0)
+00:04 +65: <repo>/test/cloud_project_access_management_test.dart: account replacement cancels confirmation and retains no removal attempt
+00:04 +66: <repo>/test/cloud_project_access_management_test.dart: people pagination retains rows on failure and expired retry restarts page one
+00:04 +67: <repo>/test/cloud_project_access_management_test.dart: empty people pages retain cursor and partial retries deduplicate current grants
+00:04 +68: <repo>/test/cloud_project_access_management_test.dart: long people list brings removal confirmation into view
+00:04 +69: <repo>/test/cloud_project_access_management_test.dart: people and removal controls fit Size(390.0, 844.0)
+00:05 +70: <repo>/test/cloud_project_access_management_test.dart: people and removal controls fit Size(820.0, 1180.0)
+00:05 +71: <repo>/test/cloud_project_access_management_test.dart: people and removal controls fit Size(1180.0, 800.0)
+00:05 +72: <repo>/test/cloud_project_access_management_test.dart: (tearDownAll)
+00:05 +72: All tests passed!

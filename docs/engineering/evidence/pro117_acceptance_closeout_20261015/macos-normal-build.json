@@ -1,0 +1,8 @@
+{
+  "inventory_sha256": "136c7929d9230e3aa995babb4a93347aa7d32f713fd102719143060063168a45",
+  "files_and_symlinks": 2011,
+  "scheme": "sorted [relative POSIX path, file/symlink, content sha256/link target]; compact JSON UTF-8",
+  "build_exit": 0,
+  "normal_real_account_profile_restored": true,
+  "normal_projects_screen_visually_verified": true
+}

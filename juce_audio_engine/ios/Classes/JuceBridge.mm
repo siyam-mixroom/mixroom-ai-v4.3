@@ -6112,6 +6112,11 @@ MixroomMacInputProbe &mixroomMacInputProbeV2()
     mixroomSetHostedPluginWindowsDetached(detached);
 }
 
++ (void)closeHostedPluginEditorsObjC
+{
+    JuceEngine::get().closeHostedPluginEditors();
+}
+
 + (void)setDesktopKeyboardMidiForwardingEnabledObjC:(BOOL)enabled
 {
     mixroomSetDesktopKeyboardMidiForwardingEnabled(enabled);

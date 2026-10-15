@@ -1,0 +1,118 @@
+00:00 +0: loading <repo>/test/owner_cloud_publication_test.dart
+00:00 +0: <repo>/test/cloud_project_family_preparation_test.dart: family journal storage failure gives safe retry guidance before any upload
+00:00 +0 -1: <repo>/test/cloud_project_family_preparation_test.dart: family journal storage failure gives safe retry guidance before any upload [E]
+  Expected: throws <Instance of 'CloudSharingException'> with `code`: 'LOCAL_PREPARATION_UNAVAILABLE' and `message`: 'Sharing preparation could not be recorded on this device. Check available storage, then retry. Your local work and any completed publications are kept.'
+    Actual: <Instance of 'Future<void>'>
+     Which: threw FileSystemException:<FileSystemException: Creation failed, path = '/var/folders/rj/z5s4167d3lqdjlk57nqb0xt00000gn/T/cloud-family-test-jh6zqf/.cloud-publications/4c1029697ee358715d3a14a2add817c4b01651440de808371f78165ac90dc581/families' (OS Error: Not a directory, errno = 20)>
+            stack dart:io                                                               _Directory.create
+                  package:mixroom/helpers/cloud_project_family_preparation.dart 187:27  CloudProjectFamilyPreparation._save.<fn>
+                  package:mixroom/helpers/project_file_operations.dart 20:26            ProjectFileOperations.exclusive
+                  package:mixroom/helpers/cloud_project_family_preparation.dart 185:29  CloudProjectFamilyPreparation._save
+                  package:mixroom/helpers/cloud_project_family_preparation.dart 102:15  CloudProjectFamilyPreparation.prepare
+                  ===== asynchronous gap ===========================
+                  dart:async                                                            _CustomZone.registerUnaryCallback
+                  package:mixroom/helpers/cloud_project_family_preparation.dart 47:21   CloudProjectFamilyPreparation.prepare
+                  test/cloud_project_family_preparation_test.dart 165:67                main.prepare
+                  test/cloud_project_family_preparation_test.dart 206:23                main.<fn>
+                  ===== asynchronous gap ===========================
+                  dart:async                                                            _CustomZone.registerUnaryCallback
+                  test/cloud_project_family_preparation_test.dart 202:5                 main.<fn>
+
+            which is not an instance of 'CloudSharingException'
+
+  package:matcher                                         expectLater
+  package:flutter_test/src/widget_tester.dart 507:8       expectLater
+  test/cloud_project_family_preparation_test.dart 206:11  main.<fn>
+  ===== asynchronous gap ===========================
+  dart:async                                              _CustomZone.registerUnaryCallback
+  test/cloud_project_family_preparation_test.dart 202:5   main.<fn>
+
+Warning: At least one test in this suite creates an HttpClient. When running a test suite that uses
+TestWidgetsFlutterBinding, all HTTP requests will return status code 400, and no network request
+will actually be made. Any test expecting a real network connection and status code will fail.
+To test code that needs an HttpClient, provide your own HttpClient implementation to the code under
+test, so that your test can consistently provide a testable response to the code under test.
+00:00 +0 -1: <repo>/test/owner_cloud_publication_test.dart: preparation explains malformed tracks without reserving storage
+00:00 +0 -2: <repo>/test/owner_cloud_publication_test.dart: preparation explains malformed tracks without reserving storage [E]
+  Expected: throws <Instance of 'CloudSharingException'> with `code`: 'INVALID_PROJECT_SNAPSHOT' and `message`: 'This project contains unsupported or damaged data. Open and save it, then try sharing again. Your local work is kept.'
+    Actual: <Instance of 'Future<OwnerPublicationResult?>'>
+     Which: threw _TypeError:<type '_Map<String, dynamic>' is not a subtype of type 'List<dynamic>?' in type cast>
+            stack package:mixroom/helpers/project_compatibility_service.dart 515:39  ProjectCompatibilityService.inspect
+                  package:mixroom/helpers/owner_cloud_publication.dart 1289:41       OwnerCloudPublication._prepare.<fn>
+                  ===== asynchronous gap ===========================
+                  package:matcher                                                    expectLater
+                  package:flutter_test/src/widget_tester.dart 507:8                  expectLater
+                  test/owner_cloud_publication_test.dart 952:13                      main.<fn>
+                  ===== asynchronous gap ===========================
+                  dart:async                                                         _CustomZone.registerUnaryCallback
+                  test/owner_cloud_publication_test.dart 949:7                       main.<fn>
+
+            which is not an instance of 'CloudSharingException'
+
+  package:matcher                                    expectLater
+  package:flutter_test/src/widget_tester.dart 507:8  expectLater
+  test/owner_cloud_publication_test.dart 952:13      main.<fn>
+  ===== asynchronous gap ===========================
+  dart:async                                         _CustomZone.registerUnaryCallback
+  test/owner_cloud_publication_test.dart 949:7       main.<fn>
+
+Warning: At least one test in this suite creates an HttpClient. When running a test suite that uses
+TestWidgetsFlutterBinding, all HTTP requests will return status code 400, and no network request
+will actually be made. Any test expecting a real network connection and status code will fail.
+To test code that needs an HttpClient, provide your own HttpClient implementation to the code under
+test, so that your test can consistently provide a testable response to the code under test.
+00:00 +0 -2: <repo>/test/owner_cloud_publication_test.dart: preparation explains malformed rowEffects without reserving storage
+00:00 +0 -3: <repo>/test/owner_cloud_publication_test.dart: preparation explains malformed rowEffects without reserving storage [E]
+  Expected: throws <Instance of 'CloudSharingException'> with `code`: 'INVALID_PROJECT_SNAPSHOT' and `message`: 'This project contains unsupported or damaged data. Open and save it, then try sharing again. Your local work is kept.'
+    Actual: <Instance of 'Future<OwnerPublicationResult?>'>
+     Which: threw _TypeError:<type '_Map<String, dynamic>' is not a subtype of type 'List<dynamic>?' in type cast>
+            stack package:mixroom/helpers/project_compatibility_service.dart 444:47  ProjectCompatibilityService.inspect
+                  package:mixroom/helpers/owner_cloud_publication.dart 1289:41       OwnerCloudPublication._prepare.<fn>
+                  ===== asynchronous gap ===========================
+                  package:matcher                                                    expectLater
+                  package:flutter_test/src/widget_tester.dart 507:8                  expectLater
+                  test/owner_cloud_publication_test.dart 952:13                      main.<fn>
+                  ===== asynchronous gap ===========================
+                  dart:async                                                         _CustomZone.registerUnaryCallback
+                  test/owner_cloud_publication_test.dart 949:7                       main.<fn>
+
+            which is not an instance of 'CloudSharingException'
+
+  package:matcher                                    expectLater
+  package:flutter_test/src/widget_tester.dart 507:8  expectLater
+  test/owner_cloud_publication_test.dart 952:13      main.<fn>
+  ===== asynchronous gap ===========================
+  dart:async                                         _CustomZone.registerUnaryCallback
+  test/owner_cloud_publication_test.dart 949:7       main.<fn>
+
+00:00 +0 -3: <repo>/test/owner_cloud_publication_test.dart: preparation explains malformed trackGroups without reserving storage
+00:00 +0 -4: <repo>/test/owner_cloud_publication_test.dart: preparation explains malformed trackGroups without reserving storage [E]
+  Expected: throws <Instance of 'CloudSharingException'> with `code`: 'INVALID_PROJECT_SNAPSHOT' and `message`: 'This project contains unsupported or damaged data. Open and save it, then try sharing again. Your local work is kept.'
+    Actual: <Instance of 'Future<OwnerPublicationResult?>'>
+     Which: threw _TypeError:<type '_Map<String, dynamic>' is not a subtype of type 'List<dynamic>?' in type cast>
+            stack package:mixroom/helpers/project_compatibility_service.dart 469:44  ProjectCompatibilityService.inspect
+                  package:mixroom/helpers/owner_cloud_publication.dart 1289:41       OwnerCloudPublication._prepare.<fn>
+                  ===== asynchronous gap ===========================
+                  package:matcher                                                    expectLater
+                  package:flutter_test/src/widget_tester.dart 507:8                  expectLater
+                  test/owner_cloud_publication_test.dart 952:13                      main.<fn>
+                  ===== asynchronous gap ===========================
+                  dart:async                                                         _CustomZone.registerUnaryCallback
+                  test/owner_cloud_publication_test.dart 949:7                       main.<fn>
+
+            which is not an instance of 'CloudSharingException'
+
+  package:matcher                                    expectLater
+  package:flutter_test/src/widget_tester.dart 507:8  expectLater
+  test/owner_cloud_publication_test.dart 952:13      main.<fn>
+  ===== asynchronous gap ===========================
+  dart:async                                         _CustomZone.registerUnaryCallback
+  test/owner_cloud_publication_test.dart 949:7       main.<fn>
+
+00:00 +0 -4: Some tests failed.
+
+Failing tests:
+  <repo>/test/cloud_project_family_preparation_test.dart: family journal storage failure gives safe retry guidance before any upload
+  <repo>/test/owner_cloud_publication_test.dart: preparation explains malformed rowEffects without reserving storage
+  <repo>/test/owner_cloud_publication_test.dart: preparation explains malformed trackGroups without reserving storage
+  <repo>/test/owner_cloud_publication_test.dart: preparation explains malformed tracks without reserving storage

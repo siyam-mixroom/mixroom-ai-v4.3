@@ -1,0 +1,14 @@
+{
+  "local_only": true,
+  "base_review_commit": "c4a7bb3b6b452311e6c09653e0f82ed6d5b4de3f",
+  "snapshot_archive": "/var/folders/rj/z5s4167d3lqdjlk57nqb0xt00000gn/T/pro117-correction-checkpoint-koxt35b_/cloud-only-review-source.tar.gz",
+  "sha256": "79b9f989beb106b757fffdeed6acc4cffa041ecdfc352c0e5ddd74b07d860952",
+  "text_patch": "/var/folders/rj/z5s4167d3lqdjlk57nqb0xt00000gn/T/pro117-correction-checkpoint-koxt35b_/cloud-only-review.patch",
+  "patch_sha256": "36618b3294abc9032978e9a0af0ba434694790f5b067040d5330b9a1aa9be75a",
+  "files": 255,
+  "binary_files_in_source_archive": 15,
+  "git_index_and_branches_unchanged": true,
+  "pushed": false,
+  "remote_pr_created": false,
+  "scope": "Existing reviewed cloud paths, audited cloud implementation, correction paths and sanitized evidence. Unrelated working-tree files/private configuration excluded."
+}

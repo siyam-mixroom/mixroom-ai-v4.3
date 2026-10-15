@@ -1,0 +1,10 @@
+{
+  "worker": "cloud-project-downloads",
+  "live_bundle_sha256": "23defd07f02ccbcba17d139f64fc39e7a6f429c912bce26345c4fb64e85cbad6",
+  "local_bundle_sha256": "23defd07f02ccbcba17d139f64fc39e7a6f429c912bce26345c4fb64e85cbad6",
+  "exact_bundle_match": true,
+  "production_settings_match": true,
+  "gateway_secret_present": true,
+  "deployment_required": false,
+  "local_source_sha256": "e7c4850fddcefa3dbb49cc80097d200bad1785577af91d472d07beb8c50943c6"
+}

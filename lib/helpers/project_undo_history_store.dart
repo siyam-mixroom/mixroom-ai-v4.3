@@ -120,7 +120,9 @@ class ProjectUndoHistoryStore {
     required List<ProjectUndoSnapshotRecord> undo,
     required List<ProjectUndoSnapshotRecord> redo,
     int maxEntries = defaultMaxEntries,
+    void Function()? requireWrite,
   }) async {
+    requireWrite?.call();
     final dir = _historyDir(projectDir);
     if (!await dir.exists()) {
       await dir.create(recursive: true);
@@ -134,6 +136,7 @@ class ProjectUndoHistoryStore {
       payload,
       debugLabel: 'project-undo-history-json-encode',
     );
+    requireWrite?.call();
     await _manifestFile(projectDir).writeAsString(encoded);
   }
 

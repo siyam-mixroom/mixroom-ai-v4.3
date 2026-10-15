@@ -1,0 +1,112 @@
+{
+  "date": "2026-10-14",
+  "scope": "Owner Share snapshot detection, Editor committed-receipt acknowledgement, stable MIDI hydration identity, controlled email readiness",
+  "executed": {
+    "focused_app_checks": 190,
+    "overlapping_publication_subset": 100,
+    "project_email_backend_checks": 36,
+    "native_runner_failure_checks": 2
+  },
+  "analysis": {
+    "errors": 0,
+    "existing_warnings_and_info": 188,
+    "new_diagnostics": 0,
+    "note": "Diagnostic messages compared to previous scoped analysis, ignoring shifted line numbers. Direct Dart process reported a sandbox telemetry-file failure after completing analysis."
+  },
+  "email": {
+    "backlog_candidates": 7,
+    "pending": 5,
+    "skipped": 2,
+    "advisory_eligible_pending": 3,
+    "superseded_pending": 2,
+    "global_delivery_enabled": false,
+    "controlled_message_kind": "clearly labelled delivery test; no grant or outbox change",
+    "provider_acceptance": true,
+    "provider_status": "Sent",
+    "sandboxed": false,
+    "tracking_opens": false,
+    "tracking_links": "None",
+    "message_id": "63753492-6cfb-44cc-9c21-1a0206d0448e",
+    "inbox_receipt": "not independently confirmed",
+    "full_invitation_outbox_to_inbox_journey": "open; no eligible existing event addressed to approved inbox"
+  },
+  "native": {
+    "status": "incomplete; no full timer/native journey pass claimed",
+    "failed_attempts": [
+      {
+        "evidence": "mixroom_owner_native_evidence_jfav82",
+        "reason": "Concurrent accessibility action triggered Flutter stale-semantics assertion",
+        "restoration_exit": 0
+      },
+      {
+        "evidence": "mixroom_owner_native_evidence_pLVedo",
+        "reason": "onlyPumps native reopen frame timed out",
+        "restoration_exit": 0
+      },
+      {
+        "evidence": "mixroom_owner_native_evidence_lqDLDh",
+        "reason": "Diagnostic fullyLive frame-policy trial sampled playback after clip end; trial reverted",
+        "restoration_exit": 0
+      },
+      {
+        "evidence": "mixroom_owner_native_evidence_8OTy7I",
+        "reason": "Runner exited 79 without completion; Flutter listener cleanup failed",
+        "restoration_exit": 0
+      }
+    ],
+    "partial_observations_not_acceptance": {
+      "transport_seconds": 0.5804988662131523,
+      "callback_increase": 60,
+      "peak": 0.02001163363456726,
+      "clean_startup_interval_no_upload": true
+    }
+  },
+  "remaining": [
+    "Completed native normal Auto interval and current Owner Share UI confirmation",
+    "Focused native MIDI reopen confirmation",
+    "Controlled real invitation/request outbox \u2192 inbox \u2192 destination journey; general sending stays disabled",
+    "Exact released-binary compatibility",
+    "iOS/Android runtime, deferred by user",
+    "Complete bounded live multi-account acceptance"
+  ],
+  "reused_evidence": [
+    "Prior immediate-Back Auto publication, reopening and Owner/Viewer delivery",
+    "Existing responsive UI/layout, authenticated download, transaction and protected-cache suites; no new claim of execution"
+  ],
+  "operation_evidence": "/var/folders/rj/z5s4167d3lqdjlk57nqb0xt00000gn/T/pro117-share-readiness-9ascopxe",
+  "normal_build": {
+    "restoration_exit": 0,
+    "configuration": "Existing private real-account app configuration; no configuration values published",
+    "includes_latest_editor_source": true,
+    "release_artifact": false
+  },
+  "corrections": {
+    "owner_share": "Compare current snapshot/content/title/assets with accepted baseline; routine local dirty checkpoint alone does not require upload.",
+    "editor_acknowledgement": "Optional post-commit authorization uses its own cancellable operation. Failed transport cannot cancel acknowledgement of an established publication. Parent cancellation/session replacement still blocks late acknowledgement.",
+    "midi_hydration": "Missing-render editable MIDI restoration reuses its saved file identity; protected listening keeps a private target. Reviewed and compiled; native MIDI reopening not yet separately verified."
+  },
+  "live_observation": {
+    "synthetic_editor_cache": "Completed revision 4 receipt recovered; cache later reached revision 5 and Up to date in cloud with no retained intent. A changed MIDI placeholder identity produced follow-up work; do not claim zero extra live publication.",
+    "deliberate_tempo_edit": "Not established in the separate real-account observation."
+  },
+  "sha256": {
+    "lib/screens/audio_editor.dart": "6e6dd5cd5a791b30e51f557ede2c0d7e4576da845723346584caf60fab07dbb0",
+    "lib/helpers/owner_cloud_publication.dart": "d435a79624d31bd5c1f6fb25f2d5ca45a05a8e028aeb61b4f208dce05ff8eb1d",
+    "test/owner_cloud_publication_test.dart": "fc3393b87a6552ed628593d120d0fafc6ad2ff31269777e64a06577a4d38b303",
+    "test/editor_cloud_publication_test.dart": "de760393b91fca2b234d2a64e1778b9a823aa50638fa9bd8f69463a86f6dd633",
+    "integration_test/owner_cloud_download_macos_test.dart": "8cf2c9b7244ea74095b8bcd62e5940ba748571e652985d8bc42088d0c58d5620",
+    "tool/run_owner_cloud_native_verification.mjs": "cd3d1ed6807c40ce9cf4cb1e810ce2d8c4ec9246c5e97b41e4efcdb5233d7d36",
+    "restored_debug_app_framework": "0919cf8cf6e7db47658ecf7ddb3258ae513a7b5ee9cd46290252015a4dbda619"
+  },
+  "documentation_watch_explanations": {
+    "app_architecture.md": "Existing ownership, service and routing boundaries unchanged; optional post-commit request cancellation is isolated inside the existing coordinator.",
+    "audio_engine_architecture.md": "No native ABI, engine scheduling or synthesis change. Editable MIDI restoration reuses the saved file reference; listening continues to use private output.",
+    "project_file_model.md": "No schema or fingerprint format change. Existing MIDI filename and accepted provenance are preserved rather than regenerated.",
+    "build_release_process.md": "Release/signing/deployment unchanged. Optional runner restoration path selects an existing private configuration only.",
+    "adr/0002-ai-v3-architecture.md; ai_v3_adaptive_planner.md; ai_v3_capability_matrix.md": "Broad editor watch matched; no AI planner, command, capability or execution semantics changed.",
+    "cloud_project_sharing_app_api.md": "No backend route, request/response payload, feature gate or permission contract changed.",
+    "cloud_project_rollback.md": "Updated this pass; existing retained-record floor and server-first disable order remain unchanged."
+  },
+  "followup": "../pro117_save_reopen_20261014/checks.json",
+  "followup_note": "Current focused native save/reopen/MIDI/Owner Share acceptance now passes. This record retains the earlier incomplete attempts unchanged."
+}

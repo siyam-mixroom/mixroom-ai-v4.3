@@ -1,0 +1,24 @@
+00:00 +0: loading <repo>/test/cloud_project_family_preparation_test.dart
+00:00 +0: <repo>/test/cloud_project_family_preparation_test.dart: whole saved family publishes sequentially without moving folders or local identities
+00:00 +1: <repo>/test/cloud_project_family_preparation_test.dart: whole saved family publishes sequentially without moving folders or local identities
+00:00 +2: <repo>/test/cloud_project_localization_test.dart: dynamic sharing status uses ko without translating names
+00:00 +3: <repo>/test/cloud_project_localization_test.dart: dynamic sharing status uses ko without translating names
+00:00 +4: <repo>/test/cloud_project_localization_test.dart: dynamic sharing status uses ko without translating names
+00:00 +5: <repo>/test/cloud_project_localization_test.dart: dynamic sharing status uses ko without translating names
+00:00 +6: <repo>/test/cloud_project_family_preparation_test.dart: sharing stale plugin audio keeps the newer source and omits the stale playback projection
+00:00 +7: <repo>/test/cloud_project_family_preparation_test.dart: sharing stale plugin audio keeps the newer source and omits the stale playback projection
+00:00 +8: <repo>/test/cloud_project_family_preparation_test.dart: partial publication retains same immutable operation and original receipt across retry
+00:00 +9: <repo>/test/cloud_project_family_preparation_test.dart: lost successful member completion resolves status without another publication
+00:00 +10: <repo>/test/cloud_project_family_preparation_test.dart: family journal storage failure gives safe retry guidance before any upload
+00:00 +11: <repo>/test/cloud_project_family_preparation_test.dart: family journal failure after commit retains the winning receipt and retry never republishes it
+00:00 +12: <repo>/test/cloud_project_family_preparation_test.dart: a different Frozen cloud association is rejected before the Original is published
+00:00 +13: <repo>/test/cloud_project_family_preparation_test.dart: owner repairs an incomplete committed Frozen receipt without uploading again
+00:00 +14: <repo>/test/cloud_project_family_preparation_test.dart: editor repairs an incomplete committed Frozen receipt without uploading again
+00:00 +15: <repo>/test/cloud_project_family_preparation_test.dart: Editor Frozen recovery imports as current Viewer with publication disabled and never writes its source
+00:00 +16: <repo>/test/cloud_project_family_preparation_test.dart: Retry resumes a pending Frozen intent with current write gates and the same immutable operation
+00:00 +17: <repo>/test/cloud_project_family_preparation_test.dart: a recorded Frozen commit retains all evidence when status is missing
+00:00 +18: <repo>/test/cloud_project_family_preparation_test.dart: a recorded Frozen commit retains all evidence when status is pending
+00:00 +19: <repo>/test/cloud_project_family_preparation_test.dart: a recorded Frozen commit retains all evidence when status is closed
+00:00 +20: <repo>/test/cloud_project_family_preparation_test.dart: a recorded Frozen commit retains all evidence when status is mismatched
+00:00 +21: <repo>/test/cloud_project_family_preparation_test.dart: a recorded Frozen commit retains all evidence when status is unavailable
+00:00 +22: All tests passed!

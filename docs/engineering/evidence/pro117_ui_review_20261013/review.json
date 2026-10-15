@@ -1,0 +1,234 @@
+{
+  "date": "2026-10-13",
+  "branch": "pro-117-shared-cloud-projects",
+  "base_head": "d6697834e4aa26ad8666fa11f1f7ff541120bb66",
+  "local_only": true,
+  "pushed": false,
+  "deployed": false,
+  "new_ui_entry_flags_default_off": true,
+  "disabled_build_cloud_defines": [
+    "CLOUD_PROJECT_AUTHENTICATED_DOWNLOADS_ENABLED=false",
+    "CLOUD_PROJECT_VIEW_MODE_ENABLED=false",
+    "CLOUD_PROJECT_SHARING_ENABLED=false",
+    "CLOUD_PROJECT_INVITATION_LINKS_ENABLED=false",
+    "CLOUD_PROJECT_EDITOR_OPENING_ENABLED=false",
+    "CLOUD_PROJECT_EDITOR_UPLOADS_ENABLED=false",
+    "CLOUD_PROJECT_EDITOR_AUTO_UPLOADS_ENABLED=false",
+    "CLOUD_PROJECT_ACCESS_REFRESH_ENABLED=false",
+    "CLOUD_PROJECT_UPLOAD_SESSIONS_ENABLED=false",
+    "CLOUD_PROJECT_LIBRARY_NAVIGATION_ENABLED=false"
+  ],
+  "scope": "Complete branch app UI review against Figma direction and existing app components. Responsive adaptation, not a DAW redesign.",
+  "figma_file": "D69q61kQxsnUPSLCkQu9rb",
+  "figma_nodes": [
+    "858:29892",
+    "858:32416",
+    "858:27635",
+    "858:26204",
+    "858:31571",
+    "956:12496",
+    "956:102003",
+    "956:34765"
+  ],
+  "inventory": [
+    {
+      "surface": "Projects navigation",
+      "elements": [
+        "Recent/Browse/Shared with Me",
+        "On Device/My Cloud/Demos source menu",
+        "search/sort/refresh/load more",
+        "selected tab and large-text labels"
+      ],
+      "result": "Reviewed. Text-scaled tab widths and automatic selected-tab positioning corrected."
+    },
+    {
+      "surface": "Projects cards and families",
+      "elements": [
+        "collapsed/expanded Original and Frozen rows",
+        "Owner identity and View/Edit badges",
+        "device/cloud freshness and draft status",
+        "Recent identity",
+        "Owner/member/recipient menus"
+      ],
+      "result": "Reviewed. Common title/spacing/badges, separated member rows, and glass deletion menus corrected. Undownloaded Owner deletion and canceled confirmations verified."
+    },
+    {
+      "surface": "Owner sharing and preparation",
+      "elements": [
+        "Share | Export",
+        "explicit preparation/progress/partial success/cancel/Retry",
+        "recipient/send/role selector",
+        "people/avatar fallback/role menus",
+        "role/removal confirmation",
+        "Restricted/Anyone/copy/enable/disable/reset/retry"
+      ],
+      "result": "Reviewed. Scrollable keyboard-aware app dialogs, smaller consistent headings, scalable controls, and SVG effective geometry corrected."
+    },
+    {
+      "surface": "Access requests and opening notices",
+      "elements": [
+        "request/copy panel",
+        "no-access/switch-account",
+        "pending/declined/approved/closed/unavailable",
+        "request list and approval View/Edit",
+        "confirmation/cancel/Retry/load more",
+        "opening failure/deleted member/newer revision/conflict"
+      ],
+      "result": "Reviewed. Flexible request height, glass notices, readable approval selection, separated request rows, and large-text/keyboard layouts corrected."
+    },
+    {
+      "surface": "Shared DAW",
+      "elements": [
+        "View Only/Edit access and Owner banner",
+        "device/cloud/Auto/access-check/conflict/recovery states",
+        "manual save/mode/refresh/cancel/recover/copy/export/Frozen actions",
+        "disabled mutation affordances",
+        "read-only track/master effects",
+        "audio/bundle export and independent copy"
+      ],
+      "result": "Reviewed. Glass action menus and native-overlay underline inheritance corrected; read-only effect names/values use app inset surfaces and wrap independently. Native source protection and copy/publication verified."
+    },
+    {
+      "surface": "Existing host UI used by cloud routes",
+      "elements": [
+        "sign-in/profile destination return",
+        "rename/project settings",
+        "compatibility and dirty-work dialogs",
+        "local limits and recovery/deletion confirmations"
+      ],
+      "result": "Inventoried against branch diff. Existing app surfaces and guards retained; no unrelated DAW, authentication, or navigation redesign."
+    }
+  ],
+  "checks": {
+    "sharing_access_opening_layout": 177,
+    "effect_inspection_and_affected_owner_controls": 16,
+    "unique_focused_app_checks": 193,
+    "native_journeys_completed": 1,
+    "native_report_steps": 23,
+    "native_runner": {
+      "native_exit": 0,
+      "native_process_exit": 0,
+      "native_report_completed": true,
+      "ordinary_build_exit": 0,
+      "isolated_services": true,
+      "foreground_activations": 103
+    },
+    "analysis": {
+      "baseline_count": 232,
+      "current_count": 232,
+      "introduced": [],
+      "resolved": []
+    },
+    "whitespace": "passed",
+    "documentation": "passed",
+    "index_preserved": true
+  },
+  "native_playback": [
+    {
+      "step": "family-owner-native-playback",
+      "transport_delta": 0.5688888888888892,
+      "callback_delta": 59,
+      "peak": 0.020011166110634804
+    },
+    {
+      "step": "family-frozen-only-viewer-playback",
+      "transport_delta": 0.5456689342403631,
+      "callback_delta": 58,
+      "peak": 0.02001214027404785
+    },
+    {
+      "step": "corrections-editor-frozen-playback",
+      "transport_delta": 0.5456689342403631,
+      "callback_delta": 57,
+      "peak": 0.02001214027404785
+    },
+    {
+      "step": "corrections-reduced-frozen-playback",
+      "transport_delta": 0.556510204081633,
+      "callback_delta": 59,
+      "peak": 0.020010970532894135
+    },
+    {
+      "step": "corrections-viewer-frozen-delivery",
+      "transport_delta": 0.5340589569161001,
+      "callback_delta": 57,
+      "peak": 0.020012928172945976
+    }
+  ],
+  "source_comparisons": "Frozen listening/export/copy and Original effect inspection matched recursive source contents, inventory and modification times.",
+  "artifacts": {
+    "all_local_renders": "/var/folders/rj/z5s4167d3lqdjlk57nqb0xt00000gn/T/pro117-ui-review-gf2rdicy/final",
+    "render_counts": {
+      "sharing": 60,
+      "direct": 33,
+      "access": 6,
+      "banners": 156,
+      "links": 54,
+      "effects": 12,
+      "stress": 29
+    },
+    "native_evidence": "/var/folders/rj/z5s4167d3lqdjlk57nqb0xt00000gn/T/mixroom_owner_native_evidence_CH8QtQ",
+    "selected_screenshots": [
+      "native-share-panel.png",
+      "native-people-role-menu.png",
+      "native-viewer-actions.png",
+      "native-viewer-effect-inspection.png",
+      "native-viewer-export.png",
+      "native-preparation-retry.png",
+      "phone-family.png",
+      "phone-owner-menu.png",
+      "phone-delete-member-confirmation.png",
+      "phone-large-text-request.png",
+      "phone-keyboard-share.png",
+      "tablet-shared-draft.png",
+      "tablet-access-approval.png"
+    ]
+  },
+  "toolchains": {
+    "node": "v24.21.0",
+    "flutter": "3.47.4",
+    "dart": "3.13.3",
+    "python": "Python 3.14.6",
+    "java": "openjdk version \"21.0.10\" 2026-01-20\nOpenJDK Runtime Environment (build 21.0.10+-117844308-b1163.108)\nOpenJDK 64-Bit Server VM (build 21.0.10+-117844308-b1163.108, mixed mode)",
+    "xcode": "Xcode 26.6\nBuild version 17F113",
+    "macos": "26.5.1",
+    "dynamodb_local": "1.25.1",
+    "worker": {
+      "wrangler": "4.148.0",
+      "miniflare": "5.20261006.0-alpha"
+    }
+  },
+  "source_sha256": {
+    "integration_test/owner_cloud_download_macos_test.dart": "0fc8b8f255e1fb895015414d43df9cd018f1179accbda1b27528c57ac83cd037",
+    "lib/screens/audio_editor.dart": "c7745d20d9faef3e3a7c1c14d1573843fb5e851fe42124f422a5c4a42b579837",
+    "lib/screens/projects.dart": "6101b003ce3c321ed1da3f5d702020eb177454d0470c2341202a859ded8dd8dc",
+    "lib/widgets/cloud_project_access_panels.dart": "6fc24ff30da8ed6d2e7839c02ecb172751b70999be72bb7c827827d8c92d76b7",
+    "lib/widgets/cloud_project_link_controls.dart": "20674661611978c5e9647c5d95344980410d4f2bde66e873afddb251ba5e17ff",
+    "lib/widgets/cloud_project_notice_dialog.dart": "7404bdac45d6da8040c770dd26f70a93376003c5735d0aba631e82aa6c16b154",
+    "lib/widgets/cloud_project_preparation_panel.dart": "cdd9eb011723b332432325bb8ec433d113705b8e58335c432d47eac7e24798f0",
+    "lib/widgets/cloud_project_share_export_panel.dart": "55f193f966171b212cd22826b2af695f575ebdd7f6f51f9710f1098696d5f42f",
+    "lib/widgets/cloud_project_share_panel.dart": "b890bedfd918be8b66ba0252fb232e7f13db43681a94c02c0852dad8f2c27a56",
+    "lib/widgets/effects_panel.dart": "3910ef9007444e17761198e549235f2859083b84e54c134f66e03b3ce4dd716b",
+    "lib/widgets/shared_project_access_banner.dart": "e030d25e4454fffaf4f868c97966bece8231bf8a2dec88f001427a309db2a851",
+    "test/cloud_project_sharing_ui_test.dart": "2505af1a180524e039c446320e16cd85e4fec742ffd3884fcf6a0d0fcc0bb965",
+    "test/cloud_project_ui_layout_test.dart": "7e450c1b0ec4af61fb55c5d4a9ab6c686c5f78b6edd12ca24248f4aa61b6b33f",
+    "test/daw_viewer_effect_inspection_test.dart": "c8a4f9afbeacc7bf4e35cdf13a979a2b09d866e9835b4dfa2455708f46049937",
+    "test/shared_project_access_banner_test.dart": "ce43cdec20da45108f5715ed903684ee95426ebda7c30df49f5b2de6ff463936"
+  },
+  "reused": "Unchanged backend/Worker/protocol/Auto-timer evidence. No publication scheduling or serialized formats changed.",
+  "diagnostic_runs": [
+    "Initial stress-layout defects reproduced before correction.",
+    "Accessibility inspector attached during first native run caused a teardown semantics-handle failure; subsequent isolated runs without attachment passed. Failed run excluded from passing evidence."
+  ],
+  "limits": [
+    "Phone/tablet images are production widget layout evidence, not iOS/Android runtime validation.",
+    "External providers/IAM, released clients, installed third-party plugins and audible listening remain separate gates.",
+    "All existing production entry switches remain off; no user data or real email used."
+  ],
+  "documentation_sha256": {
+    "docs/engineering/shared_cloud_projects_implementation_plan.md": "44c95922833c6f86dab4816d46aa5e06a8944fe0ce7b32486539ca302c22abe8",
+    "docs/engineering/testing_debugging_playbook.md": "2d3ca9f4c15bdfa5b51e7211c7fd0b00be1da4a830ed78020ed807bcb7240d6e",
+    "docs/engineering/cloud_project_sharing_app_api.md": "b18cabc9da719826de3382f0578c15dc5596a923da074c33f547203c14535d47",
+    "docs/engineering/cloud_project_compatibility.md": "33120615fbfc787f6f239ecc7d7dcdd669791b01b27a677d1a0356cb929a4074"
+  }
+}

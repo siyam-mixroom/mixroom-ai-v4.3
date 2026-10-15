@@ -2,7 +2,7 @@
 
 Owner: Engineering  
 Status: Draft  
-Last reviewed: 2026-06-05  
+Last reviewed: 2026-10-12
 Update trigger: Update this when platform support, SDK requirements, plugin
 behavior, audio routing, permissions, file access, or store requirements change.
 
@@ -35,6 +35,23 @@ it factual and tied to current code or release requirements.
 - Desktop builds can differ for plugin hosting, file dialogs, sandboxing,
   signing, notarization, and export destinations.
 - See `docs/DESKTOP_PLUGIN_HOSTING.md` before changing desktop plugin behavior.
+- Unattended native integration launches can lack macOS IME focus. The owner
+  verification sends tempo input through EditableText's public user-input
+  boundary, then uses the real Apply/save actions; it does not change app input
+  behavior. Its native callback/meter measurements prove audio processing, with
+  audible listening and installed third-party plugins still separate checks.
+- The owner verification preserves the current output configuration and uses
+  an unavailable test plugin with prepared WAVs. It does not install plugins,
+  force rescans or change audio devices, system volume or microphone access.
+- Repeated Viewer playback/return reproduced a CoreAudio/callback-lock inversion
+  during shutdown. The engine now releases its callback lock before device
+  closure; see [Audio engine architecture](audio_engine_architecture.md).
+  The native harness waits for actual teardown, and awaits Projects tab
+  transitions before clicking cards. Other platforms and device routes still
+  require runtime validation before release.
+- The retained CocoaPods lockfile differences only update plugin spec checksums.
+  Pod versions, media dependencies and JUCE archive selection are unchanged;
+  the existing non-SPM plugin warnings remain build baseline findings.
 
 ## Windows
 
@@ -52,3 +69,7 @@ it factual and tied to current code or release requirements.
   parameters to match.
 - Store disclosures must match actual SDKs, permissions, analytics, crash
   reporting, auth, billing, and AI usage.
+
+## Link-sharing verification scope (2026-10-12)
+
+Share URL forwarding is extended on macOS/iOS/Android, but only the isolated macOS runtime is exercised by this milestone. Mobile runtime and Windows URL registration remain unverified/deferred. Existing macOS SensitiveStorage uses SharedPreferences fallback, so retained share capabilities do not have a Keychain confidentiality guarantee. No audio-device configuration or native plugin compatibility restriction changes.

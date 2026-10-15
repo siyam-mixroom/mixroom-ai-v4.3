@@ -314,7 +314,7 @@ class MainActivity : FlutterFragmentActivity() {
       else -> null
     } ?: return
 
-    if (isMixroomEducationInviteUri(uri)) {
+    if (isMixroomIncomingUri(uri)) {
       deliverUrl(uri.toString(), isInitial)
       return
     }
@@ -443,10 +443,12 @@ class MainActivity : FlutterFragmentActivity() {
     }
   }
 
-  private fun isMixroomEducationInviteUri(uri: Uri): Boolean {
+  private fun isMixroomIncomingUri(uri: Uri): Boolean {
     if (uri.scheme != "mixroom") return false
     val host = uri.host ?: return false
-    return host == "education" && uri.pathSegments.firstOrNull() == "invites"
+    return (host == "education" && uri.pathSegments.firstOrNull() == "invites") ||
+      (host == "projects" && (uri.pathSegments.size == 1 || uri.pathSegments.size == 3 && uri.pathSegments[1] == "members")) ||
+      (host == "share" && uri.pathSegments.size == 1 && uri.pathSegments[0].length <= 256)
   }
 
   private fun performHapticImpact(style: String) {

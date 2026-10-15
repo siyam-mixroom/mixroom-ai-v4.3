@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -6,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:mixroom/helpers/auth_service.dart';
 import 'package:mixroom/helpers/cloud_project_service.dart';
+import 'package:mixroom/helpers/authenticated_cloud_download.dart';
 import 'package:mixroom/helpers/cognito_auth_client.dart';
 import 'package:mixroom/models/auth_user_profile.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -15,6 +17,35 @@ void main() {
 
   setUp(() {
     SharedPreferences.setMockInitialValues(<String, Object>{});
+  });
+
+  test('cloud listing rejects a successful response from a replaced session', () async {
+    final auth = AuthService(restoreSessionOnInit: false);
+    void prime(String account) => auth.debugPrimeSession(
+      user: AuthUserProfile(userId: account, email: '$account@example.com',
+        displayName: account, provider: AuthProviderType.email,
+        emailVerified: true, createdAt: DateTime.utc(2026, 10, 15)),
+      tokens: CognitoTokens(accessToken: 'access', idToken: 'id',
+        refreshToken: 'rt_valid_refresh_secret',
+        expiresAtUtc: DateTime.now().toUtc().add(const Duration(hours: 1))),
+    );
+    prime('first-account');
+    final entered = Completer<void>(), response = Completer<http.Response>();
+    final service = CloudProjectService(httpClient: MockClient((request) {
+      entered.complete();
+      return response.future;
+    }));
+    try {
+      final pending = service.listProjects(auth: auth);
+      final rejected = expectLater(pending, throwsA(isA<CloudDownloadException>()
+          .having((e) => e.code, 'code', 'CANCELLED')));
+      await entered.future;
+      prime('second-account');
+      response.complete(_jsonResponse({'cloud_projects': [], 'workspaces': []}));
+      await rejected;
+    } finally {
+      service.close(); auth.dispose();
+    }
   });
 
   test(

@@ -1,0 +1,12 @@
+{
+  "branch": "pro-117-cloud-review-20261013",
+  "commit": "8c7e537e0220b04fd293fbca3057fac39a85060c",
+  "parent": "ccdedc7cf3e7411aeb7de582b667ab53a50a24f3",
+  "tree": "f7fd9e9da8be197c9911958a12d3d50a6b38d060",
+  "refresh_files": 72,
+  "pushed": false,
+  "remote_pr_created": false,
+  "index_preserved": true,
+  "active_branch_preserved": true,
+  "scope": "Previous curated cloud tree plus F01-F03 and prior UI corrections; unrelated working-tree changes excluded from refresh."
+}
