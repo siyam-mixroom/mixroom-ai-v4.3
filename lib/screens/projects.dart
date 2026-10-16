@@ -5505,6 +5505,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     if (SharedCloudCachePaths.isManaged(project.dir)) {
       return _buildProjectOptionsMenu(
         key: key,
+        destructiveLabels: const {'Remove from Device'},
         actions: [
           (Icons.restore_rounded, 'Recover device draft', () => _recoverDeviceDraft(project)),
           (
@@ -5535,6 +5536,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     }
     return _buildProjectOptionsMenu(
       key: key,
+      destructiveLabels: const {'Delete', 'Delete from Device'},
       actions: [
         if (_canPrepareDeviceOriginal(project))
           (Icons.person_add_alt_1_rounded, 'Share project', () => _shareDeviceOriginal(project)),
@@ -5553,13 +5555,6 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
           Icons.content_copy_rounded,
           'Duplicate',
           () => _handleCompactProjectMenuAction('duplicate', project),
-        ),
-        (
-          Icons.delete_outline_rounded,
-          _cloudProjectForLocal(project) == null
-              ? 'Delete'
-              : 'Delete from Device',
-          () => _handleCompactProjectMenuAction('delete', project),
         ),
         (
           Icons.history_rounded,
@@ -5586,6 +5581,13 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
           Icons.audio_file_outlined,
           'Export to Audio',
           () => _handleCompactProjectMenuAction('export_audio', project),
+        ),
+        (
+          Icons.delete_outline_rounded,
+          _cloudProjectForLocal(project) == null
+              ? 'Delete'
+              : 'Delete from Device',
+          () => _handleCompactProjectMenuAction('delete', project),
         ),
       ],
     );
@@ -5662,10 +5664,10 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                 icon: Icon(action.$1),
                 height: desktop ? 44 : 36,
                 iconSize: desktop ? 20 : 18,
-                iconColor: destructiveLabels.contains(action.$2) ? const Color(0xFFED7070) : const Color(0xFFF4F4F4),
+                iconColor: destructiveLabels.contains(action.$2) ? const Color(0xFFFF9B9B) : const Color(0xFFF4F4F4),
                 titleStyle: TextStyle(
                   fontFamily: 'Pretendard',
-                  color: destructiveLabels.contains(action.$2) ? const Color(0xFFED7070) : const Color(0xFFF4F4F4),
+                  color: destructiveLabels.contains(action.$2) ? const Color(0xFFFF9B9B) : const Color(0xFFF4F4F4),
                   fontSize: desktop ? 14 : 12,
                   fontWeight: FontWeight.w400,
                 ),
