@@ -50,6 +50,7 @@ from common.llm_provider import (
 )
 from common.logging_utils import build_request_log_context, log_request_complete
 from common.monitoring import capture_exception, init_sentry
+from common.request_replay import RequestReplay
 from common.usage_repository import AiUsageRepository
 from common import v3_server_contract as v3_server_contract_v2
 from common import v3_server_contract_v1
@@ -3254,11 +3255,18 @@ def handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
     )
     request_log_context["lifecycle_stage"] = "request_received"
     final_log_only_context: Dict[str, Any] = {}
+    replay_claim: RequestReplay | None = None
 
     def _mark_lifecycle_stage(stage: str) -> None:
         request_log_context["lifecycle_stage"] = stage
 
     def _finalize(response: Dict[str, Any], *, error: str = "") -> Dict[str, Any]:
+        if replay_claim is not None:
+            try:
+                replay_claim.complete(response)
+            except Exception as replay_error:
+                capture_exception(replay_error, context={"stage": "request_replay_complete"}, tags={"service": "llm_proxy"})
+                response = json_response(503, {"error": {"code": "v3_replay_unavailable", "message": "The response could not be retained. Please try again."}})
         if error and not request_log_context.get("failure_stage"):
             request_log_context["failure_stage"] = request_log_context.get(
                 "lifecycle_stage", "unknown"
@@ -3520,6 +3528,22 @@ def handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
             request_log_context["project_id_hash"] = _short_hash(project_id)
     else:
         request_log_context["project_id"] = project_id
+    replay_key = next((str(value) for key, value in (event.get("headers") or {}).items()
+        if str(key).lower() == "idempotency-key"), "")
+    if replay_key and is_v3_contract_v2:
+        try:
+            remaining_seconds = 130
+            if _context is not None and hasattr(_context, "get_remaining_time_in_millis"):
+                remaining_seconds = max(1, int(_context.get_remaining_time_in_millis() / 1000))
+            replay_claim, replay_response = RequestReplay.claim(
+                _conversation_state_table_client(), user_id=user_id, project_id=project_id,
+                request_id=replay_key, body=body, execution_seconds=remaining_seconds)
+            if replay_response is not None:
+                return _finalize(replay_response)
+        except Exception as replay_error:
+            capture_exception(replay_error, context={"stage": "request_replay_claim"}, tags={"service": "llm_proxy"})
+            return _finalize(json_response(503, {"error": {"code": "v3_replay_unavailable", "message": "Request recovery is temporarily unavailable."}}))
+
     analytics_enabled = (
         False
         if v3_server_request is not None

@@ -128,6 +128,7 @@ extern void mixroomScheduleOttPluginEditorAutotest(void);
 @property (atomic, copy) NSDictionary<NSString *, id> *iosIntentOperationTargetOutputV2;
 @property (atomic, copy) NSDictionary<NSString *, id> *iosLastDuplexProbeV2;
 @property (atomic, assign) BOOL iosLifecycleTransitionActiveV2;
+@property (atomic, assign) BOOL iosAppBackgroundedV2;
 @property (atomic, assign) BOOL iosIntentCleanupClaimedV2;
 @property (atomic, assign) BOOL iosIntentCompletionDeliveredV2;
 @property (atomic, retain) NSCondition *iosIntentRouteConditionV2;
@@ -142,7 +143,6 @@ extern void mixroomScheduleOttPluginEditorAutotest(void);
 @property (atomic, copy) NSString *iosInterruptionPhaseV2;
 @property (atomic, retain) NSNumber *iosInterruptionReasonV2;
 @property (atomic, copy) NSString *iosInterruptionRecoveryOutcomeV2;
-@property (atomic, assign) BOOL iosForegroundRecoveryPendingV2;
 - (void)bindEventSink:(FlutterEventSink)events;
 - (void)clearEventSink;
 - (NSDictionary<NSString *, id> *)buildAudioRouteSnapshotV2;
@@ -2836,7 +2836,6 @@ static NSString *MixroomFlutterAssetRootPath(void) {
     self.iosInterruptionPhaseV2 = @"idle";
     self.iosInterruptionReasonV2 = nil;
     self.iosInterruptionRecoveryOutcomeV2 = nil;
-    self.iosForegroundRecoveryPendingV2 = NO;
     self.iosLastDuplexProbeV2 = nil;
     NSString *before = [JuceBridge getAudioRouteImplementationObjC] ?: @"none";
     if (![before isEqualToString:@"none"] && ![before isEqualToString:@"v2"]) {
@@ -2852,28 +2851,21 @@ static NSString *MixroomFlutterAssetRootPath(void) {
     self.iosVerifiedPlaybackOutputWasBluetoothV2 = NO;
     NSDictionary<NSString *, id> *expectedOutput =
         MixroomIOSSingleOutputEndpoint(session.currentRoute);
-    NSString *preflightCode = @"ok";
-    if (expectedOutput == nil) {
-        preflightCode = @"no_output";
-    } else if (!MixroomIOSOutputIdentityIsObservable(expectedOutput)) {
-        preflightCode = @"actual_state_unavailable";
-    } else if (MixroomIOSOutputIsBluetoothDuplex(expectedOutput)) {
-        preflightCode = @"bluetooth_duplex_forbidden";
-    }
-    if (![preflightCode isEqualToString:@"ok"]) {
-        return @{
-            @"success": @NO,
-            @"diagnosticCode": preflightCode,
-            @"snapshot": [self buildAudioRouteSnapshotV2],
-        };
-    }
-
+    const BOOL initialOutputObservable = MixroomIOSOutputIdentityIsObservable(expectedOutput) &&
+        !MixroomIOSOutputIsBluetoothDuplex(expectedOutput);
+    // An inactive session can expose no route (or the previous call profile).
+    // Activate output-only before deciding that no output is available.
     if (![JuceBridge initialisePlaybackV2ObjC:@""]) {
         NSDictionary *policyFacts =
             [JuceBridge getIOSAudioSessionPolicyFactsObjC];
         NSString *policyCode =
             [policyFacts[@"diagnosticCode"] isKindOfClass:[NSString class]]
                 ? policyFacts[@"diagnosticCode"] : @"juce_open_failed";
+        // Session activation can succeed while opening the device fails.
+        // Do not return "ok" for that failure: startup must be able to retry.
+        if ([policyCode isEqualToString:@"ok"]) {
+            policyCode = @"juce_open_failed";
+        }
         return @{
             @"success": @NO,
             @"diagnosticCode": policyCode,
@@ -2881,6 +2873,9 @@ static NSString *MixroomFlutterAssetRootPath(void) {
         };
     }
 
+    [JuceBridge beginOutputCallbackProofV2ObjC];
+    const BOOL startupCallbackReady = [JuceBridge waitForOutputCallbackProofV2ObjC:2000];
+    if (!initialOutputObservable) expectedOutput = MixroomIOSSingleOutputEndpoint(session.currentRoute);
     NSDictionary *policyFacts = [JuceBridge getIOSAudioSessionPolicyFactsObjC];
     const BOOL sessionConfigured =
         [policyFacts[@"policy"] isEqualToString:@"v2PlaybackOnly"] &&
@@ -2930,7 +2925,7 @@ static NSString *MixroomFlutterAssetRootPath(void) {
             : nil;
 
     NSString *diagnosticCode = @"ok";
-    if (!sessionConfigured) {
+    if (!sessionConfigured || !startupCallbackReady) {
         diagnosticCode = @"actual_state_unavailable";
     } else if (![consistency isEqualToString:@"stable"]) {
         diagnosticCode = @"route_unstable";
@@ -4571,6 +4566,8 @@ static NSString *MixroomFlutterAssetRootPath(void) {
     const BOOL systemSelectedRoute =
         [intentOperation isEqualToString:@"systemSelectedRecording"] ||
         systemSelectedMonitoring;
+    const BOOL reconcilingPlayback = [intent isEqualToString:@"playbackOnly"] &&
+        [intentOperation isEqualToString:@"reconcilePlayback"];
     const BOOL reusesMonitoringRoute = monitoringIntent &&
         self.iosIntentOperationActiveV2 &&
         [self.iosIntentOperationModeV2
@@ -4581,6 +4578,8 @@ static NSString *MixroomFlutterAssetRootPath(void) {
         diagnosticCode = @"coordinator_disposed";
     } else if (generation != self.audioRouteGenerationV2) {
         diagnosticCode = @"stale_generation";
+    } else if (reconcilingPlayback && self.iosAppBackgroundedV2) {
+        diagnosticCode = @"recovery_deferred";
     } else if (![intent isEqualToString:@"playbackOnly"] &&
                !monitoringIntent &&
                ![intent isEqualToString:@"preparingRecording"] &&
@@ -5138,17 +5137,19 @@ static NSString *MixroomFlutterAssetRootPath(void) {
             ((self.preferredPlaybackSampleRateV2 == 0.0 ||
               MixroomHardwareSampleRatePreferenceIsSupported(
                   self.preferredPlaybackSampleRateV2)) &&
-             MixroomHardwareBufferPreferenceIsSupported(
-                 self.preferredPlaybackBufferFramesV2));
+             // Zero is the startup default: follow the device's actual buffer.
+             (self.preferredPlaybackBufferFramesV2 == 0 ||
+              MixroomHardwareBufferPreferenceIsSupported(
+                  self.preferredPlaybackBufferFramesV2)));
         BOOL playbackReopened = NO;
         BOOL playbackCallbackReady = NO;
-        if (expectedOutput == nil) {
+        if (expectedOutput == nil && !reconcilingPlayback) {
             diagnosticCode = @"no_output";
-        } else if (!MixroomIOSOutputIdentityIsObservable(expectedOutput)) {
+        } else if (!reconcilingPlayback && !MixroomIOSOutputIdentityIsObservable(expectedOutput)) {
             diagnosticCode = @"actual_state_unavailable";
         } else if (!recoveryPlaybackPreferencesValid) {
             diagnosticCode = @"actual_state_unavailable";
-        } else if (!recoveringAfterPhysicalInvalidation &&
+        } else if (!reconcilingPlayback && !recoveringAfterPhysicalInvalidation &&
                    MixroomIOSOutputIsBluetoothDuplex(expectedOutput)) {
             diagnosticCode = @"bluetooth_duplex_forbidden";
         } else {
@@ -5183,7 +5184,7 @@ static NSString *MixroomFlutterAssetRootPath(void) {
             NSDictionary *actualOutput = outputs.count == 1 ? outputs.firstObject : nil;
             restoredOutputForFacts = actualOutput;
             const BOOL outputIdentityVerified =
-                recoveringAfterPhysicalInvalidation
+                (recoveringAfterPhysicalInvalidation || reconcilingPlayback)
                     ? MixroomIOSOutputIdentityIsObservable(actualOutput)
                     : MixroomIOSEndpointIdentitiesMatchStrict(
                           expectedOutput, actualOutput);
@@ -5355,17 +5356,17 @@ static NSString *MixroomFlutterAssetRootPath(void) {
     }
     if (success) {
         self.currentAudioRouteIntentV2 = intent;
+        if (reconcilingPlayback) self.iosInterruptionActiveV2 = NO;
         if (session.sampleRate > 1000.0) {
             self.iosObservedPlaybackSampleRateV2 = session.sampleRate;
         }
         self.iosInputStatusFingerprintV2 =
             MixroomIOSInputStatusFingerprint(session);
         if ([intent isEqualToString:@"playbackOnly"] &&
-            self.iosInterruptionRecoveryPendingV2) {
+            (self.iosInterruptionRecoveryPendingV2 || reconcilingPlayback)) {
             self.iosInterruptionRecoveryPendingV2 = NO;
             self.iosInterruptionPhaseV2 = @"complete";
             self.iosInterruptionRecoveryOutcomeV2 = @"recovered";
-            self.iosForegroundRecoveryPendingV2 = NO;
             self.audioRouteFingerprintV2 =
                 MixroomIOSOutputFingerprint(session.currentRoute);
             NSDictionary<NSString *, id> *recoveredOutput =
@@ -5384,10 +5385,9 @@ static NSString *MixroomFlutterAssetRootPath(void) {
     } else if ([intent isEqualToString:@"playbackOnly"] &&
                self.iosInterruptionRecoveryPendingV2 &&
                !self.iosInterruptionActiveV2) {
-        self.iosInterruptionRecoveryPendingV2 = NO;
+        self.iosInterruptionRecoveryPendingV2 = YES;
         self.iosInterruptionPhaseV2 = @"failed";
         self.iosInterruptionRecoveryOutcomeV2 = @"failed";
-        self.iosForegroundRecoveryPendingV2 = NO;
     } else if (([intent isEqualToString:@"preparingRecording"] ||
                 monitoringIntent) &&
                recordingRouteMutationStarted) {
@@ -5870,7 +5870,6 @@ static NSString *MixroomFlutterAssetRootPath(void) {
     self.iosInterruptionPhaseV2 = @"idle";
     self.iosInterruptionReasonV2 = nil;
     self.iosInterruptionRecoveryOutcomeV2 = nil;
-    self.iosForegroundRecoveryPendingV2 = NO;
     AVAudioSession *session = [AVAudioSession sharedInstance];
     self.iosInputStatusFingerprintV2 =
         MixroomIOSInputStatusFingerprint(session);
@@ -5887,6 +5886,7 @@ static NSString *MixroomFlutterAssetRootPath(void) {
         self.iosVerifiedPlaybackOutputFingerprintV2.length > 0
             ? self.iosVerifiedPlaybackOutputWasBluetoothV2
             : (output != nil && MixroomIOSOutputIsBluetooth(output));
+    self.iosAppBackgroundedV2 = [UIApplication sharedApplication].applicationState == UIApplicationStateBackground;
     self.audioRouteMonitoringV2 = YES;
     [[NSNotificationCenter defaultCenter]
         addObserver:self
@@ -5908,6 +5908,12 @@ static NSString *MixroomFlutterAssetRootPath(void) {
            selector:@selector(handleIOSAudioRouteChangeV2:)
                name:AVAudioSessionInterruptionNotification
              object:[AVAudioSession sharedInstance]];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+        selector:@selector(handleIOSAudioRouteChangeV2:)
+        name:AVAudioSessionMediaServicesWereLostNotification object:[AVAudioSession sharedInstance]];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+        selector:@selector(handleIOSAudioRouteChangeV2:)
+        name:AVAudioSessionMediaServicesWereResetNotification object:[AVAudioSession sharedInstance]];
     if (![currentFingerprint isEqualToString:self.audioRouteFingerprintV2]) {
         [self handleIOSAudioRouteChangeV2:[NSNotification
             notificationWithName:UIApplicationDidBecomeActiveNotification
@@ -5939,6 +5945,10 @@ static NSString *MixroomFlutterAssetRootPath(void) {
             removeObserver:self
                       name:AVAudioSessionInterruptionNotification
                     object:[AVAudioSession sharedInstance]];
+    [[NSNotificationCenter defaultCenter] removeObserver:self
+        name:AVAudioSessionMediaServicesWereLostNotification object:[AVAudioSession sharedInstance]];
+    [[NSNotificationCenter defaultCenter] removeObserver:self
+        name:AVAudioSessionMediaServicesWereResetNotification object:[AVAudioSession sharedInstance]];
     }
     self.audioRouteMonitoringV2 = NO;
     self.audioRouteGenerationV2 += 1;
@@ -5957,7 +5967,6 @@ static NSString *MixroomFlutterAssetRootPath(void) {
     self.iosInterruptionRecoveryPendingV2 = NO;
     self.iosInterruptionPhaseV2 = @"shutdown";
     self.iosInterruptionRecoveryOutcomeV2 = @"shutdown";
-    self.iosForegroundRecoveryPendingV2 = NO;
     [self signalIOSIntentRouteConditionV2];
 #endif
 }
@@ -5968,10 +5977,14 @@ static NSString *MixroomFlutterAssetRootPath(void) {
         [notification.name isEqualToString:AVAudioSessionRouteChangeNotification];
     const BOOL interruptionNotification =
         [notification.name isEqualToString:AVAudioSessionInterruptionNotification];
-    const BOOL appBecameActiveNotification =
-        [notification.name isEqualToString:UIApplicationDidBecomeActiveNotification];
+    const BOOL mediaServicesLost = [notification.name isEqualToString:AVAudioSessionMediaServicesWereLostNotification];
+    const BOOL mediaServicesReset = [notification.name isEqualToString:AVAudioSessionMediaServicesWereResetNotification];
     const BOOL appEnteredBackgroundNotification =
         [notification.name isEqualToString:UIApplicationDidEnterBackgroundNotification];
+    if (appEnteredBackgroundNotification) self.iosAppBackgroundedV2 = YES;
+    if ([notification.name isEqualToString:UIApplicationDidBecomeActiveNotification]) {
+        self.iosAppBackgroundedV2 = NO;
+    }
     NSNumber *interruptionTypeValue =
         interruptionNotification &&
         [notification.userInfo[AVAudioSessionInterruptionTypeKey]
@@ -6022,7 +6035,7 @@ static NSString *MixroomFlutterAssetRootPath(void) {
         (reason == AVAudioSessionRouteChangeReasonOldDeviceUnavailable ||
          reason == AVAudioSessionRouteChangeReasonNoSuitableRouteForCategory);
     if ((interruptionBegan && !duplicateSuspendedInterruption) ||
-        terminalRouteNotification) {
+        terminalRouteNotification || mediaServicesLost || mediaServicesReset) {
         [JuceBridge markIOSIntentRouteInvalidatedV2ObjC];
         [self signalIOSIntentRouteConditionV2];
     }
@@ -6032,7 +6045,19 @@ static NSString *MixroomFlutterAssetRootPath(void) {
             return;
         }
         if (appEnteredBackgroundNotification) {
-            self.iosForegroundRecoveryPendingV2 = YES;
+            return;
+        }
+        if (mediaServicesLost || mediaServicesReset) {
+            self.iosInterruptionRecoveryPendingV2 = YES;
+            self.iosInterruptionRecoveryOutcomeV2 = @"pending";
+            self.audioRouteGenerationV2 += 1;
+            [JuceBridge pausePlaybackForRouteChangeV2ObjC];
+            if (self.eventSink != nil) self.eventSink(@{
+                @"event": @"audioRouteChangedV2", @"generation": @(self.audioRouteGenerationV2),
+                @"cause": mediaServicesLost ? @"mediaServicesLost" : @"mediaServicesReset",
+                @"fingerprint": @"", @"transportWasPlaying": @NO,
+                @"snapshot": [self buildAudioRouteSnapshotV2],
+            });
             return;
         }
         if (duplicateSuspendedInterruption) {
@@ -6047,21 +6072,11 @@ static NSString *MixroomFlutterAssetRootPath(void) {
              [self.iosInterruptionPhaseV2 isEqualToString:@"complete"])) {
             return;
         }
-        if (appBecameActiveNotification && self.iosInterruptionActiveV2) {
-            // Foregrounding does not prove that a call/Siri interruption ended.
-            return;
-        }
-        const BOOL foregroundRecovery = appBecameActiveNotification &&
-            self.iosForegroundRecoveryPendingV2;
-        if (foregroundRecovery && self.iosInterruptionRecoveryPendingV2) {
-            // A native interruption end already owns this foreground episode.
-            self.iosForegroundRecoveryPendingV2 = NO;
-            return;
-        }
+        // Foregrounding is not an interruption-end notification. The editor
+        // explicitly reconciles on the serialized lifecycle queue.
         AVAudioSession *session = [AVAudioSession sharedInstance];
         AVAudioSessionRouteDescription *route = session.currentRoute;
         if (route == nil && !interruptionNotification &&
-            !foregroundRecovery &&
             !self.iosIntentOperationActiveV2) {
             return;
         }
@@ -6081,7 +6096,7 @@ static NSString *MixroomFlutterAssetRootPath(void) {
             self.iosObservedPlaybackSampleRateV2 > 1000.0 &&
             fabs(sessionRate - self.iosObservedPlaybackSampleRateV2) >= 1.0;
         if (inputStatusChanged && !interruptionNotification &&
-            !foregroundRecovery && !terminalRouteNotification &&
+            !terminalRouteNotification &&
             !self.iosIntentOperationActiveV2 && self.eventSink != nil) {
             self.eventSink(@{
                 @"event": @"iosV2InputStatusChanged",
@@ -6116,15 +6131,6 @@ static NSString *MixroomFlutterAssetRootPath(void) {
             self.iosInterruptionShouldResumeV2 = interruptionShouldResume;
             self.iosInterruptionReasonV2 = interruptionReasonValue ?:
                 self.iosInterruptionReasonV2;
-            self.iosInterruptionRecoveryOutcomeV2 = @"pending";
-            interruptionCause = @"audioInterruptionEnded";
-        } else if (foregroundRecovery) {
-            self.iosForegroundRecoveryPendingV2 = NO;
-            self.iosInterruptionActiveV2 = NO;
-            self.iosInterruptionRecoveryPendingV2 = YES;
-            self.iosInterruptionWasSuspendedV2 = YES;
-            self.iosInterruptionShouldResumeV2 = NO;
-            self.iosInterruptionPhaseV2 = @"ended";
             self.iosInterruptionRecoveryOutcomeV2 = @"pending";
             interruptionCause = @"audioInterruptionEnded";
         } else if (self.iosIntentOperationActiveV2) {
@@ -6170,7 +6176,7 @@ static NSString *MixroomFlutterAssetRootPath(void) {
                 : @"unrelatedRoute";
             [self signalIOSIntentRouteConditionV2];
         }
-        if (!interruptionNotification && !foregroundRecovery &&
+        if (!interruptionNotification &&
             !terminalRouteNotification &&
             !self.iosIntentOperationActiveV2 &&
             !playbackRateChanged &&
@@ -6191,7 +6197,7 @@ static NSString *MixroomFlutterAssetRootPath(void) {
         self.iosObservedOutputWasBluetoothV2 =
             output != nil && MixroomIOSOutputIsBluetooth(output);
         self.iosLastObservedRouteCauseV2 =
-            (interruptionNotification || foregroundRecovery)
+            interruptionNotification
             ? (interruptionCause ?: @"audioInterruptionBegan")
             : (routeNotification
                 ? MixroomIOSObservedRouteCause(reason)
@@ -9152,6 +9158,28 @@ static JuceAudioEnginePlugin* _sharedInstance = nil;
         });
 #endif
     }
+#if !TARGET_OS_OSX
+    else if ([call.method isEqualToString:@"validatePlaybackV2"]) {
+        // Readiness proofs share the native queue with mutations. Do not take
+        // mutation ownership here: a concurrent recovery must queue behind
+        // this proof rather than exhaust retries while it is still running.
+        const uint64_t generation = self.audioRouteGenerationV2;
+        dispatch_async(MixroomIOSLifecycleQueue(), ^{
+            [JuceBridge beginOutputCallbackProofV2ObjC];
+            const BOOL callbackReady = [JuceBridge waitForOutputCallbackProofV2ObjC:2000];
+            NSDictionary *snapshot = [self buildAudioRouteSnapshotV2];
+            NSDictionary *output = MixroomIOSSingleOutputEndpoint([AVAudioSession sharedInstance].currentRoute);
+            const BOOL ready = callbackReady && generation == self.audioRouteGenerationV2 &&
+                MixroomIOSPlaybackSnapshotMatchesClock(snapshot, output,
+                    [JuceBridge getOutputCallbackProofSampleRateV2ObjC].doubleValue,
+                    [JuceBridge getOutputCallbackProofFramesV2ObjC].integerValue,
+                    [JuceBridge getOutputCallbackProofCountV2ObjC].unsignedLongLongValue);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                result(ready ? @"ok" : @"actual_state_unavailable");
+            });
+        });
+    }
+#endif
     else if ([call.method isEqualToString:@"setAudioRouteIntentV2"]) {
         [self setAudioRouteIntentV2:args ?: @{} completion:result];
     }

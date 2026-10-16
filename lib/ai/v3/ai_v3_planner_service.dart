@@ -130,6 +130,16 @@ Map<String, dynamic> buildAiV3ContextRequestBody({
   };
 }
 
+/// Captured once per logical request, so Stop/new chat cannot adopt old work.
+class AiV3RequestLifecycle {
+  const AiV3RequestLifecycle({
+    required this.waitUntilForeground,
+    required this.suspensionEpoch,
+  });
+  final Future<void> Function() waitUntilForeground;
+  final int Function() suspensionEpoch;
+}
+
 class AiV3PlannerService implements AiV3Planner {
   AiV3PlannerService({
     required this.proxyApiBaseUrl,
@@ -140,6 +150,7 @@ class AiV3PlannerService implements AiV3Planner {
     Set<String> commandTypes = aiV3CommandTypes,
     this.resourceRefsEnabled = false,
     this.onDiagnostic,
+    this.requestLifecycle,
     http.Client? httpClient,
   }) : assert(commandTypes.isNotEmpty),
        commandTypes = Set<String>.unmodifiable(commandTypes),
@@ -153,6 +164,7 @@ class AiV3PlannerService implements AiV3Planner {
   final Set<String> commandTypes;
   final bool resourceRefsEnabled;
   final AiV3PlannerDiagnosticCallback? onDiagnostic;
+  final AiV3RequestLifecycle Function()? requestLifecycle;
   final http.Client _httpClient;
 
   void _emitDiagnostic(AiV3PlannerDiagnostic diagnostic) {
@@ -246,11 +258,13 @@ class AiV3PlannerService implements AiV3Planner {
       );
       throw const AiV3PlannerException('v3_context_request_limit');
     }
+    final lifecycle = requestLifecycle?.call();
     final stopwatch = Stopwatch()..start();
     var requestStage = 'auth';
     try {
       final response = await _postProxy(
         encodedBody,
+        lifecycle: lifecycle,
         onStageChanged: (stage) {
           requestStage = stage;
           _emitDiagnostic(
@@ -556,8 +570,13 @@ class AiV3PlannerService implements AiV3Planner {
 
   Future<http.Response> _postProxy(
     String encodedBody, {
+    AiV3RequestLifecycle? lifecycle,
     void Function(String stage)? onStageChanged,
   }) async {
+    // Authentication refresh must not extend the logical replay lifetime.
+    final replayDeadline = DateTime.now().add(
+      const Duration(hours: 23, minutes: 59),
+    );
     onStageChanged?.call('auth');
     var token = await _resolveProxyAuthToken(authTokenProvider);
     var refreshUsed = false;
@@ -570,7 +589,12 @@ class AiV3PlannerService implements AiV3Planner {
       throw const AiV3PlannerException('v3_proxy_auth_token_missing');
     }
     onStageChanged?.call('proxy_roundtrip');
-    var response = await _postProxyWithToken(encodedBody, token: token);
+    var response = await _postProxyWithToken(
+      encodedBody,
+      token: token,
+      lifecycle: lifecycle,
+      replayDeadline: replayDeadline,
+    );
     if ((response.statusCode == 401 || response.statusCode == 403) &&
         !refreshUsed &&
         refreshAuthTokenProvider != null) {
@@ -581,7 +605,12 @@ class AiV3PlannerService implements AiV3Planner {
         throw const AiV3PlannerException('v3_proxy_auth_token_missing');
       }
       onStageChanged?.call('proxy_roundtrip');
-      response = await _postProxyWithToken(encodedBody, token: token);
+      response = await _postProxyWithToken(
+        encodedBody,
+        token: token,
+        lifecycle: lifecycle,
+        replayDeadline: replayDeadline,
+      );
     }
     return response;
   }
@@ -589,16 +618,77 @@ class AiV3PlannerService implements AiV3Planner {
   Future<http.Response> _postProxyWithToken(
     String encodedBody, {
     required String token,
-  }) => _httpClient
-      .post(
-        _proxyUri(),
-        headers: <String, String>{
-          'Authorization': 'Bearer $token',
-          'Content-Type': 'application/json',
-        },
-        body: encodedBody,
-      )
-      .timeout(requestTimeout);
+    AiV3RequestLifecycle? lifecycle,
+    required DateTime replayDeadline,
+  }) async {
+    final requestId =
+        (jsonDecode(encodedBody) as Map)['prompt_trace_id']?.toString() ?? '';
+    var epoch = lifecycle?.suspensionEpoch() ?? 0;
+    var deadline = DateTime.now().add(requestTimeout);
+    Future<http.Response> send() => _httpClient.post(
+      _proxyUri(),
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Content-Type': 'application/json',
+        if (requestId.isNotEmpty) 'Idempotency-Key': requestId,
+      },
+      body: encodedBody,
+    );
+    Future<void> foreground() async {
+      await lifecycle?.waitUntilForeground();
+      final currentEpoch = lifecycle?.suspensionEpoch() ?? 0;
+      if (currentEpoch != epoch) {
+        epoch = currentEpoch;
+        deadline = DateTime.now().add(requestTimeout);
+      }
+    }
+
+    await foreground();
+    deadline = DateTime.now().add(requestTimeout);
+    // Never replay beyond the server's 24-hour retention window, even after
+    // an unusually long suspension and DynamoDB TTL deletion.
+    Future<http.Response> retrieve() async {
+      while (true) {
+        await foreground();
+        if (!DateTime.now().isBefore(replayDeadline)) {
+          throw TimeoutException('request_replay_expired');
+        }
+        final remaining = deadline.difference(DateTime.now());
+        if (remaining <= Duration.zero) {
+          throw TimeoutException('request_replay_deadline');
+        }
+        http.Response? completed;
+        final sentEpoch = epoch;
+        final request = send().then((response) {
+          completed = response;
+          return response;
+        });
+        try {
+          final response = await request.timeout(remaining);
+          await foreground();
+          return response;
+        } on Object catch (error) {
+          final suspended =
+              lifecycle != null && lifecycle.suspensionEpoch() != sentEpoch;
+          if (!suspended ||
+              requestId.isEmpty ||
+              (error is! TimeoutException && error is! http.ClientException)) {
+            rethrow;
+          }
+          await foreground();
+          // Prefer an already-received response over another network request.
+          if (completed != null) return completed!;
+        }
+      }
+    }
+
+    var response = await retrieve();
+    while (response.statusCode == 202 && requestId.isNotEmpty) {
+      await Future<void>.delayed(const Duration(seconds: 2));
+      response = await retrieve();
+    }
+    return response;
+  }
 
   Future<String?> _resolveProxyAuthToken(
     Future<String?> Function()? provider,

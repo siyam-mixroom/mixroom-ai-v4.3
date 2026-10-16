@@ -35,18 +35,24 @@ class AudioRouteCoordinatorV2 {
     this.settlingDelay = const Duration(milliseconds: 100),
     this.inputSelectionRecoveryDeadline = const Duration(seconds: 2),
     this.allowRecoveryGenerationSupersession = false,
+    this.recoveryRetryDelays = const <Duration>[],
     this.onStateChanged,
     this.onTransition,
     this.onIntentInvalidated,
+    this.onRecoveryAttempt,
   }) : _adapter = adapter;
 
   final AudioRouteAdapterV2 _adapter;
   final Duration settlingDelay;
   final Duration inputSelectionRecoveryDeadline;
   final bool allowRecoveryGenerationSupersession;
+  final List<Duration> recoveryRetryDelays;
   final void Function(AudioRouteCoordinatorStateV2 state)? onStateChanged;
   final void Function(AudioRouteTransitionResultV2 result)? onTransition;
   final void Function(AudioRouteChangeEventV2 event)? onIntentInvalidated;
+  final void Function(
+          String trigger, int attempt, AudioRouteTransitionResultV2 result)?
+      onRecoveryAttempt;
 
   AudioRouteCoordinatorStateV2 _state = AudioRouteCoordinatorStateV2.stable;
   AudioRouteCoordinatorStateV2 get state => _state;
@@ -60,7 +66,10 @@ class AudioRouteCoordinatorV2 {
   bool _applyInFlight = false;
   bool _intentTransitionInFlight = false;
   Completer<void>? _intentTransitionCompletion;
-  Completer<void>? _interruptionEndedCompletion;
+  Completer<void>? _applyCompletion;
+  Completer<void>? _retryCancellation;
+  bool _foreground = true;
+  bool _mediaServicesAvailable = true;
   Future<AudioRouteTransitionResultV2>? _invalidationRecovery;
   AudioRouteTransitionResultV2? _completedInvalidationRecovery;
   int? _completedInvalidationRecoveryGeneration;
@@ -76,6 +85,37 @@ class AudioRouteCoordinatorV2 {
 
   AudioRouteIntentV2 get intent => _intent;
 
+  bool get recoveryInProgress => _invalidationRecovery != null;
+
+  void setForeground(bool foreground) {
+    _foreground = foreground;
+    if (!foreground) {
+      _beginInvalidationEpisode();
+      _cancelRetryDelay();
+      _settlingTimer?.cancel();
+      _settlingTimer = null;
+    } else {
+      _schedulePendingDrain();
+    }
+  }
+
+  void _cancelRetryDelay() {
+    final cancellation = _retryCancellation;
+    if (cancellation != null && !cancellation.isCompleted)
+      cancellation.complete();
+  }
+
+  void _beginRouteApply() {
+    _applyInFlight = true;
+    _applyCompletion = Completer<void>();
+  }
+
+  void _finishRouteApply() {
+    _applyInFlight = false;
+    _applyCompletion?.complete();
+    _applyCompletion = null;
+  }
+
   bool get _inputLifecycleOwned =>
       _intent != AudioRouteIntentV2.playbackOnly ||
       (_transitioningIntent != null &&
@@ -85,6 +125,9 @@ class AudioRouteCoordinatorV2 {
     if (_disposed ||
         _shutdownCancellation ||
         _interruptionActive ||
+        !_foreground ||
+        !_mediaServicesAvailable ||
+        _invalidationRecovery != null ||
         _pending == null) {
       return;
     }
@@ -125,11 +168,25 @@ class AudioRouteCoordinatorV2 {
   }
 
   void _receive(AudioRouteChangeEventV2 event) {
-    if (_disposed || event.generation <= _latestGeneration) return;
+    if (_disposed ||
+        _shutdownCancellation ||
+        event.generation <= _latestGeneration) return;
     _latestGeneration = event.generation;
     final interruptionBegan = event.cause == 'audioInterruptionBegan' ||
         event.cause == 'audioInterrupted';
     final interruptionEnded = event.cause == 'audioInterruptionEnded';
+
+    if (event.cause == 'mediaServicesLost' ||
+        event.cause == 'mediaServicesReset') {
+      _mediaServicesAvailable = event.cause == 'mediaServicesReset';
+      _beginInvalidationEpisode();
+      _pending = null;
+      _settlingTimer?.cancel();
+      _cancelRetryDelay();
+      _setState(AudioRouteCoordinatorStateV2.reconfiguring);
+      onIntentInvalidated?.call(event);
+      return;
+    }
 
     if (interruptionBegan) {
       _lastFingerprint = event.fingerprint;
@@ -140,7 +197,7 @@ class AudioRouteCoordinatorV2 {
         _beginInvalidationEpisode();
         _interruptionActive = true;
         _interruptionEndHandled = false;
-        _interruptionEndedCompletion = Completer<void>();
+        _cancelRetryDelay();
         _setState(AudioRouteCoordinatorStateV2.reconfiguring);
         onIntentInvalidated?.call(event);
       }
@@ -160,19 +217,9 @@ class AudioRouteCoordinatorV2 {
       }
       if (_interruptionEndHandled) return;
       _interruptionEndHandled = true;
-      if (_interruptionActive) {
-        _interruptionActive = false;
-        final completion = _interruptionEndedCompletion;
-        if (completion != null && !completion.isCompleted) {
-          completion.complete();
-        }
-      } else if (_invalidationRecovery == null) {
-        // iOS can deliver a suspended-session interruption only after the app
-        // is running again. It is already recoverable, but still needs the
-        // same cleanup and one playback-only transition.
-        _setState(AudioRouteCoordinatorStateV2.reconfiguring);
-        onIntentInvalidated?.call(event);
-      }
+      _interruptionActive = false;
+      _setState(AudioRouteCoordinatorStateV2.reconfiguring);
+      onIntentInvalidated?.call(event);
       return;
     }
 
@@ -214,11 +261,17 @@ class AudioRouteCoordinatorV2 {
 
   Future<void> _drain() async {
     _settlingTimer = null;
-    if (_disposed || _applyInFlight || _intentTransitionInFlight) return;
+    if (_disposed ||
+        !_foreground ||
+        !_mediaServicesAvailable ||
+        _interruptionActive ||
+        _invalidationRecovery != null ||
+        _applyInFlight ||
+        _intentTransitionInFlight) return;
     final event = _pending;
     if (event == null) return;
     _pending = null;
-    _applyInFlight = true;
+    _beginRouteApply();
 
     AudioRouteTransitionResultV2 result;
     try {
@@ -234,13 +287,18 @@ class AudioRouteCoordinatorV2 {
         snapshot: event.snapshot,
       );
     } finally {
-      _applyInFlight = false;
+      _finishRouteApply();
     }
 
     if (_disposed) return;
-    final stale = result.generation != event.generation ||
+    final stale = _shutdownCancellation ||
+        !_foreground ||
+        !_mediaServicesAvailable ||
+        _interruptionActive ||
+        _invalidationRecovery != null ||
+        result.generation != event.generation ||
         result.diagnosticCode == 'stale_generation' ||
-        (_latestGeneration > result.generation && _pending != null);
+        _latestGeneration != result.generation;
     if (!stale) {
       _setState(result.succeeded
           ? AudioRouteCoordinatorStateV2.stable
@@ -269,7 +327,10 @@ class AudioRouteCoordinatorV2 {
     if (_disposed || !_started || _shutdownCancellation) {
       return _localFailure(intent, 'coordinator_disposed');
     }
-    if (_interruptionActive) {
+    if (!_foreground ||
+        !_mediaServicesAvailable ||
+        (_interruptionActive &&
+            operation != AudioRouteIntentOperationV2.reconcilePlayback)) {
       return _localFailure(intent, 'route_unstable');
     }
     if (_applyInFlight || _intentTransitionInFlight || _pending != null) {
@@ -281,6 +342,7 @@ class AudioRouteCoordinatorV2 {
     _intentTransitionCompletion = completion;
     _transitioningIntent = intent;
     final generation = _latestGeneration;
+    final episode = _invalidationEpisode;
     _setState(intent == AudioRouteIntentV2.playbackOnly
         ? AudioRouteCoordinatorStateV2.reconfiguring
         : AudioRouteCoordinatorStateV2.preparingInput);
@@ -309,7 +371,7 @@ class AudioRouteCoordinatorV2 {
     }
 
     try {
-      if (_disposed) {
+      if (_disposed || _shutdownCancellation) {
         return _localFailure(intent, 'coordinator_disposed');
       }
       final restoredPlaybackAfterRecordingPreparation =
@@ -330,6 +392,9 @@ class AudioRouteCoordinatorV2 {
               restoredPlaybackAfterMonitoring;
       final stale = result.generation != generation ||
           _latestGeneration != generation ||
+          episode != _invalidationEpisode ||
+          !_foreground ||
+          !_mediaServicesAvailable ||
           (result.diagnosticCode == 'stale_generation' &&
               !restoredPlaybackAfterInputPreparation);
       if (stale) {
@@ -339,6 +404,10 @@ class AudioRouteCoordinatorV2 {
             : _localFailure(intent, 'stale_generation');
       }
       if (result.succeeded) {
+        if (operation == AudioRouteIntentOperationV2.reconcilePlayback) {
+          _interruptionActive = false;
+          _interruptionEndHandled = true;
+        }
         _intent = intent;
         _setState(AudioRouteCoordinatorStateV2.stable);
       } else if (restoredPlaybackAfterInputPreparation) {
@@ -368,6 +437,9 @@ class AudioRouteCoordinatorV2 {
       );
     }
     if (selection.isEmpty ||
+        !_foreground ||
+        !_mediaServicesAvailable ||
+        _invalidationRecovery != null ||
         _interruptionActive ||
         _intent != AudioRouteIntentV2.playbackOnly ||
         _applyInFlight ||
@@ -376,8 +448,9 @@ class AudioRouteCoordinatorV2 {
       return _localFailure(AudioRouteIntentV2.playbackOnly, 'route_unstable');
     }
 
-    _applyInFlight = true;
+    _beginRouteApply();
     final generation = _latestGeneration;
+    final episode = _invalidationEpisode;
     _setState(AudioRouteCoordinatorStateV2.reconfiguring);
     AudioRouteTransitionResultV2 result;
     try {
@@ -391,7 +464,7 @@ class AudioRouteCoordinatorV2 {
         'actual_state_unavailable',
       );
     } finally {
-      _applyInFlight = false;
+      _finishRouteApply();
       // A route event can arrive while an explicit apply is settling. Its
       // first timer may fire while this call still owns the adapter, so
       // re-arm the pending drain before inspecting the result.
@@ -399,9 +472,15 @@ class AudioRouteCoordinatorV2 {
     }
 
     if (_disposed) return result;
-    final stale = result.generation != generation ||
+    final stale = _shutdownCancellation ||
+        !_foreground ||
+        !_mediaServicesAvailable ||
+        episode != _invalidationEpisode ||
+        result.generation != generation ||
         result.diagnosticCode == 'stale_generation' ||
-        (_latestGeneration > result.generation && _pending != null);
+        _latestGeneration != result.generation;
+    if (stale)
+      return _localFailure(AudioRouteIntentV2.playbackOnly, 'stale_generation');
     if (!stale) {
       final restoredPlayback =
           result.snapshot.intent == AudioRouteIntentV2.playbackOnly &&
@@ -430,7 +509,10 @@ class AudioRouteCoordinatorV2 {
         'coordinator_disposed',
       );
     }
-    if (_interruptionActive ||
+    if (!_foreground ||
+        !_mediaServicesAvailable ||
+        _invalidationRecovery != null ||
+        _interruptionActive ||
         _intent != AudioRouteIntentV2.playbackOnly ||
         _applyInFlight ||
         _intentTransitionInFlight ||
@@ -517,21 +599,31 @@ class AudioRouteCoordinatorV2 {
     String? inputDeviceName,
     String? inputDeviceUID,
   ) async {
-    _applyInFlight = true;
+    _beginRouteApply();
+    final episode = _invalidationEpisode;
     try {
-      return await _adapter.applyPlaybackRoute(
+      final result = await _adapter.applyPlaybackRoute(
         generation,
         inputDeviceName: inputDeviceName,
         inputDeviceUID: inputDeviceUID,
         updateInputPreference: true,
       );
+      if (_disposed ||
+          _shutdownCancellation ||
+          !_foreground ||
+          !_mediaServicesAvailable ||
+          episode != _invalidationEpisode) {
+        return _localFailure(
+            AudioRouteIntentV2.playbackOnly, 'stale_generation');
+      }
+      return result;
     } catch (_) {
       return _localFailure(
         AudioRouteIntentV2.playbackOnly,
         'actual_state_unavailable',
       );
     } finally {
-      _applyInFlight = false;
+      _finishRouteApply();
       _schedulePendingDrain();
     }
   }
@@ -554,6 +646,9 @@ class AudioRouteCoordinatorV2 {
       );
     }
     if (preferredSampleRateHz < 0 ||
+        !_foreground ||
+        !_mediaServicesAvailable ||
+        _invalidationRecovery != null ||
         preferredBufferFrames <= 0 ||
         _state != AudioRouteCoordinatorStateV2.stable ||
         _interruptionActive ||
@@ -564,8 +659,9 @@ class AudioRouteCoordinatorV2 {
       return _localFailure(AudioRouteIntentV2.playbackOnly, 'route_unstable');
     }
 
-    _applyInFlight = true;
+    _beginRouteApply();
     final generation = _latestGeneration;
+    final episode = _invalidationEpisode;
     AudioRouteTransitionResultV2 result;
     try {
       result = await _adapter.applyPlaybackRoute(
@@ -580,12 +676,16 @@ class AudioRouteCoordinatorV2 {
         'actual_state_unavailable',
       );
     } finally {
-      _applyInFlight = false;
+      _finishRouteApply();
       _schedulePendingDrain();
     }
 
     if (_disposed) return result;
-    final stale = result.generation != generation ||
+    final stale = _shutdownCancellation ||
+        !_foreground ||
+        !_mediaServicesAvailable ||
+        episode != _invalidationEpisode ||
+        result.generation != generation ||
         result.diagnosticCode == 'stale_generation' ||
         _latestGeneration != generation;
     if (stale) {
@@ -599,100 +699,125 @@ class AudioRouteCoordinatorV2 {
     return result;
   }
 
-  /// Serializes a playback-only recovery behind an intent transition that was
-  /// invalidated by a native route event. A native stale-generation result may
-  /// be superseded once when its immutable snapshot proves that the native
-  /// route generation advanced during the owned recovery. Native recovery is
-  /// responsible for quiescing any incomplete route before returning stale.
-  Future<AudioRouteTransitionResultV2>
-      recoverPlaybackAfterIntentInvalidation() async {
+  /// One recovery owner. Foreground/Play may reconcile a missing interruption
+  /// end; only a successful native activation clears the interruption flag.
+  Future<AudioRouteTransitionResultV2> recoverPlaybackAfterIntentInvalidation({
+    bool reconcileInterruption = false,
+    bool force = false,
+    String trigger = 'nativeEvent',
+  }) async {
+    if (_disposed || !_started || _shutdownCancellation) {
+      return _localFailure(AudioRouteIntentV2.playbackOnly, 'coordinator_disposed');
+    }
     final existing = _invalidationRecovery;
     if (existing != null) return existing;
-    if (_completedInvalidationRecoveryGeneration == _latestGeneration &&
-        _completedInvalidationRecovery != null) {
+    if (!force &&
+        !reconcileInterruption &&
+        _completedInvalidationRecoveryGeneration == _latestGeneration &&
+        _completedInvalidationRecovery?.succeeded == true) {
       return _completedInvalidationRecovery!;
     }
-
-    final recovery = _runPlaybackRecoveryAfterIntentInvalidation();
+    // A fresh health failure invalidates an older success at this generation,
+    // even when no native route event was delivered.
+    _completedInvalidationRecovery = null;
+    _completedInvalidationRecoveryGeneration = null;
+    final recovery = _runPlaybackRecoveryAfterIntentInvalidation(
+        reconcileInterruption, trigger);
     _invalidationRecovery = recovery;
-    final result = await recovery;
-    if (identical(_invalidationRecovery, recovery)) {
-      _invalidationRecovery = null;
-      _completedInvalidationRecovery = result;
-      _completedInvalidationRecoveryGeneration = _latestGeneration;
+    try {
+      return await recovery;
+    } finally {
+      if (identical(_invalidationRecovery, recovery))
+        _invalidationRecovery = null;
+      _schedulePendingDrain();
     }
-    return result;
+  }
+
+  String? _recoveryDeferredCode(bool reconcileInterruption) {
+    if (_disposed || !_started || _shutdownCancellation)
+      return 'coordinator_disposed';
+    if (!_foreground) return 'recovery_deferred';
+    if (!_mediaServicesAvailable) return 'media_services_unavailable';
+    if (_interruptionActive && !reconcileInterruption)
+      return 'audio_interrupted';
+    return null;
   }
 
   Future<AudioRouteTransitionResultV2>
-      _runPlaybackRecoveryAfterIntentInvalidation() async {
-    var recoveryEpisode = _invalidationEpisode;
-    final interruptionEnded = _interruptionEndedCompletion;
-    if (_interruptionActive && interruptionEnded != null) {
-      await interruptionEnded.future;
+      _runPlaybackRecoveryAfterIntentInvalidation(
+    bool reconcileInterruption,
+    String trigger,
+  ) async {
+    AudioRouteTransitionResultV2? result;
+    final recoveryEpisode = _invalidationEpisode;
+    for (var attempt = 0; attempt <= recoveryRetryDelays.length; attempt++) {
+      var deferred = _recoveryDeferredCode(reconcileInterruption);
+      if (deferred != null)
+        return _localFailure(AudioRouteIntentV2.playbackOnly, deferred);
+      if (attempt > 0) {
+        final cancellation = Completer<void>();
+        _retryCancellation = cancellation;
+        final timer = Timer(recoveryRetryDelays[attempt - 1], () {
+          if (!cancellation.isCompleted) cancellation.complete();
+        });
+        await cancellation.future;
+        timer.cancel();
+        if (identical(_retryCancellation, cancellation))
+          _retryCancellation = null;
+      }
+      // Await the actual native operation, never a timeout wrapper which could
+      // admit another device mutation while the original still runs.
+      while (_applyCompletion != null || _intentTransitionCompletion != null) {
+        await (_applyCompletion ?? _intentTransitionCompletion)!.future;
+      }
+      deferred = _recoveryDeferredCode(reconcileInterruption);
+      if (_interruptionActive && recoveryEpisode != _invalidationEpisode) {
+        deferred = 'audio_interrupted';
+      }
+      if (deferred != null)
+        return _localFailure(AudioRouteIntentV2.playbackOnly, deferred);
+      _pending = null; // The newest generation owns the coalesced route facts.
+      _settlingTimer?.cancel();
+      _settlingTimer = null;
+      final generation = _latestGeneration;
+      const operation = AudioRouteIntentOperationV2.reconcilePlayback;
+      result = await transitionIntent(AudioRouteIntentV2.playbackOnly,
+          operation: operation);
+      deferred = _recoveryDeferredCode(reconcileInterruption);
+      if (deferred != null)
+        return _localFailure(AudioRouteIntentV2.playbackOnly, deferred);
+      final authoritativeGeneration =
+          result.snapshot.generation ?? _latestGeneration;
+      final nativeStale = allowRecoveryGenerationSupersession &&
+          result.diagnosticCode == 'stale_generation' &&
+          result.transitionId > 0 &&
+          authoritativeGeneration > generation;
+      if (nativeStale) {
+        if (authoritativeGeneration > _latestGeneration)
+          _latestGeneration = authoritativeGeneration;
+      }
+      onRecoveryAttempt?.call(trigger, attempt + 1, result);
+      if (result.succeeded) {
+        // Commit the cache before yielding; a following invalidation must not
+        // be overwritten by an older asynchronous completion.
+        _completedInvalidationRecovery = result;
+        _completedInvalidationRecoveryGeneration = result.generation;
+        return result;
+      }
+      if (!const {
+        'no_output',
+        'route_unstable',
+        'juce_reopen_failed',
+        'actual_state_unavailable',
+        'stale_generation'
+      }.contains(result.diagnosticCode)) return result;
     }
-    final activeTransition = _intentTransitionCompletion;
-    if (activeTransition != null) await activeTransition.future;
-    if (_disposed || !_started || _shutdownCancellation) {
-      return _localFailure(
-        AudioRouteIntentV2.playbackOnly,
-        'coordinator_disposed',
-      );
-    }
-    final attemptedGeneration = _latestGeneration;
-    var result = await transitionIntent(AudioRouteIntentV2.playbackOnly);
-    if (recoveryEpisode == _invalidationEpisode) {
-      final snapshotGeneration = result.snapshot.generation ?? 0;
-      final authoritativeGeneration = snapshotGeneration > _latestGeneration
-          ? snapshotGeneration
-          : _latestGeneration;
-      final canSupersedeNativeStalePreflight =
-          allowRecoveryGenerationSupersession &&
-              result.diagnosticCode == 'stale_generation' &&
-              result.transitionId > 0 &&
-              authoritativeGeneration > attemptedGeneration &&
-              !_disposed &&
-              _started &&
-              !_shutdownCancellation &&
-              !_interruptionActive &&
-              _pending == null;
-      if (!canSupersedeNativeStalePreflight) return result;
-
-      // Promote only the authoritative generation exposed by native/event
-      // facts, then replace that stale request once within the same
-      // invalidation episode. All other stale transitions remain rejected.
-      _latestGeneration = authoritativeGeneration;
-      result = await transitionIntent(AudioRouteIntentV2.playbackOnly);
-      return result;
-    }
-
-    // An interruption can begin while an older route restoration is already
-    // in flight. That stale transition belongs to the older episode. Wait for
-    // the new interruption to end, then perform its single playback recovery.
-    recoveryEpisode = _invalidationEpisode;
-    final supersedingInterruptionEnd = _interruptionEndedCompletion;
-    if (_interruptionActive && supersedingInterruptionEnd != null) {
-      await supersedingInterruptionEnd.future;
-    }
-    if (_disposed ||
-        !_started ||
-        _shutdownCancellation ||
-        recoveryEpisode != _invalidationEpisode) {
-      return _localFailure(
-        AudioRouteIntentV2.playbackOnly,
-        _shutdownCancellation ? 'coordinator_disposed' : 'stale_generation',
-      );
-    }
-    return transitionIntent(AudioRouteIntentV2.playbackOnly);
+    return result!;
   }
 
-  /// Releases an interruption waiter during editor shutdown without allowing
-  /// a late playback reopen to start.
   void cancelPendingRecoveryForShutdown() {
     _shutdownCancellation = true;
-    _interruptionActive = false;
-    final completion = _interruptionEndedCompletion;
-    if (completion != null && !completion.isCompleted) completion.complete();
+    _cancelRetryDelay();
   }
 
   AudioRouteTransitionResultV2 _localFailure(

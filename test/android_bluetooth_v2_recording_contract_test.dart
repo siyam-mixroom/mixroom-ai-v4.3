@@ -347,7 +347,7 @@ void main() {
         lessThan(background.indexOf('if (_v2AudioSessionInvalidated) return')),
       );
       expect(background, contains('_cleanupV2InterruptedAudio'));
-      expect(background, contains('_trackV2AudioSessionRecovery(cleanup)'));
+      expect(background, contains('_v2AudioSessionCleanupFuture = cleanup'));
       expect(
         background,
         isNot(contains('_recoverV2PlaybackAfterAudioSessionInvalidation')),
@@ -378,7 +378,7 @@ void main() {
         resume,
         contains('_refreshAudioRouteInfo(refreshNativeRoute: false)'),
       );
-      expect(resume, contains('final cleanup = _v2AudioSessionRecoveryFuture'));
+      expect(resume, contains('final cleanup = _v2AudioSessionCleanupFuture ?? _v2AudioSessionRecoveryFuture'));
       expect(resume, contains('if (cleanup != null) await cleanup'));
       expect(
         resume,
@@ -398,7 +398,7 @@ void main() {
       expect(claim, greaterThan(resume.indexOf('await cleanup')));
       expect(claim, lessThan(foregroundEpisode));
       expect(foregroundEpisode, lessThan(recovery));
-      expect(resume, contains('_trackV2AudioSessionRecovery(recovery)'));
+      expect(resume, contains('await _recoverV2PlaybackAfterAudioSessionInvalidation('));
       expect(resume, contains('successNotice: successNotice'));
 
       final recoveryStart = editor.indexOf(
@@ -409,32 +409,9 @@ void main() {
         recoveryStart,
       );
       final invalidationRecovery = editor.substring(recoveryStart, recoveryEnd);
-      expect(
-        '_shouldDeferAndroidV2RecoveryUntilForeground'
-            .allMatches(invalidationRecovery)
-            .length,
-        2,
-      );
-      expect(
-        invalidationRecovery.indexOf(
-          '_shouldDeferAndroidV2RecoveryUntilForeground',
-        ),
-        lessThan(
-          invalidationRecovery.indexOf(
-            'recoverPlaybackAfterIntentInvalidation()',
-          ),
-        ),
-      );
-      expect(
-        invalidationRecovery.lastIndexOf(
-          '_shouldDeferAndroidV2RecoveryUntilForeground',
-        ),
-        greaterThan(
-          invalidationRecovery.indexOf(
-            'recoverPlaybackAfterIntentInvalidation()',
-          ),
-        ),
-      );
+      expect(invalidationRecovery, contains('await _v2AudioSessionCleanupFuture'));
+      expect(invalidationRecovery, contains('recoverPlaybackAfterIntentInvalidation('));
+      expect(lifecycle, contains('setForeground(state == AppLifecycleState.resumed)'));
 
       final shutdownStart = editor.indexOf(
         'Future<void> _shutdownAudioEngineV2Aware()',
@@ -471,7 +448,7 @@ void main() {
       'String? _enterV2AudioSessionSafetyBoundary',
     );
     final safetyEnd = editor.indexOf(
-      '\n  void _trackV2AudioSessionRecovery',
+      '\n  Future<void> _cleanupV2InterruptedAudio',
       safetyStart,
     );
     final safety = editor.substring(safetyStart, safetyEnd);

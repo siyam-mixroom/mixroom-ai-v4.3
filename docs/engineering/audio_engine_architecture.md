@@ -2,7 +2,7 @@
 
 Owner: Audio Engineering  
 Status: Draft  
-Last reviewed: 2026-10-10
+Last reviewed: 2026-10-16
 Update trigger: Update this when playback, recording, plugin scanning,
 rendering/export, MIDI, routing, bundled native libraries, or JUCE build inputs
 change.
@@ -54,6 +54,29 @@ readback, and rollback paths. Slow local rendering or analysis may show
 progress, but chat cannot report success until native verification completes.
 The PRO-62 server-owned planner cutover changes only how semantic plans arrive;
 it does not change audio-engine APIs, execution ordering, or native build inputs.
+
+## Retained-session audio recovery (PRO-167)
+
+The editor's existing route coordinator serializes recovery with active route
+applies and intent transitions. It closes/reopens the device while retaining the
+native graph, project IDs, effects, automation, and paused transport position.
+Full engine shutdown remains an editor-exit or terminal-startup operation.
+
+Foreground, relevant native events, failed validation, and explicit Play share
+one recovery operation. The editor allows an initial attempt and two retries
+after 250 ms and 750 ms; each native attempt retains its two-second fresh-callback
+deadline. Background, exit, stale generation, and unavailable media services
+prevent readiness publication. Exhaustion leaves a paused, recoverable session;
+a later trigger starts a fresh operation. A pending Play survives recovery but
+a newer Pause, interruption, background transition, or exit cancels it.
+
+iOS reconciliation activates the output-only playback session before judging an
+initially empty route. It verifies the selected output, channels, clock, generation,
+and fresh callbacks. A missing interruption-end notification does not block this
+explicit reconciliation; foreground alone does not invent an interruption end.
+Capture cleanup and retained MIDI-note cleanup remain in the existing owner.
+Recording and monitoring require explicit re-enabling. No background-audio
+capability is added.
 
 ## Loop Playback
 

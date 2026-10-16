@@ -415,13 +415,12 @@ void main() {
       expect(readiness, contains('macIndependentInputRecording'));
       expect(
         readiness,
-        contains('coordinator?.intent == AudioRouteIntentV2.recording'),
+        contains('coordinator.intent == AudioRouteIntentV2.recording'),
       );
       expect(
         readiness,
         contains(
-          'macIndependentInputRecording ||\n'
-          '          await JuceAudioEngine.validatePlaybackV2()',
+          'macIndependentInputRecording ||',
         ),
       );
     },
@@ -654,7 +653,7 @@ void main() {
       editor,
       contains('Platform.isIOS || Platform.isAndroid || Platform.isMacOS'),
     );
-    expect(editor, contains('recoverPlaybackAfterIntentInvalidation()'));
+    expect(editor, contains('recoverPlaybackAfterIntentInvalidation('));
     expect(
       editor,
       contains('recoveryResult.snapshot.juce.outputDeviceName?.trim()'),
@@ -735,7 +734,7 @@ void main() {
       );
       expect(
         transition.indexOf('AudioRouteTransitionStatusV2.fallback'),
-        lessThan(transition.indexOf('_macV2OutputSelectionInFlight)')),
+        lessThan(transition.indexOf('if (Platform.isMacOS && _macV2OutputSelectionInFlight) return')),
         reason: 'a real fallback must remain visible',
       );
       expect(transition, contains('sameVisibleOutput'));
@@ -1330,7 +1329,7 @@ void main() {
     );
   });
 
-  test('native play reports admission and Mac performs one owned recovery', () {
+  test('native play reports admission and retries through shared recovery', () {
     final plugin = File(pluginPath).readAsStringSync();
     final bridge = File(bridgePath).readAsStringSync();
     final bridgeHeader = File(
@@ -1364,9 +1363,9 @@ void main() {
     expect(plugin, contains('result(@([JuceBridge playObjC]))'));
     expect(api, contains('return res ?? false;'));
     expect(resume, contains('var playStarted = await JuceAudioEngine.play()'));
-    expect(resume, contains('Platform.isMacOS'));
-    expect(resume, contains('AudioRouteIntentV2.playbackOnly'));
-    expect(resume, contains('acceptVerifiedAudioRouteTransitionV2'));
+    expect(resume, contains('await _recoverV2PlaybackAfterAudioSessionInvalidation('));
+    expect(resume, contains("trigger: 'playRejected'"));
+    expect(resume, isNot(contains('transitionIntent(')));
     expect(
       RegExp(
         r'playStarted = await JuceAudioEngine\.play\(\)',

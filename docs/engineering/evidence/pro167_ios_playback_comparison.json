@@ -1,0 +1,115 @@
+{
+  "scope": "Production native startup/clock decisions; simulated AVAudioSession and JUCE facts, no physical audio.",
+  "runs": {
+    "base": {
+      "exit_code": 1,
+      "source_sha256": "fcadbf102e21dc55e17976b0996a88b79384214be826e180c326c714a31e43d6",
+      "probe_sha256": "0a9a5950462cb84ce4df203c4bc32a7789ab3c355a150ba94a079c568f4b6b82",
+      "observations": [
+        {
+          "checks": 20,
+          "passed": false,
+          "scenario": "cold startup activates before rejecting an empty route"
+        },
+        {
+          "checks": 20,
+          "passed": false,
+          "scenario": "cold startup replaces a previous call profile"
+        },
+        {
+          "checks": 20,
+          "passed": false,
+          "scenario": "startup requires fresh callbacks"
+        },
+        {
+          "checks": 20,
+          "passed": true,
+          "scenario": "control: ordinary speaker startup"
+        },
+        {
+          "checks": 20,
+          "passed": false,
+          "scenario": "device open failure reports a retryable failure even when session activation succeeded"
+        },
+        {
+          "checks": 1,
+          "passed": false,
+          "scenario": "physical route invalidation accepts default device preferences"
+        },
+        {
+          "checks": 4,
+          "passed": true,
+          "scenario": "control: explicit valid/invalid preferences stay validated"
+        },
+        {
+          "checks": 200,
+          "passed": true,
+          "scenario": "control: native clock matrix follows actual device values"
+        },
+        {
+          "checks": 1800,
+          "passed": true,
+          "scenario": "control: missing callbacks, wrong route, and graph/clock failures reject readiness"
+        }
+      ]
+    },
+    "fixed": {
+      "exit_code": 0,
+      "source_sha256": "9c3f20b5ef6855dc38116e81ccefdac3cbd4741f1dc601c4462890c872011518",
+      "probe_sha256": "0a9a5950462cb84ce4df203c4bc32a7789ab3c355a150ba94a079c568f4b6b82",
+      "observations": [
+        {
+          "checks": 20,
+          "passed": true,
+          "scenario": "cold startup activates before rejecting an empty route"
+        },
+        {
+          "checks": 20,
+          "passed": true,
+          "scenario": "cold startup replaces a previous call profile"
+        },
+        {
+          "checks": 20,
+          "passed": true,
+          "scenario": "startup requires fresh callbacks"
+        },
+        {
+          "checks": 20,
+          "passed": true,
+          "scenario": "control: ordinary speaker startup"
+        },
+        {
+          "checks": 20,
+          "passed": true,
+          "scenario": "device open failure reports a retryable failure even when session activation succeeded"
+        },
+        {
+          "checks": 1,
+          "passed": true,
+          "scenario": "physical route invalidation accepts default device preferences"
+        },
+        {
+          "checks": 4,
+          "passed": true,
+          "scenario": "control: explicit valid/invalid preferences stay validated"
+        },
+        {
+          "checks": 200,
+          "passed": true,
+          "scenario": "control: native clock matrix follows actual device values"
+        },
+        {
+          "checks": 1800,
+          "passed": true,
+          "scenario": "control: missing callbacks, wrong route, and graph/clock failures reject readiness"
+        }
+      ]
+    }
+  },
+  "base_commit": "04d19c36f521c3cc9bd17ae18b361fb9694074a7",
+  "summary": {
+    "base_failures_reproduced": 5,
+    "fixed_scenarios_passed": 9,
+    "controls_passed_on_both": 4
+  }
+}

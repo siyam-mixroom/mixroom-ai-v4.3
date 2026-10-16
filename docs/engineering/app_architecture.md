@@ -93,6 +93,14 @@ Entry points:
 The editor owns timeline UX, clip and row editing, import/export entry points,
 AI-assisted production workflows, and most user-facing audio production state.
 
+PRO-167 keeps recoverable audio failures within the existing editor, route
+coordinator, and native lifecycle queue. Backgrounding pauses transport and
+capture; return or Play restores the device without rebuilding the live project.
+Pending AI flows retain their request and transaction state within this editor
+session and wait for foreground/audio readiness at safe execution boundaries.
+Stop, access loss, and editor exit still cancel work. See the
+[recovery analysis](pro167_audio_lock_screen_analysis.md) for evidence and limits.
+
 ### Account And Auth
 
 Entry points:

@@ -50,6 +50,25 @@ Backend support for V1 and V2 must be deployed before an application release
 starts sending V2. V1 remains enabled until the installed V1 population has
 been intentionally retired; V2 never silently falls back to V1.
 
+## Retained-session suspension amendment (2026-10-16, PRO-167)
+
+Suspension retains the active flow, original logical request ID/body, planning
+digest, and any completed response. Return consumes a retained response first;
+otherwise the planner resumes the same request using opt-in backend replay.
+Authenticated user/project/request scope and a validated payload hash identify a
+claim in the existing conversation-state table before usage reservation or a
+provider call. Completed duplicates return the saved response; executing claims
+return bounded pending responses. Mismatched or expired ambiguous executions
+fail closed instead of executing twice. Legacy requests without the header keep
+their existing behavior. Replay support must deploy before this client.
+
+The existing executor waits for foreground and audio readiness at safe action
+boundaries and before readback. Mutation receipts are captured before waiting;
+completed actions are not replayed and the transaction is not restarted.
+Digest/access validation, cancellation, rollback, and Undo authority remain in
+the client. This adds neither a second planner nor a background job system;
+process-death recovery remains outside retained-session resume.
+
 ## Server-owned contract amendment (2026-08-29)
 
 Backend contract v3 is the sole source of truth for V3 system instructions,

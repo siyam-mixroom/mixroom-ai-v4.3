@@ -119,10 +119,8 @@ void main() {
   test('reachable notices use product language', () {
     expect(editor, isNot(contains('Bluetooth 2.0')));
     expect(editor, isNot(contains('Bluetooth 2.0 checkpoint')));
-    expect(
-      editor,
-      contains('Audio output could not be restored. Reopen the audio editor.'),
-    );
+    expect(editor, isNot(contains('Reopen the audio editor')));
+    expect(editor, contains('Audio is temporarily unavailable. Please try again.'));
     expect(
       editor,
       contains(

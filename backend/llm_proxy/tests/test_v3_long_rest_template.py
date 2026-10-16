@@ -25,13 +25,16 @@ class V3LongRestTemplateTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.template = TEMPLATE_PATH.read_text(encoding="utf-8")
 
-    def test_released_http_api_resources_remain_byte_identical(self) -> None:
+    def test_released_http_api_resources_only_add_replay_cors_header(self) -> None:
         expected = {
             "LlmApi": "22f9bce83c6cdafdf3553a5ff4d7fda1c7e320a5102c74e8fc3eb2a3b4c5aa7e",
             "ProxyResponsesFunction": "e10ec0ec84d2d6430bd13a9f319582298a94587cba3a0c6f30a3cfc6a8880c6d",
         }
         for logical_id, expected_hash in expected.items():
             block = _resource_block(self.template, logical_id)
+            if logical_id == "LlmApi":
+                self.assertEqual(block.count("          - Idempotency-Key\n"), 1)
+                block = block.replace("          - Idempotency-Key\n", "")
             self.assertEqual(
                 hashlib.sha256(block.encode("utf-8")).hexdigest(),
                 expected_hash,

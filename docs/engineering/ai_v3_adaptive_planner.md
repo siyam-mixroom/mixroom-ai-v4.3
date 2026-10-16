@@ -2,13 +2,23 @@
 
 Owner: AI Engineering
 Status: Accepted design; adaptive domain capabilities remain shadow-only
-Last reviewed: 2026-10-13
+Last reviewed: 2026-10-16
 
 This is the decision-complete implementation specification for the scalable V3
 planner described by [ADR 0002](adr/0002-ai-v3-architecture.md). The current
 54-command one-shot planner is the user-visible production baseline. Shared
 capability slices update both planner surfaces through one canonical contract;
 adaptive activation remains gated by the evaluations in this document.
+
+## Suspension recovery scope (PRO-167)
+
+Retained-session recovery changes the shipped one-shot planner's transport and
+execution lifecycle only. It retains the original request/response, uses opt-in
+backend replay for lost responses, and waits for foreground/audio readiness at
+existing transaction boundaries. It adds no adaptive activation, retrieval round,
+command variant, or semantic retry. See the
+[ADR amendment](adr/0002-ai-v3-architecture.md#retained-session-suspension-amendment-2026-10-16-pro-167)
+and [regression evidence](pro167_audio_recovery_comparison.md).
 
 ## Objective and evidence
 

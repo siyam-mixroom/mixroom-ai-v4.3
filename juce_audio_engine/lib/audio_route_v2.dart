@@ -34,6 +34,7 @@ enum AudioRouteIntentOperationV2 {
   standard,
   systemSelectedRecording,
   systemSelectedMonitoring,
+  reconcilePlayback,
 }
 
 enum AudioRouteCoordinatorStateV2 {

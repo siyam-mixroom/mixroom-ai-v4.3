@@ -59,10 +59,12 @@ void main() {
     required Map<String, dynamic> current,
     bool startupSuccess = true,
     String diagnosticCode = 'ok',
+    String callbackResult = 'ok',
   }) {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (MethodCall methodCall) async {
       calls.add(methodCall);
+      if (methodCall.method == 'validatePlaybackV2') return callbackResult;
       if (methodCall.method == 'initialisePlaybackV2') {
         return <String, dynamic>{
           'success': startupSuccess,
@@ -373,8 +375,28 @@ void main() {
     );
 
     expect(ready, isTrue);
-    expect(calls, hasLength(1));
-    expect(calls.single.method, 'getAudioRouteSnapshotV2');
+    expect(calls.map((call) => call.method),
+        ['getAudioRouteSnapshotV2', 'validatePlaybackV2']);
+  });
+
+  test('PRO-167 healthy iOS snapshot still requires fresh native callbacks',
+      () async {
+    useIOSRouteSnapshots(
+        startup: _v2Snapshot(),
+        current: _v2Snapshot(),
+        callbackResult: 'actual_state_unavailable');
+    expect(
+        (await JuceAudioEngine.initialisePlaybackV2(
+                platformOverride: TargetPlatform.iOS))
+            .success,
+        isTrue);
+    calls.clear();
+    expect(
+        await JuceAudioEngine.validatePlaybackV2(
+            platformOverride: TargetPlatform.iOS),
+        isFalse);
+    expect(calls.map((call) => call.method),
+        ['getAudioRouteSnapshotV2', 'validatePlaybackV2']);
   });
 
   test('iOS V2 readiness rejects a non-playback session', () async {

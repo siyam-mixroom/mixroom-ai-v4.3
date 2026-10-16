@@ -1,0 +1,18 @@
+{
+  "scope": "Production macOS JuceEngine reopen/graph/callback/export code with a simulated output device; no physical iOS lock, calls, Siri, or speaker audibility.",
+  "outcomes": {
+    "cycles": 20,
+    "injectedFailedOpens": 5,
+    "retainedGraphNodes": 11,
+    "minimumAudioOnlyEnergy": 43.528774345199416,
+    "minimumMidiOnlyEnergy": 37.05571315507868,
+    "exportFrames": 88200,
+    "exportPeak": 0.371734619140625
+  },
+  "source_sha256": {
+    "juce_audio_engine/ios/Classes/JuceEngine.cpp": "af25292d7c418d4158066dc0ffbccb0fdf9bbb6fe45709f8c25d407f44f1ce81",
+    "juce_audio_engine/ios/Classes/JuceEngine.h": "65b9a163a1eaf05f17434916c80737fcf99329a8826df1b61baf314a85093a2d",
+    "juce_audio_engine/native/tests/audio_recovery_project_test.cpp": "21ffb2cdc7318c83e5d99c319dd6dabb95461062a2defcc840767e30244d3867"
+  },
+  "native_library_sha256": "c7299d3247051b560b9b34539f3c9ec81ca331c47672ea36c613996ec01a6207"
+}

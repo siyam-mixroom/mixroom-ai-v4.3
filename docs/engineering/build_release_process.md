@@ -191,6 +191,25 @@ compatibility. A client build with `AI_V3_PRIMARY_ENABLED=false` keeps the
 existing V1 route; the app never silently retries an individual failed V3
 request through V1.
 
+### PRO-167 replay deployment order
+
+Deploy the opt-in V3 `Idempotency-Key` replay support before distributing the
+client that automatically resumes suspended requests. The existing conversation
+state table stores namespaced replay records with a 24-hour `expires_at` TTL;
+legacy conversation mappings have no expiry field. Keep existing deployed API,
+table identities, compatibility flags, and request deadlines intact.
+
+Before release, verify no-header V1/V2 compatibility, duplicate and concurrent
+replay, pending `Retry-After`, payload mismatch, and single usage/provider
+accounting. Backend rollback after client rollout must retain replay support and
+its records; returning to a backend that ignores the header is unsafe for those
+clients. No deployment is performed by the local PRO-167 verification.
+
+Automated recovery evidence and the outstanding physical iPhone gates are in
+[the ticket analysis](pro167_audio_lock_screen_analysis.md). Local tests and iOS
+builds do not establish audible lock/unlock, call/Siri, or affected-iPhone-X
+acceptance. Do not mark the ticket resolved on automated evidence alone.
+
 ## Default sharing builds (current)
 
 Normal `flutter run`, `flutter build macos`, `flutter build ipa`, and

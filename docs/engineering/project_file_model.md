@@ -77,6 +77,17 @@ PRO-62 moves V3 semantic planning to the backend but preserves client-side
 project-context collection and the existing persistence and Undo boundaries.
 No project-file field or migration is introduced by that cutover.
 
+## Live project recovery (PRO-167)
+
+Temporary audio-device failures retain the hydrated project and unsaved editor
+state. Recovery recreates the device, preserving native row/clip IDs, instruments,
+row/master effects, automation, loop settings, and the paused playhead. It does
+not reload a saved project or replace Undo history. The native regression fixture
+checks retained graph identity and non-silent audio, MIDI, and export across
+repeated reopen cycles. See [comparison evidence](pro167_audio_recovery_comparison.md).
+Project formats and persistence migrations are unchanged. Recovery after process
+termination continues to use the existing saved-project restoration path.
+
 ## Export Interaction
 
 Export is both an engine concern and a project/file concern. The engine renders.

@@ -338,6 +338,9 @@ Resources:
     UpdateReplacePolicy: Retain
     Properties:
       TableName: !Sub mixroom-openai-conversation-state-${StageName}
+      TimeToLiveSpecification:
+        AttributeName: expires_at
+        Enabled: true
       BillingMode: PAY_PER_REQUEST
       DeletionProtectionEnabled: true
       PointInTimeRecoverySpecification:
@@ -374,6 +377,7 @@ Resources:
         AllowOrigins:
           - '*'
         AllowHeaders:
+          - Idempotency-Key
           - Content-Type
           - Authorization
         AllowMethods:
@@ -482,7 +486,7 @@ Resources:
           ThrottlingRateLimit: !Ref V3LongApiThrottleRateLimit
       Cors:
         AllowMethods: "'POST,OPTIONS'"
-        AllowHeaders: "'Content-Type,Authorization'"
+        AllowHeaders: "'Content-Type,Authorization,Idempotency-Key'"
         AllowOrigin: "'*'"
       DefinitionBody:
         swagger: '2.0'

@@ -2,10 +2,10 @@ const Set<String> kTransientAudioStartupCodes = {
   'route_unstable',
   'actual_state_unavailable',
   'juce_open_failed',
+  'no_output',
 };
 
 const Set<String> kTerminalAudioStartupCodes = {
-  'no_output',
   'bluetooth_duplex_forbidden',
   'implementation_conflict',
   'input_open',

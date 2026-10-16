@@ -2,7 +2,7 @@
 
 Owner: AI Engineering
 Status: Complete source audit; execution evidence remains capability-specific
-Last reviewed: 2026-10-13
+Last reviewed: 2026-10-16
 
 The machine-readable authority is
 [`tool/ai_v3_eval/v3_capabilities.yaml`](../../tool/ai_v3_eval/v3_capabilities.yaml).
@@ -233,8 +233,15 @@ capability.
 | Compound ordering | Implemented, including create-then-insert and edit-then-mix | One local transaction with transaction-local IDs |
 | Asynchronous/file work | Handler-specific and only partially atomic | Staged jobs with explicit state and compensating cleanup |
 | Undo/rollback/readback | Exists per handler but is not universal in V1 | Required for every local V3 command slice |
+| Lock/suspension recovery (PRO-167) | Retains the same flow/request/response in a live editor session | Foreground/audio gates at safe transaction boundaries; capture receipts before waiting and never replay completed edits |
+| Response replay (PRO-167) | Opt-in authenticated V3 request replay; no-header legacy behavior unchanged | Claim before usage/provider work; return saved results or bounded pending status; reject mismatched or ambiguous claims |
 | Observability | Captures model/tokens/cost/latency/fallback/actions where enabled | Preserve and add expected-versus-observed receipts |
 | Legacy aliases | Duplicated across Python, `CloudLlmService`, `AssistantActionUtils`, and `AudioEditor`; automation `create` has conflicting meanings across layers | Do not reproduce in PlanV3 |
+
+PRO-167 adds no DAW command or planner capability. Its
+[automated comparison](pro167_audio_recovery_comparison.md) covers suspension,
+transaction receipts, replay, and accounting; physical iPhone audibility remains
+a separate acceptance gate.
 
 ## Capture evidence
 

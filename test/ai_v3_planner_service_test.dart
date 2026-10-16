@@ -15,20 +15,20 @@ AiV3CoreContext _context({
   int libraryAssetCountIncluded = 0,
   int libraryAssetCountOmitted = 0,
 }) => AiV3CoreContext(
-      profile: AiV3ContextProfile.essential,
-      stateDigest: 'digest-1',
+  profile: AiV3ContextProfile.essential,
+  stateDigest: 'digest-1',
   libraryAssetCountTotal: libraryAssetCountTotal,
   libraryAssetCountIncluded: libraryAssetCountIncluded,
   libraryAssetCountOmitted: libraryAssetCountOmitted,
-      data: <String, dynamic>{
-        'schema_version': 'core_context_v3_prototype_1',
-        'original_request': 'duplicate must be removed',
-        'conversation': conversation,
-        'project': <String, dynamic>{'project_id': 'project-1', 'bpm': 120},
-        'rows': const <Object>[],
-        'clips': const <Object>[],
-      },
-    );
+  data: <String, dynamic>{
+    'schema_version': 'core_context_v3_prototype_1',
+    'original_request': 'duplicate must be removed',
+    'conversation': conversation,
+    'project': <String, dynamic>{'project_id': 'project-1', 'bpm': 120},
+    'rows': const <Object>[],
+    'clips': const <Object>[],
+  },
+);
 
 Map<String, dynamic> _respondPlan() => <String, dynamic>{
   'schema_version': aiV3PlanVersion,
@@ -62,6 +62,7 @@ AiV3PlannerService _service(
   bool resourceRefsEnabled = false,
   Duration timeout = const Duration(seconds: 2),
   AiV3PlannerDiagnosticCallback? onDiagnostic,
+  AiV3RequestLifecycle Function()? requestLifecycle,
 }) => AiV3PlannerService(
   proxyApiBaseUrl: 'https://proxy.example/',
   proxyPath: 'v1/llm/v3/responses',
@@ -71,10 +72,242 @@ AiV3PlannerService _service(
   resourceRefsEnabled: resourceRefsEnabled,
   requestTimeout: timeout,
   onDiagnostic: onDiagnostic,
+  requestLifecycle: requestLifecycle,
   httpClient: client,
 );
 
 void main() {
+  testWidgets(
+    'PRO-167 ten-minute suspension replays a lost response without a timeout failure',
+    (tester) async {
+      final resume = Completer<void>();
+      final lostResponse = Completer<http.Response>();
+      final requests = <http.Request>[];
+      var epoch = 0;
+      var background = false;
+      var completions = 0;
+      Object? failure;
+      final service = _service(
+        MockClient((request) async {
+          requests.add(request);
+          if (requests.length == 1) {
+            background = true;
+            epoch++;
+            return lostResponse.future;
+          }
+          return http.Response(
+            jsonEncode(_serverResponse(_respondPlan())),
+            200,
+          );
+        }),
+        requestLifecycle: () => AiV3RequestLifecycle(
+          waitUntilForeground: () =>
+              background ? resume.future : Future.value(),
+          suspensionEpoch: () => epoch,
+        ),
+      );
+      final plan = service.plan(
+        context: _context(),
+        originalRequest: 'tempo?',
+        promptTraceId: 'ten-minute-lock',
+      );
+      plan.then(
+        (_) {
+          completions++;
+        },
+        onError: (Object error) {
+          failure = error;
+        },
+      );
+      await tester.pump();
+      expect(requests, hasLength(1));
+      await tester.pump(const Duration(minutes: 10));
+      expect(completions, 0);
+      expect(failure, isNull);
+      expect(requests, hasLength(1));
+      background = false;
+      resume.complete();
+      await tester.pump();
+      expect((await plan).plan.userMessage, isNotEmpty);
+      expect(completions, 1);
+      expect(failure, isNull);
+      expect(requests, hasLength(2));
+      expect(requests.map((request) => request.body).toSet(), hasLength(1));
+      expect(
+        requests.map((request) => request.headers['Idempotency-Key']).toSet(),
+        {'ten-minute-lock'},
+      );
+      // A late original reply must not publish a second result or issue a POST.
+      lostResponse.complete(
+        http.Response(jsonEncode(_serverResponse(_respondPlan())), 200),
+      );
+      await tester.pump();
+      expect(requests, hasLength(2));
+      expect(completions, 1);
+    },
+  );
+
+  test(
+    'PRO-167 response arriving in background is retained until foreground',
+    () async {
+      final foreground = Completer<void>();
+      var epoch = 0;
+      var calls = 0;
+      var finished = false;
+      final service = _service(
+        MockClient((request) async {
+          calls++;
+          epoch++;
+          expect(request.headers['Idempotency-Key'], 'request-167');
+          return http.Response(
+            jsonEncode(_serverResponse(_respondPlan())),
+            200,
+          );
+        }),
+        requestLifecycle: () => AiV3RequestLifecycle(
+          waitUntilForeground: () =>
+              epoch == 0 ? Future.value() : foreground.future,
+          suspensionEpoch: () => epoch,
+        ),
+      );
+      final request =
+          service.plan(
+            context: _context(),
+            originalRequest: 'tempo?',
+            promptTraceId: 'request-167',
+          )..then((_) {
+            finished = true;
+          });
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(finished, isFalse);
+      foreground.complete();
+      expect((await request).plan.userMessage, isNotEmpty);
+      expect(calls, 1);
+    },
+  );
+
+  test('PRO-167 a lost response reuses the logical request without duplicating messages', () async {
+    final foreground = Completer<void>();
+    var epoch = 0;
+    final requests = <http.Request>[];
+    final service = _service(
+      MockClient((request) async {
+        requests.add(request);
+        if (requests.length == 1) {
+          epoch++;
+          throw http.ClientException('suspended');
+        }
+        return http.Response(jsonEncode(_serverResponse(_respondPlan())), 200);
+      }),
+      requestLifecycle: () => AiV3RequestLifecycle(
+        waitUntilForeground: () =>
+            epoch == 0 ? Future.value() : foreground.future,
+        suspensionEpoch: () => epoch,
+      ),
+    );
+    final request = service.plan(
+      context: _context(),
+      originalRequest: 'tempo?',
+      promptTraceId: 'request-167',
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    expect(requests, hasLength(1));
+    foreground.complete();
+    await request;
+    expect(requests, hasLength(2));
+    expect(requests[1].body, requests[0].body);
+    expect(
+      requests[1].headers['Idempotency-Key'],
+      requests[0].headers['Idempotency-Key'],
+    );
+  });
+
+  test('PRO-167 an ordinary foreground network failure is not automatically replayed', () async {
+    var calls = 0;
+    final service = _service(
+      MockClient((request) async {
+        calls++;
+        throw http.ClientException('offline');
+      }),
+    );
+    await expectLater(
+      service.plan(
+        context: _context(),
+        originalRequest: 'tempo?',
+        promptTraceId: 'request-167',
+      ),
+      throwsA(isA<AiV3PlannerException>()),
+    );
+    expect(calls, 1);
+  });
+
+  test('PRO-167 pending retrieval survives repeated suspensions with one request key', () async {
+    var epoch = 0;
+    final requests = <http.Request>[];
+    final service = _service(
+      MockClient((request) async {
+        requests.add(request);
+        if (requests.length == 1)
+          return http.Response('{}', 202, headers: {'Retry-After': '2'});
+        if (requests.length < 4) {
+          epoch++;
+          throw http.ClientException('suspended');
+        }
+        return http.Response(jsonEncode(_serverResponse(_respondPlan())), 200);
+      }),
+      timeout: const Duration(seconds: 10),
+      requestLifecycle: () => AiV3RequestLifecycle(
+        waitUntilForeground: () async {},
+        suspensionEpoch: () => epoch,
+      ),
+    );
+    await service.plan(
+      context: _context(),
+      originalRequest: 'tempo?',
+      promptTraceId: 'request-167',
+    );
+    expect(requests, hasLength(4));
+    expect(requests.map((r) => r.body).toSet(), hasLength(1));
+    expect(requests.map((r) => r.headers['Idempotency-Key']).toSet(), {
+      'request-167',
+    });
+  });
+
+  test('PRO-167 cancellation during suspension prevents replay', () async {
+    final foreground = Completer<void>();
+    var epoch = 0;
+    var calls = 0;
+    final service = _service(
+      MockClient((request) async {
+        calls++;
+        epoch++;
+        throw http.ClientException('suspended');
+      }),
+      requestLifecycle: () => AiV3RequestLifecycle(
+        waitUntilForeground: () async {
+          if (epoch > 0) {
+            await foreground.future;
+            throw StateError('cancelled');
+          }
+        },
+        suspensionEpoch: () => epoch,
+      ),
+    );
+    final request = service.plan(
+      context: _context(),
+      originalRequest: 'tempo?',
+      promptTraceId: 'request-167',
+    );
+    final expectation = expectLater(
+      request,
+      throwsA(isA<AiV3PlannerException>()),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    foreground.complete();
+    await expectation;
+    expect(calls, 1);
+  });
+
   test(
     'emits privacy-safe lifecycle diagnostics with the prompt trace',
     () async {

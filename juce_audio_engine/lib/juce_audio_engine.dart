@@ -823,13 +823,21 @@ class JuceAudioEngine {
     final expected = startup.outputs.single;
     final actual = current.outputs.single;
     if (platform == TargetPlatform.iOS) {
-      return expected.uid.isNotEmpty &&
+      final identityMatches = expected.uid.isNotEmpty &&
           actual.uid.isNotEmpty &&
           expected.nativePortType.isNotEmpty &&
           actual.nativePortType.isNotEmpty &&
           expected.uid == actual.uid &&
           expected.nativePortType == actual.nativePortType &&
           expected.normalizedKind == actual.normalizedKind;
+      if (!identityMatches || expectedInputChannels > 0) return identityMatches;
+      try {
+        return await _ch.invokeMethod<String>('validatePlaybackV2') == 'ok';
+      } on MissingPluginException {
+        return false;
+      } on PlatformException {
+        return false;
+      }
     }
     if (expected.uid.isNotEmpty && actual.uid.isNotEmpty) {
       return expected.uid == actual.uid;

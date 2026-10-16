@@ -2,7 +2,7 @@
 
 Owner: Engineering  
 Status: Draft  
-Last reviewed: 2026-10-10
+Last reviewed: 2026-10-16
 Update trigger: Update this when method-channel names, payloads, event payloads,
 platform implementations, or native social/auth bridge behavior changes.
 
@@ -36,6 +36,22 @@ then reacquire the existing graph guards for cleanup. `shutdownEngine` channel
 names, arguments, results and platform dispatch remain unchanged. The native
 Projects journeys now await and record actual shutdown after returning from
 the DAW; see [Audio engine architecture](audio_engine_architecture.md).
+
+## iOS playback reconciliation (PRO-167)
+
+The existing V2 intent transition accepts `reconcilePlayback`. This output-only
+transition may activate an interrupted session or initially unobservable route;
+success still requires the resulting route and fresh callback proof. Only a
+successful current-generation reconciliation clears the coordinator's logical
+interruption flag. Background notifications synchronously prevent queued reopen
+work. Media-services lost/reset events use the existing route event owner.
+
+`validatePlaybackV2` is an iOS health check on the same native lifecycle queue.
+It verifies the current generation, output-only channels, device/graph/session
+clock agreement, and callback progress within two seconds. Dart does not abandon
+native mutation work through a shorter timeout. Other platforms retain their
+existing playback-validation bridge. Successful readiness is cached only for
+the matching recovery episode/generation; failed validation invalidates it.
 
 ## Transport Loop Region
 

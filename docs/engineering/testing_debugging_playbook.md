@@ -482,6 +482,25 @@ guard, copy engine handoff and bounded scrolling inspection fix these at their
 existing boundaries. No editor exception is suppressed and no native audio is
 mocked to obtain a pass.
 
+## PRO-167 audio and AI suspension verification
+
+[The before/after comparison](pro167_audio_recovery_comparison.md) records the
+pinned baseline, production-source probes, assertions, and machine-readable
+evidence. Run `tool/test_pro167_audio_recovery_comparison.py` for coordinator and
+Dart health-check reproductions, `tool/test_pro167_ios_playback.py` for the
+Foundation-hosted iOS startup/readiness probes, and
+`tool/test_audio_recovery_project.py` for the native project-retention fixture.
+These use simulated devices; they do not prove physical output audibility.
+
+Client regression coverage includes missing/reordered interruption events,
+overlapping route applies, retry exhaustion followed by recovery, Play/Pause
+authority, retained AI responses, and suspension between mutation and receipt.
+Backend tests cover opt-in replay and released-client behavior without the
+header. Existing route, capture, monitoring, graph, and transaction checks remain
+required. [The analysis](pro167_audio_lock_screen_analysis.md) records successful
+focused checks, known full-suite failures, build results, and physical acceptance
+still outstanding. Keep those limits separate from automated pass counts.
+
 ## Audio Debugging
 
 When debugging audio, identify which layer failed:

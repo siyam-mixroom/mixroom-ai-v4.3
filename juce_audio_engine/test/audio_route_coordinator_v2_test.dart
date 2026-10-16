@@ -176,6 +176,312 @@ class _FakeAdapter implements AudioRouteAdapterV2 {
 Future<void> _flush() => Future<void>.delayed(Duration.zero);
 
 void main() {
+  for (final missingEnd in [false, true]) {
+    test(
+        'PRO-167 twenty suspension cycles with ${missingEnd ? 'missing' : 'delivered'} interruption ends',
+        () async {
+      final adapter = _FakeAdapter();
+      final attempts = <AudioRouteTransitionResultV2>[];
+      final coordinator = AudioRouteCoordinatorV2(
+        adapter: adapter,
+        settlingDelay: Duration.zero,
+        recoveryRetryDelays: const [Duration.zero, Duration.zero],
+        onRecoveryAttempt: (_, __, result) {
+          attempts.add(result);
+          // Each cycle's first native proof fails; the retry sees healthy
+          // hardware at the very same generation.
+          if (!result.succeeded) adapter.intentResultsByGeneration.clear();
+        },
+      );
+      addTearDown(coordinator.dispose);
+      await coordinator.start();
+      var generation = 0;
+      for (var cycle = 0; cycle < 20; cycle++) {
+        final before = adapter.appliedIntents.length;
+        coordinator.setForeground(false);
+        adapter.controller
+            .add(_event(++generation, 'old', cause: 'audioInterruptionBegan'));
+        adapter.controller
+            .add(_event(++generation, 'old', cause: 'audioInterruptionBegan'));
+        // Route changes while locked, then a reordered older notification.
+        final route = ['speaker', 'bluetooth', 'wired'][cycle % 3];
+        adapter.controller.add(_event(++generation, route));
+        adapter.controller.add(_event(generation - 1, 'stale'));
+        if (!missingEnd) {
+          adapter.controller.add(
+              _event(++generation, route, cause: 'audioInterruptionEnded'));
+          adapter.controller.add(
+              _event(++generation, route, cause: 'audioInterruptionEnded'));
+        }
+        await _flush();
+        expect(
+            (await coordinator.recoverPlaybackAfterIntentInvalidation(
+                    reconcileInterruption: true))
+                .diagnosticCode,
+            'recovery_deferred');
+        expect(adapter.appliedIntents.length, before);
+
+        final proof = Completer<AudioRouteTransitionResultV2>();
+        adapter.intentResultsByGeneration[generation] = proof.future;
+        coordinator.setForeground(true);
+        final joined = List.generate(
+            20,
+            (_) => coordinator.recoverPlaybackAfterIntentInvalidation(
+                reconcileInterruption: true,
+                force: true,
+                trigger: 'foreground'));
+        await _flush();
+        expect(adapter.appliedIntents.length, before + 1);
+        expect(coordinator.state, isNot(AudioRouteCoordinatorStateV2.stable));
+        proof.complete(_result(generation,
+            status: AudioRouteTransitionStatusV2.failure,
+            code: 'actual_state_unavailable'));
+        final results = await Future.wait(joined);
+        expect(
+            results.every((result) =>
+                result.succeeded && result.generation == generation),
+            isTrue);
+        expect(adapter.appliedIntents.length, before + 2);
+        expect(adapter.appliedIntentGenerations.sublist(before),
+            [generation, generation]);
+        expect(coordinator.state, AudioRouteCoordinatorStateV2.stable);
+        expect(coordinator.intent, AudioRouteIntentV2.playbackOnly);
+        expect(adapter.startCount, 1);
+        expect(adapter.stopCount, 0);
+        // A delayed duplicate end must not invalidate verified recovery.
+        adapter.controller
+            .add(_event(++generation, route, cause: 'audioInterruptionEnded'));
+        await _flush();
+        expect(coordinator.state, AudioRouteCoordinatorStateV2.stable);
+        expect(adapter.appliedIntents.length, before + 2);
+      }
+      expect(attempts, hasLength(40));
+      expect(attempts.where((result) => result.succeeded), hasLength(20));
+      expect(adapter.appliedGenerations, isEmpty);
+    });
+  }
+
+  test('PRO-167 missing end defers and foreground reconciles without an event',
+      () async {
+    final adapter = _FakeAdapter();
+    final coordinator = AudioRouteCoordinatorV2(adapter: adapter);
+    await coordinator.start();
+    adapter.controller
+        .add(_event(1, 'speaker', cause: 'audioInterruptionBegan'));
+    await _flush();
+    final deferred = await coordinator.recoverPlaybackAfterIntentInvalidation();
+    expect(deferred.diagnosticCode, 'audio_interrupted');
+    expect(adapter.appliedIntents, isEmpty);
+    final recovered = await coordinator.recoverPlaybackAfterIntentInvalidation(
+        reconcileInterruption: true);
+    expect(recovered.succeeded, isTrue);
+    expect(adapter.appliedOperations.single,
+        AudioRouteIntentOperationV2.reconcilePlayback);
+    await coordinator.dispose();
+  });
+
+  test('PRO-167 failed recovery is not cached at the same generation',
+      () async {
+    final adapter = _FakeAdapter();
+    final coordinator = AudioRouteCoordinatorV2(adapter: adapter);
+    await coordinator.start();
+    adapter.intentResults[AudioRouteIntentV2.playbackOnly] =
+        Future.value(_result(0, status: AudioRouteTransitionStatusV2.failure));
+    expect(
+        (await coordinator.recoverPlaybackAfterIntentInvalidation()).succeeded,
+        isFalse);
+    adapter.intentResults.clear();
+    expect(
+        (await coordinator.recoverPlaybackAfterIntentInvalidation()).succeeded,
+        isTrue);
+    expect(adapter.appliedIntents, hasLength(2));
+    await coordinator.dispose();
+  });
+
+  test('PRO-167 recovery awaits a playback route apply', () async {
+    final adapter = _FakeAdapter();
+    final applying = Completer<AudioRouteTransitionResultV2>();
+    adapter.results[1] = applying.future;
+    final coordinator =
+        AudioRouteCoordinatorV2(adapter: adapter, settlingDelay: Duration.zero);
+    await coordinator.start();
+    adapter.controller.add(_event(1, 'speaker'));
+    await _flush();
+    await _flush();
+    coordinator.beginLocalInvalidationEpisode();
+    final recovery = coordinator.recoverPlaybackAfterIntentInvalidation();
+    await _flush();
+    expect(adapter.appliedIntents, isEmpty);
+    applying.complete(_result(1));
+    expect((await recovery).succeeded, isTrue);
+    expect(adapter.appliedIntents, hasLength(1));
+    await coordinator.dispose();
+  });
+
+  test('PRO-167 retries are bounded and background cancellation releases delay',
+      () async {
+    final adapter = _FakeAdapter();
+    adapter.intentResults[AudioRouteIntentV2.playbackOnly] = Future.value(
+        _result(0,
+            status: AudioRouteTransitionStatusV2.failure,
+            code: 'actual_state_unavailable'));
+    final coordinator = AudioRouteCoordinatorV2(
+        adapter: adapter,
+        recoveryRetryDelays: const [Duration.zero, Duration.zero]);
+    await coordinator.start();
+    expect(
+        (await coordinator.recoverPlaybackAfterIntentInvalidation()).succeeded,
+        isFalse);
+    expect(adapter.appliedIntents, hasLength(3));
+    coordinator.setForeground(false);
+    expect(
+        (await coordinator.recoverPlaybackAfterIntentInvalidation())
+            .diagnosticCode,
+        'recovery_deferred');
+    expect(adapter.appliedIntents, hasLength(3));
+    adapter.intentResults.clear();
+    coordinator.setForeground(true);
+    expect(
+        (await coordinator.recoverPlaybackAfterIntentInvalidation()).succeeded,
+        isTrue);
+    await coordinator.dispose();
+  });
+
+  test(
+      'PRO-167 background cancels a scheduled retry without another native call',
+      () async {
+    final adapter = _FakeAdapter();
+    adapter.intentResults[AudioRouteIntentV2.playbackOnly] = Future.value(
+        _result(0,
+            status: AudioRouteTransitionStatusV2.failure,
+            code: 'actual_state_unavailable'));
+    final coordinator = AudioRouteCoordinatorV2(
+        adapter: adapter,
+        recoveryRetryDelays: const [
+          Duration(seconds: 10),
+          Duration(seconds: 10)
+        ]);
+    await coordinator.start();
+    final recovery = coordinator.recoverPlaybackAfterIntentInvalidation();
+    await _flush();
+    coordinator.setForeground(false);
+    expect((await recovery).diagnosticCode, 'recovery_deferred');
+    expect(adapter.appliedIntents, hasLength(1));
+    await coordinator.dispose();
+  });
+
+  test(
+      'PRO-167 a failed callback proof retries successfully at the same generation',
+      () async {
+    final adapter = _FakeAdapter();
+    adapter.intentResults[AudioRouteIntentV2.playbackOnly] = Future.value(
+        _result(0,
+            status: AudioRouteTransitionStatusV2.failure,
+            code: 'actual_state_unavailable'));
+    final attempts = <int>[];
+    final coordinator = AudioRouteCoordinatorV2(
+        adapter: adapter,
+        recoveryRetryDelays: const [Duration.zero, Duration.zero],
+        onRecoveryAttempt: (trigger, attempt, result) {
+          attempts.add(attempt);
+          adapter.intentResults.clear();
+        });
+    await coordinator.start();
+    expect(
+        (await coordinator.recoverPlaybackAfterIntentInvalidation()).succeeded,
+        isTrue);
+    expect(attempts, [1, 2]);
+    expect(adapter.appliedIntentGenerations, [0, 0]);
+    await coordinator.dispose();
+  });
+
+  test('PRO-167 media loss cancels retries and reset admits fresh recovery',
+      () async {
+    final adapter = _FakeAdapter();
+    adapter.intentResults[AudioRouteIntentV2.playbackOnly] = Future.value(
+        _result(0,
+            status: AudioRouteTransitionStatusV2.failure,
+            code: 'actual_state_unavailable'));
+    final coordinator = AudioRouteCoordinatorV2(
+        adapter: adapter, recoveryRetryDelays: const [Duration(seconds: 10)]);
+    await coordinator.start();
+    final recovery = coordinator.recoverPlaybackAfterIntentInvalidation();
+    await _flush();
+    adapter.controller.add(_event(1, 'speaker', cause: 'mediaServicesLost'));
+    expect((await recovery).diagnosticCode, 'media_services_unavailable');
+    expect(adapter.appliedIntents, hasLength(1));
+    adapter.intentResults.clear();
+    adapter.controller.add(_event(2, 'speaker', cause: 'mediaServicesReset'));
+    await _flush();
+    expect(
+        (await coordinator.recoverPlaybackAfterIntentInvalidation()).succeeded,
+        isTrue);
+    expect(adapter.appliedIntentGenerations, [0, 2]);
+    await coordinator.dispose();
+  });
+
+  test('PRO-167 in-flight completion cannot publish readiness after background',
+      () async {
+    final adapter = _FakeAdapter();
+    final native = Completer<AudioRouteTransitionResultV2>();
+    adapter.intentResults[AudioRouteIntentV2.playbackOnly] = native.future;
+    final coordinator = AudioRouteCoordinatorV2(adapter: adapter);
+    await coordinator.start();
+    final recovery = coordinator.recoverPlaybackAfterIntentInvalidation();
+    await _flush();
+    coordinator.setForeground(false);
+    native.complete(_result(0));
+    expect((await recovery).succeeded, isFalse);
+    expect(coordinator.state, isNot(AudioRouteCoordinatorStateV2.stable));
+    coordinator.setForeground(true);
+    adapter.intentResults.clear();
+    expect(
+        (await coordinator.recoverPlaybackAfterIntentInvalidation()).succeeded,
+        isTrue);
+    expect(adapter.appliedIntents, hasLength(2));
+    await coordinator.dispose();
+  });
+
+  test('PRO-167 shutdown cannot reuse a cached successful recovery', () async {
+    final adapter = _FakeAdapter();
+    final coordinator = AudioRouteCoordinatorV2(adapter: adapter);
+    await coordinator.start();
+    expect(
+        (await coordinator.recoverPlaybackAfterIntentInvalidation()).succeeded,
+        isTrue);
+    coordinator.cancelPendingRecoveryForShutdown();
+    expect(
+        (await coordinator.recoverPlaybackAfterIntentInvalidation())
+            .diagnosticCode,
+        'coordinator_disposed');
+    expect(adapter.appliedIntents, hasLength(1));
+    await coordinator.dispose();
+  });
+
+  test('PRO-167 failed forced validation invalidates a cached success',
+      () async {
+    final adapter = _FakeAdapter();
+    final coordinator = AudioRouteCoordinatorV2(adapter: adapter);
+    await coordinator.start();
+    expect(
+        (await coordinator.recoverPlaybackAfterIntentInvalidation()).succeeded,
+        isTrue);
+    adapter.intentResults[AudioRouteIntentV2.playbackOnly] = Future.value(
+        _result(0,
+            status: AudioRouteTransitionStatusV2.failure,
+            code: 'actual_state_unavailable'));
+    expect(
+        (await coordinator.recoverPlaybackAfterIntentInvalidation(force: true))
+            .succeeded,
+        isFalse);
+    adapter.intentResults.clear();
+    expect(
+        (await coordinator.recoverPlaybackAfterIntentInvalidation()).succeeded,
+        isTrue);
+    expect(adapter.appliedIntents, hasLength(3));
+    await coordinator.dispose();
+  });
+
   test('starts observation before processing events and stops once', () async {
     final adapter = _FakeAdapter();
     final coordinator = AudioRouteCoordinatorV2(
@@ -841,7 +1147,7 @@ void main() {
     await coordinator.dispose();
   });
 
-  test('interruption recovery waits for ended and performs one intent',
+  test('interruption recovery defers until ended and performs one intent',
       () async {
     final adapter = _FakeAdapter();
     final invalidated = <AudioRouteChangeEventV2>[];
@@ -870,7 +1176,9 @@ void main() {
     adapter.controller.add(
       _event(2, 'same', cause: 'audioInterruptionEnded'),
     );
-    final result = await recovery;
+    expect((await recovery).diagnosticCode, 'audio_interrupted');
+    await _flush();
+    final result = await coordinator.recoverPlaybackAfterIntentInvalidation();
     expect(
       result.succeeded,
       isTrue,
@@ -910,7 +1218,11 @@ void main() {
     adapter.controller.add(
       _event(2, 'speaker', cause: 'audioInterruptionEnded'),
     );
-    expect((await recovery).succeeded, isTrue);
+    expect((await recovery).diagnosticCode, 'audio_interrupted');
+    await _flush();
+    expect(
+        (await coordinator.recoverPlaybackAfterIntentInvalidation()).succeeded,
+        isTrue);
     expect(
       adapter.appliedIntents,
       <AudioRouteIntentV2>[AudioRouteIntentV2.playbackOnly],
@@ -1028,8 +1340,8 @@ void main() {
     );
     await _flush();
 
-    final recovery = coordinator.recoverPlaybackAfterIntentInvalidation();
     coordinator.cancelPendingRecoveryForShutdown();
+    final recovery = coordinator.recoverPlaybackAfterIntentInvalidation();
     final result = await recovery;
 
     expect(result.succeeded, isFalse);
@@ -1046,6 +1358,7 @@ void main() {
     final coordinator = AudioRouteCoordinatorV2(
       adapter: adapter,
       settlingDelay: Duration.zero,
+      recoveryRetryDelays: const [Duration.zero],
     );
     await coordinator.start();
     await coordinator.transitionIntent(AudioRouteIntentV2.preparingRecording);
@@ -1684,6 +1997,7 @@ void main() {
     final coordinator = AudioRouteCoordinatorV2(
       adapter: adapter,
       settlingDelay: Duration.zero,
+      recoveryRetryDelays: const [Duration.zero],
       allowRecoveryGenerationSupersession: true,
     );
     await coordinator.start();

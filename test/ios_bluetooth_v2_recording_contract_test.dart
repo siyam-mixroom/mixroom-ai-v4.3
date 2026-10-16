@@ -392,29 +392,15 @@ void main() {
     },
   );
 
-  test('playback reports the existing reopen boundary after invalidation', () {
-    final readinessStart = editor.indexOf(
-      'Future<bool> _ensurePlaybackRouteReady({required String reason}) async',
-    );
-    final readinessEnd = editor.indexOf(
-      'Future<void> _requestAndroidRouteRefresh',
-      readinessStart,
-    );
-    final readiness = editor.substring(
-      readinessStart,
-      readinessEnd < 0 ? readinessStart + 3000 : readinessEnd,
-    );
-    final invalidationCheck = readiness.indexOf(
-      'if (_v2AudioSessionInvalidated)',
-    );
-    final nativeValidation = readiness.indexOf('validatePlaybackV2()');
-
-    expect(invalidationCheck, greaterThanOrEqualTo(0));
-    expect(invalidationCheck, lessThan(nativeValidation));
-    expect(
-      readiness.substring(invalidationCheck, nativeValidation),
-      contains('_showSmallNotice(_v2AudioSessionInvalidationNotice)'),
-    );
+  test('playback retries invalidation before preparing its graph', () {
+    final start = editor.indexOf('Future<bool> _ensurePlaybackRouteReady(');
+    final end = editor.indexOf('void _handleAudioRouteIntentInvalidatedV2(', start);
+    final readiness = editor.substring(start, end);
+    expect(readiness, contains('await _recoverV2PlaybackAfterAudioSessionInvalidation('));
+    expect(readiness, contains('reconcileInterruption: Platform.isIOS'));
+    expect(readiness, contains('await JuceAudioEngine.validatePlaybackV2()'));
+    expect(readiness, contains('await JuceAudioEngine.preparePlaybackGraph(reason: reason)'));
+    expect(readiness, isNot(contains('Reopen the audio editor')));
   });
 
   test('iOS recording route changes attempt one verified output recovery', () {
@@ -443,28 +429,11 @@ void main() {
       invalidationStart,
     );
     final invalidation = editor.substring(invalidationStart, invalidationEnd);
-    expect(invalidation, contains('recoverPlaybackAfterIntentInvalidation()'));
-    expect(
-      invalidation,
-      contains('JuceAudioEngine.acceptVerifiedAudioRouteTransitionV2'),
-    );
-    expect(invalidation, contains('abortRecordingV2(restorePlayback: false)'));
-    expect(invalidation, contains('await coordinator?.dispose()'));
-    expect(invalidation, contains('await JuceAudioEngine.shutdown()'));
-    final terminalAbort = invalidation.indexOf(
-      'await JuceAudioEngine.abortRecordingV2(restorePlayback: false)',
-    );
-    final terminalDelete = invalidation.indexOf(
-      'await _deleteUncommittedRecordingFile(unpublishedRecordingPath)',
-      terminalAbort,
-    );
-    final terminalShutdown = invalidation.indexOf(
-      'await JuceAudioEngine.shutdown()',
-      terminalAbort,
-    );
-    expect(terminalAbort, greaterThanOrEqualTo(0));
-    expect(terminalShutdown, greaterThan(terminalAbort));
-    expect(terminalDelete, greaterThan(terminalShutdown));
+    expect(invalidation, contains('recoverPlaybackAfterIntentInvalidation('));
+    expect(invalidation, contains('JuceAudioEngine.acceptVerifiedAudioRouteTransitionV2'));
+    expect(invalidation, contains('await _cleanupV2InterruptedAudio('));
+    expect(invalidation, isNot(contains('coordinator?.dispose()')));
+    expect(invalidation, isNot(contains('JuceAudioEngine.shutdown()')));
 
     final handlerStart = editor.indexOf(
       'void _handleAudioRouteIntentInvalidatedV2(',
@@ -479,7 +448,7 @@ void main() {
     expect(handler, contains("event.cause != 'shutdown'"));
     expect(handler, isNot(contains("event.cause == 'oldDeviceUnavailable'")));
     expect(handler, contains('if (_v2AudioSessionInvalidated)'));
-    expect(handler, contains('foregroundRecoveryEvent'));
+    expect(handler, contains("event.cause == 'mediaServicesReset'"));
     expect(
       handler.indexOf('if (_v2AudioSessionInvalidated)'),
       lessThan(

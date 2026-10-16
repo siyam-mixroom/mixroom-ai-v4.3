@@ -1,0 +1,182 @@
+{
+  "base_commit": "04d19c36f521c3cc9bd17ae18b361fb9694074a7",
+  "fixed_source": "working_tree",
+  "dart_version": "Dart SDK version: 3.13.3 (stable) (Tue Sep 1 01:07:17 2026 -0700) on \"macos_arm64\"",
+  "probe_sha256": "186086d0f10831aa58ccd0840637fbead3f906ece6f918027ea6b1f6b9abdfb9",
+  "scope": "Production Dart coordinator and iOS Dart API with simulated hardware/native replies; not physical iOS acceptance.",
+  "runs": {
+    "base": {
+      "exit_code": 1,
+      "source_sha256": {
+        "juce_audio_engine/lib/audio_route_coordinator_v2.dart": "11f7814a809961f447b46abf14ef16f99d302f4014b0ea9a6dac3d2a911bc80e",
+        "juce_audio_engine/lib/audio_route_v2.dart": "ab09594429c53d7fc90b3f3da52ddab1b4f09817c78a70635e503431b1ce2c04",
+        "tool/probes/pro167_audio_recovery_probe.dart": "186086d0f10831aa58ccd0840637fbead3f906ece6f918027ea6b1f6b9abdfb9"
+      },
+      "observations": [
+        {
+          "scenario": "missing_interruption_end",
+          "passed": false,
+          "completed_without_end_event": false,
+          "code": "still_pending",
+          "native_intent_calls": 0
+        },
+        {
+          "scenario": "transient_failure_same_generation",
+          "passed": false,
+          "first_code": "actual_state_unavailable",
+          "second_code": "actual_state_unavailable",
+          "native_intent_calls": 1
+        },
+        {
+          "scenario": "recovery_during_route_apply",
+          "passed": false,
+          "completed_before_route_apply": true,
+          "native_intent_calls_while_route_active": 0,
+          "code": "route_unstable",
+          "native_intent_calls": 0
+        },
+        {
+          "scenario": "route_completion_after_interruption",
+          "passed": false,
+          "published_stale_transitions": 1,
+          "state": "stable",
+          "latest_generation": 2
+        },
+        {
+          "scenario": "cached_success_after_shutdown",
+          "passed": false,
+          "code": "ok",
+          "native_intent_calls": 1
+        },
+        {
+          "scenario": "control_healthy_recovery",
+          "passed": true,
+          "native_intent_calls": 1
+        },
+        {
+          "scenario": "control_delivered_interruption_end",
+          "passed": true,
+          "code": "ok",
+          "native_intent_calls": 1
+        }
+      ]
+    },
+    "fixed": {
+      "exit_code": 0,
+      "source_sha256": {
+        "juce_audio_engine/lib/audio_route_coordinator_v2.dart": "5925da26dc5e582031cf1b8503b904213a8495c757d9c836d7378f264f3df6cb",
+        "juce_audio_engine/lib/audio_route_v2.dart": "c9f5807167e74f2a142ae8a9b3f06f9340a8d475f0b19b23ccd59787055cdd45",
+        "tool/probes/pro167_audio_recovery_probe.dart": "186086d0f10831aa58ccd0840637fbead3f906ece6f918027ea6b1f6b9abdfb9"
+      },
+      "observations": [
+        {
+          "scenario": "missing_interruption_end",
+          "passed": true,
+          "completed_without_end_event": true,
+          "code": "audio_interrupted",
+          "native_intent_calls": 0
+        },
+        {
+          "scenario": "transient_failure_same_generation",
+          "passed": true,
+          "first_code": "actual_state_unavailable",
+          "second_code": "ok",
+          "native_intent_calls": 2
+        },
+        {
+          "scenario": "recovery_during_route_apply",
+          "passed": true,
+          "completed_before_route_apply": false,
+          "native_intent_calls_while_route_active": 0,
+          "code": "ok",
+          "native_intent_calls": 1
+        },
+        {
+          "scenario": "route_completion_after_interruption",
+          "passed": true,
+          "published_stale_transitions": 0,
+          "state": "reconfiguring",
+          "latest_generation": 2
+        },
+        {
+          "scenario": "cached_success_after_shutdown",
+          "passed": true,
+          "code": "coordinator_disposed",
+          "native_intent_calls": 1
+        },
+        {
+          "scenario": "control_healthy_recovery",
+          "passed": true,
+          "native_intent_calls": 1
+        },
+        {
+          "scenario": "control_delivered_interruption_end",
+          "passed": true,
+          "code": "ok",
+          "native_intent_calls": 1
+        }
+      ]
+    }
+  },
+  "ios_readiness": {
+    "base": {
+      "exit_code": 1,
+      "source_sha256": {
+        "juce_audio_engine/lib/android_recording_input_v2.dart": "87b37930fe734a2ad13a7571f9cdfb7f0b087fefad8001cf99f39d6dbb981db0",
+        "juce_audio_engine/lib/audio_route_coordinator_v2.dart": "11f7814a809961f447b46abf14ef16f99d302f4014b0ea9a6dac3d2a911bc80e",
+        "juce_audio_engine/lib/audio_route_snapshot_provider_v2.dart": "0e78924eaf5417bb2e7202665a5057461446d84f035b9dfd30ff88cf200f03ad",
+        "juce_audio_engine/lib/audio_route_v2.dart": "ab09594429c53d7fc90b3f3da52ddab1b4f09817c78a70635e503431b1ce2c04",
+        "juce_audio_engine/lib/ios_recording_input_v2.dart": "2a1e537ff167e652a5d137e8822eee0d1c54a0c4c612bb1ecad9a5b1e1bb2ef4",
+        "juce_audio_engine/lib/juce_audio_engine.dart": "9e586c90b2f9cd0a6f7fb6775072839b036abd352b790b4d89d19ecb5eb6d8b5",
+        "juce_audio_engine/lib/juce_audio_engine_method_channel.dart": "64d79a9123c68c0dc31e590b7f9f1fdfcbe79d5a084bcd342ce6f28a9bfe0817",
+        "juce_audio_engine/lib/juce_audio_engine_platform_interface.dart": "daa9f324bc077eb5ed8b29199e44af1fd335dd16162be1cf7420dd525ff6f16c",
+        "juce_audio_engine/lib/recording_channel_selection_v2.dart": "e3a7b92522e8b6699d7a05dbdf191f6b582031aa393f3efe233157f3e236cdf2"
+      },
+      "test_sha256": "6016dca9b3d27be727488e5e427c653f873c71da731dec3dfcf28231a48fd0e0",
+      "observations": {
+        "control: healthy output is ready": {
+          "passed": true
+        },
+        "lost callbacks reject an unchanged healthy-looking snapshot and can recover": {
+          "passed": false,
+          "error": "Expected: false\n  Actual: <true>\n"
+        },
+        "control: closed output is not ready": {
+          "passed": true
+        }
+      }
+    },
+    "fixed": {
+      "exit_code": 0,
+      "source_sha256": {
+        "juce_audio_engine/lib/juce_audio_engine_method_channel.dart": "64d79a9123c68c0dc31e590b7f9f1fdfcbe79d5a084bcd342ce6f28a9bfe0817",
+        "juce_audio_engine/lib/recording_channel_selection_v2.dart": "e3a7b92522e8b6699d7a05dbdf191f6b582031aa393f3efe233157f3e236cdf2",
+        "juce_audio_engine/lib/juce_audio_engine_platform_interface.dart": "daa9f324bc077eb5ed8b29199e44af1fd335dd16162be1cf7420dd525ff6f16c",
+        "juce_audio_engine/lib/audio_route_snapshot_provider_v2.dart": "0e78924eaf5417bb2e7202665a5057461446d84f035b9dfd30ff88cf200f03ad",
+        "juce_audio_engine/lib/ios_recording_input_v2.dart": "2a1e537ff167e652a5d137e8822eee0d1c54a0c4c612bb1ecad9a5b1e1bb2ef4",
+        "juce_audio_engine/lib/audio_route_v2.dart": "c9f5807167e74f2a142ae8a9b3f06f9340a8d475f0b19b23ccd59787055cdd45",
+        "juce_audio_engine/lib/juce_audio_engine.dart": "6aa91ecda13295fc0b3fc72e06c330693df262f7b22fb2e4cb559e1726ed88e0",
+        "juce_audio_engine/lib/android_recording_input_v2.dart": "87b37930fe734a2ad13a7571f9cdfb7f0b087fefad8001cf99f39d6dbb981db0",
+        "juce_audio_engine/lib/audio_route_coordinator_v2.dart": "5925da26dc5e582031cf1b8503b904213a8495c757d9c836d7378f264f3df6cb"
+      },
+      "test_sha256": "6016dca9b3d27be727488e5e427c653f873c71da731dec3dfcf28231a48fd0e0",
+      "observations": {
+        "control: healthy output is ready": {
+          "passed": true
+        },
+        "lost callbacks reject an unchanged healthy-looking snapshot and can recover": {
+          "passed": true
+        },
+        "control: closed output is not ready": {
+          "passed": true
+        }
+      }
+    }
+  },
+  "comparison_passed": true,
+  "summary": {
+    "base_failures_reproduced": 6,
+    "fixed_scenarios_passed": 10,
+    "controls_passed_on_both": 4
+  }
+}

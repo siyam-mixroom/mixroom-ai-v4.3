@@ -259,6 +259,60 @@ class V3RestAdapterTests(unittest.TestCase):
             response = entrypoint(event, _Context())
         return response, provider, usage
 
+    def test_clients_without_replay_header_work_when_replay_storage_is_unavailable(self):
+        released = json.loads(
+            Path(__file__).with_name("fixtures").joinpath("v3_context_v1_released_client.json").read_text()
+        )
+        # Released V1 keeps its HTTP API; the long REST route supports V2 only.
+        for body, version, entrypoint, event_builder in (
+            (released, "mixroom_v3_server_contract_3", api_responses.handler, _http_event),
+            (_body(), "mixroom_v3_server_contract_6", api_responses.handler, _http_event),
+            (_body(), "mixroom_v3_server_contract_6", api_responses_v3_rest.handler, _rest_event),
+        ):
+            with (
+                self.subTest(contract=body["request_contract"], gateway=event_builder.__name__),
+                mock.patch.object(api_responses, "_conversation_state_table_client",
+                                  side_effect=RuntimeError("replay storage unavailable")) as table,
+                mock.patch.object(api_responses.RequestReplay, "claim",
+                                  side_effect=AssertionError("replay is opt-in")) as claim,
+            ):
+                response, provider, usage = self._invoke(entrypoint, event_builder(body))
+                self.assertEqual(response["statusCode"], 200)
+                self.assertEqual(json.loads(response["body"])["trace"]["contract_version"], version)
+                self.assertEqual(provider.forward_calls, 1)
+                self.assertEqual(len(usage.reserve_calls), 1)
+                self.assertEqual(len(usage.finalize_calls), 1)
+                table.assert_not_called()
+                claim.assert_not_called()
+
+    def test_identical_requests_without_header_keep_existing_non_replay_behavior(self):
+        event = _http_event(_body())
+        with mock.patch.object(api_responses.RequestReplay, "claim") as claim:
+            first, first_provider, first_usage = self._invoke(api_responses.handler, event)
+            second, second_provider, second_usage = self._invoke(api_responses.handler, event)
+        self.assertEqual(first["statusCode"], 200)
+        self.assertEqual(second["statusCode"], 200)
+        self.assertEqual(first_provider.forward_calls + second_provider.forward_calls, 2)
+        self.assertEqual(len(first_usage.reserve_calls) + len(second_usage.reserve_calls), 2)
+        self.assertEqual(len(first_usage.finalize_calls) + len(second_usage.finalize_calls), 2)
+        claim.assert_not_called()
+
+    def test_replay_returns_saved_response_without_provider_or_usage_reservation(self):
+        from test_request_replay import Table
+        table = Table()
+        event = _http_event(_body())
+        event['headers']['Idempotency-Key'] = 'replay-167'
+        with mock.patch.object(api_responses, '_conversation_state_table_client', return_value=table):
+            first, provider, usage = self._invoke(api_responses.handler, event)
+            second, duplicate_provider, duplicate_usage = self._invoke(api_responses.handler, event)
+        self.assertEqual(first['statusCode'], 200)
+        self.assertEqual(second, first)
+        self.assertEqual(len(usage.reserve_calls), 1)
+        self.assertEqual(len(usage.finalize_calls), 1)
+        self.assertEqual(len(duplicate_usage.reserve_calls), 0)
+        self.assertEqual(len(duplicate_usage.finalize_calls), 0)
+        self.assertEqual(duplicate_provider.forward_calls, 0)
+
     def test_rest_and_http_v3_requests_are_behaviorally_equivalent(self) -> None:
         body = _body()
         http_result, http_provider, http_usage = self._invoke(
