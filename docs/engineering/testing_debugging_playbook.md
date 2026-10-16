@@ -2459,3 +2459,69 @@ change dialog height. Errors retain actionable copy, Retry and retained-publicat
 guidance; no uploading/recovery logic changes. The focused check covers en/ko/ja
 at phone/tablet/desktop widths, enlarged text, prepared saves and source preservation.
 See [verification](evidence/pro117_sharing_progress_20261016/README.md).
+
+## Sample-folder AI reliability (PRO-166)
+
+Use the repository-compatible Flutter SDK described in Local Setup. Focused checks:
+
+```bash
+flutter test --no-pub test/ai_library_scanner_test.dart test/sample_browser_roots_test.dart test/desktop_editor_prefs_test.dart test/ai_file_metadata_test.dart test/ai_v3_library_index_test.dart test/ai_v3_context_test.dart test/ai_v3_planner_service_test.dart test/assistant_action_flow_test.dart test/ai_v3_sample_replace_action_test.dart test/sample_browser_panel_reliability_test.dart test/sample_browser_drag_drop_test.dart
+flutter test --no-pub -d macos integration_test/ai_library_reliability_test.dart
+flutter test --no-pub -d <ios-simulator-id> integration_test/ai_library_reliability_test.dart
+```
+
+The native fixture isolates preferences/projects/directories and injects a fake
+planner. It checks actual editor dispatch, healthy sample insertion/undo, source
+loss before execution, complete/incomplete caching, same-path invalidation during
+a scan, root removal during default preparation or renewal, path replacement,
+shared-grant retention on removal, overlapping renewals, failed renewal, late responses
+after account replacement/disposal, folder edits during pending startup restoration,
+and persistence across editor reopening. It first checks real native
+invalid-bookmark rejection; renewal responses are then
+mocked deterministically. It does not establish real Files-provider picker grants.
+On desktop it also uses the production scanner without an override: a temporary
+folder still exists but OS enumeration fails after `chmod 000`. A healthy-sample
+request must reach the planner and insert its clip. Repeat with an unreadable
+descendant, exclude that entire root, then restore permissions and discover its
+samples on the next request. Cleanup always restores permissions. Readable empty
+libraries must remain cacheable and allow chat.
+
+For device acceptance, add an external sample folder, relaunch with unavailable
+access, submit chat and a healthy-sample request, then reselect the same folder
+through the existing picker. Verify its samples return without duplicate roots
+and survive relaunch. Removing access after context construction must retain safe
+action failure/rollback. On desktop, also use an existing root and an unreadable
+descendant with temporary permission denial, restoring permissions in cleanup.
+
+The existing `client_context_ready` diagnostic includes
+`library_unavailable_root_count`. Counts contain no paths, filenames or bookmark
+tokens; a nonzero count must still allow `pipeline_dispatch`.
+
+Validation on 2026-10-16: all 145 focused tests and the macOS editor scenario
+passed. The same native fixture was also run with the original scanner copied
+unchanged from `04d19c3` behind a return-type adapter. The existing unreadable root
+caused `PathAccessException` during context preparation, zero planner calls, and
+failure at the AI-dispatch assertion. Restoring the fixed scanner made the same
+fixture pass, including healthy-sample insertion, unreadable descendants and
+permission recovery. This comparison isolates the filesystem scanner boundary.
+The final audit also reproduced a delayed startup restoration resurrecting a
+removed root and dropping a newly added root. Merging only still-current
+path/token references fixes that race; the macOS regression passes with concurrent
+removal, addition and grant renewal. The isolated test account marks onboarding
+seen so this regression runs without the first-run tutorial.
+Real-device acceptance also passed on an iPad mini (5th generation), iPadOS 26.5.
+Separate test apps isolated preferences/projects and exposed a generated sample
+folder through Files. With an invalid saved bookmark and transient grants revoked
+by a process restart, OS enumeration failed while AI dispatch and healthy-sample
+insertion/undo succeeded; diagnostics reported one unavailable root. Reselecting
+the same folder renewed its native grant, restored samples without a duplicate,
+and survived both editor reopening and a fresh app process without the picker.
+Access, scanning and preferences were real; the planner was a fake transport.
+Only fixture setup changed during acceptance: activate access before testing
+readability, and refresh the internal control sample's path when iOS relocates
+the test app's data container on reinstall. The external folder stayed intact.
+Both isolated test apps were removed afterward.
+
+The iOS 18.6 simulator still returns native audio `input_open` before project
+loading, including with microphone permission configured. Keep that startup
+failure separate from the passing physical-device folder acceptance.

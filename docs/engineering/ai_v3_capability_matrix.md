@@ -391,3 +391,8 @@ or expanded AI evidence claim.
 ## Shared-family increment (2026-10-13)
 
 No AI command capability changes in the family increment. Shared Viewer members still deny content mutation, execution and persisted chat. Editor project actions use the established editing policy; Frozen candidate publication is not a planner or permission shortcut.
+
+PRO-166 catalog behavior: unavailable sample roots contribute no advertised assets
+or role aliases. Healthy assets and instruments remain available, including when
+every sample root fails. This changes resource availability handling, not the
+command inventory or capability identifiers.

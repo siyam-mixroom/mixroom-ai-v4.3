@@ -817,3 +817,8 @@ AI execution or capture path is added; the current planner contract still applie
 ## Shared-family increment (2026-10-13)
 
 Shared-family creation, publication, rename and deletion remain explicit project actions using current access policy and existing coordinators. This increment adds no adaptive-planner command, retrieval, scheduler or continuation behavior. Viewer guards and project-content telemetry restrictions continue applying to Frozen caches.
+
+PRO-166 baseline review: the existing editor library builder contains filesystem
+failures per root and retries incomplete scans on the next request. This is a
+client reliability correction; it does not introduce adaptive planning, retrieval,
+background indexing or a new continuation protocol.

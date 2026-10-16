@@ -193,3 +193,7 @@ prove processing, not audible listening or installed third-party plugins.
 ## Shared-family increment (2026-10-13)
 
 Shared Frozen creation reuses compatible rendering/projection/promotion and the existing JUCE playback graph. Editor creation writes only to a private destination and later verified cache. Current compatible assets are required; unavailable/stale renders retain existing preparation behavior. Rename changes the managed title without a native reload. Hardware configuration is unchanged; native family verification measures real callbacks, transport and output.
+
+PRO-166 boundary review: sample-folder enumeration failures are contained in the
+Flutter context builder. Native playback, rendering, source validation and atomic
+execution/rollback retain their existing ownership and behavior.

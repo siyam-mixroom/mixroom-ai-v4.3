@@ -73,3 +73,11 @@ it factual and tied to current code or release requirements.
 ## Link-sharing verification scope (2026-10-12)
 
 Share URL forwarding is extended on macOS/iOS/Android, but only the isolated macOS runtime is exercised by this milestone. Mobile runtime and Windows URL registration remain unverified/deferred. Existing macOS SensitiveStorage uses SharedPreferences fallback, so retained share capabilities do not have a Keychain confidentiality guarantee. No audio-device configuration or native plugin compatibility restriction changes.
+
+## Existing folders with unavailable grants (PRO-166)
+
+On Apple platforms, a folder's existence does not establish permission to enumerate
+it. Bookmark restoration can fail while the directory still exists. AI context
+building skips inaccessible roots, including roots with unreadable descendants;
+the saved reference remains available for reselection. Automatic native bookmark
+renewal and bookmark formats are unchanged.

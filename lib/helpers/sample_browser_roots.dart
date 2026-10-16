@@ -82,11 +82,16 @@ class SampleBrowserAccess {
         'restoreAccess',
         <String, dynamic>{'token': token, 'path': access.path},
       );
-      return SampleBrowserRootAccess.fromJson(raw) ?? access;
+      final restored = SampleBrowserRootAccess.fromJson(raw);
+      if (restored == null) return null;
+      return SampleBrowserRootAccess(
+        path: restored.path,
+        persistentToken: restored.persistentToken ?? access.persistentToken,
+      );
     } on MissingPluginException {
-      return access;
+      return null;
     } on PlatformException {
-      return access;
+      return null;
     }
   }
 
@@ -98,6 +103,38 @@ class SampleBrowserAccess {
       });
     } catch (_) {}
   }
+}
+
+/// Replaces a resolved/reselected root in place, including any duplicate at its
+/// new path. A path-only refresh must not discard an existing persistent grant.
+List<SampleBrowserRootAccess> replaceSampleBrowserRootAccess(
+  Iterable<SampleBrowserRootAccess> entries, {
+  required String originalPath,
+  required SampleBrowserRootAccess replacement,
+}) {
+  final original = SampleBrowserRootDefaults.normalizeRoot(originalPath);
+  final path = SampleBrowserRootDefaults.normalizeRoot(replacement.path);
+  final current = entries.toList(growable: false);
+  String? token = replacement.persistentToken;
+  for (final entry in current) {
+    if (SampleBrowserRootDefaults.normalizeRoot(entry.path) == path) {
+      token ??= entry.persistentToken;
+    }
+  }
+  final out = <String, SampleBrowserRootAccess>{};
+  for (final entry in current) {
+    final entryPath = SampleBrowserRootDefaults.normalizeRoot(entry.path);
+    if (entryPath == original || entryPath == path) {
+      out[path] = SampleBrowserRootAccess(path: path, persistentToken: token);
+    } else if (entryPath.isNotEmpty) {
+      out[entryPath] = entry;
+    }
+  }
+  out.putIfAbsent(
+    path,
+    () => SampleBrowserRootAccess(path: path, persistentToken: token),
+  );
+  return out.values.toList(growable: false);
 }
 
 class SampleBrowserRootDefaults {

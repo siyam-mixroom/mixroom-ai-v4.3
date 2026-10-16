@@ -909,3 +909,13 @@ the managed-cache registry. An absent baseline is never presented as cloud synce
 
 The library default is Browse / On Device. Entering Projects or switching tabs
 records no successful open and advances no Recent history or cloud provenance.
+
+## Saved sample-folder access (PRO-166)
+
+Sample-library roots and access tokens remain device-local preferences scoped by
+account, outside project bundles. Failed restoration preserves a saved reference;
+successful restoration replaces an obsolete path instead of appending an alias.
+Reselection renews access without duplicating the root and preserves the old token
+if renewal fails. Superseded grants release only after replacement succeeds and
+no retained root references them. Preference keys and legacy path-only records
+are unchanged; no project-file migration is needed.

@@ -179,6 +179,7 @@ import 'package:mixroom/helpers/project_undo_history_store.dart';
 import 'package:mixroom/helpers/project_version_preferences.dart';
 import 'package:mixroom/helpers/project_version_store.dart';
 import 'package:mixroom/helpers/sample_browser_roots.dart';
+import 'package:mixroom/ai/ai_library_scanner.dart';
 import 'package:mixroom/helpers/platform_capabilities.dart';
 import 'package:mixroom/helpers/subscription_limits.dart';
 import 'package:mixroom/helpers/track_row_icons.dart';
@@ -4203,6 +4204,32 @@ class AudioEditorScreen extends StatefulWidget {
 /// chat and transport controls without depending on platform accessibility
 /// semantics. Normal app construction never supplies this controller.
 class AudioEditorEvaluationController {
+  AudioEditorEvaluationController({this.libraryRootScanner, this.aiV3Planner});
+
+  final Future<AiLibraryRootScanResult> Function(String)? libraryRootScanner;
+  final AiV3Planner? aiV3Planner;
+  Future<Map<String, dynamic>> Function()? _libraryContext;
+  Future<bool> Function(String)? _addSampleFolder;
+  void Function(String)? _removeSampleFolder;
+
+  Future<Map<String, dynamic>> libraryContext() async {
+    final callback = _libraryContext;
+    if (callback == null) throw StateError('audio_editor_eval_not_attached');
+    return callback();
+  }
+
+  Future<bool> addSampleFolder(String path) async {
+    final callback = _addSampleFolder;
+    if (callback == null) throw StateError('audio_editor_eval_not_attached');
+    return callback(path);
+  }
+
+  void removeSampleFolder(String path) {
+    final callback = _removeSampleFolder;
+    if (callback == null) throw StateError('audio_editor_eval_not_attached');
+    callback(path);
+  }
+
   Future<void> Function(String prompt)? _submit;
   Future<void> Function()? _undo;
   Future<void> Function()? _redo;
@@ -4295,6 +4322,9 @@ class AudioEditorEvaluationController {
   }
 
   void _attach({
+    required Future<Map<String, dynamic>> Function() libraryContext,
+    required Future<bool> Function(String) addSampleFolder,
+    required void Function(String) removeSampleFolder,
     required Future<void> Function(String prompt) submit,
     required Future<void> Function() undo,
     required Future<void> Function() redo,
@@ -4311,6 +4341,9 @@ class AudioEditorEvaluationController {
     required Future<void> Function(String, int, String?, DawPerformanceSpan)
     performanceAction,
   }) {
+    _libraryContext = libraryContext;
+    _addSampleFolder = addSampleFolder;
+    _removeSampleFolder = removeSampleFolder;
     _submit = submit;
     _undo = undo;
     _redo = redo;
@@ -4327,6 +4360,9 @@ class AudioEditorEvaluationController {
   }
 
   void _detach() {
+    _libraryContext = null;
+    _addSampleFolder = null;
+    _removeSampleFolder = null;
     _submit = null;
     _undo = null;
     _redo = null;
@@ -7763,6 +7799,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   static const int _maxWaveformExtractionAttempts = 3;
   String _aiLibrarySnapshotCache = '';
   String? _aiLibrarySnapshotCacheKey;
+  int _aiLibrarySnapshotGeneration = 0;
   Map<String, Object?> _aiLibraryIndexDiagnosticFields =
       const <String, Object?>{};
   bool _aiLibrarySnapshotLastBuildUsedCache = false;
@@ -11433,19 +11470,21 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       projectBuilder: ProjectStateBuilder(classifier: _classifier),
       mixModel: _mixModel,
       magnitudePredictor: _magnitudePredictor,
-      aiV3Planner: LlmConfig.effectiveAiV3Enabled
-          ? AiV3PlannerService(
-              requestTimeout: Duration(
-                seconds: aiV3RequestRoute.requestTimeoutSeconds,
-              ),
-              proxyApiBaseUrl: aiV3RequestRoute.proxyApiBaseUrl,
-              proxyPath: LlmConfig.aiV3ProxyPath,
-              authTokenProvider: authService.getIdTokenOrNull,
-              refreshAuthTokenProvider: authService.refreshIdTokenOrNull,
-              resourceRefsEnabled: LlmConfig.aiV3ResourceRefsEnabled,
-              onDiagnostic: _recordAiV3PlannerDiagnostic,
-            )
-          : null,
+      aiV3Planner:
+          widget.evaluationController?.aiV3Planner ??
+          (LlmConfig.effectiveAiV3Enabled
+              ? AiV3PlannerService(
+                  requestTimeout: Duration(
+                    seconds: aiV3RequestRoute.requestTimeoutSeconds,
+                  ),
+                  proxyApiBaseUrl: aiV3RequestRoute.proxyApiBaseUrl,
+                  proxyPath: LlmConfig.aiV3ProxyPath,
+                  authTokenProvider: authService.getIdTokenOrNull,
+                  refreshAuthTokenProvider: authService.refreshIdTokenOrNull,
+                  resourceRefsEnabled: LlmConfig.aiV3ResourceRefsEnabled,
+                  onDiagnostic: _recordAiV3PlannerDiagnostic,
+                )
+              : null),
       aiV3ContextProfile: parseAiV3ContextProfile(LlmConfig.aiV3ContextProfile),
       aiV3ClipTempoDetector: _detectClipTempoBpm,
       aiV3ClipBoundaryAnalyzer: _analyzeAiV3ClipBoundaries,
@@ -11457,6 +11496,31 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       },
     );
     widget.evaluationController?._attach(
+      libraryContext: () async {
+        final snapshot = await _buildAiLibrarySnapshot();
+        final metadata = await resolveAiFileMetadata(
+          _audioTracks.map((t) => t.file),
+        );
+        return <String, dynamic>{
+          'snapshot': snapshot,
+          'client_context': _buildAiClientContext(metadata),
+          'sample_paths': Map<String, String>.from(_aiLibrarySamplePathIndex),
+          'role_paths': Map<String, List<String>>.from(_aiLibraryRolePathIndex),
+          'diagnostics': Map<String, Object?>.from(
+            _aiLibraryIndexDiagnosticFields,
+          ),
+          'cache_hit': _aiLibrarySnapshotLastBuildUsedCache,
+          'access': _sampleBrowserAccessEntries()
+              .map((e) => e.toJson())
+              .toList(),
+        };
+      },
+      addSampleFolder: (path) => _addSampleBrowserRootFromPath(
+        path,
+        revealPanel: false,
+        showDuplicateFeedback: false,
+      ),
+      removeSampleFolder: _removeSampleBrowserRoot,
       performanceAction: _runPerformanceTestAction,
       submit: _submitChatPrompt,
       undo: _performEditorUndo,
@@ -12235,7 +12299,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   Future<void> _loadDesktopEditorPrefs() async {
     if (!PlatformCapabilities.current.isDesktop) return;
-    final userId = _currentOnboardingUserId();
+    final session = _sampleBrowserSession();
+    final userId = session.userId;
     final layouts = await DesktopEditorPrefs.loadWindowLayouts(userId);
     final shortcuts = await DesktopEditorPrefs.loadShortcuts(userId);
     final sliderWheelSensitivity =
@@ -12244,7 +12309,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     final sampleAccess = await DesktopEditorPrefs.loadSampleBrowserAccess(
       userId,
     );
-    if (!mounted) return;
+    if (!_isSampleBrowserSessionCurrent(session)) return;
     setState(() {
       _desktopWindowLayouts = layouts;
       _desktopShortcutBindings = shortcuts;
@@ -12275,7 +12340,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               .map((entry) => MapEntry(entry.path, entry.persistentToken!)),
         );
     });
-    await _restorePersistedSampleBrowserAccess(sampleAccess);
+    await _restorePersistedSampleBrowserAccess(sampleAccess, session);
+    if (!_isSampleBrowserSessionCurrent(session)) return;
     await _ensureDefaultSampleBrowserRoots();
     await _refreshDesktopHostedInstrumentCatalog();
     if (_platformCapabilities.externalPluginHosting &&
@@ -12326,9 +12392,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   Future<void> _loadMobileSampleBrowserRoots() async {
     if (!PlatformCapabilities.current.isMobile) return;
+    final session = _sampleBrowserSession();
     final access = await MobileSampleBrowserPrefs.loadSampleBrowserAccess(
-      _currentOnboardingUserId(),
+      session.userId,
     );
+    if (!_isSampleBrowserSessionCurrent(session)) return;
     _sampleBrowserRoots
       ..clear()
       ..addAll(access.map((entry) => entry.path));
@@ -12339,7 +12407,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             .where((entry) => entry.persistentToken != null)
             .map((entry) => MapEntry(entry.path, entry.persistentToken!)),
       );
-    await _restorePersistedSampleBrowserAccess(access);
+    await _restorePersistedSampleBrowserAccess(access, session);
   }
 
   Future<void> _persistSampleBrowserRoots() async {
@@ -12362,21 +12430,96 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     }
   }
 
+  ({String? userId, int generation}) _sampleBrowserSession() {
+    final auth = context.read<AuthService>();
+    return (
+      userId: auth.signedInUser?.userId,
+      generation: auth.sessionGeneration,
+    );
+  }
+
+  bool _isSampleBrowserSessionCurrent(
+    ({String? userId, int generation}) session,
+  ) => mounted && _sampleBrowserSession() == session;
+
+  List<SampleBrowserRootAccess> _sampleBrowserAccessEntries() => [
+    for (final path in _sampleBrowserRoots)
+      SampleBrowserRootAccess(
+        path: path,
+        persistentToken: _sampleBrowserPersistentTokens[path],
+      ),
+  ];
+
+  void _releaseUnusedSampleBrowserTokens(Iterable<String> tokens) {
+    final retained = _sampleBrowserPersistentTokens.values.toSet();
+    for (final token in tokens.toSet().difference(retained)) {
+      unawaited(SampleBrowserAccess.release(token));
+    }
+  }
+
+  void _setSampleBrowserAccessEntries(List<SampleBrowserRootAccess> access) {
+    _sampleBrowserRoots
+      ..clear()
+      ..addAll(access.map((entry) => entry.path));
+    _sampleBrowserPersistentTokens
+      ..clear()
+      ..addEntries(
+        access
+            .where((entry) => entry.persistentToken != null)
+            .map((entry) => MapEntry(entry.path, entry.persistentToken!)),
+      );
+    _invalidateAiLibrarySnapshotCache();
+  }
+
   Future<void> _restorePersistedSampleBrowserAccess(
     Iterable<SampleBrowserRootAccess> access,
+    ({String? userId, int generation}) session,
   ) async {
+    final restoredEntries =
+        <
+          ({SampleBrowserRootAccess original, SampleBrowserRootAccess restored})
+        >[];
+    final acquiredTokens = <String>[];
     for (final entry in access) {
       final restored = await SampleBrowserAccess.restore(entry);
+      if (restored?.persistentToken != null) {
+        acquiredTokens.add(restored!.persistentToken!);
+      }
+      if (!_isSampleBrowserSessionCurrent(session)) {
+        _releaseUnusedSampleBrowserTokens(acquiredTokens);
+        return;
+      }
+      // Failed grants stay saved for explicit reselection; AI scans skip them.
       if (restored == null || restored.path.isEmpty) continue;
-      final normalized = SampleBrowserRootDefaults.normalizeRoot(restored.path);
-      if (normalized.isEmpty) continue;
-      if (restored.persistentToken != null) {
-        _sampleBrowserPersistentTokens[normalized] = restored.persistentToken!;
-      }
-      if (!_sampleBrowserRoots.contains(normalized)) {
-        _sampleBrowserRoots.add(normalized);
-      }
+      restoredEntries.add((original: entry, restored: restored));
     }
+    // Native restoration yields. Merge into the latest roots, preserving any
+    // removal or grant refresh that completed while an older restore waited.
+    final before = _sampleBrowserAccessEntries();
+    var next = before;
+    for (final entry in restoredEntries) {
+      if (!next.any(
+        (current) =>
+            current.path == entry.original.path &&
+            current.persistentToken == entry.original.persistentToken,
+      )) {
+        continue;
+      }
+      next = replaceSampleBrowserRootAccess(
+        next,
+        originalPath: entry.original.path,
+        replacement: entry.restored,
+      );
+    }
+    if (jsonEncode(before.map((entry) => entry.toJson()).toList()) !=
+        jsonEncode(next.map((entry) => entry.toJson()).toList())) {
+      setState(() => _setSampleBrowserAccessEntries(next));
+      await _persistSampleBrowserRoots();
+    }
+    _releaseUnusedSampleBrowserTokens([
+      ...acquiredTokens,
+      ...before.map((entry) => entry.persistentToken).whereType<String>(),
+    ]);
   }
 
   Future<void> _persistDesktopPluginPrefs({
@@ -35614,6 +35757,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     bool revealPanel = true,
     bool showDuplicateFeedback = true,
   }) async {
+    final session = _sampleBrowserSession();
     final normalized = _normalizePickedDirectoryPath(directoryPath);
     if (normalized.isEmpty) {
       if (!mounted) return false;
@@ -35640,43 +35784,51 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       if (!granted || !mounted) return false;
     }
 
-    if (_sampleBrowserRoots.contains(normalized)) {
-      if (mounted && showDuplicateFeedback) {
-        _showSmallNotice(
-          L10n.translate(context, 'Folder already loaded for this project.'),
-        );
-      }
+    if (!_isSampleBrowserSessionCurrent(session)) return false;
+    final alreadyLoaded = _sampleBrowserRoots.contains(normalized);
+    await _startSecurityScopedAccessForPath(normalized);
+    if (!_isSampleBrowserSessionCurrent(session)) return false;
+    final pickedAccess = _pendingPickedSampleBrowserAccess;
+    _pendingPickedSampleBrowserAccess = null;
+    var refreshed = pickedAccess?.path == normalized
+        ? pickedAccess
+        : await SampleBrowserAccess.createPersistentAccess(normalized);
+    if (refreshed?.persistentToken != null) {
+      refreshed = await SampleBrowserAccess.restore(refreshed!);
+    }
+    if (!mounted ||
+        !_isSampleBrowserSessionCurrent(session) ||
+        (alreadyLoaded && !_sampleBrowserRoots.contains(normalized))) {
+      _releaseUnusedSampleBrowserTokens([
+        if (refreshed?.persistentToken != null) refreshed!.persistentToken!,
+      ]);
       return false;
     }
-
-    await _startSecurityScopedAccessForPath(normalized);
-    final persistentAccess =
-        _pendingPickedSampleBrowserAccess?.path == normalized
-        ? _pendingPickedSampleBrowserAccess
-        : await SampleBrowserAccess.createPersistentAccess(normalized);
-    _pendingPickedSampleBrowserAccess = null;
-    if (persistentAccess?.persistentToken != null) {
-      _sampleBrowserPersistentTokens[normalized] =
-          persistentAccess!.persistentToken!;
-    }
-
+    final previousTokens = _sampleBrowserPersistentTokens.values.toList();
+    final next = replaceSampleBrowserRootAccess(
+      _sampleBrowserAccessEntries(),
+      originalPath: normalized,
+      replacement: refreshed ?? SampleBrowserRootAccess(path: normalized),
+    );
     setState(() {
-      _sampleBrowserRoots.add(normalized);
-      if (revealPanel) {
-        _sampleBrowserVisible = true;
-      }
+      _setSampleBrowserAccessEntries(next);
+      if (revealPanel) _sampleBrowserVisible = true;
     });
     unawaited(_persistSampleBrowserRoots());
-    if (revealPanel) {
-      _setDawPanelVisible('sample_browser', true);
+    _releaseUnusedSampleBrowserTokens(previousTokens);
+    if (revealPanel) _setDawPanelVisible('sample_browser', true);
+    if (alreadyLoaded && showDuplicateFeedback) {
+      _showSmallNotice(
+        L10n.translate(context, 'Folder already loaded for this project.'),
+      );
     }
-    _invalidateAiLibrarySnapshotCache();
-    return true;
+    return !alreadyLoaded;
   }
 
   Future<void> _addSampleBrowserRootFolder() async {
+    final session = _sampleBrowserSession();
     final directoryPath = await _pickSampleBrowserRootDirectory();
-    if (directoryPath == null) {
+    if (directoryPath == null || !_isSampleBrowserSessionCurrent(session)) {
       return;
     }
     await _addSampleBrowserRootFromPath(directoryPath);
@@ -35941,6 +36093,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _ensureDefaultSampleBrowserRoots() async {
+    if (!mounted) return;
+    final session = _sampleBrowserSession();
     final userDropRoot = await _ensureUserSampleDropFolderPath();
     final projectAudioRoot = await _ensureProjectAudioFolderPath();
 
@@ -35957,14 +36111,22 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       );
     }
 
+    final rootsToAccess = _orderedSampleBrowserRootsWithDefaults(
+      bundledRoots: bundledRoots,
+      projectAudioRoot: projectAudioRoot,
+      userDropRoot: userDropRoot,
+    );
+    for (final root in rootsToAccess) {
+      await _startSecurityScopedAccessForPath(root);
+    }
+    if (!mounted || !_isSampleBrowserSessionCurrent(session)) return;
+    // Access restoration yields. Apply defaults to the latest user roots so a
+    // folder removed or reselected during that work cannot be resurrected.
     final nextRoots = _orderedSampleBrowserRootsWithDefaults(
       bundledRoots: bundledRoots,
       projectAudioRoot: projectAudioRoot,
       userDropRoot: userDropRoot,
     );
-    for (final root in nextRoots) {
-      await _startSecurityScopedAccessForPath(root);
-    }
     final normalizedProjectAudioRoot = projectAudioRoot == null
         ? null
         : p.normalize(projectAudioRoot);
@@ -35991,20 +36153,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       return;
     }
 
-    if (mounted) {
-      setState(() {
-        _sampleBrowserProjectAudioFolderPath = normalizedProjectAudioRoot;
-        _sampleBrowserUserDropFolderPath = normalizedUserDropRoot;
-        _sampleBrowserBundledRootFolders
-          ..clear()
-          ..addAll(bundledRootSet);
-        if (rootsChanged) {
-          _sampleBrowserRoots
-            ..clear()
-            ..addAll(nextRoots);
-        }
-      });
-    } else {
+    setState(() {
       _sampleBrowserProjectAudioFolderPath = normalizedProjectAudioRoot;
       _sampleBrowserUserDropFolderPath = normalizedUserDropRoot;
       _sampleBrowserBundledRootFolders
@@ -36015,7 +36164,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           ..clear()
           ..addAll(nextRoots);
       }
-    }
+    });
 
     if (rootsChanged || projectAudioChanged || userDropChanged) {
       unawaited(_persistSampleBrowserRoots());
@@ -36246,6 +36395,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   void _invalidateAiLibrarySnapshotCache() {
+    _aiLibrarySnapshotGeneration++;
     _aiLibrarySnapshotCache = '';
     _aiLibrarySnapshotCacheKey = null;
     _aiLibraryIndexDiagnosticFields = const <String, Object?>{};
@@ -36280,29 +36430,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     final directory = Directory(rootPath);
     try {
       return p.normalize(await directory.resolveSymbolicLinks());
-    } catch (_) {
+    } on FileSystemException {
       return p.normalize(directory.absolute.path);
     }
-  }
-
-  Future<List<String>> _collectAiLibraryAudioEntriesForRoot(
-    String rootPath,
-  ) async {
-    final root = Directory(rootPath);
-    if (!await root.exists()) return const <String>[];
-
-    final out = <String>[];
-    await for (final entity in root.list(recursive: true, followLinks: false)) {
-      if (entity is! File) continue;
-      if (!_isSampleAudioFile(entity.path)) continue;
-      final relative = p
-          .relative(entity.path, from: root.path)
-          .replaceAll('\\', '/');
-      if (relative.startsWith('..') || relative.trim().isEmpty) continue;
-      out.add(relative);
-    }
-    out.sort();
-    return out;
   }
 
   static const List<String> _kAiLibraryPreferredSampleRoles = <String>[
@@ -36442,7 +36572,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<String> _buildAiLibrarySnapshot() async {
+    final session = _sampleBrowserSession();
     await _ensureDefaultSampleBrowserRoots();
+    if (!_isSampleBrowserSessionCurrent(session)) {
+      throw StateError('ai_library_session_changed');
+    }
+    final generation = _aiLibrarySnapshotGeneration;
     final catalog = _uiInstrumentCatalog().toList(growable: false)
       ..sort(_compareInstrumentSpecsForPicker);
     final capabilityCatalog = _aiInstrumentCapabilityCatalog(catalog);
@@ -36500,26 +36635,17 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         };
       }),
     );
-    _aiPlayablePitchRangesByInstrumentId
-      ..clear()
-      ..addEntries(
-        midiCapabilityEntries.whereType<Map>().map((entry) {
-          return MapEntry<String, List<Map<String, int>>>(
-            entry['instrument_id'] as String,
-            (entry['pitch_ranges'] as List).cast<Map<String, int>>(),
-          );
-        }),
-      );
-    _aiMidiNoteNamesByInstrumentId
-      ..clear()
-      ..addEntries(
-        midiCapabilityEntries.whereType<Map>().map((entry) {
-          return MapEntry<String, Map<String, String>>(
-            entry['instrument_id'] as String,
-            Map<String, String>.from(entry['note_names'] as Map),
-          );
-        }),
-      );
+    final playablePitchRanges = <String, List<Map<String, int>>>{
+      for (final entry in midiCapabilityEntries.whereType<Map>())
+        entry['instrument_id'] as String: (entry['pitch_ranges'] as List)
+            .cast<Map<String, int>>(),
+    };
+    final midiNoteNames = <String, Map<String, String>>{
+      for (final entry in midiCapabilityEntries.whereType<Map>())
+        entry['instrument_id'] as String: Map<String, String>.from(
+          entry['note_names'] as Map,
+        ),
+    };
 
     final lines = <String>[];
     final instrumentsByCategory = <String, List<String>>{};
@@ -36532,14 +36658,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       final category = _instrumentPickerCategory(spec).trim();
       final bucket = category.isEmpty ? 'Other' : category;
       final playableRangeText = formatMidiPitchRanges(
-        _aiPlayablePitchRangesByInstrumentId[instrumentId] ??
-            const <Map<String, int>>[],
+        playablePitchRanges[instrumentId] ?? const <Map<String, int>>[],
       );
       final catalogEntry = instrumentName.isEmpty
           ? instrumentId
           : '$instrumentName<$instrumentId>';
-      final noteNames = _aiMidiNoteNamesByInstrumentId[instrumentId] ??
-          const <String, String>{};
+      final noteNames = midiNoteNames[instrumentId] ?? const <String, String>{};
       final noteNamesText = noteNames.entries
           .map((entry) => '${entry.key}=${entry.value}')
           .join('; ');
@@ -36565,6 +36689,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     }
 
     final libraryIndexBuilder = AiV3LibraryIndexBuilder();
+    var unavailableRootCount = 0;
     final groupedDisplay = <String, List<String>>{};
     final groupedRoleCounts = <String, Map<String, int>>{};
     final groupedRoleExamples = <String, Map<String, String>>{};
@@ -36595,7 +36720,19 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       final rootName = p.basename(rootPath).trim().isEmpty
           ? p.normalize(rootPath)
           : p.basename(rootPath).trim();
-      final entries = await _collectAiLibraryAudioEntriesForRoot(rootPath);
+      final scan =
+          await (widget.evaluationController?.libraryRootScanner?.call(
+                rootPath,
+              ) ??
+              scanAiLibraryAudioRoot(
+                rootPath,
+                audioExtensions: _kSampleAudioExtensions,
+              ));
+      if (!scan.available) {
+        unavailableRootCount++;
+        continue;
+      }
+      final entries = scan.entries;
       if (entries.isEmpty) continue;
       for (final relative in entries) {
         final normalizedRelative = relative.replaceAll('\\', '/');
@@ -36712,9 +36849,25 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       }
     }
 
-    _aiLibrarySnapshotCacheKey = cacheKey;
+    if (!_isSampleBrowserSessionCurrent(session)) {
+      throw StateError('ai_library_session_changed');
+    }
+    if (generation != _aiLibrarySnapshotGeneration) {
+      return _buildAiLibrarySnapshot();
+    }
+    // Retry unavailable roots on the next request, without caching their absence.
+    _aiLibrarySnapshotCacheKey = unavailableRootCount == 0 ? cacheKey : null;
     _aiLibrarySnapshotCache = lines.join('\n');
-    _aiLibraryIndexDiagnosticFields = libraryIndex.diagnosticFields;
+    _aiLibraryIndexDiagnosticFields = <String, Object?>{
+      ...libraryIndex.diagnosticFields,
+      'library_unavailable_root_count': unavailableRootCount,
+    };
+    _aiPlayablePitchRangesByInstrumentId
+      ..clear()
+      ..addAll(playablePitchRanges);
+    _aiMidiNoteNamesByInstrumentId
+      ..clear()
+      ..addAll(midiNoteNames);
     _aiLibrarySamplePathIndex
       ..clear()
       ..addAll(sampleIndex);
@@ -37208,7 +37361,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       normalizedRoot,
     );
     if (persistentToken != null) {
-      unawaited(SampleBrowserAccess.release(persistentToken));
+      _releaseUnusedSampleBrowserTokens([persistentToken]);
     }
 
     setState(() {

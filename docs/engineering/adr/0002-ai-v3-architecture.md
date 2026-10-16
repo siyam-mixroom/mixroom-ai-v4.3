@@ -732,3 +732,7 @@ explanation support are introduced; the existing architecture still applies.
 ## Shared-family increment (2026-10-13)
 
 The shared-family increment changes existing editor cloud actions, not the V3 planner contract or command inventory. Viewer mutation/AI persistence guards remain active for every verified member. Editor Frozen creation and cloud deletion use existing services outside planner execution. No new AI capability is introduced.
+
+PRO-166 review: library scans now exclude unavailable roots before constructing
+context and runtime lookup indexes. The planner boundary, V3 context/schema,
+resource identities and transaction contract remain unchanged.

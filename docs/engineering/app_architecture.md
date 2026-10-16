@@ -378,3 +378,18 @@ behavior; preparation panels used outside this entry remain explicit by default.
 Projects opens on Browse with On Device selected. Its PageController initial
 index is derived from the same visible-tab list as the controls and swiping.
 Recent and Shared with Me remain explicit destinations.
+
+## Sample-library context reliability (PRO-166)
+
+The editor's shared library builder omits an entire unavailable root after a
+filesystem failure, while retaining healthy roots and instrument capabilities.
+Snapshot text and lookup catalogs publish together; incomplete scans are usable
+for the current request and are rescanned on the next request. Reselection renews
+access and invalidates context. Account/session guards reject late restoration
+results. This adds no backend or planner boundary.
+
+PRO-166 audit: asynchronous default-root preparation reapplies defaults to the
+latest user roots and validates the originating session. Removed folders stay
+removed; shared grants release only after their last retained root is removed.
+Startup bookmark results also merge into the latest roots only while their
+original path/token still match, preserving newer additions and grant renewals.
