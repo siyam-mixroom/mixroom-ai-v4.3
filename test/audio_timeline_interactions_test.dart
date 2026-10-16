@@ -565,6 +565,7 @@ Widget _buildHarness({
   Future<void> Function(int row)? onClearRowEffects,
   Future<void> Function(int clipIndex)? onCreateSamplerFromClip,
   Future<void> Function(int clipIndex)? onDeleteClip,
+  Future<void> Function(int clipIndex, double cutTimeMs)? onCutClipAt,
   Future<void> Function(int row)? onDeleteRow,
   Future<void> Function(List<int> rows)? onDeleteRows,
   Future<void> Function(int clipIndex, double startMs)? onStartClipLoopPreview,
@@ -870,7 +871,7 @@ Widget _buildHarness({
               onCopyClips: onCopyClips,
               onStepDuplicateClips: onStepDuplicateClips,
               onDeleteClips: null,
-              onCutClipAt: null,
+              onCutClipAt: onCutClipAt,
               onOpenMidiClip: onOpenMidiClip,
               onOpenInstrumentUi: onOpenInstrumentUi,
               canOpenInstrumentUi: canOpenInstrumentUi,
@@ -7534,6 +7535,71 @@ void main() {
 
     expect(samplerRequests, <int>[0]);
   });
+
+  for (final kind in ['audio', 'MIDI', 'sampler']) {
+    testWidgets('selected $kind clip splits at the playhead from its popup', (
+      tester,
+    ) async {
+      final clip = switch (kind) {
+        'MIDI' => await _buildMidiClip(),
+        'sampler' => await _buildSamplerClip(),
+        _ => await _buildClip(),
+      };
+      final clock = ValueNotifier(const Duration(milliseconds: 1000));
+      addTearDown(clock.dispose);
+      final cutRequests = <(int, double)>[];
+
+      await tester.pumpWidget(
+        _buildHarness(
+          clips: [clip],
+          selectedClipIndex: 0,
+          transportClockListenable: clock,
+          onMoveClipCommit: (_, __, ___) async {},
+          onCutClipAt: (index, timeMs) async {
+            cutRequests.add((index, timeMs));
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final splitAction = find.byKey(
+        const ValueKey('selected_clip_popup_split_at_playhead'),
+      );
+      expect(splitAction, findsOneWidget);
+      await tester.tap(splitAction);
+      await tester.pumpAndSettle();
+
+      expect(cutRequests, [(0, 1000.0)]);
+    });
+  }
+
+  for (final cutTimeMs in [-100, 0, 25, 1975, 2000, 2100]) {
+    testWidgets('MIDI clip hides split action at invalid playhead $cutTimeMs', (
+      tester,
+    ) async {
+      final clip = await _buildMidiClip();
+      final clock = ValueNotifier(Duration(milliseconds: cutTimeMs));
+      addTearDown(clock.dispose);
+
+      await tester.pumpWidget(
+        _buildHarness(
+          clips: [clip],
+          selectedClipIndex: 0,
+          transportClockListenable: clock,
+          onMoveClipCommit: (_, __, ___) async {},
+          onCutClipAt: (_, __) async {
+            fail('Invalid split must not be requested.');
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('selected_clip_popup_split_at_playhead')),
+        findsNothing,
+      );
+    });
+  }
 
   testWidgets('selected MIDI clip popup exposes piano roll action', (
     tester,

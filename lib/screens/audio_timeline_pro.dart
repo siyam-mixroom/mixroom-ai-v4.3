@@ -10916,8 +10916,6 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     if (widget.onCutClipAt == null) return false;
     if (clipIndex < 0 || clipIndex >= widget.clips.length) return false;
     final clip = widget.clips[clipIndex];
-    if (clip.isMidi) return false;
-
     final startMs = widget.getStartMs(clip);
     final timelineDurationMs = widget.getTimelineDurationMs(clip);
     if (!startMs.isFinite ||
