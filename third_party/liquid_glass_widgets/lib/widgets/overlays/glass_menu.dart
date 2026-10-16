@@ -319,6 +319,11 @@ class GlassMenuController {
   /// while a close is still animating — the spring reverses toward open.
   void open() => _state?._openMenu();
 
+  /// Opens at a global pointer position, keeping the usual items and screen
+  /// bounds adjustment. A later [open] uses the button geometry again.
+  void openAt(Offset globalPosition) =>
+      _state?._openMenu(globalPosition: globalPosition);
+
   /// Closes the menu with the rubber-band morph. Deterministic for any timing:
   /// unlike a trigger tap, it never re-opens a still-expanding menu.
   void close() => _state?._closeMenu();

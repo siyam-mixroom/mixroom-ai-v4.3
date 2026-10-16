@@ -56,6 +56,7 @@ import 'package:mixroom/widgets/app_responsive_body.dart';
 import 'package:mixroom/widgets/app_shell_figma.dart';
 import 'package:mixroom/widgets/editor_window_drag_exclusion.dart';
 import 'package:mixroom/widgets/mixroom_glass_menu_host.dart';
+import 'package:mixroom/widgets/project_context_menu_region.dart';
 import 'package:mixroom/widgets/cloud_project_share_panel.dart';
 import 'package:mixroom/widgets/cloud_project_access_panels.dart';
 import 'package:path/path.dart' as p;
@@ -3633,7 +3634,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
             final saveStatus=local==null ? 'On cloud' :
               SharedCloudCachePaths.isManaged(local.dir) ? (_recipientSaveStates[local.dir.path] ?? '') :
               row.isCloud ? _localCloudStatus(local,cloud,syncInProgress:_localCloudSyncInFlight(local,cloud)).statusLabel : 'On this device';
-            return Semantics(button:true,label:L10n.translateWithParams(context, "Open recent project {name}", {"name": (name).toString()}),
+            return ProjectContextMenuRegion(child: Semantics(button:true,label:L10n.translateWithParams(context, "Open recent project {name}", {"name": (name).toString()}),
               child:Material(color:Colors.transparent,child:InkWell(
                 key:ValueKey('recent_project_${row.localProjectId}'),borderRadius:BorderRadius.circular(24),
                 onTap:() => _openRecent(row),child:_ProjectTileGlassSurface(color:_kProjectLibraryGlassTint,child:
@@ -3656,7 +3657,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                       Text(L10n.cloudProjectMessage(context, saveStatus),style:const TextStyle(fontFamily:'Pretendard',color:Colors.white70,fontSize:12)),
                     ],
                   ])),if(local!=null) _buildProjectItemMenu(project:local,key:ValueKey('recent_menu_${row.localProjectId}')),
-                ])))));
+                ]))))));
           })),
       ]);
   }
@@ -4046,7 +4047,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     final deletingGroup = _cloudDeletionBusy.contains('$_signedInUserId/${group.groupId}/group');
     final saving = ProjectManager.cloudProjectSyncInFlight.value.contains(group.defaultProject.projectId);
     final opening = _cloudProjectsInFlight.contains(group.defaultProject.projectId);
-    return Material(color: Colors.transparent, child: InkWell(
+    return ProjectContextMenuRegion(child: Material(color: Colors.transparent, child: InkWell(
       key: ValueKey('cloud_group_${group.groupId}'),
       onTap: () => _openCloudProject(group.defaultProject),
       borderRadius: BorderRadius.circular(24),
@@ -4105,7 +4106,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
           if (!busy && _cloudGroupMemberCursors[group.groupId] != null)
             AccountGlassAction(onPressed: () => _loadCloudGroupMembers(group, loadMore: true), child:  Text(L10n.translate(context, "Load more mixes"))),
         ],
-      ]))));
+      ])))));
   }
 
   Widget _buildSharedProjectCard(
@@ -4133,7 +4134,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
               ? 'On device · No newer cloud version'
               : 'On device · Up to date'
         : 'On device · Cloud update available';
-    return Material(
+    return ProjectContextMenuRegion(child: Material(
       key: ValueKey('shared_project_${cloud.projectId}'),
       color: Colors.transparent,
       child: InkWell(
@@ -4319,7 +4320,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
           ),
         ),
       ),
-    );
+    ));
   }
 
   List<_ProjectListEntry> _visibleEntries() {
@@ -5636,40 +5637,43 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     final desktop = MediaQuery.sizeOf(context).width >= 700;
     return MixroomGlassMenuHost(
       key: ValueKey<Key>(key),
-      builder: (context, controller, reduceMotion) => GlassMenu(
-        controller: controller,
-        interactionScale: reduceMotion ? 1 : 1.02,
-        stretch: reduceMotion ? 0 : 0.5,
-        key: key,
-        menuWidth: desktop ? 240 : 216,
-        quality: GlassQuality.standard,
-        menuBorderRadius: 24,
-        menuAlignment: GlassMenuAlignment.topRight,
-        autoAdjustToScreen: true,
-        menuPadding: const EdgeInsets.all(12),
-        settings: _kProjectToolsMenuGlassSettings,
-        triggerBuilder: (context, toggleMenu) =>
-            _ProjectMoreButton(onTap: toggleMenu),
-        items: [
-          for (final action in actions)
-            GlassMenuItem(
-              key: actionKeys[action.$2],
-              isDestructive: destructiveLabels.contains(action.$2),
-              title: L10n.translate(context, action.$2),
-              icon: Icon(action.$1),
-              height: desktop ? 44 : 36,
-              iconSize: desktop ? 20 : 18,
-              iconColor: destructiveLabels.contains(action.$2) ? const Color(0xFFED7070) : const Color(0xFFF4F4F4),
-              titleStyle: TextStyle(
-                fontFamily: 'Pretendard',
-                color: destructiveLabels.contains(action.$2) ? const Color(0xFFED7070) : const Color(0xFFF4F4F4),
-                fontSize: desktop ? 14 : 12,
-                fontWeight: FontWeight.w400,
+      builder: (context, controller, reduceMotion) {
+        ProjectContextMenuRegion.bind(context, controller);
+        return GlassMenu(
+          controller: controller,
+          interactionScale: reduceMotion ? 1 : 1.02,
+          stretch: reduceMotion ? 0 : 0.5,
+          key: key,
+          menuWidth: desktop ? 240 : 216,
+          quality: GlassQuality.standard,
+          menuBorderRadius: 24,
+          menuAlignment: GlassMenuAlignment.topRight,
+          autoAdjustToScreen: true,
+          menuPadding: const EdgeInsets.all(12),
+          settings: _kProjectToolsMenuGlassSettings,
+          triggerBuilder: (context, toggleMenu) =>
+              _ProjectMoreButton(onTap: toggleMenu),
+          items: [
+            for (final action in actions)
+              GlassMenuItem(
+                key: actionKeys[action.$2],
+                isDestructive: destructiveLabels.contains(action.$2),
+                title: L10n.translate(context, action.$2),
+                icon: Icon(action.$1),
+                height: desktop ? 44 : 36,
+                iconSize: desktop ? 20 : 18,
+                iconColor: destructiveLabels.contains(action.$2) ? const Color(0xFFED7070) : const Color(0xFFF4F4F4),
+                titleStyle: TextStyle(
+                  fontFamily: 'Pretendard',
+                  color: destructiveLabels.contains(action.$2) ? const Color(0xFFED7070) : const Color(0xFFF4F4F4),
+                  fontSize: desktop ? 14 : 12,
+                  fontWeight: FontWeight.w400,
+                ),
+                onTap: () => unawaited(action.$3()),
               ),
-              onTap: () => unawaited(action.$3()),
-            ),
-        ],
-      ),
+          ],
+        );
+      },
     );
   }
 
@@ -7389,7 +7393,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
       _openProject(project.dir);
     }
 
-    return Semantics(
+    return ProjectContextMenuRegion(child: Semantics(
       identifier: 'device_project_${project.projectId}',
       button: true,
       enabled: true,
@@ -7535,7 +7539,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
           ),
         ),
       ),
-    );
+    ));
   }
 
   Widget _buildFamilyMemberRow({
@@ -7550,7 +7554,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     final keyToken = _projectActionKeyToken(
       '${member.name}_${member.projectId}_member',
     );
-    return Padding(
+    return ProjectContextMenuRegion(child: Padding(
       padding: const EdgeInsets.only(top: 10),
       child: Material(
         color: Colors.transparent,
@@ -7618,7 +7622,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
           ),
         ),
       ),
-    );
+    ));
   }
 
   Widget _buildProjectTrailingActions({
@@ -8903,7 +8907,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                                           L10n.cloudProjectMessage(context, tileStatus.label),
                                           locationLabel,
                                         ].join(' • ');
-                                        return Semantics(
+                                        return ProjectContextMenuRegion(child: Semantics(
                                           key: ValueKey(
                                             'cloud_project_card_${cloud.projectId}',
                                           ),
@@ -9125,7 +9129,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                                               ),
                                             ),
                                           ),
-                                        );
+                                        ));
                                       }
 
                                       final family = entry.family;

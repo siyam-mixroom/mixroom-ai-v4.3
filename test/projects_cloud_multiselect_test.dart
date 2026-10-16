@@ -5,6 +5,8 @@ import 'dart:ui' show Tristate;
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart';
+import 'package:mixroom/helpers/platform_capabilities.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -271,6 +273,36 @@ void main() {
     },
     variant: TargetPlatformVariant.only(TargetPlatform.macOS),
   );
+
+  testWidgets('desktop project card right-click opens its existing options', (
+    tester,
+  ) async {
+    PlatformCapabilities.debugResetForCurrentPlatform();
+    addTearDown(PlatformCapabilities.debugResetForCurrentPlatform);
+    final service = _FakeCloudProjectService([
+      _cloudProject('owner-a', ownerUserId: 'user-1'),
+    ]);
+    addTearDown(service.close);
+    await _pumpProjects(tester, service);
+    await _openCloudTab(tester);
+    final card = _cloudCard('owner-a');
+    await tester.ensureVisible(card);
+    final menu = tester.widget<GlassMenu>(
+      find.descendant(of: card, matching: find.byType(GlassMenu)),
+    );
+    final position = tester.getTopLeft(card) + const Offset(50, 30);
+    await tester.tapAt(position,
+      kind: PointerDeviceKind.mouse, buttons: kSecondaryMouseButton);
+    await _pumpFrames(tester, frames: 20);
+    expect(menu.controller!.isOpen, isTrue);
+    expect(find.text('View Details'), findsOneWidget);
+    expect(tester.getTopLeft(find.text('View Details')).dx,
+      allOf(greaterThanOrEqualTo(position.dx), lessThan(position.dx + 100)));
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(menu.controller!.isOpen, isFalse);
+    expect(tester.takeException(), isNull);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   for (final reduced in [false, true]) {
     testWidgets(

@@ -357,7 +357,7 @@ class _GlassMenuState extends State<GlassMenu> with TickerProviderStateMixin {
     setState(() => _followOffset = offset);
   }
 
-  void _openMenu() {
+  void _openMenu({Offset? globalPosition}) {
     _itemActivated = false;
     _focusBeforeOpen = FocusManager.instance.primaryFocus;
     _updateRouteListener();
@@ -368,14 +368,14 @@ class _GlassMenuState extends State<GlassMenu> with TickerProviderStateMixin {
       return;
     }
 
-    _triggerSize = renderBox.size;
+    _triggerSize = globalPosition == null ? renderBox.size : Size.zero;
     _triggerBorderRadius = _triggerSize!.height / 2;
     _triggerGlobalPosition =
-        renderBox.localToGlobal(Offset.zero); // store for screen bounds
+        globalPosition ?? renderBox.localToGlobal(Offset.zero); // screen bounds
     final overlay = Overlay.maybeOf(context);
     final overlayBox = overlay?.context.findRenderObject() as RenderBox?;
     _triggerOverlayPosition = overlayBox != null
-        ? renderBox.localToGlobal(Offset.zero, ancestor: overlayBox)
+        ? overlayBox.globalToLocal(_triggerGlobalPosition)
         : _triggerGlobalPosition;
     // A fresh open must never inherit a previous open's live anchor nudge.
     _followOffset = Offset.zero;
@@ -388,7 +388,9 @@ class _GlassMenuState extends State<GlassMenu> with TickerProviderStateMixin {
     final menuHeight = _calculateMenuHeight();
 
     // 1. Determine base alignment (Auto vs Manual)
-    if (widget.menuAlignment == null ||
+    if (globalPosition != null) {
+      _morphAlignment = Alignment.topLeft;
+    } else if (widget.menuAlignment == null ||
         widget.menuAlignment == GlassMenuAlignment.none) {
       // Horizontal alignment: left vs right half
       final isRightHalf = screenWidth.isFinite && position.dx > screenWidth / 2;
