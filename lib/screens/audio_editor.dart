@@ -756,23 +756,6 @@ Duration _editorMotionDuration(BuildContext context, int milliseconds) =>
         ? Duration.zero
         : Duration(milliseconds: milliseconds);
 
-class _DeferredMidiTakeNote {
-  _DeferredMidiTakeNote({
-    required this.pitch,
-    required this.channel,
-    required this.source,
-    required this.velocity,
-    required this.startSec,
-  });
-
-  final int pitch;
-  final int channel;
-  final String source;
-  final double velocity;
-  final double startSec;
-  double? endSec;
-}
-
 class _DecodedStereoPcm {
   const _DecodedStereoPcm({
     required this.sampleRate,
@@ -7322,12 +7305,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   int? _midiRecordingClipEngineId;
   int? _midiRecordingClipIndex;
   bool _midiRecordingLiveInputArmed = false;
-  int? _midiRecordDeferredRowId;
-  final List<_DeferredMidiTakeNote> _deferredMidiTakeNotes =
-      <_DeferredMidiTakeNote>[];
-  final Map<String, _DeferredMidiTakeNote> _deferredMidiHeldNotes =
-      <String, _DeferredMidiTakeNote>{};
-  final Stopwatch _deferredMidiTakeClock = Stopwatch();
   String? _midiClipPendingV2RecoveryId;
   bool _midiInputDrainBusy = false;
   final MidiRecordingGeneration _midiRecordingGeneration =
@@ -10465,14 +10442,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   Future<void> _dispatchDesktopMidiNoteDown(LogicalKeyboardKey key) async {
     final pitch = _desktopMidiPitchForKey(key);
     if (pitch == null) return;
-    if (_midiRecordDeferredRowId != null) {
-      await _sendLiveMidiRowVoiceEvent(
-        noteOn: true,
-        pitch: pitch,
-        velocity: 0.92,
-      );
-      return;
-    }
     if (_liveMidiRowVoiceIsArmedForSelectedRow()) {
       if (_isMidiClipRecording) return;
       await _sendLiveMidiRowVoiceEvent(
@@ -10497,14 +10466,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   Future<void> _dispatchDesktopMidiNoteUp(LogicalKeyboardKey key) async {
     final pitch = _desktopMidiPitchForKey(key);
     if (pitch == null) return;
-    if (_midiRecordDeferredRowId != null) {
-      await _sendLiveMidiRowVoiceEvent(
-        noteOn: false,
-        pitch: pitch,
-        velocity: 0.0,
-      );
-      return;
-    }
     if (_liveMidiRowVoiceIsArmedForSelectedRow()) {
       await _sendLiveMidiRowVoiceEvent(
         noteOn: false,
@@ -26399,206 +26360,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     _midiRecordingClipEngineId = null;
     _midiRecordingClipIndex = null;
     _midiRecordingLiveInputArmed = false;
-    _midiRecordDeferredRowId = null;
-    _deferredMidiTakeNotes.clear();
-    _deferredMidiHeldNotes.clear();
-    _deferredMidiTakeClock.stop();
     _isMidiClipRecording = false;
     _midiRecordHasChanges = false;
     _lastMidiRecordTransportSec = 0.0;
-  }
-
-  Future<bool> _armDeferredEmptyLaneMidiRecording(int rowId) async {
-    final row = _rowIndexForId(rowId);
-    if (row < 0 || !mounted || _recordStartCancelRequested) return false;
-    final lane = _rows[row];
-    if (!lane.isInstrumentLane || lane.instrumentId.trim().isEmpty) {
-      _showSmallNotice('This instrument lane is missing its instrument.');
-      return false;
-    }
-
-    await _armLiveMidiInputForInstrumentRow(row);
-    if (!mounted || _recordStartCancelRequested) return false;
-    if (_liveMidiRowVoiceRowId != rowId) return false;
-
-    _midiRecordDeferredRowId = rowId;
-    _deferredMidiTakeNotes.clear();
-    _deferredMidiHeldNotes.clear();
-    _deferredMidiTakeClock
-      ..reset()
-      ..start();
-    _midiHeldNotesByKey.clear();
-    _midiRecordNoteWallStartById.clear();
-    _suppressedLiveMidiRecordEvents.clear();
-    _nextMidiRecordNoteToken = 0;
-    _midiRecordHasChanges = false;
-    _recordingStartMs = _globalAudioClock.inMilliseconds.toDouble();
-    _lastMidiRecordTransportSec = _recordingStartMs / 1000.0;
-    try {
-      await JuceAudioEngine.consumeLiveMidiInputEvents();
-    } catch (_) {}
-
-    setState(() {
-      _selectedRow = row;
-      _isRecording = true;
-      _isMidiClipRecording = true;
-      _recordStartVisualPending = false;
-      _midiRecordingLiveInputArmed = false;
-      _midiRecordingClipEngineId = null;
-      _midiRecordingClipIndex = null;
-    });
-    _midiInputPollTimer = Timer.periodic(const Duration(milliseconds: 40), (_) {
-      unawaited(_pollDeferredMidiRecordingInput());
-    });
-    return true;
-  }
-
-  void _rememberDeferredMidiNote({
-    required bool noteOn,
-    required int pitch,
-    required int channel,
-    required double velocity,
-    required String source,
-  }) {
-    if (_midiRecordDeferredRowId == null) return;
-    final key = _midiRecordHeldKey(source, channel, pitch);
-    final nowSec = _deferredMidiTakeClock.elapsedMicroseconds / 1e6;
-    if (noteOn) {
-      final note = _DeferredMidiTakeNote(
-        pitch: pitch.clamp(0, 127),
-        channel: channel.clamp(1, 16),
-        source: source,
-        velocity: velocity.clamp(0.0, 1.0),
-        startSec: nowSec,
-      );
-      _deferredMidiTakeNotes.add(note);
-      _deferredMidiHeldNotes[key] = note;
-      return;
-    }
-    final held = _deferredMidiHeldNotes.remove(key);
-    if (held == null) return;
-    held.endSec = math.max(held.startSec + 0.05, nowSec);
-  }
-
-  Future<void> _pollDeferredMidiRecordingInput() async {
-    if (_midiRecordDeferredRowId == null ||
-        !_isMidiClipRecording ||
-        _midiInputDrainBusy) {
-      return;
-    }
-
-    _midiInputDrainBusy = true;
-    try {
-      final events = await JuceAudioEngine.consumeLiveMidiInputEvents();
-      if (_midiRecordDeferredRowId == null || !_isMidiClipRecording) return;
-      for (final event in events) {
-        final clipId = (event['clip'] as num?)?.toInt() ?? -1;
-        if (clipId >= 0) continue;
-        final type = (event['type'] as String?) ?? '';
-        final noteOn = type == 'noteOn';
-        final noteOff = type == 'noteOff';
-        if (!noteOn && !noteOff) continue;
-        _rememberDeferredMidiNote(
-          noteOn: noteOn,
-          pitch: ((event['pitch'] as num?)?.toInt() ?? 60),
-          channel: ((event['channel'] as num?)?.toInt() ?? 1),
-          velocity: ((event['velocity'] as num?)?.toDouble() ?? 1.0),
-          source: 'external',
-        );
-      }
-    } catch (error, stackTrace) {
-      debugPrint(
-        'Deferred MIDI recording input poll failed: $error\n$stackTrace',
-      );
-    } finally {
-      _midiInputDrainBusy = false;
-    }
-  }
-
-  Future<bool> _commitDeferredMidiTake(
-    int rowId,
-    List<_DeferredMidiTakeNote> notes, {
-    required double timeMs,
-  }) async {
-    if (!_allowProjectMutation()) return false;
-    if (notes.isEmpty || !mounted) return false;
-    final created = await _createSelectedInstrumentLaneMidiRecordingClip(
-      rowId,
-      timeMs: timeMs,
-    );
-    if (created == null || !mounted) return false;
-
-    final clipIndex = created.clipIndex;
-    if (clipIndex < 0 || clipIndex >= _audioTracks.length) {
-      await created.pendingAction.undo();
-      return false;
-    }
-    final clip = _audioTracks[clipIndex];
-    if (!clip.isMidi) {
-      await created.pendingAction.undo();
-      return false;
-    }
-
-    final tempo = _tempo > 0 ? _tempo : 120.0;
-    for (final note in notes) {
-      final endSec = note.endSec ?? (note.startSec + 0.05);
-      final lengthSec = math.max(0.05, endSec - note.startSec);
-      clip.midiNotes.add(
-        MidiNote(
-          id:
-              'live_rec_${clip.engineClipId}_${DateTime.now().microsecondsSinceEpoch}_${_nextMidiRecordNoteToken++}',
-          pitch: note.pitch.clamp(0, 127),
-          startBeat: math.max(0.0, note.startSec) * tempo / 60.0,
-          lengthBeats: lengthSec * tempo / 60.0,
-          velocity: note.velocity.clamp(0.0, 1.0),
-        ),
-      );
-    }
-    clip.midiNotes.sort((a, b) {
-      final timeCmp = a.startBeat.compareTo(b.startBeat);
-      if (timeCmp != 0) return timeCmp;
-      return a.pitch.compareTo(b.pitch);
-    });
-    var endBeat = 0.0;
-    for (final note in clip.midiNotes) {
-      endBeat = math.max(endBeat, note.startBeat + note.lengthBeats);
-    }
-    _extendMidiClipForBeat(clip, endBeat);
-
-    try {
-      await _undoManager.addWithoutExecute(created.pendingAction);
-      final updatedLive = await _updateMidiClipEventsLive(clip);
-      if (updatedLive) {
-        await _syncClipTimingToEngine(clipIndex);
-        await _syncClipMixToEngine(clip);
-      } else {
-        await _reloadMidiTrackLive(clip);
-      }
-      _updateOverallDurationIfNeeded(changedClips: <AudioTrack>[clip]);
-      if (mounted) {
-        setState(() {
-          _activeMidiClipEngineId = clip.engineClipId;
-          _activeMidiClipIndex = clipIndex;
-          _selectedRow = clip.rowIndex
-              .clamp(0, math.max(0, _rowCount - 1))
-              .toInt();
-          _timelineSelectedClipIndices = <int>[clipIndex];
-          _timelinePrimarySelectedClipIndex = clipIndex;
-        });
-      }
-      await _setLiveMidiInputTargetClipIfNeeded(clip.engineClipId, force: true);
-      return true;
-    } catch (error, stackTrace) {
-      debugPrint('Deferred MIDI take commit failed: $error\n$stackTrace');
-      try {
-        await created.pendingAction.undo();
-      } catch (undoError, undoStack) {
-        debugPrint(
-          'Deferred MIDI take rollback failed: $undoError\n$undoStack',
-        );
-      }
-      return false;
-    }
   }
 
   Future<void> _startMidiRecordingTransaction({
@@ -26636,26 +26400,32 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       String? clipIdToRecord = existingClipId;
       if (instrumentLaneRowId != null) {
         final laneRow = _rowIndexForId(instrumentLaneRowId);
-        final existingClipIndex = laneRow >= 0
-            ? _midiClipIndexForInstrumentRow(laneRow)
-            : -1;
-        if (existingClipIndex < 0) {
-          final armed = await _armDeferredEmptyLaneMidiRecording(
-            instrumentLaneRowId,
-          );
-          final missingInstrument =
-              laneRow >= 0 && _rows[laneRow].instrumentId.trim().isEmpty;
-          if (!armed &&
-              !missingInstrument &&
-              mounted &&
-              !_recordStartCancelRequested) {
+        final lane = laneRow >= 0 && laneRow < _rows.length
+            ? _rows[laneRow]
+            : null;
+        if (lane == null || !lane.isInstrumentLane) {
+          if (mounted && !_recordStartCancelRequested) {
             _showSmallNotice(
               'MIDI recording could not start. Please try again.',
             );
           }
           return;
         }
-        clipIdToRecord = _audioTracks[existingClipIndex].clipId;
+        if (lane.instrumentId.trim().isEmpty) {
+          if (mounted && !_recordStartCancelRequested) {
+            _showSmallNotice(
+              'This instrument lane is missing its instrument.',
+            );
+          }
+          return;
+        }
+        // A row that already has a clip keeps recording into that clip.
+        // An empty row gets a clip only after playback starts below, so a
+        // failed start does not leave one behind and notes can draw live.
+        final existingClipIndex = _midiClipIndexForInstrumentRow(laneRow);
+        if (existingClipIndex >= 0) {
+          clipIdToRecord = _audioTracks[existingClipIndex].clipId;
+        }
       }
 
       if (_loopEnabled) {
@@ -26871,16 +26641,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     final clip = clipIndex >= 0 && clipIndex < _audioTracks.length
         ? _audioTracks[clipIndex]
         : null;
-    final deferredRowId = _midiRecordDeferredRowId;
-    final deferredStartMs = _recordingStartMs;
-    await _pollDeferredMidiRecordingInput();
-    final nowSec = _deferredMidiTakeClock.elapsedMicroseconds / 1e6;
-    for (final note in _deferredMidiHeldNotes.values) {
-      note.endSec ??= math.max(note.startSec + 0.05, nowSec);
-    }
-    final deferredNotes = List<_DeferredMidiTakeNote>.from(
-      _deferredMidiTakeNotes,
-    );
 
     _clearMidiRecordingRuntimeState();
     if (mounted) {
@@ -26914,35 +26674,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       }
     }
 
-    var committedDeferredTake = false;
-    if (deferredRowId != null && clip == null) {
-      if (deferredNotes.isNotEmpty) {
-        try {
-          committedDeferredTake = await _commitDeferredMidiTake(
-            deferredRowId,
-            deferredNotes,
-            timeMs: deferredStartMs,
-          );
-        } catch (error, stackTrace) {
-          debugPrint(
-            'MIDI recording deferred take commit failed: $error\n$stackTrace',
-          );
-        }
-      }
-      if (!committedDeferredTake) {
-        final row = _rowIndexForId(deferredRowId);
-        if (row >= 0 && mounted) {
-          try {
-            await _armLiveMidiInputForInstrumentRow(row);
-          } catch (error, stackTrace) {
-            debugPrint(
-              'MIDI recording deferred voice restore failed: '
-              '$error\n$stackTrace',
-            );
-          }
-        }
-      }
-    } else if (_liveMidiEventPlaybackSupported) {
+    if (_liveMidiEventPlaybackSupported) {
       final previewClip = _armedMidiClipOrNull()?.engineClipId ?? -1;
       try {
         await _setLiveMidiInputTargetClipIfNeeded(previewClip, force: true);
@@ -26960,7 +26692,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         debugPrint('MIDI recording transport stop failed: $error\n$stackTrace');
       }
     }
-    return hadMidiChanges || committedDeferredTake;
+    return hadMidiChanges;
   }
 
   Future<void> _startRecordingJuce() async {

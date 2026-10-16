@@ -135,29 +135,40 @@ void main() {
     );
   });
 
-  test('empty instrument record waits for a note before creating a clip', () {
+  test('empty instrument record creates a clip after playback starts', () {
     final editor = File('lib/screens/audio_editor.dart').readAsStringSync();
     final start = editor.indexOf(
       'Future<void> _startMidiRecordingTransaction({',
     );
     final end = editor.indexOf('Future<void> _stopMidiClipRecording', start);
     final method = editor.substring(start, end);
-    final deferred = method.indexOf(
-      'await _armDeferredEmptyLaneMidiRecording(',
-    );
     final transportStart = method.indexOf(
       'await _togglePlayPauseAudio(_safeAudioEditorStateSetter)',
     );
+    final transportGuard = method.indexOf(
+      'if (!mounted || !_isPlaying || _recordStartCancelRequested) return;',
+    );
+    final targetCreation = method.indexOf(
+      'await _createSelectedInstrumentLaneMidiRecordingClip(',
+    );
     final beforePlayback = method.substring(0, transportStart);
 
-    expect(deferred, greaterThanOrEqualTo(0));
-    expect(transportStart, greaterThan(deferred));
-    expect(beforePlayback, contains('if (existingClipIndex < 0)'));
+    expect(transportStart, greaterThanOrEqualTo(0));
+    expect(transportGuard, greaterThan(transportStart));
+    expect(targetCreation, greaterThan(transportGuard));
+    expect(beforePlayback, contains('if (existingClipIndex >= 0)'));
+    expect(beforePlayback, isNot(contains('if (existingClipIndex < 0)')));
     expect(
       beforePlayback,
       isNot(contains('_createSelectedInstrumentLaneMidiRecordingClip(')),
     );
-    expect(editor, contains('Future<bool> _commitDeferredMidiTake('));
+    expect(
+      beforePlayback,
+      contains('This instrument lane is missing its instrument.'),
+    );
+    expect(method, contains('_drainMidiInputEventsForRecording'));
+    expect(method, isNot(contains('_armDeferredEmptyLaneMidiRecording(')));
+    expect(editor, isNot(contains('Future<bool> _commitDeferredMidiTake(')));
   });
 
   test('MIDI recording commits only after playback succeeds', () {
