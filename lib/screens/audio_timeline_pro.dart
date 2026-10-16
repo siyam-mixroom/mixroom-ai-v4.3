@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:io';
 import 'dart:ui';
+import 'dart:ui' as ui show Image;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -1971,6 +1972,19 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   final Map<int, VoidCallback> _rowEffectPlaybackRefreshers = {};
   final GlobalKey _addRowPillKey = GlobalKey();
   Timer? _headerHoldTimer;
+  final GlobalKey _headerDragViewportKey = GlobalKey();
+  Timer? _headerDragScrollTimer;
+  bool _headerDragArmed = false;
+  bool _headerDragging = false;
+  int? _headerDragRowId;
+  int? _headerDropTarget;
+  double? _headerDropY;
+  Offset? _headerDragPosition;
+  RenderRepaintBoundary? _headerDragBoundary;
+  ui.Image? _headerDragImage;
+  Size? _headerDragSize;
+  Offset _headerDragGrabOffset = Offset.zero;
+  Offset _headerDragViewportOrigin = Offset.zero;
   Timer? _magnetHoldTimer;
   int? _magnetHoldPointer;
   Offset? _magnetHoldDownPosition;
@@ -6767,6 +6781,8 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   @override
   void dispose() {
     _cancelHeaderHoldTimer();
+    _headerDragScrollTimer?.cancel();
+    _headerDragImage?.dispose();
     _cancelDeadZoneHoldTimer();
     _cancelMagnetHoldTimer();
     _stopTimelineTrackpadHorizontalInertia();
@@ -6846,6 +6862,21 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   }
 
   void _resetHeaderPointerState() {
+    final hadDragFeedback = _headerDragArmed;
+    _headerDragScrollTimer?.cancel();
+    _headerDragScrollTimer = null;
+    _headerDragArmed = false;
+    _headerDragging = false;
+    _headerDragRowId = null;
+    _headerDropTarget = null;
+    _headerDropY = null;
+    _headerDragPosition = null;
+    _headerDragBoundary = null;
+    _headerDragImage?.dispose();
+    _headerDragImage = null;
+    _headerDragSize = null;
+    _headerDragGrabOffset = Offset.zero;
+    _headerDragViewportOrigin = Offset.zero;
     _headerPointer = null;
     _headerRow = null;
     _headerDownPos = null;
@@ -6854,10 +6885,12 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     _headerMenuOpened = false;
     _headerRangeSelectModifierHeld = false;
     _headerToggleSelectModifierHeld = false;
+    if (hadDragFeedback && mounted) setState(() {});
   }
 
   void _startRowMenuHold(int row, PointerDownEvent event) {
     _cancelHeaderHoldTimer();
+    _resetHeaderPointerState();
     final pointer = event.pointer;
     _headerPointer = pointer;
     _headerRow = row;
@@ -6874,9 +6907,129 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
       if (_headerPointer != pointer || _headerRow != row) return;
       if (row < 0 || row >= _rowCount) return;
       _headerMenuOpened = true;
+      if (PlatformCapabilities.current.isDesktop) {
+        if (!_allowProjectMutation()) return;
+        _liftHeaderForDrag(row, pointer);
+        return;
+      }
       unawaited(_showRowMenu(row));
     });
   }
+
+  void _liftHeaderForDrag(int row, int pointer) {
+    final boundary = _headerDragBoundary;
+    if (!mounted ||
+        _headerPointer != pointer ||
+        _headerRow != row ||
+        row >= widget.rows.length ||
+        !_allowProjectMutation() ||
+        boundary == null ||
+        !boundary.attached ||
+        !boundary.hasSize) {
+      return;
+    }
+    // Capture the actual painted header before dimming it. The floating copy
+    // has no live controls or duplicate tutorial/semantics registrations.
+    if (boundary.debugNeedsPaint) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _liftHeaderForDrag(row, pointer);
+      });
+      WidgetsBinding.instance.scheduleFrame();
+      return;
+    }
+    final image = boundary.toImageSync(
+      pixelRatio: MediaQuery.devicePixelRatioOf(context),
+    );
+    setState(() {
+      _headerDragImage = image;
+      _headerDragSize = boundary.size;
+      _headerDragArmed = true;
+      _headerDragRowId = widget.rows[row].rowId;
+      _headerDragPosition ??= _headerDownPos;
+      _headerDragViewportOrigin =
+          _globalRectForKey(_headerDragViewportKey)?.topLeft ?? Offset.zero;
+    });
+  }
+
+  Widget _buildDraggableTrackHeader(int row, bool isSelected) {
+    if (!PlatformCapabilities.current.isDesktop) {
+      return _buildOneTrackHeader(row, isSelected);
+    }
+    return RepaintBoundary(
+      child: Builder(
+        builder: (headerContext) {
+          return Listener(
+            onPointerDown: (event) {
+              if (!PlatformCapabilities.current.isDesktop ||
+                  _headerPointer != event.pointer ||
+                  !_headerEligible) {
+                return;
+              }
+              final boundary = headerContext
+                  .findAncestorRenderObjectOfType<RenderRepaintBoundary>();
+              if (boundary == null) return;
+              _headerDragBoundary = boundary;
+              _headerDragGrabOffset =
+                  event.position - boundary.localToGlobal(Offset.zero);
+            },
+            child: AnimatedOpacity(
+              key: ValueKey('timeline_row_drag_source_$row'),
+              opacity: _headerDragArmed && _headerRow == row ? 0.22 : 1,
+              duration: MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero
+                  : const Duration(milliseconds: 100),
+              child: _buildOneTrackHeader(row, isSelected),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildHeaderDragPreview() {
+    final image = _headerDragImage;
+    final size = _headerDragSize;
+    final position = _headerDragPosition;
+    if (!_headerDragArmed ||
+        image == null ||
+        size == null ||
+        position == null) {
+      return const SizedBox.shrink();
+    }
+    final topLeft = position - _headerDragViewportOrigin - _headerDragGrabOffset;
+    return Positioned(
+      left: topLeft.dx,
+      top: topLeft.dy,
+      width: size.width,
+      height: size.height,
+      child: IgnorePointer(
+        child: ExcludeSemantics(
+          child: Opacity(
+            key: const ValueKey('timeline_row_drag_preview'),
+            opacity: 0.82,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(8),
+                boxShadow: const <BoxShadow>[
+                  BoxShadow(
+                    color: Color(0x55000000),
+                    blurRadius: 16,
+                    offset: Offset(0, 6),
+                  ),
+                ],
+              ),
+              child: RawImage(image: image, fit: BoxFit.fill),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _withHeaderDragCursor(Widget child) => MouseRegion(
+    cursor: _headerDragArmed ? SystemMouseCursors.grabbing : MouseCursor.defer,
+    child: child,
+  );
 
   void _markGroupFoldHeaderPointer(int row, PointerDownEvent event) {
     _groupFoldHeaderPointerRows[event.pointer] = row;
@@ -6969,11 +7122,126 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
       _showRowMenu(row);
       return;
     }
+    if (PlatformCapabilities.current.isDesktop &&
+        event.buttons != kPrimaryMouseButton) {
+      return;
+    }
     _startRowMenuHold(row, event);
+  }
+
+  // Resolve a gap in the visible row blocks, then use the same group-aware
+  // reorder policy as the menu/undo path. Expanded lanes and collapsed groups
+  // therefore participate in hit testing without splitting a group.
+  void _updateHeaderDrop(Offset position) {
+    _headerDragPosition = position;
+    final row = _headerRow;
+    final rect = _globalRectForKey(_headerDragViewportKey);
+    if (rect != null) _headerDragViewportOrigin = rect.topLeft;
+    if (row == null ||
+        row >= widget.rows.length ||
+        widget.rows[row].rowId != _headerDragRowId ||
+        rect == null ||
+        !rect.contains(position)) {
+      setState(() {
+        _headerDropTarget = null;
+        _headerDropY = null;
+      });
+      return;
+    }
+    final y = position.dy - rect.top + _verticalScrollOffset;
+    var gap = _rowCount;
+    for (final entry in _rowVisibilityMap().entries) {
+      final index = entry.sourceIndex;
+      if (y < _rowYPositions[index] + _rowBlockHeightForIndex(index) / 2) {
+        gap = index;
+        break;
+      }
+    }
+    final groupRows = resolveTrackGroupControlRowIndices(
+      rows: widget.rows,
+      groups: widget.trackGroups,
+      sourceIndex: row,
+    )..sort();
+    final movingRows = groupRows.length > 1 && groupRows.first == row
+        ? groupRows
+        : <int>[row];
+    final target = gap > row ? gap - 1 : gap;
+    int? dropTarget;
+    double? dropY;
+    if (!(gap >= movingRows.first && gap <= movingRows.last + 1)) {
+      final next = reorderRowsMovingGroupLeadAsUnit(
+        rows: widget.rows,
+        groups: widget.trackGroups,
+        fromIndex: row,
+        toIndex: target,
+      );
+      if (!listEquals(
+        next.map((r) => r.rowId).toList(),
+        widget.rows.map((r) => r.rowId).toList(),
+      )) {
+        dropTarget = target;
+        final movingIds = movingRows.map((i) => widget.rows[i].rowId).toSet();
+        final lastMoved = next.lastIndexWhere(
+          (r) => movingIds.contains(r.rowId),
+        );
+        if (lastMoved == next.length - 1) {
+          dropY = _totalTimelineHeight;
+        } else {
+          final nextId = next[lastMoved + 1].rowId;
+          dropY =
+              _rowYPositions[widget.rows.indexWhere((r) => r.rowId == nextId)];
+        }
+      }
+    }
+    setState(() {
+      _headerDropTarget = dropTarget;
+      _headerDropY = dropY;
+    });
+  }
+
+  void _scrollHeaderDrag() {
+    final position = _headerDragPosition;
+    final rect = _globalRectForKey(_headerDragViewportKey);
+    if (!_headerDragging ||
+        position == null ||
+        rect == null ||
+        !rect.contains(position) ||
+        !_verticalScrollController.hasClients) {
+      return;
+    }
+    const edge = 36.0;
+    final delta = position.dy < rect.top + edge
+        ? -12.0
+        : position.dy > rect.bottom - edge
+        ? 12.0
+        : 0.0;
+    final next = (_verticalScrollOffset + delta).clamp(
+      0.0,
+      _verticalScrollController.position.maxScrollExtent,
+    );
+    if (delta == 0 || next == _verticalScrollOffset) return;
+    _verticalScrollController.jumpTo(next);
+    _updateHeaderDrop(position);
   }
 
   void _onHeaderPointerMove(PointerMoveEvent e) {
     if (_headerPointer != e.pointer) return;
+    _headerDragPosition = e.position;
+    if (_headerDragArmed) {
+      if (!_headerDragging &&
+          (e.position - _headerDownPos!).distance <= _headerTapMoveTolerance) {
+        setState(() {});
+        return;
+      }
+      _headerDragging = true;
+      _headerMoved = true;
+      _headerDragScrollTimer ??= Timer.periodic(
+        const Duration(milliseconds: 40),
+        (_) => _scrollHeaderDrag(),
+      );
+      _updateHeaderDrop(e.position);
+      return;
+    }
     if (_headerMoved) return;
     if (_headerDownPos == null) return;
     if (_headerRow == null) return;
@@ -7002,6 +7270,17 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
       return;
     }
     if (_headerPointer != e.pointer) return;
+    if (_headerDragArmed) {
+      if (_headerDragging) _updateHeaderDrop(e.position);
+      final from = _headerRow;
+      final to = _headerDropTarget;
+      _cancelHeaderHoldTimer();
+      _resetHeaderPointerState();
+      if (from != null && to != null && _allowProjectMutation()) {
+        unawaited(widget.onMoveRow(from, to));
+      }
+      return;
+    }
     final row = _headerRow;
     if (row != null && _isGroupFoldHeaderHit(row, e.localPosition)) {
       _cancelHeaderHoldTimer();
@@ -7476,6 +7755,13 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   }
 
   KeyEventResult _handleTimelineKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is KeyDownEvent &&
+        event.logicalKey == LogicalKeyboardKey.escape &&
+        _headerPointer != null) {
+      _cancelHeaderHoldTimer();
+      _resetHeaderPointerState();
+      return KeyEventResult.handled;
+    }
     if (event is KeyUpEvent) {
       if (_isStepDuplicateShortcutKey(event.logicalKey) ||
           event.logicalKey == LogicalKeyboardKey.metaLeft ||
@@ -11653,7 +11939,8 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
                               ),
                             ),
                           );
-                          return Stack(
+                          return _withHeaderDragCursor(Stack(
+                            key: _headerDragViewportKey,
                             children: [
                               ScrollConfiguration(
                                 behavior: ScrollConfiguration.of(
@@ -11746,8 +12033,26 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
                                 visibleTimelineHeight,
                                 timelineAutomationClipVisuals,
                               ),
+                              if (_headerDropY != null)
+                                Positioned(
+                                  left: 0,
+                                  right: 0,
+                                  top: (_headerDropY! - _verticalScrollOffset - 1)
+                                      .clamp(
+                                        0.0,
+                                        math.max(0.0, visibleTimelineHeight - 2),
+                                      ),
+                                  child: const IgnorePointer(
+                                    child: ColoredBox(
+                                      key: ValueKey('timeline_row_drop_indicator'),
+                                      color: Color(0xFF8CC8FF),
+                                      child: SizedBox(height: 2),
+                                    ),
+                                  ),
+                                ),
+                              _buildHeaderDragPreview(),
                             ],
-                          );
+                          ));
                         },
                       ),
                     ),
@@ -15592,7 +15897,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
             child: _KeepOpenRowChrome(
               child: Column(
               children: [
-                _buildOneTrackHeader(row, isSelected),
+                _buildDraggableTrackHeader(row, isSelected),
                 if (showsAutomationLane)
                   GestureDetector(
                     behavior: HitTestBehavior.opaque,

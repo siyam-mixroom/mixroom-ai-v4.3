@@ -208,10 +208,18 @@ Future<void> _sendTrackpadPanZoomUpdate(
 }
 
 Future<void> _openRowHeaderMenu(WidgetTester tester, int row) async {
-  final headerRect = tester.getRect(
-    find.byKey(ValueKey('timeline_row_header_$row')),
-  );
-  await tester.longPressAt(headerRect.centerLeft + const Offset(22, 0));
+  final headerRect = tester.getRect(_rowHeaderFinder(row));
+  final position = headerRect.centerLeft + const Offset(22, 0);
+  if (PlatformCapabilities.current.isDesktop) {
+    final gesture = await tester.startGesture(
+      position,
+      kind: PointerDeviceKind.mouse,
+      buttons: kSecondaryMouseButton,
+    );
+    await gesture.up();
+  } else {
+    await tester.longPressAt(position);
+  }
   await tester.pumpAndSettle();
 }
 
@@ -4928,6 +4936,252 @@ void main() {
       }
     },
   );
+
+  for (final tabletLayout in <bool>[false, true]) {
+    for (final downward in <bool>[false, true]) {
+      testWidgets('desktop header hold drag inserts a row '
+          '${downward ? 'down' : 'up'} (tablet layout: $tabletLayout)', (
+        tester,
+      ) async {
+        _setTestTargetPlatform(TargetPlatform.macOS);
+        try {
+          final moves = <(int, int)>[];
+          await tester.pumpWidget(
+            _buildHarness(
+              clips: const <AudioTrack>[],
+              rowsOverride: _namedTrackRows(4),
+              useTabletDawLayout: tabletLayout,
+              onMoveRow: (from, to) async => moves.add((from, to)),
+              onMoveClipCommit: (_, __, ___) async {},
+            ),
+          );
+          await tester.pumpAndSettle();
+          final source = downward ? 0 : 2;
+          final target = downward ? 2 : 0;
+          final sourceRect = tester.getRect(_rowHeaderFinder(source));
+          final start = sourceRect.topLeft + Offset(tabletLayout ? 70 : 22, 20);
+          final targetRect = tester.getRect(_rowHeaderFinder(target));
+          final end = Offset(
+            start.dx + 24,
+            downward ? targetRect.bottom - 2 : targetRect.top + 2,
+          );
+          final gesture = await tester.startGesture(
+            start,
+            kind: PointerDeviceKind.mouse,
+          );
+          await tester.pump(const Duration(milliseconds: 250));
+          expect(find.text('Move Up'), findsNothing);
+          final preview = find.byKey(
+            const ValueKey('timeline_row_drag_preview'),
+          );
+          final sourceOpacity = find.byKey(
+            ValueKey('timeline_row_drag_source_$source'),
+          );
+          expect(
+            preview,
+            findsOneWidget,
+            reason: 'Lift the header as soon as the hold completes',
+          );
+          expect(tester.getRect(preview), sourceRect);
+          expect(tester.widget<Opacity>(preview).opacity, 0.82);
+          expect(tester.widget<AnimatedOpacity>(sourceOpacity).opacity, 0.22);
+          expect(
+            tester
+                .widget<RawImage>(
+                  find.descendant(of: preview, matching: find.byType(RawImage)),
+                )
+                .image,
+            isNotNull,
+          );
+          await gesture.moveTo(end);
+          await tester.pump();
+          expect(
+            tester.getTopLeft(preview),
+            sourceRect.topLeft + end - start,
+            reason:
+                'Keep the grabbed point attached to the pointer on both axes',
+          );
+          expect(tester.getSize(preview), sourceRect.size);
+          expect(
+            find.byKey(const ValueKey('timeline_row_drop_indicator')),
+            findsOneWidget,
+          );
+          expect(moves, isEmpty, reason: 'Commit only on release');
+          await gesture.up();
+          await tester.pumpAndSettle();
+          expect(moves, <(int, int)>[(source, target)]);
+          expect(preview, findsNothing);
+          expect(tester.widget<AnimatedOpacity>(sourceOpacity).opacity, 1);
+          expect(
+            find.byKey(const ValueKey('timeline_row_drop_indicator')),
+            findsNothing,
+          );
+          expect(
+            find.text('Volume'),
+            findsNothing,
+            reason: 'A drag must not expand the source',
+          );
+        } finally {
+          _setTestTargetPlatform(null);
+        }
+      });
+    }
+  }
+
+  for (final cancellation in <String>[
+    'escape',
+    'outside',
+    'pointer',
+    'early move',
+    'hold only',
+  ]) {
+    testWidgets('desktop header drag cancels on $cancellation', (tester) async {
+      _setTestTargetPlatform(TargetPlatform.macOS);
+      try {
+        final moves = <(int, int)>[];
+        await tester.pumpWidget(
+          _buildHarness(
+            clips: const <AudioTrack>[],
+            rowsOverride: _namedTrackRows(4),
+            onMoveRow: (from, to) async => moves.add((from, to)),
+            onMoveClipCommit: (_, __, ___) async {},
+          ),
+        );
+        await tester.pumpAndSettle();
+        final start =
+            tester.getRect(_rowHeaderFinder(0)).centerLeft +
+            const Offset(22, 0);
+        final end =
+            tester.getRect(_rowHeaderFinder(2)).bottomLeft +
+            const Offset(22, -2);
+        final gesture = await tester.startGesture(
+          start,
+          kind: PointerDeviceKind.mouse,
+        );
+        if (cancellation == 'early move') {
+          await gesture.moveTo(end);
+        }
+        await tester.pump(const Duration(milliseconds: 250));
+        if (cancellation != 'hold only') {
+          await gesture.moveTo(end);
+          await tester.pump();
+        }
+        if (cancellation == 'escape') {
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        } else if (cancellation == 'outside') {
+          await gesture.moveTo(const Offset(-10, -10));
+        }
+        if (cancellation == 'pointer') {
+          await gesture.cancel();
+        } else {
+          await gesture.up();
+        }
+        await tester.pumpAndSettle();
+        expect(moves, isEmpty);
+        expect(find.text('Move Up'), findsNothing);
+        expect(find.byKey(const ValueKey('timeline_row_drag_preview')), findsNothing);
+        expect(
+          find.byKey(const ValueKey('timeline_row_drop_indicator')),
+          findsNothing,
+        );
+        expect(find.text('Volume'), findsNothing);
+      } finally {
+        _setTestTargetPlatform(null);
+      }
+    });
+  }
+
+  testWidgets('desktop header drag moves a collapsed group as a unit', (
+    tester,
+  ) async {
+    _setTestTargetPlatform(TargetPlatform.macOS);
+    try {
+      final rows = _namedTrackRows(4);
+      rows[0].groupId = 'band';
+      rows[1].groupId = 'band';
+      final moves = <(int, int)>[];
+      await tester.pumpWidget(
+        _buildHarness(
+          clips: const <AudioTrack>[],
+          rowsOverride: rows,
+          trackGroupsOverride: const <TrackGroup>[
+            TrackGroup(
+              id: 'band',
+              name: 'Band',
+              rowIds: <int>[1, 2],
+              collapsed: true,
+            ),
+          ],
+          onMoveRow: (from, to) async => moves.add((from, to)),
+          onMoveClipCommit: (_, __, ___) async {},
+        ),
+      );
+      await tester.pumpAndSettle();
+      final start =
+          tester.getRect(_rowHeaderFinder(0)).topLeft + const Offset(22, 12);
+      final end =
+          tester.getRect(_rowHeaderFinder(3)).bottomLeft + const Offset(22, -2);
+      final gesture = await tester.startGesture(
+        start,
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump(const Duration(milliseconds: 250));
+      await gesture.moveTo(end);
+      await tester.pump();
+      expect(
+        find.byKey(const ValueKey('timeline_row_drop_indicator')),
+        findsOneWidget,
+      );
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(moves, <(int, int)>[(0, 3)]);
+    } finally {
+      _setTestTargetPlatform(null);
+    }
+  });
+
+  testWidgets('desktop header drag scrolls to rows beyond the viewport', (
+    tester,
+  ) async {
+    _setTestTargetPlatform(TargetPlatform.macOS);
+    try {
+      final moves = <(int, int)>[];
+      await tester.pumpWidget(
+        _buildHarness(
+          clips: const <AudioTrack>[],
+          rowsOverride: _namedTrackRows(30),
+          onMoveRow: (from, to) async => moves.add((from, to)),
+          onMoveClipCommit: (_, __, ___) async {},
+        ),
+      );
+      await tester.pumpAndSettle();
+      final start =
+          tester.getRect(_rowHeaderFinder(0)).centerLeft + const Offset(22, 0);
+      final bottom =
+          tester.getRect(find.byType(AudioCanvasTimeline)).bottom - 8;
+      final gesture = await tester.startGesture(
+        start,
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump(const Duration(milliseconds: 250));
+      await gesture.moveTo(Offset(start.dx, bottom));
+      await tester.pump();
+      final indicator = find.byKey(
+        const ValueKey('timeline_row_drop_indicator'),
+      );
+      expect(indicator, findsOneWidget);
+      for (var i = 0; i < 20; i++) {
+        await tester.pump(const Duration(milliseconds: 40));
+      }
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(moves, hasLength(1));
+      expect(moves.single.$1, 0);
+      expect(moves.single.$2, greaterThan(5));
+    } finally {
+      _setTestTargetPlatform(null);
+    }
+  });
 
   testWidgets('row menu labels count the range-selected tracks', (
     tester,
