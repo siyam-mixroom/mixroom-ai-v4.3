@@ -18,6 +18,7 @@ import 'support/control_finders.dart';
 
 import 'package:mixroom/ai/ai_gain_units.dart';
 import 'package:mixroom/helpers/platform_capabilities.dart';
+import 'package:mixroom/helpers/mix_change_highlighter.dart';
 import 'package:mixroom/helpers/app_popup.dart';
 import 'package:mixroom/helpers/instrument_icons.dart';
 import 'package:mixroom/helpers/instrument_picker_categories.dart';
@@ -688,6 +689,7 @@ Widget _buildHarness({
   void Function(bool enabled)? onLoopToggle,
   double bpm = 120.0,
   int beatsPerBar = 4,
+  MixChangeHighlighter? tutorialHighlighter,
   VoidCallback? onTutorialTimelineScrolled,
   VoidCallback? onTutorialTimelineZoomed,
   ValueChanged<WaveformDetailViewport>? onWaveformDetailViewportSettled,
@@ -931,7 +933,7 @@ Widget _buildHarness({
               onExternalSampleDragEntered: null,
               externalSampleDragActive: false,
               externalSampleDragPassThrough: externalSampleDragPassThrough,
-              tutorialHighlighter: null,
+              tutorialHighlighter: tutorialHighlighter,
               bottomDockInset: bottomDockInset,
               useTabletDawLayout: useTabletDawLayout,
               horizontalScrollbarInsets: horizontalScrollbarInsets,
@@ -946,6 +948,77 @@ Widget _buildHarness({
 }
 
 void main() {
+  for (final platform in [
+    TargetPlatform.macOS,
+    TargetPlatform.iOS,
+    TargetPlatform.android,
+  ]) {
+    final desktop = platform == TargetPlatform.macOS;
+    testWidgets(
+      '${desktop ? 'desktop' : platform.name} tutorial anchors identify headers, tabs and effect tiles',
+      (tester) async {
+        _setTestTargetPlatform(platform);
+        final highlighter = MixChangeHighlighter();
+        final controller = AudioCanvasTimelineController();
+        try {
+          final clip = await _buildClip();
+          await tester.pumpWidget(
+            _buildHarness(
+              clips: [clip],
+              controller: controller,
+              useTabletDawLayout: desktop,
+              tutorialHighlighter: highlighter,
+              rowEffects: const ['EQ'],
+              onMoveClipCommit: (_, __, ___) async {},
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(
+            highlighter.targetBounds(const [HaloKey('row:0:header')]),
+            hasLength(1),
+          );
+          controller.ensureRowExpanded(0, tab: 0);
+          await tester.pumpAndSettle();
+          expect(
+            highlighter.targetBounds(const [HaloKey('row:0:volume_tab')]),
+            hasLength(1),
+          );
+          expect(
+            highlighter.targetBounds(const [HaloKey('row:0:mixer')]),
+            isNotEmpty,
+          );
+          expect(
+            highlighter.targetBounds(const [HaloKey('row:0:effects_tab')]),
+            hasLength(1),
+          );
+          expect(
+            highlighter.targetBounds(const [HaloKey('row:0:automation_tab')]),
+            hasLength(1),
+          );
+          controller.ensureRowExpanded(0, tab: 1);
+          await tester.pumpAndSettle();
+          final add = highlighter.targetBounds(const [
+            HaloKey('row:0:add_effect'),
+          ]);
+          final effect = highlighter.targetBounds(const [
+            HaloKey('tutorial:row:0:effect:0'),
+          ]);
+          expect(add, hasLength(1));
+          expect(effect, hasLength(1));
+          if (!desktop) {
+            expect(effect.single.overlaps(add.single), isFalse);
+            expect(effect.single.center.dy, lessThan(add.single.center.dy));
+          }
+          expect(tester.takeException(), isNull);
+        } finally {
+          await tester.pumpWidget(const SizedBox());
+          highlighter.dispose();
+          _setTestTargetPlatform(null);
+        }
+      },
+    );
+  }
+
   for (final shortcut in [LogicalKeyboardKey.keyV, LogicalKeyboardKey.keyB]) {
     testWidgets('Comment mode blocks music ${shortcut.keyLabel} but Select still edits', (tester) async {
       final dir = (await tester.runAsync(() => Directory.systemTemp.createTemp('comment_shortcuts_')))!;

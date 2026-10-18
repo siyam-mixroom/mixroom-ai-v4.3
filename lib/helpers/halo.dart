@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+
 import 'mix_change_highlighter.dart';
 
 class Halo extends StatelessWidget {
@@ -21,7 +22,9 @@ class Halo extends StatelessWidget {
       valueListenable: highlighter.active,
       builder: (context, active, _) {
         return _HaloFrame(
-          active: active.contains(haloKey),
+          highlighter: highlighter,
+          haloKeys: [haloKey],
+          active: !highlighter.overlayOwnsHalos && active.contains(haloKey),
           strong: _isStrongHaloKey(haloKey),
           borderRadius: borderRadius ?? BorderRadius.circular(8),
           child: child,
@@ -59,11 +62,14 @@ class MultiHalo extends StatelessWidget {
     return ValueListenableBuilder<Set<HaloKey>>(
       valueListenable: highlighter.active,
       builder: (context, active, _) {
-        final isActive = ordered.any(active.contains);
+        final isActive =
+            !highlighter.overlayOwnsHalos && ordered.any(active.contains);
         final isStrong = ordered.any(
           (key) => active.contains(key) && _isStrongHaloKey(key),
         );
         return _HaloFrame(
+          highlighter: highlighter,
+          haloKeys: ordered,
           active: isActive,
           strong: isStrong,
           borderRadius: borderRadius ?? BorderRadius.circular(8),
@@ -82,12 +88,16 @@ bool _isStrongHaloKey(HaloKey key) {
 }
 
 class _HaloFrame extends StatefulWidget {
+  final MixChangeHighlighter highlighter;
+  final List<HaloKey> haloKeys;
   final bool active;
   final bool strong;
   final BorderRadius borderRadius;
   final Widget child;
 
   const _HaloFrame({
+    required this.highlighter,
+    required this.haloKeys,
     required this.active,
     required this.strong,
     required this.borderRadius,
@@ -116,6 +126,9 @@ class _HaloFrameState extends State<_HaloFrame>
   @override
   void didUpdateWidget(covariant _HaloFrame oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.highlighter != widget.highlighter) {
+      oldWidget.highlighter.unregisterAnchor(this);
+    }
     if (widget.active == oldWidget.active) return;
     if (widget.active) {
       _pulseController
@@ -130,17 +143,20 @@ class _HaloFrameState extends State<_HaloFrame>
 
   @override
   void dispose() {
+    widget.highlighter.unregisterAnchor(this);
     _pulseController.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    widget.highlighter.registerAnchor(this, widget.haloKeys, context);
     return AnimatedBuilder(
       animation: _pulseController,
       builder: (context, _) {
-        final pulse =
-            widget.active ? (0.78 + (_pulseController.value * 0.22)) : 0;
+        final pulse = widget.active
+            ? (0.78 + (_pulseController.value * 0.22))
+            : 0;
         return TweenAnimationBuilder<double>(
           tween: Tween(begin: 0, end: widget.active ? 1.0 : 0.0),
           duration: const Duration(milliseconds: 160),
@@ -172,8 +188,9 @@ class _HaloFrameState extends State<_HaloFrame>
                         ? const []
                         : [
                             BoxShadow(
-                              color:
-                                  glowColor.withValues(alpha: glowAlpha * glow),
+                              color: glowColor.withValues(
+                                alpha: glowAlpha * glow,
+                              ),
                               blurRadius: blur * glow,
                               spreadRadius: spread * glow,
                             ),
@@ -189,11 +206,13 @@ class _HaloFrameState extends State<_HaloFrame>
                           ? const BoxDecoration()
                           : BoxDecoration(
                               borderRadius: widget.borderRadius,
-                              color:
-                                  fillColor.withValues(alpha: fillAlpha * glow),
+                              color: fillColor.withValues(
+                                alpha: fillAlpha * glow,
+                              ),
                               border: Border.all(
-                                color:
-                                    borderColor.withValues(alpha: 0.9 * glow),
+                                color: borderColor.withValues(
+                                  alpha: 0.9 * glow,
+                                ),
                                 width:
                                     borderWidthBase + (borderWidthPulse * glow),
                               ),

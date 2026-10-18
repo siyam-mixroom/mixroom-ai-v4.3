@@ -5235,6 +5235,7 @@ class _RowEffectsPanelState extends State<RowEffectsPanel>
       key: ValueKey('device_effect_halo_${_effectKeys[idx]}'),
       child: block,
       haloKeys: <String>[
+        'tutorial:row:${widget.rowIndex}:effect:$idx',
         ..._effectHaloKeys(effectIndex: idx, effectName: effectName),
       ],
       borderRadius: BorderRadius.circular(24),
@@ -5242,26 +5243,35 @@ class _RowEffectsPanelState extends State<RowEffectsPanel>
   }
 
   Widget _buildDeviceAddBlock() {
-    return SizedBox(
-      key: const ValueKey('device_add_effect'),
-      width: _kRowDeviceEffectBlockWidth,
-      height: _kRowDeviceChainListHeight,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(0, 2, 16, 8),
-        child: EditorPanelAction(
-          label: L10n.translate(context, 'Add Effect'),
-          onTap: _showAddEffectModal,
-          height: _kRowDeviceEffectTileHeight,
-          radius: 24,
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              const Icon(Icons.add, size: 26,
-                  color: EditorPanelStyle.foreground),
-              const SizedBox(height: 6),
-              Text(L10n.translate(context, 'Add Effect'),
-                  textAlign: TextAlign.center),
-            ],
+    return _wrapWithHalos(
+      haloKeys: ['row:${widget.rowIndex}:add_effect'],
+      borderRadius: BorderRadius.circular(24),
+      child: SizedBox(
+        key: const ValueKey('device_add_effect'),
+        width: _kRowDeviceEffectBlockWidth,
+        height: _kRowDeviceChainListHeight,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(0, 2, 16, 8),
+          child: EditorPanelAction(
+            label: L10n.translate(context, 'Add Effect'),
+            onTap: _showAddEffectModal,
+            height: _kRowDeviceEffectTileHeight,
+            radius: 24,
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const Icon(
+                  Icons.add,
+                  size: 26,
+                  color: EditorPanelStyle.foreground,
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  L10n.translate(context, 'Add Effect'),
+                  textAlign: TextAlign.center,
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -5686,6 +5696,7 @@ class _RowEffectsPanelState extends State<RowEffectsPanel>
       key: ValueKey("effect_${_effectKeys[idx]}"),
       child: tile,
       haloKeys: <String>[
+        'tutorial:row:${widget.rowIndex}:effect:$idx',
         ..._effectHaloKeys(effectIndex: idx, effectName: _effects[idx]),
       ],
       borderRadius: BorderRadius.circular(10),

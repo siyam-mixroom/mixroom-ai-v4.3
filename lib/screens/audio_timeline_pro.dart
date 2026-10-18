@@ -17762,7 +17762,15 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
 
   Widget _buildOneTrackHeader(int row, bool isSelected) {
     if (_usesTabletDawLayout) {
-      return _buildTabletOneTrackHeader(row, isSelected);
+      final header = _buildTabletOneTrackHeader(row, isSelected);
+      final highlighter = widget.tutorialHighlighter;
+      if (highlighter == null) return header;
+      return Halo(
+        highlighter: highlighter,
+        haloKey: HaloKey('row:$row:header'),
+        borderRadius: BorderRadius.circular(12),
+        child: header,
+      );
     }
     final isInstrumentLane = _isInstrumentLane(row);
     final showsInstrumentUiButton =
@@ -18223,7 +18231,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
       double? height,
     }) {
       final selected = _normalizeExpandedTab(_expandedTab[row]) == tab;
-      final button = LayoutBuilder(
+      Widget button = LayoutBuilder(
         builder: (context, constraints) => EditorTrackDetailTab(
           label: L10n.translate(context, label),
           icon: icon,
@@ -18233,6 +18241,15 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
           onTap: () => _setExpandedTabForRow(row: row, tab: tab),
         ),
       );
+      if (widget.tutorialHighlighter != null) {
+        const names = ['volume_tab', 'effects_tab', 'automation_tab'];
+        button = Halo(
+          highlighter: widget.tutorialHighlighter!,
+          haloKey: HaloKey('row:$row:${names[tab]}'),
+          borderRadius: BorderRadius.circular(12),
+          child: button,
+        );
+      }
       if (expand) return Expanded(child: button);
       return SizedBox(width: double.infinity, height: height, child: button);
     }

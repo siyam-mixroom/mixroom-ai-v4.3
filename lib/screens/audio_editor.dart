@@ -100,6 +100,8 @@ import 'package:mixroom/widgets/editor_browser_ui.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:mixroom/widgets/system_default_mono_input_channel_selector.dart';
 import 'package:mixroom/helpers/daw_onboarding_prefs.dart';
+import 'package:mixroom/helpers/daw_tutorial_reply_tracker.dart';
+import 'package:mixroom/widgets/daw_tutorial_overlay.dart';
 import 'package:mixroom/helpers/desktop_midi_key_state.dart';
 import 'package:mixroom/helpers/desktop_editor_prefs.dart';
 import 'package:mixroom/helpers/desktop_slider_wheel_sensitivity.dart';
@@ -3426,17 +3428,6 @@ class _EditorLayoutSpec {
 
 enum _DawTutorialAdvanceMode { next, interaction, done }
 
-enum _DawTutorialCardPlacement {
-  topLeft,
-  topCenter,
-  topRight,
-  centerLeft,
-  centerRight,
-  bottomLeft,
-  bottomCenter,
-  bottomRight,
-}
-
 enum _DawTutorialStepId {
   timelineIntro,
   timelineScroll,
@@ -3468,28 +3459,20 @@ class _DawTutorialStepSpec {
     required this.id,
     required this.title,
     required this.body,
-    required this.accent,
-    required this.placement,
     required this.mode,
     required this.haloKeys,
     this.helperText,
     this.ctaLabel,
-    this.cardPadding,
-    this.cardMaxWidth,
     this.autoAdvanceDelay = const Duration(milliseconds: 850),
   });
 
   final _DawTutorialStepId id;
   final String title;
   final String body;
-  final Color accent;
-  final _DawTutorialCardPlacement placement;
   final _DawTutorialAdvanceMode mode;
   final List<String> haloKeys;
   final String? helperText;
   final String? ctaLabel;
-  final EdgeInsets? cardPadding;
-  final double? cardMaxWidth;
   final Duration autoAdvanceDelay;
 }
 
@@ -7786,12 +7769,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   bool _outsideRowArmed = false;
   int _dawOnboardingStepIndex = 0;
   Timer? _dawOnboardingAdvanceTimer;
+  bool _dawTutorialStepCompleted = false;
   int? _dawTutorialRowIndex;
   int? _dawTutorialEffectIndex;
   bool _dawTutorialChatPromptLocked = false;
   bool _dawTutorialAwaitingChatReply = false;
   bool _dawTutorialChatAdvanceInFlight = false;
-  int _dawTutorialAssistantCountAtPromptSend = 0;
+  final _dawTutorialReplyTracker = DawTutorialReplyTracker();
   bool _rowLimitUpgradeDialogOpen = false;
   bool _isDialogOpen = false; // to fix weird issue on iPad iOS 26 where opening some dialogue would insta-close it
   final Map<String, _HostedPluginRestoreEntry> _hostedPluginRestoreEntries =
@@ -13705,6 +13689,48 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       'ko': '{total}단계 중 {current}단계',
       'ja': '{total}ステップ中 {current}ステップ目',
     },
+    'try_it': {
+      'en': 'Try it now',
+      'ko': '직접 해보세요',
+      'ja': '試してみましょう',
+    },
+    'look_around': {
+      'en': 'Take a look',
+      'ko': '살펴보세요',
+      'ja': '確認しましょう',
+    },
+    'waiting_status': {
+      'en': 'Waiting for AI',
+      'ko': 'AI 응답 대기 중',
+      'ja': 'AI の応答を待っています',
+    },
+    'action_completed': {
+      'en': 'Action completed',
+      'ko': '동작 완료',
+      'ja': '操作完了',
+    },
+    'continuing': {
+      'en': 'Nice. Moving to the next step…',
+      'ko': '좋아요. 다음 단계로 이동합니다…',
+      'ja': '次のステップに進みます…',
+    },
+    'next_hint': {
+      'en': 'Just a preview. Select Next to continue.',
+      'ko': '지금은 살펴보기만 하세요. 다음을 눌러 진행하세요.',
+      'ja': '今は確認だけで大丈夫です。「次へ」で進みます。',
+    },
+    'tour_complete': {
+      'en': 'You’re all set',
+      'ko': '준비 완료',
+      'ja': '準備完了',
+    },
+    'ready_to_create': {
+      'en': 'Select Done to start creating.',
+      'ko': '완료를 눌러 작업을 시작하세요.',
+      'ja': '「完了」で制作を始めましょう。',
+    },
+    'send': {'en': 'Send', 'ko': '보내기', 'ja': '送信'},
+    'skip_ai_demo': {'en': 'Skip AI demo', 'ko': 'AI 데모 건너뛰기', 'ja': 'AI デモをスキップ'},
     'skip': {'en': 'Skip', 'ko': '건너뛰기', 'ja': 'スキップ'},
     'next': {'en': 'Next', 'ko': '다음', 'ja': '次へ'},
     'done': {'en': 'Done', 'ko': '완료', 'ja': '完了'},
@@ -13728,6 +13754,26 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       'ko': '곡을 가로로 스크롤해 보세요.',
       'ja': '曲全体を横スクロールしてみましょう。',
     },
+    'timeline_scroll_mac': {
+      'en': 'Swipe left or right with two fingers on your trackpad, or hold Shift and scroll over the timeline.',
+      'ko': '트랙패드에서 두 손가락으로 좌우로 스와이프하거나, Shift를 누른 채 타임라인 위에서 스크롤하세요.',
+      'ja': 'トラックパッドを2本指で左右にスワイプするか、Shift を押しながらタイムライン上でスクロールしてください。',
+    },
+    'timeline_scroll_desktop': {
+      'en': 'Scroll sideways with your trackpad, or drag the timeline’s horizontal scrollbar.',
+      'ko': '트랙패드로 가로 스크롤하거나 타임라인의 가로 스크롤바를 드래그하세요.',
+      'ja': 'トラックパッドで横スクロールするか、タイムラインの横スクロールバーをドラッグしてください。',
+    },
+    'timeline_zoom_mac': {
+      'en': 'Pinch on your trackpad or hold ⌘ and scroll to zoom.',
+      'ko': '트랙패드에서 핀치하거나 ⌘를 누른 채 스크롤하여 확대/축소하세요.',
+      'ja': 'トラックパッドをピンチするか、⌘ を押しながらスクロールしてズームします。',
+    },
+    'timeline_zoom_desktop': {
+      'en': 'Pinch on your trackpad to zoom.',
+      'ko': '트랙패드에서 핀치하여 타임라인을 확대하거나 축소하세요.',
+      'ja': 'トラックパッドをピンチしてタイムラインを拡大・縮小してください。',
+    },
     'timeline_scroll_body': {
       'en': 'Swipe sideways to move through the arrangement.',
       'ko': '좌우로 스와이프해서 편곡 구간을 이동해 보세요.',
@@ -13744,9 +13790,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       'ja': 'ズームして細かく確認しましょう。',
     },
     'timeline_zoom_body': {
-      'en': 'Pinch or trackpad zoom to get tighter or wider timing detail.',
-      'ko': '핀치 또는 트랙패드 줌으로 타이밍을 더 촘촘하게 또는 넓게 볼 수 있습니다.',
-      'ja': 'ピンチまたはトラックパッドのズームでタイミング表示を細かく/広くできます。',
+      'en': 'Pinch with two fingers on the timeline to zoom.',
+      'ko': '타임라인에서 두 손가락을 벌리거나 모아 확대/축소하세요.',
+      'ja': 'タイムラインを2本指でピンチしてズームしてください。',
     },
     'timeline_zoom_helper': {
       'en': 'Try zooming in or out.',
@@ -13962,9 +14008,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       'ja': 'サンプルプロンプトは入力済みです。送信すると AI 使用量に反映され、実際のワークフローが実行されます。',
     },
     'chat_send_helper': {
-      'en': 'Send it to try it now, or tap Next to keep moving.',
-      'ko': '지금 보내서 체험해 보시거나, 다음을 눌러 계속 진행할 수 있어요.',
-      'ja': '今すぐ送信して試すか、次へを押してそのまま進めます。',
+      'en': 'Select Send to run this prompt, or Skip AI demo to continue without sending.',
+      'ko': '보내기를 눌러 요청을 실행하거나, AI 데모 건너뛰기로 전송 없이 계속하세요.',
+      'ja': '「送信」で実行するか、「AI デモをスキップ」で送信せずに進みます。',
     },
     'chat_waiting_title': {
       'en': 'Waiting for the reply.',
@@ -14048,6 +14094,20 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   String get _dawTutorialAiPrompt => _dawTutorialText('chat_sample_prompt');
 
+  String _dawTutorialNavigationBody({required bool zoom}) {
+    if (!PlatformCapabilities.current.isDesktop) {
+      return _dawTutorialText(
+        zoom ? 'timeline_zoom_body' : 'timeline_scroll_body',
+      );
+    }
+    final mac = defaultTargetPlatform == TargetPlatform.macOS;
+    return _dawTutorialText(
+      zoom
+          ? (mac ? 'timeline_zoom_mac' : 'timeline_zoom_desktop')
+          : (mac ? 'timeline_scroll_mac' : 'timeline_scroll_desktop'),
+    );
+  }
+
   _DawTutorialStepSpec _buildDawTutorialStepSpec(_DawTutorialStepId stepId) {
     final row = _dawTutorialTargetRow;
     final effectIndex = _dawTutorialEffectIndex ?? 0;
@@ -14057,8 +14117,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           id: _DawTutorialStepId.timelineIntro,
           title: _dawTutorialText('timeline_intro_title'),
           body: _dawTutorialText('timeline_intro_body'),
-          accent: Color(0xFF86D8FF),
-          placement: _DawTutorialCardPlacement.topLeft,
           mode: _DawTutorialAdvanceMode.next,
           haloKeys: <String>['tutorial:timeline'],
         );
@@ -14066,9 +14124,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         return _DawTutorialStepSpec(
           id: _DawTutorialStepId.timelineScroll,
           title: _dawTutorialText('timeline_scroll_title'),
-          body: _dawTutorialText('timeline_scroll_body'),
-          accent: Color(0xFF86D8FF),
-          placement: _DawTutorialCardPlacement.topLeft,
+          body: _dawTutorialNavigationBody(zoom: false),
           mode: _DawTutorialAdvanceMode.interaction,
           haloKeys: <String>['tutorial:timeline'],
           helperText: _dawTutorialText('timeline_scroll_helper'),
@@ -14077,9 +14133,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         return _DawTutorialStepSpec(
           id: _DawTutorialStepId.timelineZoom,
           title: _dawTutorialText('timeline_zoom_title'),
-          body: _dawTutorialText('timeline_zoom_body'),
-          accent: Color(0xFF86D8FF),
-          placement: _DawTutorialCardPlacement.topLeft,
+          body: _dawTutorialNavigationBody(zoom: true),
           mode: _DawTutorialAdvanceMode.interaction,
           haloKeys: <String>['tutorial:timeline'],
           helperText: _dawTutorialText('timeline_zoom_helper'),
@@ -14089,231 +14143,161 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           id: _DawTutorialStepId.addButton,
           title: _dawTutorialText('add_button_title'),
           body: _dawTutorialText('add_button_body'),
-          accent: Color(0xFF9BF3C7),
-          placement: _DawTutorialCardPlacement.bottomRight,
           mode: _DawTutorialAdvanceMode.interaction,
           haloKeys: <String>['tutorial:add_button'],
           helperText: _dawTutorialText('add_button_helper'),
-          cardMaxWidth: 270,
-          cardPadding: EdgeInsets.fromLTRB(16, 16, 74, 106),
         );
       case _DawTutorialStepId.addAudio:
         return _DawTutorialStepSpec(
           id: _DawTutorialStepId.addAudio,
           title: _dawTutorialText('add_audio_title'),
           body: _dawTutorialText('add_audio_body'),
-          accent: Color(0xFF9BF3C7),
-          placement: _DawTutorialCardPlacement.topLeft,
           mode: _DawTutorialAdvanceMode.next,
           haloKeys: <String>['tutorial:add_button', 'tutorial:add_audio'],
-          cardMaxWidth: 270,
         );
       case _DawTutorialStepId.addInstrument:
         return _DawTutorialStepSpec(
           id: _DawTutorialStepId.addInstrument,
           title: _dawTutorialText('add_instrument_title'),
           body: _dawTutorialText('add_instrument_body'),
-          accent: Color(0xFF9BF3C7),
-          placement: _DawTutorialCardPlacement.topLeft,
           mode: _DawTutorialAdvanceMode.next,
           haloKeys: <String>['tutorial:add_button', 'tutorial:add_instrument'],
-          cardMaxWidth: 270,
         );
       case _DawTutorialStepId.rowExpand:
         return _DawTutorialStepSpec(
           id: _DawTutorialStepId.rowExpand,
           title: _dawTutorialText('row_expand_title'),
           body: _dawTutorialText('row_expand_body'),
-          accent: const Color(0xFFFFCB78),
-          placement: _DawTutorialCardPlacement.centerRight,
           mode: _DawTutorialAdvanceMode.interaction,
           haloKeys: <String>['row:$row:header'],
           helperText: _dawTutorialText('row_expand_helper'),
-          cardMaxWidth: 216,
-          cardPadding: const EdgeInsets.fromLTRB(16, 120, 12, 140),
         );
       case _DawTutorialStepId.rowVolume:
         return _DawTutorialStepSpec(
           id: _DawTutorialStepId.rowVolume,
           title: _dawTutorialText('row_volume_title'),
           body: _dawTutorialText('row_volume_body'),
-          accent: const Color(0xFFFFCB78),
-          placement: _DawTutorialCardPlacement.topRight,
           mode: _DawTutorialAdvanceMode.next,
           haloKeys: <String>['row:$row:volume_tab', 'row:$row:mixer'],
-          cardMaxWidth: 212,
-          cardPadding: const EdgeInsets.fromLTRB(16, 84, 12, 16),
         );
       case _DawTutorialStepId.rowEffectsTab:
         return _DawTutorialStepSpec(
           id: _DawTutorialStepId.rowEffectsTab,
           title: _dawTutorialText('row_effects_title'),
           body: _dawTutorialText('row_effects_body'),
-          accent: const Color(0xFFFFCB78),
-          placement: _DawTutorialCardPlacement.topRight,
           mode: _DawTutorialAdvanceMode.interaction,
           haloKeys: <String>['row:$row:effects_tab'],
           helperText: _dawTutorialText('row_effects_helper'),
-          cardMaxWidth: 212,
-          cardPadding: const EdgeInsets.fromLTRB(16, 84, 12, 16),
         );
       case _DawTutorialStepId.rowAddEffect:
         return _DawTutorialStepSpec(
           id: _DawTutorialStepId.rowAddEffect,
           title: _dawTutorialText('row_add_effect_title'),
           body: _dawTutorialText('row_add_effect_body'),
-          accent: const Color(0xFFFFCB78),
-          placement: _DawTutorialCardPlacement.topCenter,
           mode: _DawTutorialAdvanceMode.interaction,
           haloKeys: <String>['row:$row:add_effect'],
           helperText: _dawTutorialText('row_add_effect_helper'),
-          cardMaxWidth: 248,
-          cardPadding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
         );
       case _DawTutorialStepId.rowOpenEffect:
         return _DawTutorialStepSpec(
           id: _DawTutorialStepId.rowOpenEffect,
           title: _dawTutorialText('row_open_effect_title'),
           body: _dawTutorialText('row_open_effect_body'),
-          accent: const Color(0xFFFFCB78),
-          placement: _DawTutorialCardPlacement.topCenter,
           mode: _DawTutorialAdvanceMode.interaction,
           haloKeys: <String>[
-            'row:$row:fx_list',
-            'row:$row:fx_index:$effectIndex',
+            'tutorial:row:$row:effect:$effectIndex',
           ],
           helperText: _dawTutorialText('row_open_effect_helper'),
-          cardMaxWidth: 248,
-          cardPadding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
         );
       case _DawTutorialStepId.rowParams:
         return _DawTutorialStepSpec(
           id: _DawTutorialStepId.rowParams,
           title: _dawTutorialText('row_params_title'),
           body: _dawTutorialText('row_params_body'),
-          accent: const Color(0xFFFFCB78),
-          placement: _DawTutorialCardPlacement.topCenter,
           mode: _DawTutorialAdvanceMode.next,
           haloKeys: <String>['row:$row:fx_params'],
-          cardMaxWidth: 248,
-          cardPadding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
         );
       case _DawTutorialStepId.rowAutomationTab:
         return _DawTutorialStepSpec(
           id: _DawTutorialStepId.rowAutomationTab,
           title: _dawTutorialText('row_automation_tab_title'),
           body: _dawTutorialText('row_automation_tab_body'),
-          accent: const Color(0xFFFFCB78),
-          placement: _DawTutorialCardPlacement.centerRight,
           mode: _DawTutorialAdvanceMode.interaction,
           haloKeys: <String>[
             'row:$row:automation_tab',
-            'row:$row:automation_tab:strong',
           ],
           helperText: _dawTutorialText('row_automation_tab_helper'),
-          cardMaxWidth: 212,
-          cardPadding: const EdgeInsets.fromLTRB(16, 120, 12, 140),
         );
       case _DawTutorialStepId.rowAutomationInfo:
         return _DawTutorialStepSpec(
           id: _DawTutorialStepId.rowAutomationInfo,
           title: _dawTutorialText('row_automation_info_title'),
           body: _dawTutorialText('row_automation_info_body'),
-          accent: const Color(0xFFFFCB78),
-          placement: _DawTutorialCardPlacement.topCenter,
           mode: _DawTutorialAdvanceMode.next,
           haloKeys: <String>[
             'row:$row:automation_tab',
             'row:$row:automation_lane',
           ],
-          cardMaxWidth: 248,
-          cardPadding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
         );
       case _DawTutorialStepId.masterOpen:
         return _DawTutorialStepSpec(
           id: _DawTutorialStepId.masterOpen,
           title: _dawTutorialText('master_open_title'),
           body: _dawTutorialText('master_open_body'),
-          accent: Color(0xFFFFC86F),
-          placement: _DawTutorialCardPlacement.topRight,
           mode: _DawTutorialAdvanceMode.interaction,
           haloKeys: <String>['tutorial:master_button'],
           helperText: _dawTutorialText('master_open_helper'),
-          cardMaxWidth: 232,
-          cardPadding: EdgeInsets.fromLTRB(16, 74, 74, 16),
         );
       case _DawTutorialStepId.masterTabs:
         return _DawTutorialStepSpec(
           id: _DawTutorialStepId.masterTabs,
           title: _dawTutorialText('master_tabs_title'),
           body: _dawTutorialText('master_tabs_body'),
-          accent: Color(0xFFFFC86F),
-          placement: _DawTutorialCardPlacement.bottomCenter,
           mode: _DawTutorialAdvanceMode.next,
           haloKeys: <String>[
-            'master:tab:volume',
-            'master:tab:effects',
-            'master:gain',
-            'master:param:gain',
-            'master:param:pan',
+            'tutorial:master_rack',
           ],
-          cardMaxWidth: 232,
-          cardPadding: EdgeInsets.fromLTRB(16, 16, 16, 136),
         );
       case _DawTutorialStepId.chatOpen:
         return _DawTutorialStepSpec(
           id: _DawTutorialStepId.chatOpen,
           title: _dawTutorialText('chat_open_title'),
           body: _dawTutorialText('chat_open_body'),
-          accent: Color(0xFFBFA8FF),
-          placement: _DawTutorialCardPlacement.topRight,
           mode: _DawTutorialAdvanceMode.interaction,
           haloKeys: <String>['tutorial:chatbar'],
           helperText: _dawTutorialText('chat_open_helper'),
-          cardMaxWidth: 280,
         );
       case _DawTutorialStepId.chatPromptInfo:
         return _DawTutorialStepSpec(
           id: _DawTutorialStepId.chatPromptInfo,
           title: _dawTutorialText('chat_prompt_info_title'),
           body: _dawTutorialText('chat_prompt_info_body'),
-          accent: const Color(0xFFBFA8FF),
-          placement: _DawTutorialCardPlacement.topRight,
           mode: _DawTutorialAdvanceMode.next,
           haloKeys: const <String>[
             'tutorial:chatbar',
             'tutorial:prompt_limits',
           ],
           helperText: _dawTutorialText('chat_prompt_info_helper'),
-          cardMaxWidth: 280,
         );
       case _DawTutorialStepId.chatSend:
         return _DawTutorialStepSpec(
           id: _DawTutorialStepId.chatSend,
           title: _dawTutorialText('chat_send_title'),
           body: _dawTutorialText('chat_send_body'),
-          accent: const Color(0xFFBFA8FF),
-          placement: _DawTutorialCardPlacement.topRight,
           mode: _DawTutorialAdvanceMode.next,
           haloKeys: const <String>[
-            'tutorial:chatbar',
-            'tutorial:prompt_limits',
             'tutorial:chat_send',
           ],
           helperText: _dawTutorialText('chat_send_helper'),
-          cardMaxWidth: 280,
         );
       case _DawTutorialStepId.chatWaiting:
         return _DawTutorialStepSpec(
           id: _DawTutorialStepId.chatWaiting,
           title: _dawTutorialText('chat_waiting_title'),
           body: _dawTutorialText('chat_waiting_body'),
-          accent: const Color(0xFFBFA8FF),
-          placement: _DawTutorialCardPlacement.topRight,
           mode: _DawTutorialAdvanceMode.interaction,
-          haloKeys: <String>['tutorial:chatbar'],
+          haloKeys: <String>['tutorial:chat_history'],
           helperText: _dawTutorialText('chat_waiting_helper'),
-          cardMaxWidth: 280,
           autoAdvanceDelay: const Duration(milliseconds: 1200),
         );
       case _DawTutorialStepId.oneButtonMix:
@@ -14321,37 +14305,25 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           id: _DawTutorialStepId.oneButtonMix,
           title: _dawTutorialText('one_button_mix_title'),
           body: _dawTutorialText('one_button_mix_body'),
-          accent: Color(0xFF69A5FF),
-          placement: _DawTutorialCardPlacement.bottomCenter,
           mode: _DawTutorialAdvanceMode.next,
           haloKeys: <String>['tutorial:one_button_mix'],
-          cardMaxWidth: 270,
-          cardPadding: EdgeInsets.fromLTRB(16, 16, 16, 104),
         );
       case _DawTutorialStepId.exportInfo:
         return _DawTutorialStepSpec(
           id: _DawTutorialStepId.exportInfo,
           title: _dawTutorialText('export_info_title'),
           body: _dawTutorialText('export_info_body'),
-          accent: Color(0xFFFFD87A),
-          placement: _DawTutorialCardPlacement.topRight,
           mode: _DawTutorialAdvanceMode.next,
           haloKeys: <String>['tutorial:export'],
-          cardMaxWidth: 252,
-          cardPadding: EdgeInsets.fromLTRB(16, 76, 72, 16),
         );
       case _DawTutorialStepId.tutorialComplete:
         return _DawTutorialStepSpec(
           id: _DawTutorialStepId.tutorialComplete,
           title: _dawTutorialText('tutorial_complete_title'),
           body: _dawTutorialText('tutorial_complete_body'),
-          accent: const Color(0xFF8DEBA4),
-          placement: _DawTutorialCardPlacement.centerRight,
           mode: _DawTutorialAdvanceMode.done,
-          haloKeys: const <String>['tutorial:timeline'],
+          haloKeys: const <String>[],
           ctaLabel: _dawTutorialText('done'),
-          cardMaxWidth: 256,
-          cardPadding: const EdgeInsets.fromLTRB(16, 116, 12, 132),
         );
     }
   }
@@ -14361,12 +14333,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     setState(() {
       _showDawOnboarding = true;
       _dawOnboardingStepIndex = 0;
+      _dawTutorialStepCompleted = false;
       _dawTutorialRowIndex = null;
       _dawTutorialEffectIndex = null;
       _dawTutorialChatPromptLocked = false;
       _dawTutorialAwaitingChatReply = false;
       _dawTutorialChatAdvanceInFlight = false;
-      _dawTutorialAssistantCountAtPromptSend = 0;
+      _dawTutorialReplyTracker.reset();
       _showAddActionsPanel = false;
       _activeAddActionId = null;
       _chatExpanded = false;
@@ -14399,7 +14372,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         .toList(growable: false);
     _mixHighlighter.clear();
     if (keys.isEmpty) return;
-    _mixHighlighter.trigger(keys, duration: const Duration(seconds: 24));
+    _mixHighlighter.trigger(keys, persistent: true);
   }
 
   void _syncDawOnboardingUiForStep(_DawTutorialStepId stepId) {
@@ -14606,6 +14579,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     }
     setState(() {
       _dawOnboardingStepIndex = boundedIndex;
+      _dawTutorialStepCompleted = false;
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -14819,7 +14793,15 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }) {
     if (!_showDawOnboarding) return;
     final stepId = expectedStep ?? _currentDawOnboardingStepId;
-    final stepDelay = delay ?? _currentDawOnboardingStep.autoAdvanceDelay;
+    if (_currentDawOnboardingStepId != stepId || _dawTutorialStepCompleted)
+      return;
+    setState(() => _dawTutorialStepCompleted = true);
+    // Keep the confirmation visible before moving, and do not restart it for
+    // repeated scroll/zoom events from the same gesture.
+    final requestedDelay = delay ?? _currentDawOnboardingStep.autoAdvanceDelay;
+    final stepDelay = requestedDelay < const Duration(milliseconds: 1100)
+        ? const Duration(milliseconds: 1100)
+        : requestedDelay;
     _dawOnboardingAdvanceTimer?.cancel();
     _dawOnboardingAdvanceTimer = Timer(stepDelay, () {
       if (!mounted || !_showDawOnboarding) return;
@@ -14827,7 +14809,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       _advanceDawOnboardingStep();
     });
   }
-
   void _handleDawOnboardingTimelineScrolled() {
     if (!_showDawOnboarding) return;
     if (_currentDawOnboardingStepId == _DawTutorialStepId.timelineScroll) {
@@ -14947,9 +14928,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       setState(() {
         _dawTutorialAwaitingChatReply = true;
         _dawTutorialChatAdvanceInFlight = false;
-        _dawTutorialAssistantCountAtPromptSend = _chatTextMessageCount(
-          authorId: 'assistant',
-        );
+        _dawTutorialReplyTracker.beginRequest();
       });
       _scheduleDawOnboardingAdvance(delay: const Duration(milliseconds: 700));
     }
@@ -14963,9 +14942,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       _dawTutorialChatAdvanceInFlight = true;
     });
 
-    final hasAssistantReply =
-        _chatTextMessageCount(authorId: 'assistant') >
-        _dawTutorialAssistantCountAtPromptSend;
+    final hasAssistantReply = _dawTutorialReplyTracker.hasReply;
     if (!hasAssistantReply) {
       if (!mounted) return;
       setState(() {
@@ -38964,7 +38941,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         child: Material(
           color: Colors.transparent,
           child: _buildConnectedTopPopupFrame(
-            child: SizedBox(
+            child: _dawTutorialTarget('tutorial:master_rack', SizedBox(
               key: _masterRackKey,
               width: popupLayout.width,
               child: EditorPopupSurface(
@@ -39057,7 +39034,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                   ],
                 ),
               ),
-            ),
+            )),
           ),
         ),
       ),
@@ -39119,7 +39096,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                     Expanded(child: _buildTabletRightPanelSelector(width: selectorWidth)),
                     SizedBox(width: gap),
                   ],
-                  _buildTopCircleButtonShell(
+                  _dawTutorialTarget('tutorial:export', _buildTopCircleButtonShell(
                     key: _exportButtonKey,
                     semanticLabel: L10n.translate(context, 'Export'),
                     semanticIdentifier: 'daw.export',
@@ -39153,7 +39130,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                     active: _isTabletExportControlActive,
                     size: exportButtonSize,
                     child: Center(child: _buildDawTopShareIcon()),
-                  ),
+                  )),
                 ],
               );
             },
@@ -41318,7 +41295,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     }
 
     Widget tabletMasterPanel() {
-      return Column(
+      return _dawTutorialTarget('tutorial:master_rack', Column(
         children: [
           masterRackHeader(),
           masterRackControlsCard(),
@@ -41353,7 +41330,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             ),
           ),
         ],
-      );
+      ));
     }
 
     Widget panelBody() {
@@ -42339,7 +42316,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             )
           : chatHistoryBaseBottom + keyboardLift,
       child: _wrapDesktopChatSurfaceKeyboardHandler(
-        child: RepaintBoundary(
+        child: _dawTutorialTarget('tutorial:chat_history', RepaintBoundary(
           child: SizedBox(
             height: chatHistoryHeight,
             child: AnimatedContainer(
@@ -42977,7 +42954,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               ),
             ),
           ),
-        ),
+        )),
       ),
     );
   }
@@ -72408,6 +72385,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     );
 
     _scheduleChatInsertionFlush();
+    if (authorId == 'assistant') {
+      _dawTutorialReplyTracker.recordReply();
+      // Arrival is known now, even if the chat mutation queue has not painted it.
+      unawaited(_handleDawOnboardingChatReplyReady());
+    }
     if (!persist) return;
     _scheduleChatHistoryPersist();
     if (authorId == 'user' || authorId == 'assistant' || authorId == 'system') {
@@ -91313,431 +91295,103 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     );
   }
 
-  Alignment _dawOnboardingCardAlignment(_DawTutorialCardPlacement placement) {
-    switch (placement) {
-      case _DawTutorialCardPlacement.topLeft:
-        return Alignment.topLeft;
-      case _DawTutorialCardPlacement.topCenter:
-        return Alignment.topCenter;
-      case _DawTutorialCardPlacement.topRight:
-        return Alignment.topRight;
-      case _DawTutorialCardPlacement.centerLeft:
-        return Alignment.centerLeft;
-      case _DawTutorialCardPlacement.centerRight:
-        return Alignment.centerRight;
-      case _DawTutorialCardPlacement.bottomLeft:
-        return Alignment.bottomLeft;
-      case _DawTutorialCardPlacement.bottomCenter:
-        return Alignment.bottomCenter;
-      case _DawTutorialCardPlacement.bottomRight:
-        return Alignment.bottomRight;
-    }
-  }
-
-  EdgeInsets _dawOnboardingCardPadding(_DawTutorialCardPlacement placement) {
-    switch (placement) {
-      case _DawTutorialCardPlacement.topLeft:
-      case _DawTutorialCardPlacement.topCenter:
-      case _DawTutorialCardPlacement.topRight:
-        return const EdgeInsets.fromLTRB(16, 76, 16, 16);
-      case _DawTutorialCardPlacement.centerLeft:
-      case _DawTutorialCardPlacement.centerRight:
-        return const EdgeInsets.fromLTRB(16, 110, 16, 150);
-      case _DawTutorialCardPlacement.bottomLeft:
-      case _DawTutorialCardPlacement.bottomCenter:
-      case _DawTutorialCardPlacement.bottomRight:
-        return const EdgeInsets.fromLTRB(16, 90, 16, 156);
-    }
-  }
-
   bool _useTabletDesktopDawOnboardingLayout() {
     return mixroomUsesTabletLandscapeShell(context) ||
         PlatformCapabilities.current.isDesktop;
   }
 
-  Alignment _effectiveDawOnboardingCardAlignment(_DawTutorialStepSpec step) {
-    if (step.id == _DawTutorialStepId.rowAutomationTab &&
-        _useTabletDesktopDawOnboardingLayout()) {
-      return Alignment.centerLeft;
-    }
-    if (step.id == _DawTutorialStepId.rowExpand &&
-        _useTabletDesktopDawOnboardingLayout()) {
-      return Alignment.topLeft;
-    }
-    if (step.id == _DawTutorialStepId.rowEffectsTab &&
-        _useTabletDesktopDawOnboardingLayout()) {
-      return Alignment.topLeft;
-    }
-    if (step.id == _DawTutorialStepId.masterOpen &&
-        _useTabletDesktopDawOnboardingLayout()) {
-      return Alignment.bottomRight;
-    }
-    if (step.id == _DawTutorialStepId.chatOpen &&
-        _useTabletDesktopDawOnboardingLayout()) {
-      return Alignment.bottomCenter;
-    }
-    return _dawOnboardingCardAlignment(step.placement);
-  }
-
-  EdgeInsets _effectiveDawOnboardingCardPadding(_DawTutorialStepSpec step) {
-    if (step.id == _DawTutorialStepId.rowAutomationTab &&
-        _useTabletDesktopDawOnboardingLayout()) {
-      return const EdgeInsets.fromLTRB(178, 120, 16, 140);
-    }
-    if (step.id == _DawTutorialStepId.rowExpand &&
-        _useTabletDesktopDawOnboardingLayout()) {
-      return const EdgeInsets.fromLTRB(178, 148, 16, 16);
-    }
-    if (step.id == _DawTutorialStepId.rowEffectsTab &&
-        _useTabletDesktopDawOnboardingLayout()) {
-      return const EdgeInsets.fromLTRB(178, 206, 16, 16);
-    }
-    if (step.id == _DawTutorialStepId.masterOpen &&
-        _useTabletDesktopDawOnboardingLayout()) {
-      return const EdgeInsets.fromLTRB(16, 90, 18, 132);
-    }
-    if (step.id == _DawTutorialStepId.chatOpen &&
-        _useTabletDesktopDawOnboardingLayout()) {
-      return const EdgeInsets.fromLTRB(16, 90, 16, 92);
-    }
-    return step.cardPadding ?? _dawOnboardingCardPadding(step.placement);
-  }
-
-  double? _effectiveDawOnboardingCardMaxWidth(_DawTutorialStepSpec step) {
-    if (step.id == _DawTutorialStepId.rowAutomationTab &&
-        _useTabletDesktopDawOnboardingLayout()) {
-      return 248;
-    }
-    if (step.id == _DawTutorialStepId.rowExpand &&
-        _useTabletDesktopDawOnboardingLayout()) {
-      return 236;
-    }
-    if (step.id == _DawTutorialStepId.rowEffectsTab &&
-        _useTabletDesktopDawOnboardingLayout()) {
-      return 236;
-    }
-    if (step.id == _DawTutorialStepId.chatOpen &&
-        _useTabletDesktopDawOnboardingLayout()) {
-      return 320;
-    }
-    return step.cardMaxWidth;
-  }
+  Widget _dawTutorialTarget(String target, Widget child) => Halo(
+    highlighter: _mixHighlighter,
+    haloKey: HaloKey(target),
+    borderRadius: BorderRadius.circular(24),
+    child: child,
+  );
 
   Widget _buildDawOnboardingOverlay() {
-    final theme = Theme.of(context);
     final step = _currentDawOnboardingStep;
-    final stepNumber = _safeDawOnboardingStepIndex + 1;
-    final stepCount = _kDawTutorialSequence.length;
-    final showPrimaryButton = step.mode != _DawTutorialAdvanceMode.interaction;
-    final forceShowPrimaryButtonForStep =
+    final actionRequired =
+        step.mode == _DawTutorialAdvanceMode.interaction ||
         step.id == _DawTutorialStepId.chatSend;
-    void onPrimaryPressed() {
-      if (step.mode == _DawTutorialAdvanceMode.done) {
-        unawaited(_finishDawOnboarding());
-        return;
-      }
-      if (step.id == _DawTutorialStepId.chatSend &&
-          !_dawTutorialAwaitingChatReply) {
-        _setDawOnboardingStep(_safeDawOnboardingStepIndex + 2);
-        return;
-      }
-      _advanceDawOnboardingStep();
-    }
-
-    final cardAlignment = _effectiveDawOnboardingCardAlignment(step);
-    final cardPadding = _effectiveDawOnboardingCardPadding(step);
-    final cardMaxWidth = _effectiveDawOnboardingCardMaxWidth(step);
+    final waiting = step.id == _DawTutorialStepId.chatWaiting;
+    final done = step.mode == _DawTutorialAdvanceMode.done;
+    final phoneTimelineStep =
+        !PlatformCapabilities.current.isDesktop &&
+        !_usesTabletDesktopDawShell(context) &&
+        (step.id == _DawTutorialStepId.timelineIntro ||
+            step.id == _DawTutorialStepId.timelineScroll ||
+            step.id == _DawTutorialStepId.timelineZoom);
     return Positioned.fill(
-      child: Stack(
-        children: [
-          IgnorePointer(
-            child: Container(color: Colors.black.withValues(alpha: 0.18)),
-          ),
-          SafeArea(
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final availableWidth =
-                    constraints.maxWidth - cardPadding.horizontal;
-                final availableHeight =
-                    constraints.maxHeight - cardPadding.vertical;
-                if (availableWidth <= 0 || availableHeight <= 0) {
-                  return const SizedBox.shrink();
+      key: const ValueKey('daw-tutorial-overlay'),
+      child: DawTutorialOverlay(
+        highlighter: _mixHighlighter,
+        centerCard: done,
+        placementTargets: phoneTimelineStep
+            ? (_rowCount > 0 ? const [HaloKey('row:0:header')] : const [])
+            : null,
+        belowTarget: phoneTimelineStep,
+        bottomClearance: phoneTimelineStep
+            ? _kChatBarStackHeight + _kTransportBarHeight + 16
+            : 0,
+        emphasizeTarget: step.id == _DawTutorialStepId.exportInfo,
+        combineTargets: step.id == _DawTutorialStepId.rowVolume,
+        targets: step.haloKeys.map(HaloKey.new).toList(growable: false),
+        stepKey: step.id,
+        title: step.title,
+        body: step.body,
+        progressLabel: _dawTutorialText(
+          'step_badge',
+          params: {
+            'current': '${_safeDawOnboardingStepIndex + 1}',
+            'total': '${_kDawTutorialSequence.length}',
+          },
+        ),
+        progress:
+            (_safeDawOnboardingStepIndex + 1) / _kDawTutorialSequence.length,
+        statusLabel: _dawTutorialText(
+          _dawTutorialStepCompleted
+              ? 'action_completed'
+              : done
+              ? 'tour_complete'
+              : waiting
+              ? 'waiting_status'
+              : actionRequired
+              ? 'try_it'
+              : 'look_around',
+        ),
+        hint: _dawTutorialStepCompleted
+            ? _dawTutorialText('continuing')
+            : actionRequired
+            ? (step.helperText ?? _dawTutorialText('try_it'))
+            : _dawTutorialText(done ? 'ready_to_create' : 'next_hint'),
+        actionRequired: actionRequired,
+        completed: _dawTutorialStepCompleted,
+        waiting: waiting,
+        nextLabel: step.id == _DawTutorialStepId.chatSend
+            ? _dawTutorialText('send')
+            : step.ctaLabel ?? _dawTutorialText(done ? 'done' : 'next'),
+        skipLabel: _dawTutorialText('skip'),
+        skipActionLabel: _dawTutorialText('skip_ai_demo'),
+        onSkipAction: step.id == _DawTutorialStepId.chatSend
+            ? () => _setDawOnboardingStep(_safeDawOnboardingStepIndex + 2)
+            : null,
+        onSkip: () => unawaited(_finishDawOnboarding()),
+        onNext: (actionRequired && step.id != _DawTutorialStepId.chatSend)
+            ? null
+            : () {
+                if (step.id == _DawTutorialStepId.chatSend) {
+                  if (!_isThinking && !_dawTutorialAwaitingChatReply) {
+                    unawaited(_submitBottomChatPrompt());
+                  }
+                } else if (done) {
+                  unawaited(_finishDawOnboarding());
+                } else {
+                  _advanceDawOnboardingStep();
                 }
-                final maxWidth = math.min(
-                  cardMaxWidth ?? 360.0,
-                  availableWidth,
-                );
-                final skipButton = Tooltip(
-                  message: _dawTutorialText('skip'),
-                  child: TextButton(
-                    onPressed: () {
-                      unawaited(_finishDawOnboarding());
-                    },
-                    style: TextButton.styleFrom(
-                      foregroundColor: Colors.white,
-                      backgroundColor: Colors.white.withValues(alpha: 0.06),
-                      padding: const EdgeInsets.all(4),
-                      minimumSize: const Size(28, 28),
-                      maximumSize: const Size(28, 28),
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      visualDensity: VisualDensity.compact,
-                      shape: const CircleBorder(
-                        side: BorderSide(color: Colors.white12),
-                      ),
-                    ),
-                    child: const Icon(Icons.close_rounded, size: 14),
-                  ),
-                );
-
-                return AnimatedAlign(
-                  duration: _editorMotionDuration(context, 150),
-                  curve: Curves.easeOutCubic,
-                  alignment: cardAlignment,
-                  child: AnimatedPadding(
-                    duration: _editorMotionDuration(context, 150),
-                    curve: Curves.easeOutCubic,
-                    padding: cardPadding,
-                    child: AnimatedContainer(
-                      duration: _editorMotionDuration(context, 150),
-                      curve: Curves.easeOutCubic,
-                      constraints: BoxConstraints(
-                        maxWidth: maxWidth,
-                        maxHeight: availableHeight,
-                      ),
-                      child: MixroomFeedbackSurface(
-                        padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
-                            child: SingleChildScrollView(
-                              physics: const ClampingScrollPhysics(),
-                              child: AnimatedSize(
-                                duration: _editorMotionDuration(context, 150),
-                                curve: Curves.easeOutCubic,
-                                alignment: Alignment.topCenter,
-                                child: AnimatedSwitcher(
-                                  duration: _editorMotionDuration(context, 120),
-                                  switchInCurve: Curves.easeOut,
-                                  switchOutCurve: Curves.easeIn,
-                                  transitionBuilder: (child, animation) {
-                                    if (MediaQuery.disableAnimationsOf(context)) {
-                                      return child;
-                                    }
-                                    final fade = CurvedAnimation(
-                                      parent: animation,
-                                      curve: Curves.easeOut,
-                                    );
-                                    final slide = Tween<Offset>(
-                                      begin: const Offset(0, 0.02),
-                                      end: Offset.zero,
-                                    ).animate(fade);
-                                    return FadeTransition(
-                                      opacity: fade,
-                                      child: SlideTransition(
-                                        position: slide,
-                                        child: child,
-                                      ),
-                                    );
-                                  },
-                                  child: Column(
-                                    key: ValueKey<_DawTutorialStepId>(step.id),
-                                    mainAxisSize: MainAxisSize.min,
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Row(
-                                        children: [
-                                          Expanded(
-                                            child: ConstrainedBox(
-                                              constraints: const BoxConstraints(
-                                                maxWidth: 160,
-                                              ),
-                                              child: FittedBox(
-                                                fit: BoxFit.scaleDown,
-                                                alignment: Alignment.centerLeft,
-                                                child: Container(
-                                                  padding:
-                                                      const EdgeInsets.symmetric(
-                                                        horizontal: 10,
-                                                        vertical: 6,
-                                                      ),
-                                                  decoration: BoxDecoration(
-                                                    color: step.accent
-                                                        .withValues(
-                                                          alpha: 0.18,
-                                                        ),
-                                                    borderRadius:
-                                                        BorderRadius.circular(
-                                                          999,
-                                                        ),
-                                                  ),
-                                                  child: Text(
-                                                    _dawTutorialText(
-                                                      'step_badge',
-                                                      params: <String, String>{
-                                                        'current': stepNumber
-                                                            .toString(),
-                                                        'total': stepCount
-                                                            .toString(),
-                                                      },
-                                                    ),
-                                                    style: theme
-                                                        .textTheme
-                                                        .labelMedium
-                                                        ?.copyWith(
-                                                          color: step.accent,
-                                                          fontWeight:
-                                                              FontWeight.w800,
-                                                        ),
-                                                    maxLines: 1,
-                                                    overflow:
-                                                        TextOverflow.ellipsis,
-                                                  ),
-                                                ),
-                                              ),
-                                            ),
-                                          ),
-                                          const SizedBox(width: 8),
-                                          Flexible(flex: 0, child: skipButton),
-                                        ],
-                                      ),
-                                      const SizedBox(height: 10),
-                                      Text(
-                                        step.title,
-                                        softWrap: true,
-                                        style: const TextStyle(
-                                          fontFamily: 'Pretendard',
-                                          color: Color(0xFFF4F4F4),
-                                          fontSize: 16,
-                                          fontWeight: FontWeight.w600,
-                                          height: 1.25,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 8),
-                                      Text(
-                                        step.body,
-                                        softWrap: true,
-                                        style: EditorHelpDialog.bodyStyle,
-                                      ),
-                                      if (step.helperText != null) ...[
-                                        const SizedBox(height: 12),
-                                        Container(
-                                          width: double.infinity,
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 12,
-                                            vertical: 10,
-                                          ),
-                                          decoration: BoxDecoration(
-                                            color: Colors.white.withValues(
-                                              alpha: 0.06,
-                                            ),
-                                            borderRadius: BorderRadius.circular(
-                                              14,
-                                            ),
-                                            border: Border.all(
-                                              color: Colors.white.withValues(
-                                                alpha: 0.08,
-                                              ),
-                                            ),
-                                          ),
-                                          child: Row(
-                                            children: [
-                                              if (step.id ==
-                                                  _DawTutorialStepId
-                                                      .chatWaiting)
-                                                Padding(
-                                                  padding:
-                                                      const EdgeInsets.only(
-                                                        right: 10,
-                                                      ),
-                                                  child: SizedBox(
-                                                    width: 14,
-                                                    height: 14,
-                                                    child: CircularProgressIndicator(
-                                                      strokeWidth: 2,
-                                                      valueColor:
-                                                          AlwaysStoppedAnimation<
-                                                            Color
-                                                          >(step.accent),
-                                                    ),
-                                                  ),
-                                                ),
-                                              Expanded(
-                                                child: Text(
-                                                  step.helperText!,
-                                                  softWrap: true,
-                                                  style: theme
-                                                      .textTheme
-                                                      .bodySmall
-                                                      ?.copyWith(
-                                                        color: Colors.white
-                                                            .withValues(
-                                                              alpha: 0.78,
-                                                            ),
-                                                        fontWeight:
-                                                            FontWeight.w600,
-                                                      ),
-                                                ),
-                                              ),
-                                              if (forceShowPrimaryButtonForStep)
-                                                Padding(
-                                                  padding:
-                                                      const EdgeInsets.only(
-                                                        left: 8,
-                                                      ),
-                                                  child: EditorPopupButton(
-                                                    onPressed: onPrimaryPressed,
-                                                    primary: true,
-                                                    child: Text(
-                                                      _dawTutorialText('next'),
-                                                      style: const TextStyle(
-                                                        fontWeight:
-                                                            FontWeight.w800,
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ),
-                                            ],
-                                          ),
-                                        ),
-                                      ],
-                                      if (showPrimaryButton &&
-                                          !forceShowPrimaryButtonForStep) ...[
-                                        const SizedBox(height: 16),
-                                        Align(
-                                          alignment: Alignment.centerRight,
-                                          child: EditorPopupButton(
-                                            onPressed: onPrimaryPressed,
-                                            primary: true,
-                                            child: Text(
-                                              step.ctaLabel ??
-                                                  (step.mode ==
-                                                          _DawTutorialAdvanceMode
-                                                              .done
-                                                      ? _dawTutorialText('done')
-                                                      : _dawTutorialText(
-                                                          'next',
-                                                        )),
-                                              style: const TextStyle(
-                                                fontWeight: FontWeight.w600,
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
-                      ),
-                    ),
-                  ),
-                );
               },
-            ),
-          ),
-        ],
       ),
     );
   }
+
 }
 
 class _PillDivider extends StatelessWidget {
