@@ -26,6 +26,9 @@ import 'package:mixroom/widgets/cloud_project_preparation_panel.dart';
 import 'package:mixroom/widgets/cloud_project_share_entry.dart';
 import 'package:mixroom/widgets/cloud_project_notice_dialog.dart';
 import 'package:mixroom/helpers/authenticated_cloud_download.dart';
+import 'package:mixroom/helpers/project_comments_cloud_portability.dart';
+import 'package:mixroom/helpers/project_comments_publication_handoff.dart';
+import 'package:mixroom/helpers/project_comments_portability.dart';
 import 'package:mixroom/helpers/cloud_project_cache.dart';
 import 'package:mixroom/helpers/daw_project_access.dart';
 import 'package:mixroom/helpers/daw_project_copy.dart';
@@ -866,7 +869,8 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     try {
       operation.check();
       final copy = await saveIndependentDawProjectCopy(source: project.dir, access: access,
-        maxProjects: _localProjectLimit(), useCompatibleAudio: false);
+        maxProjects: _localProjectLimit(), useCompatibleAudio: false,
+        commentsSnapshot: await _portableCommentsSnapshot(project.dir, operation, access: access));
       operation.check();
       if (mounted) await _openProject(copy, checkCloud: false);
     } catch (error) {
@@ -2000,7 +2004,8 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
       // complete. A copy failure cannot leave the source folder half-renamed.
       deviceCopy = await ProjectFileOperations.exclusive(local.dir, () async {
         operation.check();
-        final copy = await ProjectManager.duplicateProject(local.dir);
+        final copy = await ProjectManager.duplicateProject(local.dir,
+          commentsSnapshot: await _portableCommentsSnapshot(local.dir, operation));
         operation.check();
         return copy;
       });
@@ -2056,6 +2061,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
       final newDir = await ProjectBundleImport.importMixroomBundle(
         bundleFile: downloaded.file,
         audioStrategy: ImportAudioStrategy.convertFlacToWav48k,
+        isCloudDownload: true,
       );
       final json = await ProjectManager.readProjectJson(newDir);
       json['name'] = _downloadedCloudProjectDisplayName(
@@ -5444,7 +5450,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
       check();
       if (selected == null) return;
       final copy = await SharedCloudDraftRecovery.recoverCopy(selected.directory,
-        accountId: operation.accountId, maxProjects: _localProjectLimit(), requireCurrent: check);
+        accountId: operation.accountId, maxProjects: _localProjectLimit(), requireCurrent: check, commentsOperation: operation);
       check();
       await _pushEditor(copy, cloudOperation: operation);
       if (mounted) await _refresh(includeCloud: false);
@@ -5480,10 +5486,10 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
       Directory copy;
       if (hasSlot) {
         copy=await SharedCloudDraftRecovery.recoverCopy(snapshot,accountId:operation.accountId,
-          maxProjects:_localProjectLimit(),requireCurrent:check);
+          maxProjects:_localProjectLimit(),requireCurrent:check,commentsOperation:operation);
       } else {
         final result=await SharedCloudDraftRecovery.recoverReplacingCache(snapshot,record:record,
-          store:store,maxProjects:_localProjectLimit(),requireCurrent:check);
+          store:store,maxProjects:_localProjectLimit(),requireCurrent:check,commentsOperation:operation);
         copy=result.directory;
         if (result.cleanupPending && mounted) {
           _showLibrarySnackBar(context,'The draft was recovered. Device cache cleanup will retry on reopening.',tone:AppPopupTone.warning);
@@ -5948,13 +5954,26 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     return false;
   }
 
+  Future<ProjectCommentsPortableSnapshot?> _portableCommentsSnapshot(
+    Directory source, CloudDownloadOperation operation, {DawProjectAccessPolicy? access}
+  ) async {
+    operation.check();
+    final project = await ProjectManager.readProjectJson(source);
+    if ((project['cloudProjectId'] ?? project['cloud_project_id'] ?? '').toString().isEmpty) return null;
+    return cachedCloudCommentsPortableSnapshot(source: source,
+      library: await ProjectManager.libraryDirectory(), project: project, operation: operation, access: access);
+  }
+
   Future<void> _duplicateProject(ProjectMeta meta) async {
     if (SharedCloudCachePaths.isManaged(meta.dir)) {
       await _openProject(meta.dir, initialAction: AudioEditorInitialAction.saveCopy, checkCloud: false);
       return;
     }
+    final auth = context.read<AuthService>();
+    final operation = auth.isSignedIn ? CloudDownloadOperation(auth) : null;
     try {
-      await ProjectManager.duplicateProject(meta.dir);
+      final snapshot = operation == null ? null : await _portableCommentsSnapshot(meta.dir, operation);
+      await ProjectManager.duplicateProject(meta.dir, commentsSnapshot: snapshot);
       await _refresh();
       if (!mounted) return;
       _showLibrarySnackBar(
@@ -5969,6 +5988,8 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
         '${L10n.translate(context, 'Duplicate failed')}: $e',
         tone: AppPopupTone.error,
       );
+    } finally {
+      operation?.dispose();
     }
   }
 
@@ -6034,6 +6055,8 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
 
   Future<String?> _exportProjectBundle(ProjectMeta meta) async {
     DawProjectAccessPolicy? access;
+    final auth = context.read<AuthService>();
+    final operation = auth.isSignedIn ? CloudDownloadOperation(auth) : null;
     try {
       if (SharedCloudCachePaths.isManaged(meta.dir)) {
         final auth = context.read<AuthService>();
@@ -6055,6 +6078,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
           projectDir: meta.dir,
           audioMode: audioMode,
           independent: access != null,
+          commentsSnapshot: operation == null ? null : await _portableCommentsSnapshot(meta.dir, operation, access: access),
         );
         try {
           access?.requireCurrentSession();
@@ -6070,6 +6094,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
       }
     } finally {
       access?.dispose();
+      operation?.dispose();
     }
   }
 
@@ -6180,12 +6205,22 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
       message: L10n.translate(context, 'Syncing to cloud…'),
     );
     var loadingOpen = true;
+    CloudDownloadOperation? uploadOperation;
     try {
       await Future.delayed(const Duration(milliseconds: 200));
+      final operation = CloudDownloadOperation(auth);
+      uploadOperation = operation;
+      await ProjectManager.prepareFirstPublicationClipIdentities(meta.dir, requireWrite: operation.check);
+      final uploadSnapshot = await ProjectManager.readProjectJson(meta.dir);
+      operation.check();
       final bundlePath = await ProjectBundle.exportMixroomBundle(
         projectDir: meta.dir,
         audioMode: BundleAudioMode.flacLossless,
         requireCurrentCompatibility: false,
+        commentsSnapshot: await ProjectCommentsPublicationHandoff.snapshotForPublication(
+          directory: meta.dir, operation: operation, project: uploadSnapshot,
+          onUnavailable: () { if (mounted) { _showLibrarySnackBar(context,
+            'Comments could not be included in this bundle. The original discussion is kept.', tone: AppPopupTone.warning); } }),
       );
       final bundleFile = File(bundlePath);
       final quotaError = _syncQuotaErrorForBundle(
@@ -6239,9 +6274,11 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
           fallbackPersonalCloudProjectId.isNotEmpty &&
           existingWorkspaceId.isEmpty;
       if (hasStaleUnlistedPersonalLink) {
+        operation.check();
         final json = await ProjectManager.readProjectJson(meta.dir);
         ProjectManager.stripCloudSyncMetadata(json);
         await ProjectManager.writeProjectJson(meta.dir, json);
+        uploadSnapshot..clear()..addAll(json);
         debugPrint(
           'Manual cloud sync detached stale cloud link '
           '$fallbackPersonalCloudProjectId before publishing.',
@@ -6315,24 +6352,8 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
           expectedRevision: latestCloud.documentRevision,
         );
       }
-      final json = await ProjectManager.readProjectJson(meta.dir);
-      json['cloudProjectId'] = result.project.projectId;
-      if (result.project.workspaceId.trim().isNotEmpty) {
-        json['cloudWorkspaceId'] = result.project.workspaceId;
-      } else {
-        json.remove('cloudWorkspaceId');
-      }
-      if (result.project.organizationId.trim().isNotEmpty) {
-        json['cloudOrganizationId'] = result.project.organizationId;
-      } else {
-        json.remove('cloudOrganizationId');
-      }
-      json['cloudDocumentRevision'] = result.project.documentRevision;
-      json['cloudSyncedAt'] = DateTime.now().toUtc().toIso8601String();
-      json['cloudChangeFingerprint'] =
-          ProjectCompatibilityService.cloudChangeFingerprint(json);
-      json.remove('cloudSourceFingerprint');
-      await ProjectManager.writeProjectJson(meta.dir, json);
+      await acknowledgeLegacyCloudUpload(directory: meta.dir,
+          snapshot: uploadSnapshot, publication: result.project, operation: operation);
       await entitlement.refreshAccountSurface(force: true);
       await _refresh(includeCloud: true);
       if (!mounted) return;
@@ -6349,6 +6370,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
         tone: AppPopupTone.error,
       );
     } finally {
+      uploadOperation?.dispose();
       if (loadingOpen && mounted && Navigator.of(context).canPop()) {
         Navigator.of(context).pop();
       }
@@ -7257,10 +7279,19 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
       context,
       message: L10n.translate(context, 'Restoring version…'),
     );
+    CloudDownloadOperation? commentsOperation;
     try {
+      final auth = context.read<AuthService>();
+      if (auth.isSignedIn && _hasCloudReference(project)) {
+        commentsOperation = CloudDownloadOperation(auth);
+      }
+      final snapshot = commentsOperation == null
+          ? null
+          : await _portableCommentsSnapshot(project.dir, commentsOperation);
       await _projectVersionStore.restoreVersionAsCopy(
         projectDir: project.dir,
         versionId: version.id,
+        commentsSnapshot: snapshot,
       );
       if (!mounted) return;
       if (Navigator.of(context).canPop()) {
@@ -7282,6 +7313,8 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
         '${L10n.translate(context, 'Restore failed')}: $error',
         tone: AppPopupTone.error,
       );
+    } finally {
+      commentsOperation?.dispose();
     }
   }
 

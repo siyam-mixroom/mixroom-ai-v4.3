@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:mixroom/config/app_api_config.dart';
 import 'package:mixroom/core/analytics/analytics_service.dart';
 import 'package:mixroom/core/privacy/privacy_preferences.dart';
+import 'package:mixroom/core/privacy/comment_capture_privacy.dart';
 import 'package:mixroom/helpers/auth_service.dart';
 
 class ProjectTelemetryService {
@@ -44,16 +45,16 @@ class ProjectTelemetryService {
       final telemetryEnabled =
           await PrivacyPreferences.isAnalyticsAndCrashDiagnosticsEnabled();
       final sanitizedProjectJson =
-          telemetryEnabled ? projectJson : _redactProjectJson(projectJson);
+          redactCommentCaptureData(telemetryEnabled ? projectJson : _redactProjectJson(projectJson));
       final requestContext = AnalyticsService.instance.buildRequestContext();
       final body = jsonEncode(<String, dynamic>{
         'source': 'audio_editor_save',
         'uploaded_at': DateTime.now().toUtc().toIso8601String(),
         'telemetry_enabled': telemetryEnabled,
-        'client_context': requestContext['client_context'],
+        'client_context': redactCommentCaptureData(requestContext['client_context']),
         'project_id': normalizedProjectId,
         'project_name': projectName.trim(),
-        'project_snapshot': projectSnapshot,
+        'project_snapshot': redactCommentCaptureData(projectSnapshot),
         'project_json': sanitizedProjectJson,
       });
 

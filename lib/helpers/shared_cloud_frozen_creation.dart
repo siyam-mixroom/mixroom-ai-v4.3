@@ -16,10 +16,13 @@ import 'package:mixroom/helpers/daw_project_copy.dart';
 import 'package:mixroom/helpers/owner_cloud_publication.dart';
 import 'package:mixroom/helpers/project_manager.dart';
 import 'package:mixroom/helpers/project_compatibility_service.dart';
+import 'package:mixroom/helpers/project_comments_portability.dart';
+import 'package:mixroom/helpers/project_comments_publication_handoff.dart';
 import 'package:mixroom/models/entitlement_models.dart';
 import 'package:mixroom/models/cloud_project_sharing_models.dart';
 import 'package:mixroom/helpers/shared_cloud_cache_paths.dart';
 import 'package:mixroom/models/cloud_owner_upload.dart';
+import 'package:mixroom/models/project_comments.dart';
 
 /// Discovery is bookkeeping only. The publication journal validates the
 /// operation, and the target's authenticated download establishes usable access.
@@ -105,13 +108,34 @@ Future<Directory> createSharedFrozenMix({
       final owned = Directory(p.join(privateRoot.path, const Uuid().v4()));
       await owned.create();
       try {
-        final needsRenderedAudio = ProjectCompatibilityService.inspect(
-            await ProjectManager.readProjectJson(sourceDirectory)).needsPluginAudio;
+        final source = await ProjectManager.readProjectJson(sourceDirectory);
+        final comments = await ProjectCommentsPublicationHandoff.snapshotForPublication(
+            directory: sourceDirectory, operation: operation, project: source,
+            context: access.context, onUnavailable: () => onProgress?.call(
+              'Comments could not be included in this bundle. The original discussion is kept.'));
+        final needsRenderedAudio = ProjectCompatibilityService.inspect(source).needsPluginAudio;
+        // This destination will join the same canonical discussion. Suppress
+        // the independent-copy helper's sidecar fallback and identity remap.
         candidate = await saveIndependentDawProjectCopy(source: sourceDirectory, access: access,
-            maxProjects: maxProjects, useCompatibleAudio: needsRenderedAudio, destinationRoot: owned);
+            maxProjects: maxProjects, useCompatibleAudio: needsRenderedAudio, destinationRoot: owned,
+            commentsSnapshot: ProjectCommentsPortableSnapshot(source: sourceDirectory, document: null,
+              requireCurrent: comments.requireCurrent, sourceBinding: comments.sourceBinding));
         operation.check();
         access.requireSourceWrite();
         final json = await ProjectManager.readProjectJson(candidate);
+        comments.validateProject(await ProjectManager.readProjectJson(sourceDirectory));
+        // Portable context only: no private drafts and no local-history import
+        // eligibility. Every inherited location belongs to a source member,
+        // including local history awaiting its first cloud handoff.
+        final discussion = comments.document;
+        await copyPortableProjectComments(source: sourceDirectory, destination: candidate,
+            localHistorySource: false,
+            snapshot: ProjectCommentsPortableSnapshot(source: sourceDirectory,
+              document: discussion?.withThreads(discussion.threads.map((thread) => ProjectCommentThread.fromJson({
+                ...thread.toJson(), 'memberRef': thread.memberRef ?? sourceProject.projectId,
+                'locationUnavailable': true,
+              })).toList()),
+              requireCurrent: comments.requireCurrent, sourceBinding: comments.sourceBinding));
         json['mixKind'] = ProjectManager.mixKindFrozen;
         json['name'] = ProjectManager.frozenMixDisplayName(group!.name, index: group.publishedMemberCount);
         await ProjectManager.writeProjectJson(candidate, json,

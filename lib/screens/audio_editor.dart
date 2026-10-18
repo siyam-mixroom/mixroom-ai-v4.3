@@ -71,6 +71,25 @@ import 'package:mixroom/widgets/editor_bottom_ui.dart';
 import 'package:mixroom/widgets/editor_left_panel_ui.dart';
 import 'package:mixroom/widgets/editor_panel_ui.dart';
 import 'package:mixroom/widgets/editor_chat_ui.dart';
+import 'package:mixroom/helpers/project_comments_controller.dart';
+import 'package:mixroom/helpers/project_comments_publication_handoff.dart';
+import 'package:mixroom/helpers/project_comments_cloud_portability.dart';
+import 'package:mixroom/helpers/project_comments_store.dart';
+import 'package:mixroom/helpers/project_comments_service.dart';
+import 'package:mixroom/helpers/project_comments_cloud_store.dart';
+import 'package:mixroom/models/cloud_project_comments.dart';
+import 'package:mixroom/helpers/project_comment_anchor_resolver.dart';
+import 'package:mixroom/helpers/project_comment_assistance_service.dart';
+import 'package:mixroom/helpers/project_comment_assistance_cache.dart';
+import 'package:mixroom/helpers/project_comment_translations.dart';
+import 'package:mixroom/helpers/project_comment_capture_delivery.dart';
+import 'package:mixroom/models/project_comment_assistance.dart';
+import 'package:mixroom/models/project_comment_suggestion.dart';
+import 'package:mixroom/helpers/project_comment_suggestion_session.dart';
+import 'package:mixroom/widgets/project_comment_assistance_view.dart';
+import 'package:mixroom/models/project_comment_clip_source.dart';
+import 'package:mixroom/models/project_comments.dart';
+import 'package:mixroom/widgets/project_comments_ui.dart';
 import 'package:mixroom/widgets/editor_control_density.dart';
 import 'package:mixroom/widgets/editor_popup_ui.dart';
 import 'package:mixroom/widgets/editor_add_menu_ui.dart';
@@ -1381,6 +1400,14 @@ class _AssistantActionApplyException implements Exception {
 
   @override
   String toString() => 'Assistant action failed ($actionType): $cause';
+}
+
+class _PrivateCommentSuggestionScope {
+  final notices = <String>[];
+  bool active = true;
+  void record(String text) {
+    if (active && text.trim().isNotEmpty && !notices.contains(text)) notices.add(text);
+  }
 }
 
 class _ChatFlowCancelledException implements Exception {
@@ -4151,6 +4178,10 @@ bool audioEditorPlayheadAtOrPastTransportEnd({
 }
 
 class AudioEditorScreen extends StatefulWidget {
+  final ProjectCommentsService? projectCommentsService;
+  final ProjectCommentAssistanceService? commentAssistanceService;
+  final AiV3Planner Function(CommentAssistanceOperation)? commentSuggestionPlanner;
+  final ProjectCommentCaptureDelivery Function(AuthService, Directory? Function(), bool Function())? commentCaptureDeliveryFactory;
   final CloudProjectService? cloudProjectService;
   final DawProjectAccessContext? projectAccess;
   final bool requiresSharedAccess;
@@ -4165,6 +4196,10 @@ class AudioEditorScreen extends StatefulWidget {
   final AudioEditorBasicPitchOverride? basicPitchOverride;
 
   const AudioEditorScreen({
+    this.projectCommentsService,
+    this.commentAssistanceService,
+    this.commentSuggestionPlanner,
+    this.commentCaptureDeliveryFactory,
     this.cloudProjectService,
     Key? key,
     required this.mode,
@@ -4583,6 +4618,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       _editorCaptureQuiescence ??= _performInvalidatedEditorCaptureQuiescence();
 
   Future<void> _performInvalidatedEditorCaptureQuiescence() async {
+    await _commentSuggestionExecutionSettlement?.future;
     try {
       // Retain the detached take until native shutdown succeeds, including Retry.
       _accessLossPendingTake ??= _detachPendingUnpublishedRecordingPath();
@@ -4693,6 +4729,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           child: IgnorePointer(child: Opacity(opacity: 0.5, child: child)));
 
   void _handleProjectAccessInvalidated() {
+    _commentSuggestionSession?.cancel();
     _editorAutoSave.pause('ACCESS_DENIED');
     _recordStartCancelRequested = true;
     if (_isSharedEditor || (_editorPermissionLost && !_projectAccessPolicy.isValid)) _editorDraftPreservation ??= _preserveInvalidatedEditorDraft();
@@ -4712,19 +4749,26 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   Future<void> _saveViewerCopy({bool ownerConflict = false}) async {
     if ((!_isViewOnly && !_isSharedEditor && !(ownerConflict && _ownerShareEntryAvailable)) || _viewerCopyInFlight) { return; }
     if (_sharedAccessChecking || _pendingSharedAccessReduction != null || (_editorPermissionLost && _projectAccessError != null)) { _showSmallNotice('Finish access checking or retry draft recovery before saving a copy.'); return; }
-    final ownerOperation = ownerConflict ? CloudDownloadOperation(context.read<AuthService>()) : null;
-    void checkCopy() { _projectAccessPolicy.requireCurrentSession(); ownerOperation?.check(); }
+    final ownerOperation = CloudDownloadOperation(context.read<AuthService>());
+    void checkCopy() { _projectAccessPolicy.requireCurrentSession(); ownerOperation.check(); }
     _viewerCopyInFlight = true;
     try {
       if ((_isSharedEditor || ownerConflict) && !_usingCompatibilityAudio) { await _saveProject(showSnackBar: false, propagateFailure: true); }
       checkCopy();
       if (_pendingSharedAccessReduction != null || _projectAccessError != null) throw const ProjectAccessDenied('Finish draft recovery before saving a copy.');
       final recovery = _editorPermissionLost && _editorCacheRecord != null ? await SharedCloudDraftRecovery.latest(_editorCacheRecord!) : null;
+      final commentsSnapshot = recovery != null ? await cachedCloudCommentsPortableSnapshot(
+        source: recovery, library: await ProjectManager.libraryDirectory(),
+        project: await ProjectManager.readProjectJson(recovery), operation: ownerOperation, access: _projectAccessPolicy,
+      ) : _comments?.isCloud == true && _comments!.ready ? await _comments!.portableSnapshot() : await cachedCloudCommentsPortableSnapshot(
+        source: _projectDir, library: await ProjectManager.libraryDirectory(), project: await ProjectManager.readProjectJson(_projectDir),
+        operation: ownerOperation, access: _projectAccessPolicy);
       final copy = recovery != null ? await SharedCloudDraftRecovery.recoverCopy(recovery,
         accountId: _projectAccessPolicy.context!.accountId, maxProjects: _localProjectLimit(),
-        requireCurrent: _projectAccessPolicy.requireCurrentSession) : await saveIndependentDawProjectCopy(
+        requireCurrent: _projectAccessPolicy.requireCurrentSession, commentsSnapshot: commentsSnapshot) : await saveIndependentDawProjectCopy(
         source: _projectDir, access: _projectAccessPolicy,
         maxProjects: _localProjectLimit(), useCompatibleAudio: _usingCompatibilityAudio,
+        commentsSnapshot: commentsSnapshot,
       );
       if (!mounted) { return; }
       checkCopy();
@@ -4745,7 +4789,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     } catch (error) {
       if (mounted) { _showSmallNotice('$error'); }
     } finally {
-      ownerOperation?.dispose();
+      ownerOperation.dispose();
       _viewerCopyInFlight = false;
     }
   }
@@ -4753,6 +4797,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   Future<void> _exportViewerBundle() async {
     if ((!_isViewOnly && !_isSharedEditor) || _projectAccessError != null || _pendingSharedAccessReduction != null) { return; }
     Directory? operation;
+    final commentOperation = CloudDownloadOperation(context.read<AuthService>());
     try {
       _projectAccessPolicy.requireCurrentSession();
       if (_isSharedEditor && !_usingCompatibilityAudio) { await _saveProject(showSnackBar: false, propagateFailure: true); }
@@ -4760,6 +4805,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       final output = await ProjectBundle.exportMixroomBundle(
         projectDir: _projectDir, audioMode: BundleAudioMode.preserveAsIs,
         independent: true, outputDirectory: operation,
+        commentsSnapshot: _comments?.isCloud == true && _comments!.ready ? await _comments!.portableSnapshot() : await cachedCloudCommentsPortableSnapshot(
+          source: _projectDir, library: await ProjectManager.libraryDirectory(), project: await ProjectManager.readProjectJson(_projectDir),
+          operation: commentOperation, access: _projectAccessPolicy),
       );
       _projectAccessPolicy.requireCurrentSession();
       if (!mounted || _projectAccessError != null || _pendingSharedAccessReduction != null) { return; }
@@ -4769,6 +4817,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     } catch (error) {
       if (mounted) { _showSmallNotice('$error'); }
     } finally {
+      commentOperation.dispose();
       if (operation != null && await operation.exists()) {
         await operation.delete(recursive: true);
       }
@@ -4856,6 +4905,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   bool get _canAttemptEditorAutoSave => _canPrepareEditorAutoSave();
 
   bool _canPrepareEditorAutoSave({bool exiting = false}) => mounted && _isSharedEditor && _canMutateProject &&
+      _commentSuggestionExecutionSettlement == null &&
       _editorCacheRecord != null && _editorAutoPublicationAvailable && _cloudSyncModeLoaded &&
       _cloudSyncMode == CloudSyncMode.auto && _editorAutoForeground && (exiting || !_editorAutoLeaving) &&
       _loadedOnce && _editorSessionReady && !_isProjectLoading && !_viewerCopyInFlight &&
@@ -5963,6 +6013,25 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   static void _noopRefreshRowFx(int row) {}
 
   late Directory _projectDir;
+  ProjectCommentsController? _comments;
+  VoidCallback? _unregisterCommentsHandoff;
+  ProjectCommentsService? _projectCommentsService;
+  int _commentsOpenGeneration = 0;
+  final _commentComposerFocus = FocusNode(debugLabel: 'Comment composer');
+  bool _commentKeyboardVisible = false;
+  final _commentReplyFocus = FocusNode(debugLabel: 'Comment reply');
+  final _commentComposerAnchor = GlobalKey(debugLabel: 'Comment composer');
+  String _commentMusicDigest = '';
+  ProjectCommentAssistanceService? _commentAssistanceService;
+  ({String threadId, String messageId, String text, String location, int opening,
+    String directory, String projectId, int action})? _commentAssistanceSource;
+  int _commentAssistanceAction = 0;
+  CommentSuggestionSession? _commentSuggestionSession;
+  Completer<void>? _commentSuggestionExecutionSettlement;
+  final Object _privateCommentSuggestionZone = Object();
+  String? _commentsPreviousPanelTab;
+  bool _commentsPreviousPanelCollapsed = false;
+
   String _projectId = '';
   String _projectName = "Untitled Project";
   int _generatedClipIdCounter = 0;
@@ -6912,6 +6981,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   void _selectTabletRightPanelTab(String tabId, {bool openPanel = true}) {
     if (!mounted) return;
+    if (tabId != 'comments' && _comments?.surface != CommentSurface.none) {
+      _comments?.closeSurface();
+    }
     setState(() {
       _tabletRightPanelTab = tabId;
       if (tabId != 'fx') {
@@ -10509,6 +10581,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       );
     }
     if (action != null) {
+      final record = _undoManager._redo.where((e) => identical(e.action, action)).firstOrNull?.snapshot;
+      if (record != null) unawaited(_comments?.captureUndoOutcome(record.id, undo: true));
       _updateOverallDurationIfNeeded(forceRebuild: true);
     }
     if (!mounted || action == null) return;
@@ -10553,6 +10627,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       );
     }
     if (action != null) {
+      final record = _undoManager._undo.where((e) => identical(e.action, action)).firstOrNull?.snapshot;
+      if (record != null) unawaited(_comments?.captureUndoOutcome(record.id, undo: false));
       _updateOverallDurationIfNeeded(forceRebuild: true);
     }
     if (!mounted || action == null) return;
@@ -10916,6 +10992,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   void _handleDesktopOpenChatShortcut() {
+    if (_comments?.enabled == true) {
+      _startLocalCommentDraft();
+      return;
+    }
     if (_isEditorTextEntryActive()) return;
     _handleBottomChatBarTap(trackUiClick: false);
   }
@@ -11074,6 +11154,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       return false;
     }
 
+    // The private assistance surface owns selection, copy and Escape while open.
+    if (_commentAssistanceVisible) return false;
+
     if (_handleDesktopTopPopupEscape(event)) {
       return true;
     }
@@ -11094,6 +11177,25 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         unawaited(_releaseAllDesktopMidiNotes());
       }
       return false;
+    }
+
+    // Text fields keep their normal editing shortcuts. Outside text entry,
+    // Comment mode must not mutate music through the global desktop handler.
+    final commentToolActive = _comments?.enabled == true &&
+        _timelineController.topControlsState.toolLabel == 'Comment';
+    if (commentToolActive) {
+      if (_desktopMidiHeldKeys.isNotEmpty) {
+        unawaited(_releaseAllDesktopMidiNotes());
+      }
+      if ((isKeyDown || isKeyRepeat) && [
+        _kDesktopShortcutUndo, _kDesktopShortcutRedo,
+        _kDesktopShortcutPasteClips, _kDesktopShortcutToggleRecord,
+        _kDesktopShortcutToggleMuteSelectedRow,
+        _kDesktopShortcutToggleSoloSelectedRow,
+        _kDesktopShortcutAddAudio, _kDesktopShortcutAddInstrument,
+      ].any((shortcut) => _matchesDesktopShortcut(shortcut, event))) {
+        return true;
+      }
     }
 
     if (isKeyDown &&
@@ -11180,6 +11282,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if (!keyboard.isMetaPressed &&
         !keyboard.isControlPressed &&
         !keyboard.isAltPressed &&
+        !commentToolActive &&
         _desktopKeyboardMidiCanCapture()) {
       if (midiPitch != null) {
         if (isKeyDown || isKeyRepeat) {
@@ -11340,7 +11443,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     );
     _projectAutosaveCoordinator = AutosaveCoordinator(
       performSave: _performAutosaveWrite,
-      canSave: () => _canMutateProject,
+      canSave: () => _canMutateProject && _commentSuggestionExecutionSettlement == null,
       onError: (error, _) {
         debugPrint('Project autosave failed: $error');
       },
@@ -11415,7 +11518,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           );
     _magnitudePredictor = CapturingMagnitudePredictor(
       baseMagnitudePredictor,
-      captureEnabled: () => _producerDataMode && _producerCollector.isEnabled,
+      captureEnabled: () => _producerDataMode && _producerCollector.isEnabled &&
+          Zone.current[_privateCommentSuggestionZone] == null,
       onTrace: _producerCollector.recordInferenceTrace,
       captureToken: () => _producerCollector.inferenceCaptureToken,
     );
@@ -15427,6 +15531,14 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   @override
   void dispose() {
+    _commentSuggestionSession?.cancel();
+    _unregisterCommentsHandoff?.call();
+    _comments?.removeListener(_localCommentsChanged);
+    _comments?.dispose();
+    if (widget.commentAssistanceService == null) _commentAssistanceService?.close();
+    if (widget.projectCommentsService == null) _projectCommentsService?.close();
+    _commentComposerFocus.dispose();
+    _commentReplyFocus.dispose();
     unawaited(
       _closeAndUploadProducerSession(
         'screen_dispose',
@@ -15594,6 +15706,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           // This editor must still close its own coordinator and engine.
         }
       }
+      // A forced route teardown must retain this graph until its private AI
+      // transaction settles. The next opening already waits on this shutdown.
+      await _commentSuggestionExecutionSettlement?.future;
       try { await _sharedAccessReductionFuture; } catch (_) { /* Back retains the recovery error and working window. */ }
       await _editorDraftPreservation;
       await _performAudioEngineShutdownV2Aware();
@@ -15657,7 +15772,23 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   @override
+  void didChangeMetrics() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final keyboardVisible = View.of(context).viewInsets.bottom > 0;
+      final keyboardClosed = _commentKeyboardVisible && !keyboardVisible;
+      _commentKeyboardVisible = keyboardVisible;
+      if (_comments?.enabled == true) {
+        if (keyboardClosed) _comments!.dismissDraft();
+        _localCommentsChanged();
+      }
+    });
+  }
+
+  @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) unawaited(_comments?.flushDrafts());
+    if (state == AppLifecycleState.resumed) _comments?.resumeCloudComments();
     final wasForeground = _editorAutoForeground;
     if (Platform.isIOS || Platform.isAndroid) {
       _audioRouteCoordinatorV2?.setForeground(state == AppLifecycleState.resumed);
@@ -16729,7 +16860,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       final projectLoadRollbackSnapshot =
           await _captureProjectLoadRollbackSnapshot();
       await _restoreChatHistoryFromProjectJson(json);
+      final commentNamespace = (json['projectId'] ?? json['project_id'] ?? 'legacy').toString();
+      _commentMusicDigest = crypto.sha256.convert(utf8.encode(jsonEncode(json))).toString();
       _projectId = ProjectManager.ensureProjectIdInJson(json);
+      unawaited(_openLocalComments(json));
       _projectCreatedAtMs =
           (json["createdAt"] as num?)?.toInt() ??
           DateTime.now().millisecondsSinceEpoch;
@@ -16886,6 +17020,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         ..addAll(_trackGroupsFromProjectJson(json));
       _lastNativeTrackGroupSignature = '';
       final tracks = (json["tracks"] as List?) ?? [];
+      // Normalize only this in-memory opening. Protected cache/music bytes stay
+      // untouched; every collaborator derives the same legacy IDs, independently
+      // of the cache directory, local project UUID, account and role.
+      normalizeCommentClipIdentities(tracks, commentNamespace,
+        cloudProjectId: (json['cloudProjectId'] ?? json['cloud_project_id'])?.toString());
       final migratedLegacyRows = _migrateLegacyInstrumentRows(rowsJson, tracks);
       json["rows"] = rowsJson;
       json["tracks"] = tracks;
@@ -17166,6 +17305,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               if (_audioTracks.length > beforeCount) {
                 final tr = _audioTracks.last;
                 tr.clipId = savedClipId;
+                tr.commentSource = ProjectCommentClipSource.tryParse(map['commentSource']);
                 tr.crossfade = crossfade;
                 tr.gain = gain;
                 tr.normalizeVolume = normalizeVolume;
@@ -17301,6 +17441,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           // I think this code is deprecated
           final tr = _audioTracks.last;
           tr.clipId = savedClipId;
+          tr.commentSource = ProjectCommentClipSource.tryParse(map['commentSource']);
           tr.crossfade = crossfade;
           tr.gain = gain;
           tr.normalizeVolume = normalizeVolume;
@@ -17858,6 +17999,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     Directory? copyDir;
     var switched = false;
     try {
+      await _comments?.flushDrafts();
+      if (_comments?.hasUnsavedDrafts == true) {
+        throw StateError('Comments could not be saved. Your draft is kept. Try again.');
+      }
       final oldProjectDir = _projectDir;
       final frozenMixIndex = await _nextFrozenMixIndexForFamily(oldProjectDir);
       final duplicated = await ProjectManager.duplicateProject(oldProjectDir);
@@ -17889,6 +18034,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           .toString()
           .trim();
       _projectId = ProjectManager.ensureProjectIdInJson(forkJson);
+      unawaited(_openLocalComments(forkJson));
       _projectCreatedAtMs =
           (forkJson['createdAt'] as num?)?.toInt() ??
           DateTime.now().millisecondsSinceEpoch;
@@ -18542,6 +18688,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   bool _canAttemptAutoCloudSync() {
+    if (_commentSuggestionExecutionSettlement != null) return false;
     if (!_cloudProjectsFeatureEnabled) return false;
     if (_cloudSyncMode != CloudSyncMode.auto) return false;
     // The compatible projection is a local, plugin-free view of a canonical
@@ -18578,6 +18725,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   /// start of [_runCloudAutoSync]; subsequent checks only guard mutable editor
   /// conditions that can make packaging unsafe.
   bool _canContinueCloudAutoSync() {
+    if (_commentSuggestionExecutionSettlement != null) return false;
     if (_cloudGroupId.isNotEmpty &&
         (!(widget.cloudProjectService?.ownerUploadsEnabled ?? AppApiConfig.cloudProjectUploadSessionsEnabled) ||
           _projectAccessPolicy.context?.role == DawProjectRole.editor || SharedCloudCachePaths.isManaged(_projectDir))) {
@@ -18956,6 +19104,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         _cloudAutoSyncDirty = true;
         return;
       }
+      await ProjectManager.prepareFirstPublicationClipIdentities(directory, requireWrite: operation.check);
       final sourceBeforePublish = await ProjectManager.readProjectJson(
         _projectDir,
       );
@@ -18990,6 +19139,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         projectDir: directory,
         audioMode: BundleAudioMode.flacLossless,
         requireCurrentCompatibility: false,
+        commentsSnapshot: await ProjectCommentsPublicationHandoff.snapshotForPublication(
+          directory: directory, operation: operation, project: sourceForPublish,
+          onUnavailable: () { if (mounted) { _showSmallNotice('Comments could not be included in this bundle. The original discussion is kept.'); } }),
       );
       final bundleFile = File(bundlePath);
       if (!await bundleFile.exists() || await bundleFile.length() <= 0) {
@@ -20440,6 +20592,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _performAutosaveWrite() async {
+    await _commentSuggestionExecutionSettlement?.future;
     if (!_allowProjectMutation()) return;
     if (!_loadedOnce || !_editorSessionReady) {
       debugPrint('Skipping autosave because the editor is not ready.');
@@ -20699,20 +20852,24 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           tracks: _audioTracks,
           originalIndex: clipIndex ?? -1,
           clipId: clipId,
-          oldTrimStart: Duration(
-            milliseconds: _commandInt(command, 'oldTrimStartMs') ?? 0,
-          ),
-          oldTrimEnd: Duration(
-            milliseconds: _commandInt(command, 'oldTrimEndMs') ?? 0,
-          ),
+          isMidi: command['isMidi'] == true,
+          oldTrimStart: clipTrimFromMilliseconds(
+            _commandDouble(command, 'oldTrimStartMs') ?? 0,
+            isMidi: command['isMidi'] == true),
+          oldTrimEnd: clipTrimFromMilliseconds(
+            _commandDouble(command, 'oldTrimEndMs') ?? 0,
+            isMidi: command['isMidi'] == true),
           oldOffset: _commandDouble(command, 'oldOffset') ?? 0.0,
-          newTrimStart: Duration(
-            milliseconds: _commandInt(command, 'newTrimStartMs') ?? 0,
-          ),
-          newTrimEnd: Duration(
-            milliseconds: _commandInt(command, 'newTrimEndMs') ?? 0,
-          ),
+          newTrimStart: clipTrimFromMilliseconds(
+            _commandDouble(command, 'newTrimStartMs') ?? 0,
+            isMidi: command['isMidi'] == true),
+          newTrimEnd: clipTrimFromMilliseconds(
+            _commandDouble(command, 'newTrimEndMs') ?? 0,
+            isMidi: command['isMidi'] == true),
           newOffset: _commandDouble(command, 'newOffset'),
+          updatesCommentSource: command['updatesCommentSource'] == true,
+          oldCommentSource: ProjectCommentClipSource.tryParse(command['oldCommentSource']),
+          newCommentSource: ProjectCommentClipSource.tryParse(command['newCommentSource']),
           onChange: () =>
               _handlePersistedClipTimingUndo(clipIndex ?? -1, clipId: clipId),
         );
@@ -21838,6 +21995,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         hostedInstrumentStateBase64: (payload['hostedInstrumentStateB64'] ?? '')
             .toString(),
         clipId: clipId,
+        commentSource: ProjectCommentClipSource.tryParse(payload['commentSource']),
       );
       return;
     }
@@ -21871,6 +22029,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       crossfade: _valueDouble(payload['crossfade']),
       automation: automation,
       clipId: clipId,
+      commentSource: ProjectCommentClipSource.tryParse(payload['commentSource']),
     );
   }
 
@@ -22361,6 +22520,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _saveProject({bool showSnackBar = true, bool propagateFailure = false}) async {
+    await _commentSuggestionExecutionSettlement?.future;
     if (!_allowProjectMutation()) {
       if (propagateFailure) throw const ProjectAccessDenied();
       return;
@@ -22523,6 +22683,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     }
 
     try {
+      await _comments?.flushDrafts();
+      if (_comments?.hasUnsavedDrafts == true) {
+        throw StateError('Comments could not be saved. Your draft is kept. Try again.');
+      }
       if (_isSharedEditor) {
         final access = _projectAccessPolicy.context!;
         await ProjectManager.renameManagedProject(_projectDir, renamed,
@@ -22546,6 +22710,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           : await ProjectManager.renameProject(_projectDir, renamed, requireWrite: _requireProjectSourceWrite);
       _setStateAndRefreshProjectSettings(() {
         _projectDir = newDir;
+        _comments?.directory = newDir;
         _projectName = p.basename(newDir.path);
         _requiresProjectNaming = false;
         _remapProjectAudioPaths(
@@ -22591,6 +22756,17 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _handleBackPressed() async {
+    if (_commentSuggestionExecutionSettlement != null) return;
+    if (_commentAssistanceVisible) {
+      setState(() { _commentAssistanceSource = null; });
+      return;
+    }
+    await _comments?.flushDrafts();
+    if (!mounted) return;
+    if (_comments?.hasUnsavedDrafts == true) {
+      _showSmallNotice('Comments could not be saved. Your draft is kept. Try again.');
+      return;
+    }
     if (_rowGroupingSelectionMode &&
         !PlatformCapabilities.current.isDesktop &&
         !mixroomUsesTabletLandscapeShell(context)) {
@@ -28071,6 +28247,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     Duration? trimStartRequested,
     Duration? trimEndRequested,
     String? clipId,
+    ProjectCommentClipSource? commentSource,
   }) async {
     if (!_allowProjectMutation()) return;
     if (!await _ensureRowIndexExists(row)) return;
@@ -28130,6 +28307,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         rowId: rowId,
         engineClipId: engineClipId,
         clipId: clipId,
+        commentSource: commentSource,
         label: clip.label,
         isReversed: clip.isReversed,
       );
@@ -28203,6 +28381,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     bool startWaveform = true,
     bool assumeFreshEngineDefaults = false,
     String? clipId,
+    ProjectCommentClipSource? commentSource,
     void Function(JuceMutationResult result)? onAdmissionResult,
   }) async {
     // no FFmpeg, no temp renaming
@@ -28270,6 +28449,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         rowId: rowId,
         engineClipId: engineClipId,
         clipId: clipId,
+        commentSource: commentSource,
         label: label,
         isReversed: false,
       );
@@ -31781,6 +31961,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     bool deferHostedInstrumentInstantiation = false,
     String hostedInstrumentStateBase64 = '',
     String? clipId,
+    ProjectCommentClipSource? commentSource,
   }) async {
     if (instrumentId.trim().isEmpty) {
       if (notifyUi && mounted) {
@@ -31864,6 +32045,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           rowId: rowId,
           engineClipId: engineClipId,
           clipId: clipId,
+          commentSource: commentSource,
           label: label ?? instrumentName,
           clipKind: ClipKind.midi,
           instrumentId: instrumentId,
@@ -31991,6 +32173,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             rowId: rowId,
             engineClipId: engineClipId,
             clipId: clipId,
+            commentSource: commentSource,
             label: label ?? instrumentName,
             clipKind: ClipKind.midi,
             instrumentId: instrumentId,
@@ -32064,6 +32247,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         rowId: rowId,
         engineClipId: engineClipId,
         clipId: clipId,
+        commentSource: commentSource,
         label: label ?? instrumentName,
         clipKind: ClipKind.midi,
         instrumentId: instrumentId,
@@ -32142,6 +32326,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     Duration? trimStartRequested,
     Duration? trimEndRequested,
     String? clipId,
+    ProjectCommentClipSource? commentSource,
   }) async {
     if (!clip.isMidi) return;
     await _addMidiTrack(
@@ -32162,6 +32347,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       tempoWarpMode: clip.tempoWarpMode,
       hostedInstrumentStateBase64: clip.hostedInstrumentStateBase64,
       clipId: clipId,
+      commentSource: commentSource,
     );
   }
 
@@ -41226,6 +41412,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     }
 
     Widget panelBody() {
+      if (_tabletRightPanelTab == 'comments' && _comments?.enabled == true) {
+        return _buildLocalCommentsList(dark: true);
+      }
       if (_tabletRightPanelTab == 'export' ||
           _containedExportPanelStage == _ContainedExportPanelStage.exporting) {
         return containedExportPanel();
@@ -42072,6 +42261,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Widget _buildExpandedChatHistoryOverlay() {
+    if (_comments?.enabled == true) return const SizedBox.shrink();
     if (_isViewOnly || !_chatWarm || !_chatExpanded) {
       return const SizedBox.shrink();
     }
@@ -42852,6 +43042,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       : (_chatFocusNode.hasFocus || _chatInputActive);
 
   bool _chatShouldTrackKeyboardInset(BuildContext overlayContext) {
+    if (_comments?.enabled == true) {
+      return MediaQuery.viewInsetsOf(overlayContext).bottom > 0 &&
+          (_commentComposerFocus.hasFocus || _commentReplyFocus.hasFocus);
+    }
     final keyboardVisible = MediaQuery.viewInsetsOf(overlayContext).bottom > 0;
     if (!keyboardVisible) return false;
     if (_usesTabletDesktopDawShell(overlayContext)) {
@@ -43563,7 +43757,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                         transform: controls.toolIconFlipHorizontally
                             ? Matrix4.diagonal3Values(-1.0, 1.0, 1.0)
                             : Matrix4.identity(),
-                        child: Icon(
+                        child: controls.toolLabel == 'Comment'
+                            ? SvgPicture.asset(ProjectCommentStyle.toolAsset, width: 20, height: 20)
+                            : Icon(
                           controls.toolIcon,
                           color: Colors.white.withValues(alpha: 0.86),
                           size: 16,
@@ -44810,6 +45006,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   void _openProjectSettings() {
     if (!mounted) return;
+    // The expanded chat's tap-away layer otherwise competes with settings.
+    _collapseChatWindow();
     final showAudioRouting =
         PlatformCapabilities.current.isDesktop ||
         mixroomUsesTabletLandscapeShell(context);
@@ -44924,6 +45122,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                               ),
                             ),
                             const SizedBox(height: 10),
+                            if (_comments != null) ...[
+                              _buildCommentsSetting(),
+                              const SizedBox(height: 8),
+                              const Divider(color: Colors.white24, height: 1),
+                              const SizedBox(height: 10),
+                            ],
                             if (_isSharedEditor && _editorSessionReady) ...[
                               _buildSharedAccessPanel(),
                               const SizedBox(height: 12),
@@ -52590,6 +52794,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     Map<String, List<String>>? v3ExecutionSummariesByCommandId,
     Set<String>? v3RuntimeAlreadySatisfiedCommandIds,
     AiV3WorkflowRuntime? v3WorkflowRuntime,
+    void Function()? requireCurrent,
   }) async {
     _assistantActionNoticeCaptureDepth += 1;
     final batchExecutionNotices =
@@ -52656,6 +52861,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         Map<String, dynamic>? duplicateRuntimeState;
         Map<String, dynamic>? glueRuntimeState;
         try {
+          requireCurrent?.call();
           if (chatFlowId != null) {
             await _awaitChatAudioReady(chatFlowId);
           }
@@ -54456,10 +54662,15 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             default:
               break;
           }
+          requireCurrent?.call();
         } on _ChatFlowCancelledException {
           rethrow;
         } catch (e, st) {
-          debugPrint('Assistant action failed ($type): $e\n$st');
+          if (Zone.current[_privateCommentSuggestionZone] != null) {
+            debugPrint('Private AI action failed: type=$type error_type=${e.runtimeType}');
+          } else {
+            debugPrint('Assistant action failed ($type): $e\n$st');
+          }
           hadFailure = true;
           throw _AssistantActionApplyException(
             actionType: type,
@@ -60001,7 +60212,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       ..['tempoWarpMode'] = kTempoWarpModeComplex
       ..['recordingLatencyMs'] = 0.0
       ..['alignmentOffsetMs'] = 0.0
-      ..['audioEnhancementPreset'] = '';
+      ..['audioEnhancementPreset'] = ''
+      // Replacement has no exact relationship to the previous source spans.
+      ..['commentSource'] = ProjectCommentClipSource(
+        anchorId: const Uuid().v4(), isMidi: false, ancestors: const [],
+      ).toJson();
 
     final action = ReplaceAudioClipSourceAction(
       beforePayload: beforePayload,
@@ -60074,7 +60289,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if ((expected['audioEnhancementPreset'] ?? '').toString().trim().isEmpty) {
       expected.remove('audioEnhancementPreset');
     }
-    return jsonEncode(actual) == jsonEncode(expected);
+    // An optional source identity can be appended by replacement to an older
+    // payload; its map insertion position does not change the clip's state.
+    final actualCommentSource = actual.remove('commentSource');
+    final expectedCommentSource = expected.remove('commentSource');
+    return jsonEncode(actual) == jsonEncode(expected) &&
+        jsonEncode(actualCommentSource) == jsonEncode(expectedCommentSource);
   }
 
   Future<void> _replaceAudioClipFromUndoPayload(
@@ -72051,6 +72271,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     bool modelAuthored = false,
     Map<String, dynamic>? metadata,
   }) {
+    final privateScope = Zone.current[_privateCommentSuggestionZone] as _PrivateCommentSuggestionScope?;
+    if (privateScope != null) {
+      if (privateScope.active && !modelAuthored && _assistantActionNoticeCaptureDepth > 0) _assistantActionExecutionMessageCount++;
+      privateScope.record(text);
+      return;
+    }
     if (!modelAuthored && _assistantActionNoticeCaptureDepth > 0) {
       _insertAssistantActionExecutionSystemText(text);
       return;
@@ -72067,6 +72293,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     Map<String, dynamic>? metadata,
     bool persist = true,
   }) {
+    final privateScope = Zone.current[_privateCommentSuggestionZone] as _PrivateCommentSuggestionScope?;
+    if (privateScope != null) { privateScope.record(text); return; }
     final deferredNotices = _deferredAssistantExecutionNotices;
     if (_assistantActionNoticeCaptureDepth > 0 && deferredNotices != null) {
       final normalized = text.trim();
@@ -72170,6 +72398,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   void _insertAssistantActionExecutionSystemText(String text) {
+    if ((Zone.current[_privateCommentSuggestionZone] as _PrivateCommentSuggestionScope?)?.active == false) return;
     final displayText = _centeredSystemChatText(text);
     if (displayText.isEmpty) return;
     _assistantActionExecutionMessageCount += 1;
@@ -72202,6 +72431,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     Map<String, dynamic>? metadata,
     bool persist = true,
   }) {
+    final privateScope = Zone.current[_privateCommentSuggestionZone] as _PrivateCommentSuggestionScope?;
+    if (privateScope != null) { privateScope.record(text); return; }
     if (!mounted || _chatMutationDisposed) return;
     final trimmed = text.trim();
     if (trimmed.isEmpty) return;
@@ -72633,20 +72864,31 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     required Map<String, dynamic> handoff,
     required Map<String, dynamic> bundle,
     required int? chatFlowId,
+    void Function()? requireCurrent,
+    ValueChanged<CommentSuggestionExecutionResult>? onPrivateResult,
   }) async {
+    void fail(String message) {
+      if (onPrivateResult != null) {
+        onPrivateResult(CommentSuggestionExecutionResult(CommentSuggestionOutcome.rejected, message));
+      } else {
+        _insertAiFailureSystemText(message);
+      }
+    }
+    requireCurrent?.call();
     await _awaitChatAudioReady(chatFlowId);
-    if (!_allowProjectMutation()) return;
+    requireCurrent?.call();
+    if (!_allowProjectMutation()) { fail('Editing is unavailable. Nothing was changed.'); return; }
     final expectedDigest = bundle['state_digest']?.toString().trim() ?? '';
     if (expectedDigest.isEmpty ||
         expectedDigest != _freshAiV3StateFingerprint()) {
-      _insertAiFailureSystemText(
+      fail(
         'The project changed after the plan was prepared. Please run the request again.',
       );
       return;
     }
     final rawActions = bundle['actions'];
     if (rawActions is! List || rawActions.isEmpty) {
-      _insertAiFailureSystemText(
+      fail(
         'The prepared request contains no changes. Nothing was changed.',
       );
       return;
@@ -72659,7 +72901,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         .where((action) => action.type.isNotEmpty)
         .toList(growable: false);
     if (actions.length != rawActions.length) {
-      _insertAiFailureSystemText(
+      fail(
         'The prepared changes are invalid. Nothing was changed.',
       );
       return;
@@ -72680,20 +72922,22 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       (commandId) =>
           commandId.isEmpty || !receiptCommandIds.contains(commandId),
     )) {
-      _insertAiFailureSystemText(
+      fail(
         'The prepared changes are invalid. Nothing was changed.',
       );
       return;
     }
-    final producerBefore = _producerDataMode
+    final producerBefore = onPrivateResult == null && _producerDataMode
         ? await _safeProducerSnapshot()
         : null;
     final expectations = await _captureAiV3Expectations(actions);
+    EditorUndoAction? privateUndoToken;
     final workflowRuntime = AiV3WorkflowRuntime();
     final executionSummariesByCommandId = <String, List<String>>{};
     final runtimeAlreadySatisfiedCommandIds = <String>{};
     final deferredActionNotices = <String>[];
-    final deferredExecutionNotices = <String>[];
+    final deferredExecutionNotices = onPrivateResult == null ? <String>[]
+        : (Zone.current[_privateCommentSuggestionZone] as _PrivateCommentSuggestionScope?)?.notices ?? <String>[];
     final executionStopwatch = Stopwatch()..start();
     final previousDeferredNotices = _deferredAssistantActionNotices;
     final previousDeferredExecutionNotices = _deferredAssistantExecutionNotices;
@@ -72718,8 +72962,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               >()
               .run(
                 executeAndCapture: () => _undoManager.captureActions(() async {
+                  requireCurrent?.call();
                   final applied = await _applyAssistantActions(
                     actions,
+                    requireCurrent: requireCurrent,
                     chatFlowId: chatFlowId,
                     v3RuntimeExpectations: expectations,
                     v3ExecutionSummariesByCommandId:
@@ -72731,26 +72977,33 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                   if (!applied) throw StateError('v3_action_not_fully_applied');
                 }),
                 verify: () async {
+                  requireCurrent?.call();
                   await _awaitChatAudioReady(chatFlowId);
+                  requireCurrent?.call();
                   final verified = await _verifyAiV3Expectations(expectations);
                   if (verified) {
                     await _refreshAiV3ExpectedEffectSnapshots(expectations);
                   }
+                  requireCurrent?.call();
                   return verified;
                 },
-                observe: () => _observeAiV3Expectations(expectations),
+                observe: () {
+                  requireCurrent?.call();
+                  return _observeAiV3Expectations(expectations);
+                },
                 rollback: (action) => action.undo(),
                 rollbackAll: _undoEditorActionsInReverse,
                 commit: (captured) async {
+                  requireCurrent?.call();
                   final persistentActions = captured
                       .where(
                         (action) => action is! _AiV3TransportRollbackAction,
                       )
                       .toList(growable: false);
                   if (persistentActions.isEmpty) return;
-                  await _undoManager.addWithoutExecute(
-                    CompoundUndoAction('AI changes', persistentActions),
-                  );
+                  final action = CompoundUndoAction('AI changes', persistentActions);
+                  await _undoManager.addWithoutExecute(action);
+                  if (identical(_undoManager.lastAction, action)) privateUndoToken = action;
                 },
               );
       if (_producerDataMode && producerBefore != null) {
@@ -72803,6 +73056,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         alreadySatisfiedLocalizer: _localizedAiV3AlreadySatisfiedLabel,
       );
       final completionMessage = aiV3VerifiedCompletionMessage(verifiedBundle);
+      if (onPrivateResult != null) {
+        onPrivateResult(CommentSuggestionExecutionResult(CommentSuggestionOutcome.applied,
+          completionMessage, details: executionDetails, undoToken: privateUndoToken));
+        return;
+      }
       _chatPipeline.recordAiV3Execution(
         handoff: handoff,
         result: <String, dynamic>{
@@ -72861,6 +73119,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       } catch (refreshError) {
         debugPrint('V3 rollback effect snapshot refresh failed: $refreshError');
       }
+      if (onPrivateResult != null) {
+        onPrivateResult(CommentSuggestionExecutionResult(CommentSuggestionOutcome.failed,
+          error.rollbackIncomplete || !artifactCleanupComplete
+            ? 'The changes failed and could not be fully rolled back. Review the project state.'
+            : aiV3RolledBackFailureMessage(error.cause)));
+        return;
+      }
       _chatPipeline.recordAiV3Execution(
         handoff: handoff,
         result: <String, dynamic>{
@@ -72881,7 +73146,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         },
       );
       _reportAiChatFailure(error, stackTrace, stage: 'v3_execution');
-      _insertAiFailureSystemText(
+      fail(
         error.rollbackIncomplete || !artifactCleanupComplete
             ? 'The changes failed and could not be fully rolled back. Review the project state.'
             : aiV3RolledBackFailureMessage(error.cause),
@@ -81840,7 +82105,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           ),
         Padding(
           padding: EdgeInsets.only(bottom: chatBarKeyboardOffset),
-          child: Row(children: [
+          child: Row(crossAxisAlignment: _isViewOnly && _comments?.enabled == true
+              ? CrossAxisAlignment.end : CrossAxisAlignment.center, children: [
             Expanded(child: Padding(
               padding: EdgeInsets.fromLTRB(
                 _chatExpanded && (_chatInputActive || _isThinking) ? 12 : 16,
@@ -82092,7 +82358,863 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     await _submitChatPrompt(text);
   }
 
+  Future<void> _openLocalComments(Map<String, dynamic> project) async {
+    final directory = _projectDir;
+    AuthService? openingAuth;
+    try { openingAuth = context.read<AuthService>(); } catch (_) {}
+    final cloudReadsEnabled = widget.projectCommentsService?.enabled ?? AppApiConfig.cloudProjectCommentsEnabled;
+    final cloud = widget.projectAccess != null || widget.requiresSharedAccess ||
+        SharedCloudCachePaths.isManaged(directory) ||
+        (project['cloudGroupId'] ?? '').toString().isNotEmpty ||
+        cloudReadsEnabled && ((project['cloudProjectId'] ?? project['cloud_project_id'] ?? '').toString().isNotEmpty ||
+          (project['cloudWorkspaceId'] ?? project['cloud_workspace_id'] ?? '').toString().isNotEmpty);
+    var pendingLocalHandoff = false;
+    if (cloud && openingAuth != null && widget.projectAccess == null && !widget.requiresSharedAccess &&
+        !SharedCloudCachePaths.isManaged(directory)) {
+      final beforeLookup = _commentsOpenGeneration;
+      final handoffService = _projectCommentsService ??= widget.projectCommentsService ?? ProjectCommentsService();
+      pendingLocalHandoff = await ProjectCommentsPublicationHandoff.hasUnstagedLocalSource(
+        auth: openingAuth, directory: directory, project: project, service: handoffService);
+      if (!mounted || _projectDir.path != directory.path || _commentsOpenGeneration != beforeLookup) return;
+    }
+    if (cloud && !pendingLocalHandoff) {
+      await _openCloudComments(project);
+      return;
+    }
+    if (_comments?.directory.path == directory.path && _comments?.isCloud == false) return;
+    final opening = ++_commentsOpenGeneration;
+    final previous = _comments;
+    _unregisterCommentsHandoff?.call();
+    _unregisterCommentsHandoff = null;
+    _comments = null;
+    if (previous != null) {
+      await previous.flushDrafts();
+      previous.removeListener(_localCommentsChanged);
+      previous.dispose();
+    }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (!mounted || opening != _commentsOpenGeneration || _projectDir.path != directory.path) return;
+      AuthService? auth;
+      AppUserService? users;
+      try { auth = context.read<AuthService>(); } catch (_) {}
+      try { users = context.read<AppUserService>(); } catch (_) {}
+      final account = auth?.signedInUser?.userId ?? '';
+      var localAuthor = prefs.getString('project_comments_local_author_v1');
+      if (localAuthor == null) {
+        localAuthor = 'local:${const Uuid().v4()}';
+        await prefs.setString('project_comments_local_author_v1', localAuthor);
+      }
+      if (!mounted || opening != _commentsOpenGeneration || _projectDir.path != directory.path) return;
+      final author = account.isEmpty ? localAuthor : 'account:$account';
+      final profile = account.isNotEmpty && users?.current?.userId == account ? users?.current : null;
+      final name = profile?.displayName ?? auth?.signedInUser?.displayName ?? L10n.translate(context, 'Local user');
+      final preference = 'project_comments_visible_v1_${crypto.sha256.convert(
+          utf8.encode('$_projectId:$author'))}';
+      late final ProjectCommentsController comments;
+      comments = ProjectCommentsController(
+        directory: directory, authorRef: author,
+        authorDisplaySnapshot: {
+          'displayName': name.isEmpty ? 'Local user' : name,
+          if (profile?.username != null) 'username': profile!.username,
+        },
+        authorProfileUpdates: users,
+        currentAuthorProfile: () => auth?.signedInUser?.userId == account && users?.current?.userId == account ? {
+          'displayName': users!.current!.displayName,
+          if (users.current!.username != null) 'username': users.current!.username,
+          if (users.current!.avatarUrl != null) 'avatarUrl': users.current!.avatarUrl,
+        } : {},
+        originalLanguage: L10n.getDeviceLocale(context).languageCode,
+        enabled: prefs.getBool(preference) ?? false,
+        persistEnabled: (value) async { await prefs.setBool(preference, value); },
+        store: ProjectCommentsStore(requireWrite: () {
+          if (_projectDir.path != comments.directory.path ||
+              (auth?.signedInUser?.userId ?? '') != account) {
+            throw StateError('The comment author or project changed.');
+          }
+        }),
+      );
+      _comments = comments;
+      if (auth != null) {
+        final handoffService = _projectCommentsService ??= widget.projectCommentsService ?? ProjectCommentsService();
+        _registerCommentsHandoff(comments, auth, handoffService);
+      }
+      comments.addListener(_localCommentsChanged);
+      await comments.load();
+      if (auth != null && mounted && identical(_comments, comments)) _configureCommentTranslations(comments, auth);
+      if (pendingLocalHandoff && auth != null && mounted && identical(_comments, comments)) {
+        unawaited(ProjectCommentsPublicationHandoff.resumePendingAssociation(
+          auth: auth, directory: directory, project: project, service: _projectCommentsService!));
+      }
+      if (mounted && identical(_comments, comments)) _localCommentsChanged();
+    } catch (_) {
+      // Comments must not prevent the music project from opening.
+      if (mounted) _showSmallNotice('Comments could not be opened.');
+    }
+  }
+
+  Future<void> _openCloudComments(Map<String, dynamic> project) async {
+    final directory = _projectDir;
+    if (_comments?.isCloud == true && _comments?.directory.path == directory.path) return;
+    final opening = ++_commentsOpenGeneration;
+    final previous = _comments;
+    _unregisterCommentsHandoff?.call();
+    _unregisterCommentsHandoff = null;
+    _comments = null;
+    if (previous != null) {
+      await previous.flushDrafts();
+      previous.removeListener(_localCommentsChanged);
+      previous.dispose();
+    }
+    if (!mounted || opening != _commentsOpenGeneration || _projectDir.path != directory.path) return;
+    final service = _projectCommentsService ??= widget.projectCommentsService ?? ProjectCommentsService();
+    if (!service.enabled) return;
+    CloudDownloadOperation? operation;
+    try {
+      final auth = context.read<AuthService>();
+      if (!auth.isSignedIn) return;
+      _projectAccessPolicy.requireCurrentSession();
+      operation = CloudDownloadOperation(auth);
+      final target = CloudProjectCommentsTarget.fromProject(project, accountId: operation.accountId,
+        access: _projectAccessPolicy.context);
+      final library = await ProjectManager.libraryDirectory();
+      final prefs = await SharedPreferences.getInstance();
+      operation.check();
+      if (!mounted || opening != _commentsOpenGeneration || _projectDir.path != directory.path) {
+        operation.dispose();
+        return;
+      }
+      final preference = 'project_comments_visible_v1_${crypto.sha256.convert(
+        utf8.encode('${operation.accountId}:${target.projectId}'))}';
+      AppUserService? users;
+      try { users = context.read<AppUserService>(); } catch (_) {}
+      final account = operation.accountId;
+      final comments = ProjectCommentsController(directory: directory,
+        authorRef: operation.accountId,
+        authorDisplaySnapshot: {'displayName': auth.signedInUser?.displayName ?? 'Member'},
+        authorProfileUpdates: users,
+        currentAuthorProfile: () => auth.signedInUser?.userId == account && users?.current?.userId == account ? {
+          'displayName': users!.current!.displayName,
+          if (users.current!.username != null) 'username': users.current!.username,
+          if (users.current!.avatarUrl != null) 'avatarUrl': users.current!.avatarUrl,
+        } : {},
+        originalLanguage: L10n.getDeviceLocale(context).languageCode,
+        enabled: prefs.getBool(preference) ?? false,
+        persistEnabled: (value) async { await prefs.setBool(preference, value); },
+        cloudReader: ProjectCommentsCloudReader(library: library, operation: operation, target: target, service: service));
+      _comments = comments;
+      operation = null; // The controller owns cancellation from this point.
+      _registerCommentsHandoff(comments, auth, service);
+      comments.addListener(_localCommentsChanged);
+      await comments.load();
+      if (mounted && identical(_comments, comments)) _configureCommentTranslations(comments, auth);
+      if (mounted && identical(_comments, comments)) _localCommentsChanged();
+    } catch (_) {
+      operation?.dispose();
+      if (mounted && opening == _commentsOpenGeneration) _showSmallNotice('Comments could not be opened.');
+    }
+  }
+
+  void _registerCommentsHandoff(ProjectCommentsController comments,
+      AuthService auth, ProjectCommentsService service) {
+    _unregisterCommentsHandoff = ProjectCommentsPublicationHandoff.register(
+      auth: auth, controller: comments, service: service,
+      requireCurrent: () {
+        if (!mounted || !identical(_comments, comments) ||
+            _projectDir.path != comments.directory.path) {
+          throw StateError('The comment editor changed.');
+        }
+      });
+  }
+
+  void _configureCommentTranslations(ProjectCommentsController comments, AuthService auth) {
+    if (!comments.ready || comments.translations != null) return;
+    final projectId = _projectId;
+    bool current() => mounted && identical(_comments, comments) &&
+        _projectId == projectId;
+    comments.localCaptureDelivery ??= widget.commentCaptureDeliveryFactory?.call(auth, () => comments.directory, current) ??
+      ProjectCommentCaptureDelivery(auth: auth, directory: () => comments.directory, isCurrent: current);
+    comments.cloudCaptureDelivery ??= widget.commentCaptureDeliveryFactory?.call(auth, () => comments.cloudCaptureDirectory, current) ??
+      ProjectCommentCaptureDelivery(auth: auth, directory: () => comments.cloudCaptureDirectory, isCurrent: current);
+    comments.resumeCaptureDelivery();
+    comments.captureAuth = auth;
+    comments.translations = ProjectCommentTranslations(
+      auth: auth, document: () => comments.document,
+      isCurrent: current, isVisible: () => comments.enabled,
+      service: _commentAssistanceService ??= widget.commentAssistanceService ?? ProjectCommentAssistanceService(),
+      cache: () async {
+        final account = auth.signedInUser?.userId, session = auth.sessionGeneration;
+        if (!current() || account == null) return null;
+        final reader = comments.cloudReader;
+        if (reader != null) return ProjectCommentAssistanceCache.cloud(reader, translations: true);
+        final documentId = comments.document.documentId;
+        final library = await ProjectManager.libraryDirectory();
+        if (!current() || comments.isCloud || auth.signedInUser?.userId != account ||
+            auth.sessionGeneration != session || comments.document.documentId != documentId) {
+          return null;
+        }
+        return ProjectCommentAssistanceCache.local(library: library, accountId: account,
+            projectId: projectId, documentId: documentId, translations: true);
+      });
+    unawaited(comments.translations!.initialize().catchError((Object _) {}));
+  }
+
+  void _localCommentsChanged() {
+    if (!mounted) return;
+    if (_comments?.enabled != true) {
+      _commentAssistanceSource = null;
+      _comments?.translations?.suspend();
+    }
+    if (_comments?.enabled == true && _comments!.surface != CommentSurface.none &&
+        _usesTabletDesktopDawShell(context) && _tabletRightPanelTab != 'comments') {
+      _commentsPreviousPanelTab = _tabletRightPanelTab;
+      _commentsPreviousPanelCollapsed = _tabletRightPanelCollapsed;
+      _tabletRightPanelTab = 'comments';
+      _tabletRightPanelCollapsed = false;
+      _setMasterMeterExpandedState(false);
+    }
+    setState(() {});
+    if (_isProjectSettingsOpen) _projectSettingsStateSetter?.call(() {});
+  }
+
+  Widget _buildCommentsSetting() => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 2),
+    child: Row(children: [
+      Expanded(child: Text(L10n.translate(context, 'Comments'),
+        style: const TextStyle(fontFamily: 'Pretendard', fontSize: 12,
+          fontWeight: FontWeight.w600, color: Color(0xFFF4F4F4)))),
+      Semantics(label: L10n.translate(context, 'Comments'), toggled: _comments!.enabled,
+        child: CupertinoSwitch(key: const Key('project_comments_toggle'),
+          activeTrackColor: const Color(0xFF0088FF),
+          value: _comments!.enabled,
+          onChanged: (value) {
+            if (value) _collapseChatWindow();
+            else {
+              _commentComposerFocus.unfocus();
+              _commentReplyFocus.unfocus();
+              if (_tabletRightPanelTab == 'comments') {
+                _tabletRightPanelTab = _commentsPreviousPanelTab ?? 'mixer';
+                _tabletRightPanelCollapsed = _commentsPreviousPanelCollapsed;
+              }
+            }
+            _comments!.setEnabled(value);
+          })),
+    ]),
+  );
+
+  CommentClipGeometry _commentGeometry(AudioTrack clip) => CommentClipGeometry(
+    clipRef: clip.clipId, laneRef: clip.rowId.toString(),
+    startUs: (clip.offset * 1000000).round(),
+    durationUs: (_clipTimelineDurationMs(clip) * 1000).round(),
+    sourceStartUs: clip.trimStart.inMicroseconds,
+    sourceEndUs: clip.trimEnd.inMicroseconds,
+    reversed: !clip.isMidi && clip.isReversed,
+    midiSourceTempo: clip.isMidi ? _resolvedClipSourceTempoBpm(clip) : null,
+    commentSource: clip.commentSource,
+  );
+
+  void _startLocalCommentDraft({bool focus = true}) {
+    final comments = _comments;
+    if (comments?.enabled != true || !comments!.canPost) return;
+    if (comments.pendingAnchor == null) {
+      _placeLocalComment(
+        math.max(0, _globalAudioClock.inMicroseconds),
+        null,
+        _isValidRowIndex(_selectedRow) ? _selectedRow : null,
+        focus: focus,
+      );
+    } else {
+      comments.resumeDraft();
+      if (focus) _commentComposerFocus.requestFocus();
+    }
+  }
+
+  void _placeLocalComment(int timeUs, int? clipIndex, int? rowIndex, {bool focus = true}) {
+    final comments = _comments;
+    if (comments?.enabled != true || !comments!.canPost) return;
+    final clip = clipIndex != null && _isValidClipIndex(clipIndex)
+        ? _audioTracks[clipIndex] : null;
+    final row = rowIndex != null && rowIndex >= 0 && rowIndex < _rows.length
+        ? _rows[rowIndex] : null;
+    final anchor = clip == null
+        ? TimelineCommentAnchor(timeUs: timeUs, laneRef: row?.rowId.toString())
+        : _commentGeometry(clip).anchorAt(timeUs);
+    if (anchor == null) return;
+    String? boundedLabel(String? value) => value == null ? null :
+        String.fromCharCodes(value.runes.take(256));
+    final sourceBeat = anchor is ClipCommentAnchor ? anchor.sourceBeat : null;
+    final relevantNotes = clip?.isMidi == true ? clip!.midiNotes.where((note) =>
+      sourceBeat == null || (note.startBeat <= sourceBeat + 4 &&
+          note.startBeat + note.lengthBeats >= sourceBeat - 4)).take(32).toList()
+        : const <MidiNote>[];
+    final context = ProjectCommentCreationContext(
+      timeUs: timeUs, tempo: _tempo,
+      meterNumerator: _timeSignatureNumerator,
+      meterDenominator: _timeSignatureDenominator,
+      musicDigest: _commentMusicDigest,
+      laneRef: row?.rowId.toString(), laneLabel: boundedLabel(row?.name),
+      clipRef: anchor is ClipCommentAnchor ? anchor.clipRef : null,
+      clipLabel: boundedLabel(clip?.label),
+      facts: {
+        'musicHasUnsavedChanges': _projectAutosaveCoordinator.isDirty,
+        'labelsTruncated': (row?.name.runes.length ?? 0) > 256 ||
+            (clip?.label.runes.length ?? 0) > 256 ||
+            (clip?.instrumentName.runes.length ?? 0) > 256,
+        if (clip != null) 'clip': {
+          'clipId': clip.clipId,
+          'startUs': (clip.offset * 1000000).round(),
+          'durationUs': (_clipTimelineDurationMs(clip) * 1000).round(),
+          'trimStartUs': clip.trimStart.inMicroseconds,
+          'trimEndUs': clip.trimEnd.inMicroseconds,
+          'kind': clip.isMidi ? 'midi' : 'audio',
+          'sourceTempo': clip.sourceTempoBpm, 'reversed': clip.isReversed,
+          'gain': clip.gain, 'pitchSemitones': clip.pitchSemitones,
+          if (clip.isMidi) ...{
+            'instrumentName': boundedLabel(clip.instrumentName),
+            'midiNoteCount': clip.midiNotes.length,
+            'relevantMidiNotes': relevantNotes.map((note) => {
+              if (note.id.length <= 256) 'id': note.id,
+              'pitch': note.pitch, 'startBeat': note.startBeat,
+              'lengthBeats': note.lengthBeats, 'velocity': note.velocity,
+            }).toList(),
+            'midiNotesOmitted': relevantNotes.length != clip.midiNotes.length,
+          },
+        },
+      },
+    );
+    comments.beginDraft(anchor, context);
+    if (focus) _commentComposerFocus.requestFocus();
+  }
+
+  int? _commentCurrentTime(ProjectCommentThread thread) {
+    if (_comments?.canLocateThread(thread) == false) return null;
+    final anchor = thread.anchor;
+    if (anchor is TimelineCommentAnchor) return anchor.timeUs;
+    if (anchor is ClipCommentAnchor) {
+      return resolveCommentClipAnchor(anchor, _audioTracks.map(_commentGeometry))?.timeUs;
+    }
+    return null;
+  }
+
+  int? _commentCurrentRow(ProjectCommentThread thread) {
+    if (_comments?.canLocateThread(thread) == false) return null;
+    final anchor = thread.anchor;
+    if (anchor is ClipCommentAnchor) {
+      final resolved = resolveCommentClipAnchor(anchor, _audioTracks.map(_commentGeometry));
+      return resolved == null ? null : _audioTracks[resolved.index].rowIndex;
+    }
+    if (anchor is TimelineCommentAnchor) {
+      final index = _rows.indexWhere((r) => r.rowId.toString() == anchor.laneRef);
+      return index < 0 ? null : index;
+    }
+    return null;
+  }
+
+  String _commentLocation(ProjectCommentThread thread) {
+    final time = _commentCurrentTime(thread);
+    final row = _commentCurrentRow(thread);
+    final label = row != null && row >= 0 && row < _rows.length ? _rows[row].name : '';
+    final milliseconds = (time ?? thread.creationContext.timeUs) ~/ 1000;
+    final minutes = milliseconds ~/ 60000;
+    final seconds = ((milliseconds % 60000) / 1000).toStringAsFixed(3).padLeft(6, '0');
+    return '${time == null ? '${L10n.translate(context, 'Location unavailable')} · ' : ''}'
+        '${label.isEmpty ? '' : '$label · '}$minutes:$seconds';
+  }
+
+  void _showAllLocalComments() {
+    final comments = _comments;
+    if (comments?.enabled != true) return;
+    _commentComposerFocus.unfocus();
+    _commentReplyFocus.unfocus();
+    if (comments!.surface == CommentSurface.list ||
+        _usesTabletDesktopDawShell(context) && comments.isListOpen) {
+      if (_tabletRightPanelTab == 'comments') {
+        _tabletRightPanelTab = _commentsPreviousPanelTab ?? 'mixer';
+        _tabletRightPanelCollapsed = _commentsPreviousPanelCollapsed;
+      }
+      comments.closeSurface();
+      return;
+    }
+    if (_usesTabletDesktopDawShell(context)) {
+      if (_tabletRightPanelTab != 'comments') {
+        _commentsPreviousPanelTab = _tabletRightPanelTab;
+        _commentsPreviousPanelCollapsed = _tabletRightPanelCollapsed;
+      }
+      setState(() {
+        _tabletRightPanelTab = 'comments';
+        _tabletRightPanelCollapsed = false;
+        _setMasterMeterExpandedState(false);
+      });
+    }
+    comments!.showList();
+  }
+
+  Widget _buildLocalCommentsList({required bool dark}) => ProjectCommentsList(
+    controller: _comments!, dark: dark, location: _commentLocation,
+    currentTime: _commentCurrentTime,
+    onAskAI: _askAIForComment,
+    onReportIssue: _openDawFeedbackComposer,
+    onOpen: (thread) => _comments!.openThread(thread.id),
+    onLocate: (thread) {
+      final time = _commentCurrentTime(thread);
+      if (time == null) { _showSmallNotice('Location unavailable'); return; }
+      _timelineController.revealComment(time / 1000, _commentCurrentRow(thread));
+      _comments!.openThread(thread.id);
+      if (!dark) _comments!.showList();
+    },
+    onClose: () {
+      if (dark) {
+        _tabletRightPanelTab = _commentsPreviousPanelTab ?? 'mixer';
+        _tabletRightPanelCollapsed = _commentsPreviousPanelCollapsed;
+      }
+      _comments!.closeSurface();
+    },
+  );
+
+  void _askAIForComment(ProjectCommentThread thread, ProjectCommentMessage message) {
+    if (_comments?.enabled != true || !_comments!.ready || thread.isDeleted || message.isDeleted) return;
+    _commentComposerFocus.unfocus();
+    _commentReplyFocus.unfocus();
+    setState(() {
+      _commentAssistanceSource = (threadId: thread.id, messageId: message.id,
+        text: message.originalText, location: _commentLocation(thread),
+        opening: _commentsOpenGeneration, directory: _projectDir.path,
+        projectId: _projectId, action: ++_commentAssistanceAction);
+    });
+  }
+
+  CommentAssistanceRequest _captureCommentAssistance(
+      ProjectCommentsController comments, String threadId, String messageId) {
+    final thread = comments.document.threads.where((t) => t.id == threadId).firstOrNull;
+    if (thread == null) throw const FormatException('Comment unavailable.');
+    final canLocate = comments.canLocateThread(thread);
+    final geometry = _audioTracks.map(_commentGeometry).toList();
+    final resolved = canLocate && thread.anchor is ClipCommentAnchor
+        ? resolveCommentClipAnchor(thread.anchor as ClipCommentAnchor, geometry) : null;
+    final anchor = thread.anchor;
+    Map<String, Object?> facts(int index) {
+      if (resolved?.index != index) return const {};
+      final clip = _audioTracks[index];
+      final notes = clip.isMidi ? clip.midiNotes.where((note) =>
+        anchor is ClipCommentAnchor && anchor.sourceBeat != null &&
+        note.startBeat <= anchor.sourceBeat! + 4 &&
+        note.startBeat + note.lengthBeats >= anchor.sourceBeat! - 4).take(32).toList() : const <MidiNote>[];
+      return {
+        'gainUi': clip.gain.clamp(0.0, 3.0).toDouble(), 'pitchSemitones': clip.pitchSemitones,
+        if (clip.sourceTempoBpm > 0) 'sourceTempo': clip.sourceTempoBpm,
+        if (clip.isMidi) ...{
+          'instrumentName': clip.instrumentName, 'midiNoteCount': clip.midiNotes.length,
+          'relevantMidiNotes': notes.map((note) => {'id': note.id, 'pitch': note.pitch,
+            'startBeat': note.startBeat, 'lengthBeats': note.lengthBeats, 'velocity': note.velocity}).toList(),
+          'midiNotesOmitted': notes.length != clip.midiNotes.length,
+        },
+      };
+    }
+    return CommentAssistanceRequest.capture(
+      document: comments.document, threadId: threadId, messageId: messageId,
+      canLocate: canLocate, outputLanguage: L10n.getDeviceLocale(context).languageCode,
+      project: CommentAssistanceProjectSnapshot(
+        tempo: _tempo, meterNumerator: _timeSignatureNumerator,
+        meterDenominator: _timeSignatureDenominator, musicDigest: _commentMusicDigest,
+        hasUnsavedChanges: _projectAutosaveCoordinator.isDirty,
+        laneLabels: {for (final row in _rows) row.rowId.toString(): row.name},
+        clips: [for (var i = 0; i < geometry.length; i++)
+          CommentAssistanceClipSnapshot(geometry: geometry[i], label: _audioTracks[i].label, facts: facts(i)),
+        ],
+      ),
+    );
+  }
+
+  CommentSuggestionSession _createCommentSuggestionSession(
+    ProjectCommentsController comments,
+    CommentAssistanceRequest request,
+    CommentAssistanceResult answer,
+  ) {
+    final source = _commentAssistanceSource!;
+    final auth = context.read<AuthService>();
+    final intent = CommentSuggestionIntent(request, answer);
+    final captureSource = request.toJson()['source'] as Map;
+    final captureThread = comments.document.threads.firstWhere((t) => t.id == captureSource['thread_id']);
+    final captureMessage = captureThread.messages.firstWhere((m) => m.id == captureSource['message_id']);
+    final account = auth.signedInUser?.userId,
+        generation = auth.sessionGeneration;
+    late final CommentSuggestionSession session;
+    bool openingCurrent() =>
+        mounted &&
+        auth.signedInUser?.userId == account &&
+        auth.sessionGeneration == generation &&
+        identical(_comments, comments) &&
+        comments.ready &&
+        comments.enabled &&
+        _commentAssistanceSource?.action == source.action &&
+        source.opening == _commentsOpenGeneration &&
+        source.directory == _projectDir.path &&
+        source.projectId == _projectId;
+    session = CommentSuggestionSession(
+      auth: auth,
+      intent: intent,
+      isCurrent: (applying) {
+        if (!openingCurrent()) return false;
+        try {
+          final current = _captureCommentAssistance(
+            comments,
+            source.threadId,
+            source.messageId,
+          );
+          return applying
+              ? intent.matchesSource(current)
+              : current.sourceFingerprint == request.sourceFingerprint;
+        } catch (_) {
+          return false;
+        }
+      },
+      unavailableReason: () {
+        if (!_canMutateProject || _usingCompatibilityAudio) {
+          return 'Editing is unavailable for this project.';
+        }
+        if (!LlmConfig.effectiveAiV3Enabled &&
+            widget.commentSuggestionPlanner == null) {
+          return 'AI changes are unavailable on this device.';
+        }
+        if ((_v3ExecutionInProgress && !session.applying) ||
+            _isThinking ||
+            _editorPublicationInFlight ||
+            _ownerSharePublicationActive ||
+            _cloudAutoSyncInFlight ||
+            _compatibilityPreparationActive ||
+            _sharedAccessChecking ||
+            _pendingSharedAccessReduction != null ||
+            _viewerCopyInFlight ||
+            _isProjectLoading ||
+            !_editorSessionReady ||
+            _isRecording ||
+            _isMidiClipRecording ||
+            _recordTransitionInFlight) {
+          return 'Finish the current operation before using this suggestion.';
+        }
+        return null;
+      },
+      prepare: _prepareCommentSuggestion,
+      execute: _executeCommentSuggestion,
+      isPreparedCurrent: (prepared) =>
+          openingCurrent() &&
+          prepared.stateDigest == _freshAiV3StateFingerprint(),
+      canUndo: (token) =>
+          openingCurrent() &&
+          _canMutateProject &&
+          !_v3ExecutionInProgress &&
+          _undoManager.canUndo &&
+          _undoManager._undo.isNotEmpty &&
+          identical(_undoManager._undo.last.action, token),
+      undo: (token) async {
+        if (!openingCurrent() ||
+            !_canMutateProject ||
+            (_undoManager._undo.isEmpty ||
+                !identical(_undoManager._undo.last.action, token))) {
+          return;
+        }
+        await _performEditorUndo();
+      },
+      onCapture: (type, refs, token) {
+        final undoRecord = token == null ? null : _undoManager._undo
+            .where((entry) => identical(entry.action, token)).firstOrNull?.snapshot;
+        unawaited(comments.capturePrivateOutcome(type, captureThread, captureMessage, {
+          'suggestion_request_id': answer.requestId,
+          'output_language': request.toJson()['output_language'],
+          ...refs,
+          if (undoRecord != null) 'transaction_id': undoRecord.id,
+        }, undoRecordId: undoRecord?.id));
+      },
+    );
+    _commentSuggestionSession = session;
+    return session;
+  }
+
+  Future<Map<String, dynamic>> _prepareCommentSuggestion(
+    CommentSuggestionIntent intent,
+    CommentAssistanceOperation operation,
+  ) async {
+    operation.check();
+    _requireProjectSourceWrite();
+    final digest = _freshAiV3StateFingerprint();
+    final planningRequestId = const Uuid().v4();
+    void current() {
+      operation.check();
+      _requireProjectSourceWrite();
+      if (_freshAiV3StateFingerprint() != digest) {
+        throw StateError('v3_execution_state_changed');
+      }
+    }
+
+    final privateScope = _PrivateCommentSuggestionScope();
+    final route = LlmConfig.effectiveAiV3RequestRoute;
+    final planner =
+        widget.commentSuggestionPlanner?.call(operation) ??
+        AiV3PlannerService(
+          proxyApiBaseUrl: route.proxyApiBaseUrl,
+          proxyPath: LlmConfig.aiV3ProxyPath,
+          requestTimeout: Duration(seconds: route.requestTimeoutSeconds),
+          authTokenProvider: operation.auth.getIdTokenOrNull,
+          refreshAuthTokenProvider: operation.auth.refreshIdTokenOrNull,
+          resourceRefsEnabled: LlmConfig.aiV3ResourceRefsEnabled,
+          requireCurrent: current,
+          abortTrigger: operation.aborted,
+        );
+    try {
+      return await Future.any([
+        runZoned(() async {
+          await _ensureAiModelsLoaded();
+          current();
+          final metadata = await resolveAiFileMetadata(
+            _audioTracks.map((track) => track.file),
+          );
+          current();
+          final library = await _buildAiLibrarySnapshot();
+          current();
+          final groups = await _trackGroupsForAiProjectState();
+          current();
+          final clipIndex = intent.clipId == null
+              ? -1
+              : _clipIndexForPersistentId(intent.clipId!);
+          final rowIndex = intent.laneRef == null
+              ? -1
+              : _rows.indexWhere((r) => r.rowId.toString() == intent.laneRef);
+          if (!intent.locationAvailable ||
+              (intent.clipId != null && clipIndex < 0) ||
+              (intent.laneRef != null && rowIndex < 0)) {
+            throw StateError('v3_comment_location_unavailable');
+          }
+          final clientContext = _buildAiClientContext(metadata);
+          clientContext['comment_assistance'] = intent.context;
+          final pipeline = _chatPipeline.forkPrivateV3(planner: planner);
+          final reply = await pipeline.handleUserText(
+            text: intent.text,
+            audioTracks: _audioTracks,
+            bpmFallback: _tempo,
+            projectKey: _projectKey,
+            rowNames: _visibleAiRowNames(),
+            timelineRows: _visibleAiRows(),
+            trackGroups: groups,
+            librarySnapshot: library,
+            clientContext: clientContext,
+            fileMetadata: metadata,
+            rowGain: _rowGain,
+            rowPan: _rowPan,
+            rowAutomation: _rowVolumeAutomation,
+            masterGain0to3: _masterGain,
+            masterPan0to1: _masterPan,
+            selectedClipIndices: clipIndex < 0 ? const [] : [clipIndex],
+            primarySelectedClipIndex: clipIndex,
+            selectedRowIndex: rowIndex < 0 ? null : rowIndex,
+            automationClipSnapshot: _aiAutomationClipSnapshot(),
+            beatsPerBar: _timeSignatureNumerator,
+            beatUnit: _timeSignatureDenominator,
+            validationAutomationTargets: _aiValidationAutomationTargets(),
+            validationMasterAutomationTargets:
+                _aiValidationMasterAutomationTargets(),
+            validationAutomationClips: _aiValidationAutomationClips(),
+            promptTraceId: planningRequestId,
+            projectId: _projectId,
+            aiFeature: 'ai_chat',
+            clientStateDigest: digest,
+          );
+          current();
+          final handoff = reply.aiV3Handoff;
+          if (handoff == null) throw StateError('v3_comment_plan_missing');
+          final code = handoff['error_code'];
+          if (kDebugMode &&
+              code is String &&
+              RegExp(r'^[a-z0-9_]{1,120}$').hasMatch(code)) {
+            debugPrint('[CommentSuggestion] stage=plan code=$code');
+          }
+          return {...handoff, 'comment_capture_planning_request_id': planningRequestId};
+        }, zoneValues: {_privateCommentSuggestionZone: privateScope}),
+        operation.aborted.then<Map<String, dynamic>>(
+          (_) => throw const CommentAssistanceException(
+            CommentAssistanceFailure.cancelled,
+          ),
+        ),
+      ]);
+    } finally {
+      privateScope.active = false;
+      if (planner is AiV3PlannerService) planner.close();
+    }
+  }
+
+  Future<CommentSuggestionExecutionResult> _executeCommentSuggestion(
+    CommentSuggestionPreparation prepared,
+    CommentAssistanceOperation operation,
+  ) async {
+    operation.check();
+    _requireProjectSourceWrite();
+    if (_v3ExecutionInProgress || _usingCompatibilityAudio) {
+      return const CommentSuggestionExecutionResult(
+        CommentSuggestionOutcome.rejected,
+        'Editing is unavailable. Nothing was changed.',
+      );
+    }
+    await _projectAutosaveCoordinator.flush();
+    operation.check();
+    if (prepared.stateDigest != _freshAiV3StateFingerprint()) {
+      return const CommentSuggestionExecutionResult(
+        CommentSuggestionOutcome.rejected,
+        'The project changed after the plan was prepared. Use the suggestion again.',
+      );
+    }
+    _quiesceEditorAutoPreparation();
+    final settled = Completer<void>();
+    _commentSuggestionExecutionSettlement = settled;
+    _setV3ExecutionInProgress(true);
+    final privateScope = _PrivateCommentSuggestionScope();
+    CommentSuggestionExecutionResult? result;
+    try {
+      await runZoned(
+        () => _executePreparedAiV3Bundle(
+          handoff: {
+            ...prepared.handoff,
+            'decision': 'execute_now',
+            'confirmation_granted': true,
+          },
+          bundle: prepared.bundle,
+          chatFlowId: null,
+          requireCurrent: () {
+            operation.check();
+            _requireProjectSourceWrite();
+          },
+          onPrivateResult: (value) {
+            result = value;
+          },
+        ),
+        zoneValues: {_privateCommentSuggestionZone: privateScope},
+      );
+      return result ??
+          const CommentSuggestionExecutionResult(
+            CommentSuggestionOutcome.failed,
+            'The changes could not be applied. Review the project state.',
+          );
+    } finally {
+      privateScope.active = false;
+      _commentSuggestionExecutionSettlement = null;
+      settled.complete();
+      _setV3ExecutionInProgress(false);
+      if (_canMutateProject) {
+        _markProjectDirty();
+        _scheduleEditorAutoSave();
+      }
+    }
+  }
+  bool get _commentAssistanceVisible {
+    final source = _commentAssistanceSource, comments = _comments;
+    return mounted && source != null && comments?.enabled == true && comments!.ready &&
+        source.opening == _commentsOpenGeneration && source.directory == _projectDir.path &&
+        source.projectId == _projectId;
+  }
+
+  Widget _buildCommentAssistanceOverlay() {
+    if (!_commentAssistanceVisible) return const SizedBox.shrink();
+    final source = _commentAssistanceSource!, comments = _comments!;
+    final auth = context.read<AuthService>();
+    bool current() => mounted && identical(comments, _comments) && comments.ready &&
+        source.opening == _commentsOpenGeneration && source.directory == _projectDir.path &&
+        source.projectId == _projectId;
+    return Positioned.fill(child: LayoutBuilder(builder: (context, bounds) {
+      final anchor = _topPopupAnchorRect(_commentComposerAnchor);
+      final width = math.min(640.0, bounds.maxWidth - 32);
+      final bottom = math.max(16.0, bounds.maxHeight - (anchor?.top ?? bounds.maxHeight - 160) + 12);
+      final height = math.min(520.0, math.max(80.0, bounds.maxHeight - bottom - 112));
+      final left = (anchor?.left ?? (bounds.maxWidth - width) / 2)
+          .clamp(16.0, math.max(16.0, bounds.maxWidth - width - 16)).toDouble();
+      return Stack(children: [Positioned(left: left, bottom: bottom, width: width, height: height,
+        child: ProjectCommentAssistanceView(
+          key: ValueKey('comment_assistance_${source.action}'),
+          auth: auth, comments: comments,
+          service: _commentAssistanceService ??= widget.commentAssistanceService ?? ProjectCommentAssistanceService(),
+          createSuggestionSession: (request, answer) => _createCommentSuggestionSession(comments, request, answer),
+          onGenerated: (request, answer) {
+            final raw = request.toJson()['source'] as Map;
+            final thread = comments.document.threads.firstWhere((t) => t.id == raw['thread_id']);
+            final message = thread.messages.firstWhere((m) => m.id == raw['message_id']);
+            unawaited(comments.capturePrivateOutcome('ai_suggested', thread, message, {
+              'suggestion_request_id': answer.requestId,
+              'output_language': request.toJson()['output_language'],
+            }));
+          },
+          suggestionAccessActions: [
+            if (_isViewOnly && widget.cloudProjectService?.editorEntryEnabled == true)
+              CommentSuggestionAccessAction('Request edit access', Icons.edit_outlined,
+                () => unawaited(_requestViewerEditAccess())),
+            if (_isViewOnly || (_isSharedEditor && _usingCompatibilityAudio))
+              CommentSuggestionAccessAction('Save a copy', Icons.copy_rounded,
+                () => unawaited(_saveViewerCopy()))
+            else if (_usingCompatibilityAudio && _canMutateProject)
+              CommentSuggestionAccessAction('Make a Frozen mix', Icons.ac_unit_rounded,
+                () => unawaited(_confirmFrozenMixCopyForEdits())),
+          ],
+          capture: () => _captureCommentAssistance(comments, source.threadId, source.messageId),
+          isOpeningCurrent: current, sourceText: source.text, location: source.location,
+          openCache: () async {
+            if (!current()) throw StateError('The comment opening changed.');
+            final account = auth.signedInUser?.userId, session = auth.sessionGeneration;
+            if (account == null) throw StateError('Sign in for private assistance.');
+            final documentId = comments.document.documentId;
+            final reader = comments.cloudReader;
+            if (reader != null) return ProjectCommentAssistanceCache.cloud(reader);
+            final library = await ProjectManager.libraryDirectory();
+            if (!current() || auth.signedInUser?.userId != account ||
+                auth.sessionGeneration != session || comments.isCloud ||
+                comments.document.documentId != documentId) {
+              throw StateError('The private assistance scope changed.');
+            }
+            return ProjectCommentAssistanceCache.local(library: library,
+              accountId: account, projectId: source.projectId, documentId: documentId);
+          },
+          onClose: () {
+            if (!mounted) return;
+            _commentSuggestionSession?.cancel();
+            _commentSuggestionSession = null;
+            setState(() { _commentAssistanceSource = null; });
+          },
+        ),
+      )]);
+    }));
+  }
+
+  Widget _buildPhoneCommentsOverlay() {
+    final comments = _comments;
+    if (comments?.enabled != true || comments!.surface != CommentSurface.list ||
+        _usesTabletDesktopDawShell(context)) return const SizedBox.shrink();
+    return Positioned.fill(child: LayoutBuilder(builder: (context, bounds) {
+      final anchor = _topPopupAnchorRect(_commentComposerAnchor);
+      return ProjectCommentsPhoneOverlay(
+        composerTop: anchor?.top ?? bounds.maxHeight - 160,
+        dismissTop: _topBarReservedHeight(
+          _EditorLayoutSpec.fromSize(MediaQuery.sizeOf(context))),
+        onDismiss: comments.closeSurface,
+        child: _buildLocalCommentsList(dark: false),
+      );
+    }));
+  }
+
   Widget _buildBottomChatBarSurface() {
+    if (_comments?.enabled == true) {
+      final composer = ProjectCommentComposer(controller: _comments!,
+          focusNode: _commentComposerFocus,
+          onStartDraft: () => _startLocalCommentDraft(focus: false),
+          onAll: _showAllLocalComments);
+      return KeyedSubtree(
+        // Comment overlays must clear the access panel as well as the input.
+        key: _commentComposerAnchor,
+        child: !_isViewOnly || !_editorSessionReady ? composer : Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Center(child: _buildSharedAccessPanel()),
+            const SizedBox(height: 8),
+            composer,
+          ],
+        ),
+      );
+    }
     // Viewers inspect and listen; use the AI slot for their trusted access
     // context instead of presenting an AI input they cannot use.
     if (_isViewOnly) {
@@ -82136,6 +83258,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   bool _shouldFloatTabletDesktopChatBar(BuildContext context) {
+    if (_comments?.enabled == true) {
+      // The Viewer dock has measured, variable height. Its existing keyboard
+      // translation moves both access controls and composer together.
+      return !_isViewOnly && mixroomUsesTabletLandscapeShell(context) &&
+          _commentComposerFocus.hasFocus && MediaQuery.viewInsetsOf(context).bottom > 0;
+    }
     final usesTabletDesktopBottomRow =
         PlatformCapabilities.current.isDesktop ||
         mixroomUsesTabletLandscapeShell(context);
@@ -82411,7 +83539,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           final leftPanelWidth = _tabletLeftPanelWidthFor(screenWidth);
           final leftLaneWidth = math.max(0.0, leftPanelWidth - 28.0);
           return Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
+            crossAxisAlignment: _isViewOnly && _comments?.enabled == true
+                ? CrossAxisAlignment.end : CrossAxisAlignment.center,
             children: [
               SizedBox(
                 width: leftLaneWidth,
@@ -82428,7 +83557,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         }
         return Row(
           mainAxisAlignment: MainAxisAlignment.center,
-          crossAxisAlignment: CrossAxisAlignment.center,
+          crossAxisAlignment: _isViewOnly && _comments?.enabled == true
+              ? CrossAxisAlignment.end : CrossAxisAlignment.center,
           children: [
             if (includeTransport) ...[
               transportGroup,
@@ -83580,6 +84710,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     required double timeMs,
     required Duration trimStart,
     required Duration trimEnd,
+    ProjectCommentClipSource? commentSource,
   }) {
     if (clip.isMidi) {
       return PasteMidiClipAction(
@@ -83596,6 +84727,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               timeMs,
               trimStartRequested: trimStartRequested,
               trimEndRequested: trimEndRequested,
+              commentSource: commentSource,
             ),
         tracks: _audioTracks,
         restoreTrack: _addClipFromUndoPayload,
@@ -83622,6 +84754,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             timeMs,
             trimStartRequested: trimStartRequested,
             trimEndRequested: trimEndRequested,
+            commentSource: commentSource,
           ),
       tracks: _audioTracks,
       restoreTrack: _addClipFromUndoPayload,
@@ -83667,6 +84800,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               automation: clip.volumeAutomation.map((p) => p.copy()).toList(),
               hostedInstrumentStateBase64: clip.hostedInstrumentStateBase64,
               clipId: clip.clipId,
+              commentSource: clip.commentSource,
             )
           : _addAudioTrackFromProjectFile(
               projectAudioFile: clip.file,
@@ -83687,6 +84821,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               crossfade: clip.crossfade,
               automation: clip.volumeAutomation.map((p) => p.copy()).toList(),
               clipId: clip.clipId,
+              commentSource: clip.commentSource,
             ),
       onChange: (changedClip, {required removed}) {
         if (removed) {
@@ -85023,6 +86158,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     final oldTrimStart = clip.trimStart;
     final oldTrimEnd = clip.trimEnd;
     final oldOffset = clip.offset;
+    final sources = _commentGeometry(clip).splitSources(leftTrimEnd.inMicroseconds);
     final trimLeftAction = TrimClipAction(
       tracks: _audioTracks,
       originalIndex: clipIndex,
@@ -85032,6 +86168,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       newTrimStart: oldTrimStart,
       newTrimEnd: leftTrimEnd,
       newOffset: null,
+      updatesCommentSource: true,
+      oldCommentSource: clip.commentSource,
+      newCommentSource: sources.left,
       onChange: () {
         unawaited(_syncClipTimingToEngine(clipIndex));
         _updateOverallDurationIfNeeded(changedClips: <AudioTrack>[clip]);
@@ -85043,12 +86182,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       timeMs: cutTimeMs,
       trimStart: leftTrimEnd,
       trimEnd: oldTrimEnd,
+      commentSource: sources.right,
     );
     await _undoManager.execute(
-      CompoundUndoAction('Cut clip', <EditorUndoAction>[
-        trimLeftAction,
-        pasteRightAction,
-      ]),
+      CutClipAction(trimLeft: trimLeftAction, pasteRight: pasteRightAction),
     );
   }
 
@@ -86296,6 +87433,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           automation: clip.volumeAutomation.map((p) => p.copy()).toList(),
           hostedInstrumentStateBase64: clip.hostedInstrumentStateBase64,
           clipId: clip.clipId,
+          commentSource: clip.commentSource,
           rowAlreadyEnsured: true,
           notifyUi: false,
           updateProjectDuration: false,
@@ -86324,6 +87462,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         crossfade: clip.crossfade,
         automation: clip.volumeAutomation.map((p) => p.copy()).toList(),
         clipId: clip.clipId,
+        commentSource: clip.commentSource,
         rowAlreadyEnsured: true,
         notifyUi: false,
         updateProjectDuration: false,
@@ -87974,6 +89113,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                               _showDawOnboarding ||
                                               _v3ExecutionInProgress,
                                           controller: _timelineController,
+                                          comments: _comments,
+                                          commentReplyFocus: _commentReplyFocus,
+                                          commentGeometry: _commentGeometry,
+                                          onCommentPlacement: _placeLocalComment,
+                                          commentLocation: _commentLocation,
+                                          onAskCommentAI: _askAIForComment,
                                           transportClockListenable:
                                               _transportClock,
                                           followPlayheadOnDesktop:
@@ -88257,6 +89402,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                           // numRows: kNumRows,
                                           // selectedRowIndex: _selectedRow,
                                           onSelectRow: (row) {
+                                            if (row != _selectedRow) {
+                                              _comments?.dismissDraft();
+                                            }
                                             setState(() => _selectedRow = row);
                                             if (_deferLiveMidiArmForAudioTake()) {
                                               final rowId = _rowIdAt(row);
@@ -90107,6 +91255,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                     ),
                   ),
                 _buildFloatingTabletDesktopChatBarOverlay(),
+                _buildPhoneCommentsOverlay(),
+                _buildCommentAssistanceOverlay(),
                 if (usesTabletDawLayout)
                   _buildHoistedFloatingEditorWindows(
                     overlayContext: context,
@@ -94462,21 +95612,21 @@ class PasteAudioClipAction extends EditorUndoAction {
       return;
     }
     final beforeCount = tracks.length;
-
-    await pasteClip(
-      clip: clip,
-      row: row,
-      timeMs: timeMs,
-      trimStartRequested: trimStart,
-      trimEndRequested: trimEnd,
-    );
-
-    // capture the newly added track
-    if (tracks.length > beforeCount) {
-      _addedTrack = tracks.last;
-      _addedTrackPayload = Map<String, dynamic>.from(
-        _persistedClipPayload(_addedTrack!),
+    try {
+      await pasteClip(
+        clip: clip,
+        row: row,
+        timeMs: timeMs,
+        trimStartRequested: trimStart,
+        trimEndRequested: trimEnd,
       );
+    } finally {
+      if (tracks.length > beforeCount) {
+        _addedTrack = tracks.last;
+        _addedTrackPayload = Map<String, dynamic>.from(
+          _persistedClipPayload(_addedTrack!),
+        );
+      }
     }
   }
 
@@ -94691,18 +95841,21 @@ class PasteMidiClipAction extends EditorUndoAction {
       return;
     }
     final beforeCount = tracks.length;
-    await pasteMidiClip(
-      clip: clip,
-      row: row,
-      timeMs: timeMs,
-      trimStartRequested: trimStart,
-      trimEndRequested: trimEnd,
-    );
-    if (tracks.length > beforeCount) {
-      _addedTrack = tracks.last;
-      _addedTrackPayload = Map<String, dynamic>.from(
-        _persistedClipPayload(_addedTrack!),
+    try {
+      await pasteMidiClip(
+        clip: clip,
+        row: row,
+        timeMs: timeMs,
+        trimStartRequested: trimStart,
+        trimEndRequested: trimEnd,
       );
+    } finally {
+      if (tracks.length > beforeCount) {
+        _addedTrack = tracks.last;
+        _addedTrackPayload = Map<String, dynamic>.from(
+          _persistedClipPayload(_addedTrack!),
+        );
+      }
     }
   }
 
@@ -95405,6 +96558,7 @@ class TrimClipAction extends EditorUndoAction {
   final List<AudioTrack> tracks;
   final int originalIndex;
   final String clipId;
+  final bool isMidi;
 
   final Duration oldTrimStart;
   final Duration oldTrimEnd;
@@ -95413,6 +96567,8 @@ class TrimClipAction extends EditorUndoAction {
   final Duration newTrimStart;
   final Duration newTrimEnd;
   final double? newOffset;
+  final bool updatesCommentSource;
+  final ProjectCommentClipSource? oldCommentSource, newCommentSource;
 
   final VoidCallback onChange;
 
@@ -95420,14 +96576,19 @@ class TrimClipAction extends EditorUndoAction {
     required this.tracks,
     required this.originalIndex,
     String? clipId,
+    bool? isMidi,
     required this.oldTrimStart,
     required this.oldTrimEnd,
     required this.oldOffset,
     required this.newTrimStart,
     required this.newTrimEnd,
     required this.newOffset,
+    this.updatesCommentSource = false,
+    this.oldCommentSource,
+    this.newCommentSource,
     required this.onChange,
-  }) : clipId = (clipId ?? _persistedClipIdFor(tracks, originalIndex)).trim();
+  }) : clipId = (clipId ?? _persistedClipIdFor(tracks, originalIndex)).trim(),
+       isMidi = isMidi ?? _resolveClip(tracks, originalIndex, clipId: clipId ?? '')?.isMidi == true;
 
   @override
   String get description => 'Trim audio clip';
@@ -95437,12 +96598,18 @@ class TrimClipAction extends EditorUndoAction {
     'type': 'trimClip',
     'clipIndex': originalIndex,
     'clipId': clipId,
-    'oldTrimStartMs': oldTrimStart.inMilliseconds,
-    'oldTrimEndMs': oldTrimEnd.inMilliseconds,
+    if (isMidi) 'isMidi': true,
+    'oldTrimStartMs': clipTrimMilliseconds(oldTrimStart, isMidi: isMidi),
+    'oldTrimEndMs': clipTrimMilliseconds(oldTrimEnd, isMidi: isMidi),
     'oldOffset': oldOffset,
-    'newTrimStartMs': newTrimStart.inMilliseconds,
-    'newTrimEndMs': newTrimEnd.inMilliseconds,
+    'newTrimStartMs': clipTrimMilliseconds(newTrimStart, isMidi: isMidi),
+    'newTrimEndMs': clipTrimMilliseconds(newTrimEnd, isMidi: isMidi),
     if (newOffset != null) 'newOffset': newOffset,
+    if (updatesCommentSource) ...{
+      'updatesCommentSource': true,
+      'oldCommentSource': oldCommentSource?.toJson(),
+      'newCommentSource': newCommentSource?.toJson(),
+    },
   };
 
   @override
@@ -95453,6 +96620,7 @@ class TrimClipAction extends EditorUndoAction {
     clip.trimStart = newTrimStart;
     clip.trimEnd = newTrimEnd;
     if (newOffset != null) clip.offset = newOffset!;
+    if (updatesCommentSource) clip.commentSource = newCommentSource;
 
     onChange();
   }
@@ -95465,8 +96633,53 @@ class TrimClipAction extends EditorUndoAction {
     clip.trimStart = oldTrimStart;
     clip.trimEnd = oldTrimEnd;
     clip.offset = oldOffset;
+    if (updatesCommentSource) clip.commentSource = oldCommentSource;
 
     onChange();
+  }
+}
+
+/// Admit the right child before trimming the source. Failed/no-op admission must
+/// leave the source music and its comment identity intact. The persisted command
+/// uses the existing compound/presence/trim representation.
+class CutClipAction extends CompoundUndoAction {
+  CutClipAction({required this.trimLeft, required this.pasteRight})
+      : super('Cut clip', [pasteRight, trimLeft]);
+
+  final EditorUndoAction trimLeft, pasteRight;
+
+  @override
+  bool get didChange => pasteRight.didChange;
+
+  @override
+  Future<void> redo() async {
+    try {
+      await pasteRight.redo();
+    } catch (error, stackTrace) {
+      if (pasteRight.didChange) {
+        try {
+          await pasteRight.undo();
+        } catch (_) {
+          Error.throwWithStackTrace(_EditorUndoCaptureRollbackException(error), stackTrace);
+        }
+      }
+      Error.throwWithStackTrace(error, stackTrace);
+    }
+    if (!pasteRight.didChange) return;
+    try {
+      await trimLeft.redo();
+    } catch (error, stackTrace) {
+      try {
+        try {
+          await trimLeft.undo();
+        } finally {
+          await pasteRight.undo();
+        }
+      } catch (_) {
+        Error.throwWithStackTrace(_EditorUndoCaptureRollbackException(error), stackTrace);
+      }
+      Error.throwWithStackTrace(error, stackTrace);
+    }
   }
 }
 

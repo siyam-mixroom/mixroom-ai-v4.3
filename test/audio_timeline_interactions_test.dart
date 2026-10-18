@@ -1,4 +1,9 @@
+import 'package:mixroom/widgets/project_comments_ui.dart';
 import 'dart:io';
+import 'dart:async';
+import 'package:mixroom/helpers/project_comments_controller.dart';
+import 'package:mixroom/helpers/project_comment_anchor_resolver.dart';
+import 'package:mixroom/models/project_comments.dart';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
@@ -695,6 +700,10 @@ Widget _buildHarness({
   ValueListenable<bool>? externalSampleDragPassThrough,
   Widget? sampleDragSource,
   bool Function()? canEdit,
+  ProjectCommentsController? comments,
+  FocusNode? commentReplyFocus,
+  CommentClipGeometry Function(AudioTrack)? commentGeometry,
+  void Function(int, int?, int?)? onCommentPlacement,
 }) {
   final rows =
       rowsOverride ??
@@ -729,6 +738,10 @@ Widget _buildHarness({
           children: <Widget>[
             AudioCanvasTimeline(
               canEdit: canEdit,
+              comments: comments,
+              commentReplyFocus: commentReplyFocus,
+              commentGeometry: commentGeometry,
+              onCommentPlacement: onCommentPlacement,
               controller: controller,
               allowMultipleExpandedRows: allowMultipleExpandedRows,
               expandRowsOnTrackSelect: expandRowsOnTrackSelect,
@@ -933,6 +946,419 @@ Widget _buildHarness({
 }
 
 void main() {
+  for (final shortcut in [LogicalKeyboardKey.keyV, LogicalKeyboardKey.keyB]) {
+    testWidgets('Comment mode blocks music ${shortcut.keyLabel} but Select still edits', (tester) async {
+      final dir = (await tester.runAsync(() => Directory.systemTemp.createTemp('comment_shortcuts_')))!;
+      final comments = ProjectCommentsController(directory: dir, authorRef: 'me',
+        authorDisplaySnapshot: const {'displayName': 'Me'}, originalLanguage: 'en', enabled: true);
+      final timeline = AudioCanvasTimelineController();
+      final clip = await _buildClip();
+      var mutations = 0;
+      await tester.runAsync(comments.load);
+      await tester.pumpWidget(_buildHarness(clips: [clip], controller: timeline,
+        comments: comments, selectedClipIndex: 0, selectedClipIndices: const [0], hasCopiedClip: true,
+        onMoveClipCommit: (_, __, ___) async {},
+        onPasteClipAt: (_, __) async { mutations++; return true; },
+        onStepDuplicateClips: (_, __) async { mutations++; return true; }));
+      await tester.pumpAndSettle();
+      Future<void> press() async {
+        tester.widget<Focus>(find.byWidgetPredicate((w) =>
+          w is Focus && w.focusNode?.debugLabel == 'Audio timeline')).focusNode!.requestFocus();
+        await tester.pump();
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+        await tester.sendKeyEvent(shortcut);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+        await tester.pumpAndSettle();
+      }
+      unawaited(timeline.showToolMenu()); await tester.pumpAndSettle();
+      await tester.tap(find.text('Comment')); await tester.pumpAndSettle();
+      await press();
+      expect(mutations, 0);
+      unawaited(timeline.showToolMenu()); await tester.pumpAndSettle();
+      await tester.tap(find.text('Select')); await tester.pumpAndSettle();
+      await press();
+      expect(mutations, 1);
+      await tester.runAsync(comments.flushDrafts);
+      await tester.pumpWidget(const SizedBox.shrink());
+      comments.dispose(); timeline.dispose();
+      await tester.runAsync(() => dir.delete(recursive: true));
+    });
+  }
+
+  for (final selectClip in [false, true]) {
+    testWidgets('comment reply typing bypasses timeline shortcuts (clip selected: $selectClip)', (tester) async {
+      _setTestTargetPlatform(TargetPlatform.macOS);
+      addTearDown(() => _setTestTargetPlatform(null));
+      final dir = (await tester.runAsync(
+        () => Directory.systemTemp.createTemp('comment_reply_keyboard_'),
+      ))!;
+      final comments = ProjectCommentsController(
+        directory: dir, authorRef: 'me',
+        authorDisplaySnapshot: const {'displayName': 'Me'},
+        originalLanguage: 'en', enabled: true,
+      );
+      final replyFocus = FocusNode();
+      final timeline = AudioCanvasTimelineController();
+      final clip = await _buildClip();
+      final mutations = <String>[];
+      await tester.runAsync(() async {
+        await comments.load();
+        comments.beginDraft(TimelineCommentAnchor(timeUs: 1000000),
+          ProjectCommentCreationContext(timeUs: 1000000, tempo: 120,
+            meterNumerator: 4, meterDenominator: 4, musicDigest: 'source'));
+        comments.composer.text = 'Timeline note';
+        await comments.post();
+        comments.openThread(comments.threads.single.id);
+      });
+      await tester.pumpWidget(AnimatedBuilder(
+        animation: comments,
+        builder: (_, __) => _buildHarness(
+          clips: [clip], controller: timeline, comments: comments,
+          commentReplyFocus: replyFocus, useTabletDawLayout: true,
+          selectedClipIndex: selectClip ? 0 : -1,
+          selectedClipIndices: selectClip ? const [0] : const [],
+          onMoveClipCommit: (_, __, ___) async {},
+          onDeleteRow: (_) async => mutations.add('row delete'),
+          onDeleteClip: (_) async => mutations.add('clip delete'),
+          onCopyClips: (_) => mutations.add('copy'),
+          onStepDuplicateClips: (_, __) async {
+            mutations.add('duplicate');
+            return true;
+          },
+        ),
+      ));
+      await tester.pumpAndSettle();
+      final reply = find.byKey(const Key('project_comment_reply'));
+      await tester.tap(reply);
+      await tester.enterText(reply, 'Reply text');
+      await tester.pumpAndSettle();
+      expect(replyFocus.hasFocus, isTrue);
+      final tool = timeline.topControlsState.toolLabel;
+      await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+      await tester.pumpAndSettle();
+      expect(find.text('Delete this row and all its clips?'), findsNothing);
+      expect(mutations, isEmpty);
+      expect(comments.replyComposer.text, 'Reply tex');
+      await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+      for (final key in [LogicalKeyboardKey.keyV, LogicalKeyboardKey.keyB,
+        LogicalKeyboardKey.keyC, LogicalKeyboardKey.keyD, LogicalKeyboardKey.space]) {
+        await tester.sendKeyEvent(key);
+      }
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyB);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await tester.pumpAndSettle();
+      expect(mutations, isEmpty);
+      expect(timeline.topControlsState.toolLabel, tool);
+      expect(replyFocus.hasFocus, isTrue);
+      expect(tester.takeException(), isNull);
+      await tester.runAsync(comments.flushDrafts);
+      await tester.pumpWidget(const SizedBox.shrink());
+      comments.dispose(); replyFocus.dispose(); timeline.dispose();
+      await tester.runAsync(() => dir.delete(recursive: true));
+      _setTestTargetPlatform(null);
+    });
+  }
+
+  for (final wide in [true, false]) {
+    testWidgets('comment conversation Escape keeps only the wide list ($wide)', (tester) async {
+      _setTestTargetPlatform(TargetPlatform.iOS);
+      addTearDown(() => _setTestTargetPlatform(null));
+      final dir = await tester.runAsync(() => Directory.systemTemp.createTemp('timeline_comment_list_'));
+      final comments = ProjectCommentsController(directory: dir!, authorRef: 'me',
+        authorDisplaySnapshot: const {'displayName': 'Me'}, originalLanguage: 'en', enabled: true);
+      final replyFocus = FocusNode();
+      final clip = await _buildClip();
+      await tester.runAsync(() async {
+        await comments.load();
+        comments.beginDraft(TimelineCommentAnchor(timeUs: 1000000),
+          ProjectCommentCreationContext(timeUs: 1000000, tempo: 120,
+            meterNumerator: 4, meterDenominator: 4, musicDigest: 'source'));
+        comments.composer.text = 'Timeline note';
+        expect(await comments.post(), true);
+        comments.showList();
+        comments.openThread(comments.threads.single.id);
+        comments.replyComposer.text = 'Private reply';
+        await comments.flushDrafts();
+      });
+      await tester.pumpWidget(AnimatedBuilder(animation: comments,
+        builder: (_, __) => _buildHarness(clips: [clip], comments: comments,
+          commentReplyFocus: replyFocus, useTabletDawLayout: wide, canEdit: () => false,
+          onMoveClipCommit: (_, __, ___) async {})));
+      await tester.pumpAndSettle();
+      expect(find.byType(ProjectCommentThreadCard), findsOneWidget);
+      Focus.of(tester.element(find.byType(ProjectCommentsTimelineOverlay))).requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(comments.surface, wide ? CommentSurface.list : CommentSurface.none);
+      expect(find.byType(ProjectCommentThreadCard), findsNothing);
+      expect(comments.replyComposer.text, 'Private reply');
+      if (wide) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(comments.surface, CommentSurface.none);
+      }
+      expect(clip.offset, 0);
+      expect(tester.takeException(), isNull);
+      await tester.runAsync(comments.flushDrafts);
+      await tester.pumpWidget(const SizedBox.shrink());
+      comments.dispose(); replyFocus.dispose();
+      await tester.runAsync(() => dir.delete(recursive: true));
+      _setTestTargetPlatform(null);
+    });
+  }
+
+  testWidgets('Comment tool places clip and timeline points without music mutations', (tester) async {
+    final dir = await tester.runAsync(() => Directory.systemTemp.createTemp('timeline_comments_'));
+    final comments = ProjectCommentsController(directory: dir!, authorRef: 'me',
+      authorDisplaySnapshot: const {'displayName': 'Me'}, originalLanguage: 'en', enabled: true);
+    await tester.runAsync(comments.load);
+    final clip = await _buildClip();
+    final timeline = AudioCanvasTimelineController();
+    var moves = 0, deletes = 0;
+    final placements = <(int, int?, int?)>[];
+    Widget build() => _buildHarness(clips: [clip], controller: timeline, comments: comments,
+      onCommentPlacement: (time, clip, row) => placements.add((time, clip, row)),
+      onDeleteClip: (_) async { deletes++; },
+      onMoveClipCommit: (_, __, ___) async { moves++; });
+    await tester.pumpWidget(build());
+    await tester.pumpAndSettle();
+    final point = _clipCenter(tester);
+    await tester.tapAt(point);
+    await tester.pumpAndSettle();
+    unawaited(timeline.showToolMenu());
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(find.text('Comment')).dy,
+        greaterThan(tester.getTopLeft(find.text('Delete')).dy));
+    await tester.tap(find.text('Comment'));
+    await tester.pumpAndSettle();
+    expect(timeline.topControlsState.toolLabel, 'Comment');
+    await tester.tapAt(point);
+    await tester.pumpAndSettle();
+    expect(placements.single.$2, 0);
+    expect(placements.single.$3, 0);
+    await tester.tapAt(point + const Offset(160, 0));
+    await tester.pumpAndSettle();
+    expect(placements.last.$2, isNull);
+    final count = placements.length;
+    await tester.dragFrom(point, const Offset(60, 0));
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+    await tester.pump();
+    expect(placements, hasLength(count));
+    expect((moves, deletes, clip.offset), (0, 0, 0.0));
+    comments.setEnabled(false);
+    await tester.pumpWidget(build());
+    await tester.pumpAndSettle();
+    expect(timeline.topControlsState.toolLabel, 'Select');
+    unawaited(timeline.showToolMenu());
+    await tester.pumpAndSettle();
+    expect(find.text('Comment'), findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    await tester.runAsync(comments.flushDrafts);
+    await tester.pumpWidget(const SizedBox.shrink());
+    comments.dispose(); timeline.dispose();
+    await tester.runAsync(() => dir.delete(recursive: true));
+  });
+
+  testWidgets('comment keyboard placement uses the selected row in a Viewer timeline', (tester) async {
+    _setTestTargetPlatform(defaultTargetPlatform);
+    addTearDown(() => _setTestTargetPlatform(null));
+    final dir = (await tester.runAsync(() => Directory.systemTemp.createTemp('comment_keyboard_row_')))!;
+    final comments = ProjectCommentsController(directory: dir, authorRef: 'me',
+      authorDisplaySnapshot: const {'displayName': 'Me'}, originalLanguage: 'en', enabled: true);
+    final timeline = AudioCanvasTimelineController();
+    final placements = <(int, int?, int?)>[];
+    await tester.runAsync(comments.load);
+    await tester.pumpWidget(_buildHarness(clips: [], controller: timeline,
+      comments: comments, rowsOverride: _namedTrackRows(2), canEdit: () => false,
+      onCommentPlacement: (time, clip, row) => placements.add((time, clip, row)),
+      onMoveClipCommit: (_, __, ___) async => fail('Viewer music mutation')));
+    await tester.pumpAndSettle();
+    await _tapRowHeader(tester, 1);
+    unawaited(timeline.showToolMenu());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Comment'));
+    await tester.pumpAndSettle();
+    tester.widget<Focus>(find.byWidgetPredicate((widget) => widget is Focus &&
+      widget.focusNode?.debugLabel == 'Audio timeline')).focusNode!.requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(placements.single.$2, isNull);
+    expect(placements.single.$3, 1);
+    await tester.runAsync(comments.flushDrafts);
+    await tester.pumpWidget(const SizedBox.shrink());
+    comments.dispose(); timeline.dispose();
+    await tester.runAsync(() => dir.delete(recursive: true));
+  }, variant: TargetPlatformVariant({TargetPlatform.macOS}));
+
+  testWidgets('timeline navigation abandons an empty placement but keeps written drafts', (tester) async {
+    _setTestTargetPlatform(defaultTargetPlatform);
+    addTearDown(() => _setTestTargetPlatform(null));
+    final dir = (await tester.runAsync(() => Directory.systemTemp.createTemp('empty_comment_navigation_')))!;
+    final comments = ProjectCommentsController(directory: dir, authorRef: 'me',
+      authorDisplaySnapshot: const {'displayName': 'Me'}, originalLanguage: 'en', enabled: true);
+    final clip = await _buildClip();
+    final reply = FocusNode();
+    await tester.runAsync(comments.load);
+    void place() => comments.beginDraft(TimelineCommentAnchor(timeUs: 1000000),
+      ProjectCommentCreationContext(timeUs: 1000000, tempo: 120,
+        meterNumerator: 4, meterDenominator: 4, musicDigest: 'source'));
+    await tester.pumpWidget(AnimatedBuilder(animation: comments,
+      builder: (_, __) => _buildHarness(clips: [clip], comments: comments,
+        commentReplyFocus: reply, canEdit: () => false,
+        onMoveClipCommit: (_, __, ___) async => fail('Navigation must not edit music'))));
+    place(); await tester.pump();
+    expect(find.byKey(const ValueKey('comment_pin_draft')), findsOneWidget);
+    await tester.dragFrom(_clipCenter(tester) + const Offset(100, 0), const Offset(-90, 0));
+    await tester.pump();
+    expect(comments.pendingAnchor, isNull);
+    expect(find.byKey(const ValueKey('comment_pin_draft')), findsNothing);
+    place(); comments.composer.text = 'Keep this target'; await tester.pump();
+    final anchor = comments.pendingAnchor;
+    await tester.sendEventToBinding(PointerScrollEvent(position: _clipCenter(tester),
+      scrollDelta: const Offset(90, 0)));
+    await tester.pump();
+    expect(comments.draftPinVisible, false);
+    expect(comments.pendingAnchor, anchor);
+    expect(comments.composer.text, 'Keep this target');
+    expect(comments.threads, isEmpty);
+    await tester.runAsync(comments.flushDrafts);
+    await tester.pumpWidget(const SizedBox.shrink());
+    comments.dispose(); reply.dispose();
+    await tester.runAsync(() => dir.delete(recursive: true));
+  }, variant: TargetPlatformVariant({TargetPlatform.android, TargetPlatform.iOS, TargetPlatform.macOS}));
+
+  testWidgets('comment pins follow clip moves while fixed timeline pins stay put', (tester) async {
+    _setTestTargetPlatform(defaultTargetPlatform);
+    addTearDown(() => _setTestTargetPlatform(null));
+    final dir = await tester.runAsync(() => Directory.systemTemp.createTemp('timeline_comment_pins_'));
+    final comments = ProjectCommentsController(directory: dir!, authorRef: 'me',
+      authorDisplaySnapshot: const {'displayName': 'Me'}, originalLanguage: 'en', enabled: true);
+    final clip = await _buildClip();
+    final replyFocus = FocusNode();
+    await tester.runAsync(() async {
+      await comments.load();
+      comments.beginDraft(ClipCommentAnchor.audio(clipRef: clip.clipId, sourceTimeUs: 1000000),
+        ProjectCommentCreationContext(timeUs: 1000000, tempo: 120,
+          meterNumerator: 4, meterDenominator: 4, musicDigest: 'source', clipRef: clip.clipId));
+      comments.composer.text = 'Clip note';
+      await comments.post();
+      comments.beginDraft(TimelineCommentAnchor(timeUs: 1500000),
+        ProjectCommentCreationContext(timeUs: 1500000, tempo: 120,
+          meterNumerator: 4, meterDenominator: 4, musicDigest: 'source'));
+      comments.composer.text = 'Fixed note';
+      await comments.post();
+      comments.closeSurface();
+      comments.selectedThreadId = null;
+      await comments.flushDrafts();
+    });
+    Widget build({bool tall = false}) => _buildHarness(clips: [clip], comments: comments,
+      rowsOverride: tall ? List.generate(10, (index) => TimelineRow(
+        rowId: index + 1, name: 'Track ${index + 1}', iconId: 0)) : null,
+      commentReplyFocus: replyFocus,
+      commentGeometry: (clip) => CommentClipGeometry(clipRef: clip.clipId,
+        laneRef: clip.rowId.toString(), startUs: (clip.offset*1000000).round(),
+        durationUs: 2000000, sourceStartUs: 0, sourceEndUs: 2000000),
+      onMoveClipCommit: (_, __, ___) async {});
+    await tester.pumpWidget(build());
+    await tester.pumpAndSettle();
+    final clipPin = find.byKey(ValueKey('comment_pin_${comments.threads.first.id}'));
+    final fixedPin = find.byKey(ValueKey('comment_pin_${comments.threads.last.id}'));
+    expect(tester.widget<ProjectCommentPin>(fixedPin).height,
+      closeTo(tester.widget<ProjectCommentPin>(clipPin).height, .1),
+      reason: 'Time-only comments need the same row-height stem as clip comments.');
+    final fixedStem = find.descendant(of: fixedPin, matching: find.byWidgetPredicate(
+      (widget) => widget is ColoredBox && widget.color == ProjectCommentStyle.light));
+    expect(tester.getSize(fixedStem).height, greaterThan(35),
+      reason: 'The stem must extend from the row top toward the bottom avatar.');
+    final beforeClip = tester.getTopLeft(clipPin);
+    final beforeFixed = tester.getTopLeft(fixedPin);
+    clip.offset = 1;
+    await tester.pumpWidget(build());
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(clipPin).dx - beforeClip.dx, closeTo(100, .1));
+    expect(tester.getTopLeft(fixedPin), beforeFixed);
+    expect(comments.threads.first.creationContext.timeUs, 1000000);
+    await tester.runAsync(() async {
+      comments.openThread(comments.threads.first.id);
+      comments.replyComposer.text = 'A visible reply in a short project';
+      await comments.post(reply: true);
+    });
+    await tester.pumpWidget(build());
+    await tester.pumpAndSettle();
+    expect(find.text('A visible reply in a short project').hitTestable(), findsOneWidget);
+    expect(tester.getSize(find.byType(ProjectCommentThreadCard)).height, greaterThan(110));
+    await tester.runAsync(() async {
+      comments.closeSurface();
+      await comments.flushDrafts();
+    });
+    comments.selectedThreadId = null;
+    clip.rowIndex = 2;
+    await tester.pumpWidget(build(tall: true));
+    await tester.pumpAndSettle();
+    final beforeScroll = tester.getTopLeft(clipPin);
+    final fixedBeforeScroll = tester.getTopLeft(fixedPin);
+    _timelineVerticalScrollController(tester).jumpTo(40);
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(clipPin).dy, closeTo(beforeScroll.dy - 40, .1));
+    expect(tester.getTopLeft(fixedPin), fixedBeforeScroll);
+    await tester.runAsync(comments.flushDrafts);
+    await tester.pumpWidget(const SizedBox.shrink());
+    comments.dispose(); replyFocus.dispose();
+    await tester.runAsync(() => dir.delete(recursive: true));
+  }, variant: TargetPlatformVariant({TargetPlatform.android, TargetPlatform.iOS, TargetPlatform.macOS}));
+
+  testWidgets('inherited split pins follow the right child in a read-only timeline', (tester) async {
+    final dir = await tester.runAsync(() => Directory.systemTemp.createTemp('timeline_split_pins_'));
+    final comments = ProjectCommentsController(directory: dir!, authorRef: 'me',
+      authorDisplaySnapshot: const {'displayName': 'Me'}, originalLanguage: 'en', enabled: true);
+    final left = await _buildClip();
+    final right = await _buildClip();
+    right.clipId = 'right-split'; right.offset = 1;
+    right.trimStart = const Duration(seconds: 1);
+    final replyFocus = FocusNode();
+    CommentClipGeometry geometry(AudioTrack clip) => CommentClipGeometry(
+      clipRef: clip.clipId, laneRef: clip.rowId.toString(),
+      startUs: (clip.offset * 1000000).round(),
+      durationUs: (clip.trimEnd - clip.trimStart).inMicroseconds,
+      sourceStartUs: clip.trimStart.inMicroseconds, sourceEndUs: clip.trimEnd.inMicroseconds,
+      commentSource: clip.commentSource);
+    final original = geometry(left);
+    final anchor = original.anchorAt(1500000) as ClipCommentAnchor;
+    final sources = original.splitSources(1000000);
+    left.trimEnd = const Duration(seconds: 1); left.commentSource = sources.left;
+    right.commentSource = sources.right;
+    await tester.runAsync(() async {
+      await comments.load();
+      comments.beginDraft(anchor, ProjectCommentCreationContext(timeUs: 1500000,
+        tempo: 120, meterNumerator: 4, meterDenominator: 4, clipRef: anchor.clipRef,
+        musicDigest: 'source'));
+      comments.composer.text = 'Follow the right source'; await comments.post();
+      comments.closeSurface(); comments.selectedThreadId = null;
+    });
+    Widget build() => _buildHarness(clips: [left, right], comments: comments,
+      commentReplyFocus: replyFocus, commentGeometry: geometry, canEdit: () => false,
+      onMoveClipCommit: (_, __, ___) async => fail('Viewer music mutation'));
+    await tester.pumpWidget(build()); await tester.pumpAndSettle();
+    final pin = find.byKey(ValueKey('comment_pin_${comments.threads.single.id}'));
+    expect(pin, findsOneWidget);
+    final before = tester.getTopLeft(pin);
+    right.offset = 2;
+    await tester.pumpWidget(build()); await tester.pumpAndSettle();
+    expect(tester.getTopLeft(pin).dx - before.dx, closeTo(100, .1));
+    expect(comments.threads.single.creationContext.timeUs, 1500000);
+    expect(tester.takeException(), isNull);
+    await tester.runAsync(comments.flushDrafts);
+    await tester.pumpWidget(const SizedBox.shrink());
+    comments.dispose(); replyFocus.dispose();
+    await tester.runAsync(() => dir.delete(recursive: true));
+  });
+
   testWidgets('Viewer timeline selection and pan never move or edit clips', (tester) async {
     final clip = await _buildClip();
     var moves = 0;
@@ -4801,7 +5227,7 @@ void main() {
   });
 
   testWidgets(
-    'backspace deletes every range-selected track when no clips are selected',
+    'backspace confirms before deleting every range-selected track',
     (tester) async {
       _setTestTargetPlatform(TargetPlatform.macOS);
       try {
@@ -4826,6 +5252,12 @@ void main() {
         );
 
         await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+        await tester.pumpAndSettle();
+
+        expect(rowDeleteRequests, isEmpty);
+        expect(find.text('Delete 3 Rows'), findsOneWidget);
+        expect(find.text('Delete 3 rows and all their clips?'), findsOneWidget);
+        await tester.tap(find.text('Delete'));
         await tester.pumpAndSettle();
 
         expect(rowDeleteRequests, <int>[2, 1, 0]);
@@ -8377,7 +8809,7 @@ void main() {
   });
 
   testWidgets(
-    'desktop backspace key removes the selected row when no clips are selected',
+    'desktop backspace confirms before deleting the selected row',
     (tester) async {
       final rowDeleteRequests = <int>[];
 
@@ -8393,6 +8825,28 @@ void main() {
       await tester.pumpAndSettle();
 
       await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+      await tester.pumpAndSettle();
+
+      expect(rowDeleteRequests, isEmpty);
+      expect(find.text('Delete this row and all its clips?'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(rowDeleteRequests, isEmpty);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+      await tester.pumpAndSettle();
+      expect(find.text('Delete this row and all its clips?'), findsOneWidget);
+      expect(rowDeleteRequests, isEmpty);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(rowDeleteRequests, isEmpty);
+      expect(find.text('Delete this row and all its clips?'), findsNothing);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pumpAndSettle();
 
       expect(rowDeleteRequests, <int>[0]);

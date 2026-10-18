@@ -1427,3 +1427,117 @@ Workflow-audit UI follow-up W02: Recent retains loading until its first authorit
 ## iPad sandbox relocation follow-up — 2026-10-15
 
 iOS protected app readers must resolve retained library-relative bindings after a data-container UUID change. The current correction reads old records without resetting roles, receipts, bases or drafts; do not clear caches/history or downgrade to a reader that treats relocation as permission loss. The same-device CoreSimulator application-container move uses the same validation; it cannot rebind another user/device or cross physical/simulator roots. No persisted schema change is introduced.
+
+## Comments create/read foundation (2026-10-16; not deployed)
+
+The proposed comments table has Retain policies, deletion protection and PITR.
+Its operation receipts/identity guards have no TTL. Disabling comments must not
+delete the table, reset document identities, rewrite project files or clear
+uncertain local work. Older sharing functions remain unaware of this separate
+table; their records/protocols were not migrated by this increment. Existing
+Editor/link/direct-access protected replay suites remain applicable and pass.
+No comments rollback floor or live migration is claimed before deployment and
+client integration. Gate activation on the remaining mutation, parent/account
+cleanup and synchronization work in the [comments plan](project_comments_implementation_plan.md).
+
+The [create/read contract review](evidence/pro11_backend_review_20261016/README.md)
+only tightens invalid-input rejection and makes redacted responses portable. It
+does not change stored keys/schema, permissions, deployment flags or the rollback
+floor. Existing affected protected replay suites still pass.
+
+### Replies and resolution reader requirement
+
+The gated thread-operation increment retains old roots and receipts while adding
+commit-ordered `THREAD#id#2#revision#messageId` replies, message-key identity
+pointers and receipt entry keys. A foundation-only comments reader cannot read
+reply keys. After any environment has accepted replies, retain the capable
+comments function, or disable cloud comments while retaining its table; do not
+enable an older comments reader against that data. Portable document schema v1
+and existing sharing/music functions remain compatible. This increment itself
+does not deploy or establish a new live rollback floor. See [acceptance and
+retained-format checks](evidence/pro11_replies_resolve_20261016/README.md).
+
+### Edit/delete retention requirement
+
+The gated edit/delete increment retains portable v1, the same keys and receipts,
+and adds a private per-entity deletion byte reserve on new rows. Existing root
+guards without message-key pointers still work. Older pre-reserve rows keep
+their original accounting; they do not receive the new full-cap deletion-space
+guarantee. No production table/migration is claimed. Before activation, include
+any retained staged data in capacity/rollback acceptance or start with a fresh
+isolated staging table; do not discard production history.
+
+After edits/deletions are accepted, keep the capable comments writer/reader or
+disable comments while retaining its table. Earlier writers cannot enforce the
+new mutation/empty-thread lifecycle and do not reserve deletion bytes. Parent
+tombstones remain authoritative over every child and old receipt; a rollback
+must never reconstruct content from original acknowledgement versions. Explicit
+thread deletion retains underlying child rows for the later physical cleanup
+integration. Source/music sharing readers are unaffected. See
+[edit/delete acceptance](evidence/pro11_edit_delete_20261016/README.md).
+
+### Historical import reader/writer requirement
+
+The gated import increment keeps the same table, keys, portable major version and
+receipts. It adds a private source-document binding on imported parents and
+additive imported-by/time and resolution-provenance fields. Pre-import roots,
+message guards and receipts remain readable and mutable. No deployment, production
+retained-data migration or new live rollback floor is claimed.
+
+After staging accepts historical imports, retain an import-capable comments
+reader/writer or disable comments while retaining the table. Older readers may
+replace unverified historical display with live-account fallback and older writers
+cannot service pending imports or preserve resolution provenance. Do not roll back
+by resetting IDs, reclassifying historical authors as verified, dropping receipts
+or replaying history over existing versions/tombstones. Sharing/music readers are
+unchanged. The earlier pre-reserve capacity caveat still applies. See
+[import acceptance](evidence/pro11_imports_20261016/README.md).
+
+### Parent/account cleanup requirement
+
+PRO-11 now extends the existing hourly maintenance function with private HEAD
+source/family metadata, a dedicated checkpoint and bounded comment-table writes.
+After a confirmed permanent parent deletion, it retains terminal HEAD and removes
+child bodies, identities and receipts. Never remove/reset that HEAD to repair a
+failed retry or recreate a discussion under the same cloud identity. A restored
+parent after permanent cleanup does not restore its discussion; use an explicit
+independent project identity. Restore/backups require separate operator handling,
+not automatic reconstruction from an old operation receipt.
+
+Retain this cleanup-capable maintenance function after accepting the increment.
+Disabling public comments does not disable cleanup; the existing maintenance
+schedule controls it independently. Pausing that schedule retains data and delays
+physical removal. Older staged heads lacking source metadata are deliberately
+retained until an authorized mutation adds it; inventory those rows before
+activation. No live migration, rollout or new deployed rollback floor is claimed.
+See [lifecycle acceptance](evidence/pro11_lifecycle_20261016/README.md).
+
+The [lifecycle follow-up](evidence/pro11_lifecycle_review_20261016/README.md) changes
+cleanup progress only: byte-limited pages retain unfinished work, permanent binding
+errors no longer hold the discovery cursor, and an unbound unpublished preparation
+record does not retain a deleted private source. No stored format, IAM, resource
+or rollback-floor change accompanies these corrections.
+
+### PRO-11 read client rollback — 2026-10-16
+
+Keep the client comments flag off until a compatible staged backend supplies
+`project_binding`. Turning the read flag off stops this new reader and retains
+its account-scoped cache; no music file, cloud discussion or pending operation is
+removed. There is no new writable outbox in this increment. Do not promote it as
+full cloud-comment support before outgoing/copy/version workflows are accepted.
+
+PRO-11 outgoing root increment (2026-10-16): disabling the existing client comments
+flag stops new reads/sends and retains the canonical journal and per-member views.
+Keep pending operation UUIDs/payloads and recovery files; never translate a lost
+response into a new create UUID. This slice has no deployment, new resource or
+migration. An older read-only client does not process the new journal; preserve it
+for a capable restore, and keep portable cloud materialization gated.
+
+
+PRO-11 moderation UI (2026-10-17) reuses existing server `delete_message`
+and `delete_thread` operations and transaction authorization. Optional device
+capabilities are false when absent; no bundle/public schema or backend migration.
+Queues retain immutable deletion payloads and private drafts through denied or
+uncertain delivery. Preserve the canonical journal on rollback; older released
+clients do not read it. Comments remain default-off, with no deployment.
+[Evidence](evidence/pro11_moderation_20261017/README.md).

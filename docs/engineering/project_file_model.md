@@ -18,6 +18,8 @@ should not drift.
 
 - `lib/helpers/project_manager.dart`
 - `lib/helpers/audio_project_persistence.dart`
+- `lib/helpers/project_comments_store.dart`
+- `lib/models/project_comments.dart`
 - `lib/helpers/project_version_store.dart`
 - `lib/helpers/project_version_preferences.dart`
 - `lib/helpers/project_undo_history_store.dart`
@@ -94,6 +96,115 @@ Export is both an engine concern and a project/file concern. The engine renders.
 The app chooses destination, format options, and post-export UX. Update this
 page when export changes saved file names, file extensions, output folders,
 share behavior, or recovery behavior after a failed export.
+
+## Local Project Comments (PRO-11)
+
+`ProjectCommentsDocument` defines the version-1 portable discussion document,
+stored locally in the `comments.json` sidecar:
+threads/messages, historical author attribution, status/tombstones, fixed timeline
+or clip-source anchors, and immutable original music/location facts. Stable IDs
+and original context survive serialization. The editor resolves current clip
+geometry from source microseconds (audio) or source beats (MIDI). Moving, trimming,
+stretching, reversing and changing tempo never overwrite the original context.
+A removed or trimmed-out target stays readable in All Comments with an unavailable
+location; it cannot silently attach to another clip. Unknown supported fields round-trip. Named
+capacity limits reject excess rather than truncating human text.
+
+Legacy missing/duplicate clip IDs normalize in memory even for protected cloud
+openings. Their cloud-member namespace is independent of account, local cache
+UUID and directory; JSON key order and WAV/FLAC encoding changes do not alter it.
+Valid persisted IDs remain unchanged. The first local publication materializes
+its existing local IDs before the music snapshot, so binding cannot change the
+target of a comment posted during upload. That guarded write never runs against
+a bound project or managed shared cache. Already-current prepared audio uses the
+existing metadata rebase; stale audio is never promoted to current.
+Copied history marked `locationUnavailable: true` retains that optional boolean
+through owner-only cloud import. Pins/Locate and AI application remain unavailable
+for that history; original anchors/context, replies and tombstones are retained.
+See [audit fixes](evidence/pro11_audit_fixes_20261018/README.md).
+
+Split clips optionally persist `commentSource` alongside their music fields:
+version 1, a current `anchorId`, source unit (`microseconds` or `beats`) and
+ancestor source spans with an inclusive start and explicit end ownership. Both
+children receive fresh comment identities while retaining the existing music
+clip-ID behavior. Existing comments retain their original reference/context and
+resolve through the child containing that source point; an internal boundary
+belongs to the right child and the original endpoint to the final child.
+Repeated splits retain ancestor spans. Rotating the current comment identity
+also distinguishes new comments when a child is later extended over a sibling's
+source range. Ambiguous matches produce unavailable location, never first-match
+attachment. This is local source-span metadata, not a remapping graph or sync log.
+
+Ordinary paste/row duplication starts without inherited spans. Identity-preserving
+load, clip/row deletion Undo and persisted clip-presence replay retain them. Cut
+stores old/new left metadata in the existing trim command and right metadata in
+the existing presence command; MIDI trim commands retain fractional endpoints.
+Failed right admission leaves the original source/identity unchanged. An unrelated
+audio-source replacement receives a fresh empty lineage; Undo restores its old
+payload. Both pins and Locate use the same resolver. For new split-child comments,
+context `clipRef` equals the comment anchor identity, while `facts.clip.clipId`
+retains the actual music clip ID. Neither posting nor resolving rewrites music.
+
+Missing/unknown/damaged optional lineage does not block music opening. Existing
+clips omit the new field until needed. Bundles, copies, versions and cloud music
+publications carry it through their existing music JSON paths; older apps may
+ignore/drop the optional field. No bundle version or portable comments schema
+changes. See [split verification](evidence/pro11_split_anchors_20261017/README.md).
+
+`ProjectCommentsState` adds private `_device` data. The local controller stores
+root/reply drafts by author there. `document.toJson()` emits portable data only;
+`state.toJson()` is for the local store. Bundle export and project duplication
+use the portable serializer and omit drafts, recovery/temp files and device
+settings. Independent copies/imports receive new discussion/thread/message IDs
+and retain historical attribution/origin IDs. Existing-project bundle updates
+retain the destination's local discussion. Invalid/unsupported imported comments
+preserve their original bytes without preventing music import. Serialized
+IDs/provenance never grant cloud access.
+
+Bundle export embeds that portable document under optional
+`meta.json.projectComments`, retaining `bundleVersion: 2`. It emits no new root
+entry, so older readers can import the music through their existing allowlist.
+The current importer also accepts earlier root-sidecar bundles; a root
+`comments.json` takes precedence if both representations exist. Metadata reads
+are bounded to the 8 MiB document limit plus 64 KiB and decoded off the UI isolate.
+Invalid/unsupported annotation input is preserved through the existing comments
+error path without rejecting music, including unrepresentable JSON numbers and
+annotations that exceed the recursive decoder's stack. Filesystem errors still
+propagate. Missing annotations never clear destination
+discussion or canonical cloud state. An older standalone re-export may omit
+comments it cannot understand. See [compatibility acceptance](evidence/pro11_bundle_compat_20261016/README.md)
+and the [import recovery review](evidence/pro11_bundle_compat_review_20261016/README.md).
+
+`ProjectCommentsStore` reads and updates this sidecar in an existing directory
+under `ProjectFileOperations.exclusive`. It flushes a temp file and renames it
+over the target without deleting the primary on failure. A valid recovery copy
+exists from the first save. Missing comments read as absent without writing an
+empty file. Corruption offers a recoverable snapshot and blocks updates until
+explicit restoration, which retains damaged primary bytes. Unsupported schemas
+are preserved and cannot fall back to an older version. Filesystem failures
+propagate; callers must not display a successful post before the write returns.
+Encoding/decoding runs off the UI isolate and file reads are bounded.
+Restoration also rebuilds a valid recovery copy before replacing the primary,
+including when the only usable data was an interrupted-write temp file.
+
+`ProjectCommentsController` owns the local editor flow and commits a post before
+showing it as saved. Drafts flush on backgrounding, toggle changes and departure;
+a failed save retains the text. The Comments visibility preference is per local
+project/author in SharedPreferences. Local signed-out authors have a persistent
+device UUID; account snapshots are historical display data only.
+
+Local projects normalize missing/duplicate legacy clip IDs deterministically
+before admission; ordinary music saves persist those IDs. Copy/export performs
+the same normalization when carrying a portable discussion into an independent
+project. An export without a comments sidecar preserves legacy track metadata:
+adding derived IDs there would change an otherwise unchanged cloud publication's
+music fingerprint and incorrectly leave it dirty. Shared/canonical
+cloud caches were excluded from that original local UI increment. Subsequent
+cloud/lifecycle and split checkpoints are recorded below and in the
+[current plan](project_comments_implementation_plan.md). Training upload, AI
+assistance and user-text translation remain later work. Comment operations do not
+enter music Save/Undo or change prepared audio; split lineage follows the music
+edit's existing save/Undo boundary.
 
 ## Cloud Sync And Collaboration
 
@@ -930,3 +1041,319 @@ Reselection renews access without duplicating the root and preserves the old tok
 if renewal fails. Superseded grants release only after replacement succeeds and
 no retained root references them. Preference keys and legacy path-only records
 are unchanged; no project-file migration is needed.
+
+
+## Cloud comment create/read foundation — 2026-10-16
+
+The proposed comments API returns v1 portable thread/message entries that parse
+through the current Dart document model. Original musical context and source
+anchors remain unchanged; actor/member/version/server time are server-stamped,
+and client creation time is normalized to UTC. Portable JSON bodies are stored
+separately from native DynamoDB counters/keys, preserving finite musical facts
+outside the database's decimal range. A document UUID follows the immutable
+cloud project ID, including personal-to-group conversion and Frozen routes;
+independent projects remain distinct. Ownership/scope binding mismatches fail
+closed rather than resetting existing annotations.
+
+The API/table are default off and not connected to file caches or app controllers
+yet. This increment adds no music schema, fingerprint, bundle or device-outbox
+change. Deletion cleanup and canonical client materialization remain later
+increments in the [comments plan](project_comments_implementation_plan.md).
+
+The backend also enforces the existing portable anchor/context relationship and
+nonempty optional language identifiers. A deleted thread's redacted messages
+carry a deletion timestamp so the portable model can accept their empty text.
+The [review evidence](evidence/pro11_backend_review_20261016/README.md) validates
+real timeline, MIDI and tombstone snapshots without changing the Dart schema.
+
+The backend now emits replies in root-first, server commit order. Resolve/reopen
+changes the thread status/version and resolver fields, preserving messages and
+original anchor/context. This uses the existing portable v1 fields; internal
+reply sort keys and receipt entry keys stay in the cloud table. Actual paginated
+open/resolved/reopened and deleted-parent reply snapshots pass the unchanged
+model in the [thread-operation evidence](evidence/pro11_replies_resolve_20261016/README.md).
+
+Backend edits/deletions use the existing v1 `editedAtUtc`, `deletedAtUtc` and
+entity versions. Edits preserve author/creation and original musical context;
+deleting a root preserves surviving replies. A final-message deletion tombstones
+its parent, while explicit moderator thread deletion redacts children on reads
+without rewriting them all. Internal deletion byte reserves and identity/receipt
+records remain cloud-only. Actual edited, root-deleted, message-deleted and
+thread-deleted snapshots parse through the unchanged Dart model in
+[edit/delete acceptance](evidence/pro11_edit_delete_20261016/README.md).
+
+Historical cloud imports preserve supported author/display, original/edit/deletion
+times, text/language, origin labels, anchor/context and initial resolution state.
+They restart server entity versions at 1 and force message provenance `imported`;
+`importedBy` / `importedAtUtc` are server facts, separate from historical authorship.
+Imported thread creator/time derive from its root; actual member and canonical
+document remain server supplied. An imported resolver has explicit historical
+resolution provenance, replaced by verified attribution on later resolution.
+
+The private source-document binding stays in the cloud table. A deleted root can
+be imported as an empty placeholder before surviving replies; a deleted parent
+imports only its root tombstone and blocks later replies. Unknown import fields
+are rejected, leaving local data recoverable. Client materialization/UUID mapping
+and outboxes remain later work. Actual open/resolved/placeholder/deleted imported
+snapshots pass the unchanged model in [acceptance](evidence/pro11_imports_20261016/README.md).
+
+The PRO-11 lifecycle increment adds only private cloud HEAD source/family routing
+and a retained terminal marker; portable `comments.json` stays version 1. A live
+family retains its canonical identity after individual member deletion. Cloud
+parent purge removes its table bodies/receipts asynchronously and retains a small
+terminal HEAD to reject stale retries. It does not rewrite local bundles or
+canonical device stores; app lifecycle integration remains the next milestone.
+
+Cleanup continuation now checks actual remaining table records instead of inferring
+completion from a batch's item count. Byte-limited pages resume within the existing
+work budget. Portable files, canonical IDs, terminal markers and receipts retain
+their existing format; the correction adds no project-file migration.
+
+### PRO-11 first cloud read cache — 2026-10-16
+
+Read-only cloud views use
+`<library>/.project_comments_v1/<account-hash>/<canonical-key-hash>/views/<route-hash>/comments.json`.
+They reuse the atomic v1 store/recovery format, contain no outgoing operations,
+and retain only the opened member. Fresh authorized responses may show additional
+members in the list; those are not pinned onto this member or retained offline.
+An account/route preference locates the verified binding. Document UUIDs derive
+from the canonical project ID, so Original/Frozen reads share discussion identity
+without one restricted read replacing another member's offline view. Folder
+replacement and copied sidecars cannot replace this cache. The future writable
+base/outbox belongs once at the canonical root, not in each read view.
+
+This increment does not materialize the cloud view into project bundles, copies,
+versions or Frozen projections. Existing sidecars remain untouched; that integration
+and local-to-cloud import remain explicit later work in the implementation plan.
+
+PRO-11 outgoing root increment (2026-10-16): the canonical root `comments.json`
+became a writable device journal. Its initial root-only format contains own
+pending/acknowledged roots and private `outgoingSchema=1`, `cloudIdentity`,
+`pendingCreates`, `ackRevisions` and `draftsByMember` metadata. Pending roots retain
+immutable UUIDs/text/anchors/context
+for exact retries; a validated receipt replaces their own entities and removes
+the operation atomically. Per-member views remain read caches, with no queues.
+Writes reuse the existing size limits, atomic flush/rename, shared lock and explicit
+recovery. Cloud copy/export/version/Frozen materialization is still deferred.
+
+The [cloud reply extension](evidence/pro11_cloud_replies_20261016/README.md)
+uses private `outgoingSchema=2` and `pendingOperations` for `create_thread` and
+`add_reply`. Each operation retains its immutable original payload, opened project
+route and retry metadata; a reply may depend on its unacknowledged root operation.
+Known v1 root journals upgrade atomically before any send, retaining identities
+and retry deadlines. This is a private device-journal upgrade, with no portable
+comments schema change.
+
+The journal retains own messages plus the original root needed to display a reply,
+rather than copying the fetched thread history. `replyDraftsByMember` stores
+per-thread drafts beside existing new-root drafts. Acknowledgements merge affected
+entities without replacing pending children or newer tombstones. Read views store
+an explicit reply capability; older caches without it remain reply-read-only
+offline. Other-member carriers overlay only a currently authorized fresh view and
+do not expand the history available offline. Music files, bundles and sidecars
+retain the previous integration boundary.
+
+The [cloud status extension](evidence/pro11_cloud_resolve_20261016/README.md)
+also stores `set_resolved` in `pendingOperations`, keeping journal v2 and portable
+schema v1. Its frozen payload contains only operation/thread IDs, desired status
+and `expected_thread_version`; private `queuedAtUtc` supplies the pending view's
+local timestamp. An unacknowledged new root is known to start at version 1.
+Resolution waits for all earlier operations on its thread, including replies;
+replies do not increment the server thread version. Only one status action is
+pending per thread. Neither optimistic status nor device timestamps replace the
+journal's server metadata. Status receipts contain one thread entry and no new
+message; their merge retains the existing root/replies and newer tombstones.
+
+An explicit cached `canResolveComments` capability permits offline actions;
+older caches without it require a fresh authorized read. Confirmed version
+conflicts retain the action with a review notice and are not blindly retried.
+After reopening, an explicit action on a newer displayed thread version replaces
+that rejected command with a new UUID. A fresh authorized snapshot can retire a
+definitively rejected status intent if a newer thread already has the requested
+state or is deleted. This creates no acknowledgement and preserves other pending
+work/acknowledged messages. Missing entries never imply deletion; uncertain writes
+still recover their original receipts. Even a paused status intent keeps later
+replies gated until it is settled. See the [review](evidence/pro11_cloud_resolve_review_20261016/README.md).
+Permission failures and uncertain receipts
+retain their existing safe retry behavior. No music file, bundle format or
+canonical cloud storage change is introduced.
+
+
+The [own-message change extension](evidence/pro11_cloud_edit_delete_20261016/README.md)
+retains portable schema 1 and private outgoing schema 2. `edit_message` and
+`delete_message` freeze operation/thread/message IDs and `expected_message_version`;
+edits also retain replacement text/language. Private `queuedAtUtc` supplies view
+metadata while canonical message versions stay unchanged until acknowledgement.
+Each pending row now records `dispatched`: once true it survives retry resets.
+Older rows without this field are conservatively treated as potentially sent.
+Only explicitly never-dispatched creation/reply rows can coalesce text or cancel;
+root cancellation also removes unsent dependents and that root's reply draft.
+The sender claims and sends the same latest persisted row under the shared lock.
+
+Read views add optional `canEditComments`/`canDeleteComments` device capabilities;
+missing values do not authorize offline changes. Definitively conflicted edits
+retain their frozen text and remain copyable from comment help even if the remote
+thread is deleted. A newer displayed message permits an explicit replacement with
+a new operation UUID. Sparse message receipts retain other replies and newer
+server versions/tombstones. No queue/draft/dispatch metadata enters bundles or
+music files. Portable export/copy integration is described below; publication,
+version and same-family Frozen materialization remain subsequent increments.
+
+
+The [portable export/copy increment](evidence/pro11_cloud_portability_20261016/README.md)
+retains `bundleVersion: 2`, portable comments schema 1 and private journal schema 2.
+User file exports place the captured readable discussion in existing
+`meta.json.projectComments`; no root `comments.json` is added. Active editor
+snapshots retain its currently readable view, while library snapshots read only
+current-account/current-member cached history plus canonical own pending work.
+They do not fetch incoming changes or send pending commands. Private drafts,
+receipts, retries, credentials and cache locators never enter the portable document.
+Missing verified discussion explicitly omits annotations rather than selecting an
+untrusted downloaded sidecar. Corrupt/recovery-limited sources fail visibly.
+
+Independent copies/imports remap document/thread/message IDs and retain origin
+references. Message and resolver attribution becomes historical (`imported`).
+A portable thread can carry optional `locationUnavailable: true` when its source
+member is absent or rendered clip geometry has no verified mapping. Keep the
+original anchor/context and source member for display; disable pins/Locate rather
+than matching another clip with the same ID. Source-binding and session checks
+reject cross-project or late invalidated snapshots and remove owned output.
+Existing publication, version and same-family Frozen paths do not acquire this
+snapshot implicitly; their music fingerprints/prepared audio behavior is unchanged.
+
+
+Owner historical cloud import keeps portable schema 1 and private outgoing schema
+2. A local source may carry `_device.localHistorySource: true`; independent local
+copy/import creates this marker, while exports and verified/legacy cloud downloads
+omit it. It grants no cloud permission. Pre-marker local draft envelopes remain
+eligible only after current server import capability is established. No music
+schema, fingerprint, prepared audio or access-policy fields change.
+
+The canonical device journal adds optional `historyImports`, keyed by member ID,
+with source document UUID, source fingerprint, acknowledged `next` cursor and total
+command count. A pending import adds `historyIndex`; its frozen payload contains
+one historical root/reply. The cursor advances in the same atomic write that
+removes an acknowledged operation. Only one import is queued per member at a time,
+so queue size is independent of historical discussion length. Valid UUIDs are
+canonicalized, legacy thread/message IDs map deterministically with origin refs,
+and operation IDs remain stable across restarts/devices. Historical names and
+username text are bounded; photos are excluded. Deleted bodies are redacted.
+Unmodified local source files retain unsupported/changed/unmappable history for
+review; neither a missing file nor a failed import deletes canonical discussion.
+[Implementation and verification](evidence/pro11_cloud_import_20261016/README.md).
+
+Library snapshots check staged import progress against queued materialization;
+if part of the local history is not represented, they fail visibly with a reopen
+instruction instead of exporting an incomplete discussion. Active editor snapshots
+include the complete eligible source preview. This check changes no file format
+and performs no network request or journal mutation.
+
+
+First-publication comment handoff keeps bundle version 2, portable comments schema
+1 and outgoing journal schema 2. Optional device-only `localDraftImports` records
+one-time source/member/author draft transfers; `localDraftConflicts` retains only
+that author's conflicting text for the existing saved-edits review. Neither enters
+portable discussion. Original local comments remain the recovery source. A library
+export/copy also refuses eligible discussion not yet staged after publication;
+untrusted downloaded sidecars never replace canonical data. No music IDs, prepared
+audio or fingerprint policy changes. [Evidence](evidence/pro11_publication_handoff_20261016/README.md).
+
+Publication bundles now materialize the captured portable document into existing
+`meta.json.projectComments`, retaining bundle version 2 and comments schema 1.
+Capture excludes drafts/device metadata and does not mutate the working discussion.
+The normal exporter retains its existing clip-ID normalization and audio/compatibility
+handling. Empty discussion creates no annotation entry. An eligible local history
+can be packaged before the account has a canonical cache binding; a partially
+materialized headless import cannot supply a misleading prefix. Annotation read or
+recovery failures omit that payload with a notice, preserving original files and
+canonical work; omission never deletes cloud comments. Standalone export/copy keeps
+its stricter incomplete-history guard. Existing publication intents retain their
+original checksummed bundle on retry, independently of later comment changes.
+[Evidence](evidence/pro11_publication_bundles_20261016/README.md).
+
+
+Cache replacement preservation is verified across grouped and legacy downloads
+without changing file formats or storage. Re-downloading the same account/canonical
+project into a new directory retains its route view, journal, operation IDs, retry
+deadlines and device-only composers. In-place music commits/rollback/recovery touch
+only existing music/asset/editor-state paths; destination `comments.json`, recovery
+and temporary annotation files survive byte-for-byte. Incoming metadata/root
+sidecars, including absent/damaged/unsupported input, cannot overwrite canonical
+history or make downloaded data eligible for historical import. Only standalone
+fresh imports retain their existing independent portable discussion behavior.
+[Integrated and native evidence](evidence/pro11_cloud_replacement_20261016/README.md).
+
+
+PRO-11 version restoration (2026-10-16): music-version snapshots remain lightweight
+music JSON; posting comments creates no music version. Restore Copy adds the
+current readable discussion through the existing independent portable-copy helper,
+allocating fresh discussion/thread/message IDs with origin and historical attribution.
+Original anchors/context and resolved/deleted state survive; missing clips remain
+unavailable. Private drafts, canonical identity, queue/retry data and recovery files
+stay with the source. The copy detaches cloud/family bindings and is independently
+editable. Legacy bundle annotations cannot replace today's discussion. No schema,
+bundle version, version-manifest or music snapshot format change is introduced.
+[Evidence](evidence/pro11_version_restore_20261016/README.md).
+
+
+PRO-11 same-family cloud Frozen integration (2026-10-17): new member bundles retain
+existing canonical discussion/entity IDs and original anchors/context. Each inherited
+thread is labeled with its source member and `locationUnavailable: true`; a source
+local thread without a member label gains the verified source member ID. This is
+portable context only, with no `_device.localHistorySource`, drafts or queue data.
+Authenticated reads remain the sole authority for canonical binding/history.
+Pre-existing independently authored local Owner Frozen history retains its existing
+eligibility and imports through the same owner-only finite publication handoff.
+All members share the account/canonical journal, with distinct member drafts and
+request routes. No public format/version or cloud association policy changes.
+[Evidence](evidence/pro11_frozen_20261016/README.md).
+
+
+PRO-11 moderation client (2026-10-17) retains comments schema 1, outgoing schema 2
+and bundle version 2. Optional device view capabilities `canModerateComments`
+and `canDeleteThread` require the server capability and respective operation;
+absent legacy values are false. Whole-thread deletion freezes the existing
+`delete_thread` body with operation/thread UUIDs and `expected_thread_version`.
+It waits for previous outgoing work, preserves device-only composers and uses
+the existing retry/receipt journal. A sparse thread tombstone redacts all retained
+message bodies when merged into the view. Moderated reply carriers retain their
+original author/provenance; they cannot become new messages by the moderator.
+Single-message deletion keeps surviving replies and original anchors/context.
+These changes add no portable fields or canonical-association authority.
+[Evidence](evidence/pro11_moderation_20261017/README.md).
+
+
+PRO-11 assistance foundation (2026-10-17) derives a private immutable
+request from the chosen readable message and allowlisted original/current facts.
+It writes no project, comments, draft, outbox, bundle or chat fields. Version-zero
+posted work and imported attribution are valid input; a deleted selected message
+is not. A reply may retain a deleted-root marker without sending its deleted
+body. The existing audio/MIDI/split resolver supplies the actual current target,
+with explicit member-location eligibility. Neither request nor suggestion is
+portable annotation data; private conversation persistence remains later work.
+[Evidence](evidence/pro11_assistance_foundation_20261017/README.md).
+
+
+PRO-11 assistance UI (2026-10-17) adds no project/bundle/device field. Its single
+private result is memory-only and scoped to this opening; persistent private
+assistance history remains a later part of the AI milestone. Unknown source BPM
+(`sourceTempoBpm <= 0`) is omitted from assistance facts, including historical
+context, while the saved discussion stays unchanged. [Evidence](evidence/pro11_assistance_ui_20261017/README.md).
+
+
+PRO-11 private saved suggestions (2026-10-17): Saved assistance uses an empty schema-1 comment document with a private cache envelope in a dedicated directory outside every working project, canonical journal and member read view. Local scope uses account/project/discussion; verified cloud scope uses account/canonical identity/opened member. Only generated text, source IDs, language, request ID, time and a matching hash are saved. Limits are 32 entries / 256 KiB per namespace, with oldest-generation eviction. No project JSON, portable annotation or bundle field changes. Copies/imports/new discussion bindings start separate caches; same canonical/member replacement or personal-to-shared conversion retains its cache.
+[Verification and fixture boundaries](evidence/pro11_assistance_cache_20261017/README.md).
+
+PRO-11 Use suggestion (2026-10-17): Comment Use suggestion adds no persisted project/bundle field or assistance-cache entry shape. Accepted music mutations use existing Undo serialization and autosave/publication. Typed intent, executable previews, outcomes and private assistance text do not enter ordinary project chat or portable discussion.
+[Evidence](evidence/pro11_suggestion_v3_20261017/README.md).
+
+## PRO-11 translation and capture privacy
+
+Translation answers use separate account/discussion/member device-cache directories
+with the same bounded atomic store as saved suggestions. Optional capture events
+and Undo correlation links are device metadata only. Neither enters portable
+`meta.json.projectComments`, copies, publication snapshots or restored music.
+Comments schema 1 and bundle version 2 remain unchanged. Export retains safe public
+avatar references and omits expiring/authenticated snapshot photo URLs. Current
+cloud profile presentation remains outside comment documents/read caches.
+See [verification](evidence/pro11_translation_profiles_ingestion_20261017/README.md).

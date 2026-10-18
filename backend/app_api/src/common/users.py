@@ -359,6 +359,9 @@ def build_user_profile_from_claims(
         "telemetry_enabled_at": _normalize_optional_string(
             current.get("telemetry_enabled_at")
         ),
+        "comment_training_enabled": current.get("comment_training_enabled") is True,
+        "comment_training_consent_version": current.get("comment_training_consent_version"),
+        "comment_training_consent_at": _normalize_optional_string(current.get("comment_training_consent_at")),
         "locale_code": normalize_locale_code(current.get("locale_code")),
         "created_at": current.get("created_at") or now,
         "updated_at": now,
@@ -543,6 +546,13 @@ def apply_user_profile_patch(
         record["telemetry_enabled"] = telemetry_enabled
         if not telemetry_enabled:
             record["telemetry_enabled_at"] = None
+
+    if 'comment_training_enabled' in patch:
+        if type(patch['comment_training_enabled']) is not bool:
+            raise ValueError('Comment training consent must be a boolean.')
+        record['comment_training_enabled'] = patch['comment_training_enabled']
+        record['comment_training_consent_version'] = 1
+        record['comment_training_consent_at'] = now
 
     if "telemetry_enabled_at" in patch:
         record["telemetry_enabled_at"] = _normalize_iso_datetime(

@@ -151,6 +151,8 @@ class AiV3PlannerService implements AiV3Planner {
     this.resourceRefsEnabled = false,
     this.onDiagnostic,
     this.requestLifecycle,
+    this.requireCurrent,
+    this.abortTrigger,
     http.Client? httpClient,
   }) : assert(commandTypes.isNotEmpty),
        commandTypes = Set<String>.unmodifiable(commandTypes),
@@ -166,6 +168,11 @@ class AiV3PlannerService implements AiV3Planner {
   final AiV3PlannerDiagnosticCallback? onDiagnostic;
   final AiV3RequestLifecycle Function()? requestLifecycle;
   final http.Client _httpClient;
+  final void Function()? requireCurrent;
+  final Future<void>? abortTrigger;
+
+  /// Only the owner of a dedicated planner should close it.
+  void close() => _httpClient.close();
 
   void _emitDiagnostic(AiV3PlannerDiagnostic diagnostic) {
     try {
@@ -181,6 +188,7 @@ class AiV3PlannerService implements AiV3Planner {
     required String originalRequest,
     String? promptTraceId,
   }) async {
+    requireCurrent?.call();
     if (proxyApiBaseUrl.trim().isEmpty || authTokenProvider == null) {
       _emitDiagnostic(
         AiV3PlannerDiagnostic(
@@ -621,6 +629,24 @@ class AiV3PlannerService implements AiV3Planner {
     AiV3RequestLifecycle? lifecycle,
     required DateTime replayDeadline,
   }) async {
+    requireCurrent?.call();
+    if (abortTrigger != null) {
+      final request = http.AbortableRequest('POST', _proxyUri(), abortTrigger: abortTrigger)
+        ..followRedirects = false
+        ..headers.addAll({'Authorization': 'Bearer $token', 'Content-Type': 'application/json'})
+        ..body = encodedBody;
+      final incoming = await _httpClient.send(request).timeout(requestTimeout);
+      final bytes = <int>[];
+      await for (final chunk in incoming.stream.timeout(requestTimeout)) {
+        requireCurrent?.call();
+        if (bytes.length + chunk.length > 1024 * 1024) {
+          throw const AiV3PlannerException('v3_planner_response_limit');
+        }
+        bytes.addAll(chunk);
+      }
+      requireCurrent?.call();
+      return http.Response.bytes(bytes, incoming.statusCode, headers: incoming.headers);
+    }
     final requestId =
         (jsonDecode(encodedBody) as Map)['prompt_trace_id']?.toString() ?? '';
     var epoch = lifecycle?.suspensionEpoch() ?? 0;
@@ -693,7 +719,9 @@ class AiV3PlannerService implements AiV3Planner {
   Future<String?> _resolveProxyAuthToken(
     Future<String?> Function()? provider,
   ) async {
+    requireCurrent?.call();
     final token = (await provider?.call())?.trim() ?? '';
+    requireCurrent?.call();
     if (token.isNotEmpty) return token;
     return null;
   }

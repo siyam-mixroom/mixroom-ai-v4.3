@@ -13,6 +13,7 @@ except ModuleNotFoundError:  # pragma: no cover
     boto3 = None
 
 from . import config
+from .comment_capture_privacy import is_comment_capture_key
 
 _SAFE_RE = re.compile(r"[^a-zA-Z0-9._-]+")
 MULTIPART_THRESHOLD = 25_000_000
@@ -66,7 +67,7 @@ def _manifest_checksum(media_manifest: list[dict[str, Any]]) -> str:
 
 def _validate_bundle_privacy(value: Any, *, key: str = "") -> None:
     normalized_key = key.strip().lower()
-    if normalized_key in _FORBIDDEN_KEYS or "filepath" in normalized_key:
+    if is_comment_capture_key(key) or normalized_key in _FORBIDDEN_KEYS or "filepath" in normalized_key:
         raise ValueError("Uploaded bundle contains a forbidden identifier field.")
     if isinstance(value, dict):
         for child_key, child in value.items():

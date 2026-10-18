@@ -11,6 +11,11 @@ Update trigger: Revisit this record when the planner boundary, context model,
 PlanV3 schema, command-handler ownership, retrieval limit, execution semantics,
 or V3 evaluation gates change.
 
+PRO-11 local comments temporarily replace the normal composer when enabled
+and restore its draft when disabled. Comment posting does not submit V3 requests.
+The existing planner/executor contract remains applicable; comment assistance
+is a later implementation milestone.
+
 ## Purpose
 
 This is the canonical architecture and delivery plan for Mixroom AI V3. It
@@ -755,3 +760,35 @@ The shared-family increment changes existing editor cloud actions, not the V3 pl
 PRO-166 review: library scans now exclude unavailable roots before constructing
 context and runtime lookup indexes. The planner boundary, V3 context/schema,
 resource identities and transaction contract remain unchanged.
+
+PRO-11 read-client review (2026-10-16): the editor now reads account-bound cloud
+comment snapshots behind a default-off flag. This adds no V3 command, planner
+context, retrieval or music transaction behavior. AI comment handoff remains a
+later milestone; the existing AI boundaries and capability claims still apply.
+
+PRO-11 root-posting review (2026-10-16): durable comment creation and app-resume
+outgoing retry add no V3 command, context, retrieval or native action. AI handoff
+remains deferred; the existing planner/capability contracts continue to apply.
+
+
+PRO-11 assistance foundation (2026-10-17) keeps text-only comment
+suggestions outside V3 planning/execution. The existing proxy hosts a separate
+bounded contract/handler with shared native auth, configured provider and usage
+accounting. No tools, conversation-store access or source mutation are added;
+protected chat/V3 resource blocks stay byte-identical. Explicit application is a
+later V3 action with its existing validation and Undo boundaries.
+[Evidence](../evidence/pro11_assistance_foundation_20261017/README.md).
+
+
+PRO-11 assistance UI (2026-10-17) implements the waveform-to-private-suggestion
+flow without entering V3 or changing its resource/command contract. The editor
+supplies only the chosen comment's allowlisted context; the view owns cancellation
+and keyboard focus. Device-persistent assistance history and explicit application
+remain separate work. [Evidence](../evidence/pro11_assistance_ui_20261017/README.md).
+
+
+PRO-11 private saved suggestions (2026-10-17): Private suggestion retention reuses existing atomic storage in isolated annotation-device directories. This keeps optional cache corruption/capacity independent of human discussion, queues and drafts. Request lifetime continues using the existing strict fingerprint; a versioned semantic cache key supports unchanged context across saves/restarts. Cached results remain plain private text with no V3 authority.
+[Verification and fixture boundaries](evidence/pro11_assistance_cache_20261017/README.md).
+
+PRO-11 Use suggestion (2026-10-17): Comment suggestions now enter V3 only through a per-attempt private preparation fork. Explicit preview/Apply uses the shared transactional executor; no second executor, normal-chat handoff, legacy fallback or durable executable plan is introduced.
+[Evidence](../evidence/pro11_suggestion_v3_20261017/README.md).

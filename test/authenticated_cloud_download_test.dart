@@ -69,6 +69,8 @@ void main() {
   }) => CloudProjectService(
     httpClient: client,
     authenticatedDownloadsEnabled: true,
+    viewerDownloadsEnabled: false,
+    editorOpeningEnabled: false,
     downloadGatewayUrl: gateway,
   ).downloadBundle(auth: account ?? auth, project: downloadProject(project));
   for (final role in ['viewer', 'editor', 'owner', 'none']) {
@@ -87,6 +89,7 @@ void main() {
         httpClient: client,
         authenticatedDownloadsEnabled: true,
         viewerDownloadsEnabled: true,
+        editorOpeningEnabled: false,
         downloadGatewayUrl: 'https://gateway.test',
       );
       if (role == 'viewer') {

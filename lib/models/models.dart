@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'package:mixroom/models/project_comment_clip_source.dart';
 import 'package:flutter/material.dart';
 
 const double kDefaultGainUi = 2.0;
@@ -143,6 +144,7 @@ class AudioTrack {
   int rowId; // stable JUCE row identifier
   int engineClipId; // stable JUCE clip slot identifier
   String clipId; // stable Mixroom clip identifier
+  ProjectCommentClipSource? commentSource; // optional split-source identity
   String label; // UI name (renameable, non-unique)
   ClipKind clipKind;
   String instrumentId; // non-empty only for MIDI/instrument clips
@@ -185,6 +187,7 @@ class AudioTrack {
     this.rowId = -1,
     this.engineClipId = -1,
     String? clipId,
+    this.commentSource,
     required this.label,
     this.clipKind = ClipKind.audio,
     this.instrumentId = '',
@@ -236,6 +239,7 @@ class AudioTrack {
     int rowId = -1,
     int engineClipId = -1,
     String? clipId,
+    ProjectCommentClipSource? commentSource,
     required String label,
     ClipKind clipKind = ClipKind.audio,
     String instrumentId = '',
@@ -279,6 +283,7 @@ class AudioTrack {
       rowId: rowId,
       engineClipId: engineClipId,
       clipId: clipId,
+      commentSource: commentSource,
       label: label,
       clipKind: clipKind,
       instrumentId: instrumentId,
@@ -681,6 +686,7 @@ extension AudioTrackSerialization on AudioTrack {
       "rowIndex": rowIndex,
       "rowId": rowId,
       "clipId": clipId,
+      if (commentSource != null) "commentSource": commentSource!.toJson(),
       "automation": volumeAutomation.map((e) => e.toJson()).toList(),
       "instrumentId": instrumentId,
       if (instrumentId.trim().isNotEmpty)

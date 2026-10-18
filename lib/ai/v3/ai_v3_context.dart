@@ -76,6 +76,7 @@ class AiV3CoreContextBuilder {
     Map<String, dynamic>? pendingPlan,
     String requestMode = 'new_request',
     String? modificationRequest,
+    Map<String, dynamic>? commentAssistance,
   }) {
     final rawRows = validationState['rows'];
     final rawClips = validationState['clips'];
@@ -509,6 +510,7 @@ class AiV3CoreContextBuilder {
       'state_digest': computedDigest,
       'original_request': userRequest,
       'request_mode': requestMode,
+      if (commentAssistance != null) 'comment_assistance': commentAssistance,
       if (requestMode == 'modify_pending_plan')
         'modification_request': modificationRequest!.trim(),
       'project': <String, dynamic>{

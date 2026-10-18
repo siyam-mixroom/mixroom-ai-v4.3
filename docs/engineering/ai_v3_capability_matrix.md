@@ -10,6 +10,10 @@ This page explains its architecture, capability matrix, evidence level, and V3
 migration implications. Updating a V1 action, mix engine, model route, V3 command,
 or capability claim requires updating both files.
 
+PRO-11’s local comments increment adds no AI command or capability. It preserves
+the normal AI draft while Comments is enabled. Ask AI, translation and applying
+suggestions remain pending and are not claimed by this inventory.
+
 ## Audit boundary and evidence rules
 
 This inventory is deliberately scoped to the **DAW project-chat AI and its
@@ -403,3 +407,34 @@ PRO-166 catalog behavior: unavailable sample roots contribute no advertised asse
 or role aliases. Healthy assets and instruments remain available, including when
 every sample root fails. This changes resource availability handling, not the
 command inventory or capability identifiers.
+
+PRO-11 read-client review (2026-10-16): the editor now reads account-bound cloud
+comment snapshots behind a default-off flag. This adds no V3 command, planner
+context, retrieval or music transaction behavior. AI comment handoff remains a
+later milestone; the existing AI boundaries and capability claims still apply.
+
+PRO-11 root-posting review (2026-10-16): durable comment creation and app-resume
+outgoing retry add no V3 command, context, retrieval or native action. AI handoff
+remains deferred; the existing planner/capability contracts continue to apply.
+
+
+PRO-11 assistance foundation review (2026-10-17): `comment-assistance`
+returns private text suggestions, using existing AI allowance. This is not a new
+V3 command, PlanV3 output or executable capability; it cannot run music edits for
+any role. The waveform UI and permission-safe explicit V3 application remain
+pending. Existing capability status and native transaction boundaries stand.
+[Evidence](evidence/pro11_assistance_foundation_20261017/README.md).
+
+
+PRO-11 assistance UI (2026-10-17) exposes private text suggestions from comment
+waveform actions. It calls the separate assistance service, with no V3 command
+or automatic resolution/posting. Explicit suggestion application and its
+permission/current-state/Undo checks remain the following increment.
+[Acceptance](evidence/pro11_assistance_ui_20261017/README.md).
+
+
+PRO-11 private saved suggestions (2026-10-17): The private assistance view now restores the latest matching suggestion per message/language from bounded device storage. Restoring a saved answer performs no provider call, usage reservation, V3 planning/execution or music mutation. Stale answers require Ask again. Follow-up chat and explicit Use suggestion remain separate increments.
+[Verification and fixture boundaries](evidence/pro11_assistance_cache_20261017/README.md).
+
+PRO-11 Use suggestion (2026-10-17): Comment Use suggestion is available to source-writable projects through existing V3 capabilities. Every plan requires private confirmation; readable Viewers keep text assistance and existing access/copy actions. Missing comment targets cannot borrow the current selection. Unsupported/clarification results do not execute.
+[Evidence](evidence/pro11_suggestion_v3_20261017/README.md).

@@ -179,6 +179,22 @@ class _FakeRepo:
 
 
 class NativeAuthFlowTests(unittest.TestCase):
+    def test_display_name_update_preserves_comment_training_consent(self) -> None:
+        for enabled in (True, False):
+            with self.subTest(enabled=enabled):
+                repo = _FakeRepo()
+                repo.put_auth_account({"user_id": "qa-user", "email": "qa@example.invalid",
+                                       "email_lc": "qa@example.invalid",
+                                       "auth_provider": "email", "email_verified": True})
+                consent = {"comment_training_enabled": enabled,
+                           "comment_training_consent_version": 1,
+                           "comment_training_consent_at": "2026-10-17T00:00:00Z"}
+                repo.upsert_user_profile({"user_id": "qa-user", "display_name": "Before", **consent})
+                native_auth.update_account_display_name(repo, user_id="qa-user", display_name="After")
+                profile = repo.get_user_profile("qa-user")
+                self.assertEqual(profile["display_name"], "After")
+                self.assertEqual({key: profile.get(key) for key in consent}, consent)
+
     def test_email_signup_rejects_weak_password(self) -> None:
         repo = _FakeRepo()
 

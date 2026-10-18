@@ -2,7 +2,7 @@
 
 Owner: Engineering  
 Status: Draft  
-Last reviewed: 2026-10-12
+Last reviewed: 2026-10-18
 Update trigger: Update this when platform support, SDK requirements, plugin
 behavior, audio routing, permissions, file access, or store requirements change.
 
@@ -20,6 +20,15 @@ it factual and tied to current code or release requirements.
 - App Store Connect requires the iOS 26 SDK for uploads starting 2026-04-28.
 - Photo library permission text exists for user-initiated export/save flows in
   `ios/Runner/Info.plist`.
+- Full-editor acceptance on iPhone 16 Pro and iPad Pro 11 M4 / iOS 18.6
+  simulators stops before project loading with `input_open`. The native probe
+  reports one AVAudioSession input channel but no input route and zero active
+  JUCE input channels. The native plugin/engine/Podfile are unchanged from the
+  pre-comments source; strict validation remains in place. Native comments
+  widget suites pass independently and do not establish DAW/audio acceptance.
+  The current FFmpeg simulator dependency also requires the existing x86/Rosetta
+  route; iOS 26 arm64 simulator support is not established by these checks.
+  [Exact diagnostics and boundaries](evidence/pro11_complete_acceptance_20261017/README.md).
 
 ## Android
 
@@ -52,6 +61,10 @@ it factual and tied to current code or release requirements.
 - The retained CocoaPods lockfile differences only update plugin spec checksums.
   Pod versions, media dependencies and JUCE archive selection are unchanged;
   the existing non-SPM plugin warnings remain build baseline findings.
+- PRO-11's retained SwiftPM resolution uses PostHog iOS 3.92.0 rather than the
+  base commit's 3.71.4. The real macOS journey and restored ordinary debug build
+  pass with that resolution; this does not change platform support or establish
+  physical-device acceptance. [Live evidence](evidence/pro11_live_acceptance_20261017/README.md).
 
 ## Windows
 

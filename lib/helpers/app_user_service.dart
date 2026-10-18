@@ -7,6 +7,8 @@ import 'package:mixroom/config/legal_config.dart';
 import 'package:mixroom/core/analytics/analytics_service.dart';
 import 'package:mixroom/core/crash_reporting/crash_reporting_service.dart';
 import 'package:mixroom/core/privacy/privacy_preferences.dart';
+import 'package:mixroom/core/privacy/comment_training_consent.dart';
+import 'package:mixroom/helpers/authenticated_cloud_download.dart';
 import 'package:mixroom/config/app_api_config.dart';
 import 'package:mixroom/helpers/auth_service.dart';
 import 'package:mixroom/models/app_user_models.dart';
@@ -428,6 +430,88 @@ class AppUserService extends ChangeNotifier {
     }
   }
 
+  Future<void> updateCommentTrainingPreference(bool enabled) async {
+    final auth = _auth;
+    if (auth == null ||
+        !auth.isSignedIn ||
+        !supportsRemoteProfileEdits ||
+        _isLoading) {
+      throw StateError('Comment training preference is unavailable.');
+    }
+    final operation = CloudDownloadOperation(auth);
+    _isLoading = true;
+    notifyListeners();
+    try {
+      if (!enabled) {
+        await CommentTrainingConsent.setEnabled(
+          false,
+          accountId: operation.accountId,
+        );
+      }
+      final response = await auth
+          .authorizedRequest((token) async {
+            operation.check();
+            final request =
+                http.AbortableRequest(
+                    'PATCH',
+                    _buildUri('/v1/users/me'),
+                    abortTrigger: operation.aborted,
+                  )
+                  ..followRedirects = false
+                  ..headers.addAll({
+                    'Authorization': 'Bearer $token',
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                  })
+                  ..body = jsonEncode({'comment_training_enabled': enabled});
+            final incoming = await _httpClient.send(request);
+            final bytes = <int>[];
+            await for (final chunk in incoming.stream) {
+              operation.check();
+              if (bytes.length + chunk.length > 64 * 1024) {
+                throw const FormatException('Profile response too large.');
+              }
+              bytes.addAll(chunk);
+            }
+            return http.Response.bytes(
+              bytes,
+              incoming.statusCode,
+              headers: incoming.headers,
+            );
+          })
+          .timeout(
+            Duration(seconds: AppApiConfig.requestTimeoutSeconds),
+            onTimeout: () {
+              operation.cancel();
+              throw TimeoutException('Preference update deferred.');
+            },
+          );
+      operation.check();
+      if (response.statusCode != 200) {
+        throw StateError('Comment training preference could not be updated.');
+      }
+      final profile = _parseProfileResponse(
+        response.body,
+        fallbackUser: auth.signedInUser!,
+      );
+      if (profile.userId != operation.accountId ||
+          profile.commentTrainingEnabled != enabled) {
+        throw StateError('Comment training preference was not confirmed.');
+      }
+      _current = profile;
+      await _writeCachedProfile(operation.accountId, profile);
+      operation.check();
+      await CommentTrainingConsent.setEnabled(
+        enabled,
+        accountId: operation.accountId,
+      );
+      _lastError = null;
+    } finally {
+      operation.dispose();
+      _isLoading = false;
+      notifyListeners();
+    }
+  }
   Future<void> updateTelemetryPreference({
     required bool telemetryEnabled,
   }) async {
@@ -1206,6 +1290,9 @@ class AppUserService extends ChangeNotifier {
   Future<void> _applyTelemetryPreferenceFromProfile(
     AppUserSnapshot? profile,
   ) async {
+    if (profile != null && !profile.commentTrainingEnabled) {
+      await CommentTrainingConsent.setEnabled(false, accountId: profile.userId);
+    }
     await _applyTelemetryPreference(
       enabled: profile?.telemetryEnabled ?? true,
     );

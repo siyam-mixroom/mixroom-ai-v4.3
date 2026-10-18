@@ -5,12 +5,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mixroom/config/app_api_config.dart';
 import 'package:mixroom/helpers/cloud_project_service.dart';
 import 'package:mixroom/helpers/daw_project_access.dart';
+import 'package:mixroom/helpers/project_comments_service.dart';
 import 'package:mixroom/screens/projects.dart';
 
 void main() {
   test('ordinary builds include the complete sharing configuration', () {
     final flags = {
       'CLOUD_PROJECTS_ENABLED': AppApiConfig.cloudProjectsEnabled,
+      'CLOUD_PROJECT_COMMENTS_ENABLED':
+          AppApiConfig.cloudProjectCommentsEnabled,
       'CLOUD_PROJECT_AUTHENTICATED_DOWNLOADS_ENABLED':
           AppApiConfig.authenticatedCloudDownloadsEnabled,
       'CLOUD_PROJECT_VIEW_MODE_ENABLED': cloudProjectViewModeEnabled,
@@ -81,6 +84,18 @@ void main() {
     );
     final service = CloudProjectService();
     addTearDown(service.close);
+    final comments = ProjectCommentsService();
+    addTearDown(comments.close);
+    for (final enabled in [
+      comments.enabled,
+      comments.createThreadsEnabled,
+      comments.repliesEnabled,
+      comments.resolutionEnabled,
+      comments.messageChangesEnabled,
+      comments.historyImportsEnabled,
+    ]) {
+      expect(enabled, AppApiConfig.cloudProjectCommentsEnabled);
+    }
     expect(
       service.authenticatedDownloadsEnabled,
       AppApiConfig.authenticatedCloudDownloadsEnabled,

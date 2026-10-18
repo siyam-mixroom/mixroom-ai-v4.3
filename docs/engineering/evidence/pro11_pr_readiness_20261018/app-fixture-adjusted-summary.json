@@ -1,0 +1,12 @@
+{
+  "run": 890,
+  "failures": [],
+  "errors": [],
+  "skips": [],
+  "test_only_in_memory_fixture_adjustment": {
+    "test": "test_toss_same_plan_legacy_one_time_renewal_starts_billing_checkout",
+    "expired_at": "2026-06-21T00:00:00+00:00",
+    "replacement": "2026-11-16T20:26:51.412971+00:00"
+  },
+  "repository_source_modified": false
+}

@@ -471,6 +471,75 @@ Resources:
             Path: /v1/llm/conversation-events
             Method: POST
 
+  CommentAssistanceFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: handlers/api_comment_assistance.handler
+      Environment:
+        Variables:
+          LLM_UPSTREAM_NETWORK_RETRY_ATTEMPTS: "1"
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - ssm:GetParameter
+              Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/mixroom/*
+            - Effect: Allow
+              Action:
+                - kms:Decrypt
+              Resource: "*"
+              Condition:
+                StringEquals:
+                  kms:ViaService: !Sub ssm.${AWS::Region}.amazonaws.com
+                  kms:CallerAccount: !Ref AWS::AccountId
+        - !If
+          - HasOpenAiApiKeySecretArn
+          - Statement:
+              - Effect: Allow
+                Action:
+                  - secretsmanager:GetSecretValue
+                Resource: !Ref OpenAiApiKeySecretArn
+          - !Ref AWS::NoValue
+        - !If
+          - HasAppAuthSecretArn
+          - Statement:
+              - Effect: Allow
+                Action:
+                  - secretsmanager:GetSecretValue
+                Resource: !Ref AppAuthSecretArn
+          - !Ref AWS::NoValue
+        - DynamoDBCrudPolicy:
+            TableName: !Ref AiUsageMetricsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref AiUsageEventsTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref AiPromptLimitSettingsTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref EntitlementsTableName
+        - !If
+          - HasCollaborationTableName
+          - Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:Query
+                Resource:
+                  - !Sub arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${CollaborationTableName}
+                  - !Sub arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${CollaborationTableName}/index/*
+          - !Ref AWS::NoValue
+        - DynamoDBReadPolicy:
+            TableName: !Ref AuthAccountsTableName
+        - DynamoDBCrudPolicy:
+            TableName: !Ref AuthSessionsTableName
+      Events:
+        CommentAssistance:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref LlmApi
+            Path: /v1/llm/comment-assistance
+            Method: POST
+
   V3LongRestApi:
     Type: AWS::Serverless::Api
     Properties:

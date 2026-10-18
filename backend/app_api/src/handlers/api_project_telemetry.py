@@ -7,6 +7,8 @@ from common.events import RequestBodyError, parse_json_body
 from common.project_telemetry_repository import ProjectTelemetryRepository
 from common.rate_limits import RequestRateLimiter, client_ip_from_event
 from common.repository import BillingRepository
+from common.comment_capture_privacy import redact_comment_capture_data
+from common.project_comment_capture import MAX_BYTES, validate_capture
 
 repo = ProjectTelemetryRepository()
 user_repo = BillingRepository()
@@ -39,7 +41,7 @@ def _rate_limited_response(retry_after_seconds: int) -> Dict[str, Any]:
 
 
 def _sanitize_project_json(project_json: Dict[str, Any], *, include_chat: bool) -> Dict[str, Any]:
-    sanitized = dict(project_json)
+    sanitized = redact_comment_capture_data(project_json)
     if not include_chat:
         sanitized.pop("assistantChat", None)
     return sanitized
@@ -108,12 +110,12 @@ def _submit_project_telemetry(event: Dict[str, Any]) -> Dict[str, Any]:
         "telemetry_enabled": telemetry_enabled is not False,
         "includes_assistant_chat": include_chat,
         "user_id": user_id,
-        "client_context": body.get("client_context")
+        "client_context": redact_comment_capture_data(body.get("client_context"))
         if isinstance(body.get("client_context"), dict)
         else {},
         "project_id": project_id,
         "project_name": body.get("project_name"),
-        "project_snapshot": body.get("project_snapshot")
+        "project_snapshot": redact_comment_capture_data(body.get("project_snapshot"))
         if isinstance(body.get("project_snapshot"), dict)
         else {},
         "project_json": sanitized_project_json,
@@ -138,6 +140,37 @@ def _submit_project_telemetry(event: Dict[str, Any]) -> Dict[str, Any]:
 def handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
     path = _path(event)
     method = _method(event)
+
+    if method == 'POST' and path.endswith('/v1/telemetry/comment-events'):
+        claims = extract_claims_from_event(event)
+        user_id = str(claims.get('sub') or '').strip()
+        if not user_id:
+            return unauthorized()
+        if not repo.is_configured:
+            return json_response(503, {'code': 'CAPTURE_UNAVAILABLE'})
+        decision = rate_limiter.enforce(scope_key=f'comment_capture:user:{user_id}',
+            limit=240, window_seconds=3600, block_seconds=60)
+        if not decision.allowed:
+            return _rate_limited_response(decision.retry_after_seconds)
+        try:
+            captured = validate_capture(parse_json_body(event, max_bytes=MAX_BYTES))
+        except RequestBodyError as exc:
+            return json_response(exc.status_code, {'code': 'INVALID_CAPTURE'})
+        except ValueError:
+            return json_response(400, {'code': 'INVALID_CAPTURE'})
+        # Current server author preference wins over queued client consent.
+        profile = user_repo.get_user_profile(user_id, consistent_read=True) or {}
+        if (not profile or profile.get('user_id') != user_id or profile.get('telemetry_enabled') is False
+                or profile.get('comment_training_enabled') is not True
+                or profile.get('profile_status', 'active') != 'active'):
+            return json_response(202, {'event_id': captured['event_id'], 'accepted': False, 'discarded': True})
+        try:
+            accepted = repo.store_comment_event(user_id=user_id, event=captured)
+        except ValueError:
+            return json_response(409, {'code': 'CAPTURE_IDENTITY_REUSED'})
+        except Exception:
+            return json_response(503, {'code': 'CAPTURE_UNAVAILABLE'})
+        return json_response(202, {'event_id': captured['event_id'], 'accepted': accepted, 'discarded': not accepted})
 
     if method == "POST" and path.endswith("/v1/telemetry/project-snapshots"):
         return _submit_project_telemetry(event)

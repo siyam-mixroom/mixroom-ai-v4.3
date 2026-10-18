@@ -13,6 +13,8 @@ import 'package:mixroom/helpers/daw_project_access.dart';
 import 'package:mixroom/helpers/project_bundle_limits.dart';
 import 'package:mixroom/helpers/project_file_operations.dart';
 import 'package:mixroom/helpers/project_manager.dart';
+import 'package:mixroom/helpers/project_comments_portability.dart';
+import 'package:mixroom/helpers/project_comments_cloud_portability.dart';
 import 'package:mixroom/helpers/project_compatibility_service.dart';
 import 'package:mixroom/helpers/shared_cloud_cache_paths.dart';
 import 'package:mixroom/helpers/shared_cloud_cache_store.dart';
@@ -202,6 +204,8 @@ class SharedCloudDraftRecovery {
     required String accountId,
     required int maxProjects,
     required void Function() requireCurrent,
+    ProjectCommentsPortableSnapshot? commentsSnapshot,
+    CloudDownloadOperation? commentsOperation,
   }) async {
     requireCurrent();
     final descriptor = decodeProjectLibraryMetadata(
@@ -225,8 +229,13 @@ class SharedCloudDraftRecovery {
     if (!await ProjectManager.canCreateNew(maxProjects: maxProjects)) {
       throw StateError('Your local project limit has been reached.');
     }
+    if (commentsSnapshot == null && commentsOperation != null) {
+      commentsSnapshot = await cachedCloudCommentsPortableSnapshot(source: snapshot,
+        library: await ProjectManager.libraryDirectory(), project: await ProjectManager.readProjectJson(snapshot),
+        operation: commentsOperation, context: record.context(commentsOperation.auth));
+    }
     // Duplication strips managed-source metadata and history without touching it.
-    final copy = await ProjectManager.duplicateProject(snapshot);
+    final copy = await ProjectManager.duplicateProject(snapshot, commentsSnapshot: commentsSnapshot);
     try {
       requireCurrent();
       final descriptorCopy = File(p.join(copy.path, '.draft.json'));
@@ -255,6 +264,7 @@ class SharedCloudDraftRecovery {
     required SharedCloudCacheStore store,
     required int maxProjects,
     required void Function() requireCurrent,
+    CloudDownloadOperation? commentsOperation,
   }) async {
     final release = await CloudProjectOperations.acquire(
       record.verified.accountId,
@@ -295,6 +305,9 @@ class SharedCloudDraftRecovery {
       final stage = await ProjectManager.duplicateProject(
         snapshot,
         destinationRoot: Directory(p.join(operation.path, 'candidate')),
+        commentsSnapshot: commentsOperation == null ? null : await cachedCloudCommentsPortableSnapshot(
+          source: snapshot, library: await ProjectManager.libraryDirectory(), project: await ProjectManager.readProjectJson(snapshot),
+          operation: commentsOperation, context: record.context(commentsOperation.auth)),
       );
       await File(p.join(stage.path, '.draft.json')).delete();
       final copyJson = await ProjectManager.readProjectJson(stage);

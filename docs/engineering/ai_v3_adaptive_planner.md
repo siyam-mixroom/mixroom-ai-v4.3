@@ -20,6 +20,10 @@ command variant, or semantic retry. See the
 [ADR amendment](adr/0002-ai-v3-architecture.md#retained-session-suspension-amendment-2026-10-16-pro-167)
 and [regression evidence](pro167_audio_recovery_comparison.md).
 
+PRO-11 local comments add a separate composer and draft store. They do not enter
+planning or alter the immutable V3 snapshot. Existing planner guidance and gates
+remain applicable until the separate comment-assistance increment.
+
 ## Objective and evidence
 
 V3 must preserve one model's understanding of the original request without
@@ -832,3 +836,42 @@ PRO-166 baseline review: the existing editor library builder contains filesystem
 failures per root and retries incomplete scans on the next request. This is a
 client reliability correction; it does not introduce adaptive planning, retrieval,
 background indexing or a new continuation protocol.
+
+PRO-11 read-client review (2026-10-16): the editor now reads account-bound cloud
+comment snapshots behind a default-off flag. This adds no V3 command, planner
+context, retrieval or music transaction behavior. AI comment handoff remains a
+later milestone; the existing AI boundaries and capability claims still apply.
+
+PRO-11 root-posting review (2026-10-16): durable comment creation and app-resume
+outgoing retry add no V3 command, context, retrieval or native action. AI handoff
+remains deferred; the existing planner/capability contracts continue to apply.
+
+
+PRO-11 assistance foundation review (2026-10-17): the separate text-only
+request includes a chosen message, immutable historical context and a bounded
+resolved current target. It does not enter planner continuation, retrieval,
+transaction or project-chat persistence. Missing/inaccessible targets remain
+unavailable, without using the selected clip. Later explicit application must
+re-resolve permissions/state through the existing V3 pipeline; returned text
+itself is never a plan. [Evidence](evidence/pro11_assistance_foundation_20261017/README.md).
+
+
+PRO-11 assistance UI (2026-10-17) keeps the chosen source/current-target context
+outside planner submission and normal project-chat persistence. The private view
+reuses existing chat surfaces, cancels stale work, and preserves the timeline
+tool and composers. Unknown source tempo is excluded rather than treated as a
+measured BPM. Application still requires a separate explicit V3 handoff.
+[Acceptance](evidence/pro11_assistance_ui_20261017/README.md).
+
+
+PRO-11 private saved suggestions (2026-10-17): Saved comment assistance is a text-only UI cache and does not enter planner history or executable output. Persistent matching ignores only the current opening JSON digest and saved/unsaved flag, while retaining original provenance, source/root versions, target facts, tempo/meter, supplied revision and language. The existing strict request-lifetime fingerprint is unchanged. No automatic generation occurs on restart, stale context or cache read failure.
+[Verification and fixture boundaries](evidence/pro11_assistance_cache_20261017/README.md).
+
+PRO-11 Use suggestion (2026-10-17): The private V3 fork uses contract 6 unchanged,
+with bounded typed comment/source/location data inside core context and the accepted
+suggestion as planning intent. Current clip IDs resolve inherited split anchors;
+request target selection never borrows UI selection or replaces live playhead facts.
+Every executable result requires a local preview/Apply confirmation. Apply reuses the
+prepared bundle and normal verification/rollback/Undo; clarification and unsupported
+results stay private and cannot execute. No legacy fallback or normal chat mutation.
+[Evidence](evidence/pro11_suggestion_v3_20261017/README.md).

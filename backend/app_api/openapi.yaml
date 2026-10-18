@@ -10,6 +10,156 @@ info:
 servers:
   - url: https://api.mixroom.ai
 paths:
+  /v1/telemetry/comment-events:
+    post:
+      summary: Deliver one optional, author-scoped comment training event
+      description: >-
+        Schema 1, maximum 64 KiB. Requires explicit device consent and the current
+        authenticated author's comment_training_enabled and telemetry_enabled
+        preferences. Default off. Other authors' text, imported historical text,
+        private suggestions, drafts, photos and audio are excluded. Events use
+        deterministic per-author/event object keys; retries are idempotent.
+        Project/discussion references are client-reported context, never access grants.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [schema_version, capture_consent, event]
+              properties:
+                schema_version:
+                  type: integer
+                  enum: [1]
+                capture_consent:
+                  type: boolean
+                  enum: [true]
+                event:
+                  type: object
+                  description: Strict versioned event defined in common/project_comment_capture.py. Own authored text is permitted only for creation, reply and edit events. AI/apply/Undo events carry correlation IDs and factual context.
+      responses:
+        '202':
+          description: Accepted idempotently, or explicitly discarded by current privacy/deletion policy; response includes event_id and accepted/discarded flags.
+        '400':
+          description: Invalid, sensitive or unsupported event.
+        '401':
+          description: Authentication required.
+        '409':
+          description: Event identity reused with different content.
+        '413':
+          description: Request exceeds its bound.
+        '429':
+          description: Delivery is rate limited; retry independently of commenting.
+        '503':
+          description: Capture unavailable; retain the queued event.
+  /v1/cloud-projects/{project_id}/comments:
+    get:
+      summary: Read a bounded, revision-bound page of project comments
+      description: >-
+        Disabled unless CloudProjectCommentsEnabled is explicitly activated.
+        The server derives the canonical discussion from current project access.
+        Owners, shared Viewers/Editors and read-authorized workspace members can
+        read and post independently of music-write permission. Authenticated View
+        links use the existing X-Mixroom-Share-Token header. Entries may split a
+        thread across pages; assemble every page at one revision before installing
+        a snapshot. Restart on COMMENT_SNAPSHOT_CHANGED or COMMENT_ACCESS_CHANGED.
+        Optional author_profiles supplies current name/photo/access presentation only;
+        it is not portable discussion data or permission authority. Offline readers
+        use historical snapshots without asserting a current role.
+        A thread's root message precedes replies; replies follow server commit
+        order, independently of client creation time or UUID order.
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: project_id
+          required: true
+          schema: {type: string, maxLength: 256}
+        - in: header
+          name: X-Mixroom-Share-Token
+          schema: {type: string}
+        - in: query
+          name: limit
+          description: Maximum storage entries examined, not a thread count.
+          schema: {type: integer, minimum: 1, maximum: 100, default: 50}
+        - in: query
+          name: cursor
+          description: Signed 15-minute cursor bound to actor, session, member, access and revision.
+          schema: {type: string, maxLength: 8192}
+      responses:
+        '200':
+          description: Authorized snapshot page; empty documents have revision zero and require no write.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProjectCommentSnapshotPage'}
+        '400': {description: Invalid query or cursor}
+        '401': {description: Current app account/session required}
+        '403': {description: Project comment access lost}
+        '404': {description: Project or discussion deleted/unavailable}
+        '409': {description: Revision or access changed; restart the complete snapshot read}
+        '429': {description: Retry after the Retry-After interval}
+        '503': {description: Comments disabled, unavailable, or saved state requires review}
+  /v1/cloud-projects/{project_id}/comments/operations:
+    post:
+      summary: Mutate comments with version checks and a durable retry receipt
+      description: >-
+        Supports create_thread, add_reply, set_resolved, edit_message,
+        delete_message, delete_thread, import_thread and import_reply. Each transaction checks
+        current project/account/session/access and atomically updates the affected
+        entities, document revision and operation acknowledgement. Replies require
+        an open, undeleted parent and do not advance its status version. Resolution
+        requires expected_thread_version; all current commenters can resolve/reopen.
+        A same-state resolution preserves attribution/version and records a receipt.
+        Edits/deletions require expected_message_version and affect only that
+        message; edits require verified authorship, deletion permits authorized
+        moderation. Deleting the last surviving message also tombstones the
+        empty thread. Explicit thread deletion requires moderation and
+        expected_thread_version. Deleted bodies are suppressed in snapshots and
+        old receipt recovery.
+        Historical imports require the actual project owner, a source document UUID,
+        one bounded historical message, and thread metadata only for import_thread.
+        Imported references never establish verified authorship or account authority.
+        Import appends absent IDs only. Import replies require a matching imported
+        parent/source document; resolved history accepts them, deleted parents reject them.
+        Both requested-member and actual thread-member access are required.
+        The server supplies author identity, verified display
+        summary, member reference and server time. Anchors/original musical facts
+        are caller observations, not permission authority. On an uncertain outcome,
+        retry the exact operation UUID and payload; altered payload under the same
+        actor/document/operation conflicts. Receipts never grant access after revocation.
+        No project music, grants, bundles, source revisions or quotas are written.
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: project_id
+          required: true
+          schema: {type: string, maxLength: 256}
+        - in: header
+          name: X-Mixroom-Share-Token
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ProjectCommentOperation'}
+      responses:
+        '200':
+          description: Original acknowledgement plus current affected entities; create/reply include parent and message, resolution includes thread metadata only. Repeat attempts do not duplicate work or reapply old resolution.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProjectCommentOperationReceipt'}
+        '400': {description: Invalid/unsupported operation, attribution override, anchor or context}
+        '401': {description: Current app account/session required}
+        '403': {description: Project comment access lost or expired}
+        '404': {description: Project, discussion or target thread unavailable}
+        '409': {description: Operation/entity ID conflict, stale thread version, resolved/deleted parent, or document capacity reached}
+        '413': {description: Request exceeds 64 KiB}
+        '429': {description: Retry after the Retry-After interval}
+        '503': {description: Disabled or uncertain/unavailable outcome; retain text and retry the same operation ID}
   /v1/contact:
     options:
       summary: CORS preflight for public contact and support form submissions
@@ -2507,6 +2657,331 @@ components:
               error:
                 type: string
   schemas:
+    ProjectCommentOperation:
+      oneOf:
+        - {$ref: '#/components/schemas/ProjectCommentCreateOperation'}
+        - {$ref: '#/components/schemas/ProjectCommentReplyOperation'}
+        - {$ref: '#/components/schemas/ProjectCommentResolutionOperation'}
+        - {$ref: '#/components/schemas/ProjectCommentEditOperation'}
+        - {$ref: '#/components/schemas/ProjectCommentMessageDeleteOperation'}
+        - {$ref: '#/components/schemas/ProjectCommentThreadDeleteOperation'}
+        - {$ref: '#/components/schemas/ProjectCommentThreadImportOperation'}
+        - {$ref: '#/components/schemas/ProjectCommentReplyImportOperation'}
+    ProjectCommentThreadImportOperation:
+      type: object
+      additionalProperties: false
+      description: Actual project owner only. Appends one historical root and metadata, never overwrites an existing ID. Target IDs use the existing lowercase UUID contract; source_document_id binds later imported replies to this history.
+      required: [operation_id, type, thread_id, message_id, source_document_id, historical_message, historical_thread, anchor, creation_context]
+      properties:
+        operation_id: {type: string, format: uuid, pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'}
+        type: {type: string, enum: [import_thread]}
+        thread_id: {type: string, format: uuid, pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'}
+        message_id: {type: string, format: uuid, pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'}
+        source_document_id: {type: string, format: uuid, pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'}
+        historical_message: {$ref: '#/components/schemas/ProjectCommentHistoricalMessage'}
+        historical_thread: {$ref: '#/components/schemas/ProjectCommentHistoricalThread'}
+        anchor: {$ref: '#/components/schemas/ProjectCommentAnchor'}
+        creation_context: {$ref: '#/components/schemas/ProjectCommentCreationContext'}
+    ProjectCommentReplyImportOperation:
+      type: object
+      additionalProperties: false
+      description: Actual project owner only. Appends one historical reply to an undeleted imported parent bound to the same source document; does not rewrite current parent status/version, including resolved history.
+      required: [operation_id, type, thread_id, message_id, source_document_id, historical_message]
+      properties:
+        operation_id: {type: string, format: uuid, pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'}
+        type: {type: string, enum: [import_reply]}
+        thread_id: {type: string, format: uuid, pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'}
+        message_id: {type: string, format: uuid, pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'}
+        source_document_id: {type: string, format: uuid, pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'}
+        historical_message: {$ref: '#/components/schemas/ProjectCommentHistoricalMessage'}
+    ProjectCommentHistoricalMessage:
+      type: object
+      additionalProperties: false
+      description: Unverified historical observations. The server stamps version 1, provenance imported, current importer/import time and current server creation time. Deleted input text is bounded but discarded before storage. No profile URL, credential, device state or authority field is accepted.
+      required: [authorRef, authorDisplaySnapshot, originalText, createdAtUtc]
+      oneOf:
+        - required: [deletedAtUtc]
+        - not: {required: [deletedAtUtc]}
+          properties:
+            originalText: {type: string, minLength: 1, maxLength: 4000}
+      properties:
+        authorRef: {type: string, minLength: 1, maxLength: 256, description: Historical identifier only; never an authenticated account binding.}
+        authorDisplaySnapshot:
+          type: object
+          additionalProperties: false
+          required: [displayName]
+          properties:
+            displayName: {type: string, maxLength: 256}
+            username: {type: string, maxLength: 256}
+        originalText: {type: string, maxLength: 4000, description: Also bounded to 16 KiB UTF-8; nonblank unless deletedAtUtc is supplied.}
+        originalLanguage: {type: string, minLength: 1, maxLength: 64}
+        createdAtUtc: {type: string, format: date-time}
+        editedAtUtc: {type: string, format: date-time}
+        deletedAtUtc: {type: string, format: date-time}
+        originMessageId: {type: string, minLength: 1, maxLength: 256}
+    ProjectCommentHistoricalThread:
+      type: object
+      additionalProperties: false
+      description: Root creator/time are derived from the historical message. Origin fields are labels only; actual member is server supplied. A deleted parent imports its root tombstone only and rejects later replies.
+      required: [status]
+      oneOf:
+        - required: [resolvedBy, resolvedAtUtc]
+          properties:
+            status: {type: string, enum: [resolved]}
+        - properties:
+            status: {type: string, enum: [open]}
+          not:
+            anyOf:
+              - required: [resolvedBy]
+              - required: [resolvedAtUtc]
+      properties:
+        status: {type: string, enum: [open, resolved]}
+        resolvedBy: {type: string, minLength: 1, maxLength: 256, description: Unverified historical resolver.}
+        resolvedAtUtc: {type: string, format: date-time}
+        deletedAtUtc: {type: string, format: date-time}
+        originDocumentId: {type: string, minLength: 1, maxLength: 256}
+        originThreadId: {type: string, minLength: 1, maxLength: 256}
+        originMemberRef: {type: string, minLength: 1, maxLength: 256}
+        locationUnavailable: {type: boolean, description: Historical context remains readable but cannot be located in this member. Does not grant access to another member.}
+    ProjectCommentEditOperation:
+      type: object
+      additionalProperties: false
+      description: Edit only the caller's server-verified message, including in a resolved thread. Preserves original creation/author/context. Omitted language preserves the known language; use und when unknown.
+      required: [operation_id, type, thread_id, message_id, expected_message_version, text]
+      properties:
+        operation_id: {type: string, format: uuid, pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'}
+        type: {type: string, enum: [edit_message]}
+        thread_id: {type: string, format: uuid, pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'}
+        message_id: {type: string, format: uuid, pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'}
+        expected_message_version: {type: integer, minimum: 1, maximum: 9007199254740991}
+        text: {type: string, minLength: 1, maxLength: 4000, description: Nonblank replacement text; also bounded to 16 KiB UTF-8.}
+        original_language: {type: string, minLength: 1, maxLength: 64, description: Optional language identifier without surrounding whitespace or control characters.}
+    ProjectCommentMessageDeleteOperation:
+      type: object
+      additionalProperties: false
+      description: Delete an own verified message or moderate another message. Clears its stored body and preserves IDs/version/attribution; deleting a root preserves replies and anchor.
+      required: [operation_id, type, thread_id, message_id, expected_message_version]
+      properties:
+        operation_id: {type: string, format: uuid, pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'}
+        type: {type: string, enum: [delete_message]}
+        thread_id: {type: string, format: uuid, pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'}
+        message_id: {type: string, format: uuid, pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'}
+        expected_message_version: {type: integer, minimum: 1, maximum: 9007199254740991}
+    ProjectCommentThreadDeleteOperation:
+      type: object
+      additionalProperties: false
+      description: Authorized moderators only. Tombstones the parent, blocks later fresh mutations and redacts child bodies on reads and receipt recovery without an unbounded transaction.
+      required: [operation_id, type, thread_id, expected_thread_version]
+      properties:
+        operation_id: {type: string, format: uuid, pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'}
+        type: {type: string, enum: [delete_thread]}
+        thread_id: {type: string, format: uuid, pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'}
+        expected_thread_version: {type: integer, minimum: 1, maximum: 9007199254740991}
+    ProjectCommentReplyOperation:
+      type: object
+      additionalProperties: false
+      required: [operation_id, type, thread_id, message_id, text]
+      properties:
+        operation_id: {type: string, format: uuid, pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'}
+        type: {type: string, enum: [add_reply]}
+        thread_id: {type: string, format: uuid, pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'}
+        message_id: {type: string, format: uuid, pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'}
+        text: {type: string, minLength: 1, maxLength: 4000, description: Nonblank original text; also bounded to 16 KiB UTF-8.}
+        original_language: {type: string, minLength: 1, maxLength: 64, description: Optional language identifier without surrounding whitespace or control characters.}
+        created_at_utc: {type: string, format: date-time, description: Original client creation time with timezone; does not determine reply order.}
+    ProjectCommentResolutionOperation:
+      type: object
+      additionalProperties: false
+      required: [operation_id, type, thread_id, expected_thread_version, resolved]
+      properties:
+        operation_id: {type: string, format: uuid, pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'}
+        type: {type: string, enum: [set_resolved]}
+        thread_id: {type: string, format: uuid, pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'}
+        expected_thread_version: {type: integer, minimum: 1, maximum: 9007199254740991}
+        resolved: {type: boolean, description: True resolves; false reopens. Actor and resolution time are server supplied.}
+    ProjectCommentCreateOperation:
+      type: object
+      additionalProperties: false
+      required: [operation_id, type, thread_id, message_id, text, anchor, creation_context]
+      properties:
+        operation_id: {type: string, format: uuid, pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'}
+        type: {type: string, enum: [create_thread]}
+        thread_id: {type: string, format: uuid, pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'}
+        message_id: {type: string, format: uuid, pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'}
+        text:
+          type: string
+          minLength: 1
+          maxLength: 4000
+          description: Nonblank original text, at most 4,000 Unicode scalars and 16 KiB UTF-8; never truncated.
+        original_language: {type: string, minLength: 1, maxLength: 64, description: Optional nonempty language identifier without surrounding whitespace or control characters; omit when unknown.}
+        created_at_utc: {type: string, format: date-time, description: Original client creation time with timezone; server time is recorded separately.}
+        anchor: {$ref: '#/components/schemas/ProjectCommentAnchor'}
+        creation_context: {$ref: '#/components/schemas/ProjectCommentCreationContext'}
+    ProjectCommentAnchor:
+      oneOf:
+        - type: object
+          required: [type, timeUs]
+          properties:
+            type: {type: string, enum: [timeline]}
+            timeUs: {type: integer, minimum: 0, maximum: 9007199254740991}
+            laneRef: {type: string, minLength: 1, maxLength: 256}
+        - type: object
+          required: [type, clipRef, sourcePosition]
+          properties:
+            type: {type: string, enum: [clip]}
+            clipRef: {type: string, minLength: 1, maxLength: 256}
+            sourcePosition:
+              oneOf:
+                - type: object
+                  required: [unit, value]
+                  properties:
+                    unit: {type: string, enum: [microseconds]}
+                    value: {type: integer, minimum: 0, maximum: 9007199254740991}
+                - type: object
+                  required: [unit, value]
+                  properties:
+                    unit: {type: string, enum: [beats]}
+                    value: {type: number, minimum: 0}
+    ProjectCommentCreationContext:
+      type: object
+      description: Immutable original context, bounded to 32 KiB UTF-8 and JSON depth 16; unknown v1 facts are preserved. Clip anchors require the same clipRef here. Timeline anchors require the same timeUs and laneRef here and no clipRef.
+      required: [timeUs, tempo, meterNumerator, meterDenominator, facts]
+      anyOf:
+        - required: [musicRevision]
+        - required: [musicDigest]
+      properties:
+        timeUs: {type: integer, minimum: 0, maximum: 9007199254740991}
+        tempo: {type: number, minimum: 0, exclusiveMinimum: true}
+        meterNumerator: {type: integer, minimum: 1, maximum: 9007199254740991}
+        meterDenominator: {type: integer, minimum: 1, maximum: 9007199254740991}
+        laneRef: {type: string, minLength: 1, maxLength: 256}
+        clipRef: {type: string, minLength: 1, maxLength: 256}
+        laneLabel: {type: string}
+        clipLabel: {type: string}
+        musicRevision: {type: string, minLength: 1, maxLength: 256}
+        musicDigest: {type: string, minLength: 1, maxLength: 256}
+        facts: {type: object, additionalProperties: true}
+    ProjectCommentThreadMetadata:
+      type: object
+      required: [id, memberRef, version, status, anchor, creationContext, creator, createdAtUtc]
+      properties:
+        id: {type: string, format: uuid}
+        memberRef: {type: string}
+        version: {type: integer, minimum: 1}
+        status: {type: string, enum: [open, resolved]}
+        anchor: {$ref: '#/components/schemas/ProjectCommentAnchor'}
+        creationContext: {$ref: '#/components/schemas/ProjectCommentCreationContext'}
+        creator: {type: string, description: Verified actor for ordinary roots; unverified historical author for imported roots.}
+        createdAtUtc: {type: string, format: date-time}
+        resolvedBy: {type: string, description: Current resolver; historical imports are marked by resolutionProvenance. Present only while resolved.}
+        resolvedAtUtc: {type: string, format: date-time}
+        provenance: {type: string, enum: [imported], description: Present on imported threads; does not grant authority.}
+        resolutionProvenance: {type: string, enum: [imported, serverVerified], description: Distinguishes historical resolution from a later verified resolution on an imported thread.}
+        importedBy: {type: string, description: Server-verified importer.}
+        importedAtUtc: {type: string, format: date-time}
+        originDocumentId: {type: string}
+        originThreadId: {type: string}
+        originMemberRef: {type: string}
+        locationUnavailable: {type: boolean, description: Preserved historical location is unavailable in this member; does not confer access to its origin.}
+        deletedAtUtc: {type: string, format: date-time}
+    ProjectCommentMessage:
+      type: object
+      required: [id, version, authorRef, authorDisplaySnapshot, provenance, originalText, createdAtUtc, serverCreatedAtUtc]
+      properties:
+        id: {type: string, format: uuid}
+        version: {type: integer, minimum: 1}
+        authorRef: {type: string}
+        authorDisplaySnapshot:
+          type: object
+          required: [displayName]
+          properties:
+            displayName: {type: string}
+            username: {type: string}
+        provenance: {type: string, enum: [serverVerified, imported]}
+        originalText: {type: string, maxLength: 4000}
+        originalLanguage: {type: string, minLength: 1, maxLength: 64}
+        createdAtUtc: {type: string, format: date-time}
+        serverCreatedAtUtc: {type: string, format: date-time}
+        importedBy: {type: string, description: Server-verified importer; historical authorRef remains unverified.}
+        importedAtUtc: {type: string, format: date-time}
+        originMessageId: {type: string}
+        editedAtUtc: {type: string, format: date-time, description: Server edit time; original creation time remains unchanged.}
+        deletedAtUtc: {type: string, format: date-time}
+    ProjectCommentEntry:
+      oneOf:
+        - type: object
+          required: [kind, thread]
+          properties:
+            kind: {type: string, enum: [thread]}
+            thread: {$ref: '#/components/schemas/ProjectCommentThreadMetadata'}
+        - type: object
+          required: [kind, thread_id, message]
+          properties:
+            kind: {type: string, enum: [message]}
+            thread_id: {type: string, format: uuid}
+            message: {$ref: '#/components/schemas/ProjectCommentMessage'}
+    ProjectCommentSnapshotPage:
+      type: object
+      required: [schema_version, document_id, revision, project_binding, entries, capabilities, next_cursor]
+      properties:
+        schema_version: {type: integer, enum: [1]}
+        document_id: {type: string, format: uuid}
+        revision: {type: integer, minimum: 0}
+        project_binding:
+          type: object
+          description: Server-derived current account, route and canonical discussion identity; never a music-write role.
+          required: [account_user_id, project_id, canonical_project_id, scope]
+          properties:
+            account_user_id: {type: string}
+            project_id: {type: string}
+            canonical_project_id: {type: string}
+            scope: {type: string, enum: [personal, shared, workspace]}
+            owner_user_id: {type: string, description: Personal/shared owner only.}
+            group_id: {type: string, description: Shared family only.}
+            workspace_id: {type: string, description: Workspace scope only.}
+            organization_id: {type: string, description: Workspace scope only.}
+        entries:
+          type: array
+          maxItems: 100
+          items: {$ref: '#/components/schemas/ProjectCommentEntry'}
+        capabilities:
+          type: object
+          required: [canReadComments, canPostComments, canResolveThread, canModerateComments, canImportComments, operations]
+          properties:
+            canReadComments: {type: boolean}
+            canPostComments: {type: boolean}
+            canResolveThread: {type: boolean}
+            canModerateComments: {type: boolean}
+            canImportComments: {type: boolean, description: Actual source project owner; moderation alone does not grant historical import.}
+            operations: {type: array, items: {type: string, enum: [create_thread, add_reply, set_resolved, edit_message, delete_message, delete_thread, import_thread, import_reply]}}
+        next_cursor: {type: string, nullable: true}
+    ProjectCommentOperationReceipt:
+      type: object
+      required: [acknowledgement, entries]
+      properties:
+        acknowledgement:
+          type: object
+          required: [operation_id, type, document_id, revision, thread_id, thread_version, server_created_at_utc]
+          oneOf:
+            - required: [message_id, message_version]
+              properties:
+                type: {type: string, enum: [create_thread, add_reply, edit_message, delete_message, import_thread, import_reply]}
+            - properties:
+                type: {type: string, enum: [set_resolved, delete_thread]}
+          properties:
+            operation_id: {type: string, format: uuid}
+            type: {type: string, enum: [create_thread, add_reply, set_resolved, edit_message, delete_message, delete_thread, import_thread, import_reply]}
+            document_id: {type: string, format: uuid}
+            revision: {type: integer, minimum: 1}
+            thread_id: {type: string, format: uuid}
+            message_id: {type: string, format: uuid}
+            thread_version: {type: integer, minimum: 1}
+            message_version: {type: integer, minimum: 1}
+            server_created_at_utc: {type: string, format: date-time}
+        entries:
+          type: array
+          maxItems: 2
+          items: {$ref: '#/components/schemas/ProjectCommentEntry'}
     CloudProjectLinkSettings:
       type: object
       required:
@@ -2965,6 +3440,10 @@ components:
     UserProfilePatch:
       type: object
       properties:
+        comment_training_enabled:
+          type: boolean
+          default: false
+          description: Explicit opt-in to the caller's own comment training events. Does not enroll other devices, grant project access, or enable general telemetry.
         display_name:
           type: string
         username:

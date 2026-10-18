@@ -27,6 +27,7 @@ class AppUserSnapshot {
     required this.newsletterOptInAt,
     required this.telemetryEnabled,
     required this.telemetryEnabledAt,
+    this.commentTrainingEnabled = false,
     required this.localeCode,
     required this.createdAt,
     required this.updatedAt,
@@ -55,6 +56,7 @@ class AppUserSnapshot {
   final DateTime? newsletterOptInAt;
   final bool telemetryEnabled;
   final DateTime? telemetryEnabledAt;
+  final bool commentTrainingEnabled;
   final String? localeCode;
   final DateTime createdAt;
   final DateTime updatedAt;
@@ -99,6 +101,7 @@ class AppUserSnapshot {
       'newsletter_opt_in': newsletterOptIn,
       'newsletter_opt_in_at': newsletterOptInAt?.toIso8601String(),
       'telemetry_enabled': telemetryEnabled,
+      'comment_training_enabled': commentTrainingEnabled,
       'telemetry_enabled_at': telemetryEnabledAt?.toIso8601String(),
       'locale_code': localeCode,
       'created_at': createdAt.toIso8601String(),
@@ -142,19 +145,22 @@ class AppUserSnapshot {
       username: (rawUsername as String?)?.trim().isEmpty == true
           ? null
           : rawUsername?.toString(),
-      givenName: ((json['given_name'] ?? fallback?.givenName) as String?)
+      givenName:
+          ((json['given_name'] ?? fallback?.givenName) as String?)
                   ?.trim()
                   .isEmpty ==
               true
           ? null
           : (json['given_name'] ?? fallback?.givenName)?.toString(),
-      familyName: ((json['family_name'] ?? fallback?.familyName) as String?)
+      familyName:
+          ((json['family_name'] ?? fallback?.familyName) as String?)
                   ?.trim()
                   .isEmpty ==
               true
           ? null
           : (json['family_name'] ?? fallback?.familyName)?.toString(),
-      birthdate: ((json['birthdate'] ?? fallback?.birthdate) as String?)
+      birthdate:
+          ((json['birthdate'] ?? fallback?.birthdate) as String?)
                   ?.trim()
                   .isEmpty ==
               true
@@ -162,12 +168,13 @@ class AppUserSnapshot {
           : (json['birthdate'] ?? fallback?.birthdate)?.toString(),
       musicProfile:
           ((json['music_profile'] ?? fallback?.musicProfile) as String?)
-                      ?.trim()
-                      .isEmpty ==
-                  true
-              ? null
-              : (json['music_profile'] ?? fallback?.musicProfile)?.toString(),
-      avatarUrl: ((json['avatar_url'] ?? fallback?.avatarUrl) as String?)
+                  ?.trim()
+                  .isEmpty ==
+              true
+          ? null
+          : (json['music_profile'] ?? fallback?.musicProfile)?.toString(),
+      avatarUrl:
+          ((json['avatar_url'] ?? fallback?.avatarUrl) as String?)
                   ?.trim()
                   .isEmpty ==
               true
@@ -179,40 +186,48 @@ class AppUserSnapshot {
       profileStatus:
           (json['profile_status'] ?? fallback?.profileStatus ?? 'active')
               .toString(),
-      onboardingState: (json['onboarding_state'] ??
-              fallback?.onboardingState ??
-              'bootstrap_only')
-          .toString(),
-      acceptedTermsVersion: ((json['accepted_terms_version'] ??
-                      fallback?.acceptedTermsVersion) as String?)
+      onboardingState:
+          (json['onboarding_state'] ??
+                  fallback?.onboardingState ??
+                  'bootstrap_only')
+              .toString(),
+      acceptedTermsVersion:
+          ((json['accepted_terms_version'] ?? fallback?.acceptedTermsVersion)
+                      as String?)
                   ?.trim()
                   .isEmpty ==
               true
           ? null
           : (json['accepted_terms_version'] ?? fallback?.acceptedTermsVersion)
-              ?.toString(),
-      acceptedPrivacyVersion: ((json['accepted_privacy_version'] ??
-                      fallback?.acceptedPrivacyVersion) as String?)
+                ?.toString(),
+      acceptedPrivacyVersion:
+          ((json['accepted_privacy_version'] ??
+                          fallback?.acceptedPrivacyVersion)
+                      as String?)
                   ?.trim()
                   .isEmpty ==
               true
           ? null
           : (json['accepted_privacy_version'] ??
-                  fallback?.acceptedPrivacyVersion)
-              ?.toString(),
+                    fallback?.acceptedPrivacyVersion)
+                ?.toString(),
       acceptedAt:
           parseOptionalDate(json['accepted_at']) ?? fallback?.acceptedAt,
       newsletterOptIn: json['newsletter_opt_in'] is bool
           ? json['newsletter_opt_in'] as bool
           : (fallback?.newsletterOptIn ?? false),
-      newsletterOptInAt: parseOptionalDate(json['newsletter_opt_in_at']) ??
+      newsletterOptInAt:
+          parseOptionalDate(json['newsletter_opt_in_at']) ??
           fallback?.newsletterOptInAt,
       telemetryEnabled: json['telemetry_enabled'] is bool
           ? json['telemetry_enabled'] as bool
           : (fallback?.telemetryEnabled ?? true),
-      telemetryEnabledAt: parseOptionalDate(json['telemetry_enabled_at']) ??
+      commentTrainingEnabled: json['comment_training_enabled'] == true,
+      telemetryEnabledAt:
+          parseOptionalDate(json['telemetry_enabled_at']) ??
           fallback?.telemetryEnabledAt,
-      localeCode: ((json['locale_code'] ?? fallback?.localeCode) as String?)
+      localeCode:
+          ((json['locale_code'] ?? fallback?.localeCode) as String?)
                   ?.trim()
                   .isEmpty ==
               true

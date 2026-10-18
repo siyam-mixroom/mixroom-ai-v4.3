@@ -2,7 +2,7 @@
 
 Owner: Engineering  
 Status: Draft  
-Last reviewed: 2026-10-16
+Last reviewed: 2026-10-17
 Update trigger: Update this when navigation, state ownership, service
 boundaries, backend contracts, or top-level product surfaces change.
 
@@ -100,6 +100,43 @@ Pending AI flows retain their request and transaction state within this editor
 session and wait for foreground/audio readiness at safe execution boundaries.
 Stop, access loss, and editor exit still cancel work. See the
 [recovery analysis](pro167_audio_lock_screen_analysis.md) for evidence and limits.
+
+Local comments use a separate `ProjectCommentsController` and atomic sidecar store.
+The editor supplies current clip geometry and original factual context; timeline
+Comment gestures never call music edit callbacks. Comments is the first project
+setting and replaces the main AI composer while enabled, independently of the
+active timeline tool. Pins and light phone cards/lists share components with the
+dark landscape panel, which retains the existing meter. Turning Comments off
+restores the AI composer and draft. The local flow needs no account or network;
+cloud discussion uses the account/canonical boundaries described below.
+Comment pins and thread cards are projected into the timeline viewport, with
+clip-row coordinates adjusted for vertical scrolling. This lets replies use the
+visible area even when a project's track content is short.
+
+The shared bundle writer carries portable discussion in optional
+`meta.json.projectComments`, keeping the existing bundle version and legacy ZIP
+paths. Local sidecars and canonical journals retain their formats. Fresh imports
+materialize the metadata into the existing annotation importer; earlier root
+sidecars retain precedence. Music updates preserve destination discussion.
+Discussion bodies, private drafts and queues stay outside music JSON/fingerprints;
+none of that data grants cloud authority. Optional clip `commentSource` metadata
+records only current/source-ancestor identities and spans, following the existing
+music save/Undo boundary so pins survive splits. Both children rotate comment
+identity while music clip IDs keep their existing semantics. Pins and Locate
+share one resolver; independent paste drops inherited lineage, while load and
+identity-preserving Undo retain it. Posting itself still performs no music write.
+See [bundle compatibility](evidence/pro11_bundle_compat_20261016/README.md).
+See [split acceptance](evidence/pro11_split_anchors_20261017/README.md).
+
+The disabled-by-default PRO-11 backend now has a separate comments handler,
+canonical access adapter and base-table store. Its create/read foundation checks
+personal, group/link and workspace read authority independently of music writes;
+source/access/account records participate only as transaction conditions. A
+thread/root/identity guard/receipt and document counters commit together. Reads
+use signed revision-bound pages. App controllers are not connected to these
+routes yet; their local-only boundary above remains in force. See the
+[backend contract](../../backend/app_api/README.md#project-comments-backend-createread-foundation-pro-11).
+
 
 ### Account And Auth
 
@@ -401,3 +438,307 @@ latest user roots and validates the originating session. Removed folders stay
 removed; shared grants release only after their last retained root is removed.
 Startup bookmark results also merge into the latest roots only while their
 original path/token still match, preserving newer additions and grant renewals.
+
+The comments backend [create/read review](evidence/pro11_backend_review_20261016/README.md)
+enforces the existing portable anchor/context and optional-language contracts.
+Deleted-parent responses project a deletion timestamp with redacted message text.
+These are boundary corrections within the existing service; no new service,
+client state, permission or persistence format is introduced.
+
+The subsequent [backend thread operations](evidence/pro11_replies_resolve_20261016/README.md)
+add replies and versioned resolve/reopen inside the same comments service/route.
+Reply parent checks and both member ACLs commit with HEAD/message/receipt writes;
+replies do not advance the thread status version. Server commit ordering keeps
+the retained root first. Typed acknowledgements contain only affected entities.
+The app still uses its existing local controller; cloud client wiring is later.
+
+The [edit/delete backend increment](evidence/pro11_edit_delete_20261016/README.md)
+extends the same operation parser/store and receipt format. Message changes use
+their own version; parent tombstones block fresh changes and redact child bodies
+on snapshot and receipt reads. Last-message deletion detects surviving siblings
+with a bounded, paginated query guarded by the existing HEAD transaction, then
+tombstones the empty parent atomically. No new service, table, IAM authority or
+app/UI wiring is introduced. Physical lifecycle cleanup remains a prerequisite
+to activation.
+
+The [historical import increment](evidence/pro11_imports_20261016/README.md) reuses
+the operation parser/store and transaction/receipt protocol. A separate capability
+derives import rights from the actual source project owner, not moderation. One
+historical root or reply appends per request. Private parent source binding and
+existing ID guards prevent cross-document merges or overwrites. Historical author
+IDs/display never become account/profile keys or edit authority; the real importer
+is stamped separately. Existing v1 portable fields plus additive provenance/origin
+labels remain compatible with the unchanged Dart model. No new endpoint, service,
+table, IAM authority, client/UI state or dependency is introduced.
+
+The PRO-11 parent lifecycle increment reuses the hourly cloud maintenance entry
+point for bounded discussion cleanup. Private HEAD source metadata maps the
+separate table to authoritative personal-family or workspace parents. A terminal
+transaction precedes body/receipt removal; the existing checkpoint resumes
+unfinished partitions. Access removal and member deletion do not delete a
+surviving shared discussion. See [lifecycle evidence](evidence/pro11_lifecycle_20261016/README.md).
+
+The [lifecycle review](evidence/pro11_lifecycle_review_20261016/README.md) tightens
+cleanup progress for large byte-limited pages and permanent per-document errors.
+It changes only the existing maintenance helper; public routes and UI are unchanged.
+
+### PRO-11 cloud read foundation — 2026-10-16
+
+`ProjectCommentsService` performs one authenticated, fully validated paginated
+read per editor opening. `CloudProjectCommentsTarget` treats project JSON as hints
+and validates the server's account/canonical/source binding; shared recipients
+also retain verified DAW context. `ProjectCommentsCloudReader` owns account-scoped
+derived read views outside replaceable project caches. The controller renders
+cached/current snapshots in the existing comments surfaces, with cloud mutations
+disabled for this increment. Feature flag `CLOUD_PROJECT_COMMENTS_ENABLED` defaults
+false. No polling, music source mutation or new project-list entry is introduced.
+See [acceptance](evidence/pro11_cloud_read_20261016/README.md).
+
+PRO-11 posting increment (2026-10-16): `ProjectCommentsCloudOutbox` owns one atomic
+account/canonical journal for pending and acknowledged root creations and new-root
+drafts. Member read caches remain separate; the controller merges own entities
+without losing fetched replies or replacing newer tombstones. Only `create_thread`
+is enabled in this slice. Read failures and request timeouts do not invalidate a
+cached outgoing session. See [acceptance](evidence/pro11_cloud_post_20261016/README.md).
+
+The [cloud reply extension](evidence/pro11_cloud_replies_20261016/README.md) reuses
+that outbox for `add_reply`, with frozen command payloads, offline root dependencies
+and per-thread drafts. Reply capability is checked separately from root creation
+and music editing. Sparse receipts merge only affected entities; the journal keeps
+own messages and the necessary root, while read caches continue to restrict
+offline history to the opened member. The existing composer and message metadata
+show durable reply/status updates. Incoming reads remain reopen-only.
+
+The [cloud resolve/reopen extension](evidence/pro11_cloud_resolve_20261016/README.md)
+adds `set_resolved` to the same journal and authenticated operation endpoint.
+Status changes wait for earlier writes to that thread and freeze the expected
+server version. Pending status is a view overlay over the retained server base;
+it never invents an acknowledged entity version. Sparse status receipts update
+thread metadata while preserving fetched/queued replies. One pending status
+action per thread prevents contradictory offline toggles. A confirmed version
+conflict pauses for reopen/review; a new explicit action against a newer displayed
+version gets a new operation ID. Cached resolution capability must be explicit.
+Team and shared commenters retain their existing music permissions.
+
+The [own-message change extension](evidence/pro11_cloud_edit_delete_20261016/README.md)
+adds `edit_message`/`delete_message` to that queue and endpoint. Requests freeze
+message versions independently of thread status; optimistic edits/tombstones
+stay in the display overlay. Posted roots keep their replies on deletion. Only
+never-dispatched creations may coalesce or cancel locally; private dispatch
+history survives retry and the locked claim sends the persisted payload. Any
+potentially sent command retains its UUID/body until receipt recovery. Confirmed
+conflicts keep replacement text for explicit review/copy instead of silently
+retrying against newer content. Explicit edit/delete read capabilities gate
+offline actions. The existing feedback composer serves comment reporting; no
+music/publication API or incoming polling changes. Whole-thread moderation remains
+separate, and cloud comments remain default off.
+
+
+The [cloud portable snapshot increment](evidence/pro11_cloud_portability_20261016/README.md)
+adds an explicit `ProjectCommentsPortableSnapshot` boundary to existing exports and
+independent copies. It captures the active editor's readable view or a library
+member's retained authorized cache merged with canonical own work. Reading never
+refreshes comments, repairs storage or dispatches the outbox. A null discussion
+is deliberate and suppresses an untrusted project-folder sidecar. Source/session
+checks surround preparation; invalidated results are removed. JSON transformation
+and serialization run in a worker. Copies/imports keep independent IDs and
+historical attribution; exact-unavailable source locations remain list-readable.
+Explicit Keep Both and device recovery copies share this boundary. The publication,
+autosave, cache replacement, version and same-family Frozen production paths retain
+their previous behavior; their canonical materialization remains a later step.
+
+
+PRO-11 owner historical client import uses `project_comments_cloud_import.dart`
+for worker preparation and the existing canonical outbox for one-message durable
+imports. Fresh server capability selects eligible local history; cached authority
+can only resume a staged fingerprint/cursor. Actual ownership remains backend
+controlled, including workspace uploader ownership versus moderator privileges.
+Portable/downloaded device state is never adopted as source eligibility. A new
+private `localHistorySource` marker identifies independent local discussions;
+legacy local `draftsByAuthor` envelopes remain accepted. Managed caches and the
+legacy cloud download import path cannot register local history. Original source
+files remain intact, and canonical newer versions/tombstones always win overlays.
+See [client import acceptance](evidence/pro11_cloud_import_20261016/README.md).
+
+A closed-project library snapshot refuses a partially materialized historical
+import and asks to reopen; the active editor can export its complete source
+preview offline. Once all history is represented in the journal/cache, library
+exports/copies proceed normally without network requests or journal writes.
+
+
+PRO-11 first-publication handoff runs after confirmed publication and guarded local
+association. `project_comments_publication_handoff.dart` coordinates one finite
+attempt outside publication locks, using the existing reader, owner import and
+outbox. The editor registers its current local or cloud controller; adopting cloud
+state preserves its inputs, surface, selection and tool. Library publication drains
+due work once without a background service. First-binding failures preserve the
+eligible local source for offline reopening/retry; staged imports use the normal
+canonical path. Same-owner personal-to-shared acknowledgement preserves the open
+snapshot and capabilities without incoming reads. Music success is independent of
+comment availability. [Evidence](evidence/pro11_publication_handoff_20261016/README.md).
+
+Cloud publication also captures portable discussion through the existing helper
+before taking the source file lock. Active editors supply their frozen readable
+view; closed projects use the retained canonical cache/outbox, or a complete eligible
+local history before any canonical binding exists. Capture performs no comment HTTP,
+delivery, repair or draft persistence. Unreadable/incomplete history produces an
+explicit absent annotation payload and an existing progress/notice message; source
+discussion and canonical journals stay intact and music publication continues.
+An empty editor does not invent a discussion. The immutable capture can outlive its
+editor, while account/session/source-binding checks remain active. Owner/Editor/Auto
+staging and legacy library/editor personal/team uploads use the same path. Retried
+publication uses its original prepared bytes. The following checkpoints cover cache
+preservation, version restoration and same-family cloud Frozen integration.
+[Evidence](evidence/pro11_publication_bundles_20261016/README.md).
+
+
+PRO-11 cache replacement preservation (2026-10-16): canonical discussion, route
+views, outbox/retry metadata and private drafts remain outside replaceable music
+folders. Verified Owner/Viewer/Editor replacements and legacy personal/workspace
+downloads use their existing access, conflict and commit/recovery paths. In-place
+updates keep destination annotation/recovery files. Downloaded annotations remain
+portable input only; they cannot replace canonical state, dispatch work, refresh
+discussion or authorize historical import. Normal editor reopening uses the
+authenticated comments reader. Integrated regression and native download/reopen/
+retry/playback acceptance verify the existing behavior; no production changes or
+new synchronization mechanism are required.
+[Evidence](evidence/pro11_cloud_replacement_20261016/README.md).
+
+
+PRO-11 Restore Copy now uses the existing portable discussion boundary. The
+library captures retained cloud discussion before taking the source file lock;
+local discussion is frozen under that lock. JSON versions and legacy bundles
+restore historical music with today's readable discussion as an independent copy.
+Legacy bundles use music-only replacement, excluding old annotations. Source
+canonical state, queues, retries and private composers remain untouched; restoration
+performs no comment HTTP. Account/session/binding checks run through final commit,
+and failed partial copies are removed. Existing music-only recovery remains usable
+when current project JSON is damaged. No new synchronization or backend API.
+[Evidence](evidence/pro11_version_restore_20261016/README.md).
+
+
+PRO-11 same-family cloud Frozen integration (2026-10-17): creation captures current
+readable source context through the existing publication snapshot helper. The
+independent music-copy helper receives an explicit absent annotation snapshot;
+portable discussion is then attached without remapping identities or granting local
+history-import eligibility. Inherited locations stay source-member-labeled and
+unavailable on the new member. The existing verified download and authenticated
+comments reader establish the new member's canonical discussion on opening.
+Pre-existing Owner Frozen members with eligible local history use ordinary
+post-publication handoff, including family preparation and receipt recovery.
+No discussion duplication, draft transfer between members, incoming refresh during
+publication, new service or endpoint. Member-specific cached views and queues retain
+their current offline/access behavior.
+[Evidence](evidence/pro11_frozen_20261016/README.md).
+
+
+PRO-11 moderation controls (2026-10-17) extend the existing comments controller,
+reader and durable outbox. Backend-issued moderation and operation capabilities
+control others' message deletion and explicitly confirmed whole-thread deletion;
+ordinary shared/team read access does not grant them. Header trash remains a
+single-message action. Cloud mutation is independent from music save, retains
+private drafts and uses the same account/session cancellation, immutable commands,
+version review and receipt recovery. No new service, endpoint, music mutation or
+incoming refresh mechanism. [Acceptance](evidence/pro11_moderation_20261017/README.md).
+
+
+PRO-11 comment assistance foundation (2026-10-17) adds an immutable
+source/context builder and dedicated cancellable text-only client. Its new
+handler/function shares the existing LLM HTTP API, authentication, provider and
+accounting helpers while preserving existing chat/V3 resource blocks. It performs
+no cloud-discussion lookup, music command, persistence or shared post. Response
+IDs and opening/source/account fences reject stale results. UI/conversation
+persistence and explicit V3 application follow later.
+[Evidence](evidence/pro11_assistance_foundation_20261017/README.md).
+
+
+PRO-11 comment assistance UI (2026-10-17) adds the Figma waveform action to
+readable roots/replies and a temporary private surface built from existing chat
+components. It uses the dedicated text-only service for every access role, owns
+its keyboard/lifetime, and preserves comment surfaces, tools and composers. One
+result is retained in memory for the current account/session/opening; no project
+chat or music write occurs. [Acceptance](evidence/pro11_assistance_ui_20261017/README.md).
+
+
+PRO-11 private saved suggestions (2026-10-17): The assistance view now performs a private saved-suggestion lookup before generation. A narrow helper reuses atomic comment-file storage in a separate account/discussion/member namespace outside music folders, read snapshots and journals. Matching answers restore without network calls; stale/unreadable state requires explicit regeneration. Accepted finite saves keep their original identity when the view closes.
+[Verification and fixture boundaries](evidence/pro11_assistance_cache_20261017/README.md).
+
+PRO-11 Use suggestion (2026-10-17): A device-only suggestion session owns the
+immutable comment intent, per-attempt preparation, mandatory private preview and
+explicit Apply. It forks existing V3 preparation without sharing normal chat or
+pending-plan state, and uses the shared transactional executor with a private
+result sink and source/session guards. Active application settles before autosave,
+editor exit or access-recovery capture; its music actions keep existing Undo and
+publication behavior. Executable plans and outcomes are not persisted.
+[Evidence](evidence/pro11_suggestion_v3_20261017/README.md).
+
+PRO-11 updated Figma composer/actions alignment (2026-10-17) changes only the
+shared comment widgets and localized labels. The composer displays the comment
+SVG plus unresolved-thread count and the inspected blue fill; All Comments stays
+the accessible action/title. Counts use existing controller state, with no remote
+refresh or persisted counter. Per-message trash reuses current delete permission
+checks and the existing single-message confirmation, separate from whole-thread
+moderation, Resolve and Report issue. Narrow rows wrap without shrinking action
+targets. [Verification](evidence/pro11_comments_ui_alignment_20261017/README.md).
+
+PRO-11 wide comments list/thread interaction (2026-10-17) adds one transient
+combined surface to the existing controller. Wide layouts retain the list while
+showing the chosen anchored conversation; compact layouts render only the
+conversation. Closing its bubble preserves a previously opened wide list, while
+the All Comments control or a different right-panel tab closes both. Locate uses
+the existing thread-opening path so reply drafts are captured before selection
+changes. Local reply completion leaves a later selection/composer untouched.
+No discussion storage, cloud synchronization, permissions or music behavior
+changes. [Verification and Figma comparison](evidence/pro11_comments_list_thread_20261017/README.md).
+
+PRO-11 author-header/UI review (2026-10-17): comment rows present the author's
+name and existing descriptive access label. The simplified resting list keeps
+routine time/location in hover details, with timestamps in opened threads and
+pending/error feedback when needed. Current server profiles, local authors and historical/unavailable
+attribution retain their existing trust boundaries; no job-title field or
+permission source is added. Light cards give message text the full width beneath
+the header actions. Wide cards reserve the existing side-panel handle's 32 px
+intrusion. The new training-preference explanation can extend beneath its title
+on narrow screens; its default, wording and consent behavior are unchanged.
+[Visual inventory and verification](evidence/pro11_comments_author_ui_review_20261017/README.md).
+
+PRO-11 private comment-to-chat opening exchange (2026-10-17): the existing
+assistance view presents the labeled comment/location and automatic private
+Mixroom reply using the familiar chat surface, controls and message styling.
+Only presentation, reply visibility and location labels change; the bounded
+service, cache, lifetime checks and V3 preview/Apply/Undo remain the authority.
+No normal chat submission, history/pending-plan mutation or shared comment post
+is introduced. Back/Escape preserves the comments surface and all composers.
+Follow-up messages remain a separate increment.
+[Verification](evidence/pro11_private_comment_chat_20261017/README.md).
+
+## PRO-11 completion boundaries
+
+Comment translation reuses the authenticated text-only assistance service and a
+separate private bounded cache. Automatic work is opt-in, serialized and guarded
+by source-row/account/opening lifetime. Current author presentation is separate
+from canonical discussion and permission authority. Explicit-consent capture uses
+the existing atomic comment device envelopes, an independent bounded delivery
+helper and the telemetry bucket; existing Undo record IDs join AI/apply/history
+outcomes without a second executor or music format change. Capture failures do
+not fail comments or music. [Evidence and limits](evidence/pro11_translation_profiles_ingestion_20261017/README.md).
+
+The Figma-focused panel keeps translation and its preferences inside the existing
+per-message overflow menu alongside editing. Its text widget supplies menu items
+to the row; it retains the same account/source/visibility guards, private cache,
+manual generation and opt-in automatic translation. Healthy cloud status does
+not occupy the list; recovery/pending/error notices remain visible. No storage,
+backend or permission change is involved.
+[Release review and panel comparison](evidence/pro11_release_readiness_20261017/README.md).
+Comment filters use the same checked-menu treatment as translation preferences
+to make their existing selected state visible, without adding another option or
+permanent control. [Simplicity review](evidence/pro11_comments_ux_simplicity_20261017/README.md).
+
+The [final macOS audit](evidence/pro11_final_macos_20261017/README.md) separates
+Flutter surface-size coverage from real AppKit window/keyboard interactions.
+Native frame-policy and current-menu corrections are confined to acceptance
+harnesses. Comment avatars expose their existing tap callback to macOS
+accessibility; their inner visual semantics remain excluded to avoid duplicate
+labels. Application storage, permissions, backend and other editor behavior
+retain the preceding release review's source baseline. Physical mobile
+acceptance remains separate.

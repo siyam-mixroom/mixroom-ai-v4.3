@@ -4,6 +4,26 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mixroom/helpers/app_popup.dart';
 
 void main() {
+  for (final key in [LogicalKeyboardKey.enter, LogicalKeyboardKey.numpadEnter]) {
+    testWidgets('${key.keyLabel} confirms when enabled', (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(home: Scaffold(body: SizedBox.expand())),
+      );
+      final pending = showAppConfirmDialog(
+        context: tester.element(find.byType(Scaffold)),
+        title: 'Delete Row',
+        message: 'Delete this row and all its clips?',
+        confirmLabel: 'Delete',
+        cancelLabel: 'Cancel',
+        confirmOnEnter: true,
+      );
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(key);
+      await tester.pumpAndSettle();
+      expect(await pending, isTrue);
+    });
+  }
+
   testWidgets('a locked confirm dialog ignores outside taps and Escape', (
     tester,
   ) async {

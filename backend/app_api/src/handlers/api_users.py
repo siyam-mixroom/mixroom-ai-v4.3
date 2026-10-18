@@ -6,6 +6,7 @@ from typing import Any, Dict
 from common import config
 from common.auth import extract_claims_from_event, json_response, unauthorized
 from common.avatar_storage import AvatarStorage, AvatarStorageError
+from common.project_telemetry_repository import ProjectTelemetryRepository
 from common.events import RequestBodyError, parse_json_body
 from common.models import normalize_plan_code, status_has_active_access, subscription_effective_status
 from common.native_auth import AppUserAuthError, verify_current_password
@@ -28,6 +29,7 @@ repo = BillingRepository()
 rate_limiter = RequestRateLimiter()
 producer_capture_whitelist_repo = ProducerCaptureWhitelistRepository()
 avatar_storage = AvatarStorage()
+comment_capture_storage = ProjectTelemetryRepository()
 logger = logging.getLogger(__name__)
 
 
@@ -407,6 +409,9 @@ def _delete_me(event: Dict[str, Any]) -> Dict[str, Any]:
             },
         )
 
+    # Fence in-flight capture before removing account/session authority. This is
+    # retryable: never acknowledge deletion while captured author text remains.
+    comment_capture_storage.delete_comment_events(user_id)
     repo.delete_user_account_data(
         user_id,
         username_lc=str(existing.get("username_lc") or "").strip().lower()

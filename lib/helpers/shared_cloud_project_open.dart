@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:mixroom/helpers/auth_service.dart';
 import 'package:mixroom/helpers/daw_project_access.dart';
 import 'package:mixroom/helpers/daw_project_copy.dart';
+import 'package:mixroom/helpers/project_comments_cloud_portability.dart';
 import 'package:mixroom/helpers/authenticated_cloud_download.dart';
 import 'package:mixroom/helpers/cloud_open_resolver.dart';
 import 'package:mixroom/helpers/cloud_project_cache.dart';
@@ -201,6 +202,9 @@ class SharedCloudProjectOpen {
             access: policy,
             maxProjects: maxProjects,
             useCompatibleAudio: false,
+            commentsSnapshot: await cachedCloudCommentsPortableSnapshot(source: directory,
+              library: await ProjectManager.libraryDirectory(), project: await ProjectManager.readProjectJson(directory),
+              operation: operation, access: policy),
           );
           operation.check();
         } finally {

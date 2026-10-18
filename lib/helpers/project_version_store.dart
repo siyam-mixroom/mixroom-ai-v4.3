@@ -5,6 +5,10 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:intl/intl.dart';
 import 'package:mixroom/helpers/project_manager.dart';
+import 'package:mixroom/helpers/project_comment_anchor_resolver.dart';
+import 'package:mixroom/helpers/project_comments_portability.dart';
+import 'package:mixroom/helpers/project_comments_store.dart';
+import 'package:mixroom/helpers/project_file_operations.dart';
 import 'package:path/path.dart' as p;
 
 enum ProjectVersionReason { autosave, manualSave, background, cloudUpdate }
@@ -139,52 +143,163 @@ class ProjectVersionStore {
     return entry;
   }
 
+  /// Restore music into a separate project with today's readable discussion.
+  /// Cloud callers supply their retained authorized snapshot; bundled sidecars
+  /// and a signed-out source's cloud annotations never supply canonical history.
   Future<Directory> restoreVersionAsCopy({
     required Directory projectDir,
     required String versionId,
-  }) async {
+    ProjectCommentsPortableSnapshot? commentsSnapshot,
+  }) => ProjectFileOperations.exclusive(projectDir, () async {
+    commentsSnapshot?.validateFor(projectDir);
+    final currentFile = File(p.join(projectDir.path, 'project.json'));
+    final currentBytes = await currentFile.exists()
+        ? await currentFile.readAsBytes()
+        : null;
+    Map<String, dynamic>? readable;
+    if (currentBytes != null) {
+      try {
+        final decoded = jsonDecode(utf8.decode(currentBytes));
+        if (decoded is Map<String, dynamic>) readable = decoded;
+      } on FormatException {
+        // Version history can recover music even when today's JSON is damaged.
+        // Without a readable association, no discussion can be adopted safely.
+      }
+    }
+    if (readable == null && commentsSnapshot != null) {
+      throw StateError(
+        'The source project changed. Reopen it before restoring.',
+      );
+    }
+    final current = readable ?? <String, dynamic>{};
+    commentsSnapshot?.validateProject(current);
     final entries = await listVersions(projectDir);
     final entry = entries.firstWhere(
       (candidate) => candidate.id == versionId,
       orElse: () => throw StateError('Version not found.'),
     );
-    if (entry.snapshotFileName.isEmpty &&
-        entry.legacyBundleFileName.isNotEmpty) {
-      return _restoreLegacyBundleVersionAsCopy(
-        projectDir: projectDir,
-        entry: entry,
+    final legacy =
+        entry.snapshotFileName.isEmpty && entry.legacyBundleFileName.isNotEmpty;
+    Map<String, dynamic>? music;
+    File? bundle;
+    if (legacy) {
+      bundle = File(
+        p.join(_bundlesDir(projectDir).path, entry.legacyBundleFileName),
+      );
+      if (!await bundle.exists()) {
+        throw StateError('Version bundle is missing.');
+      }
+    } else {
+      final snapshot = File(
+        p.join(_snapshotsDir(projectDir).path, entry.snapshotFileName),
+      );
+      if (!await snapshot.exists()) {
+        throw StateError('Version snapshot is missing.');
+      }
+      final decoded = jsonDecode(await snapshot.readAsString());
+      if (decoded is! Map) throw StateError('Version snapshot is invalid.');
+      music = decoded.cast<String, dynamic>();
+    }
+
+    var discussion = commentsSnapshot;
+    if (discussion == null) {
+      // A local project has no cloud authority to infer. Freeze its readable
+      // document while holding the same lock used by local comment writes.
+      final cloud =
+          (current['cloudProjectId'] ?? current['cloud_project_id'] ?? '')
+              .toString();
+      final loaded = readable != null && cloud.isEmpty
+          ? await const ProjectCommentsStore().readSnapshot(projectDir)
+          : null;
+      if (loaded?.needsRecovery == true) {
+        throw const ProjectCommentsRecoveryRequired();
+      }
+      discussion = ProjectCommentsPortableSnapshot(
+        source: projectDir,
+        document: loaded?.state?.document,
+        requireCurrent: () {},
+        sourceBinding: projectCommentsSourceBinding(current),
       );
     }
-    final snapshot = File(
-      p.join(_snapshotsDir(projectDir).path, entry.snapshotFileName),
-    );
-    if (!await snapshot.exists()) {
-      throw StateError('Version snapshot is missing.');
-    }
-    final decoded = jsonDecode(await snapshot.readAsString());
-    if (decoded is! Map) {
-      throw StateError('Version snapshot is invalid.');
-    }
-    final json = decoded.cast<String, dynamic>();
-    final timestamp = DateFormat(
-      'yyyy-MM-dd HH.mm',
-    ).format(entry.createdAt.toLocal());
+    final portable = discussion;
+    portable.validateFor(projectDir);
+    final timestamp = DateFormat('yyyy-MM-dd HH.mm')
+        .format(entry.createdAt.toLocal());
     final baseName = entry.projectName.trim().isEmpty
         ? p.basename(projectDir.path)
         : entry.projectName.trim();
-    final restoredDir = await ProjectManager.createNewProjectDir(
-      name: '$baseName Restored $timestamp',
-    );
-    await _copyAudioFiles(projectDir: projectDir, restoredDir: restoredDir);
-    json['name'] = p.basename(restoredDir.path);
-    json.remove('projectId');
-    json.remove('project_id');
-    ProjectManager.stripCloudSyncMetadata(json);
-    ProjectManager.ensureProjectIdInJson(json);
-    await ProjectManager.writeProjectJson(restoredDir, json);
-    ProjectManager.notifyProjectLibraryChanged();
-    return restoredDir;
-  }
+    Directory? restored;
+    var completed = false;
+    try {
+      restored = await ProjectManager.createNewProjectDir(
+        name: '$baseName Restored $timestamp',
+      );
+      if (bundle != null) {
+        // Reuse the music-only update path, so old bundle annotations cannot
+        // resurrect deleted text or substitute for the current discussion.
+        await ProjectBundleImport.updateProjectFromMixroomBundle(
+          projectDir: restored,
+          bundleFile: bundle,
+          audioStrategy: ImportAudioStrategy.convertFlacToWav48k,
+        );
+        music = await ProjectManager.readProjectJson(restored);
+      } else {
+        await _copyAudioFiles(projectDir: projectDir, restoredDir: restored);
+      }
+      final json = music!;
+      if (portable.document?.threads.isNotEmpty == true) {
+        // Normalize before replacing the old music identity. A legacy clip's
+        // derived comment ID must not depend on the fresh restored project ID.
+        normalizeCommentClipIdentities(
+          (json['tracks'] as List?) ?? [],
+          (legacy
+                  ? (current['projectId'] ?? current['project_id'] ?? 'legacy')
+                  : (json['projectId'] ??
+                        json['project_id'] ??
+                        current['projectId'] ??
+                        'legacy'))
+              .toString(),
+          cloudProjectId:
+              (current['cloudProjectId'] ?? current['cloud_project_id'])?.toString(),
+        );
+      }
+      json['name'] = p.basename(restored.path);
+      json.remove('projectId');
+      json.remove('project_id');
+      ProjectManager.stripCloudSyncMetadata(json);
+      ProjectManager.stripFamilyMetadata(json);
+      ProjectManager.ensureProjectIdInJson(json);
+      await ProjectManager.writeProjectJson(restored, json);
+      await copyPortableProjectComments(
+        source: projectDir,
+        destination: restored,
+        independent: true,
+        snapshot: portable,
+      );
+      if (readable != null) {
+        portable.validateProject(
+          await ProjectManager.readProjectJson(projectDir),
+        );
+      } else {
+        final after = await currentFile.exists()
+            ? await currentFile.readAsBytes()
+            : null;
+        if ((after == null ? null : base64Encode(after)) !=
+            (currentBytes == null ? null : base64Encode(currentBytes))) {
+          throw StateError('The source project changed during restoration.');
+        }
+      }
+      portable.validateFor(projectDir);
+      completed = true;
+      ProjectManager.notifyProjectLibraryChanged();
+      return restored;
+    } finally {
+      if (!completed && restored != null && await restored.exists()) {
+        await restored.delete(recursive: true);
+        ProjectManager.notifyProjectLibraryChanged();
+      }
+    }
+  });
 
   Future<void> deleteVersion({
     required Directory projectDir,
@@ -334,40 +449,6 @@ class ProjectVersionStore {
       }
     }
     await _writeManifest(projectDir, keep, requireWrite: requireWrite);
-  }
-
-  Future<Directory> _restoreLegacyBundleVersionAsCopy({
-    required Directory projectDir,
-    required ProjectVersionEntry entry,
-  }) async {
-    final bundle = File(
-      p.join(_bundlesDir(projectDir).path, entry.legacyBundleFileName),
-    );
-    if (!await bundle.exists()) {
-      throw StateError('Version bundle is missing.');
-    }
-    final restoredDir = await ProjectBundleImport.importMixroomBundle(
-      bundleFile: bundle,
-      audioStrategy: ImportAudioStrategy.convertFlacToWav48k,
-    );
-    final timestamp = DateFormat(
-      'yyyy-MM-dd HH.mm',
-    ).format(entry.createdAt.toLocal());
-    final baseName = entry.projectName.trim().isEmpty
-        ? p.basename(projectDir.path)
-        : entry.projectName.trim();
-    final renamed = await ProjectManager.renameProject(
-      restoredDir,
-      '$baseName Restored $timestamp',
-    );
-    final json = await ProjectManager.readProjectJson(renamed);
-    json.remove('projectId');
-    json.remove('project_id');
-    ProjectManager.stripCloudSyncMetadata(json);
-    ProjectManager.ensureProjectIdInJson(json);
-    await ProjectManager.writeProjectJson(renamed, json);
-    ProjectManager.notifyProjectLibraryChanged();
-    return renamed;
   }
 
   Future<void> _copyAudioFiles({

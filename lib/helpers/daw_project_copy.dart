@@ -6,6 +6,8 @@ import 'package:mixroom/helpers/daw_project_access.dart';
 import 'package:mixroom/helpers/project_compatibility_service.dart';
 import 'package:mixroom/helpers/project_file_operations.dart';
 import 'package:mixroom/helpers/project_manager.dart';
+import 'package:mixroom/helpers/project_comments_portability.dart';
+import 'package:mixroom/models/project_comments.dart';
 
 /// Independent ownership never writes family links back to the viewed source.
 Future<Directory> saveIndependentDawProjectCopy({
@@ -14,6 +16,7 @@ Future<Directory> saveIndependentDawProjectCopy({
   required int maxProjects,
   required bool useCompatibleAudio,
   Directory? destinationRoot,
+  ProjectCommentsPortableSnapshot? commentsSnapshot,
 }) => ProjectFileOperations.exclusive(source, () async {
   access.requireCurrentSession();
   if (!await ProjectManager.canCreateNew(maxProjects: maxProjects)) {
@@ -23,16 +26,44 @@ Future<Directory> saveIndependentDawProjectCopy({
   final sourceFingerprint = ProjectCompatibilityService.sourceFingerprint(
     sourceJson,
   );
-  final currentCompatibility = await ProjectCompatibilityService.isCurrent(source);
+  final currentCompatibility = await ProjectCompatibilityService.isCurrent(
+    source,
+  );
   if (useCompatibleAudio && !currentCompatibility) {
     throw StateError(
       'This project needs current compatible audio before it can be copied for editing.',
     );
   }
+  if (useCompatibleAudio && commentsSnapshot?.document != null) {
+    // Rendered rows can combine or replace source clips. Keep original context
+    // readable without treating a coincidentally retained ID as an exact map.
+    final snapshot = commentsSnapshot!;
+    commentsSnapshot = ProjectCommentsPortableSnapshot(
+      source: snapshot.source,
+      document: snapshot.document!.withThreads(
+        snapshot.document!.threads
+            .map(
+              (thread) => thread.anchor is ClipCommentAnchor
+                  ? ProjectCommentThread.fromJson({
+                      ...thread.toJson(),
+                      'locationUnavailable': true,
+                    })
+                  : thread,
+            )
+            .toList(),
+      ),
+      requireCurrent: snapshot.requireCurrent,
+      sourceBinding: snapshot.sourceBinding,
+    );
+  }
   Directory? destination;
   var committed = false;
   try {
-    destination = await ProjectManager.duplicateProject(source, destinationRoot: destinationRoot);
+    destination = await ProjectManager.duplicateProject(
+      source,
+      destinationRoot: destinationRoot,
+      commentsSnapshot: commentsSnapshot,
+    );
     access.requireCurrentSession();
     final identity = await ProjectManager.readProjectJson(destination);
     Map<String, dynamic> copy = identity;
@@ -139,6 +170,13 @@ Future<Directory> saveIndependentDawProjectCopy({
       copy,
       requireWrite: access.requireCurrentSession,
     );
+    final finalSnapshot = commentsSnapshot;
+    if (finalSnapshot != null) {
+      finalSnapshot.validateProject(
+        await ProjectManager.readProjectJson(source),
+      );
+      finalSnapshot.validateFor(source);
+    }
     committed = true;
     ProjectManager.notifyProjectLibraryChanged();
     return destination;

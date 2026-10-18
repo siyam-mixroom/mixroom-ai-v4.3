@@ -1,8 +1,14 @@
 # Shared cloud project app consumer
 
 Owner: Engineering
-Last reviewed: 2026-10-16
+Last reviewed: 2026-10-18
 Update trigger: Sharing flags, invitation/access/listing contracts, Projects state, or recipient opening change.
+
+PRO-11 readiness (2026-10-18): cloud comments are included in ordinary builds
+and enabled in the deployed backend. Read-authorized Viewers, Editors and team
+members can comment without music-write permission. The per-device Comments
+visibility toggle remains available in Project Settings. Historical default-off
+read-client notes below are superseded. [Current acceptance](evidence/pro11_viewer_readiness_20261018/README.md).
 
 The Projects sharing workflow uses the existing App API and authenticated download
 Worker. The corrected backend is deployed as recorded in
@@ -878,3 +884,17 @@ Routine progress shows a short title, bar, project name and Cancel. Detailed
 snapshot/publication phases remain available for failed-result recovery instead
 of filling the normal progress view. Failure/Retry and cancellation semantics
 are unchanged. This adds no API/DTO, progress percentage or backend behavior.
+
+PRO-11 read-client review (2026-10-16): `CLOUD_PROJECT_COMMENTS_ENABLED=false`
+gates the new comments reader independently of sharing delivery/publication.
+It reuses verified shared opening and retained capability headers. Comment GET
+responses now include the authorized `project_binding`; no sharing grants,
+music-write roles, invitations or publication contracts change. Cloud comment
+writes remain disabled in this first client slice.
+
+PRO-11 outgoing root increment (2026-10-16): the client now sends `create_thread`
+through the existing typed comments POST API for authorized shared Viewers/Editors,
+personal owners and workspace readers. Stable operation/entity UUIDs and durable
+receipts preserve uncertain delivery. Share-link tokens remain header-only and
+sharing/music-write permissions remain unchanged. Other cloud comment actions and
+cloud portable sidecars remain later work; the client flag stays off by default.

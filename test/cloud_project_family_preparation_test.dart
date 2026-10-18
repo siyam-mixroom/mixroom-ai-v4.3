@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:http/http.dart' as http;
 import 'package:mixroom/helpers/authenticated_cloud_download.dart';
+import 'package:mixroom/helpers/cloud_project_cache.dart';
 import 'package:mixroom/helpers/cloud_project_family_preparation.dart';
 import 'package:mixroom/helpers/cloud_project_service.dart';
 import 'package:mixroom/helpers/owner_cloud_publication.dart';
@@ -22,6 +23,15 @@ import 'package:mixroom/helpers/project_compatibility_service.dart';
 import 'package:mixroom/models/cloud_owner_upload.dart';
 import 'package:mixroom/models/cloud_project_sharing_models.dart';
 import 'package:mixroom/models/entitlement_models.dart';
+import 'package:mixroom/helpers/project_comments_cloud_store.dart';
+import 'package:mixroom/helpers/project_comments_controller.dart';
+import 'package:mixroom/helpers/project_comments_publication_handoff.dart';
+import 'package:mixroom/helpers/project_comments_service.dart';
+import 'package:mixroom/helpers/project_comments_store.dart';
+import 'package:mixroom/models/cloud_project_comments.dart';
+import 'package:mixroom/models/project_comments.dart';
+import 'support/cloud_comments_fixture.dart';
+import 'support/project_comments_fixture.dart';
 import 'support/cloud_bundle_fixture.dart';
 import 'support/cloud_download_fixture.dart';
 
@@ -91,6 +101,15 @@ void main() {
         bundles[session['operation_id']] = bytes;
         expect(base64Encode(md5.convert(bytes).bytes), session['content_md5']);
         return http.StreamedResponse(const Stream.empty(), 200);
+      }
+      if (request.url.path == '/prod/v1/cloud-projects/groups/$originalId') {
+        final row = {...published[originalId]!, 'role': callerRole, 'can_write': false,
+          'owner_profile': {'user_id': 'owner', 'username': 'owner', 'display_name': 'Owner'}};
+        return downloadJson({'cloud_group': {'group_id': originalId,
+          'original_project_id': originalId, 'default_project_id': originalId,
+          'owner_user_id': 'owner', 'role': callerRole, 'name': 'Song',
+          'group_version': 'a' * 64, 'published_member_count': published.length,
+          'preparation_complete': true, 'status': 'active', 'cloud_project': row}});
       }
       if (request.url.path.endsWith('/downloads/content')) {
         return downloadContent(downloadBytes, currentManifest);
@@ -171,6 +190,140 @@ void main() {
       return result;
     } finally { operation.dispose(); auth.dispose(); }
   }
+
+  for (final role in ['owner', 'editor']) {
+    for (final live in [false, true]) {
+      test('$role new Frozen packages ${live ? "live" : "cached"} canonical context without copying discussion identities', () async {
+        await prepare();
+        callerRole = callerAccount = role;
+        final auth = downloadAuth()..debugPrimeSession(user: downloadUser(role), tokens: downloadTokens());
+        final operation = CloudDownloadOperation(auth);
+        addTearDown(auth.dispose); addTearDown(operation.dispose);
+        final source = CloudProjectAccessItem.fromJson(published[originalId]!);
+        final sourceDir = role == 'editor' ? await VerifiedCloudProjectCache(service).downloadAndCommit(
+          auth: auth, cloud: source, operation: operation,
+          audioStrategy: ImportAudioStrategy.keepAsBundled, maxProjects: 20) : original;
+        final record = role == 'editor' ? await SharedCloudCacheStore(library).readFor(sourceDir, role) : null;
+        final policy = record == null ? DawProjectAccessPolicy.local() : DawProjectAccessPolicy.shared(record.context(auth), auth);
+        addTearDown(policy.dispose);
+        await policy.validateProject(sourceDir);
+        var gets = 0, posts = 0;
+        final comments = ProjectCommentsService(enabled: true, createThreadsEnabled: true,
+          historyImportsEnabled: true, baseUrl: 'https://comments.test',
+          httpClient: DownloadTestClient((request) {
+            if (request.method != 'GET') { posts++; return downloadJson({'code': 'OFFLINE'}, status: 503); }
+            gets++;
+            return downloadJson(cloudCommentPage(binding: {
+              ...cloudCommentBinding(account: role, project: originalId, canonical: originalId, scope: 'shared'),
+              'group_id': originalId}, entries: cloudCommentEntries(project: originalId)));
+          }));
+        addTearDown(comments.close);
+        final reader = ProjectCommentsCloudReader(library: library, operation: CloudDownloadOperation(auth),
+          target: CloudProjectCommentsTarget.fromProject(await ProjectManager.readProjectJson(sourceDir),
+            accountId: role, access: record?.context(auth)), service: comments);
+        final controller = ProjectCommentsController(directory: sourceDir, authorRef: role,
+          authorDisplaySnapshot: const {'displayName': 'Member'}, originalLanguage: 'ko', cloudReader: reader);
+        await controller.load();
+        addTearDown(controller.dispose);
+        final canonical = reader.canonicalDirectoryFor(reader.binding!);
+        controller.composer.text = 'PRIVATE draft';
+        await controller.flushDrafts();
+        final journalBefore = await File('${canonical.path}/comments.json').readAsBytes();
+        final current = controller.document;
+        final unregister = live ? ProjectCommentsPublicationHandoff.register(auth: auth,
+          controller: controller, service: comments, requireCurrent: operation.check) : () {};
+        addTearDown(unregister);
+        final reads = gets;
+        final sourceBefore = await File('${sourceDir.path}/project.json').readAsBytes();
+        // A downloaded/working annotation must never replace the canonical view.
+        await File('${sourceDir.path}/comments.json').writeAsString('{damaged stale sidecar');
+        final destination = await createSharedFrozenMix(auth: auth, service: service,
+          sourceProject: source, sourceDirectory: sourceDir, access: policy,
+          maxProjects: 20, operation: operation);
+        expect(gets, reads, reason: 'Frozen publication does not fetch incoming discussion');
+        expect(posts, 0);
+        expect(await File('${canonical.path}/comments.json').readAsBytes(), journalBefore);
+        final member = await ProjectManager.readProjectJson(destination);
+        final session = sessions.values.singleWhere((s) => s['project_id'] == member['cloudProjectId']);
+        final archive = ZipDecoder().decodeBytes(bundles[session['operation_id']]!);
+        final meta = jsonDecode(utf8.decode(archive.findFile('meta.json')!.content as List<int>)) as Map;
+        final packaged = ProjectCommentsDocument.fromJson(Map<String, Object?>.from(meta['projectComments']));
+        expect(packaged.documentId, current.documentId);
+        expect(packaged.threads.single.id, current.threads.single.id);
+        expect(packaged.threads.single.memberRef, originalId);
+        expect(packaged.threads.single.toJson()['locationUnavailable'], true);
+        expect(packaged.threads.single.creationContext.toJson(), current.threads.single.creationContext.toJson());
+        expect(jsonEncode(meta), isNot(contains('PRIVATE')));
+        expect(archive.findFile('comments.json'), isNull);
+        final loaded = await const ProjectCommentsStore().readSnapshot(destination);
+        expect(loaded.state?.device['localHistorySource'], isNot(true));
+        expect(member['cloudGroupId'], originalId);
+        expect(member['cloudMemberKind'], 'frozen');
+        if (role == 'editor') expect(await File('${sourceDir.path}/project.json').readAsBytes(), sourceBefore);
+      });
+    }
+  }
+
+  test('Frozen context from an unstaged local source stays source-labeled and is not reseeded', () async {
+    await prepare();
+    final thread = commentThreadJson()..remove('memberRef');
+    final discussion = ProjectCommentsDocument(documentId: commentDocumentId,
+      threads: [ProjectCommentThread.fromJson(thread)]);
+    await const ProjectCommentsStore().update(original, (_) => ProjectCommentsState(
+      document: discussion, device: const {'localHistorySource': true}));
+    final before = await File('${original.path}/comments.json').readAsBytes();
+    final auth = downloadAuth(); final op = CloudDownloadOperation(auth);
+    final policy = DawProjectAccessPolicy.local();
+    addTearDown(auth.dispose); addTearDown(op.dispose); addTearDown(policy.dispose);
+    final destination = await createSharedFrozenMix(auth: auth, service: service,
+      sourceProject: CloudProjectAccessItem.fromJson(published[originalId]!),
+      sourceDirectory: original, access: policy, maxProjects: 20, operation: op);
+    final member = await ProjectManager.readProjectJson(destination);
+    final session = sessions.values.singleWhere((s) => s['project_id'] == member['cloudProjectId']);
+    final archive = ZipDecoder().decodeBytes(bundles[session['operation_id']]!);
+    final meta = jsonDecode(utf8.decode(archive.findFile('meta.json')!.content as List<int>)) as Map;
+    final packaged = ProjectCommentsDocument.fromJson(Map<String, Object?>.from(meta['projectComments']));
+    expect(packaged.documentId, discussion.documentId);
+    expect(packaged.threads.single.id, discussion.threads.single.id);
+    expect(packaged.threads.single.memberRef, originalId);
+    expect(packaged.threads.single.toJson()['locationUnavailable'], true);
+    expect(await File('${original.path}/comments.json').readAsBytes(), before);
+    expect((await const ProjectCommentsStore().readSnapshot(destination)).state?.device['localHistorySource'], isNot(true));
+  });
+
+  test('an existing local Frozen publishes portable history and starts a recoverable handoff', () async {
+    await prepare();
+    final candidate = Directory('${library.path}/Local Frozen');
+    await Directory('${candidate.path}/audio').create(recursive: true);
+    await File('${candidate.path}/audio/tone.wav').writeAsBytes(cloudToneWav());
+    await ProjectManager.writeProjectJson(candidate, {'projectId': 'local-frozen-with-comments',
+      'mixKind': 'frozen', 'name': 'Local Frozen', 'tracks': [{'fileName': 'tone.wav'}]});
+    await const ProjectCommentsStore().update(candidate, (_) => ProjectCommentsState(
+      document: commentDocument(), device: const {'localHistorySource': true}));
+    final before = await File('${candidate.path}/comments.json').readAsBytes();
+    var reads = 0;
+    final comments = ProjectCommentsService(enabled: true, historyImportsEnabled: true,
+      baseUrl: 'https://comments.test', httpClient: DownloadTestClient((request) {
+        reads++; return downloadJson({'code': 'COMMENTS_UNAVAILABLE'}, status: 503);
+      }));
+    addTearDown(comments.close);
+    final auth = downloadAuth(); final op = CloudDownloadOperation(auth);
+    addTearDown(auth.dispose); addTearDown(op.dispose);
+    final creation = CloudMemberCreation(source: CloudProjectAccessItem.fromJson(published[originalId]!),
+      localProjectId: 'local-frozen-with-comments');
+    final result = (await OwnerCloudPublication(service, commentsService: comments).publish(
+      auth: auth, directory: candidate, cloudProjectId: creation.projectId('owner'),
+      createMember: creation, operation: op))!;
+    await ProjectCommentsPublicationHandoff.afterPublication(auth: auth,
+      sessionGeneration: op.generation, directory: candidate,
+      localProjectId: creation.localProjectId, publication: result.receipt.project!, service: comments);
+    expect(result.metadataRecovered, true);
+    expect(reads, 1);
+    final archive = ZipDecoder().decodeBytes(bundles[initializations.last['operation_id']]!);
+    final meta = jsonDecode(utf8.decode(archive.findFile('meta.json')!.content as List<int>)) as Map;
+    expect(meta['projectComments'], commentDocument().toJson());
+    expect(await File('${candidate.path}/comments.json').readAsBytes(), before);
+  });
 
   test('whole saved family publishes sequentially without moving folders or local identities', () async {
     await prepare();

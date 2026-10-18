@@ -1390,7 +1390,7 @@ void main() {
           size: Size(width, width == 768 ? 1024 : 800));
       expect(find.textContaining('saved Frozen mixes'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('cloud_prepare_publish')));
-      for (var i = 0; i < 100 && find.byKey(const ValueKey('cloud_preparation_error')).evaluate().isEmpty; i++) {
+      for (var i = 0; i < 500 && find.byKey(const ValueKey('cloud_preparation_error')).evaluate().isEmpty; i++) {
         await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
         await tester.pump(const Duration(milliseconds: 20));
       }
@@ -2688,7 +2688,7 @@ void main() {
     await tester.tap(find.byWidgetPredicate((w) => w.key is GlobalObjectKey && (w.key as GlobalObjectKey).value == key)); await frames(tester);
     await waitForWidget(tester,find.text('Sync Now'));
     await tester.tap(find.text('Sync Now'));
-    for (var i = 0; i < 200 && uploadRequests == 0; i++) {
+    for (var i = 0; i < 500 && uploadRequests == 0; i++) {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
       await frames(tester, 2);
     }

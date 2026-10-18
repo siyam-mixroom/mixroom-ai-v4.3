@@ -4,6 +4,7 @@ import 'package:mixroom/core/analytics/analytics_service.dart';
 import 'package:mixroom/core/crash_reporting/crash_reporting_service.dart';
 import 'package:mixroom/core/privacy/privacy_preferences.dart';
 import 'package:mixroom/core/privacy/producer_training_consent.dart';
+import 'package:mixroom/core/privacy/comment_training_consent.dart';
 import 'package:mixroom/helpers/app_user_service.dart';
 import 'package:mixroom/helpers/auth_service.dart';
 import 'package:mixroom/l10n/l10n.dart';
@@ -40,6 +41,7 @@ class _LegalPrivacyCenterScreenState extends State<LegalPrivacyCenterScreen> {
   bool _recommendationsEnabled = false;
   bool _productEmailsEnabled = false;
   bool _producerTrainingEnabled = false;
+  bool _commentTrainingEnabled = false;
   bool _savingProductEmails = false;
 
   @override
@@ -63,6 +65,7 @@ class _LegalPrivacyCenterScreenState extends State<LegalPrivacyCenterScreen> {
     }
     final prefs = await SharedPreferences.getInstance();
     final producerTrainingEnabled = await ProducerTrainingConsent.isAccepted();
+    final commentTrainingEnabled = await CommentTrainingConsent.isEnabled(accountId: auth.signedInUser?.userId);
     if (!mounted) return;
     setState(() {
       _analyticsEnabled =
@@ -73,6 +76,7 @@ class _LegalPrivacyCenterScreenState extends State<LegalPrivacyCenterScreen> {
           appUser.current?.newsletterOptIn ??
           (prefs.getBool(_productEmailsPrefKey) ?? false);
       _producerTrainingEnabled = producerTrainingEnabled;
+      _commentTrainingEnabled = commentTrainingEnabled;
       _loadingPreferences = false;
     });
   }
@@ -94,6 +98,33 @@ class _LegalPrivacyCenterScreenState extends State<LegalPrivacyCenterScreen> {
     }
   }
 
+  Future<void> _saveCommentTrainingToggle(bool enabled) async {
+    final auth = context.read<AuthService>();
+    final users = context.read<AppUserService>();
+    final account = auth.signedInUser?.userId;
+    setState(() => _commentTrainingEnabled = enabled);
+    try {
+      if (!enabled) {
+        await CommentTrainingConsent.setEnabled(false, accountId: account);
+      }
+      if (auth.isSignedIn && users.supportsRemoteProfileEdits) {
+        await users.updateCommentTrainingPreference(enabled);
+      } else {
+        await CommentTrainingConsent.setEnabled(enabled, accountId: account);
+      }
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _commentTrainingEnabled = false);
+      _showMessage(
+        L10n.translate(
+          context,
+          enabled
+              ? 'Could not enable comment training. Try again when online.'
+              : 'Comment training is off on this device. The account preference could not be updated.',
+        ),
+      );
+    }
+  }
   Future<void> _saveToggle({
     required String key,
     required bool value,
@@ -443,6 +474,16 @@ class _LegalPrivacyCenterScreenState extends State<LegalPrivacyCenterScreen> {
                         ),
                       ),
                       _ToggleItem(
+                        icon: Icons.forum_outlined,
+                        fullWidthSubtitle: media.size.width < 600,
+                        title: L10n.translate(context, 'Share my comments for AI training'),
+                        subtitle: L10n.translate(context,
+                          'Optional and off by default. Share your own comment text, musical context and AI action outcomes. Other people’s text, drafts, photos and audio are excluded. Requires analytics to be enabled.'),
+                        value: _commentTrainingEnabled,
+                        enabled: !_loadingPreferences && !isBusy,
+                        onChanged: _saveCommentTrainingToggle,
+                      ),
+                      _ToggleItem(
                         icon: Icons.science_outlined,
                         title: L10n.translate(
                           context,
@@ -785,6 +826,7 @@ class _ToggleItem extends StatelessWidget {
     required this.value,
     required this.enabled,
     required this.onChanged,
+    this.fullWidthSubtitle = false,
   });
 
   final IconData icon;
@@ -792,78 +834,94 @@ class _ToggleItem extends StatelessWidget {
   final String subtitle;
   final bool value;
   final bool enabled;
+  final bool fullWidthSubtitle;
   final ValueChanged<bool> onChanged;
 
   @override
   Widget build(BuildContext context) {
+    final description = Text(
+      subtitle,
+      style: TextStyle(
+        fontFamily: 'Pretendard',
+        color: enabled ? kAccountGlassMutedText : Colors.white30,
+        fontSize: 14,
+        fontWeight: FontWeight.w400,
+        height: 1.4,
+      ),
+    );
+    final content = Row(
+      children: [
+        Container(
+          width: 38,
+          height: 38,
+          alignment: Alignment.center,
+          child: Icon(
+            icon,
+            size: 22,
+            color: enabled ? kAccountGlassText : Colors.white30,
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                style: TextStyle(
+                  fontFamily: 'Pretendard',
+                  color: enabled ? Colors.white : Colors.white38,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w400,
+                ),
+              ),
+              if (!fullWidthSubtitle) ...[
+                const SizedBox(height: 3),
+                description,
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(width: 10),
+        Theme(
+          data: Theme.of(context).copyWith(
+            switchTheme: SwitchThemeData(
+              thumbColor: WidgetStateProperty.resolveWith((states) {
+                if (!enabled) return Colors.white38;
+                return states.contains(WidgetState.selected)
+                    ? const Color(0xFFF4F4F4)
+                    : const Color(0xFFCCD7E5);
+              }),
+              trackColor: WidgetStateProperty.resolveWith((states) {
+                if (!enabled) return Colors.white12;
+                return states.contains(WidgetState.selected)
+                    ? kAccountGlassBlue
+                    : const Color.fromRGBO(244, 244, 244, 0.22);
+              }),
+              trackOutlineColor: WidgetStateProperty.all(Colors.transparent),
+            ),
+          ),
+          child: Switch.adaptive(
+            value: value,
+            onChanged: enabled ? onChanged : null,
+          ),
+        ),
+      ],
+    );
     return Padding(
       padding: const EdgeInsets.fromLTRB(2, 11, 2, 11),
-      child: Row(
-        children: [
-          Container(
-            width: 38,
-            height: 38,
-            alignment: Alignment.center,
-            child: Icon(
-              icon,
-              size: 22,
-              color: enabled ? kAccountGlassText : Colors.white30,
-            ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+      child: fullWidthSubtitle
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(
-                  title,
-                  style: TextStyle(
-                    fontFamily: 'Pretendard',
-                    color: enabled ? Colors.white : Colors.white38,
-                    fontSize: 14,
-                    fontWeight: FontWeight.w400,
-                  ),
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  subtitle,
-                  style: TextStyle(
-                    fontFamily: 'Pretendard',
-                    color: enabled ? kAccountGlassMutedText : Colors.white30,
-                    fontSize: 14,
-                    fontWeight: FontWeight.w400,
-                    height: 1.4,
-                  ),
+                content,
+                Padding(
+                  padding: const EdgeInsets.only(left: 48, top: 3),
+                  child: description,
                 ),
               ],
-            ),
-          ),
-          const SizedBox(width: 10),
-          Theme(
-            data: Theme.of(context).copyWith(
-              switchTheme: SwitchThemeData(
-                thumbColor: WidgetStateProperty.resolveWith((states) {
-                  if (!enabled) return Colors.white38;
-                  return states.contains(WidgetState.selected)
-                      ? const Color(0xFFF4F4F4)
-                      : const Color(0xFFCCD7E5);
-                }),
-                trackColor: WidgetStateProperty.resolveWith((states) {
-                  if (!enabled) return Colors.white12;
-                  return states.contains(WidgetState.selected)
-                      ? kAccountGlassBlue
-                      : const Color.fromRGBO(244, 244, 244, 0.22);
-                }),
-                trackOutlineColor: WidgetStateProperty.all(Colors.transparent),
-              ),
-            ),
-            child: Switch.adaptive(
-              value: value,
-              onChanged: enabled ? onChanged : null,
-            ),
-          ),
-        ],
-      ),
+            )
+          : content,
     );
   }
 }

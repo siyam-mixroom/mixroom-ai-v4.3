@@ -2,7 +2,7 @@
 
 Owner: Engineering  
 Status: Draft  
-Last reviewed: 2026-10-16
+Last reviewed: 2026-10-18
 Update trigger: Update this when test commands, QA flows, diagnostics, logging,
 crash reporting, integration tests, or release gates change.
 
@@ -32,6 +32,52 @@ unchanged native/Auto evidence while no production scheduling code changes.
 
 ## Fast Local Checks
 
+For the [comment-control corrections](evidence/pro11_comment_controls_20261018/README.md),
+run `test/project_comments_ui_test.dart` for username/fallback, header spacing,
+reply-send contrast, resolve/reopen and localized layout checks. The isolated
+`integration_test/project_comments_macos_test.dart` journey now captures the typed
+reply and resolved card in the actual editor before reopening the thread.
+The [subsequent UX review](evidence/pro11_ux_independent_20261018/README.md) adds
+long-discussion regressions: posting reveals the saved reply and switching resets
+the message-list scroll to the chosen root. Header spacing is checked without an
+artificial action-row gap. Rendered waveform checks await the decoded local asset
+before capture; tests remain headless while a user tests the ordinary Mac app.
+The cloud-read native journey additionally checks the Viewer panel above comments
+at 1100/1387/1728 px, existing access/copy menu entries, visibility toggling and
+cached reopening after a read failure. Its local snapshot fixture disables comment
+writes intentionally; normal Viewer commenting permissions are unchanged.
+
+For the [physical Android corrections](evidence/pro11_android_comment_controls_20261018/README.md),
+run the comments UI/controller/cloud-posting, translation UI and popup-material
+tests. The new Send regressions inject non-collapsed English/Korean composition
+into both composers; keyboard shortcuts must retain the composition guard.
+Pin checks compare avatar centers before and after posting for short timeline
+and full-lane stems. Keep fixture filesystem writes inside `runAsync` and avoid
+advancing the debounce timer while its I/O is paused. On device, use the actual
+Samsung keyboard and verify one posted entity, a cleared composer and synced
+status; inspect the frosted list over the real timeline. Install signed test
+builds alongside differently signed release apps, never uninstall user data.
+
+The [full-row mobile follow-up](evidence/pro11_mobile_audit_20261018/README.md)
+also runs `audio_timeline_interactions_test.dart`: time-only comments must have
+the same row-height stem as clip comments on Android, iOS and macOS. Stable
+selected/resting centers alone are insufficient. On the phone, compare the
+avatar with actual row bounds and inspect the white stem near the top and middle.
+
+The [2026-10-18 independent-audit fixes](evidence/pro11_audit_fixes_20261018/README.md)
+add regressions for protected legacy clip identity, first-publication identity
+handoff (including current/stale prepared audio), mixed available/unavailable
+historical import, Comment-mode music shortcuts and phone-list outside dismissal.
+Run the comments anchor/import/replacement/UI suites with publication, bundle,
+copy/restore and timeline regressions. The native local journey checks actual
+desktop shortcuts; the cloud-read journey accepts
+`PRO11_LEGACY_CLIP_IDENTITIES=true` with a fresh
+`PRO11_COMMENT_CONTRACT_OUTPUT` snapshot from the DynamoDB integration suite.
+Its service intentionally disables mutations to retain that fixture's read-only
+contract. Ordinary app defaults and the deployed comments backend remain enabled.
+`PRO11_FINAL_ACCEPTANCE_VISUALS=true` runs the existing phone-layout journey in
+the macOS harness; it is not a substitute for physical mobile acceptance.
+
 Run analysis:
 
 ```bash
@@ -43,6 +89,53 @@ Run unit/widget tests:
 ```bash
 flutter test
 ```
+
+For the PRO-11 local comments foundation, run the model and real-filesystem
+tests alongside the existing music-persistence regressions:
+
+```bash
+flutter test --no-pub test/project_comments_test.dart test/project_comments_store_test.dart test/audio_project_persistence_test.dart
+```
+
+These checks cover portable/device separation, Unicode and capacity validation,
+both anchor types and original context, reopening, concurrent updates, interrupted
+commits, explicit recovery, future-schema preservation and untouched music files.
+They do not establish editor UI, cloud authorization/sync or bundle integration
+acceptance. The 2026-10-15 foundation run passed all 25 tests using the configured
+Flutter 3.47.4 / Dart 3.13.3 SDK; targeted static analysis found no issues.
+The subsequent recovery review added a temp-restoration regression test and
+passed all 26 tests after ensuring restoration rebuilds the recovery copy.
+
+The local editor increment adds `project_comments_controller_test.dart`,
+`project_comment_anchor_resolver_test.dart`, `project_comments_portability_test.dart`
+and `project_comments_ui_test.dart`, plus two connected timeline gesture/pin
+regressions. The focused model/storage/controller/anchor/bundle/component run passed
+49 tests; overlap selection and historical-avatar fallback bring the focused
+total to 51. The existing editor/timeline/copy/compatibility regression run passed 357 tests.
+Component screenshots exercise the phone thread/list, dark landscape rows and
+large Korean text. These are rendered components, not native device screenshots.
+
+`integration_test/project_comments_macos_test.dart` uses the real native editor
+and JUCE engine with a temporary isolated project library, signed-out auth and
+network calls rejected. It checks the settings toggle, last Comment tool,
+posting/replying, moving a clip without changing original context, resolve/reopen,
+closing/reopening, and restoring the normal composer. Set `PRO11_VISUAL_EVIDENCE`
+to a temporary directory to capture full-editor PNGs. Run with local API/LLM URLs
+and analytics/telemetry disabled, as documented in the implementation evidence.
+Phone/tablet OS keyboard behavior and shared-role/cloud synchronization still
+require their later acceptance runs.
+
+The [comments alignment audit](evidence/pro11_ui_alignment_audit_20261015/README.md)
+retains direct Figma/current image comparisons. Its affected run covers
+`project_comments_ui_test`, `audio_timeline_interactions_test`,
+`editor_chat_ui_test`, `editor_popup_ui_test`, `editor_toolbar_ui_test`,
+`editor_panel_ui_test`, `editor_bottom_ui_test` and
+`audio_editor_regression_policy_test` (336 passed). Layout assertions cover the
+compact reference text, landscape insets, Korean/Japanese at 2x text, card edges
+and simulated keyboard insets. The timeline case also verifies a reply remains
+visible with one short track and that clip pins follow vertical scrolling.
+Set `PRO11_VISUAL_AUDIT=true` for the isolated native test's six-discussion,
+reply, tool-menu and author/edit-popup captures. These add no cloud requests.
 
 Run integration suite:
 
@@ -2470,6 +2563,54 @@ swiping, Shared with Me, legacy/demo-only behavior, pending/corrupt history and
 recipient states remain covered: 34 focused checks pass, including six new cases.
 See [startup evidence](evidence/pro117_browse_default_20261016/README.md).
 
+
+## Comments backend create/read foundation — 2026-10-16
+
+Run `backend/app_api/tests/test_project_comments.py` for the bounded operation and
+handler contract. In a fresh real-boto3 interpreter, run
+`backend/app_api/tests/integration/test_project_comments_dynamodb.py` against a
+loopback `CLOUD_UPLOAD_DYNAMODB_ENDPOINT`. Cases cover all three access scopes,
+View posting, canonical identity, deterministic concurrent HEAD/retry races,
+lost acknowledgements, access/session/expiry/link changes, complete snapshot
+pages, unique message IDs, privacy, capacity and immutable factual context.
+Keep snapshots and permissions separate from source-write authority.
+
+Run `tool/test/project_comments_backend_contract_test.py` with the existing
+rollout contracts and SAM lint. The fixture's actual HTTP snapshot also parses
+through the unchanged Dart portable model. The affected existing Editor/link/
+direct-access/download DynamoDB suites pass, including protected replays. Full
+backend unit discovery retains one existing billing checkout failure, reproduced
+in a pre-comments source copy; do not mark that full run green or change billing
+in this increment. See [commands and results](evidence/pro11_backend_create_read_20261016/README.md).
+No app/UI/native runtime is changed or claimed by this backend-only run.
+
+The [focused create/read review](evidence/pro11_backend_review_20261016/README.md)
+adds matching anchor/context and language rejection checks, portable tombstone
+projection checks and actual byte-limited DynamoDB pagination. The comment unit
+suite now has 15 passing cases and the real-DynamoDB suite has 28. An unchanged
+Dart model accepts the returned timeline/MIDI/tombstone fixtures and rejects
+the reproduced pre-fix shapes. Full backend discovery has 865 passes and the
+same existing billing failure; the affected 37 sharing/download and 19
+infrastructure cases pass.
+
+The [replies/resolve acceptance](evidence/pro11_replies_resolve_20261016/README.md)
+runs both comments DynamoDB modules: 47 passing cases, including 19 new thread
+cases. The focused unit suite has 17 passes; 19 infrastructure contracts and 37
+affected sharing/download DynamoDB cases pass. Full backend discovery has 867
+passes and the same known billing failure. Tests cover reversed UUID/client-time
+ordering, byte/message capacity, duplicate/lost acknowledgements, competing
+resolvers, reply/status races, both-member authorization, link reset and current
+workspace/account/session/source conditions. Actual paginated reply snapshots
+parse through the unchanged Dart model. No app/UI/native runtime is claimed.
+
+The [follow-up thread review](evidence/pro11_replies_review_20261016/README.md)
+adds two boundary regressions: Editor-to-Viewer downgrade during a transaction
+and a resolve/reopen cycle during an in-flight reply. Both pass without changing
+production code. The comments DynamoDB total is now 49 (28 foundation + 21 thread
+cases); 17 unit, 19 infrastructure and 37 affected sharing/download cases also
+pass, along with fresh portable Dart fixtures. The prior full-backend result is
+recorded separately; this scoped review does not claim a new full-suite run.
+
 ## Concise sharing progress — 2026-10-16
 
 Normal preparation/publication progress is a short localized title, indeterminate
@@ -2544,3 +2685,705 @@ Both isolated test apps were removed afterward.
 The iOS 18.6 simulator still returns native audio `input_open` before project
 loading, including with microphone permission configured. Keep that startup
 failure separate from the passing physical-device folder acceptance.
+
+## Comment edit/delete acceptance — 2026-10-16
+
+Run all three real-SDK DynamoDB suites: `test_project_comments_dynamodb`,
+`test_project_comment_threads_dynamodb` and `test_project_comment_changes_dynamodb`.
+The 76 cases include 27 edit/delete cases covering verified authors vs historical
+attribution, active workspace moderation, Viewer/link access, grant/link/role
+revocation at commit, actual Frozen-member access, competing edits, independent
+edits/replies, last-message deletion vs new replies, paginated empty detection,
+thread-version conflicts, lost responses, old receipts, profile redaction and
+deletion at the byte/entity caps. Fresh synthetic edited/deleted snapshots parse
+through the unchanged Dart model. No UI/native run is implied by backend checks.
+
+Focused unit and infrastructure suites have 19 passes each; 37 existing affected
+sharing/download DynamoDB cases, including protected replays, also pass. Full
+backend discovery has 870 cases: 869 pass and the previously reproduced billing
+checkout test still fails. Keep that failure distinct from comments acceptance.
+Commands, logs, fixture JSON, source hashes and scoped checks are in
+[the acceptance record](evidence/pro11_edit_delete_20261016/README.md).
+
+The [edit/delete follow-up review](evidence/pro11_edit_delete_review_20261016/README.md)
+adds two transaction regressions without changing production: edit vs delete of
+the same message in both commit orders, and receipt recovery when a message is
+deleted just after its body was read while the parent remains live. Current
+versions/tombstones prevail, with no stale text or lost update. All 78 comments
+DynamoDB cases (28 foundation + 21 thread + 29 change cases), 37 affected sharing
+cases, 19 focused units and 19 infrastructure contracts pass, as do fresh portable
+snapshots. Full backend discovery was not repeated because production is unchanged;
+the prior acceptance records its 870-case result and existing billing failure.
+
+## Historical comment imports — 2026-10-16
+
+Run `test_project_comment_imports_dynamodb` with the three existing comments suites
+in a fresh real-SDK process. All 99 comments cases pass: 28 foundation, 21 thread,
+29 edit/delete and 21 import cases. The import cases cover actual project owners
+vs Viewer/Editor/link/workspace moderation, ownership/session/account/membership
+changes at commit, source/Frozen-member binding, historical resolved and deleted
+states, duplicate/lost delivery, ID collisions and tombstones, capacity, cursor
+invalidation, preserved Unicode/facts/attribution and normal verified replies.
+
+Focused units have 22 passes; infrastructure/rollout contracts have 20. The 37
+affected sharing/download DynamoDB cases, including protected rollback readers,
+also pass. Full backend discovery has 873 cases: 872 pass and the same previously
+reproduced billing checkout failure remains. Actual imported open/resolved/
+placeholder/deleted snapshots parse through the unchanged Dart model. Commands,
+source/artifact hashes and limitations are in [acceptance](evidence/pro11_imports_20261016/README.md).
+
+The [historical import follow-up review](evidence/pro11_import_review_20261016/README.md)
+adds two regressions without production changes: a server deletion (explicit thread
+or final-message deletion) winning at imported-reply commit leaves no partial reply,
+and a committed import with a lost response recovers after ownership changes when
+current read access remains, while new imports are denied. All 101 comments cases
+(23 import cases), 37 sharing/download cases, 22 focused units and 20 infrastructure
+contracts pass, as do fresh portable snapshots. The full backend run was not
+repeated; the prior acceptance retains its 873-case result and known billing failure.
+
+### PRO-11 parent/account cleanup acceptance — 2026-10-16
+
+`test_project_comment_lifecycle_dynamodb` exercises permanent personal deletion,
+actual family/last-member deletion and organization purge, team uploader account
+removal, grant/membership changes, retained archival, parent/account races,
+terminal-head retries, bounded purge continuation, legacy source metadata,
+interrupted cleanup and scan checkpoint overlap. Run it with the four prior
+comments integration modules in a fresh real-SDK interpreter against loopback
+DynamoDB Local. `test_project_comment_maintenance` checks the shared scheduled
+entry point, disabled API flag and upload-maintenance failure isolation.
+The infrastructure suite verifies the added narrow maintenance permissions.
+Commands, protected sharing archives and final results are recorded in
+[lifecycle acceptance](evidence/pro11_lifecycle_20261016/README.md). This backend
+increment changes no UI and makes no new Figma/native acceptance claim.
+
+PRO-11 lifecycle follow-up: three regressions first fail against the accepted
+helper, then pass after focused corrections. A large valid discussion exercises
+real DynamoDB byte-limited cleanup pages and continuation; actual private deletion
+after abandoned sharing preparation still cleans up; a rebound pending project
+is preserved without blocking other projects. One earlier preparation test is
+corrected because an unbound unpublished placeholder is not a surviving family.
+The real published Original/Frozen deletion case remains. See
+[review evidence](evidence/pro11_lifecycle_review_20261016/README.md).
+
+### PRO-11 cloud read acceptance — 2026-10-16
+
+Run `test/project_comments_cloud_read_test.dart` with the existing comments,
+timeline and cloud-opening regression suites. Cases cover binding scopes,
+pagination/restarts, malformed/incomplete responses, stale/corrupt cache,
+Original/Frozen view isolation, account cancellation and read-only actions.
+`integration_test/project_comments_cloud_read_macos_test.dart` runs the real macOS
+editor/JUCE with an isolated HTTP server serving a synthetic snapshot exported
+from the real backend/DynamoDB Local tests. It checks read display, Viewer tool,
+reopen-only refresh, cached fallback, unchanged music/sidecar bytes and account
+clearing. This is not a deployed multi-account/cloud end-to-end test. Commands,
+results and screenshots: [acceptance](evidence/pro11_cloud_read_20261016/README.md).
+
+PRO-11 outgoing root acceptance (2026-10-16): run
+`test/project_comments_cloud_post_test.dart` with existing read/local/timeline/cloud
+opening regressions. The focused cases cover durable-before-HTTP creation, lost
+and malformed receipts, offline draft/queue reopening, personal/team/shared/link
+routes, account cancellation, bounded retry/Retry-After, recovery, canonical member
+isolation, timeout separation and version-aware own overlays. Native acceptance
+uses `integration_test/project_comments_cloud_post_macos_test.dart` and the isolated
+real-handler/DynamoDB bridge, plus existing read-only and local native workflows.
+Commands, screenshots and boundaries are recorded in
+[acceptance](evidence/pro11_cloud_post_20261016/README.md).
+
+The [full comments checkpoint](evidence/pro11_full_checkpoint_20261016/README.md)
+also exercises the surrounding publication, copy/bundle, cache, sharing and
+download paths. Include legacy projects without comments: packaging must preserve
+their music fingerprint so accepted Owner/Editor/Frozen publications become clean
+and unchanged Auto skips another upload. A separate legacy export with comments
+must retain its derived clip targets. Native root posting also restores damaged
+read-cache and outgoing-journal fixtures through the actual help dialog; saved
+posts remain visible and eligible pending sends resume without an incoming read.
+
+PRO-11 cloud reply acceptance (2026-10-16): the same posting suite now covers
+root/reply dependency ordering, frozen payloads after restart, sparse and lost
+receipts, other-author and other-member threads, personal/team/shared Viewer
+routes, denied/resolved/deleted parents, legacy-journal upgrade, old-cache reply
+capabilities, account cancellation and per-thread drafts. Keep an unrelated main
+draft while switching threads during reply persistence: posting a reply must not
+mark all drafts saved. The regression reproduced a real draft-loss edge before
+the correction.
+
+Native posting acceptance exercises online lost reply receipts, offline root plus
+reply, unsent reply restoration and existing recovery through the real editor/JUCE
+and isolated backend/DynamoDB bridge. Wait for the existing project loading overlay
+to disappear before checking native clip restoration; comments readiness alone
+does not mean the music restore has finished. The final run passes all three native
+workflows. Final client/backend results, startup-boundary attempt, screenshots and
+retained Figma comparisons: [reply acceptance](evidence/pro11_cloud_replies_20261016/README.md).
+
+PRO-11 bundle compatibility (2026-10-16): run
+`test/project_comments_portability_test.dart` with bundle/persistence/copy/cache/
+publication regressions. `tool/run_project_comments_bundle_compatibility_verification.py`
+accepts `--flutter` and `--evidence`; it creates isolated source trees for
+`34d9fd3d` and `6a22d97d`, demonstrates root-sidecar rejection, imports metadata-based
+output, edits/saves/re-exports music, then verifies the current-reader return path.
+No old production source is patched; installed dependencies are reused.
+`test/project_comments_bundle_compatibility_test.dart` is opt-in to that runner.
+The native local-comments journey additionally exports, imports and reopens the
+file, checks discussion/source bytes, and verifies JUCE playback advancement and
+callbacks. Backend integration checks legacy personal/workspace music writes
+preserve canonical comments and shared legacy restrictions remain enforced.
+Record exact reader provenance; these source contracts do not establish signed
+released-app or physical-device execution. Results and commands:
+[bundle acceptance](evidence/pro11_bundle_compat_20261016/README.md).
+
+The [follow-up import review](evidence/pro11_bundle_compat_review_20261016/README.md)
+adds regressions for `1e999`/`-1e999` and recursively nested annotations in both
+metadata and earlier sidecars. Music must import and unreadable data must remain
+intact. Do not assert a platform-specific nesting threshold: stacks differ.
+A blocked destination comment-file write must still surface its filesystem
+failure without modifying music. Keep recovery handling at the annotation-import
+boundary; these cases require no schema or music-loader change.
+
+PRO-11 cloud resolve/reopen (2026-10-16): run the existing cloud-write/read,
+controller/UI and sharing/publication regressions. Focused cloud-write cases cover
+offline root → replies → resolve ordering, frozen retries and lost status receipts,
+sparse metadata receipts beside fetched replies, newer reopened/deleted states,
+explicit conflict review, missing cached capability, destination write failure,
+personal/team/Viewer/Editor routes and account switching. Status changes must keep
+both composers and perform no incoming refresh or music write.
+
+The native posting journey enables resolution explicitly and taps the existing
+Resolve/Reopen controls as a shared Viewer. It recovers a lost resolve receipt,
+reopens offline across editor reopening, resumes without another GET, and checks
+unchanged music/source rows. Run it with the same isolated backend/DynamoDB bridge
+as posting, alongside native shared-reading and signed-out local/playback journeys.
+Inspect pending/resolved/offline/reopened captures. Commands and results:
+[cloud status acceptance](evidence/pro11_cloud_resolve_20261016/README.md).
+
+The [cloud status review](evidence/pro11_cloud_resolve_review_20261016/README.md)
+adds competing team/shared resolve and reopen cases where the requested state is
+already achieved, fresh deletion, acknowledged reply/draft retention, missing
+targets, uncertain matching-state receipts and paused offline status ordering.
+A definitive rejected intent may be retired by a newer authorized snapshot, but
+must not generate a fabricated acknowledgement or clear unrelated work. Do not
+treat missing/inaccessible entries as tombstones. Pausing a status action must
+not let a later reply overtake it during retry.
+
+
+PRO-11 cloud own-message editing/deletion (2026-10-16): run the cloud-write/read,
+controller/UI and sharing/bundle/publication regressions. New acceptance covers
+personal/team/shared Viewer/Editor edits and deletions, own versus imported/other
+author eligibility, offline durable edits with separate drafts, immutable retries,
+lost/malformed receipts, newer remote edits/deletions, explicit conflict review,
+old capabilities and account changes. Test both coalescing/cancelling a creation
+that has never dispatched and queuing deletion behind a potentially sent creation;
+Retry must preserve dispatch history. A held project lock verifies that claims
+send the latest coalesced payload. Deleting a posted root retains replies; deleting
+the last message hides the thread. Failed local saves keep the actual edit dialog
+and replacement input open.
+
+The native shared-Viewer journey uses actual edit/delete dialogs and real backend
+handlers/DynamoDB Local, recovers a lost edit receipt, reopens an edited reply
+offline, deletes the root while retaining the reply, opens/cancels the existing
+feedback composer from the desktop comments menu, and recovers final deletion.
+Phone header glyph alignment/filtering/report callbacks are captured in widget
+acceptance: the macOS desktop shell cannot be resized into a phone shell. Inspect
+the native and phone captures; do not alter unrelated desktop layout for this test.
+Exact commands, failed attempts, correction and final results are retained in
+[cloud edit/delete acceptance](evidence/pro11_cloud_edit_delete_20261016/README.md).
+
+
+PRO-11 cloud export/independent-copy acceptance (2026-10-16): run
+`test/project_comments_cloud_portability_test.dart`, the existing local portability
+and DAW-copy suites, then affected cloud sharing/cache/history/publication and
+Frozen-contract regressions. Cover personal/workspace/shared Viewer/Editor,
+durable pending roots/replies/edits, resolved/deleted history, missing bindings,
+damaged caches/journals, account/session/source changes and cleanup after a late
+failure. Independent discussion IDs/attribution, private-state exclusion and
+source/journal byte retention must hold. A library snapshot must not fetch broader
+member history or send pending work. Active-editor broader history must remain
+readable without pinning on coincidentally matching copy geometry. Rendered-copy
+clip locations stay unavailable absent an exact mapping. Re-run the unchanged
+older-source readers because the shared serializer/exporter is exercised.
+
+The native shared-Viewer journey exports/imports and makes an independent copy
+from the actual editor's readable snapshot. Both reopen with all discussion and
+audio loaded, independent identities and no private comment state. Materialization
+performs zero GET/POST requests and changes neither original project bytes nor the
+canonical journal. Inspect `native-cloud-bundle-imported.png` and
+`native-cloud-independent-copy.png`; this increment changes no comment layout.
+Commands, source versions, results and interrupted/compile attempts are retained
+in [cloud portability acceptance](evidence/pro11_cloud_portability_20261016/README.md).
+Restore the ordinary debug build and stop only the isolated native fixture servers.
+Physical device, signed released-binary and deployed multi-account checks remain
+release gates rather than claims made by these source/native-fixture tests.
+
+
+PRO-11 owner historical client import acceptance (2026-10-16): run
+`test/project_comments_cloud_import_test.dart` with cloud read/post, local comments,
+portability, bundle/persistence, sharing/cache and Owner/Editor/Auto publication
+regressions. Cover personal/workspace/shared owners; deny import based on mere
+team moderation or shared access. Check local source markers versus downloaded
+sidecars, fresh versus cached capability, root/reply ordering, one queued import,
+stable legacy-ID mapping, lost receipts, restart/offline, cross-device replay,
+source/account changes, newer canonical versions/tombstones, deleted/resolved
+history, Unicode and audio/MIDI anchors. Malformed/unsupported/oversized annotations
+must remain intact while the music opens. Independent copies get only newly
+created eligibility state; exported discussion never contains private device data.
+
+The native shared-Viewer journey also creates local owner history in the actual
+editor, binds that working project to the fixture's verified cloud member, loses
+an import receipt, reopens offline, resumes outgoing work and reopens the complete
+canonical thread. Actual backend ownership/receipts run through DynamoDB Local.
+Inspect the retained owner-history captures and verify source music/comments and
+backend music records stay unchanged. Evidence and exact commands are in
+[client import acceptance](evidence/pro11_cloud_import_20261016/README.md). Restore
+the ordinary debug build and stop only this increment's fixture services afterward.
+
+Also close an editor with only a prefix of historical discussion queued: library
+copy/export must ask to reopen and leave the journal/network untouched, while the
+active editor's snapshot contains the full history. Repeat library materialization
+after import completion and verify all messages remain present without a refresh.
+
+
+PRO-11 first-publication handoff acceptance (2026-10-16): extend the existing import
+fixture with library/editor personal, workspace and shared handoff, concurrent
+callbacks, comments written during bootstrap, offline retry/restart, current-author
+drafts/conflicts, draft consumption and incomplete export guards. Run Owner receipt
+recovery and legacy acknowledgement regressions; unavailable comments must leave
+music publication successful. Preserve same-family preparation and ordinary cloud
+posting/permissions. Native acceptance must perform actual initialize/PUT/complete/
+status requests through the real local backend, hand off the same open controller,
+retain both drafts, reopen and play the music. Do not substitute manual cloud JSON
+assignment for the publication boundary. Record completion markers as well as exit
+codes: an interrupted Flutter native test may exit zero without completing. Restore
+the ordinary debug build and stop only the increment-owned loopback fixtures.
+[Evidence and exact commands](evidence/pro11_publication_handoff_20261016/README.md).
+
+PRO-11 publication bundle acceptance (2026-10-16): inspect the actual uploaded
+metadata for Owner first publication, subsequent canonical publication and manual/
+automatic Editor publication. Keep private drafts and stale downloaded sidecars
+out of the payload. Verify readable pending work, complete local history before
+bootstrap, unavailable/recovery/partial-history omission, empty editors, session
+changes and immutable retry bytes. Preserve existing prepared audio, clip identity,
+music fingerprints for stable source IDs, destination and permissions. Run affected
+publication/bundle/copy/cache/persistence regressions and both unchanged older-source
+readers. Native acceptance inspects real initialize/PUT/complete/status uploads:
+first local discussion, canonical re-publication without incoming reads, and offline
+first bootstrap; then reopen and advance actual playback. Finish with ordinary debug
+build restoration and owned loopback cleanup.
+[Evidence and exact commands](evidence/pro11_publication_bundles_20261016/README.md).
+
+
+PRO-11 cache replacement acceptance (2026-10-16): run
+`test/project_comments_cloud_replacement_test.dart` alongside comments, download/
+cache, replacement/recovery, copy, publication and music-persistence suites. The
+focused suite invokes real verified and legacy download/import helpers; pause
+delivery and compare complete annotation/cache/journal bytes, including retry data
+and private drafts. Cover re-download/concurrent opening, a held acknowledgement,
+pre/post music commit interruptions, registry recovery, session/account/association
+changes, dirty Editor recovery and Viewer downgrade/denial. Downloaded annotations
+never seed or replace canonical history.
+
+The existing native comments journey adds a checksum-validating production
+download/cache replacement of an actually published project, offline reopen, both
+composers, pending work, explicit retry without duplicate receipts and advancing
+playback. Its local gateway fixtures music manifest/content only; publication and
+comment requests continue through real handlers and isolated DynamoDB Local. Run
+with the recorded isolated defines, require `All tests passed!`, restore the ordinary
+debug build and stop owned loopbacks. No feature flag activation or deployment.
+[Commands, results and boundaries](evidence/pro11_cloud_replacement_20261016/README.md).
+
+
+PRO-11 Restore Copy acceptance (2026-10-16): run
+`test/project_comments_version_restore_test.dart` and existing version, comments,
+bundle/copy/cache/publication and music-persistence regressions. Verify current
+threads/replies/resolution/tombstones and historical attribution in independent
+restored copies, exact source/canonical bytes, pending work/private-draft exclusion,
+legacy metadata/root bundles, deterministic legacy clip IDs, damaged/missing current
+JSON recovery, malformed discussion guards and partial-copy cleanup on cancellation.
+Cloud restoration reuses cached portable snapshot guards without HTTP/delivery.
+The existing native journey now restores an actually published project with offline
+pending work, opens/plays its independent copy, reopens the source with both drafts,
+and explicitly delivers its pending operation once. Restore the ordinary debug build
+and stop owned loopbacks; keep cloud comments default-off.
+[Exact checks and fixture boundaries](evidence/pro11_version_restore_20261016/README.md).
+
+
+PRO-11 same-family cloud Frozen acceptance (2026-10-17): run family preparation and
+comment historical-import suites, plus affected comments/publication/download/cache/
+bundle/copy/music-persistence regressions. New cases exercise actual Owner/Editor
+Frozen creation from live and retained discussion, damaged working sidecars, source
+attribution for unstaged history, portable identity retention, private-data exclusion,
+unchanged canonical journal/drafts, and recoverable publication of local Frozen history.
+The existing native journey now creates/publishes/downloads a Frozen member through
+production helpers against real authenticated backend handlers and DynamoDB Local.
+Verify the shared canonical discussion, no reseeding, source/member pin isolation,
+offline member switching, member-specific retry exactly once, drafts and playback.
+Run real family/import/access backend regressions; require native completion, restore
+the ordinary debug build and stop owned loopback fixtures. Keep comments default-off.
+[Exact commands, results and fixture boundaries](evidence/pro11_frozen_20261016/README.md).
+
+PRO-11 split-anchor acceptance (2026-10-17): run the resolver, split action,
+timeline, portability, serialization and persisted Undo suites with affected
+comments/bundle/copy/version/cloud-publication regressions. Verify audio/MIDI
+internal and final boundaries, repeated splits, comments posted on children,
+overlapping trim extensions, source-tempo rescaling, independent duplication,
+deleted/ambiguous targets, fractional MIDI history, bad optional metadata and
+failed/partial right admission. The older-source host runner's new-project fixture
+also includes optional music `commentSource` metadata; do not patch those readers.
+
+Use the existing offline `integration_test/project_comments_macos_test.dart` with
+`PRO11_SPLIT_ANCHORS_ONLY=true` and its local-only API/telemetry configuration for
+real editor/JUCE split/move/duplicate/delete, save/reopen, persisted Undo/Redo,
+Locate/rendered pins and playback. It uses a synthetic WAV plus the built-in synth,
+not a cloud fixture. Wait for the actual debounced music save before simulating
+restart through widget disposal, and reveal moved pins before asserting rendering.
+Require both `All tests passed!` and `[ProjectCommentsSplitAcceptance]`, then restore
+the normal debug build without test defines. No cloud flag activation is needed.
+[Exact commands, results and limits](evidence/pro11_split_anchors_20261017/README.md).
+
+
+PRO-11 moderation acceptance (2026-10-17): run comments controller, cloud-post,
+cloud-read and UI suites plus affected sharing/publication/cache/bundle/persistence
+regressions. Cover owner/workspace-admin versus ordinary member/Viewer/Editor,
+imported attribution, root placeholders, moderated replies, explicit whole-thread
+confirmation, pending-work gating, old capabilities, lost/malformed receipts,
+offline restart, role loss, version review and account changes. Backend contract
+unit tests install SDK stubs: run them in a separate interpreter from real
+DynamoDB integration tests. The latter cover transactional authorization and
+redaction through actual HTTP handlers.
+
+Use the existing `integration_test/project_comments_cloud_post_macos_test.dart`
+with `PRO11_MODERATION_ONLY=true` and its isolated loopback bridge/DynamoDB to
+publish a local discussion, moderate imported history through the production UI,
+recover a lost root-delete receipt, stage/restart/retry whole-thread deletion,
+retain private drafts and advance JUCE playback. Restore the ordinary debug build
+and stop owned fixtures afterward. Cloud comments remain default-off; released
+binaries, physical devices and deployed multi-account flows remain release gates.
+[Exact commands, evidence and limits](evidence/pro11_moderation_20261017/README.md).
+
+
+PRO-11 assistance foundation acceptance (2026-10-17): run the new
+request/service suites and existing comments/anchor/auth/AI regressions. Backend
+checks include the handler/contract, native auth, usage/organization allowances,
+prompt grants, provider adapters/runtime configuration and legacy/V3 routing.
+Keep the six protected-resource checks intact. Test source edits/deletion,
+account/session/opening changes, cancellation, UTF-8/limits, malformed/command
+output, missing routes, failures and byte-for-byte preservation of project,
+comment/journal data and composers.
+
+Use `tool/test/comment_assistance_bridge.py` with DynamoDB Local and the opt-in
+`test/project_comment_assistance_integration_test.dart` to exercise the real
+handler and atomic accounting through Dart. It verifies personal/team/shared
+callers, education allowance, quota denial, provider-output rejection and refund
+without real provider calls. No UI/native/audio code changes in this increment;
+waveform/temporary-view native acceptance belongs to the next UI increment.
+[Exact commands and fixture boundaries](evidence/pro11_assistance_foundation_20261017/README.md).
+
+The assistance foundation review also runs the actual Claude/Gemini adapters
+against deterministic raw upstream responses, covering complete output versus
+truncation, blocked/paused/tool outcomes and missing completion markers. Check
+rejection before quota finalization and failure refunds. Existing shared adapters
+remain unchanged. [Review evidence](evidence/pro11_assistance_review_20261017/README.md).
+
+
+PRO-11 assistance UI (2026-10-17): run `project_comment_assistance_view_test.dart`
+plus the existing context/service, comment UI, chat, keyboard, sharing and
+persistence suites. Check exact root/reply targeting, shared/workspace access,
+source/session/opening changes, disabled Comments, cancellation, explicit retry,
+locale/large text and unchanged composers/files. The actual native harness is
+`integration_test/project_comment_assistance_macos_test.dart`; use the local
+assistance bridge/DynamoDB and restore the normal build. Record fixture boundaries
+and distinguish existing editor/timeline diagnostics from new issues.
+[Acceptance](evidence/pro11_assistance_ui_20261017/README.md).
+
+
+PRO-11 private saved suggestions (2026-10-17): Saved-assistance coverage exercises bounded concurrent/idempotent persistence, immediate reopen during first save, account/session isolation, primary/recovery/unsupported/oversized inputs and UI explicit-regeneration behavior. The replacement suite now seeds actual saved AI output before production download/update/recovery helpers, and copy/version coverage verifies exclusion from real bundles/copies. The native journey generates through the local handler, reopens offline, changes the source, explicitly regenerates, and restores in a separately launched app process with zero AI requests. Fixtures use synthetic auth/OpenAI output, actual handler/accounting and JUCE; this is not live-provider acceptance.
+[Verification and fixture boundaries](evidence/pro11_assistance_cache_20261017/README.md).
+
+PRO-11 Use suggestion (2026-10-17): Focused session/view/V3 tests cover mandatory
+preview for auto/confirm plans, explicit once-only Apply, stale-state rejection,
+permission/account/opening cancellation, authenticated refresh fencing, bounded
+response reads, private pending-plan/history isolation and latest-entry Undo.
+The native assistance journey now requests an actual V3 plan through the production
+local handler and DynamoDB accounting with deterministic OpenAI output, then checks
+preview, the comment target despite another selection, Apply, Undo/Redo, restart and
+advancing playback. Authentication and provider output remain fixture boundaries.
+[Evidence](evidence/pro11_suggestion_v3_20261017/README.md).
+
+The comment-suggestion native fixture also holds a real second action, disposes
+the editor, and verifies that the next opening waits for transaction settlement
+through the existing process-wide audio shutdown future. Final focused checks
+cover preflight rejection/replanning and contained Undo errors. The accepted
+matrix is 2,010 client checks (17 opt-in skips), 217 final focused checks, 319
+backend checks, the private native journey and two ordinary native V3 regressions.
+
+## PRO-11 translation/profile/capture acceptance
+
+Run the translation, translation-UI, consent and capture suites alongside existing
+comments, packaging, lifecycle, AI, producer-privacy and account regressions. The
+focused UI suite exercises phone/tablet/desktop menu hit targets. DynamoDB Local
+checks current author presentation and role changes without mutating discussion.
+The native assistance journey has an explicit `PRO11_COMPLETION_ACCEPTANCE` mode
+using the real local handlers, deterministic OpenAI output, temporary usage tables
+and an in-memory conditional object-storage fixture. It checks offline restore,
+photo preview and apply/Undo joins with advancing playback. Commands, screenshots,
+source hashes and fixture boundaries are recorded in
+[completion evidence](evidence/pro11_translation_profiles_ingestion_20261017/README.md).
+The follow-up review adds long-thread metering coverage (hidden replies wait for
+scrolling), actual scrolling at large text sizes, and the 100-authors-plus-caller
+profile-page boundary. Its reproduction logs and current-source native checks are
+recorded in the completion evidence's `review` directory.
+
+PRO-11 final acceptance (2026-10-17): see the
+[coverage matrix, fixture boundaries and fresh Figma comparisons](evidence/pro11_final_acceptance_20261017/README.md).
+The local native journey accepts `PRO11_FINAL_ACCEPTANCE_VISUALS=true` to set
+phone display metrics and the mobile theme/platform policy before the app starts;
+`PRO11_VISUAL_AUDIT=true` then captures the landscape states. Settings and tool
+finders use stable semantics rather than desktop-only hover hints. Close expanded
+chat explicitly before opening phone settings, since its tap-away layer consumes
+the first outside tap. These are macOS-hosted layout checks, not physical iOS
+keyboard/lifecycle acceptance. The backend contract check also verifies that
+profile signing can read only the avatar S3 prefix and the existing read-only R2
+download credential. Final evidence records live-route preflight separately from
+isolated handler tests; no rollout or private live-account access is implied.
+
+PRO-11 authorized live follow-up (2026-10-17):
+[deployment, two-account API/storage/provider results and exact boundaries](evidence/pro11_live_acceptance_20261017/README.md).
+The opt-in `project_comments_live_acceptance_test.dart` uses private
+`PRO11_LIVE_QA_CONFIG` plus `PRO11_LIVE_STAGE=publish` (server comments disabled)
+and `import` (enabled acceptance window). `project_comments_live_viewer_test.dart`
+uses an actual direct grant, production gateway/checksum download and verified
+cache; it blocks transport offline and discards one acknowledgement after a real
+server commit. Retry stages work asynchronously, so tests await observed delivery.
+
+`integration_test/project_comments_live_macos_test.dart` requires the same private
+fresh-QA manifest, isolated project roots/preferences and `PRO11_VISUAL_EVIDENCE`.
+It uses real password login, account policy, OpenAI and V3; no fake provider or
+manual cloud-metadata assignment. Wait for verified cloud bootstrap rather than
+its temporary recoverable local state. Verify saved gain before playback applies
+existing volume automation. A separate temporary bundle identity avoids other
+worktrees' Mixroom debug windows; restore the normal debug build afterward.
+Use `benchmarkLive` for this native journey so awaited real framework frames
+continue to run, and wait for the timeline to unmount when closing the editor.
+The temporary ad hoc QA configuration omits unused Apple sign-in/shared Google
+keychain groups without changing checked-in signing or entitlements.
+These tests perform real QA writes and are skipped without explicit configuration.
+Never supply a real user's credentials or commit the private manifest/tokens.
+
+Assistance context carries the effective clip slider as `gainUi` (0–3), rather
+than an ambiguous unitless `gain`. Current handlers retain legacy input support;
+cache matching treats the unit clarification as changed context. Protected normal
+chat/V3 resources and musical gain conversion/execution remain unchanged.
+
+PRO-11 updated Figma composer/actions alignment (2026-10-17):
+[evidence and fixture boundaries](evidence/pro11_comments_ui_alignment_20261017/README.md)
+record 19 UI checks, 169 affected regressions and a passing isolated native journey.
+The count represents unresolved threads, including readable pending posts and
+surviving replies, rather than drafts or reply totals. Direct per-message trash
+uses the existing authorization/confirmation path. Fixtures must settle private
+draft writes before fake-time pumping; cloud thread/root attribution must match.
+Check wrapped text separation from the reply input with the added action, and
+verify EN/KO/JA labels, 1,000-count large text and 320/402/1387/1728-wide edges.
+This increment performs no deployment or production API/provider writes.
+
+PRO-11 wide comments list/thread interaction (2026-10-17):
+[evidence and comparison](evidence/pro11_comments_list_thread_20261017/README.md)
+cover populated list plus anchored card, independent reply/main drafts, filter
+and scroll retention, X/Escape, compact resizing and publication handoff. A
+deterministic local-save regression switches between threads with identical
+draft text while a reply commits, and closes a thread before another save
+settles; neither completion may replace the chosen UI or clear another draft.
+Timeline checks cover Escape with and without the wide shell under read-only
+music access. Keep platform overrides reset inside the widget test body before
+the binding's invariant check, in addition to teardown cleanup.
+
+The isolated native journey uses the existing opt-in visual-audit flag, real
+editor widgets/local persistence/JUCE and blocked networking. It selects list
+rows and Locate through UI controls, checks both composers and count-toggle
+behavior, and verifies bundle reopen plus advancing playback. Its deterministic
+local fixtures do not constitute another live cloud/provider run. Restore the
+ordinary debug build without QA defines afterward. Broader screen-file analysis
+is compared with isolated starting-source snapshots so existing diagnostics are
+distinguished from new ones; scoped comments components must remain clean.
+
+PRO-11 author-header and branch comments UI review (2026-10-17):
+[inventory, renders and comparison](evidence/pro11_comments_author_ui_review_20261017/README.md)
+cover settings/tools/pins, both composers, counts, lists/threads, author preview,
+message/moderation dialogs, translation, private AI/cache/failure states, V3
+preview/Apply/Undo and the training-preference row. Readable metadata and accurate
+labels are checked with authenticated Owner/Editor/Viewer fixtures; local profile
+fields cannot invent a cloud role. Comment body text uses the space beneath the
+light card's actions. Wide native acceptance asserts that bubbles remain clear of
+the existing panel handle and retains the save/export/import/reopen/playback path.
+
+`project_comments_privacy_ui_test.dart` mounts the actual privacy screen with
+mock preferences/account state and networking forbidden. It checks that the
+new opt-in remains off and that its title and switch remain reachable together
+at narrow widths. Only this new row opts into the wider narrow-screen subtitle.
+The standard layout remains the default for other privacy controls.
+
+Visual fixtures use the existing shipped Pretendard fonts and, when explicitly
+capturing on macOS, host Japanese/emoji fallback fonts through
+`project_comment_visual_fonts.dart`. No system font is copied into the repo or
+shipped by this helper. Screenshot helpers await the decoded waveform asset and
+pump after scroll-to-control so captures show the actual target state. Constrain
+fixture cards to the viewport and paint the compact list above timeline pins,
+matching the production overlay order. Keep isolated fixture and production
+provider/storage acceptance claims separate.
+
+### PRO-11 private comment chat opening exchange — 2026-10-17
+
+The waveform opens the chosen source/location and automatic private reply in the
+familiar chat presentation, preserving the existing assistance/cache/V3 machinery.
+`test/project_comment_assistance_view_test.dart` checks long-source reply
+visibility, Escape and late-result discard, a moved clip followed by unavailable
+location, saved offline answers, failed cache reads/writes, source/session guards,
+Viewer actions and explicit preview/Apply/Undo. Existing normal-chat history,
+drafts, keyboard-motion and header-control suites remain applicable.
+
+`integration_test/project_comment_assistance_macos_test.dart` uses the isolated
+native editor and actual loopback assistance/V3 handlers with temporary DynamoDB
+Local accounting and deterministic OpenAI output. It checks exact commented audio
+clip/time while another MIDI clip is selected, preserved comment/AI composers,
+list and Back/Escape, offline cached roots/replies, explicit stale regeneration,
+preview/Apply/Undo/Redo, rollback, opening settlement, save/reopen and advancing
+JUCE playback. Locate the count control by its accessible All Comments tooltip;
+the composer intentionally no longer contains literal All. Stop owned fixture/app
+processes and restore the ordinary debug build after the QA identity/defines.
+
+[Results, renders and fixture boundaries](evidence/pro11_private_comment_chat_20261017/README.md).
+This presentation increment adds no follow-up conversation, deployment, backend
+change or cloud-comments activation. Earlier live two-user/provider/storage results
+remain separate evidence; physical devices and signed releases retain their gates.
+
+### PRO-11 release review and simplified comments panel — 2026-10-17
+
+[Evidence, live fixtures and remaining release gates](evidence/pro11_release_readiness_20261017/README.md).
+Default rows follow the updated Figma hierarchy. Translation/settings are menu
+items, not permanent controls below every message. Open Comment actions before
+looking up `comment_translate_*` or `comment_translation_options_*`. Native and
+widget tests open threads by their author/message text: a row's geometric center
+can now land on a real action icon. Do not change product behavior to accommodate
+an old center-tap assumption. Keep drafts, translation originals, explicit auto
+consent, viewport bounds and permitted per-message trash covered.
+
+This pass prioritizes macOS. Shared Dart/platform checks cover iOS/Android source;
+physical iPad/Android testing is deferred at the user's request. Older-source
+bundle and real API/storage consumers are distinct from actual signed released
+binaries. Preserve the synthetic QA accounts/projects, restore the comments
+backend flag to off, stop only owned local fixtures and restore the ordinary
+macOS debug identity after native QA.
+
+The subsequent [comments UX simplicity review](evidence/pro11_comments_ux_simplicity_20261017/README.md)
+checks composers, dialogs, private-AI stages, translation and privacy settings.
+The phone/wide list workflow asserts the selected Unresolved/Resolved filter's
+checkmark as well as the resulting content. Keep the Figma list title and
+existing filter/report behavior; use current checked-menu components.
+
+### PRO-11 extended native macOS audit — 2026-10-17
+
+[Results and fixture boundaries](evidence/pro11_final_macos_20261017/README.md).
+Run external native accessibility/keyboard automation separately from
+`IntegrationTestWidgetsFlutterBinding`: enabling AppKit semantics mid-test can
+invalidate the test binding's initial semantics-handle count. For live native
+resize/focus/dialog journeys use Flutter's documented `benchmarkLive` policy;
+allow deliberate shrink/dispose boundaries to render before mounting the next
+host, and wait for observable closure instead of assuming a zero-duration pump
+has painted. Reset deliberate provider failure modes between interrupted runs.
+Keep actual AppKit window dimensions distinct from `setSurfaceSize` results.
+
+Use a separate QA bundle identifier/preferences and isolated projects for native
+input. Preserve live QA accounts/data, stop owned fixtures, restore the ordinary
+`lib/main.dart` debug build, and check that QA/loopback defines are absent before
+handing the app back for manual testing.
+
+Avatar regressions must exercise a semantics tap as well as a pointer tap: an
+outer labeled button with `ExcludeSemantics` around its visual child must expose
+the same activation callback itself. The final audit reproduces the missing
+action before the fix and dispatches both default-profile and custom-pin actions
+afterward. Native automation's injected Command chord delivered Enter with
+`meta=false`; do not label that a hardware shortcut pass or change application
+shortcuts to accommodate it. Use proper Flutter modifier down/up events for the
+automated regression and retain physical Command-key/IME checks for manual QA.
+
+### PRO-11 complete recheck and native iOS widgets — 2026-10-18
+
+[Fresh results, C01–C25 mapping and simulator boundaries](evidence/pro11_complete_acceptance_20261017/README.md).
+Run the complete client suite with bounded concurrency (`flutter test --no-pub
+--concurrency=2`) separately from expensive native builds. Preserve assertions;
+wait for persisted retry/readiness rather than assuming compilation and disk
+work finish inside a short fixture deadline. Native translation helpers must
+wait for a matching element before evaluating `.first`; use `describeMatch` in
+failure diagnostics so an empty first finder cannot throw before the wait.
+
+`flutter test --no-pub -d <simulator-id>
+integration_test/project_comments_mobile_ui_test.dart --reporter expanded`
+reuses production comments, assistance, translation and privacy widget scenarios
+under the native integration binding. It uses `fullyLive` because these widget
+scenarios explicitly pump zero-duration frames, plus registered test text input.
+Do not describe controlled test viewport/keyboard metrics and synthetic services
+as full editor, native keyboard/IME, audio or live-mobile acceptance. Current
+iPhone/iPad full-editor attempts fail before project loading at `input_open`;
+record that outcome rather than bypassing the existing audio validator.
+
+Private assistance keyboard regressions must open a cached answer from an
+already focused launcher in the same editor focus scope. Escape must close the
+private surface without HTTP, losing either composer, or stealing focus again
+on unrelated rebuilds. The new focused-launcher case is red before the narrow
+FocusNode correction and passes on host, native iPhone/iPad and macOS journeys.
+
+Live checks use only retained synthetic QA accounts/projects. Keep real-provider,
+R2, photo and S3 checks distinct from deterministic local fixtures. The temporary
+comments flag window is restored off; stop owned loopback handlers and restore
+normal build entry points/identities without deleting live QA data.
+
+### PRO-11 manual-test visual corrections — 2026-10-18
+
+[Evidence and before/after renders](evidence/pro11_comments_ui_fixes_20261018/README.md).
+Keep pin geometry independent of lane height: rendering the entire Figma marker
+with `BoxFit.fill` flattens short circles and stretches tall ones. The focused
+pixel regression checks all four sides of the avatar ring at heights 20, 94 and
+180 for resting and selected states. Preserve the native asset aspect ratio and
+vary only the stem. A retained thread selection identity must not make a closed
+thread appear selected; compare its resting face before/after a new draft.
+
+The Mac journey now taps both a row and the blank canvas below all rows through
+the real timeline gesture path. Separately reproduce an empty first audio row
+plus a second MIDI row through native pointer/text input. Cover card/sidebar
+14 px bodies, replies, 12 px metadata, translated content, action menus and
+localized large-text wrapping. Passing functional/overflow tests alone do not
+prove the artwork is round or the text readable. Inspect the actual native
+renders, keep isolated QA separate from the user's project, and restore the
+ordinary app build before handoff.
+
+### PRO-11 posted comment sidebar regression — 2026-10-18
+
+[Results and native captures](evidence/pro11_comments_sidebar_fix_20261018/README.md).
+Assert actual `comment_list_thread_<id>` rows after posting through the real
+editor, before opening the count control. A visible desktop sidebar must show
+its matching discussion while the controller surface is `thread` or `none`;
+do not infer list visibility from `isListOpen` or hide its rows in those states.
+Choose All through the real checked-menu entry while a card remains open and
+assert both resolved and unresolved rows. Keep phone surface exclusivity,
+sidebar filters/scroll and drafts covered. No remote refresh or data migration
+is needed for this presentation correction.
+
+### PRO-11 ordinary-build cloud readiness — 2026-10-18
+
+[Current results and fixture boundaries](evidence/pro11_viewer_readiness_20261018/README.md).
+Run ordinary configuration checks without a `CLOUD_PROJECT_COMMENTS_ENABLED`
+define or enabled service injection. A passing opt-in fixture does not prove the
+normal Owner/Viewer entry works. Assert the settings toggle for both roles, actual
+shared download, canonical history, reply, offline reopen/retry and unchanged
+Viewer music. Keep old read-only/root-only milestone fixtures explicitly gated;
+do not depend on disabled global defaults. The standard app and deployed backend
+now include comments; do not restore the old acceptance-window disabled state.
+
+Settle composer/keyboard animations before native pointer taps. Scope AI and
+translation message actions to the chosen card when the sidebar displays the
+same message. Live permission-check wrappers must accept expected error bodies
+without assuming `entries`, page snapshots fully, and restore QA grants in a
+`finally` block. Verify the restored grant afterward.
+
+Training delivery needs both normal telemetry and explicit device/account
+consent. A deliberately telemetry-disabled UI run cannot establish fresh S3
+delivery. Verify a fresh event window and matching Apply/Undo/Redo identifiers
+without copying source bodies into evidence. Preserve synthetic QA data, stop
+owned local fixtures and restore the ordinary debug build after native testing.

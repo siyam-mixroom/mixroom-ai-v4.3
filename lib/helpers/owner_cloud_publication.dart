@@ -16,6 +16,9 @@ import 'package:mixroom/helpers/project_bundle_limits.dart';
 import 'package:mixroom/helpers/project_compatibility_service.dart';
 import 'package:mixroom/helpers/project_file_operations.dart';
 import 'package:mixroom/helpers/project_manager.dart';
+import 'package:mixroom/helpers/project_comments_publication_handoff.dart';
+import 'package:mixroom/helpers/project_comments_portability.dart';
+import 'package:mixroom/helpers/project_comments_service.dart';
 import 'package:mixroom/helpers/project_recent_history.dart';
 import 'package:mixroom/helpers/shared_cloud_cache_paths.dart';
 import 'package:mixroom/helpers/shared_cloud_cache_store.dart';
@@ -57,8 +60,9 @@ class OwnerPublicationResult {
 /// Durable, account-bound owner saves. The journal is an intent and receipt,
 /// never an authorization source. All publication is still checked by backend.
 class OwnerCloudPublication {
-  OwnerCloudPublication(this.service);
+  OwnerCloudPublication(this.service, {this.commentsService});
   final CloudProjectService service;
+  final ProjectCommentsService? commentsService;
   static Future<Directory> _root(String account, String project) async =>
       Directory(
         p.join(
@@ -477,6 +481,7 @@ class OwnerCloudPublication {
           editor: editor,
           creation: createOriginal,
           memberCreation: createMember,
+          onProgress: onProgress,
         );
         if (intent == null) {
           return null;
@@ -910,6 +915,10 @@ class OwnerCloudPublication {
         }
         ProjectManager.notifyProjectLibraryChanged();
       }
+      unawaited(ProjectCommentsPublicationHandoff.afterPublication(
+          auth: auth, sessionGeneration: op.generation, directory: directory,
+          localProjectId: record['local_project_id'], publication: accepted.project!,
+          service: commentsService));
       return OwnerPublicationResult(
         accepted,
         hasLocalChanges: changed,
@@ -1264,20 +1273,38 @@ class OwnerCloudPublication {
     SharedCloudCacheRecord? editor,
     bool creation = false,
     CloudMemberCreation? memberCreation,
+    void Function(String)? onProgress,
   }) async {
     final id = const Uuid().v4();
     // The operation directory and server operation ID are the same UUID.
     final output = Directory(p.join(root.path, id));
     final snapshot = Directory(p.join(output.path, 'snapshot'));
     Map<String, dynamic>? source;
+    Future<Map<String, dynamic>> readSource() async {
+      op.check();
+      if (!await File(p.join(dir.path, 'project.json')).exists()) {
+        throw const CloudSharingException('LOCAL_SNAPSHOT_UNAVAILABLE',
+          'The project could not be packaged. Check the project files and available device storage, then try again. Your local work is kept.');
+      }
+      return ProjectManager.readProjectJson(dir);
+    }
     try {
+      // Capture outside the file lock: an open controller may be finishing a
+      // posted comment. Same-family candidates carry portable context only;
+      // pre-existing local members retain their own eligible history.
+      await ProjectManager.prepareFirstPublicationClipIdentities(dir, requireWrite: op.check);
+      final comments = await ProjectCommentsPublicationHandoff.snapshotForPublication(
+            directory: dir,
+            operation: op,
+            project: await ProjectFileOperations.exclusive(dir, readSource),
+            context: editor?.context(op.auth),
+            onUnavailable: () => onProgress?.call(
+              'Comments could not be included in this bundle. The original discussion is kept.',
+            ),
+          );
       await ProjectFileOperations.exclusive(dir, () async {
-        op.check();
-        if (!await File(p.join(dir.path, 'project.json')).exists()) {
-          throw const CloudSharingException('LOCAL_SNAPSHOT_UNAVAILABLE',
-            'The project could not be packaged. Check the project files and available device storage, then try again. Your local work is kept.');
-        }
-        source = await ProjectManager.readProjectJson(dir);
+        source = await readSource();
+        comments.validateProject(source!);
         _validateSource(
           source!,
           dir,
@@ -1389,6 +1416,9 @@ class OwnerCloudPublication {
           );
         }
         final packaged = Map<String, dynamic>.from(source!);
+        await copyPortableProjectComments(
+          source: dir, destination: snapshot, snapshot: comments,
+        );
         if (editor != null) packaged.remove('undoHistory');
         await File(p.join(snapshot.path, 'project.json'))
             .writeAsString(jsonEncode(packaged), flush: true);

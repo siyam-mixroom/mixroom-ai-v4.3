@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'producer_control_changes.dart';
 import 'producer_plugin_identity.dart';
+import 'package:mixroom/core/privacy/comment_capture_privacy.dart';
 
 typedef ProducerSnapshotProvider = Future<Map<String, dynamic>> Function();
 
@@ -930,7 +931,7 @@ class ProducerDataCollector {
     for (final entry in value.entries) {
       final key = entry.key.toString();
       final normalized = key.toLowerCase();
-      if (_redactedKeys.contains(normalized) ||
+      if (isCommentCaptureKey(key) || _redactedKeys.contains(normalized) ||
           normalized.contains('file_name') ||
           normalized.contains('filepath')) {
         continue;

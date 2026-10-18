@@ -6,6 +6,7 @@ import 'package:mixroom/helpers/app_user_service.dart';
 import 'package:mixroom/helpers/auth_service.dart';
 import 'package:mixroom/l10n/locale_config.dart';
 import 'package:mixroom/l10n/cloud_project_translations.dart';
+import 'package:mixroom/l10n/project_comment_translations.dart';
 import 'package:mixroom/main.dart';
 import 'package:mixroom/providers/locale_provider.dart';
 import 'package:provider/provider.dart';
@@ -1191,6 +1192,9 @@ class L10n {
       'Choose Icon': 'Choose Icon',
       'Delete Row': 'Delete Row',
       'Delete {count} Rows': 'Delete {count} Rows',
+      'Delete this row and all its clips?': 'Delete this row and all its clips?',
+      'Delete {count} rows and all their clips?':
+          'Delete {count} rows and all their clips?',
       'Row name': 'Row name',
       'Group name': 'Group name',
       'Copied automation value': 'Copied automation value',
@@ -2443,6 +2447,7 @@ class L10n {
       'Finish': 'Finish',
     },
     'ko': {
+      ...projectCommentKorean,
       'AI-assisted music production': 'AI 지원 음악 제작',
       'Checking for updates…': '업데이트 확인 중…',
       'Version {version} is available': '버전 {version}을 사용할 수 있습니다',
@@ -3509,6 +3514,8 @@ class L10n {
       'Choose Icon': '아이콘 선택',
       'Delete Row': '트랙 삭제',
       'Delete {count} Rows': '{count}개 트랙 삭제',
+      'Delete this row and all its clips?': '이 트랙과 모든 클립을 삭제할까요?',
+      'Delete {count} rows and all their clips?': '트랙 {count}개와 모든 클립을 삭제할까요?',
       'Row name': '트랙 이름',
       'Group name': '그룹 이름',
       'Copied automation value': '오토메이션 값을 복사했습니다',
@@ -5221,6 +5228,8 @@ class L10n {
       'Choose Icon': '选择图标',
       'Delete Row': '删除行',
       'Delete {count} Rows': '删除 {count} 行',
+      'Delete this row and all its clips?': '要删除此行及其所有片段吗？',
+      'Delete {count} rows and all their clips?': '要删除 {count} 行及其所有片段吗？',
       'Row name': '行名称',
       'Group name': '分组名称',
       'Copied automation value': '已复制自动化值',
@@ -5747,6 +5756,7 @@ class L10n {
       'Retune Speed: how fast notes move.': 'Retune Speed: 音符移动速度。',
     },
     'ja': {
+      ...projectCommentJapanese,
       'AI-assisted music production': 'AI支援による音楽制作',
       'Checking for updates…': 'アップデートを確認中…',
       'Version {version} is available': 'バージョン{version}を利用できます',
@@ -6785,6 +6795,8 @@ class L10n {
       'Choose Icon': 'アイコンを選択',
       'Delete Row': '行を削除',
       'Delete {count} Rows': '{count} 行を削除',
+      'Delete this row and all its clips?': 'この行とすべてのクリップを削除しますか？',
+      'Delete {count} rows and all their clips?': '{count} 行とすべてのクリップを削除しますか？',
       'Row name': '行名',
       'Group name': 'グループ名',
       'Copied automation value': 'オートメーション値をコピーしました',
@@ -7999,6 +8011,23 @@ class L10n {
   static String cloudProjectMessage(BuildContext context, String message) {
     final exact = translate(context, message);
     if (exact != message) return exact;
+    // Copy/export catches may add an action label and Dart's exception prefix.
+    // Only recognize our comment resources; never rewrite arbitrary error data.
+    final separator = message.lastIndexOf(': ');
+    if (separator >= 0) {
+      final detail = message.substring(separator + 2);
+      if (projectCommentKorean.containsKey(detail)) {
+        var prefix = message.substring(0, separator);
+        prefix = prefix.replaceFirst(
+          RegExp(r'(^|: )(Bad state|FormatException)$'),
+          '',
+        );
+        final translated = translate(context, detail);
+        return prefix.isEmpty
+            ? translated
+            : '${translate(context, prefix)}: $translated';
+      }
+    }
     final family = RegExp(
       r'^Publishing mix (\d+) of (\d+)(…|: (.*))$',
     ).firstMatch(message);

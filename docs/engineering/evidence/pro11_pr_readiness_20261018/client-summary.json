@@ -1,0 +1,13 @@
+{
+  "visible_passed": 3927,
+  "visible_failed": 0,
+  "visible_skipped": 25,
+  "all_done_records": 4359,
+  "done": {
+    "success": true,
+    "type": "done",
+    "time": 305722
+  },
+  "last_elapsed_ms": 305722,
+  "errors": []
+}

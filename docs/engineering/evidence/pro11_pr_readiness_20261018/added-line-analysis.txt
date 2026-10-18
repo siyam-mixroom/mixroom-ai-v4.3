@@ -1,0 +1,1 @@
+WARNING|STATIC_WARNING|UNNECESSARY_NON_NULL_ASSERTION|/Users/freedom764/Documents/GitHub/mixroom-app/lib/screens/audio_editor.dart|82749|13|1|The '!' will have no effect because the receiver can't be null.

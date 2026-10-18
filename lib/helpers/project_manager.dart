@@ -36,6 +36,8 @@ import 'package:mixroom/helpers/project_file_operations.dart';
 import 'package:mixroom/helpers/cloud_publication_provenance.dart';
 import 'package:mixroom/helpers/shared_cloud_cache_paths.dart';
 import 'package:mixroom/models/models.dart';
+import 'package:mixroom/helpers/project_comments_portability.dart';
+import 'package:mixroom/helpers/project_comment_anchor_resolver.dart';
 
 class ProjectMeta {
   final Directory dir;
@@ -492,8 +494,10 @@ class ProjectManager {
     return finalDir;
   }
 
-  static Future<Directory> duplicateProject(Directory dir, {Directory? destinationRoot}) async {
+  static Future<Directory> duplicateProject(Directory dir, {Directory? destinationRoot, ProjectCommentsPortableSnapshot? commentsSnapshot}) async {
+    commentsSnapshot?.validateFor(dir);
     final sourceJson = await readProjectJson(dir);
+    commentsSnapshot?.validateProject(sourceJson);
     final sharedSource = (sourceJson['cloudGroupId'] ?? '').toString().isNotEmpty;
     final sourceName = (sourceJson["name"] ?? p.basename(dir.path))
         .toString()
@@ -511,6 +515,10 @@ class ProjectManager {
 
       final now = DateTime.now().millisecondsSinceEpoch;
       final duplicateJson = Map<String, dynamic>.from(sourceJson);
+      final commentNamespace = (sourceJson['projectId'] ?? sourceJson['project_id'] ?? 'legacy').toString();
+      normalizeCommentClipIdentities((duplicateJson['tracks'] as List?) ?? [], commentNamespace,
+          cloudProjectId: (sourceJson['cloudProjectId'] ?? sourceJson['cloud_project_id'])?.toString());
+      await copyPortableProjectComments(source: dir, destination: duplicateDir, independent: true, snapshot: commentsSnapshot);
       stripCloudSyncMetadata(duplicateJson);
       stripFamilyMetadata(duplicateJson);
       duplicateJson.remove('bundledDemoAssetPath');
@@ -542,6 +550,10 @@ class ProjectManager {
           }
         }
       }
+      if (commentsSnapshot != null) {
+        commentsSnapshot.validateProject(await readProjectJson(dir));
+        commentsSnapshot.validateFor(dir);
+      }
       return duplicateDir;
     } catch (_) {
       if (await duplicateDir.exists()) await duplicateDir.delete(recursive: true);
@@ -556,7 +568,8 @@ class ProjectManager {
   }) async {
     await for (final entity in source.list(followLinks: false)) {
       final name = p.basename(entity.path);
-      if (name == "project.json" || name == ".mixroom_versions") continue;
+      if (name == "project.json" || name == ".mixroom_versions" ||
+          name == 'comments.json' || name.startsWith('comments.json.')) continue;
       if (omitSourceHistory && (name == '.mixroom_recovery' || name == '.mixroom_undo')) continue;
       final targetPath = p.join(destination.path, name);
       if (entity is File) {
@@ -678,6 +691,35 @@ class ProjectManager {
     if (tracks is List) return tracks.length;
     return 0;
   }
+
+  /// Freeze legacy local clip identities before the first cloud snapshot. This
+  /// also covers comments posted while that snapshot is uploading. Association
+  /// must not change the identity used by the working copy and published music.
+  static Future<void> prepareFirstPublicationClipIdentities(
+    Directory dir, {required void Function() requireWrite}) =>
+      ProjectFileOperations.exclusive(dir, () async {
+        requireWrite();
+        if (SharedCloudCachePaths.isManaged(dir)) return;
+        // Let each publication caller retain its existing missing-source error.
+        if (!await _projectJsonFile(dir).exists()) return;
+        final json = await readProjectJson(dir);
+        if ((json['cloudProjectId'] ?? json['cloud_project_id'] ?? '').toString().isNotEmpty ||
+            (json['cloudGroupId'] ?? json['cloud_group_id'] ?? '').toString().isNotEmpty) return;
+        final before = jsonEncode(json);
+        normalizeCommentClipIdentities((json['tracks'] as List?) ?? [],
+          (json['projectId'] ?? json['project_id'] ?? 'legacy').toString());
+        if (jsonEncode(json) != before) {
+          final hadCurrentCompatibility = await ProjectCompatibilityService.isCurrent(dir);
+          await _writeProjectJson(dir, json, requireWrite: requireWrite);
+          if (hadCurrentCompatibility) {
+            // Only identity metadata changed. Reuse the existing metadata
+            // rebase; never make an already-stale render appear current. Once
+            // committed, finish this finite update against the same directory.
+            await ProjectCompatibilityService.rebaseForImportedProject(
+              projectDir: dir, sourceProject: json, strict: true);
+          }
+        }
+      });
 
   static Future<void> writeProjectJson(
     Directory dir,
@@ -1183,7 +1225,15 @@ String _writeProjectBundleArchive(Map<String, String> paths) {
 
   // Add meta.json
   final stagedMetaJson = File(p.join(stagingPath, "meta.json"));
-  final metaBytes = stagedMetaJson.readAsBytesSync();
+  var metaBytes = stagedMetaJson.readAsBytesSync();
+  final comments = File(p.join(stagingPath, 'comments.json'));
+  if (comments.existsSync()) {
+    // Older bundle readers accept meta.json but reject unknown root files.
+    // Keep annotations outside music JSON and its freshness fingerprints.
+    final meta = jsonDecode(utf8.decode(metaBytes)) as Map<String, dynamic>;
+    meta['projectComments'] = jsonDecode(comments.readAsStringSync());
+    metaBytes = Uint8List.fromList(utf8.encode(jsonEncode(meta)));
+  }
   archive.addFile(ArchiveFile("meta.json", metaBytes.length, metaBytes));
 
   // Add audio files
@@ -1230,7 +1280,9 @@ class ProjectBundle {
     bool requireCurrentCompatibility = true,
     bool independent = false,
     Directory? outputDirectory,
+    ProjectCommentsPortableSnapshot? commentsSnapshot,
   }) async {
+    commentsSnapshot?.validateFor(projectDir);
     final projectJson = File(p.join(projectDir.path, "project.json"));
     if (!await projectJson.exists()) {
       throw Exception("Missing project.json in ${projectDir.path}");
@@ -1238,6 +1290,8 @@ class ProjectBundle {
 
     final jsonMap =
         jsonDecode(await projectJson.readAsString()) as Map<String, dynamic>;
+    commentsSnapshot?.validateProject(jsonMap);
+    final commentCloudProjectId = (jsonMap['cloudProjectId'] ?? jsonMap['cloud_project_id'])?.toString();
     final projectName = (jsonMap["name"] as String?) ?? "Mixroom Project";
     final compatibility = ProjectCompatibilityService.inspect(jsonMap);
     final hasCurrentCompatibility =
@@ -1268,6 +1322,21 @@ class ProjectBundle {
       ),
     );
     await staging.create(recursive: true);
+
+    try {
+      await copyPortableProjectComments(source: projectDir, destination: staging,
+          independent: independent, snapshot: commentsSnapshot);
+      // Only a shipped discussion needs derived legacy clip IDs. Adding them
+      // to an ordinary cloud snapshot would change its music fingerprint.
+      if (await File(p.join(staging.path, 'comments.json')).exists()) {
+        normalizeCommentClipIdentities((jsonMap['tracks'] as List?) ?? [],
+            (jsonMap['projectId'] ?? jsonMap['project_id'] ?? 'legacy').toString(),
+            cloudProjectId: commentCloudProjectId);
+      }
+    } catch (_) {
+      await staging.delete(recursive: true);
+      rethrow;
+    }
 
     // copy/convert audio
     final srcAudioDir = Directory(p.join(projectDir.path, "audio"));
@@ -1363,6 +1432,15 @@ class ProjectBundle {
       await staging.delete(recursive: true);
     } catch (_) {}
 
+    try {
+      if (commentsSnapshot != null) {
+        commentsSnapshot.validateProject(await ProjectManager.readProjectJson(projectDir));
+        commentsSnapshot.validateFor(projectDir);
+      }
+    } catch (_) {
+      await File(bundlePath).delete();
+      rethrow;
+    }
     return bundlePath;
   }
 
@@ -1457,6 +1535,7 @@ class ProjectBundleImport {
   static const Set<String> _allowedRootFiles = <String>{
     'project.json',
     'meta.json',
+    'comments.json',
   };
 
   static const String incomingUpdateDirectoryName = '.incoming_update';
@@ -1468,6 +1547,7 @@ class ProjectBundleImport {
     required File bundleFile,
     required ImportAudioStrategy audioStrategy,
     CloudProjectImportContext? cloudContext,
+    bool isCloudDownload = false,
     Directory? managedCacheRoot,
   }) async {
     if (!bundleFile.existsSync()) throw Exception("Bundle file missing");
@@ -1510,6 +1590,10 @@ class ProjectBundleImport {
         audioStrategy: audioStrategy,
       );
 
+      // Imported local bundles are independent discussions. Device state is
+      // never adopted from an attached project file.
+      await importProjectComments(source: unpackDir, destination: destProjectDir,
+          independent: cloudContext == null, localHistorySource: !isCloudDownload && cloudContext == null);
       cloudContext?.apply(jsonMap);
 
       await _copyIncomingCompatibilityIfPresent(

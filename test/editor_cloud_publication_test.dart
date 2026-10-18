@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -15,6 +16,9 @@ import 'package:mixroom/helpers/cloud_project_service.dart';
 import 'package:mixroom/helpers/owner_cloud_publication.dart';
 import 'package:mixroom/helpers/project_compatibility_service.dart';
 import 'package:mixroom/helpers/project_manager.dart';
+import 'package:mixroom/helpers/project_comments_cloud_store.dart';
+import 'package:mixroom/helpers/project_comments_service.dart';
+import 'package:mixroom/models/cloud_project_comments.dart';
 import 'package:mixroom/helpers/shared_cloud_cache_paths.dart';
 import 'package:mixroom/helpers/shared_cloud_cache_store.dart';
 import 'package:mixroom/helpers/shared_cloud_draft_recovery.dart';
@@ -22,6 +26,7 @@ import 'package:mixroom/models/cloud_project_sharing_models.dart';
 
 import 'support/cloud_bundle_fixture.dart';
 import 'support/cloud_download_fixture.dart';
+import 'support/cloud_comments_fixture.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -272,6 +277,45 @@ void main() {
     auth: auth, directory: directory, cloudProjectId: 'cp-1', editor: record,
     onlyIfChanged: true, automatic: true,
   );
+  for (final automatic in [false, true]) {
+    test('Editor ${automatic ? 'Auto' : 'manual'} publication carries canonical comments without fetching updates', () async {
+      final music = await ProjectManager.readProjectJson(directory);
+      (music['tracks'] as List).first['clipId'] = 'stable-clip';
+      await ProjectManager.writeProjectJson(directory, music);
+      await edit();
+      await File('${directory.path}/comments.json').writeAsString('UNTRUSTED SIDECAR');
+      var commentReads = 0;
+      final comments = ProjectCommentsService(enabled: true, baseUrl: 'https://comments.test',
+        httpClient: DownloadTestClient((request) {
+          commentReads++;
+          expect(request.method, 'GET');
+          final entries = cloudCommentEntries();
+          final message = entries.last['message'] as Map<String, dynamic>;
+          message['id'] = (message['id'] as String).replaceFirst('-root', '');
+          return downloadJson(cloudCommentPage(binding: cloudCommentBinding(
+            account: 'recipient', scope: 'shared'), entries: entries));
+        }));
+      final op = CloudDownloadOperation(auth);
+      final reader = ProjectCommentsCloudReader(library: root, operation: op,
+        target: CloudProjectCommentsTarget.fromProject(await ProjectManager.readProjectJson(directory),
+          accountId: 'recipient', access: record.context(auth)), service: comments);
+      try {
+        final current = await reader.fetchAndCache();
+        final result = (await (automatic ? autoPublish() : publish()))!;
+        expect(result.metadataRecovered, true);
+        expect(result.hasLocalChanges, false);
+        final archive = ZipDecoder().decodeBytes(uploaded);
+        final meta = jsonDecode(utf8.decode(archive.findFile('meta.json')!.content as List<int>)) as Map;
+        expect(meta['bundleVersion'], 2);
+        expect(meta['projectComments'], current.document.toJson());
+        expect(jsonEncode(meta), isNot(contains('UNTRUSTED')));
+        expect(archive.findFile('comments.json'), isNull);
+        expect(commentReads, 1);
+        expect(await File('${directory.path}/comments.json').readAsString(), 'UNTRUSTED SIDECAR');
+      } finally { reader.dispose(); comments.close(); }
+    });
+  }
+
   test('verified newer Editor import retires an uninitialized stale intent', () async {
     await edit();
     initializeError = 'REVISION_CONFLICT';

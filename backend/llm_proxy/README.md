@@ -299,3 +299,72 @@ This table is for analytics, support debugging, and reconciliation. It is not us
 Update `src/config/ai_limits.ts`.
 
 If the client sends a new `ai_feature` name, also add a canonical alias in `src/common/ai_limits.py` if you need backward-compatible naming (for example `assistant_chat` -> `ai_chat`).
+
+
+## Comment assistance foundation — PRO-11 (2026-10-17)
+
+Deployed additively on 2026-10-17 after explicit live-acceptance authorization:
+`POST /v1/llm/comment-assistance`. See the [live rollout and compatibility evidence](../../docs/engineering/evidence/pro11_live_acceptance_20261017/README.md).
+`CommentAssistanceFunction` adds a small independent handler on the existing HTTP
+API. Existing chat/V3 resource blocks remain byte-identical and their six
+compatibility checks pass. The new function reuses authentication, configured
+provider/model/secrets and account/organization usage policy. It has no
+conversation-store permission and adds no table.
+
+Schema `1` currently accepts only `task: "suggest"`. Requests carry a UUID
+`request_id`, `source` (document/thread/message identity/version, text/language,
+optional root, original anchor and sanitized `creation_context`),
+`current_context` and `output_language` (`en`, `ko`, `ja`). Shared cross-language
+examples live in `test/fixtures/comment_assistance_v1.json` at repository root.
+The complete UTF-8 request is limited to 128 KiB, each factual context to 32 KiB,
+and each message/suggestion to 4,000 Unicode scalars / 16 KiB. Unknown fields,
+client prompts/model/tool settings and invalid numbers are rejected. Context
+identities are reference data, never authorization or cloud-fetch instructions.
+
+The server supplies text-only instructions and performs one provider attempt,
+with no tools or conversation ID and response storage disabled. The provider
+budget is at most 20 seconds and shortened by the Lambda's two-second response
+margin; configured output caps apply, with an assistance maximum of 2,048 tokens.
+The dedicated function sets `LLM_UPSTREAM_NETWORK_RETRY_ATTEMPTS=1`, disabling
+the shared adapter's default transport retry only for this route.
+Successful replies echo schema/task/request ID and return `text` plus optional
+existing `prompt_rate_limit` data. Errors use `{error: {code, message}}` and
+appropriate HTTP status. No provider payload or comment/context text is logged.
+
+Every generation uses the caller's existing `ai_chat` prompt allowance, including
+organization entitlements and prompt grants. Reserve one prompt atomically,
+finalize successful use, and release failed/invalid provider requests. An uncertain
+finalization is retained as a reservation rather than also refunded. Client
+cancellation cannot promise cancellation/refund of server work already completed.
+No endpoint-specific retry or idempotency ledger is added.
+
+Dart uses `CommentAssistanceRequest.capture`, an immutable source/context builder,
+and `ProjectCommentAssistanceService`. Pass explicit location eligibility from the
+current opening (for cloud members, `controller.canLocateThread(thread)`). The
+builder reuses the existing source-span resolver and sends only the resolved
+clip's facts. No match/ambiguity/inaccessible member gives `target.kind:
+"unavailable"` with no unrelated current facts. `CommentAssistanceOperation`
+requires an opening/source guard; use `request.matchesCurrent` and cancel on
+navigation/disposal. Results are private in memory, with no music/comment/chat
+writes. The standard proxy URL is used, never the V3 long path or direct provider.
+
+The waveform UI, private assistance conversation persistence, V3 application and
+translation remain subsequent increments. A missing/undeployed route becomes a
+typed unavailable result. Local commenting remains independent of AI.
+[Acceptance evidence](../../docs/engineering/evidence/pro11_assistance_foundation_20261017/README.md).
+
+The foundation review adds assistance-only completion checks before Claude/Gemini
+normalization: accept a natural completed turn, reject truncated/blocked/missing
+completion markers, and release the failed reservation. Shared provider adapters
+and existing chat/V3 behavior remain unchanged.
+[Review and regression evidence](../../docs/engineering/evidence/pro11_assistance_review_20261017/README.md).
+
+### Comment translation
+
+`POST /v1/llm/comment-assistance` now also accepts schema 1 `task: translate`. Its
+allowlisted source contains document/thread/message IDs, message version, original
+text and optional original language; `output_language` is en/ko/ja. Translation
+accepts no music snapshot, root discussion, client prompt, model override or tools.
+The caller's existing AI entitlement and atomic prompt accounting apply exactly as
+for suggestions, with a bounded text-only result and the same provider deadline.
+Original comments remain authoritative; client translation caches are private.

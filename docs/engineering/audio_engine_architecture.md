@@ -7,6 +7,11 @@ Update trigger: Update this when playback, recording, plugin scanning,
 rendering/export, MIDI, routing, bundled native libraries, or JUCE build inputs
 change.
 
+PRO-11 local comments resolve timeline positions from the editor’s existing clip
+duration/trim/tempo mapping. Comment operations write a separate sidecar and do
+not issue native music edits or invalidate prepared audio. The existing native
+API and engine lifecycle contract remain applicable.
+
 ## Purpose
 
 The audio engine gives the Flutter app a production-oriented audio layer without
@@ -220,3 +225,60 @@ Shared Frozen creation reuses compatible rendering/projection/promotion and the 
 PRO-166 boundary review: sample-folder enumeration failures are contained in the
 Flutter context builder. Native playback, rendering, source validation and atomic
 execution/rollback retain their existing ownership and behavior.
+
+### PRO-11 cloud comment reads — 2026-10-16
+
+The editor can attach a read-only cloud discussion independently of the music
+load. No JUCE/channel/audio schema changes are required. Only comments belonging
+to the current member produce timeline pins; a Viewer defaults to Comment when
+comments are enabled. Fetch failures preserve music opening and the last cached
+discussion. Native acceptance checks real JUCE clip loading and unchanged project
+bytes; see [evidence](evidence/pro11_cloud_read_20261016/README.md).
+
+PRO-11 outgoing root increment (2026-10-16): comment creation performs no music
+Save/Auto or native mutation and uses the existing anchor/context placement path.
+The native Viewer test posts clip/timeline roots through real local handlers and
+DynamoDB, recovers uncertain delivery and offline reopening, and checks source
+project/sharing bytes remain unchanged. Existing read-only and signed-out local
+native workflows are also retained. No native bridge or audio schema changed.
+
+PRO-11 split anchors (2026-10-17): source-span/comment identity metadata belongs to
+the Flutter music model and existing save/Undo payloads. It introduces no engine
+field, native command, processing, render or plugin state. Cut admits the right
+child using the existing audio/MIDI insertion helpers before trimming the source;
+failed admission leaves the original unchanged, and late failure removes the
+partial child. Comment posts still never mutate native/music state. The real
+macOS journey exercises audio/MIDI cuts, moves, duplicate/delete, reopen and
+persisted Undo/Redo with advancing transport and callbacks.
+[Results and fixture boundary](evidence/pro11_split_anchors_20261017/README.md).
+
+
+PRO-11 moderation client review (2026-10-17): message/thread deletion uses
+only the comments controller and outbox. It changes no engine, clip identity,
+source music, rendering or audio publication contract. Native acceptance checks
+JUCE playback after real publication, tombstone delivery and reopen.
+[Evidence](evidence/pro11_moderation_20261017/README.md).
+
+## Comment assistance UI boundary (2026-10-17)
+
+The comment waveform action reads the chosen comment’s existing audio/MIDI/split
+anchor and a bounded snapshot of the resolved target. It does not invoke normal
+AI chat, V3 execution, rendering or native audio mutations. The private assistance
+surface owns keyboard input while visible; Back returns to comments. Native
+acceptance verifies unchanged music/discussion, reopening and advancing playback.
+Unknown nonpositive source BPM is omitted from assistance requests; saved
+annotations and audio handling remain unchanged. Autosave alone retains a valid
+result while relevant target/context changes invalidate it.
+[Verification and fixture limits](evidence/pro11_assistance_ui_20261017/README.md).
+
+
+PRO-11 private saved suggestions (2026-10-17): Saving/restoring private assistance has no native audio or music-save path. Generated answers live outside replaceable project directories and discussion journals. The native journey verifies unchanged music/composers, explicit stale regeneration, editor and separate-process offline restoration, and advancing JUCE playback. The editor’s original source/anchor resolver and strict in-flight checks remain in use.
+[Verification and fixture boundaries](evidence/pro11_assistance_cache_20261017/README.md).
+
+PRO-11 Use suggestion (2026-10-17): Comment Use suggestion shares normal V3 action capture, native readback, rollback and compound Undo. Its scoped presentation/cancellation guard does not change engine commands or project formats; active transactions settle before comment-origin exit, autosave and access-recovery capture.
+[Evidence](evidence/pro11_suggestion_v3_20261017/README.md).
+
+Forced route teardown during private comment application awaits that transaction
+inside `_shutdownAudioEngineV2Aware`. The existing process shutdown future already
+fences the next editor startup, so the outgoing graph cannot be replaced while an
+old action is still settling. The held-action native acceptance case covers this.

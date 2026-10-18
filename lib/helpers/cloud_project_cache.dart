@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:mixroom/helpers/auth_service.dart';
@@ -8,6 +9,8 @@ import 'package:mixroom/helpers/cloud_project_operations.dart';
 import 'package:mixroom/helpers/cloud_project_service.dart';
 import 'package:mixroom/helpers/cloud_open_resolver.dart';
 import 'package:mixroom/helpers/project_manager.dart';
+import 'package:mixroom/helpers/project_comments_publication_handoff.dart';
+import 'package:mixroom/helpers/project_comments_service.dart';
 import 'package:mixroom/helpers/project_compatibility_service.dart';
 import 'package:mixroom/helpers/shared_cloud_cache_store.dart';
 import 'package:mixroom/helpers/shared_cloud_cache_paths.dart';
@@ -32,7 +35,9 @@ Future<void> acknowledgeLegacyCloudUpload({
   required Map<String, dynamic> snapshot,
   required CloudProjectAccessItem publication,
   required CloudDownloadOperation operation,
-}) => ProjectManager.mergeCloudPublication(directory, (current) {
+  ProjectCommentsService? commentsService,
+}) async {
+ await ProjectManager.mergeCloudPublication(directory, (current) {
   operation.check();
   final previousId = snapshot['cloudProjectId'] ?? snapshot['cloud_project_id'] ?? '';
   final currentId = current['cloudProjectId'] ?? current['cloud_project_id'] ?? '';
@@ -78,7 +83,12 @@ Future<void> acknowledgeLegacyCloudUpload({
     else { current[entry.key] = entry.value; }
   }
   current.remove('cloudSourceFingerprint');
-}, requireWrite: operation.check, skipIfUnchanged: true);
+ }, requireWrite: operation.check, skipIfUnchanged: true);
+ unawaited(ProjectCommentsPublicationHandoff.afterPublication(
+   auth: operation.auth, sessionGeneration: operation.generation,
+   directory: directory, localProjectId: (snapshot['projectId'] ?? snapshot['project_id']) as String,
+   publication: publication, service: commentsService));
+}
 
 class VerifiedCloudProjectCache {
   VerifiedCloudProjectCache(this.service);

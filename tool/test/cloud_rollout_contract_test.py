@@ -34,7 +34,8 @@ class CloudRolloutContractTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[2]
         profile = json.loads((root / 'config/cloud_project_sharing.production.json').read_text())
         required = {
-            'CLOUD_PROJECTS_ENABLED', 'CLOUD_PROJECT_AUTHENTICATED_DOWNLOADS_ENABLED',
+            'CLOUD_PROJECTS_ENABLED', 'CLOUD_PROJECT_COMMENTS_ENABLED',
+            'CLOUD_PROJECT_AUTHENTICATED_DOWNLOADS_ENABLED',
             'CLOUD_PROJECT_VIEW_MODE_ENABLED', 'CLOUD_PROJECT_EDITOR_OPENING_ENABLED',
             'CLOUD_PROJECT_EDITOR_UPLOADS_ENABLED', 'CLOUD_PROJECT_EDITOR_AUTO_UPLOADS_ENABLED',
             'CLOUD_PROJECT_ACCESS_REFRESH_ENABLED', 'CLOUD_PROJECT_UPLOAD_SESSIONS_ENABLED',

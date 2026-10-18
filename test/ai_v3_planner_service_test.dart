@@ -308,6 +308,81 @@ void main() {
     expect(calls, 1);
   });
 
+  test('private planner rechecks session after token resolution before sending', () async {
+    final token = Completer<String?>(), abort = Completer<void>();
+    var active = true, sends = 0;
+    final service = AiV3PlannerService(proxyApiBaseUrl: 'https://proxy.test',
+      authTokenProvider: () => token.future, abortTrigger: abort.future,
+      requireCurrent: () { if (!active) throw StateError('session changed'); },
+      httpClient: MockClient((request) async { sends++; return http.Response(jsonEncode(_serverResponse(_respondPlan())), 200); }));
+    final pending = service.plan(context: _context(), originalRequest: 'private suggestion');
+    await Future<void>.delayed(Duration.zero);
+    active = false; abort.complete(); token.complete('other-account-token');
+    await expectLater(pending, throwsA(isA<AiV3PlannerException>()));
+    expect(sends, 0); service.close();
+  });
+
+  test('private comment planning does not adopt normal suspension replay', () async {
+    var sends = 0, foregroundWaits = 0;
+    final abort = Completer<void>();
+    final service = AiV3PlannerService(
+      proxyApiBaseUrl: 'https://proxy.test',
+      authTokenProvider: () async => 'token',
+      abortTrigger: abort.future,
+      requestLifecycle: () => AiV3RequestLifecycle(
+        waitUntilForeground: () async { foregroundWaits++; },
+        suspensionEpoch: () => 1,
+      ),
+      httpClient: MockClient((request) async {
+        sends++;
+        expect(request.followRedirects, isFalse);
+        return http.Response('{}', 202);
+      }),
+    );
+    try {
+      await expectLater(
+        service.plan(
+          context: _context(),
+          originalRequest: 'private suggestion',
+          promptTraceId: 'private-no-replay',
+        ),
+        throwsA(isA<AiV3PlannerException>()),
+      );
+      expect(sends, 1);
+      expect(foregroundWaits, 0);
+    } finally {
+      service.close();
+    }
+  });
+
+  test('private planner cannot send refreshed credentials after its session changes', () async {
+    final refresh = Completer<String?>(), entered = Completer<void>(), abort = Completer<void>();
+    var active = true, sends = 0;
+    final service = AiV3PlannerService(proxyApiBaseUrl: 'https://proxy.test',
+      authTokenProvider: () async => 'old-token',
+      refreshAuthTokenProvider: () { entered.complete(); return refresh.future; },
+      abortTrigger: abort.future, requireCurrent: () { if (!active) throw StateError('session changed'); },
+      httpClient: MockClient((request) async { sends++; expect(request.followRedirects, isFalse); return http.Response('{}', 401); }));
+    final pending = service.plan(context: _context(), originalRequest: 'private suggestion');
+    await entered.future; active = false; abort.complete(); refresh.complete('new-token');
+    await expectLater(pending, throwsA(isA<AiV3PlannerException>()));
+    expect(sends, 1); service.close();
+  });
+
+  test('private planner bounds response reads and does not retry provider failures', () async {
+    for (final oversized in [false, true]) {
+      var sends = 0;
+      final abort = Completer<void>();
+      final service = AiV3PlannerService(proxyApiBaseUrl: 'https://proxy.test',
+        authTokenProvider: () async => 'token', abortTrigger: abort.future,
+        httpClient: MockClient((request) async {
+          sends++; expect(request.followRedirects, isFalse);
+          return http.Response(oversized ? 'x' * (1024 * 1024 + 1) : '{}', oversized ? 200 : 503);
+        }));
+      await expectLater(service.plan(context: _context(), originalRequest: 'private suggestion'), throwsA(isA<AiV3PlannerException>()));
+      expect(sends, 1); service.close();
+    }
+  });
   test(
     'emits privacy-safe lifecycle diagnostics with the prompt trace',
     () async {

@@ -2,8 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:mixroom/helpers/authenticated_cloud_download.dart';
@@ -12,6 +14,11 @@ import 'package:mixroom/helpers/cloud_project_service.dart';
 import 'package:mixroom/helpers/cloud_project_family_preparation.dart';
 import 'package:mixroom/helpers/cloud_project_asset_fingerprint.dart';
 import 'package:mixroom/helpers/owner_cloud_publication.dart';
+import 'package:mixroom/helpers/project_comments_publication_handoff.dart';
+import 'package:mixroom/helpers/project_comments_service.dart';
+import 'package:mixroom/helpers/project_comments_store.dart';
+import 'package:mixroom/models/project_comments.dart';
+import 'support/project_comments_fixture.dart';
 import 'package:mixroom/helpers/project_compatibility_service.dart';
 import 'package:mixroom/helpers/project_manager.dart';
 import 'package:mixroom/helpers/project_recent_history.dart';
@@ -38,6 +45,7 @@ void main() {
   String? initializeError, statusError;
   late AuthService auth;
   setUp(() async {
+    SharedPreferences.setMockInitialValues({});
     root = await Directory.systemTemp.createTemp('owner-publication-test-');
     ProjectManager.setRootDirectoryForTesting(root);
     project = Directory('${root.path}/Original');
@@ -197,6 +205,131 @@ void main() {
     original.remove('cloudDocumentRevision');
     await ProjectManager.writeProjectJson(project, original);
   }
+
+  Map<String, dynamic> publishedMetadata() {
+    final archive = ZipDecoder().decodeBytes(uploaded);
+    expect(archive.findFile('comments.json'), isNull);
+    final meta = archive.findFile('meta.json')!;
+    return jsonDecode(utf8.decode(meta.content as List<int>)) as Map<String, dynamic>;
+  }
+
+  test('first publication ships complete portable history and excludes private files', () async {
+    await makeLocal();
+    (original['tracks'] as List).first['clipId'] = 'stable-clip';
+    await ProjectManager.writeProjectJson(project, original);
+    final thread = commentThreadJson();
+    thread['messages'] = [commentMessageJson(), commentMessageJson(id: 'reply', text: 'Reply 의견')];
+    thread['status'] = 'resolved';
+    thread['resolvedBy'] = 'local-author-1';
+    thread['resolvedAtUtc'] = commentCreatedAt;
+    final discussion = ProjectCommentsDocument(documentId: commentDocumentId,
+      threads: [ProjectCommentThread.fromJson(thread)]);
+    await const ProjectCommentsStore().update(project, (_) => ProjectCommentsState(
+      document: discussion, device: const {'localHistorySource': true,
+        'draftsByAuthor': {'account:owner': {'new': {'text': 'PRIVATE DRAFT'}}},
+        'credential': 'PRIVATE CREDENTIAL'}));
+    final before = await File('${project.path}/comments.json').readAsBytes();
+    final fingerprint = ProjectCompatibilityService.cloudChangeFingerprint(original);
+    final result = (await create())!;
+    expect(result.metadataRecovered, true);
+    expect(result.hasLocalChanges, false);
+    final meta = publishedMetadata();
+    expect(meta['bundleVersion'], 2);
+    expect(meta['projectComments'], discussion.toJson());
+    expect(jsonEncode(meta), isNot(contains('PRIVATE')));
+    final canonical = jsonDecode(utf8.decode(ZipDecoder().decodeBytes(uploaded)
+      .findFile('project.json')!.content as List<int>)) as Map<String, dynamic>;
+    expect(ProjectCompatibilityService.cloudChangeFingerprint(canonical), fingerprint);
+    expect(await File('${project.path}/comments.json').readAsBytes(), before);
+  });
+
+  test('retry retains the prepared discussion bytes while later local comments remain intact', () async {
+    await makeLocal();
+    await const ProjectCommentsStore().update(project, (_) => ProjectCommentsState(document: commentDocument()));
+    duringPut = () async => throw TimeoutException('lost upload response');
+    await expectLater(create(), throwsA(isA<TimeoutException>()));
+    final frozen = List<int>.from(uploaded);
+    final originalDiscussion = publishedMetadata()['projectComments'];
+    await const ProjectCommentsStore().update(project, (_) => ProjectCommentsState(
+      document: ProjectCommentsDocument(documentId: commentDocumentId,
+        threads: [commentThread(id: 'later-comment')])));
+    duringPut = null;
+    expect((await create())!.metadataRecovered, true);
+    expect(uploaded, frozen);
+    expect(publishedMetadata()['projectComments'], originalDiscussion);
+    expect((await const ProjectCommentsStore().load(project)).state!.document.threads.single.id, 'later-comment');
+  });
+
+  test('unreadable local annotations remain recoverable without failing music publication', () async {
+    await makeLocal();
+    const damaged = '{damaged comment input';
+    await File('${project.path}/comments.json').writeAsString(damaged);
+    final progress = <String>[];
+    final result = await OwnerCloudPublication(service).publish(auth: auth,
+      directory: project, cloudProjectId: personalCloudProjectId('owner', 'local-id'),
+      createOriginal: true, onProgress: progress.add);
+    expect(result!.metadataRecovered, true);
+    expect(publishedMetadata().containsKey('projectComments'), false);
+    expect(progress.any((value) => value.startsWith('Comments could not be included')), true);
+    expect(await File('${project.path}/comments.json').readAsString(), damaged);
+  });
+
+  test('recovered first-publication receipt stays successful when comment bootstrap is unavailable', () async {
+    SharedPreferences.setMockInitialValues({});
+    await makeLocal();
+    await const ProjectCommentsStore().update(
+      project,
+      (_) => ProjectCommentsState(
+        document: commentDocument(),
+        device: const {'localHistorySource': true},
+      ),
+    );
+    final before = await File('${project.path}/comments.json').readAsBytes();
+    var reads = 0;
+    final comments = ProjectCommentsService(
+      enabled: true,
+      historyImportsEnabled: true,
+      baseUrl: 'https://api.test',
+      httpClient: DownloadTestClient((request) {
+        reads++;
+        return downloadJson({'code': 'COMMENTS_UNAVAILABLE'}, status: 503);
+      }),
+    );
+    try {
+      loseComplete = true;
+      final publisher = OwnerCloudPublication(
+        service,
+        commentsService: comments,
+      );
+      final result = (await publisher.publish(
+        auth: auth,
+        directory: project,
+        cloudProjectId: personalCloudProjectId('owner', 'local-id'),
+        createOriginal: true,
+      ))!;
+      expect(result.metadataRecovered, true);
+      await ProjectCommentsPublicationHandoff.afterPublication(
+        auth: auth,
+        sessionGeneration: auth.sessionGeneration,
+        directory: project,
+        localProjectId: 'local-id',
+        publication: result.receipt.project!,
+        service: comments,
+      );
+      expect(reads, 1);
+      expect(initialized, 1);
+      expect(completed, 1);
+      expect(await File('${project.path}/comments.json').readAsBytes(), before);
+      expect(
+        (await ProjectManager.readProjectJson(
+          project,
+        ))['cloudDocumentRevision'],
+        1,
+      );
+    } finally {
+      comments.close();
+    }
+  });
 
   test('first publication attaches the existing Original without replacing work or family', () async {
     await makeLocal();

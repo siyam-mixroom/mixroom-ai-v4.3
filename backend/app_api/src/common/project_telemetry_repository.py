@@ -45,6 +45,63 @@ class ProjectTelemetryRepository:
     def is_configured(self) -> bool:
         return self._s3 is not None and bool(self._bucket)
 
+    def _comment_prefix(self, user_id):
+        return f"comment-events/v1/user={_stable_hash(user_id)}/"
+
+    def _comment_deleted(self, prefix):
+        try:
+            self._s3.head_object(Bucket=self._bucket, Key=prefix + 'deleted')
+            return True
+        except Exception as exc:
+            response = getattr(exc, 'response', {})
+            if str(response.get('Error', {}).get('Code')) in {'404', 'NoSuchKey', 'NotFound'}:
+                return False
+            raise
+
+    def store_comment_event(self, *, user_id, event):
+        if not self.is_configured:
+            raise RuntimeError('Comment capture storage is not configured.')
+        prefix = self._comment_prefix(user_id)
+        key = prefix + event['event_id'] + '.json.gz'
+        if self._comment_deleted(prefix):
+            return False
+        raw = json.dumps(event, ensure_ascii=False, separators=(',', ':'), sort_keys=True).encode('utf-8')
+        checksum = hashlib.sha256(raw).hexdigest()
+        envelope = {'schema_version': 1, 'actor_hash': _stable_hash(user_id),
+                    'provenance_authority': 'client_reported',
+                    'consent': 'client_and_current_author_preference',
+                    'ingested_at': _utc_now().isoformat(), 'event': event}
+        payload = gzip.compress(json.dumps(envelope, ensure_ascii=False, separators=(',', ':')).encode('utf-8'), compresslevel=6)
+        try:
+            self._s3.put_object(Bucket=self._bucket, Key=key, Body=payload,
+                ContentType='application/json', ContentEncoding='gzip', ServerSideEncryption='AES256',
+                IfNoneMatch='*', Metadata={'event-sha256': checksum})
+        except Exception as exc:
+            if str(getattr(exc, 'response', {}).get('Error', {}).get('Code')) != 'PreconditionFailed':
+                raise
+            existing = self._s3.head_object(Bucket=self._bucket, Key=key)
+            if existing.get('Metadata', {}).get('event-sha256') != checksum:
+                raise ValueError('Capture identity was reused.') from None
+        # Account deletion's tombstone fences writes already in flight.
+        if self._comment_deleted(prefix):
+            self._s3.delete_object(Bucket=self._bucket, Key=key)
+            return False
+        return True
+
+    def delete_comment_events(self, user_id):
+        if not self.is_configured:
+            return
+        prefix = self._comment_prefix(user_id)
+        self._s3.put_object(Bucket=self._bucket, Key=prefix + 'deleted', Body=b'',
+            ContentType='application/octet-stream', ServerSideEncryption='AES256')
+        paginator = self._s3.get_paginator('list_objects_v2')
+        for page in paginator.paginate(Bucket=self._bucket, Prefix=prefix):
+            objects = [{'Key': item['Key']} for item in page.get('Contents', []) if item['Key'] != prefix + 'deleted']
+            if objects:
+                result = self._s3.delete_objects(Bucket=self._bucket, Delete={'Objects': objects})
+                if result.get('Errors'):
+                    raise RuntimeError('Comment capture deletion needs retry.')
+
     def store_snapshot(
         self,
         *,

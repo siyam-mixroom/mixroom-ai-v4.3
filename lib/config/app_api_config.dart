@@ -41,6 +41,12 @@ class AppApiConfig {
     'CLOUD_PROJECTS_ENABLED',
     defaultValue: true,
   );
+  // Ordinary builds include cloud discussion. The compatible backend is deployed;
+  // retain an explicit false override for isolated tests or rollout rollback.
+  static const bool cloudProjectCommentsEnabled = bool.fromEnvironment(
+    'CLOUD_PROJECT_COMMENTS_ENABLED',
+    defaultValue: true,
+  );
   static const bool hasCloudProjectsOverride = bool.hasEnvironment(
     'CLOUD_PROJECTS_ENABLED',
   );

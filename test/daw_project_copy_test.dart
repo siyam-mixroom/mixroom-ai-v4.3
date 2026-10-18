@@ -8,6 +8,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mixroom/helpers/daw_project_access.dart';
 import 'package:mixroom/helpers/auth_service.dart';
 import 'package:mixroom/helpers/daw_project_copy.dart';
+import 'package:mixroom/helpers/project_comments_portability.dart';
+import 'package:mixroom/helpers/project_comments_store.dart';
+import 'package:mixroom/models/project_comments.dart';
 import 'package:mixroom/helpers/project_manager.dart';
 import 'package:mixroom/helpers/project_file_operations.dart';
 import 'package:mixroom/helpers/project_compatibility_service.dart';
@@ -18,6 +21,7 @@ import 'package:path_provider_platform_interface/path_provider_platform_interfac
 
 import 'support/cloud_bundle_fixture.dart';
 import 'support/cloud_download_fixture.dart';
+import 'support/project_comments_fixture.dart';
 
 class _Paths extends PathProviderPlatform {
   _Paths(this.root);
@@ -193,11 +197,23 @@ void main() {
     });
   }
   test('canonical copy never marks stale renders as current', () async {
-    final (directory, access) = await source(plugin: true, compatible: true, stale: true);
+    final (directory, access) = await source(
+      plugin: true,
+      compatible: true,
+      stale: true,
+    );
     final before = await inventory(directory);
-    final copy = await saveIndependentDawProjectCopy(source: directory, access: access, maxProjects: 10, useCompatibleAudio: false);
+    final copy = await saveIndependentDawProjectCopy(
+      source: directory,
+      access: access,
+      maxProjects: 10,
+      useCompatibleAudio: false,
+    );
     expect(await ProjectCompatibilityService.isCurrent(copy), false);
-    expect(await ProjectCompatibilityService.directoryFor(copy).exists(), false);
+    expect(
+      await ProjectCompatibilityService.directoryFor(copy).exists(),
+      false,
+    );
     final json = await ProjectManager.readProjectJson(copy);
     expect(ProjectCompatibilityService.inspect(json).needsPluginAudio, true);
     expect(json.keys.any((key) => key.startsWith('cloud')), false);
@@ -296,4 +312,58 @@ void main() {
     }
     expect(await inventory(directory), before);
   });
+  test(
+    'rendered cloud copy retains discussion without inventing clip geometry',
+    () async {
+      final (directory, access) = await source(plugin: true, compatible: true);
+      final json = await ProjectManager.readProjectJson(directory);
+      final thread = ProjectCommentThread.fromJson({
+        ...commentThreadJson(),
+        'anchor': {
+          'type': 'clip',
+          'clipRef': 'clip-1',
+          'sourcePosition': {'unit': 'microseconds', 'value': 10000},
+        },
+        'creationContext': {
+          ...commentThread().creationContext.toJson(),
+          'clipRef': 'clip-1',
+        },
+      });
+      final snapshot = ProjectCommentsPortableSnapshot(
+        source: directory,
+        document: ProjectCommentsDocument(
+          documentId: commentDocumentId,
+          threads: [thread],
+        ),
+        sourceBinding: projectCommentsSourceBinding(json),
+        requireCurrent: access.requireCurrentSession,
+      );
+      final before = await inventory(directory);
+      final copy = await saveIndependentDawProjectCopy(
+        source: directory,
+        access: access,
+        maxProjects: 10,
+        useCompatibleAudio: true,
+        commentsSnapshot: snapshot,
+      );
+      final state = (await const ProjectCommentsStore().load(copy)).state!;
+      expect(
+        state.document.threads.single.toJson()['locationUnavailable'],
+        true,
+      );
+      expect(
+        state.document.threads.single.anchor.toJson(),
+        thread.anchor.toJson(),
+      );
+      expect(
+        state.document.threads.single.creationContext.toJson(),
+        thread.creationContext.toJson(),
+      );
+      expect(
+        state.document.threads.single.messages.single.provenance,
+        ProjectCommentProvenance.imported,
+      );
+      expect(await inventory(directory), before);
+    },
+  );
 }

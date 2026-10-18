@@ -14,6 +14,31 @@ contract/current reader. Simulator DAW audio and exact released-binary compatibi
 remain blocked. See [October 15 backend alignment](evidence/pro117_backend_alignment_20261015/README.md). Earlier dated sections describe their historical scope;
 no migration, automatic grouping or update-policy change was introduced.
 
+PRO-11 local project bundles carry the portable v1 discussion in optional
+`meta.json.projectComments` while retaining bundle version 2. Local projects still
+use `comments.json`; earlier root-sidecar bundles remain readable by the current
+app. Fresh standalone imports get independent discussion IDs. In-place music
+updates retain destination discussion and private state.
+
+PRO-11 requirement clarified (2026-10-16): supported users who have not updated
+must retain their existing music workflows; they simply lack comments UI. The
+comments rollout must add no mandatory update or new music/share restriction.
+Existing PRO-117 protections continue to apply within each version's capabilities.
+Older uploads/exports with no annotation data must never clear canonical comments.
+
+The earlier packaging defect was that the pre-comments `ProjectBundleImport` at
+`34d9fd3d` accepts only `project.json`/`meta.json` as root files and rejects a
+`comments.json` root entry. Embedding the portable document in existing metadata
+corrects that boundary. Both unchanged source readers at `34d9fd3d` (1.4.0+64)
+and `6a22d97d` (release source 1.3.10+61) reject the old layout and accept the new
+one, including music save/re-export and current-reader return imports for new
+and legacy projects. They reuse installed dependencies and do not establish
+released-binary execution. An older detached standalone re-export may omit
+annotations; original files and canonical cloud discussion remain preserved.
+Full cloud materialization remains later work. Exact supported released-binary
+and physical-device acceptance stay release gates; no minimum-version policy
+change is introduced. See [evidence](evidence/pro11_bundle_compat_20261016/README.md).
+
 ## Confirmed compatibility rule
 
 Ordinary older-app personal/workspace workflows keep their legacy contract. After
@@ -333,3 +358,29 @@ do not add native or exact released-binary runtime acceptance.
 The updated library opens at Browse / On Device. Legacy navigation and demo-only
 startup remain unchanged, including when cloud or sharing is unavailable. No
 project/history schema, permission, release policy or backend change is required.
+
+### PRO-11 read contract gate — 2026-10-16
+
+The first comments client requires snapshot `project_binding` and is gated by
+`CLOUD_PROJECT_COMMENTS_ENABLED=false`. Older staged responses without that field
+are rejected without replacing a complete cached snapshot. Portable schema v1
+is unchanged. Cloud views are currently read-only; bundle materialization and
+outgoing sync are not included. Default-off builds preserve existing local
+comments behavior and shared-project opening rules.
+
+PRO-11 outgoing root increment (2026-10-16): pending cloud roots live once in the
+account/canonical journal outside music-cache replacement. Unknown journal schema,
+corruption and mismatched identity block writes without dropping data. Read caches
+from the earlier slice acquire create capability only after a successful compatible
+read; an unverified first offline cloud opening remains read-only. Default-off
+builds retain the journal. Cloud portability/materialization remains deferred.
+
+
+PRO-11 moderation client review (2026-10-17): new controls depend on the
+existing authenticated moderation capability and advertised operations. Missing
+older cache/server capabilities disable moderation. This increment changes no
+music JSON, `.mixroom` layout, portable schema or release-client workflow; the
+recorded older-source bundle checks remain applicable and were not rerun for UI
+and queue-only changes. Backend authorization remains authoritative for every
+write. Cloud comments stay default-off; released-binary/device gates remain.
+[Incremental evidence](evidence/pro11_moderation_20261017/README.md).

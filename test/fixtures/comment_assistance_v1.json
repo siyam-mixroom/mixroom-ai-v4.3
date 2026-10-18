@@ -1,0 +1,52 @@
+{
+  "request": {
+    "schema_version": 1,
+    "task": "suggest",
+    "request_id": "22222222-2222-4222-8222-222222222222",
+    "source": {
+      "document_id": "54b48241-4497-47f5-9fb0-b84f8c1b58b4",
+      "thread_id": "thread-1",
+      "message_id": "thread-1-root",
+      "message_version": 0,
+      "text": "이 부분을 조금 줄여주세요 🎵",
+      "original_language": "ko",
+      "anchor": {
+        "type": "timeline",
+        "timeUs": 4500000,
+        "laneRef": "lane-1"
+      },
+      "creation_context": {
+        "timeUs": 4500000,
+        "tempo": 120.0,
+        "meterNumerator": 4,
+        "meterDenominator": 4,
+        "musicDigest": "original-music-digest",
+        "laneRef": "lane-1",
+        "laneLabel": "Drums",
+        "facts": {}
+      }
+    },
+    "current_context": {
+      "musicDigest": "current-music",
+      "tempo": 122.0,
+      "meterNumerator": 4,
+      "meterDenominator": 4,
+      "target": {
+        "kind": "timeline",
+        "timeUs": 4500000,
+        "laneRef": "lane-1",
+        "laneLabel": "Drums current"
+      },
+      "facts": {
+        "musicHasUnsavedChanges": false
+      }
+    },
+    "output_language": "ko"
+  },
+  "response": {
+    "schema_version": 1,
+    "task": "suggest",
+    "request_id": "22222222-2222-4222-8222-222222222222",
+    "text": "해당 부분의 볼륨을 조금 낮춰 비교해 보세요. 🎵"
+  }
+}

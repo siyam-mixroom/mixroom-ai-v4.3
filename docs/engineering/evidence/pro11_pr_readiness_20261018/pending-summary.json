@@ -1,0 +1,29 @@
+{
+  "head": "6c058c2c0c922609585d7c7c52792a9300e4f7d5",
+  "main": "c90f223aa8e234d8691fe82b500da7b30705975c",
+  "pending_categories": {
+    "dependency_drift": {
+      "files": 1,
+      "bytes": 2468
+    },
+    "evidence": {
+      "files": 3586,
+      "bytes": 858905000
+    },
+    "existing_unrelated_report": {
+      "files": 21,
+      "bytes": 953940
+    },
+    "feature": {
+      "files": 172,
+      "bytes": 11615095
+    },
+    "local_artifact": {
+      "files": 263,
+      "bytes": 6480977
+    }
+  },
+  "strong_secret_pattern_hits": 0,
+  "scope": "pending text files at most 4 MiB; strong key/token patterns only; not a comprehensive security assessment",
+  "feature_manifest_sha256": "c8b3036c5b61008be6e6ce7dc1f77ceb8c6e63368de3973d88ec9f208f425c69"
+}

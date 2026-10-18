@@ -261,3 +261,388 @@ python -m unittest discover -s tool/test -p cloud_rollout_contract_test.py
 The sanitized fixture contains route bindings, resource types and table schema
 metadata, not live user data or credentials. Update that baseline only after an
 intentional compatibility-contract change is reviewed.
+
+## Project comments: backend create/read foundation (PRO-11)
+
+`CloudProjectCommentsEnabled` defaults to `true` and the deployed production
+parameter is enabled as of 2026-10-18. Ordinary clients need no build opt-in.
+Earlier default-off milestone notes below are historical.
+The separate
+`CloudProjectCommentsFunction` receives `PROJECT_COMMENTS_TABLE` and serves:
+
+- `GET /v1/cloud-projects/{project_id}/comments?limit=50&cursor=...`
+- `POST /v1/cloud-projects/{project_id}/comments/operations`
+
+The backend supports `create_thread`, `add_reply`, `set_resolved`,
+`edit_message`, `delete_message`, `delete_thread`, `import_thread`, `import_reply`
+and snapshot reads. Parent-cleanup integration, client
+outboxes, AI, translation and consent-aware training events are implemented.
+[Current activation and verification](../../docs/engineering/evidence/pro11_viewer_readiness_20261018/README.md)
+records the live Owner/Viewer/team and ordinary-build boundaries. Existing music, grant,
+upload and project-quota records are read/conditioned, never changed by comments.
+Only comments and the existing request-rate-limit table are writable by this
+function. An additive CORS allow-header supports authenticated View links.
+
+Use the existing app bearer. The service rechecks active account/session and
+actual project access. Personal owners use their immutable cloud project ID;
+personal groups/Frozen members use the group's retained Original ID; workspace
+projects use their immutable project ID and existing organization/workspace/
+membership/privacy rules. Read-authorized Viewers and Editors can post without
+gaining music-write rights. Workspace ownership retains the existing read
+exception outside Education; Education requires active membership. Pass existing
+`X-Mixroom-Share-Token` only for an authenticated View link. A link is never an
+account or music-write credential. Revocation, reset, expiry and parent deletion
+block later operations, including historical receipt recovery.
+
+Example create body (each ID must be a lowercase UUID;
+reuse the exact operation ID and logical payload after an uncertain response):
+
+```json
+{
+  "operation_id": "31cc4076-856f-41cd-bd81-bcf939409a4e",
+  "type": "create_thread",
+  "thread_id": "61c86c73-a316-4f17-ae4e-27dde6ed39cc",
+  "message_id": "015d7929-2193-40bf-886c-d2d393acb934",
+  "text": "Make the drums hit harder.",
+  "original_language": "en",
+  "created_at_utc": "2026-10-16T00:00:00.000Z",
+  "anchor": {
+    "type": "clip",
+    "clipRef": "drums-1",
+    "sourcePosition": {"unit": "microseconds", "value": 1500000}
+  },
+  "creation_context": {
+    "timeUs": 1500000,
+    "clipRef": "drums-1",
+    "tempo": 120,
+    "meterNumerator": 4,
+    "meterDenominator": 4,
+    "musicDigest": "original-music-digest",
+    "facts": {"gainDb": -3}
+  }
+}
+```
+
+The server stamps actor, verified display snapshot, member, entity versions and
+server time; client creation time is normalized to UTC. Original anchor and
+musical context are preserved as caller observations, not trusted authority.
+Clip context must name the anchored clip; timeline context must match its time
+and lane and omit a clip reference. Optional language identifiers must be
+nonempty and contain no surrounding whitespace or control characters.
+Bodies are bounded JSON strings within separate thread/message items so finite
+musical numbers retain their portable JSON representation. The `document_key` /
+`entity_key` base table has `HEAD`, `THREAD#id#0`, `THREAD#id#1#messageId`,
+`MESSAGE#messageId` uniqueness guards and actor-scoped hashed `OP#...` receipts.
+No indexes, streams, subscriptions or TTL are needed. Receipts contain original
+acknowledgement IDs/versions, not duplicate deleted bodies. A create writes all
+five records with current authorization conditions atomically. HEAD contention retries
+internally; entity collisions and changed operation payloads return 409.
+
+GET returns a deterministic document UUID, revision, supported operations,
+ordered thread/message `entries` and a signed `next_cursor`. The limit counts
+storage entries, so a thread can span pages. Cursors bind account, session,
+requested member, access snapshot and revision. Readers must finish all pages
+at one revision before installing a new snapshot, restart on 409, and retain
+their complete older cache on failure. Inaccessible-member bodies are filtered
+on every page, including pages beginning with a message. Reads and responses
+are private/no-store. Stored author snapshots stay immutable; unavailable
+profiles are redacted to a safe fallback. No emails, account records, object
+keys or tokens are returned in author summaries or logged with comment text.
+Deleted-parent projections also mark redacted messages deleted, keeping empty
+message bodies valid for the portable model. The [focused contract review](../../docs/engineering/evidence/pro11_backend_review_20261016/README.md)
+records before/after regressions and actual Dart acceptance for these cases.
+
+Bounds match the local portable model: 4,000 scalars / 16 KiB UTF-8 per message,
+32 KiB original context, 8 MiB logical document, 1,000 threads / 10,000 messages,
+64 KiB requests and JSON depth 16. Logical capacity reserves any extra bytes
+needed for unavailable-author fallback. Capacity errors preserve existing data;
+future schemas or unexpected ownership/scope bindings fail closed without reset.
+Missing current photos use normal avatar fallback; signed photo delivery remains
+part of the later avatar integration.
+
+Run `test_project_comments.py`, the loopback-only
+`tests/integration/test_project_comments_dynamodb.py` with
+`CLOUD_UPLOAD_DYNAMODB_ENDPOINT`, and
+`tool/test/project_comments_backend_contract_test.py`. See the
+[create/read acceptance evidence](../../docs/engineering/evidence/pro11_backend_create_read_20261016/README.md)
+for exact commands, client-format validation, sharing regressions and the
+separately reproduced existing billing-test failure. No deployment is part of
+this increment.
+
+### Replies and resolve/reopen
+
+The same operations route accepts these additional typed requests:
+
+```json
+{
+  "operation_id": "0f80d052-9e9d-491a-a442-20a7696df294",
+  "type": "add_reply",
+  "thread_id": "61c86c73-a316-4f17-ae4e-27dde6ed39cc",
+  "message_id": "d18d52d5-7567-4b5d-b5cb-eb09dd21ea85",
+  "text": "The drums sound better now.",
+  "original_language": "en"
+}
+```
+
+```json
+{
+  "operation_id": "6e09a054-fab2-4a4a-be69-c0d7cf59a44e",
+  "type": "set_resolved",
+  "thread_id": "61c86c73-a316-4f17-ae4e-27dde6ed39cc",
+  "expected_thread_version": 1,
+  "resolved": true
+}
+```
+
+Replies accept the same optional original timestamp/language and message bounds
+as roots, without client-supplied anchor/context/attribution. They require an open,
+undeleted parent. The retained root key is `THREAD#id#1#messageId`; replies use
+`THREAD#id#2#<16-digit-commit-revision>#messageId`, so root-first and commit order
+survive arbitrary UUIDs, older offline timestamps and page boundaries. A reply
+conditions the parent and writes HEAD, message, identity guard and receipt in one
+transaction. It does not advance the thread's status version.
+Identity guards retain the exact message key for future point reads by message ID;
+the original root key remains derivable for older guards.
+
+All read-authorized commenters can resolve/reopen, including Viewers and ordinary
+workspace members. A real transition increments the thread version and sets or
+removes server-owned `resolvedBy` / `resolvedAtUtc`; anchor/context and messages
+stay unchanged. A matching-version same-state request preserves attribution and
+thread version while committing a durable receipt and document revision. Stale
+versions return `COMMENT_VERSION_CONFLICT`. Resolve/reopen counts its actual
+metadata byte change toward document capacity, without consuming a message slot.
+
+Both the route member and the actual parent member must remain authorized. Their
+distinct project checks and shared account/session/group checks participate in
+the transaction. IAM adds only comment-table `ConditionCheckItem` for the reply's
+parent guard; source-write permissions remain unchanged. Snapshot capabilities
+advertise `canResolveThread` and the supported operation names.
+
+Receipts retain affected entry keys and original acknowledgement versions, not
+copied bodies. Replay returns current affected entries, so retrying an old resolve
+cannot reapply it after a reopen. Original create receipts without the new entry
+keys still recover. Resolution responses contain thread metadata only; create and
+reply responses contain the parent and the affected message. Clients must merge
+entries by entity version and must not reconstruct current status from an older
+acknowledgement. No complete discussion refresh occurs in a mutation response.
+
+Run the existing foundation suite plus
+`tests/integration/test_project_comment_threads_dynamodb.py`. The
+[reply/resolution acceptance evidence](../../docs/engineering/evidence/pro11_replies_resolve_20261016/README.md)
+includes race regressions, actual portable snapshots and unchanged sharing
+replays. No client/UI wiring, visual redesign, deployment or activation is included.
+
+### Editing and deletion
+
+The same gated route now accepts `edit_message` and `delete_message` with
+`message_id`, `thread_id`, operation UUID and `expected_message_version`.
+Editing additionally requires replacement `text`; optional `original_language`
+updates the language, while omission preserves it (`und` means unknown). Only
+the author of a `serverVerified` message may edit it, including in a resolved
+thread. An owner or existing authorized workspace owner/admin/manager may delete
+another message, but cannot rewrite it. Historical/imported attribution grants
+neither editing nor own-message deletion rights.
+
+An edit advances only the message version and stamps `editedAtUtc`; creation,
+author, anchor and original musical context remain intact. Message deletion
+clears its stored body and retains IDs/version/timestamps. Deleting a root with
+surviving replies leaves its placeholder and anchor. Deleting the last surviving
+message atomically tombstones the empty parent and advances its version. A
+strongly consistent, paginated sibling query stops at the first live message;
+the HEAD transaction condition prevents a racing reply/deletion from making its
+empty result stale. No unbounded write transaction or new counter is needed.
+
+`delete_thread` requires `thread_id`, `expected_thread_version` and an operation
+UUID, and is restricted to current moderators. It tombstones the parent without
+rewriting every reply. All subsequent fresh mutations are rejected. Reads and
+receipt recovery redact every child body, including across page boundaries;
+underlying children remain retained until the later lifecycle cleanup step.
+Counts/identity guards retain tombstones and cannot be reused to reset limits.
+
+Receipts keep the original acknowledgement and return current affected entities.
+Recovery checks HEAD before/after reading those entities and retries if a change
+races it, preventing stale pre-deletion bodies from being returned with a newer
+parent state. Fresh responses use the same safe profile projection as reads.
+Edits/deletes condition the affected message and parent plus existing current
+ACLs, HEAD and receipt. Unrelated replies or edits to other messages do not
+create message-version conflicts. New entities precharge a small deletion
+timestamp/version reserve so deletion remains possible at the byte cap; older
+pre-reserve fixture rows retain their original accounting and normal byte checks.
+
+No IAM, table, dependency, app controller or UI change is needed. Run all three
+comments DynamoDB suites, including `test_project_comment_changes_dynamodb`.
+See [edit/delete acceptance](../../docs/engineering/evidence/pro11_edit_delete_20261016/README.md).
+
+### Historical imports
+
+The same operations route accepts owner-only `import_thread` / `import_reply`.
+`canImportComments` means the actual source project record's owner, including
+workspace projects; workspace moderation or a Viewer/Editor/link grant does not
+grant import authority. Existing project/account/session/membership checks remain
+transaction conditions. Each import contains one message, with the same UUID,
+request/text/context limits, HEAD/capacity checks and durable retry semantics as
+ordinary additions. No generic document replacement or bulk reply array exists.
+
+Example root import (the IDs are stable across retries):
+
+```json
+{
+  "operation_id": "8fedcf11-e20c-43ea-9ddb-0f7ed4453292",
+  "type": "import_thread",
+  "thread_id": "61c86c73-a316-4f17-ae4e-27dde6ed39cc",
+  "message_id": "015d7929-2193-40bf-886c-d2d393acb934",
+  "source_document_id": "54b48241-4497-47f5-9fb0-b84f8c1b58b4",
+  "anchor": {"type": "timeline", "timeUs": 1500000},
+  "creation_context": {
+    "timeUs": 1500000, "tempo": 120, "meterNumerator": 4,
+    "meterDenominator": 4, "musicDigest": "offline-music-v1", "facts": {}
+  },
+  "historical_thread": {"status": "open"},
+  "historical_message": {
+    "authorRef": "local-author-1",
+    "authorDisplaySnapshot": {"displayName": "민수"},
+    "originalText": "Make the drums clearer.",
+    "createdAtUtc": "2026-10-15T09:00:00.000Z"
+  }
+}
+```
+
+Replies use `type: import_reply`, a new message/operation UUID and the same
+`thread_id` / `source_document_id` / `historical_message`; omit root metadata,
+anchor and context. The parent must already be imported from that source document.
+A private parent binding enforces this; source UUIDs and origin labels grant no
+access. Imports append absent IDs only; collisions, existing tombstones or another
+source cannot be overwritten. Historical replies may append to a resolved parent,
+without changing its current status/version/resolver. Ordinary replies still
+require an open parent. Queue the root then replies in original order.
+
+Historical author/display, text/language, creation/edit/deletion times, origin
+labels, anchor/context and initial resolution state are preserved. Times normalize
+to UTC. The server supplies version 1, `provenance: imported`, `importedBy`,
+`importedAtUtc`, current `serverCreatedAtUtc`, actual member and canonical document.
+Imported display supports bounded name/username text only; no live account/profile
+lookup is made from an unverified author reference. Matching a real account ID
+never grants author editing/deletion. Historical resolution has
+`resolutionProvenance: imported`; later verified resolution stamps the current
+actor/time and `serverVerified`, and reopening clears resolution attribution.
+
+`historical_thread.locationUnavailable` is an optional strict boolean. It keeps
+copied/rendered or other-member history readable without claiming the original
+location is accessible in this member. The original anchor/context remain intact;
+the marker grants no access or import authority. Omitted input retains the prior
+behavior. Unknown fields still fail validation. This additive validation change
+does not change the schema version or existing music routes.
+
+Deleted message bodies are discarded before storage. A deleted historical root
+can remain a placeholder in an open/resolved thread so later surviving historical
+replies can append. A historically deleted parent imports its root tombstone only
+and rejects later replies. New server deletions likewise block remaining imports;
+replaying an old import recovers current redacted entities rather than resurrecting
+its body or old status. Receipt recovery requires current read access and does
+not submit history again. Historical imports are not training ingestion.
+
+Target IDs retain the normal lowercase UUID contract. The later client integration
+must preserve valid local UUIDs and stable outbox operation IDs; older noncanonical
+local IDs require deterministic mapping with origin labels. Unknown/unsupported
+import fields are rejected rather than silently discarded. No client conversion,
+outbox, UI, IAM, table, dependency, cleanup or production activation is included.
+Run `test_project_comment_imports_dynamodb` with the three existing comment suites.
+See [import acceptance](../../docs/engineering/evidence/pro11_imports_20261016/README.md).
+
+### Parent/account lifecycle cleanup (PRO-11)
+
+The existing `CloudProjectMaintenanceFunction` also runs bounded discussion
+cleanup. It uses `PROJECT_COMMENTS_TABLE` independently of the public comments
+entry flag, so disabling posting does not strand deleted-project data. The
+existing `CloudProjectMaintenanceEnabled` schedule remains the operator control;
+this change does not enable that schedule or deploy anything.
+
+Each successful comment mutation stamps the canonical source and family IDs on
+its private HEAD. Strong parent reads and a cross-table conditional transaction
+mark HEAD permanently deleted only when its project/family or workspace/organization
+is absent or permanently deleted/purged, or a personal family's owner account is
+removed/deleted. Missing source routing on older staged HEADs is retained until
+an authorized mutation adds it. Read errors, unknown schema and scope/owner
+rebinding preserve data for review.
+
+A surviving personal family retains one discussion when its Original or another
+member is removed. Invitation/link changes and membership removal/expiry do not
+purge history. Team discussions are owned by the workspace lifecycle, so deleting
+or changing the uploading user's account preserves them. Locked, suspended,
+archived and `purge_pending` parents retain discussions until permanent purge.
+
+Cleanup scans at most 1,000 table items and visits at most ten documents per
+invocation. After a terminal HEAD is committed, up to four transactions of 90
+records remove messages, anchors/context, identity guards and operation receipts.
+The existing maintenance cursor retains unfinished partitions and resumes them
+before further discovery. HEAD itself is retained without discussion text. Late
+writes and same-ID source recreation cannot revive it; receipt expiry is not
+introduced for live documents. Physical removal is asynchronous and may require
+multiple scheduled invocations. Parent restoration before the terminal transaction
+wins its condition check and preserves the whole discussion. No music, quota,
+access-grant, account or object-storage writer changes are involved.
+
+See [lifecycle acceptance](../../docs/engineering/evidence/pro11_lifecycle_20261016/README.md).
+App cloud integration, assistance, capture/privacy acceptance and end-to-end
+release checks remain pending; `CloudProjectCommentsEnabled` stays default off.
+
+The lifecycle follow-up review handles byte-limited DynamoDB pages independently
+of the item count and checks whether records actually remain before retaining a
+purge checkpoint. A pending document with a permanent schema/binding problem is
+preserved and logged without blocking later discovery. An unbound, unpublished
+sharing-preparation placeholder does not extend a deleted private project's
+lifetime; actual bound/published Original/Frozen families keep their protections.
+See [review regressions](../../docs/engineering/evidence/pro11_lifecycle_review_20261016/README.md).
+
+### PRO-11 client read binding — 2026-10-16
+
+Successful comment snapshot pages now include required `project_binding`: the
+current authenticated account, requested project, canonical project, scope, and
+authorized owner or workspace/organization, plus group when shared. This is
+resolved by the existing comment access layer; it is never copied from a client
+body. Empty snapshots carry the same binding. The addition changes no grants,
+operations, music writes or resources. Deploy this contract before enabling the
+new read client; both comments feature flags remain off by default.
+
+### Optional comment capture and current author profiles
+
+`POST /v1/telemetry/comment-events` accepts one strict schema-1 event (64 KiB max).
+It requires device consent plus the current authenticated author's explicit
+`comment_training_enabled: true` and enabled analytics. Existing accounts default
+off. Only eligible own creation/reply/edit text is accepted; foreign/imported text,
+private generated output, drafts, profiles and audio are excluded. AI/apply/Undo
+events carry bounded request/operation/transaction joins, never executable commands.
+Project references and provenance are client-reported context, not access grants.
+
+The existing encrypted telemetry bucket stores conditional, deterministic
+`comment-events/v1/user=<hash>/<event-id>.json.gz` objects. Duplicate acknowledgements
+are idempotent; changed content under an old ID is rejected. Account deletion
+fences in-flight writes with an empty deletion marker and removes captured objects.
+Future dataset readers must honor that marker; no new model-training pipeline is
+introduced here. Recursive broad snapshot/producer sanitizers exclude nested
+discussion, translation and private-assistance fields.
+
+Authenticated comment reads include optional `author_profiles` presentation.
+Current name/photo/access labels are separate from portable history/capabilities;
+only verified author references are hydrated. Photo signing failures use fallback
+faces. S3 reads are restricted to `profile-avatars/users/*`. R2 signing overrides
+the global upload credential with the existing download-only SSM/Secrets Manager
+configuration; the comments function cannot read the writer secret. Missing
+read-only credentials retain fallback faces. No deployment or
+cloud-comments activation is performed by this increment.
+
+### Authorized live rollout — 2026-10-17
+
+The comments and consent-aware capture backend is deployed additively. Existing
+music/sharing/upload/download handlers remain unchanged. All 97 previous API paths
+and 211 HTTP methods (including OPTIONS), existing storage resources and schedules
+retain their definitions. Comments retain their default-off source/rollout gate;
+activation during synthetic-account acceptance is recorded separately.
+
+[Live evidence and cleanup/release boundaries](../../docs/engineering/evidence/pro11_live_acceptance_20261017/README.md)
+include actual two-user concurrency, workspace/Viewer permissions, conditional
+S3 capture, avatar hydration and unchanged old-source music consumers. Team author
+labels use a base organization read rather than a seat-summary query, preserving
+the comments role's narrow permissions. Users omits two irrelevant webhook-only
+Google PubSub environment keys to stay within Lambda's existing 4 KiB limit;
+webhook/global configuration is retained.

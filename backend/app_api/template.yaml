@@ -319,6 +319,10 @@ Parameters:
     Type: String
     AllowedValues: ['true', 'false']
     Default: 'false'
+  CloudProjectCommentsEnabled:
+    Type: String
+    AllowedValues: ['true', 'false']
+    Default: 'true'
   CloudProjectInvitationLinksEnabled:
     Type: String
     AllowedValues: ['true', 'false']
@@ -491,7 +495,7 @@ Resources:
           ThrottlingRateLimit: !Ref ApiThrottleRateLimit
       Cors:
         AllowMethods: "'GET,POST,PATCH,PUT,DELETE,OPTIONS'"
-        AllowHeaders: "'Content-Type,Authorization,X-Signature,X-Company-Dashboard-Key'"
+        AllowHeaders: "'Content-Type,Authorization,X-Signature,X-Company-Dashboard-Key,X-Mixroom-Share-Token'"
         AllowOrigin: "'*'"
 
   BillingApiWebAclAssociation:
@@ -859,6 +863,27 @@ Resources:
               KeyType: RANGE
           Projection:
             ProjectionType: KEYS_ONLY
+
+  ProjectCommentsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: !Sub mixroom-project-comments-${StageName}
+      BillingMode: PAY_PER_REQUEST
+      DeletionProtectionEnabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      AttributeDefinitions:
+        - AttributeName: document_key
+          AttributeType: S
+        - AttributeName: entity_key
+          AttributeType: S
+      KeySchema:
+        - AttributeName: document_key
+          KeyType: HASH
+        - AttributeName: entity_key
+          KeyType: RANGE
 
   CustomerLinksTable:
     Type: AWS::DynamoDB::Table
@@ -1479,6 +1504,11 @@ Resources:
       Handler: handlers/api_users.handler
       Environment:
         Variables:
+          # This handler does not consume Google purchase-webhook settings.
+          # Omit them to keep the inherited environment within Lambda's 4-KiB cap.
+          GOOGLE_PUBSUB_AUDIENCE: !Ref AWS::NoValue
+          GOOGLE_PUBSUB_SERVICE_ACCOUNT_EMAIL: !Ref AWS::NoValue
+          TELEMETRY_PROJECT_SNAPSHOTS_BUCKET: !Ref TelemetryProjectSnapshotsBucket
           PRODUCER_CAPTURE_WHITELIST_TABLE: !Ref ProducerCaptureWhitelistTable
           STIBEE_ACCESS_TOKEN_PARAMETER_NAME: !Ref StibeeAccessTokenParameterName
           STIBEE_ACCESS_TOKEN_SECRET_ARN: !Ref StibeeAccessTokenSecretArn
@@ -1492,6 +1522,16 @@ Resources:
           STIBEE_USER_ID_FIELD_KEY: !Ref StibeeUserIdFieldKey
           STIBEE_SUBSCRIPTION_STATUS_FIELD_KEY: !Ref StibeeSubscriptionStatusFieldKey
       Policies:
+        - Statement:
+            - Effect: Allow
+              Action: s3:ListBucket
+              Resource: !GetAtt TelemetryProjectSnapshotsBucket.Arn
+              Condition:
+                StringLike:
+                  s3:prefix: 'comment-events/v1/*'
+            - Effect: Allow
+              Action: [s3:GetObject, s3:PutObject, s3:DeleteObject]
+              Resource: !Sub '${TelemetryProjectSnapshotsBucket.Arn}/comment-events/v1/*'
         - Statement:
             - Effect: Allow
               Action:
@@ -1707,6 +1747,12 @@ Resources:
                 Resource: !Ref AppAuthSecretArn
           - !Ref AWS::NoValue
       Events:
+        CommentCaptureSubmit:
+          Type: Api
+          Properties:
+            RestApiId: !Ref BillingApi
+            Path: /v1/telemetry/comment-events
+            Method: post
         ProjectTelemetrySubmit:
           Type: Api
           Properties:
@@ -2873,6 +2919,110 @@ Resources:
             Path: /v1/cloud-projects/{project_id}/upload-sessions/{operation_id}/abort
             Method: post
 
+  CloudProjectCommentsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: handlers/api_project_comments.handler
+      Environment:
+        Variables:
+          PROJECT_COMMENTS_TABLE: !Ref ProjectCommentsTable
+          CLOUD_PROJECT_COMMENTS_ENABLED: !Ref CloudProjectCommentsEnabled
+          CLOUD_PROJECT_SHARING_ENABLED: !Ref CloudProjectSharingEnabled
+          CLOUD_PROJECT_INVITATION_LINKS_ENABLED: !Ref CloudProjectInvitationLinksEnabled
+          CLOUD_PROJECT_SHARE_LINK_SIGNING_KEY_PARAMETER_NAME: !Ref CloudProjectShareLinkSigningKeyParameterName
+          CLOUD_PROJECT_R2_SECRET_ACCESS_KEY_PARAMETER_NAME: !Ref CloudProjectDownloadR2SecretParameterName
+          CLOUD_PROJECT_R2_SECRET_ACCESS_KEY_SECRET_ARN: !Ref CloudProjectDownloadR2SecretArn
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: s3:GetObject
+              Resource: !Sub '${CloudProjectDocumentsBucket.Arn}/profile-avatars/users/*'
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:ConditionCheckItem]
+              Resource: !GetAtt CollaborationTable.Arn
+              Condition:
+                ForAllValues:StringLike:
+                  dynamodb:LeadingKeys: ['cloud_project#*', 'cloud_project_group#*', 'cloud_project_grant#*', 'cloud_project_share_link#*', 'workspace#*', 'organization#*', 'membership#*']
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:ConditionCheckItem]
+              Resource: [!GetAtt AuthAccountsTable.Arn, !GetAtt AuthSessionsTable.Arn]
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !GetAtt UsersTable.Arn
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:Query, dynamodb:ConditionCheckItem]
+              Resource: !GetAtt ProjectCommentsTable.Arn
+              Condition:
+                ForAllValues:StringLike:
+                  dynamodb:LeadingKeys: ['DOCUMENT#*']
+            - Effect: Allow
+              Action: dynamodb:PutItem
+              Resource: !GetAtt ProjectCommentsTable.Arn
+              Condition:
+                StringEquals:
+                  dynamodb:EnclosingOperation: TransactWriteItems
+                ForAllValues:StringLike:
+                  dynamodb:LeadingKeys: ['DOCUMENT#*']
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:PutItem]
+              Resource: !GetAtt AuthRateLimitsTable.Arn
+            - Effect: Allow
+              Action: kms:Decrypt
+              Resource: '*'
+              Condition:
+                StringEquals:
+                  kms:ViaService: !Sub ssm.${AWS::Region}.amazonaws.com
+                  kms:CallerAccount: !Ref AWS::AccountId
+        - !If
+          - HasDownloadAppAuthParameter
+          - Statement:
+              - Effect: Allow
+                Action: ssm:GetParameter
+                Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${AppAuthSecretParameterName}
+          - !Ref AWS::NoValue
+        - !If
+          - HasAppAuthSecretArn
+          - Statement:
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref AppAuthSecretArn
+          - !Ref AWS::NoValue
+        - !If
+          - HasShareLinkSigningParameter
+          - Statement:
+              - Effect: Allow
+                Action: ssm:GetParameter
+                Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${CloudProjectShareLinkSigningKeyParameterName}
+          - !Ref AWS::NoValue
+        - !If
+          - HasDownloadR2Parameter
+          - Statement:
+              - Effect: Allow
+                Action: ssm:GetParameter
+                Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${CloudProjectDownloadR2SecretParameterName}
+          - !Ref AWS::NoValue
+        - !If
+          - HasDownloadR2SecretArn
+          - Statement:
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref CloudProjectDownloadR2SecretArn
+          - !Ref AWS::NoValue
+      Events:
+        ReadComments:
+          Type: Api
+          Properties:
+            RestApiId: !Ref BillingApi
+            Path: /v1/cloud-projects/{project_id}/comments
+            Method: get
+        CreateComment:
+          Type: Api
+          Properties:
+            RestApiId: !Ref BillingApi
+            Path: /v1/cloud-projects/{project_id}/comments/operations
+            Method: post
+
   CloudProjectSharingFunction:
     Type: AWS::Serverless::Function
     Properties:
@@ -3319,11 +3469,34 @@ Resources:
       CodeUri: src/
       Handler: handlers/cloud_project_maintenance.handler
       Timeout: 120
+      Environment:
+        Variables:
+          PROJECT_COMMENTS_TABLE: !Ref ProjectCommentsTable
       Policies:
         - Statement:
             - Effect: Allow
               Action: [dynamodb:GetItem, dynamodb:ConditionCheckItem]
               Resource: !GetAtt CollaborationTable.Arn
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:ConditionCheckItem]
+              Resource: !GetAtt AuthAccountsTable.Arn
+            - Effect: Allow
+              Action: dynamodb:Scan
+              Resource: !GetAtt ProjectCommentsTable.Arn
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:Query, dynamodb:ConditionCheckItem]
+              Resource: !GetAtt ProjectCommentsTable.Arn
+              Condition:
+                ForAllValues:StringLike:
+                  dynamodb:LeadingKeys: ['DOCUMENT#*']
+            - Effect: Allow
+              Action: [dynamodb:PutItem, dynamodb:DeleteItem]
+              Resource: !GetAtt ProjectCommentsTable.Arn
+              Condition:
+                StringEquals:
+                  dynamodb:EnclosingOperation: TransactWriteItems
+                ForAllValues:StringLike:
+                  dynamodb:LeadingKeys: ['DOCUMENT#*']
             - Effect: Allow
               Action: dynamodb:Query
               Resource: !Sub '${CollaborationTable.Arn}/index/type_updated_idx'
@@ -3340,7 +3513,7 @@ Resources:
               Resource: !GetAtt CollaborationTable.Arn
               Condition:
                 ForAllValues:StringEquals:
-                  dynamodb:LeadingKeys: ['cloud_upload_maintenance#cursor']
+                  dynamodb:LeadingKeys: ['cloud_upload_maintenance#cursor', 'project_comment_maintenance#cursor']
             - Effect: Allow
               Action: [s3:ListBucket, s3:ListBucketVersions]
               Resource: !Sub arn:${AWS::Partition}:s3:::${CloudProjectDocumentsBucket}

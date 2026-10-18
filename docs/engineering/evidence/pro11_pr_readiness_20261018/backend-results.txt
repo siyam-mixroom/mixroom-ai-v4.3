@@ -1,0 +1,12 @@
+llm-final.log:
+Ran 450 tests in 11.543s
+OK
+
+app-api-final.log:
+FAIL: test_toss_same_plan_legacy_one_time_renewal_starts_billing_checkout (test_api_billing.ApiBillingTests.test_toss_same_plan_legacy_one_time_renewal_starts_billing_checkout)
+Ran 890 tests in 8.834s
+FAILED (failures=1)
+
+contracts.log:
+Ran 23 tests in 0.260s
+OK

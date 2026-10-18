@@ -2,12 +2,19 @@
 
 Owner: Release Engineering  
 Status: Draft  
-Last reviewed: 2026-10-16
+Last reviewed: 2026-10-18
 Update trigger: Update this when build commands, release targets, signing,
 store requirements, compliance gates, SDK requirements, deployment steps, or
 release ownership changes.
 
 ## Purpose
+
+PRO-11 current readiness (2026-10-18): ordinary app builds and the deployed
+comments endpoint are enabled, including Viewer/team collaboration. No special
+comments launch define is required. This supersedes the historical default-off
+increment notes below. The activation reuses the deployed template and changes
+only the comments parameter/environment; existing music routes, code, storage
+and authorization are preserved. [Review and verification](evidence/pro11_viewer_readiness_20261018/README.md).
 
 This page gives engineers the technical release path. The compliance checklist
 still lives in `docs/RELEASE_COMPLIANCE_CHECKLIST.md`.
@@ -381,3 +388,124 @@ flow, now includes sharing. `tool/test/cloud_rollout_contract_test.py` and
 `test/cloud_project_default_config_test.dart` keep the public profile and normal
 client defaults aligned. No private `/tmp` define file or backend secret is needed.
 Server controls and platform/released-client verification remain separate.
+
+## PRO-11 backend create/read foundation (2026-10-16)
+
+The SAM candidate adds `ProjectCommentsTable`, two isolated API routes and
+`CloudProjectCommentsEnabled=false`. Existing functions receive no comments
+permissions. The new function can condition/read source ACLs but cannot write
+music, project quotas, grants, accounts or object storage. The API CORS allowlist
+adds the existing authenticated share-token header. SAM lint, route/IAM contracts
+and local transactions are verification, not deployed IAM proof. This increment
+does not deploy, enable comments or connect clients. Keep activation gated until
+the remaining operations, deletion/privacy lifecycle and client acceptance pass.
+Retain the table across replacement/rollback; see the comments section of
+[rollback guidance](cloud_project_rollback.md).
+
+The [focused create/read review](evidence/pro11_backend_review_20261016/README.md)
+corrects portable input/response validation only. It adds no deployment step,
+permission, stored format or rollback floor; the activation gates above still
+apply, and no live enablement occurred during the review.
+
+The replies/resolve increment extends the same gated operations route. Its only
+IAM addition is comment-table `ConditionCheckItem` for an atomic reply parent
+guard; source-write permissions are unchanged. Keep comments disabled until the
+remaining lifecycle and client acceptance work completes.
+If a staged environment accepts reply rows, retain a reply-capable comments
+reader as described in [rollback guidance](cloud_project_rollback.md).
+
+The edit/delete increment adds no IAM/schema resources or activation. Require
+author/moderation, entity conflict, deletion/retry and portable snapshot checks
+from [acceptance](evidence/pro11_edit_delete_20261016/README.md). Retain its capable
+comments reader/writer after staged use, and include any pre-reserve staged rows
+in capacity acceptance as described in rollback guidance. Physical parent/account
+cleanup and app sync remain activation prerequisites.
+
+Historical imports extend only the existing gated operations contract. No SAM/IAM
+resource or permission changed. Acceptance must include actual project ownership,
+unverified attribution, duplicate/lost delivery, source binding, deleted-parent
+protection and portable model checks from the [import evidence](evidence/pro11_imports_20261016/README.md).
+After staged imports, retain a capable reader/writer or disable comments as
+documented in rollback guidance. Parent/account physical cleanup and app sync
+remain prerequisites to production enablement.
+
+PRO-11 lifecycle cleanup extends the existing maintenance function with a local
+comments-table binding, read/condition-only account access, a narrow checkpoint
+key and transaction-only comment writes. Keep the existing schedule state under
+operator control; disabling the comments API does not pause cleanup. Require
+personal/shared-family/team deletion isolation, bounded interruption/retry and
+late-write tests from [lifecycle acceptance](evidence/pro11_lifecycle_20261016/README.md).
+Inventory older staged HEADs without source routing before activation. No
+production deployment/enablement occurred; app integration and full ticket
+acceptance remain outstanding.
+
+Lifecycle review adds large-discussion, abandoned-preparation and per-document
+failure-isolation regressions. Require the corrected maintenance helper for that
+acceptance; no SAM/IAM, deployment flag or activation change is included. See
+[review evidence](evidence/pro11_lifecycle_review_20261016/README.md).
+
+### PRO-11 first client read slice — 2026-10-16
+
+`CLOUD_PROJECT_COMMENTS_ENABLED` defaults false in Flutter as well as the existing
+backend gate. Deploy/verify required snapshot `project_binding` before staged
+client activation. This slice reads/caches comments and deliberately disables
+cloud mutations; no public rollout or deployment was performed. Require outgoing
+operations and cloud portability acceptance before releasing the full feature.
+Local/native and synthetic HTTP read acceptance is recorded in
+[evidence](evidence/pro11_cloud_read_20261016/README.md).
+
+PRO-11 outgoing root increment (2026-10-16): the same default-off client comments
+flag now gates reads and root creation. Existing compatible POST handlers are reused;
+no backend/IAM/resource deployment is required by this client change. Require native
+receipt-loss/offline recovery and regression acceptance before enabling a staged
+build. Replies and other cloud actions remain disabled. Evidence:
+[posting acceptance](evidence/pro11_cloud_post_20261016/README.md).
+
+
+PRO-11 moderation client (2026-10-17) adds no endpoint or deployment step.
+Cloud comments remain default-off. `PRO11_MODERATION_ONLY=true` is an isolated
+native-test selector, never a release define. Restore the ordinary macOS debug
+build without test defines after acceptance. Actual released binaries, physical
+devices and deployed multi-account authorization remain release gates.
+[Acceptance evidence](evidence/pro11_moderation_20261017/README.md).
+
+
+PRO-11 assistance foundation (2026-10-17) adds source-only
+`CommentAssistanceFunction` and one route under the existing LLM API. Existing
+chat/V3 resources and protected checks remain intact. There is no deployment,
+new table, migration or comments flag activation in this increment. The new
+client treats an absent route as unavailable and does not fall back to executable
+chat. `PRO11_ASSISTANCE_URL` selects an isolated test fixture and is not a release
+define. UI wiring, live-provider/deployed acceptance and device checks follow.
+[Evidence](evidence/pro11_assistance_foundation_20261017/README.md).
+
+
+PRO-11 assistance UI acceptance (2026-10-17) covers the native waveform action,
+actual local handler/accounting, source selection, private state, cancellation,
+offline retry, reopening and playback. Restore the ordinary macOS debug build
+after the opt-in harness. This adds no deployment or activation: deploy additive
+assistance backend support before releasing the UI; cloud comments remain
+default-off. Live OpenAI/deployed-account and physical-device acceptance remain
+release gates. [Evidence](evidence/pro11_assistance_ui_20261017/README.md).
+
+
+PRO-11 private saved suggestions (2026-10-17): Private saved suggestions add no backend endpoint, table, public wire/bundle version or migration. Existing project/bundle readers are unaffected. Cloud comments remain default-off; this increment performs no deployment. Accepted native checks use a real local handler/accounting repository with synthetic auth/provider boundaries; live OpenAI/deployed-account and physical-device acceptance remain release gates.
+[Verification and fixture boundaries](evidence/pro11_assistance_cache_20261017/README.md).
+
+PRO-11 Use suggestion (2026-10-17): PRO-11 Use suggestion acceptance adds mandatory private preview/Apply, correct anchor targeting, compound Undo/Redo, rollback and separate-process offline cache restoration. This local-handler/native evidence retains synthetic auth/provider boundaries; live-provider/deployed-account and physical-device release gates remain. No deployment or cloud-comments activation is included.
+[Evidence](evidence/pro11_suggestion_v3_20261017/README.md).
+
+## PRO-11 completion release gates
+
+Translation and author presentation require their additive backend support; optional
+comment capture additionally needs the new telemetry route, scoped storage/profile
+permissions and explicit current account/device consent. Existing profiles default
+to capture off and older clients retain their music/profile workflows. Cloud
+comments remain default-off. The initial implementation checkpoint performed no
+deployment: [local checks and boundaries](evidence/pro11_translation_profiles_ingestion_20261017/README.md).
+The subsequently authorized additive production rollout and real two-account,
+OpenAI, S3/R2/DynamoDB, older-source client and native macOS acceptance are recorded
+in the [live report](evidence/pro11_live_acceptance_20261017/README.md). Existing
+music/sharing/normal-AI routes and storage definitions are preserved. Read that
+report for the final backend flag, cleanup state and remaining gates; actual signed
+older binaries and physical phone/tablet acceptance remain required before release.

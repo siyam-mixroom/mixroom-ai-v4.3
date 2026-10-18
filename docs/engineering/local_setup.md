@@ -113,3 +113,112 @@ must not be added to Flutter configuration.
 ## Link-sharing verification scope (2026-10-12)
 
 Link-sharing verification uses the existing macOS/Node24/DynamoDB Local harness with `DAW_LINK_SHARING_NATIVE_VERIFICATION=true`. Configure the dedicated share-signing SSM parameter and public API/stage explicitly in controlled fixtures; production flags remain off. No plugin installation, device changes or live provider setup is performed by the harness.
+
+## Comments backend foundation (2026-10-16)
+
+Cloud comments use `PROJECT_COMMENTS_TABLE` and the independent
+`CLOUD_PROJECT_COMMENTS_ENABLED` switch, enabled in ordinary builds and the deployed
+backend as of 2026-10-18. Earlier milestone notes below describe their original
+test configuration. Unit tests need the existing
+backend Python setup; infrastructure checks need PyYAML. Run real create/read
+checks in a fresh interpreter with real boto3 and a loopback-only
+`CLOUD_UPLOAD_DYNAMODB_ENDPOINT`. The fixture uses unique disposable tables,
+synthetic identities and local credentials; it requires no cloud resources or
+audio engine. Authenticated link tests supply a fixture signing key. Commands
+and supported scope are in the [backend README](../../backend/app_api/README.md#project-comments-backend-createread-foundation-pro-11).
+
+The [focused create/read review](evidence/pro11_backend_review_20261016/README.md)
+uses the same setup and can export timeline/MIDI/tombstone fixtures with
+`PRO11_COMMENT_EDGE_CONTRACT_OUTPUT`. Its Dart acceptance script uses the existing
+package configuration; no new runtime dependency or setup change is required.
+
+For replies/resolve/reopen, run `test_project_comments_dynamodb` and
+`test_project_comment_threads_dynamodb` together in that fresh real-SDK process.
+Set `PRO11_COMMENT_THREAD_CONTRACT_OUTPUT` to an existing temporary directory to
+export portable open/resolved/reopened/deleted-parent fixtures. The [acceptance
+commands](evidence/pro11_replies_resolve_20261016/README.md) use the same SDKs and
+loopback-only DynamoDB Local; no additional dependency is needed.
+
+For edit/delete, also run `test_project_comment_changes_dynamodb` in that same
+fresh SDK process. Set `PRO11_COMMENT_CHANGE_CONTRACT_OUTPUT` to an existing
+temporary directory to export actual edited/deleted portable snapshots. The
+[acceptance record](evidence/pro11_edit_delete_20261016/README.md) includes the
+unchanged Dart model validator, ACL races and full-cap deletion cases. Keep the
+existing feature gate off; no local/remote runtime dependency was added.
+
+For historical imports, add `test_project_comment_imports_dynamodb` to that same
+real-SDK run. `PRO11_COMMENT_IMPORT_CONTRACT_OUTPUT` exports fresh open/resolved/
+placeholder/deleted fixtures to an existing temporary directory. The [acceptance
+record](evidence/pro11_imports_20261016/README.md) includes the unchanged Dart model
+validator and current-owner/ACL race checks. No additional service, dependency,
+credential or feature activation is required.
+
+For the PRO-11 lifecycle increment, run `test_project_comment_maintenance` with
+the normal backend units and `test_project_comment_lifecycle_dynamodb` alongside
+the four comments integration modules in a separate real-SDK process. Use the
+same loopback-only DynamoDB Local setup; the new suite adds no dependency.
+See [commands and results](evidence/pro11_lifecycle_20261016/README.md). The existing
+maintenance entry point's isolated table binding is supplied by SAM, independently
+of the public comments feature flag.
+
+The lifecycle review uses the same SDK and isolated database setup, on loopback
+port 49361 for its recorded run. Its regression harness verifies actual DynamoDB
+byte-limited purge pages and preserves interrupted work across scheduled runs.
+See [review commands](evidence/pro11_lifecycle_review_20261016/README.md).
+
+### PRO-11 client read setup — 2026-10-16
+
+The comments reader adds no dependencies or local services to ordinary app setup.
+Leave `CLOUD_PROJECT_COMMENTS_ENABLED` unset normally: its default is now true,
+matching the compatible deployed comments API with `project_binding`. Native acceptance
+uses an isolated loopback HTTP fixture and test-only service injection; production
+still requires HTTPS. See [reproduction](evidence/pro11_cloud_read_20261016/README.md).
+
+PRO-11 outgoing root increment (2026-10-16): no package dependency was added.
+`tool/test/project_comments_native_bridge.py` is a test-only loopback HTTP bridge
+using existing synthetic account fixtures and real handlers on DynamoDB Local.
+Run it in the real-SDK integration interpreter, never against AWS or as a deployed
+server. Normal app setup now includes comments without a special build define.
+
+
+PRO-11 moderation acceptance (2026-10-17) reuses the existing real-SDK
+DynamoDB/loopback bridge. `PRO11_MODERATION_ONLY=true` selects a contained native
+publication → historical moderation → offline retry journey. Run unit-test SDK
+stubs and real backend integration modules in separate interpreters. No new
+runtime dependency or service. Its original default-off milestone configuration
+is superseded by the ordinary enabled build. See
+[commands and fixture limits](evidence/pro11_moderation_20261017/README.md).
+
+
+PRO-11 assistance acceptance (2026-10-17) uses the existing real-boto3
+and DynamoDB Local setup. Start `tool/test/comment_assistance_bridge.py` in a
+fresh interpreter (separate from app-api/unit SDK stubs), with loopback DynamoDB
+on port 49363 and bridge on 49366. Run the Dart integration test with
+`PRO11_ASSISTANCE_URL=http://127.0.0.1:49366`; it opts out without the fixture.
+The fixture creates/deletes temporary usage/collaboration tables and supplies
+synthetic auth/provider boundaries. No provider key, deployment or native UI
+build is needed. Stop both owned fixtures afterward.
+[Exact commands](evidence/pro11_assistance_foundation_20261017/README.md).
+
+
+PRO-11 assistance UI acceptance (2026-10-17): use the existing loopback assistance
+bridge (49366) and DynamoDB Local (49363), then run
+`integration_test/project_comment_assistance_macos_test.dart` with
+`PRO11_ASSISTANCE_URL=http://127.0.0.1:49366`. The harness injects the service, uses
+an isolated library and synthetic audio/account, and blocks other network access.
+See [exact commands](evidence/pro11_assistance_ui_20261017/README.md). Stop the
+bridge before DynamoDB and restore the ordinary debug build afterward.
+
+
+PRO-11 private saved suggestions (2026-10-17): The saved-suggestion native journey uses the existing loopback handler (49366) and DynamoDB Local (49363). Its second invocation passes PRO11_ASSISTANCE_RESTORE_ROOT from the first run’s retained synthetic fixture, opens the same files in a separate native app process and permits no AI HTTP requests. The harness accepts only its named temporary-root directory. Restore the ordinary debug build and stop the bridge before DynamoDB afterward.
+[Verification and fixture boundaries](evidence/pro11_assistance_cache_20261017/README.md).
+
+PRO-11 Use suggestion (2026-10-17): The isolated comment assistance bridge also serves the production V3 REST adapter/handler with the same temporary DynamoDB accounting and deterministic OpenAI fixture. Native acceptance uses a matching synthetic ID/access-token identity; its explicit second-action stem failure verifies private rollback without loading a separation model.
+[Evidence](evidence/pro11_suggestion_v3_20261017/README.md).
+
+## PRO-11 completion fixtures
+
+The optional native comments completion journey uses owned loopback handlers for
+assistance/V3 and capture, temporary DynamoDB Local usage tables, synthetic account
+profiles and conditional in-memory object storage. It sends no project/account data
+to deployed services. See [recorded commands and cleanup](evidence/pro11_translation_profiles_ingestion_20261017/README.md); restore the ordinary debug build afterward.

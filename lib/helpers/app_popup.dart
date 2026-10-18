@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:mixroom/l10n/l10n.dart';
 import 'package:mixroom/widgets/app_shell_figma.dart';
 
@@ -400,6 +401,7 @@ Future<bool> showAppConfirmDialog({
   IconData icon = Icons.graphic_eq_rounded,
   bool barrierDismissible = true,
   bool localizeText = true,
+  bool confirmOnEnter = false,
 }) async {
   if (!context.mounted) return false;
   final titleText = localizeText ? L10n.translate(context, title) : title;
@@ -409,7 +411,7 @@ Future<bool> showAppConfirmDialog({
     barrierDismissible: barrierDismissible,
     barrierColor: Colors.black.withValues(alpha: 0.58),
     builder: (dialogContext) {
-      final dialog = MixroomShellDialog(
+      Widget dialog = MixroomShellDialog(
         maxWidth: 390,
         padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
         child: Column(
@@ -479,6 +481,21 @@ Future<bool> showAppConfirmDialog({
           ],
         ),
       );
+      if (confirmOnEnter) {
+        void confirm() {
+          if (ModalRoute.of(dialogContext)?.isCurrent == true) {
+            Navigator.of(dialogContext).pop(true);
+          }
+        }
+
+        dialog = CallbackShortcuts(
+          bindings: {
+            const SingleActivator(LogicalKeyboardKey.enter): confirm,
+            const SingleActivator(LogicalKeyboardKey.numpadEnter): confirm,
+          },
+          child: Focus(autofocus: true, child: dialog),
+        );
+      }
       if (barrierDismissible) return dialog;
       return PopScope(canPop: false, child: dialog);
     },

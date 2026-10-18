@@ -419,6 +419,35 @@ Future<AudioTrack> _makeMidiTrack({
 }
 
 void main() {
+  test('private V3 preparation isolates history, pending plans and typed context', () async {
+    final legacy = _FakeCloudLlmService(LlmResult.text('must not run', null));
+    final planner = _StaticAiV3Planner(const AiV3Plan(outcome: 'plan', userMessage: 'Lower drums.', commands: [
+      AiV3Command(commandId: 'gain', type: 'row.adjust_gain_db', arguments: {'row_id': 101, 'delta_db': -2}),
+    ]));
+    final normal = ChatPipeline(llm: legacy, projectBuilder: _FakeProjectStateBuilder(rows: 1),
+      mixModel: LocalMixingModel(), aiV3Planner: planner, aiV3Preparer: const _ConfirmingAiV3Preparer());
+    Future<ChatPipelineResult> run(ChatPipeline pipeline, String text, {Map<String, dynamic>? comment}) =>
+      pipeline.handleUserText(text: text, audioTracks: const [], rowGain: const [1], rowPan: const [.5],
+        rowAutomation: const [[]], bpmFallback: 120, aiFeature: 'ai_chat', clientStateDigest: 'same-state',
+        timelineRows: [TimelineRow(rowId: 101, name: 'Drums', iconId: 0)],
+        clientContext: {..._v3ClientContext(), if (comment != null) 'comment_assistance': comment});
+    await run(normal, 'NORMAL CHAT');
+    expect(normal.hasActiveAiV3PendingPlan(), isTrue);
+    final private = normal.forkPrivateV3(planner: planner);
+    final handoff = await run(private, 'PRIVATE SUGGESTION', comment: {'source': {'text': '한국어 원본'}, 'target_time_ms': 4500});
+    expect(handoff.aiV3Handoff?['decision'], 'ask_confirmation');
+    final seen = planner.seenContexts.last.data;
+    expect(seen['conversation'], isEmpty);
+    expect(seen['comment_assistance']['source']['text'], '한국어 원본');
+    expect(normal.hasActiveAiV3PendingPlan(), isTrue);
+    expect(legacy.seenUserText, isNull);
+    await run(normal, 'NORMAL FOLLOWUP');
+    expect(jsonEncode(planner.seenContexts.last.data['conversation']), isNot(contains('PRIVATE SUGGESTION')));
+    expect(planner.seenContexts.last.data.containsKey('comment_assistance'), isFalse);
+    await expectLater(private.handleUserText(text: 'private', audioTracks: const [], rowGain: const [],
+      rowPan: const [], rowAutomation: const [], bpmFallback: 120, aiFeature: 'other'), throwsA(isA<AiV3PlannerException>()));
+    expect(legacy.seenUserText, isNull);
+  });
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('Assistant Action Pipeline Smoke', () {

@@ -48,6 +48,10 @@ import 'package:mixroom/l10n/l10n.dart';
 import 'package:mixroom/widgets/app_shell_figma.dart';
 import 'package:mixroom/widgets/desktop_scrollable_slider.dart';
 import 'package:uuid/uuid.dart';
+import 'package:mixroom/helpers/project_comments_controller.dart';
+import 'package:mixroom/helpers/project_comment_anchor_resolver.dart';
+import 'package:mixroom/models/project_comments.dart';
+import 'package:mixroom/widgets/project_comments_ui.dart';
 
 @visibleForTesting
 List<Offset> buildRecordingPreviewEnvelopePoints({
@@ -225,7 +229,7 @@ class _AutomationAreaClipboardEntry {
   });
 }
 
-enum _TimelineTool { pencil, stretch, paint, cut, delete }
+enum _TimelineTool { pencil, stretch, paint, cut, delete, comment }
 
 enum _TimelineTrackpadPanAxis { horizontal, vertical }
 
@@ -326,6 +330,8 @@ extension _TimelineToolUi on _TimelineTool {
         return 'Cut';
       case _TimelineTool.delete:
         return 'Delete';
+      case _TimelineTool.comment:
+        return 'Comment';
     }
   }
 
@@ -341,11 +347,15 @@ extension _TimelineToolUi on _TimelineTool {
         return L10n.translate(context, 'Cut');
       case _TimelineTool.delete:
         return L10n.translate(context, 'Delete');
+      case _TimelineTool.comment:
+        return L10n.translate(context, 'Comment');
     }
   }
 
   IconData get icon {
     switch (this) {
+      case _TimelineTool.comment:
+        return Icons.chat_bubble_outline;
       case _TimelineTool.pencil:
         return Icons.near_me_outlined;
       case _TimelineTool.stretch:
@@ -361,6 +371,8 @@ extension _TimelineToolUi on _TimelineTool {
 
   bool get flipHorizontally {
     switch (this) {
+      case _TimelineTool.comment:
+        return false;
       case _TimelineTool.pencil:
         return true;
       case _TimelineTool.stretch:
@@ -514,6 +526,12 @@ class TimelineHorizontalScrollbarState {
 enum TimelineSelectionChangeOrigin { interaction, reconciliation }
 
 class AudioCanvasTimeline extends StatefulWidget {
+  final ProjectCommentsController? comments;
+  final FocusNode? commentReplyFocus;
+  final CommentClipGeometry Function(AudioTrack clip)? commentGeometry;
+  final void Function(int timeUs, int? clipIndex, int? rowIndex)? onCommentPlacement;
+  final String Function(ProjectCommentThread thread)? commentLocation;
+  final AskProjectComment? onAskCommentAI;
   final bool Function()? canEdit;
   final AudioCanvasTimelineController? controller;
   final List<TimelineRow> rows;
@@ -1040,6 +1058,12 @@ class AudioCanvasTimeline extends StatefulWidget {
     this.allowMultipleExpandedRows = true,
     this.expandRowsOnTrackSelect = true,
     this.suspendOutsideRowDismiss = false,
+    this.comments,
+    this.commentReplyFocus,
+    this.commentGeometry,
+    this.onCommentPlacement,
+    this.commentLocation,
+    this.onAskCommentAI,
     this.frozenRowDescription,
     this.onFrozenRowInfoPressed,
   }) : super(key: key);
@@ -1075,6 +1099,8 @@ class AudioCanvasTimelineController {
   VoidCallback? _ensurePlayheadVisible;
   VoidCallback? _snapFollowPlayhead;
   void Function(int row)? _ensureRowVisible;
+  void Function(double timeMs, int? row)? _revealComment;
+  void revealComment(double timeMs, int? row) => _revealComment?.call(timeMs, row);
   final ValueNotifier<TimelineTopControlsState> _topControls =
       ValueNotifier<TimelineTopControlsState>(TimelineTopControlsState.initial);
   final ValueNotifier<TimelineHorizontalScrollbarState> _horizontalScrollbar =
@@ -1121,6 +1147,7 @@ class AudioCanvasTimelineController {
     required VoidCallback ensurePlayheadVisible,
     required VoidCallback snapFollowPlayhead,
     required void Function(int row) ensureRowVisible,
+    required void Function(double timeMs, int? row) revealComment,
   }) {
     _ensureRowExpanded = ensureRowExpanded;
     _showMasterAutomationLane = showMasterAutomationLane;
@@ -1143,6 +1170,7 @@ class AudioCanvasTimelineController {
     _ensurePlayheadVisible = ensurePlayheadVisible;
     _snapFollowPlayhead = snapFollowPlayhead;
     _ensureRowVisible = ensureRowVisible;
+    _revealComment = revealComment;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _publishTopControlsState?.call();
     });
@@ -1176,6 +1204,7 @@ class AudioCanvasTimelineController {
     required VoidCallback ensurePlayheadVisible,
     required VoidCallback snapFollowPlayhead,
     required void Function(int row) ensureRowVisible,
+    required void Function(double timeMs, int? row) revealComment,
   }) {
     if (identical(_ensureRowExpanded, ensureRowExpanded)) {
       _ensureRowExpanded = null;
@@ -1252,6 +1281,7 @@ class AudioCanvasTimelineController {
     if (identical(_snapFollowPlayhead, snapFollowPlayhead)) {
       _snapFollowPlayhead = null;
     }
+    if (identical(_revealComment, revealComment)) _revealComment = null;
     if (identical(_ensureRowVisible, ensureRowVisible)) {
       _ensureRowVisible = null;
     }
@@ -1858,6 +1888,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   String? _stepDuplicateShortcutSelectionKey;
   double? _stepDuplicateShortcutNextPasteMs;
   final Set<int> _activeTimelinePointers = <int>{};
+  bool _commentPointerDown = false;
   bool _timelineModifierTrackpadNavigationActive = false;
   double? _timelineModifierTrackpadNavigationVerticalOffset;
   _TimelineTrackpadPanAxis? _timelineTrackpadPanAxis;
@@ -2301,6 +2332,45 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     final ordered = rows.where((row) => row >= 0 && row < _rowCount).toList()
       ..sort((a, b) => b.compareTo(a));
     return ordered;
+  }
+
+  bool _rowDeleteConfirmationPending = false;
+
+  Future<void> _confirmKeyboardRowDeletion(List<int> rows) async {
+    if (_rowDeleteConfirmationPending || !_allowProjectMutation()) return;
+    final rowIds = rows.map((row) => widget.rows[row].rowId).toSet();
+    _rowDeleteConfirmationPending = true;
+    try {
+      final confirmed = await showAppConfirmDialog(
+        context: context,
+        title: rows.length == 1
+            ? L10n.translate(context, 'Delete Row')
+            : L10n.translateWithParams(context, 'Delete {count} Rows', {
+                'count': '${rows.length}',
+              }),
+        message: rows.length == 1
+            ? L10n.translate(context, 'Delete this row and all its clips?')
+            : L10n.translateWithParams(
+                context,
+                'Delete {count} rows and all their clips?',
+                {'count': '${rows.length}'},
+              ),
+        confirmLabel: 'Delete',
+        cancelLabel: 'Cancel',
+        icon: Icons.delete_outline,
+        localizeText: false,
+        confirmOnEnter: true,
+      );
+      if (!mounted || !confirmed) return;
+      // Resolve the original rows again in case the project changed meanwhile.
+      final currentRows = <int>[
+        for (var row = 0; row < widget.rows.length; row++)
+          if (rowIds.contains(widget.rows[row].rowId)) row,
+      ];
+      await _deleteRowsInOrder(currentRows);
+    } finally {
+      _rowDeleteConfirmationPending = false;
+    }
   }
 
   Future<void> _deleteRowsInOrder(List<int> rows) async {
@@ -3185,12 +3255,20 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     return true;
   }
 
+  bool get _commentToolActive => widget.comments?.enabled == true &&
+      _activeTool == _TimelineTool.comment;
+  _TimelineTool _toolBeforeComment = _TimelineTool.pencil;
+  bool _commentsWereEnabled = false;
+
   void _onTimelinePointerDown(PointerDownEvent event) {
-    _requestTimelineFocus();
+    widget.comments?.dismissDraft();
+    if (!_commentToolActive) _requestTimelineFocus();
     _suppressNextTimelineTapAfterDeadZoneHold = false;
     _activeTimelinePointers.add(event.pointer);
+    _commentPointerDown = _commentToolActive && _activeTimelinePointers.length == 1;
     _desktopPointerDownLocal = event.localPosition;
     _desktopPointerDownId = event.pointer;
+    if (_commentToolActive) return;
     final keyboard = HardwareKeyboard.instance;
     final desktopSelectionModifierPressed = _desktopSelectionModifierPressed();
     final desktopPrimaryPointer = _isDesktopPrimaryTimelinePointer(event);
@@ -3378,6 +3456,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   }
 
   void _onTimelinePointerMove(PointerMoveEvent event) {
+    if (_commentToolActive) return;
     _onDeadZonePointerMove(event);
     if (_clipLoopPreviewPointer == event.pointer) {
       _seekClipLoopPreviewAtLocal(event);
@@ -3432,10 +3511,12 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   }
 
   void _onTimelinePointerSignal(PointerSignalEvent event) {
+    if (event is PointerScrollEvent) widget.comments?.dismissDraft();
     _handleTimelineNavigationPointerSignal(event);
   }
 
   void _onTimelinePointerPanZoomStart(PointerPanZoomStartEvent event) {
+    widget.comments?.dismissDraft();
     _stopTimelineTrackpadHorizontalInertia();
     _timelineTrackpadPanAxis = null;
     _lastTimelinePointerPanZoomUpdateEvent = null;
@@ -3813,6 +3894,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
       _desktopPointerDownId = null;
       _desktopPointerDownLocal = null;
     }
+    if (_commentToolActive) return;
     if (_desktopAdditiveSelectionGestureActive) {
       _desktopAdditiveSelectionGestureActive = false;
       if (_pendingSelectionBoxPointer == event.pointer) {
@@ -3909,6 +3991,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   }
 
   void _onTimelinePointerCancel(PointerCancelEvent event) {
+    _commentPointerDown = false;
     _onDeadZonePointerCancel(event);
     _activeTimelinePointers.remove(event.pointer);
     _desktopPrimaryPointerDownActive = false;
@@ -4160,7 +4243,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   }
 
   Future<void> _showToolMenu({Rect? anchorRect}) async {
-    if (!_allowProjectMutation()) return;
+    if (!_allowProjectMutation() && widget.comments?.enabled != true) return;
     if (!mounted) return;
     final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
     final position = anchorRect != null
@@ -4177,7 +4260,10 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
       constraints: BoxConstraints.tightFor(width: menuWidth),
       position: position,
       items: <PopupMenuEntry<Object>>[
-        ..._TimelineTool.values.map((tool) {
+        ..._TimelineTool.values.where((tool) =>
+          (tool != _TimelineTool.comment || widget.comments?.enabled == true) &&
+          (_allowProjectMutation() || tool == _TimelineTool.comment || tool == _TimelineTool.pencil)
+        ).map((tool) {
           final isSelected = tool == _activeTool;
           return PopupMenuItem<Object>(
             key: ValueKey('timeline_tool_menu_${tool.name}'),
@@ -4257,7 +4343,13 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   }
 
   void _selectTimelineTool(_TimelineTool tool) {
-    if (!_allowProjectMutation()) return;
+    if (tool == _TimelineTool.comment && widget.comments?.enabled != true) return;
+    if (!_allowProjectMutation() &&
+        !(widget.comments?.enabled == true &&
+          (tool == _TimelineTool.comment || tool == _TimelineTool.pencil))) return;
+    if (tool == _TimelineTool.comment && _activeTool != _TimelineTool.comment) {
+      _toolBeforeComment = _activeTool;
+    }
     if (tool == _activeTool) return;
     setState(() {
       _activeTool = tool;
@@ -6505,6 +6597,8 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   void initState() {
     super.initState();
     _timelineFocusNode = FocusNode(debugLabel: 'Audio timeline');
+    _commentsWereEnabled = widget.comments?.enabled == true;
+    if (_commentsWereEnabled && !_allowProjectMutation()) _activeTool = _TimelineTool.comment;
     TrackpadTouchCount.ensureListening();
     _syncLoopStateFromWidget();
     widget.controller?._bind(
@@ -6530,6 +6624,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
       ensurePlayheadVisible: _ensurePlayheadVisibleInViewport,
       snapFollowPlayhead: _snapDesktopFollowPlayhead,
       ensureRowVisible: _ensureRowVisibleInViewport,
+      revealComment: _revealComment,
     );
     _attachRowOutsideDismiss();
     _syncRowUiState();
@@ -6563,6 +6658,16 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   @override
   void didUpdateWidget(covariant AudioCanvasTimeline oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final commentsEnabled = widget.comments?.enabled == true;
+    if (commentsEnabled && !_commentsWereEnabled && !_allowProjectMutation()) {
+      _activeTool = _TimelineTool.comment;
+      WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) _publishTopControlsState(); });
+    }
+    _commentsWereEnabled = commentsEnabled;
+    if (widget.comments?.enabled != true && _activeTool == _TimelineTool.comment) {
+      _activeTool = _allowProjectMutation() ? _toolBeforeComment : _TimelineTool.pencil;
+      WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) _publishTopControlsState(); });
+    }
     if (!identical(
       oldWidget.externalSampleDragPassThrough,
       widget.externalSampleDragPassThrough,
@@ -6638,6 +6743,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
         ensurePlayheadVisible: _ensurePlayheadVisibleInViewport,
         snapFollowPlayhead: _snapDesktopFollowPlayhead,
         ensureRowVisible: _ensureRowVisibleInViewport,
+      revealComment: _revealComment,
       );
       widget.controller?._bind(
         ensureRowExpanded: ensureRowExpanded,
@@ -6662,6 +6768,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
         ensurePlayheadVisible: _ensurePlayheadVisibleInViewport,
         snapFollowPlayhead: _snapDesktopFollowPlayhead,
         ensureRowVisible: _ensureRowVisibleInViewport,
+      revealComment: _revealComment,
       );
       _attachRowOutsideDismiss();
     }
@@ -6816,6 +6923,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
       ensurePlayheadVisible: _ensurePlayheadVisibleInViewport,
       snapFollowPlayhead: _snapDesktopFollowPlayhead,
       ensureRowVisible: _ensureRowVisibleInViewport,
+      revealComment: _revealComment,
     );
     widget.controller?._setHorizontalScrollbarState(
       TimelineHorizontalScrollbarState.hidden,
@@ -7755,6 +7863,14 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   }
 
   KeyEventResult _handleTimelineKeyEvent(FocusNode node, KeyEvent event) {
+    // Text shortcuts run after focus key handlers. Let focused editors handle
+    // their own keys before interpreting any of them as timeline actions.
+    final focusedContext = FocusManager.instance.primaryFocus?.context;
+    if (event is! KeyUpEvent &&
+        (focusedContext?.widget is EditableText ||
+            focusedContext?.findAncestorWidgetOfExactType<EditableText>() != null)) {
+      return KeyEventResult.ignored;
+    }
     if (event is KeyDownEvent &&
         event.logicalKey == LogicalKeyboardKey.escape &&
         _headerPointer != null) {
@@ -7779,6 +7895,19 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     if (ModalRoute.of(context)?.isCurrent != true) {
       return KeyEventResult.ignored;
     }
+    if (_commentToolActive && event is KeyDownEvent &&
+        !HardwareKeyboard.instance.isControlPressed &&
+        !HardwareKeyboard.instance.isMetaPressed) {
+      if (event.logicalKey == LogicalKeyboardKey.enter) {
+        widget.onCommentPlacement?.call(
+          math.max(0, ( _currentPlayheadMs * 1000).round()), null,
+          _selectedRowIndex >= 0 && _selectedRowIndex < _rowCount
+              ? _selectedRowIndex : null);
+        return KeyEventResult.handled;
+      }
+      if (event.logicalKey == LogicalKeyboardKey.delete ||
+          event.logicalKey == LogicalKeyboardKey.backspace) return KeyEventResult.handled;
+    }
     final keyboard = HardwareKeyboard.instance;
     final primaryShortcutPressed =
         keyboard.isMetaPressed || keyboard.isControlPressed;
@@ -7798,6 +7927,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
           widget.pasteClipsShortcutBinding,
           LogicalKeyboardKey.keyV,
         )) {
+      if (_commentToolActive) return KeyEventResult.handled;
       return _pasteClipboardFromTimelineShortcut()
           ? KeyEventResult.handled
           : KeyEventResult.ignored;
@@ -7807,6 +7937,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
       widget.stepDuplicateClipsShortcutBinding,
       LogicalKeyboardKey.keyB,
     )) {
+      if (_commentToolActive) return KeyEventResult.handled;
       return _stepDuplicateSelectedClipsFromShortcut(isRepeat: isRepeat)
           ? KeyEventResult.handled
           : KeyEventResult.ignored;
@@ -7823,7 +7954,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
       }
       final rowsToDelete = _selectedRowsForDelete(_selectedRowIndex);
       if (rowsToDelete.isNotEmpty) {
-        unawaited(_deleteRowsInOrder(rowsToDelete));
+        unawaited(_confirmKeyboardRowDeletion(rowsToDelete));
         return KeyEventResult.handled;
       }
       return KeyEventResult.ignored;
@@ -7840,6 +7971,15 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     }
     if (isRepeat || event.logicalKey != LogicalKeyboardKey.escape) {
       return KeyEventResult.ignored;
+    }
+    if (widget.comments?.enabled == true &&
+        (widget.comments!.surface != CommentSurface.none || widget.comments!.draftPinVisible)) {
+      if (widget.comments!.isThreadOpen) {
+        widget.comments!.closeThread(keepList: _usesDesktopOrTabletDawLayout);
+      } else {
+        widget.comments!.closeSurface();
+      }
+      return KeyEventResult.handled;
     }
     if (_dismissTimelineEscapeOverlay()) return KeyEventResult.handled;
     if (_collapseExpandedTimelineState()) return KeyEventResult.handled;
@@ -8446,6 +8586,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     required double viewportWidth,
     required double localX,
   }) {
+    widget.comments?.dismissDraft();
     final metrics = _horizontalScrollbarMetrics(viewportWidth);
     if (metrics == null || metrics.trackTravel <= 0.0) return;
     final targetThumbLeft =
@@ -8465,6 +8606,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     required double viewportWidth,
     required double deltaX,
   }) {
+    widget.comments?.dismissDraft();
     final metrics = _horizontalScrollbarMetrics(viewportWidth);
     if (metrics == null || metrics.trackTravel <= 0.0) return;
     final scrollDeltaMs = (deltaX / metrics.trackTravel) * metrics.scrollableMs;
@@ -12079,6 +12221,11 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
                     },
                   ),
                 ),
+                if (widget.comments?.enabled == true)
+                  ValueListenableBuilder<Duration>(
+                    valueListenable: widget.transportClockListenable,
+                    builder: (context, _, __) => _buildCommentOverlay(),
+                  ),
               ],
             ),
           ),
@@ -12355,7 +12502,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
                   onLongPressEnd: PlatformCapabilities.current.isDesktop
                       ? null
                       : _onTimelineLongPressEnd,
-                  onDoubleTapDown: _onTimelineDoubleTapDown,
+                  onDoubleTapDown: _commentToolActive ? null : _onTimelineDoubleTapDown,
                   onTapDown: _handleTapDown,
                   onTapUp: _onTimelineTap,
                   child: SizedBox.expand(
@@ -12574,7 +12721,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
         ),
         if (!widget.useTabletDawLayout)
           _buildDeadZoneRowNames(viewportWidth, visibleRowLayouts),
-        _buildInlineClipControlOverlay(viewportWidth, visibleTimelineHeight),
+        if (!_commentToolActive) _buildInlineClipControlOverlay(viewportWidth, visibleTimelineHeight),
       ],
     );
   }
@@ -14494,6 +14641,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   }
 
   void _onRulerTapDown(TapDownDetails d) {
+    widget.comments?.dismissDraft();
     if (_selectedClipIndex < 0 && _selectedClipIndices.isEmpty) return;
     setState(() {
       _clearClipSelection();
@@ -14707,6 +14855,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   }
 
   void _onRulerPanStart(DragStartDetails d) {
+    widget.comments?.dismissDraft();
     if (PlatformCapabilities.current.isDesktop) {
       setState(() {
         _desktopPlayheadDragActive = true;
@@ -14779,6 +14928,10 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     required double size,
     required Color color,
   }) {
+    if (tool == _TimelineTool.comment) {
+      return SvgPicture.asset(ProjectCommentStyle.toolAsset, width: size, height: size,
+        colorFilter: ColorFilter.mode(color, BlendMode.srcIn));
+    }
     final icon = Icon(tool.icon, size: size, color: color);
     if (!tool.flipHorizontally) return icon;
     return Transform(
@@ -18351,11 +18504,12 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   }
 
   void _onScaleStart(ScaleStartDetails details) {
+    _commentPointerDown = false;
     _tutorialPanStartScrollMs = _scrollOffsetMs;
     _tutorialPanStartPixelsPerMs = _pixelsPerMs;
     _tutorialScrollNotifiedForGesture = false;
     _tutorialZoomNotifiedForGesture = false;
-    if (!_allowProjectMutation()) {
+    if (_commentToolActive || !_allowProjectMutation()) {
       _clearPendingClipTapState();
       _clearPendingAutomationClipSelection();
       _clearPastePopup();
@@ -19460,6 +19614,71 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     }
   }
 
+  void _revealComment(double timeMs, int? row) {
+    final width = _viewportWidthForTimelineWidth(_timelineWidgetWidth(context));
+    final desired = timeMs - width / (2 * _pixelsPerMs);
+    _panTimelineByMs(desired - _scrollOffsetMs);
+    if (row != null) _ensureRowVisibleInViewport(row);
+  }
+
+  Widget _buildCommentOverlay() {
+    final comments = widget.comments!;
+    if (!comments.ready || widget.commentReplyFocus == null) return const SizedBox.shrink();
+    final pins = <CommentPinPlacement>[];
+    void addPin(String id, ProjectCommentAnchor anchor, Map<String, Object?> author, {bool draft = false}) {
+      int? timeUs;
+      int? row;
+      if (anchor is TimelineCommentAnchor) {
+        timeUs = anchor.timeUs;
+        final index = widget.rows.indexWhere((r) => r.rowId.toString() == anchor.laneRef);
+        if (index >= 0 && _isSourceRowVisible(index)) row = index;
+      } else if (anchor is ClipCommentAnchor) {
+        final geometry = widget.commentGeometry;
+        if (geometry == null) return;
+        final resolved = resolveCommentClipAnchor(anchor, widget.clips.map(geometry));
+        if (resolved == null) return;
+        final index = resolved.index;
+        final clip = widget.clips[index];
+        timeUs = resolved.timeUs;
+        row = clip.rowIndex;
+        if (row < 0 || row >= _rowCount || !_isSourceRowVisible(row)) return;
+        if (_interactionMode == 'drag' && _dragGroupStartMs.containsKey(index)) {
+          timeUs += (_dragDeltaMs * 1000).round();
+          row = (row + _dragDeltaRows).clamp(0, _rowCount - 1);
+        }
+      }
+      if (timeUs == null) return;
+      final x = _headerWidth + (timeUs / 1000 - _scrollOffsetMs) * _pixelsPerMs;
+      // Pins follow the same row positions and viewport clipping as clips.
+      if (x < _headerWidth) return;
+      pins.add(CommentPinPlacement(id: id,
+        position: Offset(x, row == null ? _timeRulerHeight + 4 :
+            _timeRulerHeight + _rowTopForIndex(row) + 2 - _verticalScrollOffset),
+        // Time-only comments stay ruler-anchored, with the same full-row stem.
+        // Their absence of a lane association must not shrink the marker.
+        laneHeight: EditorTimelineStyle.clipHeight(_rowHeight),
+        author: author, draft: draft));
+    }
+    for (final thread in comments.threads) {
+      if (!comments.canLocateThread(thread)) continue;
+      if (thread.status == ProjectCommentStatus.resolved && thread.id != comments.selectedThreadId) continue;
+      addPin(thread.id, thread.anchor, comments.displayFor(thread.messages.first));
+    }
+    if (comments.pendingAnchor != null && comments.draftPinVisible) {
+      addPin('draft', comments.pendingAnchor!, {...comments.authorDisplaySnapshot,
+        ...?comments.currentAuthorProfile?.call()}, draft: true);
+    }
+    return Positioned.fill(child: ProjectCommentsTimelineOverlay(
+      controller: comments, pins: pins, replyFocus: widget.commentReplyFocus!,
+      keepListOnClose: _usesDesktopOrTabletDawLayout,
+      // The existing side-panel handle extends 32 px into the timeline.
+      rightInset: _usesDesktopOrTabletDawLayout ? 32 : 0,
+      onAskAI: widget.onAskCommentAI,
+      location: comments.selectedThread == null ? '' :
+          widget.commentLocation?.call(comments.selectedThread!) ?? '',
+    ));
+  }
+
   Rect? _getClipRect(int clipIndex) {
     if (clipIndex < 0 || clipIndex >= widget.clips.length) return null;
     final clip = widget.clips[clipIndex];
@@ -19632,6 +19851,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   }
 
   void _handleTapDown(TapDownDetails details) {
+    if (_commentToolActive) return;
     if (!_allowProjectMutation()) {
       final index = _getGestureClipIndexAt(details.localPosition);
       setState(() {
@@ -19887,6 +20107,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   }
 
   void _onTimelineDoubleTapDown(TapDownDetails details) {
+    if (_commentToolActive) return;
     final tappedAutomationClip = _timelineAutomationClipAt(
       details.localPosition,
     );
@@ -20053,6 +20274,27 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   }
 
   void _onTimelineTap(TapUpDetails details) {
+    if (_commentToolActive) {
+      if (!_commentPointerDown) return;
+      _commentPointerDown = false;
+      final local = details.localPosition;
+      final raw = math.max(0.0, _scrollOffsetMs + local.dx / _pixelsPerMs);
+      final clipIndex = _getClipIndexAt(local);
+      final snapped = _quantizeMs(raw);
+      var time = raw;
+      if (_magnetEnabled) {
+        if (clipIndex == null) { time = snapped; }
+        else {
+          final clip = widget.clips[clipIndex];
+          if (snapped >= widget.getStartMs(clip) &&
+              snapped <= widget.getStartMs(clip) + widget.getTimelineDurationMs(clip)) {
+            time = snapped;
+          }
+        }
+      }
+      widget.onCommentPlacement?.call((time * 1000).round(), clipIndex, _rowForLocalY(local.dy));
+      return;
+    }
     _timelineKeyboardModifierPointer = null;
     if (_suppressedTimelineTapCount > 0) {
       _suppressedTimelineTapCount--;

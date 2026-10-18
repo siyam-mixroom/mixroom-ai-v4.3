@@ -1071,13 +1071,19 @@ void main() {
     expect(find.text('Passwords do not match.'), findsOneWidget);
   });
 
-  testWidgets('all four privacy toggles remain available', (tester) async {
+  testWidgets('privacy controls include explicit default-off comment training', (tester) async {
     await host(
       tester,
       const LegalPrivacyCenterScreen(),
       size: const Size(800, 3000),
     );
-    expect(find.byType(Switch), findsNWidgets(4));
+    expect(find.byType(Switch), findsNWidgets(5));
+    final commentTraining = find.ancestor(
+      of: find.text('Share my comments for AI training'),
+      matching: find.byWidgetPredicate((widget) => widget.runtimeType.toString() == '_ToggleItem'),
+    );
+    final commentSwitch = find.descendant(of: commentTraining, matching: find.byType(Switch));
+    expect(tester.widget<Switch>(commentSwitch).value, isFalse);
     for (final toggle in tester.widgetList<Switch>(find.byType(Switch))) {
       expect(toggle.onChanged, isNotNull);
     }
