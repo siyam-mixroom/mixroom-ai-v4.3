@@ -25,6 +25,7 @@ import 'package:mixroom/widgets/editor_track_detail_ui.dart';
 import 'package:mixroom/widgets/effects_panel.dart';
 import 'package:mixroom/widgets/sample_browser_panel.dart';
 import 'package:mixroom/helpers/app_haptics.dart';
+import 'package:mixroom/helpers/editor_text_entry.dart';
 import 'package:mixroom/helpers/app_popup.dart';
 import 'package:mixroom/helpers/automation_clip_clone_helper.dart';
 import 'package:mixroom/helpers/dbfs_meter_visuals.dart';
@@ -3261,11 +3262,15 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   bool _commentsWereEnabled = false;
 
   void _onTimelinePointerDown(PointerDownEvent event) {
+    final dismissCommentPlacement = !PlatformCapabilities.current.isDesktop &&
+        widget.comments?.draftPinVisible == true;
     widget.comments?.dismissDraft();
+    if (dismissCommentPlacement) FocusManager.instance.primaryFocus?.unfocus();
     if (!_commentToolActive) _requestTimelineFocus();
     _suppressNextTimelineTapAfterDeadZoneHold = false;
     _activeTimelinePointers.add(event.pointer);
-    _commentPointerDown = _commentToolActive && _activeTimelinePointers.length == 1;
+    _commentPointerDown = _commentToolActive && !dismissCommentPlacement &&
+        _activeTimelinePointers.length == 1;
     _desktopPointerDownLocal = event.localPosition;
     _desktopPointerDownId = event.pointer;
     if (_commentToolActive) return;
@@ -4351,6 +4356,10 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
       _toolBeforeComment = _activeTool;
     }
     if (tool == _activeTool) return;
+    if (_activeTool == _TimelineTool.comment) {
+      widget.comments?.dismissDraft();
+      _requestTimelineFocus();
+    }
     setState(() {
       _activeTool = tool;
       _clearPendingSelectionBox();
@@ -7865,10 +7874,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   KeyEventResult _handleTimelineKeyEvent(FocusNode node, KeyEvent event) {
     // Text shortcuts run after focus key handlers. Let focused editors handle
     // their own keys before interpreting any of them as timeline actions.
-    final focusedContext = FocusManager.instance.primaryFocus?.context;
-    if (event is! KeyUpEvent &&
-        (focusedContext?.widget is EditableText ||
-            focusedContext?.findAncestorWidgetOfExactType<EditableText>() != null)) {
+    if (event is! KeyUpEvent && isEditorTextEntryFocused()) {
       return KeyEventResult.ignored;
     }
     if (event is KeyDownEvent &&
@@ -14894,9 +14900,9 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
       button: true,
       child: GestureDetector(
       key: _toolMenuButtonKey,
-      onTapDown: !_allowProjectMutation() ? null : (_) {
-        _showToolMenu();
-      },
+      onTapDown: _allowProjectMutation() || widget.comments?.enabled == true
+          ? (_) => _showToolMenu()
+          : null,
       child: SizedBox(
         width: 30,
         height: 30,
@@ -18806,7 +18812,13 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
 
   void _onScaleEnd(ScaleEndDetails details) async {
     if (!_allowProjectMutation()) {
+      if (_interactionMode == 'pan' && !PlatformCapabilities.current.isDesktop) {
+        final playheadPx = _getPlayheadPx(context);
+        widget.onScrubRequested(_scrollOffsetMs + playheadPx / _pixelsPerMs);
+      }
       setState(() {
+        _initialPixelsPerMs = null;
+        _initialScrollMs = null;
         _interactionMode = '';
         _isUserInteracting = false;
         _clearPendingClipDrag();

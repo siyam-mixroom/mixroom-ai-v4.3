@@ -18,6 +18,30 @@ void main() {
       return editor.substring(startIndex, endIndex);
     }
 
+    test('every desktop action has an explicit default binding', () {
+      final actions = RegExp(r'const String (_kDesktopShortcut\w+)\s*=')
+          .allMatches(editor)
+          .map((match) => match.group(1)!);
+      final defaults = methodBody(
+        'DesktopShortcutBinding _defaultDesktopShortcutBinding(String actionId)',
+        'List<MapEntry<String, String>>',
+      );
+      for (final action in actions) {
+        expect(defaults, contains('case $action:'), reason: action);
+      }
+      expect(defaults, contains("throw ArgumentError.value(actionId"));
+    });
+
+    test('Comment mode cannot consume Space through an obsolete Add Audio action', () {
+      final commentGuard = methodBody(
+        'if (commentToolActive) {',
+        '_matchesDesktopShortcut(_kDesktopShortcutOpenChat, event)',
+      );
+      expect(commentGuard, isNot(contains('_kDesktopShortcutAddAudio')));
+      expect(commentGuard, isNot(contains('_kDesktopShortcutPlayPause')));
+      expect(editor, isNot(contains("const String _kDesktopShortcutAddAudio")));
+    });
+
     test('handler matches bar seek and view pan shortcut ids', () {
       final handler = methodBody(
         'bool _handleMacEditorKeyEvent(KeyEvent event)',

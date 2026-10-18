@@ -1,3 +1,4 @@
+import 'package:mixroom/helpers/editor_text_entry.dart';
 import 'package:mixroom/helpers/shared_cloud_cache_store.dart';
 import 'package:mixroom/helpers/shared_cloud_draft_recovery.dart';
 import 'package:mixroom/helpers/editor_cloud_auto_save.dart';
@@ -4412,7 +4413,6 @@ const String _kDesktopShortcutSeekBarRight = 'seek_bar_right';
 const String _kDesktopShortcutScrollTimelineLeft = 'scroll_timeline_left';
 const String _kDesktopShortcutScrollTimelineRight = 'scroll_timeline_right';
 const String _kDesktopShortcutOpenFileBrowser = 'open_file_browser';
-const String _kDesktopShortcutAddAudio = 'add_audio_track';
 const String _kDesktopShortcutAddInstrument = 'add_instrument_clip';
 const String _kDesktopShortcutToggleSoloSelectedRow =
     'toggle_solo_selected_row';
@@ -10365,58 +10365,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     });
   }
 
-  bool _elementSubtreeContainsEditableText(
-    Element element, {
-    int depth = 0,
-    int maxDepth = 18,
-  }) {
-    if (element.widget is EditableText) {
-      return true;
-    }
-    if (depth >= maxDepth) return false;
-
-    var found = false;
-    element.visitChildElements((child) {
-      if (found) return;
-      if (child.widget is EditableText) {
-        found = true;
-        return;
-      }
-      found = _elementSubtreeContainsEditableText(
-        child,
-        depth: depth + 1,
-        maxDepth: maxDepth,
-      );
-    });
-    return found;
-  }
-
-  bool _isEditableTextFocused() {
-    final focusedContext = FocusManager.instance.primaryFocus?.context;
-    if (focusedContext == null) return false;
-    if (focusedContext is! Element) return false;
-    if (_elementSubtreeContainsEditableText(focusedContext)) return true;
-
-    var found = false;
-    var ancestorDepth = 0;
-    focusedContext.visitAncestorElements((ancestor) {
-      if (found) return false;
-      if (ancestor.widget is EditableText) {
-        found = true;
-        return false;
-      }
-      if (_elementSubtreeContainsEditableText(ancestor, maxDepth: 3)) {
-        found = true;
-        return false;
-      }
-      ancestorDepth += 1;
-      return ancestorDepth < 24;
-    });
-    return found;
-  }
-
   bool _isEditorTextEntryActive() {
-    return _isEditableTextFocused() || _isChatTypingActive;
+    return isEditorTextEntryFocused() || _isChatTypingActive;
   }
 
   AudioTrack? _desktopMidiTargetClipOrNull() {
@@ -11192,7 +11142,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         _kDesktopShortcutPasteClips, _kDesktopShortcutToggleRecord,
         _kDesktopShortcutToggleMuteSelectedRow,
         _kDesktopShortcutToggleSoloSelectedRow,
-        _kDesktopShortcutAddAudio, _kDesktopShortcutAddInstrument,
+        _kDesktopShortcutAddInstrument,
       ].any((shortcut) => _matchesDesktopShortcut(shortcut, event))) {
         return true;
       }
@@ -11345,11 +11295,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
     if (_matchesDesktopShortcut(_kDesktopShortcutOpenFileBrowser, event)) {
       unawaited(_openSampleBrowser(promptFolderIfEmpty: true));
-      return true;
-    }
-
-    if (_matchesDesktopShortcut(_kDesktopShortcutAddAudio, event)) {
-      unawaited(_handleAddActionSelection('audio'));
       return true;
     }
 
@@ -12347,7 +12292,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       case _kDesktopShortcutDeleteTool:
         return DesktopShortcutBinding(keyId: LogicalKeyboardKey.digit5.keyId);
     }
-    return DesktopShortcutBinding(keyId: LogicalKeyboardKey.space.keyId);
+    throw ArgumentError.value(actionId, 'actionId', 'Unknown desktop shortcut');
   }
 
   List<MapEntry<String, String>>

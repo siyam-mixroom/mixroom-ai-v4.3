@@ -1359,6 +1359,94 @@ void main() {
     await tester.runAsync(() => dir.delete(recursive: true));
   });
 
+  for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+    for (final commentsEnabled in [false, true]) {
+      testWidgets('mobile Viewer swipes seek with comments $commentsEnabled on $platform', (tester) async {
+        _setTestTargetPlatform(platform);
+        final dir = (await tester.runAsync(() => Directory.systemTemp.createTemp('viewer_seek_')))!;
+        final comments = ProjectCommentsController(directory: dir, authorRef: 'me',
+          authorDisplaySnapshot: const {'displayName': 'Me'}, originalLanguage: 'en', enabled: commentsEnabled);
+        await tester.runAsync(comments.load);
+        final clip = await _buildClip();
+        final seeks = <double>[];
+        await tester.pumpWidget(_buildHarness(clips: [clip], comments: comments,
+          canEdit: () => false, onScrubRequested: seeks.add,
+          onMoveClipCommit: (_, __, ___) async => fail('Viewer must not move clips')));
+        await tester.pumpAndSettle();
+        await tester.dragFrom(_clipCenter(tester), const Offset(-140, 0));
+        await tester.pumpAndSettle();
+        expect(seeks, hasLength(1));
+        expect(seeks.single, greaterThan(0));
+        expect(clip.offset, 0);
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.runAsync(comments.flushDrafts);
+        comments.dispose();
+        await tester.runAsync(() => dir.delete(recursive: true));
+        _setTestTargetPlatform(null);
+      });
+    }
+    testWidgets('mobile Viewer can switch tools and dismiss a placement before replacing it on $platform', (tester) async {
+      _setTestTargetPlatform(platform);
+      final dir = (await tester.runAsync(() => Directory.systemTemp.createTemp('mobile_comment_cancel_')))!;
+      final comments = ProjectCommentsController(directory: dir, authorRef: 'me',
+        authorDisplaySnapshot: const {'displayName': 'Me'}, originalLanguage: 'en', enabled: true);
+      await tester.runAsync(comments.load);
+      final timeline = AudioCanvasTimelineController();
+      final placements = <int>[];
+      await tester.pumpWidget(AnimatedBuilder(animation: comments,
+        builder: (_, __) => _buildHarness(clips: [], comments: comments, controller: timeline,
+          canEdit: () => false, onMoveClipCommit: (_, __, ___) async {},
+          onCommentPlacement: (time, clip, row) {
+            placements.add(time);
+            comments.beginDraft(TimelineCommentAnchor(timeUs: time),
+              ProjectCommentCreationContext(timeUs: time, tempo: 120,
+                meterNumerator: 4, meterDenominator: 4, musicDigest: 'source'));
+          })));
+      await tester.pumpAndSettle();
+      await tester.runAsync(comments.flushDrafts);
+      final point = _clipCenter(tester);
+      await tester.tapAt(point);
+      await tester.pumpAndSettle();
+      await tester.runAsync(comments.flushDrafts);
+      expect(placements, hasLength(1));
+      expect(comments.draftPinVisible, isTrue);
+      await tester.tapAt(point + const Offset(120, 0));
+      await tester.pumpAndSettle();
+      await tester.runAsync(comments.flushDrafts);
+      expect(placements, hasLength(1));
+      expect(comments.draftPinVisible, isFalse);
+      expect(comments.pendingAnchor, isNull);
+      await tester.tapAt(point + const Offset(120, 0));
+      await tester.pumpAndSettle();
+      await tester.runAsync(comments.flushDrafts);
+      expect(placements, hasLength(2));
+      expect(placements.last, greaterThan(placements.first));
+      await tester.tap(find.bySemanticsLabel('Timeline tool'));
+      await tester.pumpAndSettle();
+      await tester.runAsync(comments.flushDrafts);
+      expect(find.byKey(const ValueKey('timeline_tool_menu_cut')), findsNothing);
+      await tester.tap(find.text('Select'));
+      await tester.pump();
+      await tester.runAsync(comments.flushDrafts);
+      await tester.pumpAndSettle();
+      await tester.runAsync(comments.flushDrafts);
+      expect(timeline.topControlsState.toolLabel, 'Select');
+      expect(comments.draftPinVisible, isFalse);
+      await tester.tap(find.bySemanticsLabel('Timeline tool'));
+      await tester.pumpAndSettle();
+      await tester.runAsync(comments.flushDrafts);
+      await tester.tap(find.text('Comment'));
+      await tester.pumpAndSettle();
+      await tester.runAsync(comments.flushDrafts);
+      expect(timeline.topControlsState.toolLabel, 'Comment');
+      await tester.runAsync(comments.flushDrafts);
+      await tester.pumpWidget(const SizedBox.shrink());
+      comments.dispose(); timeline.dispose();
+      await tester.runAsync(() => dir.delete(recursive: true));
+      _setTestTargetPlatform(null);
+    });
+  }
+
   testWidgets('Viewer timeline selection and pan never move or edit clips', (tester) async {
     final clip = await _buildClip();
     var moves = 0;
