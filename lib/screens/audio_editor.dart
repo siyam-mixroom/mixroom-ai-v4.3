@@ -1,4 +1,5 @@
 import 'package:mixroom/helpers/editor_text_entry.dart';
+import 'package:mixroom/widgets/project_settings_menu.dart';
 import 'package:mixroom/helpers/shared_cloud_cache_store.dart';
 import 'package:mixroom/helpers/shared_cloud_draft_recovery.dart';
 import 'package:mixroom/helpers/editor_cloud_auto_save.dart';
@@ -7585,6 +7586,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   bool _captureDeckFullscreen = false;
   bool _captureDeckBusy = false;
   String _projectSettingsDraftName = '';
+  Future<void>? _projectSettingsNameCommit;
   bool _tempoSyncInFlight = false;
   bool _tempoSyncQueued = false;
   late FixedExtentScrollController _tempoPickerController;
@@ -44911,7 +44913,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     );
   }
 
-  Future<void> _commitProjectSettingsName() async {
+  Future<void> _commitProjectSettingsName() =>
+      _projectSettingsNameCommit ??= _commitProjectSettingsDraftName()
+          .whenComplete(() => _projectSettingsNameCommit = null);
+
+  Future<void> _commitProjectSettingsDraftName() async {
     final renamed = _projectSettingsDraftName.trim();
     if (renamed.isEmpty) {
       _projectSettingsDraftName = _projectName;
@@ -44976,6 +44982,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   Widget _buildProjectSettingsPopup() {
     if (!_isProjectSettingsOpen) return const SizedBox.shrink();
+    final isDesktop = PlatformCapabilities.current.isDesktop;
     final showRecoveryLauncher =
         PlatformCapabilities.current.isDesktop || _projectLoadIssues.isNotEmpty;
     final showInlineAudioRouting =
@@ -45028,223 +45035,351 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                         // Device discovery and control edits update only this
                         // panel, not the timeline and its glass toolbar.
                         _projectSettingsStateSetter = setPanelState;
-                        return Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Text(
-                              L10n.translate(context, 'Project Settings'),
-                              textAlign: TextAlign.center,
-                              style: const TextStyle(
-                                fontFamily: 'Pretendard',
-                                fontSize: 15,
-                                fontWeight: FontWeight.w600,
-                                color: Color(0xFFF4F4F4),
-                                letterSpacing: -0.2,
-                              ),
-                            ),
-                            const SizedBox(height: 10),
-                            if (_comments != null) ...[
-                              _buildCommentsSetting(),
-                              const SizedBox(height: 8),
-                              const Divider(color: Colors.white24, height: 1),
-                              const SizedBox(height: 10),
-                            ],
-                            if (_isSharedEditor && _editorSessionReady) ...[
-                              _buildSharedAccessPanel(),
-                              const SizedBox(height: 12),
-                              const Divider(color: Colors.white24, height: 1),
-                              const SizedBox(height: 12),
-                            ],
-                            if (PlatformCapabilities.current.isDesktop &&
-                                _compatibilityAudioRequired &&
-                                !_compatibilityAudioCurrent) ...[
-                              _buildCompatibilityVersionLauncher(),
-                              const SizedBox(height: 10),
-                            ],
-                            if (showAudioRoutingLauncher) ...[
-                              _buildAudioRoutingLauncher(),
-                              const SizedBox(height: 10),
-                            ],
-                            if (_sharedFrozenEntryAvailable && !_isSharedEditor) ...[
-                              AccountGlassAction(key: const Key('daw_create_shared_frozen'),
-                                onPressed: _sharedFrozenCreationActive || _isPlaying || _isRecording ? null : () => unawaited(_createSharedFrozenMix()),
-                                child: Text(_sharedFrozenCreationActive ? L10n.cloudProjectMessage(context, _sharedFrozenCreationProgress) : L10n.translate(context, "Create Frozen mix in shared project"))),
-                              const SizedBox(height: 10),
-                            ],
-                            if (_canRetrySharedFrozenRecovery && !_isSharedEditor && !_isViewOnly) ...[
-                              AccountGlassAction(key: const Key('daw_retry_shared_frozen'),
-                                onPressed: _sharedFrozenCreationActive || _isPlaying || _isRecording ? null :
-                                    () => unawaited(_createSharedFrozenMix(recoverOnly: true)),
-                                child: Text(_sharedFrozenCreationActive ? L10n.cloudProjectMessage(context, _sharedFrozenCreationProgress) : L10n.translate(context, "Retry Frozen mix recovery"))),
-                              const SizedBox(height: 10),
-                            ],
-                            if (_sharedFrozenCreationError != null && !_isSharedEditor && !_isViewOnly) ...[
-                              Text(L10n.cloudProjectMessage(context, _sharedFrozenCreationError!), textAlign: TextAlign.center,
-                                style: const TextStyle(fontFamily: 'Pretendard', fontSize: 14, height: 1.35, color: Colors.white70)),
-                              const SizedBox(height: 10),
-                            ],
-                            TextFormField(
-                              key: _projectSettingsNameFieldKey,
-                              enabled: _canMutateProject,
-                              initialValue: _projectSettingsDraftName,
-                              textInputAction: TextInputAction.done,
-                              onChanged: (value) {
- if (!_allowProjectMutation()) return;
-                                _projectSettingsDraftName = value;
-                              },
-                              onFieldSubmitted: (_) {
- if (!_allowProjectMutation()) return;
-                                unawaited(_commitProjectSettingsName());
-                              },
-                              onTapOutside: (_) {
-                                FocusScope.of(context).unfocus();
-                                unawaited(_commitProjectSettingsName());
-                              },
-                              style: const TextStyle(
-                                fontFamily: 'Pretendard',
-                                color: Color(0xFFF4F4F4),
-                                fontSize: 15,
-                                fontWeight: FontWeight.w600,
-                              ),
-                              decoration: _projectSettingsFieldDecoration(
-                                labelText: L10n.translate(
-                                  context,
-                                  'Project Name',
+                        Widget buildContents(ProjectSettingsSection section) {
+                          bool show(ProjectSettingsSection group) =>
+                              !isDesktop || section == group;
+                          return Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              if (!isDesktop) ...[
+                                Text(
+                                  L10n.translate(context, 'Project Settings'),
+                                  textAlign: TextAlign.center,
+                                  style: const TextStyle(
+                                    fontFamily: 'Pretendard',
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w600,
+                                    color: Color(0xFFF4F4F4),
+                                    letterSpacing: -0.2,
+                                  ),
                                 ),
-                              ),
-                            ),
-                            const SizedBox(height: 10),
-                            if (showInlineAudioRouting) ...[
-                              _buildInputSelector(),
-                              if (_shouldShowInputChannelRouteSelector()) ...[
-                                const SizedBox(height: 9),
-                                _buildInputChannelRouteSelector(),
+                                const SizedBox(height: 10),
                               ],
-                              const SizedBox(height: 9),
-                              _buildOutputSelector(),
-                              if (_supportsDawAudioEngineDeviceSettings) ...[
-                                const SizedBox(height: 9),
-                                _buildDawAudioEngineSettingsControls(),
+                              if (show(ProjectSettingsSection.sharing)) ...[
+                                if (_comments != null) ...[
+                                  _buildCommentsSetting(),
+                                  const SizedBox(height: 8),
+                                  const Divider(
+                                    color: Colors.white24,
+                                    height: 1,
+                                  ),
+                                  const SizedBox(height: 10),
+                                ],
+                                if (_isSharedEditor && _editorSessionReady) ...[
+                                  _buildSharedAccessPanel(),
+                                  const SizedBox(height: 12),
+                                  const Divider(
+                                    color: Colors.white24,
+                                    height: 1,
+                                  ),
+                                  const SizedBox(height: 12),
+                                ],
                               ],
-                              if (_supportsNativeBluetoothMonitorPolicy() &&
-                                  (_audioRouteInfo.isBluetoothOutput ||
-                                      _audioRouteInfo.inputIsBluetoothHeadset ||
-                                      _allowedBluetoothMicKeys.isNotEmpty)) ...[
-                                const SizedBox(height: 9),
-                                _buildBluetoothRecordingPolicyCard(),
+                              if (show(ProjectSettingsSection.audio)) ...[
+                                if (PlatformCapabilities.current.isDesktop &&
+                                    _compatibilityAudioRequired &&
+                                    !_compatibilityAudioCurrent) ...[
+                                  _buildCompatibilityVersionLauncher(),
+                                  const SizedBox(height: 10),
+                                ],
+                                if (showAudioRoutingLauncher) ...[
+                                  _buildAudioRoutingLauncher(),
+                                  const SizedBox(height: 10),
+                                ],
                               ],
-                              const SizedBox(height: 9),
-                            ],
-                            _buildCrossfadeModeSelector(),
-                            const SizedBox(height: 9),
-                            _buildTimelineBehaviorSettings(),
-                            const SizedBox(height: 9),
-                            _buildMetronomeToggle(),
-                            const SizedBox(height: 9),
-                            _buildMetronomeVolumeSlider(),
-                            if (_canShowProducerCaptureUiSetting) ...[
-                              const SizedBox(height: 9),
-                              _buildProducerCaptureUiToggle(),
-                            ],
-                            if (showRecoveryLauncher) ...[
-                              const SizedBox(height: 9),
-                              _buildProjectRecoveryLauncher(),
-                            ],
-                            if (PlatformCapabilities.current.isDesktop) ...[
-                              const SizedBox(height: 9),
-                              _buildDesktopKeyboardMidiToggle(),
-                              const SizedBox(height: 9),
-                              _buildDesktopSpacebarStopToggle(),
-                              const SizedBox(height: 9),
-                              _buildDesktopFollowPlayheadToggle(),
-                              const SizedBox(height: 9),
-                              _buildDesktopFollowPlayheadContinuousToggle(),
-                              const SizedBox(height: 9),
-                              _buildDesktopKeyboardShortcutsLauncher(),
-                              const SizedBox(height: 9),
-                              _buildDesktopPluginManagerLauncher(),
-                              const SizedBox(height: 9),
-                              _buildDesktopDiagnosticsLauncher(),
-                            ],
-                            const SizedBox(height: 12),
-                            const SizedBox(height: 2),
-                            Text(
-                              L10n.translate(context, 'Replay Tutorial'),
-                              style: TextStyle(
-                                color: Color(0xFFF4F4F4),
-                                fontSize: 15,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            Text(
-                              L10n.translate(
-                                context,
-                                'Run the interactive DAW tutorial again to revisit the timeline, tracks, effects, automation, AI, and export flow.',
-                              ),
-                              style: TextStyle(
-                                color: Colors.white.withValues(alpha: 0.76),
-                                fontSize: 12.5,
-                                height: 1.35,
-                              ),
-                            ),
-                            const SizedBox(height: 14),
-                            SizedBox(
-                              width: double.infinity,
-                              child: EditorPopupButton(
-                                onPressed: () {
- if (!_allowProjectMutation()) return;
-                                  unawaited(
-                                    _closeProjectSettings(reopenDawTour: true),
-                                  );
-                                },
-                                child: Text(
+                              if (show(ProjectSettingsSection.sharing)) ...[
+                                if (_sharedFrozenEntryAvailable &&
+                                    !_isSharedEditor) ...[
+                                  AccountGlassAction(
+                                    key: const Key('daw_create_shared_frozen'),
+                                    onPressed:
+                                        _sharedFrozenCreationActive ||
+                                            _isPlaying ||
+                                            _isRecording
+                                        ? null
+                                        : () => unawaited(
+                                            _createSharedFrozenMix(),
+                                          ),
+                                    child: Text(
+                                      _sharedFrozenCreationActive
+                                          ? L10n.cloudProjectMessage(
+                                              context,
+                                              _sharedFrozenCreationProgress,
+                                            )
+                                          : L10n.translate(
+                                              context,
+                                              "Create Frozen mix in shared project",
+                                            ),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 10),
+                                ],
+                                if (_canRetrySharedFrozenRecovery &&
+                                    !_isSharedEditor &&
+                                    !_isViewOnly) ...[
+                                  AccountGlassAction(
+                                    key: const Key('daw_retry_shared_frozen'),
+                                    onPressed:
+                                        _sharedFrozenCreationActive ||
+                                            _isPlaying ||
+                                            _isRecording
+                                        ? null
+                                        : () => unawaited(
+                                            _createSharedFrozenMix(
+                                              recoverOnly: true,
+                                            ),
+                                          ),
+                                    child: Text(
+                                      _sharedFrozenCreationActive
+                                          ? L10n.cloudProjectMessage(
+                                              context,
+                                              _sharedFrozenCreationProgress,
+                                            )
+                                          : L10n.translate(
+                                              context,
+                                              "Retry Frozen mix recovery",
+                                            ),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 10),
+                                ],
+                                if (_sharedFrozenCreationError != null &&
+                                    !_isSharedEditor &&
+                                    !_isViewOnly) ...[
+                                  Text(
+                                    L10n.cloudProjectMessage(
+                                      context,
+                                      _sharedFrozenCreationError!,
+                                    ),
+                                    textAlign: TextAlign.center,
+                                    style: const TextStyle(
+                                      fontFamily: 'Pretendard',
+                                      fontSize: 14,
+                                      height: 1.35,
+                                      color: Colors.white70,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 10),
+                                ],
+                              ],
+                              if (show(ProjectSettingsSection.project)) ...[
+                                TextFormField(
+                                  key: _projectSettingsNameFieldKey,
+                                  enabled: _canMutateProject,
+                                  initialValue: _projectSettingsDraftName,
+                                  textInputAction: TextInputAction.done,
+                                  onChanged: (value) {
+                                    if (!_allowProjectMutation()) return;
+                                    _projectSettingsDraftName = value;
+                                  },
+                                  onFieldSubmitted: (_) {
+                                    if (!_allowProjectMutation()) return;
+                                    unawaited(_commitProjectSettingsName());
+                                  },
+                                  onTapOutside: (_) {
+                                    FocusScope.of(context).unfocus();
+                                    unawaited(_commitProjectSettingsName());
+                                  },
+                                  style: const TextStyle(
+                                    fontFamily: 'Pretendard',
+                                    color: Color(0xFFF4F4F4),
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                  decoration: _projectSettingsFieldDecoration(
+                                    labelText: L10n.translate(
+                                      context,
+                                      'Project Name',
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(height: 10),
+                              ],
+                              if (show(ProjectSettingsSection.audio) &&
+                                  showInlineAudioRouting) ...[
+                                _buildInputSelector(),
+                                if (_shouldShowInputChannelRouteSelector()) ...[
+                                  const SizedBox(height: 9),
+                                  _buildInputChannelRouteSelector(),
+                                ],
+                                const SizedBox(height: 9),
+                                _buildOutputSelector(),
+                                if (_supportsDawAudioEngineDeviceSettings) ...[
+                                  const SizedBox(height: 9),
+                                  _buildDawAudioEngineSettingsControls(),
+                                ],
+                                if (_supportsNativeBluetoothMonitorPolicy() &&
+                                    (_audioRouteInfo.isBluetoothOutput ||
+                                        _audioRouteInfo
+                                            .inputIsBluetoothHeadset ||
+                                        _allowedBluetoothMicKeys
+                                            .isNotEmpty)) ...[
+                                  const SizedBox(height: 9),
+                                  _buildBluetoothRecordingPolicyCard(),
+                                ],
+                                const SizedBox(height: 9),
+                              ],
+                              if (show(ProjectSettingsSection.timeline)) ...[
+                                _buildCrossfadeModeSelector(),
+                                const SizedBox(height: 9),
+                                _buildTimelineBehaviorSettings(),
+                                const SizedBox(height: 9),
+                              ],
+                              if (show(ProjectSettingsSection.audio)) ...[
+                                _buildMetronomeToggle(),
+                                const SizedBox(height: 9),
+                                _buildMetronomeVolumeSlider(),
+                              ],
+                              if (show(ProjectSettingsSection.help)) ...[
+                                if (_canShowProducerCaptureUiSetting) ...[
+                                  const SizedBox(height: 9),
+                                  _buildProducerCaptureUiToggle(),
+                                ],
+                                if (showRecoveryLauncher) ...[
+                                  const SizedBox(height: 9),
+                                  _buildProjectRecoveryLauncher(),
+                                ],
+                              ],
+                              if (isDesktop) ...[
+                                if (show(ProjectSettingsSection.midi)) ...[
+                                  _buildDesktopKeyboardMidiToggle(),
+                                  const SizedBox(height: 9),
+                                  _buildDesktopPluginManagerLauncher(),
+                                ],
+                                if (show(ProjectSettingsSection.timeline)) ...[
+                                  _buildDesktopSpacebarStopToggle(),
+                                  const SizedBox(height: 9),
+                                  _buildDesktopFollowPlayheadToggle(),
+                                  const SizedBox(height: 9),
+                                  _buildDesktopFollowPlayheadContinuousToggle(),
+                                  const SizedBox(height: 9),
+                                ],
+                                if (show(ProjectSettingsSection.help)) ...[
+                                  const SizedBox(height: 9),
+                                  _buildDesktopKeyboardShortcutsLauncher(),
+                                  const SizedBox(height: 9),
+                                  _buildDesktopDiagnosticsLauncher(),
+                                ],
+                              ],
+                              if (show(ProjectSettingsSection.help)) ...[
+                                const SizedBox(height: 12),
+                                const SizedBox(height: 2),
+                                Text(
                                   L10n.translate(context, 'Replay Tutorial'),
                                   style: TextStyle(
+                                    color: Color(0xFFF4F4F4),
                                     fontSize: 15,
                                     fontWeight: FontWeight.w700,
                                   ),
                                 ),
-                                primary: true,
-                              ),
-                            ),
-                            if (kDebugMode) ...[
-                              const SizedBox(height: 10),
-                              SizedBox(
-                                width: double.infinity,
-                                child: EditorPopupButton(
-                                  onPressed: () {
- if (!_allowProjectMutation()) return;
-                                    unawaited(
-                                      _debugShowDawOnboardingStartDialog(),
-                                    );
-                                  },
-                                  child: Text(
-                                    L10n.translate(
-                                      context,
-                                      'Debug: Show First-Open Prompt',
+                                const SizedBox(height: 8),
+                                Text(
+                                  L10n.translate(
+                                    context,
+                                    'Run the interactive DAW tutorial again to revisit the timeline, tracks, effects, automation, AI, and export flow.',
+                                  ),
+                                  style: TextStyle(
+                                    color: Colors.white.withValues(alpha: 0.76),
+                                    fontSize: 12.5,
+                                    height: 1.35,
+                                  ),
+                                ),
+                                const SizedBox(height: 14),
+                                SizedBox(
+                                  width: double.infinity,
+                                  child: EditorPopupButton(
+                                    onPressed: () {
+                                      if (!_allowProjectMutation()) return;
+                                      unawaited(
+                                        _closeProjectSettings(
+                                          reopenDawTour: true,
+                                        ),
+                                      );
+                                    },
+                                    child: Text(
+                                      L10n.translate(
+                                        context,
+                                        'Replay Tutorial',
+                                      ),
+                                      style: TextStyle(
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w700,
+                                      ),
                                     ),
-                                    textAlign: TextAlign.center,
-                                    style: const TextStyle(
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w600,
+                                    primary: true,
+                                  ),
+                                ),
+                                if (kDebugMode) ...[
+                                  const SizedBox(height: 10),
+                                  SizedBox(
+                                    width: double.infinity,
+                                    child: EditorPopupButton(
+                                      onPressed: () {
+                                        if (!_allowProjectMutation()) return;
+                                        unawaited(
+                                          _debugShowDawOnboardingStartDialog(),
+                                        );
+                                      },
+                                      child: Text(
+                                        L10n.translate(
+                                          context,
+                                          'Debug: Show First-Open Prompt',
+                                        ),
+                                        textAlign: TextAlign.center,
+                                        style: const TextStyle(
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                              if (!isDesktop) ...[
+                                const SizedBox(height: 12),
+                                Center(
+                                  child: EditorPopupButton(
+                                    key: _projectSettingsCloseButtonKey,
+                                    onPressed: () {
+                                      unawaited(_closeProjectSettings());
+                                    },
+                                    child: Text(
+                                      L10n.translate(context, 'Close'),
                                     ),
                                   ),
                                 ),
-                              ),
+                              ],
                             ],
-                            const SizedBox(height: 12),
-                            Center(
-                              child: EditorPopupButton(
-                                key: _projectSettingsCloseButtonKey,
-                                onPressed: () {
-                                  unawaited(_closeProjectSettings());
-                                },
-                                child: Text(L10n.translate(context, 'Close')),
-                              ),
+                          );
+                        }
+
+                        if (!isDesktop) {
+                          return buildContents(ProjectSettingsSection.project);
+                        }
+                        return ProjectSettingsMenu(
+                          showSharing:
+                              _comments != null ||
+                              (_isSharedEditor && _editorSessionReady) ||
+                              (_sharedFrozenEntryAvailable &&
+                                  !_isSharedEditor) ||
+                              (_canRetrySharedFrozenRecovery &&
+                                  !_isSharedEditor &&
+                                  !_isViewOnly) ||
+                              (_sharedFrozenCreationError != null &&
+                                  !_isSharedEditor &&
+                                  !_isViewOnly),
+                          onNavigate: () =>
+                              unawaited(_commitProjectSettingsName()),
+                          builder: buildContents,
+                          footer: Center(
+                            child: EditorPopupButton(
+                              key: _projectSettingsCloseButtonKey,
+                              onPressed: () =>
+                                  unawaited(_closeProjectSettings()),
+                              child: Text(L10n.translate(context, 'Close')),
                             ),
-                          ],
+                          ),
                         );
                       },
                     ),

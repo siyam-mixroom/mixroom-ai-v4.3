@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
@@ -351,13 +352,19 @@ void main() {
 
     await tester.enterText(
         find.byKey(_projectSettingsNameFieldKey), renamedName);
+    final helpMenu = find.byKey(const ValueKey('project_settings_help'));
+    if (helpMenu.evaluate().isNotEmpty) {
+      await tester.ensureVisible(helpMenu);
+      await tester.tap(helpMenu);
+      await tester.pump();
+    }
     final producerSwitchFinder =
         find.byKey(_projectSettingsProducerCaptureSwitchKey);
     await tester.ensureVisible(producerSwitchFinder);
-    expect(tester.widget<Switch>(producerSwitchFinder).value, isFalse);
+    expect(tester.widget<CupertinoSwitch>(producerSwitchFinder).value, isFalse);
     await tester.tap(producerSwitchFinder);
     await _pumpFor(tester);
-    expect(tester.widget<Switch>(producerSwitchFinder).value, isTrue);
+    expect(tester.widget<CupertinoSwitch>(producerSwitchFinder).value, isTrue);
 
     final closeButtonFinder = find.byKey(_projectSettingsCloseButtonKey);
     await tester.ensureVisible(closeButtonFinder);
@@ -388,7 +395,12 @@ void main() {
     final nameField =
         tester.widget<TextFormField>(find.byKey(_projectSettingsNameFieldKey));
     expect(nameField.initialValue, renamedName);
-    expect(tester.widget<Switch>(producerSwitchFinder).value, isTrue);
+    if (helpMenu.evaluate().isNotEmpty) {
+      await tester.ensureVisible(helpMenu);
+      await tester.tap(helpMenu);
+      await tester.pump();
+    }
+    expect(tester.widget<CupertinoSwitch>(producerSwitchFinder).value, isTrue);
 
     await tester.ensureVisible(closeButtonFinder);
     await tester.tap(closeButtonFinder);

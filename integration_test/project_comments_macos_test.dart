@@ -264,6 +264,9 @@ void main() {
       await open();
       if (const bool.fromEnvironment('PRO11_DRAFT_PLACEMENT_ONLY')) {
         await tap(projectSettingsControl());
+        if (PlatformCapabilities.current.isDesktop) {
+          await tap(find.byKey(const ValueKey('project_settings_sharing')));
+        }
         await tap(find.byKey(const Key('project_comments_toggle')));
         await tap(projectSettingsControl());
         final comments = timeline().comments!;
@@ -328,6 +331,9 @@ void main() {
       }
       if (const bool.fromEnvironment('PRO11_SPLIT_ANCHORS_ONLY')) {
         await tap(projectSettingsControl());
+        if (PlatformCapabilities.current.isDesktop) {
+          await tap(find.byKey(const ValueKey('project_settings_sharing')));
+        }
         await tap(find.byKey(const Key('project_comments_toggle')));
         await waitFor(
           () => timeline().comments!.enabled,
@@ -518,6 +524,9 @@ void main() {
         await tester.pump(const Duration(milliseconds: 300));
       }
       await tap(projectSettingsControl());
+      if (PlatformCapabilities.current.isDesktop) {
+        await tap(find.byKey(const ValueKey('project_settings_sharing')));
+      }
       if (mobileVisuals) await capture('diagnostic-settings-tap');
       await waitFor(
         () => find
@@ -828,6 +837,9 @@ void main() {
       }
       // Turning Comments off restores the existing AI text, without submitting it.
       await tap(projectSettingsControl());
+      if (PlatformCapabilities.current.isDesktop) {
+        await tap(find.byKey(const ValueKey('project_settings_sharing')));
+      }
       await tap(find.byKey(const Key('project_comments_toggle')));
       await waitFor(() => !comments.enabled, 'Comments did not turn off');
       await tap(projectSettingsControl());
@@ -846,6 +858,9 @@ void main() {
         await tester.pump(const Duration(milliseconds: 250));
       }
       await tap(projectSettingsControl());
+      if (PlatformCapabilities.current.isDesktop) {
+        await tap(find.byKey(const ValueKey('project_settings_sharing')));
+      }
       await tap(find.byKey(const Key('project_comments_toggle')));
       await waitFor(() => comments.enabled, 'Comments did not turn back on');
       await tap(projectSettingsControl());
@@ -876,6 +891,9 @@ void main() {
         ProjectCommentStatus.open,
       );
       await tap(projectSettingsControl());
+      if (PlatformCapabilities.current.isDesktop) {
+        await tap(find.byKey(const ValueKey('project_settings_sharing')));
+      }
       await tester.pump(const Duration(milliseconds: 250));
       await tap(find.byKey(const Key('project_comments_toggle')));
       await tester.pump();

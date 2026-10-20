@@ -112,6 +112,13 @@ void main() {
           ),
         );
         await pumpUntil(
+          () => find
+              .byKey(const ValueKey('project_settings_audio'))
+              .evaluate()
+              .isNotEmpty,
+        );
+        await tester.tap(find.byKey(const ValueKey('project_settings_audio')));
+        await pumpUntil(
           () =>
               find.byType(MacInputChannelSelector).evaluate().isNotEmpty &&
               tester

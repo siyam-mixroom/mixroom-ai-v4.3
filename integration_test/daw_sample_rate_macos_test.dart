@@ -132,6 +132,8 @@ void main() {
           ),
         );
         await tester.pump(const Duration(milliseconds: 500));
+        await tester.tap(find.byKey(const ValueKey('project_settings_audio')));
+        await tester.pump(const Duration(milliseconds: 300));
         expect(
           find.byKey(ValueKey('macos-daw-sample-rate:${hardwareRate.round()}')),
           findsOneWidget,
@@ -187,6 +189,8 @@ void main() {
           ),
         );
         await tester.pump(const Duration(milliseconds: 500));
+        await tester.tap(find.byKey(const ValueKey('project_settings_audio')));
+        await tester.pump(const Duration(milliseconds: 300));
         expect(
           find.byKey(ValueKey('macos-daw-sample-rate:${hardwareRate.round()}')),
           findsOneWidget,
@@ -312,6 +316,8 @@ void main() {
           ),
         );
         await tester.pump(const Duration(milliseconds: 500));
+        await tester.tap(find.byKey(const ValueKey('project_settings_audio')));
+        await tester.pump(const Duration(milliseconds: 300));
         final field = find.byKey(ValueKey('macos-daw-sample-rate:$rate'));
         expect(field, findsOneWidget);
         expect(tester.widget(field), isA<InputDecorator>());

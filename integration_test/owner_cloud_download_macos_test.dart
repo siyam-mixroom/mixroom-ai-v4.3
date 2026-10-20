@@ -682,12 +682,15 @@ void main() {
         if (find.byKey(const Key('project_settings_close_button')).evaluate().isEmpty) {
           await tap(_semantic('daw.project_settings'));
         }
+        final back = find.byKey(const Key('project_settings_back'));
+        if (back.evaluate().isNotEmpty) await tap(back);
       }
 
       Future<void> openSharedActions() async {
         final actions = find.byKey(const Key('daw_viewer_actions'));
         if (actions.evaluate().isEmpty) {
           await openProjectSettings();
+          await tap(find.byKey(const ValueKey('project_settings_sharing')));
         }
         await tap(actions);
       }
@@ -1343,6 +1346,7 @@ void main() {
             };
             if (caller == 'owner') {
               await openProjectSettings();
+              await tap(find.byKey(const ValueKey('project_settings_sharing')));
               await tap(find.byKey(const Key('daw_create_shared_frozen')));
             } else { await action('Create Frozen mix in shared project'); }
             await waitFor(() => journal != null && jsonDecode(journal!.readAsStringSync())['receipt'] != null,
@@ -1376,6 +1380,7 @@ void main() {
           }
           await localOpen(ownerOriginal);
           await openProjectSettings();
+          await tap(find.byKey(const ValueKey('project_settings_sharing')));
           await waitFor(() => find.byKey(const Key('daw_retry_shared_frozen')).evaluate().isNotEmpty);
           await record('frozen-owner-retry-action-after-process-restart');
           // Let ordinary Owner startup persistence settle before attributing

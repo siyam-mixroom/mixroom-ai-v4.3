@@ -334,6 +334,9 @@ void main() {
         print('[CommentsNativeOpen] nativeClipsLoaded=true');
         if (!timeline().comments!.enabled) {
           await tap(controlWithLabel('Project Settings'));
+          if (PlatformCapabilities.current.isDesktop) {
+            await tap(find.byKey(const ValueKey('project_settings_sharing')));
+          }
           await tap(find.byKey(const Key('project_comments_toggle')));
           await tap(controlWithLabel('Project Settings'));
         }
