@@ -4682,6 +4682,7 @@ def build_openai_responses_request(
         "prompt_cache_key",
         "prompt_cache_retention",
         "store",
+        "service_tier",
     ):
         if key in request:
             body[key] = request[key]

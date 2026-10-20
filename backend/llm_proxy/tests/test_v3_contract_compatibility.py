@@ -364,6 +364,7 @@ class _Provider:
         status_code: int = 200,
     ) -> None:
         self.requests: list[dict] = []
+        self.decisions: list[dict] = []
         self.timeouts: list[int] = []
         self.payload = copy.deepcopy(payload) if payload is not None else _provider_payload()
         self.error = error
@@ -380,6 +381,31 @@ class _Provider:
             "statusCode": self.status_code,
             "headers": {"Content-Type": "application/json"},
             "body": json.dumps(self.payload),
+        }
+
+    def forward_decision(
+        self, *, api_key: str, request_body: dict, timeout_seconds: int
+    ) -> dict:
+        self.decisions.append(copy.deepcopy(request_body))
+        return {
+            "statusCode": 200,
+            "headers": {"Content-Type": "application/json"},
+            "body": json.dumps(
+                {
+                    "answers": [
+                        {
+                            "type": "predicate",
+                            "name": "same_language",
+                            "probability": 0.95,
+                        }
+                    ],
+                    "usage": {
+                        "input_tokens": 0,
+                        "output_tokens": 0,
+                        "total_tokens": 0,
+                    },
+                }
+            ),
         }
 
 
@@ -485,6 +511,7 @@ class V3ContractCompatibilityTests(unittest.TestCase):
                     prompt_cache_retention="24h",
                     store=True,
                 )
+                expected_provider_request["service_tier"] = "fast"
                 expected_plan = v3_server_contract_v1.parse_and_validate_provider_plan(
                     _provider_payload(),
                     command_types=validated["supported_command_types"],
@@ -501,8 +528,10 @@ class V3ContractCompatibilityTests(unittest.TestCase):
                 )
 
                 self.assertEqual(response["statusCode"], 200)
-                self.assertEqual(provider.requests, [expected_provider_request])
-                self.assertEqual(provider.timeouts, [27])
+                self.assertEqual(provider.requests[0], expected_provider_request)
+                self.assertEqual(provider.decisions[0]["model"], "gpt-6-luna")
+                self.assertEqual(len(provider.requests), 1)
+                self.assertEqual(provider.timeouts[0], 27)
                 actual_envelope = json.loads(response["body"])
                 self.assertEqual(
                     {
@@ -542,8 +571,10 @@ class V3ContractCompatibilityTests(unittest.TestCase):
 
         self.assertEqual(response["statusCode"], 200)
         self.assertEqual(json.loads(response["body"])["plan"], plan)
+        self.assertEqual(provider.requests[0]["tools"][0]["name"], "submit_plan_v3")
+        self.assertEqual(provider.decisions[0]["model"], "gpt-6-luna")
         self.assertEqual(len(provider.requests), 1)
-        self.assertEqual(provider.timeouts, [27])
+        self.assertEqual(provider.timeouts[0], 27)
 
     def test_released_v1_timeout_keeps_the_structured_failure_boundary(self) -> None:
         provider = _Provider(error=TimeoutError("released V1 provider timeout"))
@@ -591,6 +622,7 @@ class V3ContractCompatibilityTests(unittest.TestCase):
             prompt_cache_retention="24h",
             store=True,
         )
+        expected_provider_request["service_tier"] = "fast"
 
         with mock.patch.object(
             v3_server_contract,
@@ -600,7 +632,9 @@ class V3ContractCompatibilityTests(unittest.TestCase):
             response, provider = self._call(request)
 
         self.assertEqual(response["statusCode"], 200)
-        self.assertEqual(provider.requests, [expected_provider_request])
+        self.assertEqual(provider.requests[0], expected_provider_request)
+        self.assertEqual(provider.decisions[0]["model"], "gpt-6-luna")
+        self.assertEqual(len(provider.requests), 1)
         self.assertEqual(
             json.loads(response["body"])["trace"]["contract_version"],
             "mixroom_v3_server_contract_3",

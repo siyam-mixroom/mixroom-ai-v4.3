@@ -24,6 +24,20 @@ class GeneratedMidiFixtureProvider:
 
     def forward_request(self, *, api_key, request_body, timeout_seconds):
         assert api_key == 'local-test-key'
+        if request_body['tools'][0]['name'] == 'submit_reply_check':
+            return {'statusCode': 200, 'body': json.dumps({
+                'output': [{
+                    'type': 'function_call',
+                    'name': 'submit_reply_check',
+                    'arguments': json.dumps({
+                        'satisfied': True,
+                        'outcome': 'plan',
+                        'user_message': 'Created the deterministic guitar arrangement.',
+                        'question_options': [],
+                    }),
+                }],
+                'usage': {'input_tokens': 1, 'output_tokens': 1, 'total_tokens': 2},
+            })}
         assert request_body['max_output_tokens'] == 16384, 'Output ceiling is still capped.'
         assert timeout_seconds <= 105
         self.attempt_count += 1

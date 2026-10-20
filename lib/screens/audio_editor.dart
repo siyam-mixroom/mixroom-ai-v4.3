@@ -129,6 +129,7 @@ import 'package:mixroom/ai/ai_file_metadata.dart';
 import 'package:mixroom/ai/ai_debug.dart';
 import 'package:mixroom/ai/basic_pitch_transcriber.dart';
 import 'package:mixroom/ai/chat_pipeline.dart';
+import 'package:mixroom/ai/local_ai_monitor.dart';
 import 'package:mixroom/ai/spleeter_stem_separator.dart';
 import 'package:mixroom/ai/instrument_classifier.dart';
 // import 'package:mixroom/ai/local_llm_service.dart';
@@ -72586,9 +72587,26 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
     var actionsApplied = true;
     if (reply.hasAssistantActions) {
+      LocalAiMonitor.event('apply_started', <String, Object?>{
+        'decision': 'assistant_actions',
+        'actions': reply.assistantActions
+            .map(
+              (action) => <String, Object?>{
+                'type': action.type,
+                'data': action.data,
+              },
+            )
+            .toList(growable: false),
+      });
       actionsApplied = await _applyAssistantActions(
         reply.assistantActions,
         chatFlowId: chatFlowId,
+      );
+      _monitorAiApply(
+        actionsApplied ? 'applied' : 'failed',
+        actionsApplied
+            ? 'The assistant actions were applied.'
+            : 'The assistant actions did not all apply.',
       );
     }
 
@@ -72758,15 +72776,44 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     );
   }
 
+  void _monitorAiApply(
+    String status,
+    String summary, {
+    int? elapsedMs,
+    String? errorCode,
+    Object? detail,
+  }) {
+    LocalAiMonitor.event('apply_finished', <String, Object?>{
+      'status': status,
+      'summary': summary,
+      if (elapsedMs != null) 'elapsed_ms': elapsedMs,
+      if ((errorCode ?? '').isNotEmpty) 'error_code': errorCode,
+      if (detail != null) 'detail': detail,
+    });
+  }
+
   Future<void> _presentAiV3Handoff(
     Map<String, dynamic> handoff, {
     int? chatFlowId,
   }) async {
-    if (!_allowProjectMutation()) return;
-    if (handoff['schema_version'] != 'ai_v3_handoff_prototype_1') {
-      _insertAiFailureSystemText(
-        'The assistant returned an invalid change request. Nothing was changed.',
+    if (!_allowProjectMutation()) {
+      _monitorAiApply(
+        'skipped',
+        'The project cannot be changed right now.',
       );
+      return;
+    }
+    LocalAiMonitor.event('apply_started', <String, Object?>{
+      'decision': handoff['decision']?.toString() ?? '',
+      'message': handoff['message']?.toString() ?? '',
+      'error_code': handoff['error_code']?.toString() ?? '',
+      'plan': handoff['plan'],
+    });
+    if (handoff['schema_version'] != 'ai_v3_handoff_prototype_1') {
+      const summary =
+          'The assistant returned an invalid change request. Nothing was changed.';
+      _monitorAiApply('failed', summary);
+      _insertAiFailureSystemText(summary);
       return;
     }
     final decision = handoff['decision']?.toString().trim() ?? '';
@@ -72814,6 +72861,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       if (LlmConfig.aiLiveEvaluationEnabled) {
         await _performAutosaveWrite();
       }
+      _monitorAiApply(
+        'question',
+        message.isEmpty ? 'The app asked a question.' : message,
+      );
       return;
     }
     if (decision == 'ask_confirmation') {
@@ -72826,9 +72877,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           : '';
       final planId = handoff['plan_id']?.toString().trim() ?? '';
       if (preview.isEmpty || planId.isEmpty || executionPolicy != 'confirm') {
-        _insertAiFailureSystemText(
-          'I could not present these changes safely. Nothing was changed.',
-        );
+        const summary =
+            'I could not present these changes safely. Nothing was changed.';
+        _monitorAiApply('failed', summary);
+        _insertAiFailureSystemText(summary);
         return;
       }
       _insertAssistantChatText(
@@ -72842,6 +72894,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       if (LlmConfig.aiLiveEvaluationEnabled) {
         await _performAutosaveWrite();
       }
+      _monitorAiApply(
+        'waiting',
+        preview.isEmpty ? 'Waiting for you to confirm the plan.' : preview,
+      );
       return;
     }
     if (decision != 'execute_now') {
@@ -72861,37 +72917,45 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       if (LlmConfig.aiLiveEvaluationEnabled) {
         await _performAutosaveWrite();
       }
+      _monitorAiApply(
+        decision == 'canceled' || decision == 'stale' ? 'skipped' : 'failed',
+        message,
+        errorCode: handoff['error_code']?.toString(),
+      );
       return;
     }
     final rawBundle = handoff['prepared_bundle'];
     if (rawBundle is! Map) {
-      _insertAiFailureSystemText(
-        'The prepared changes are unavailable. Nothing was changed.',
-      );
+      const summary =
+          'The prepared changes are unavailable. Nothing was changed.';
+      _monitorAiApply('failed', summary);
+      _insertAiFailureSystemText(summary);
       return;
     }
     final bundle = Map<String, dynamic>.from(rawBundle);
     final executionPolicy = bundle['execution_policy']?.toString().trim() ?? '';
     if (executionPolicy != 'auto_apply' && executionPolicy != 'confirm') {
-      _insertAiFailureSystemText(
-        'The prepared changes cannot be applied safely. Nothing was changed.',
-      );
+      const summary =
+          'The prepared changes cannot be applied safely. Nothing was changed.';
+      _monitorAiApply('failed', summary);
+      _insertAiFailureSystemText(summary);
       return;
     }
     if (executionPolicy == 'confirm' &&
         handoff['confirmation_granted'] != true) {
-      _insertAiFailureSystemText(
-        'Confirmation is required before these changes can be applied.',
-      );
+      const summary =
+          'Confirmation is required before these changes can be applied.';
+      _monitorAiApply('waiting', summary);
+      _insertAiFailureSystemText(summary);
       return;
     }
     if (_v3ExecutionInProgress) {
-      _insertAiFailureSystemText(
-        L10n.translate(
-          context,
-          'Another AI change is still being applied. Please wait for it to finish.',
-        ),
+      final summary = L10n.translate(
+        context,
+        'Another AI change is still being applied. Please wait for it to finish.',
       );
+      _monitorAiApply('skipped', summary);
+      _insertAiFailureSystemText(summary);
       return;
     }
     if (_usingCompatibilityAudio) {
@@ -72899,14 +72963,20 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       // Ask first, exactly like a manual edit would. The fork keeps rows,
       // clips and groups identical, so the prepared plan still applies.
       final forked = await _confirmFrozenMixCopyForEdits();
-      if (!mounted) return;
-      if (!forked) {
-        _insertAiFailureSystemText(
-          L10n.translate(
-            context,
-            'This mix is listen-only on this device. Make a Frozen mix to let the assistant change it. Nothing was changed.',
-          ),
+      if (!mounted) {
+        _monitorAiApply(
+          'skipped',
+          'The editor closed before the plan was applied.',
         );
+        return;
+      }
+      if (!forked) {
+        final summary = L10n.translate(
+          context,
+          'This mix is listen-only on this device. Make a Frozen mix to let the assistant change it. Nothing was changed.',
+        );
+        _monitorAiApply('skipped', summary);
+        _insertAiFailureSystemText(summary);
         return;
       }
     }
@@ -72939,20 +73009,26 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     requireCurrent?.call();
     await _awaitChatAudioReady(chatFlowId);
     requireCurrent?.call();
-    if (!_allowProjectMutation()) { fail('Editing is unavailable. Nothing was changed.'); return; }
+    if (!_allowProjectMutation()) {
+      _monitorAiApply('skipped', 'The project cannot be changed right now.');
+      fail('Editing is unavailable. Nothing was changed.');
+      return;
+    }
     final expectedDigest = bundle['state_digest']?.toString().trim() ?? '';
     if (expectedDigest.isEmpty ||
         expectedDigest != _freshAiV3StateFingerprint()) {
-      fail(
-        'The project changed after the plan was prepared. Please run the request again.',
-      );
+      const summary =
+          'The project changed after the plan was prepared. Please run the request again.';
+      _monitorAiApply('failed', summary, errorCode: 'v3_execution_state_changed');
+      fail(summary);
       return;
     }
     final rawActions = bundle['actions'];
     if (rawActions is! List || rawActions.isEmpty) {
-      fail(
-        'The prepared request contains no changes. Nothing was changed.',
-      );
+      const summary =
+          'The prepared request contains no changes. Nothing was changed.';
+      _monitorAiApply('skipped', summary);
+      fail(summary);
       return;
     }
     final actions = rawActions
@@ -72963,9 +73039,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         .where((action) => action.type.isNotEmpty)
         .toList(growable: false);
     if (actions.length != rawActions.length) {
-      fail(
-        'The prepared changes are invalid. Nothing was changed.',
-      );
+      const summary = 'The prepared changes are invalid. Nothing was changed.';
+      _monitorAiApply('failed', summary);
+      fail(summary);
       return;
     }
     final rawReceipts = bundle['receipts'];
@@ -72984,9 +73060,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       (commandId) =>
           commandId.isEmpty || !receiptCommandIds.contains(commandId),
     )) {
-      fail(
-        'The prepared changes are invalid. Nothing was changed.',
-      );
+      const summary = 'The prepared changes are invalid. Nothing was changed.';
+      _monitorAiApply('failed', summary);
+      fail(summary);
       return;
     }
     final producerBefore = onPrivateResult == null && _producerDataMode
@@ -73118,6 +73194,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         alreadySatisfiedLocalizer: _localizedAiV3AlreadySatisfiedLabel,
       );
       final completionMessage = aiV3VerifiedCompletionMessage(verifiedBundle);
+      _monitorAiApply(
+        'applied',
+        conversationMessage.isEmpty ? completionMessage : conversationMessage,
+        elapsedMs: executionStopwatch.elapsedMilliseconds,
+        detail: executionDetails,
+      );
       if (onPrivateResult != null) {
         onPrivateResult(CommentSuggestionExecutionResult(CommentSuggestionOutcome.applied,
           completionMessage, details: executionDetails, undoToken: privateUndoToken));
@@ -73208,11 +73290,16 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         },
       );
       _reportAiChatFailure(error, stackTrace, stage: 'v3_execution');
-      fail(
-        error.rollbackIncomplete || !artifactCleanupComplete
-            ? 'The changes failed and could not be fully rolled back. Review the project state.'
-            : aiV3RolledBackFailureMessage(error.cause),
+      final rollbackSummary = error.rollbackIncomplete || !artifactCleanupComplete
+          ? 'The changes failed and could not be fully rolled back. Review the project state.'
+          : aiV3RolledBackFailureMessage(error.cause);
+      _monitorAiApply(
+        error.rollbackIncomplete ? 'rollback_incomplete' : 'rolled_back',
+        rollbackSummary,
+        elapsedMs: executionStopwatch.elapsedMilliseconds,
+        errorCode: error.causeCode,
       );
+      fail(rollbackSummary);
     } finally {
       releaseTransactionNoticeCapture();
     }
@@ -81035,12 +81122,28 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             },
           );
           final mix = replyMix;
+          LocalAiMonitor.event('apply_started', <String, Object?>{
+            'decision': 'mix',
+            'actions': mix.actions.map((action) => action.toJson()).toList(),
+          });
           final applyStopwatch = Stopwatch()..start();
           final applyReport = await applyMixingResult(
             mix,
             emitActionSummaries: true,
           );
           applyStopwatch.stop();
+          _monitorAiApply(
+            applyReport.applied > 0 ? 'applied' : 'failed',
+            applyReport.summaries.isEmpty
+                ? 'Mix changes finished.'
+                : applyReport.summaries.join('\n'),
+            elapsedMs: applyStopwatch.elapsedMilliseconds,
+            detail: <String, Object?>{
+              'attempted': applyReport.attempted,
+              'applied': applyReport.applied,
+              'skipped': applyReport.skippedReasons,
+            },
+          );
           applyMixMs = applyStopwatch.elapsedMilliseconds;
           _throwIfChatFlowStopped(chatFlowId);
           recordDiagnostic(

@@ -1,0 +1,36 @@
+{
+  "type": "function",
+  "name": "submit_reply_check",
+  "strict": true,
+  "description": "Accept the draft customer-facing reply or replace its text.",
+  "parameters": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["satisfied", "outcome", "user_message", "question_options"],
+    "properties": {
+      "satisfied": {
+        "type": "boolean",
+        "description": "True only when the draft can be shown unchanged."
+      },
+      "outcome": {
+        "type": "string",
+        "enum": ["clarify", "plan", "respond", "unsupported"],
+        "description": "Copy the draft outcome. The server keeps the original outcome and commands."
+      },
+      "user_message": {
+        "type": "string",
+        "minLength": 1,
+        "description": "When satisfied is true, copy the draft user_message. When satisfied is false, rewrite the sentence into the current prompt's language. If the prompt is too short to show a language, use English. For unsupported, the sentence must also give a short practical next step."
+      },
+      "question_options": {
+        "type": "array",
+        "maxItems": 4,
+        "description": "For a clarification, copy or rewrite every option into the same language as user_message. Otherwise empty.",
+        "items": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  }
+}

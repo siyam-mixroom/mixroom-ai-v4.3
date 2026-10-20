@@ -109,11 +109,12 @@ class LocalV3BridgeTests(unittest.TestCase):
         self.assertEqual(health["provider_timeout_seconds"], 105)
         self.assertEqual(health["lambda_timeout_seconds"], 115)
         self.assertEqual(health["request_count"], 1)
-        self.assertEqual(health["provider_attempt_count"], 1)
+        self.assertEqual(health["provider_attempt_count"], 2)
         self.assertEqual(health["usage_reserve_count"], 1)
         self.assertEqual(health["usage_finalize_count"], 1)
         self.assertEqual(health["usage_release_count"], 0)
-        self.assertEqual(server.backend.providers[-1].timeout_seconds, [105])
+        self.assertEqual(server.backend.providers[-1].timeout_seconds[0], 105)
+        self.assertEqual(len(server.backend.providers[-1].timeout_seconds), 2)
         self.assertEqual(server.bridge_records[-1]["transport_mode"], "long")
 
     def test_transport_modes_enforce_separate_provider_ceilings(self) -> None:
@@ -441,16 +442,16 @@ class LocalV3BridgeTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(response["schema_version"], "v3_plan_response_server_v1")
         self.assertEqual(len(server.measurements), 1)
-        self.assertEqual(server.backend.providers[-1].attempt_count, 1)
+        self.assertEqual(server.backend.providers[-1].attempt_count, 2)
 
     def test_failure_and_repair_scenarios_preserve_status_and_settlement(self) -> None:
         expected = {
             "timeout": (504, "v3_upstream_timeout", 1, False),
             "upstream_error": (500, "v3_upstream_error", 1, False),
             "invalid_output": (502, "v3_invalid_provider_output", 1, False),
-            "semantic_repair_success": (200, "", 2, True),
+            "semantic_repair_success": (200, "", 3, True),
             "semantic_repair_failure": (502, "v3_invalid_provider_output", 2, False),
-            "capability_repair_success": (200, "", 2, True),
+            "capability_repair_success": (200, "", 3, True),
             "capability_repair_failure": (502, "v3_invalid_provider_output", 2, False),
         }
         body = profiler.scenarios()["small"]

@@ -19,7 +19,9 @@ DEFAULT_PROVIDER = "openai"
 DEFAULT_ANTHROPIC_VERSION = "2023-06-01"
 DEFAULT_ANTHROPIC_MAX_TOKENS = 1024
 _OPENAI_RESPONSES_URL = "https://api.openai.com/v1/responses"
+_OPENAI_DECISIONS_URL = "https://api.openai.com/v1/decisions"
 _OPENAI_CONVERSATIONS_URL = "https://api.openai.com/v1/conversations"
+DEFAULT_DECISION_MODEL = "gpt-6-luna"
 _ANTHROPIC_MESSAGES_URL = "https://api.anthropic.com/v1/messages"
 _GEMINI_GENERATE_CONTENT_URL_TEMPLATE = (
     "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
@@ -82,6 +84,31 @@ class OpenAiResponsesProvider(LlmProviderAdapter):
                 or None,
             },
         }
+
+    def forward_decision(
+        self,
+        *,
+        api_key: str,
+        request_body: Dict[str, Any],
+        timeout_seconds: int,
+    ) -> Dict[str, Any]:
+        """Ask POST /v1/decisions. This call classifies. It does not translate."""
+        model = str(request_body.get("model") or "").strip() or DEFAULT_DECISION_MODEL
+        status_code, response_body = _post_json_request(
+            url=_OPENAI_DECISIONS_URL,
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            },
+            body={
+                "model": model,
+                "input": request_body.get("input") or "",
+                "questions": request_body.get("questions") or [],
+            },
+            timeout_seconds=timeout_seconds,
+            fallback_error_message="OpenAI decisions error",
+        )
+        return _json_response(status_code, response_body)
 
 
 class AnthropicMessagesProvider(LlmProviderAdapter):

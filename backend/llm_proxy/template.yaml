@@ -43,6 +43,9 @@ Parameters:
   AiV3Model:
     Type: String
     Default: gpt-5.6-luna
+  AiV3DecisionModel:
+    Type: String
+    Default: gpt-6-luna
   AiV3ReasoningEffort:
     Type: String
     Default: low
@@ -196,6 +199,7 @@ Globals:
         OPENAI_MODEL: !Ref OpenAiModel
         AI_RUNTIME_DEFAULT_MODEL: !Ref OpenAiModel
         AI_V3_MODEL: !Ref AiV3Model
+        AI_V3_DECISION_MODEL: !Ref AiV3DecisionModel
         AI_V3_REASONING_EFFORT: !Ref AiV3ReasoningEffort
         AI_V3_ENABLED: !Ref AiV3Enabled
         AI_V3_SERVER_CONTRACT_ENABLED: !Ref AiV3ServerContractEnabled

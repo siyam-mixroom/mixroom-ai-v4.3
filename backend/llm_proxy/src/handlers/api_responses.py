@@ -55,6 +55,7 @@ from common.usage_repository import AiUsageRepository
 from common import v3_server_contract as v3_server_contract_v2
 from common import v3_server_contract_v1
 from common import v3_pitch_repair
+from common import v3_reply_validator
 
 _secret_cache: Any | None = None
 _secret_cache_loaded_at: float | None = None
@@ -532,6 +533,157 @@ def _v3_contract_fingerprint(
     return str(contract.contract_fingerprint(**kwargs))
 
 
+def _review_timeout_seconds(deadline: float, context: Any) -> int:
+    remaining_deadline_seconds = max(0, int(deadline - time.monotonic()))
+    remaining_lambda_seconds = _v3_request_timeout_seconds(context)
+    return min(remaining_deadline_seconds, remaining_lambda_seconds)
+
+
+def _translate_v3_reply(
+    *,
+    plan: Dict[str, Any],
+    contract: Any,
+    server_request: Dict[str, Any],
+    provider: Any,
+    api_key: str,
+    request_body: Dict[str, Any],
+    timeout_seconds: int,
+) -> tuple[Dict[str, Any] | None, Dict[str, Any] | None]:
+    """Rewrite only the visible words. Return no plan when the rewrite cannot be used."""
+    reasoning = request_body.get("reasoning")
+    review_request = v3_reply_validator.build_provider_request(
+        model=str(request_body.get("model") or _configured_v3_model()),
+        reasoning=reasoning if isinstance(reasoning, dict) else {
+            "effort": _configured_v3_reasoning_effort()
+        },
+        original_request=str(server_request.get("original_request") or ""),
+        plan=plan,
+    )
+    review_response = provider.forward_request(
+        api_key=api_key,
+        request_body=review_request,
+        timeout_seconds=timeout_seconds,
+    )
+    review_payload = _decode_provider_payload(review_response.get("body"))
+    status_code = int(review_response.get("statusCode") or 500)
+    if not 200 <= status_code < 300 or review_payload is None:
+        return None, review_payload
+    check = v3_reply_validator.parse_provider_payload(review_payload)
+    replacement = v3_reply_validator.replacement_plan(plan, check)
+    reviewed = _parse_v3_provider_plan(
+        contract,
+        {
+            "output": [
+                {
+                    "type": "function_call",
+                    "name": "submit_plan_v3",
+                    "arguments": json.dumps(replacement),
+                }
+            ]
+        },
+        server_request,
+    )
+    return reviewed, review_payload
+
+
+def _review_text_only_v3_reply(
+    *,
+    plan: Dict[str, Any],
+    contract: Any,
+    server_request: Dict[str, Any],
+    provider: Any,
+    api_key: str,
+    request_body: Dict[str, Any],
+    deadline: float | None,
+    context: Any,
+    log_context: Dict[str, Any],
+) -> tuple[Dict[str, Any], list[Dict[str, Any]]]:
+    """Check the reply language at most twice. Translate once, only after a clear mismatch.
+
+    The list contains provider payloads whose tokens still count when the draft is kept.
+    """
+    usage_payloads: list[Dict[str, Any]] = []
+    decision_count = 0
+    translation_attempted = False
+    matched = False
+    current = plan
+
+    def _finish() -> tuple[Dict[str, Any], list[Dict[str, Any]]]:
+        log_context["v3_language_decision_count"] = decision_count
+        log_context["v3_language_decision_matched"] = matched
+        log_context["v3_language_translation_attempted"] = translation_attempted
+        return current, usage_payloads
+
+    if deadline is None or getattr(provider, "forward_decision", None) is None:
+        log_context["v3_reply_validator_skipped_deadline"] = deadline is None
+        return _finish()
+
+    original_request = str(server_request.get("original_request") or "")
+    for _round in range(2):
+        try:
+            review_timeout_seconds = _review_timeout_seconds(deadline, context)
+        except Exception:
+            break
+        if review_timeout_seconds <= 0:
+            if decision_count == 0:
+                log_context["v3_reply_validator_skipped_deadline"] = True
+            break
+        decision_request = v3_reply_validator.build_decision_request(
+            model=_configured_decision_model(),
+            original_request=original_request,
+            plan=current,
+        )
+        try:
+            decision_response = provider.forward_decision(
+                api_key=api_key,
+                request_body=decision_request,
+                timeout_seconds=review_timeout_seconds,
+            )
+        except Exception:
+            break
+        decision_count += 1
+        decision_payload = _decode_provider_payload(decision_response.get("body"))
+        if isinstance(decision_payload, dict):
+            usage_payloads.append(decision_payload)
+        status_code = int(decision_response.get("statusCode") or 500)
+        if not 200 <= status_code < 300 or decision_payload is None:
+            break
+        verdict = v3_reply_validator.interpret_decision(
+            decision_payload,
+            require_unsupported_next_step=current.get("outcome") == "unsupported",
+        )
+        if verdict["failed"]:
+            break
+        if verdict["matched"]:
+            matched = True
+            break
+        if not verdict["needs_translation"] or translation_attempted:
+            break
+        try:
+            review_timeout_seconds = _review_timeout_seconds(deadline, context)
+            if review_timeout_seconds <= 0:
+                break
+            translated, translation_payload = _translate_v3_reply(
+                plan=current,
+                contract=contract,
+                server_request=server_request,
+                provider=provider,
+                api_key=api_key,
+                request_body=request_body,
+                timeout_seconds=review_timeout_seconds,
+            )
+        except Exception:
+            translation_attempted = True
+            break
+        translation_attempted = True
+        if isinstance(translation_payload, dict):
+            usage_payloads.append(translation_payload)
+        if translated is None:
+            break
+        current = translated
+    return _finish()
+
+
 def _parse_v3_provider_plan(
     contract: Any,
     payload: Dict[str, Any],
@@ -549,6 +701,10 @@ def _parse_v3_provider_plan(
 
 def _configured_v3_model() -> str:
     return _env_value("AI_V3_MODEL", default="gpt-5.6-luna")
+
+
+def _configured_decision_model() -> str:
+    return _env_value("AI_V3_DECISION_MODEL", default="gpt-6-luna")
 
 
 def _configured_v3_reasoning_effort() -> str:
@@ -1001,6 +1157,18 @@ def _normalize_request_body(
     return normalize_openai_compatible_request(body, default_model=default_model)
 
 
+def _decode_provider_payload(raw_body: Any) -> Dict[str, Any] | None:
+    if isinstance(raw_body, dict):
+        return raw_body
+    if not isinstance(raw_body, str) or not raw_body.strip():
+        return None
+    try:
+        decoded = json.loads(raw_body)
+    except json.JSONDecodeError:
+        return None
+    return decoded if isinstance(decoded, dict) else None
+
+
 def _usage_from_payload(payload: Dict[str, Any]) -> tuple[int, int, int]:
     usage = payload.get("usage")
     if not isinstance(usage, dict):
@@ -1059,6 +1227,74 @@ def _cached_prompt_tokens_from_payload(payload: Dict[str, Any]) -> int:
         value_key="cached_tokens",
     )
     return cached_tokens
+
+
+def _summed_usage_detail(
+    base_payload: Dict[str, Any],
+    extra_payload: Dict[str, Any],
+    *,
+    detail_keys: tuple[str, ...],
+    value_key: str,
+) -> tuple[bool, int]:
+    base_present, base_value = _usage_detail_from_payload(
+        base_payload,
+        detail_keys=detail_keys,
+        value_key=value_key,
+    )
+    extra_present, extra_value = _usage_detail_from_payload(
+        extra_payload,
+        detail_keys=detail_keys,
+        value_key=value_key,
+    )
+    if not base_present and not extra_present:
+        return False, 0
+    return True, base_value + extra_value
+
+
+def _payload_with_added_usage(
+    base_payload: Dict[str, Any],
+    extra_payload: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Return a copy of the planner payload with reply-check tokens added."""
+    if not isinstance(extra_payload.get("usage"), dict):
+        return base_payload
+    extra_prompt, extra_completion, extra_total = _usage_from_payload(extra_payload)
+    cached_present, cached_tokens = _summed_usage_detail(
+        base_payload,
+        extra_payload,
+        detail_keys=("input_tokens_details", "prompt_tokens_details"),
+        value_key="cached_tokens",
+    )
+    reasoning_present, reasoning_tokens = _summed_usage_detail(
+        base_payload,
+        extra_payload,
+        detail_keys=("output_tokens_details", "completion_tokens_details"),
+        value_key="reasoning_tokens",
+    )
+    prompt_tokens, completion_tokens, total_tokens = _usage_from_payload(base_payload)
+    merged_payload = dict(base_payload)
+    usage = (
+        dict(base_payload.get("usage") or {})
+        if isinstance(base_payload.get("usage"), dict)
+        else {}
+    )
+    usage["input_tokens"] = prompt_tokens + extra_prompt
+    usage["prompt_tokens"] = usage["input_tokens"]
+    usage["output_tokens"] = completion_tokens + extra_completion
+    usage["completion_tokens"] = usage["output_tokens"]
+    usage["total_tokens"] = total_tokens + extra_total
+    if cached_present:
+        details = usage.get("input_tokens_details")
+        copied = dict(details) if isinstance(details, dict) else {}
+        copied["cached_tokens"] = cached_tokens
+        usage["input_tokens_details"] = copied
+    if reasoning_present:
+        details = usage.get("output_tokens_details")
+        copied = dict(details) if isinstance(details, dict) else {}
+        copied["reasoning_tokens"] = reasoning_tokens
+        usage["output_tokens_details"] = copied
+    merged_payload["usage"] = usage
+    return merged_payload
 
 
 def _update_request_log_context_with_cache_request(
@@ -3658,6 +3894,8 @@ def handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
         not allow_model_override or not request_body.get("model")
     ):
         request_body["model"] = configured_model
+    if v3_server_request is not None:
+        request_body["service_tier"] = "fast"
 
     if v3_server_request is None:
         _apply_ai_runtime_overrides(
@@ -4428,6 +4666,37 @@ def handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
         request_log_context["semantic_repair_succeeded"] = (
             semantic_repair_succeeded
         )
+    reply_usage_payloads: list[Dict[str, Any]] = []
+    if (
+        validated_v3_plan is not None
+        and v3_validation_error is None
+        and v3_server_request is not None
+        and v3_server_contract is not None
+        and 200 <= status_code < 300
+    ):
+        try:
+            validated_v3_plan, reply_usage_payloads = _review_text_only_v3_reply(
+                plan=validated_v3_plan,
+                contract=v3_server_contract,
+                server_request=v3_server_request,
+                provider=provider,
+                api_key=api_key,
+                request_body=request_body,
+                deadline=shared_v3_deadline,
+                context=_context,
+                log_context=final_log_only_context,
+            )
+        except Exception:
+            reply_usage_payloads = []
+            final_log_only_context["v3_language_decision_matched"] = False
+        language_attempts = int(
+            final_log_only_context.get("v3_language_decision_count") or 0
+        )
+        if final_log_only_context.get("v3_language_translation_attempted") is True:
+            language_attempts += 1
+        if language_attempts:
+            provider_attempt_count += language_attempts
+            request_log_context["provider_attempt_count"] = provider_attempt_count
 
     if 200 <= status_code < 300:
         _mark_lifecycle_stage("response_normalization_started")
@@ -4521,6 +4790,11 @@ def handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
             (final_log_only_context if is_v3_contract_v2 else request_log_context)[
                 "response_normalize_ms"
             ] = response_normalize_ms
+        for reply_usage_payload in reply_usage_payloads:
+            billing_payload = _payload_with_added_usage(
+                billing_payload,
+                reply_usage_payload,
+            )
         _update_request_log_context_with_cache_response(
             final_log_only_context if is_v3_contract_v2 else request_log_context,
             billing_payload,

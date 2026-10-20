@@ -425,7 +425,7 @@ class BoundedPitchRepairTests(unittest.TestCase):
         for mode, status, attempts, success in [
             ("success", 200, 2, True), ("invalid", 502, 2, False),
             ("timeout", 504, 2, False), ("exhausted", 502, 1, False),
-            ("valid", 200, 1, True), ("long", 200, 2, True)]:
+            ("valid", 200, 2, True), ("long", 200, 2, True)]:
             with self.subTest(mode=mode):
                 helper = handler_tests.ApiResponsesTests()
                 helper.setUp()

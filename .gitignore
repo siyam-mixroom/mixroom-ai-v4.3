@@ -47,6 +47,10 @@ ios/Flutter/AppSecrets.xcconfig
 
 # Local/generated artifacts
 tool/daw_bridge/dist/
+tool/local_ai_monitor/runs/
+tool/local_ai_monitor/__pycache__/
+__pycache__/
+*.py[cod]
 .aws-sam/
 tool/ai_v3_captures.local/
 tools/live_chatbar_probe_v2_full_results.json

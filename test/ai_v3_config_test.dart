@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mixroom/ai/local_ai_monitor.dart';
 import 'package:mixroom/config/llm_config.dart';
 
 void main() {
@@ -193,5 +194,81 @@ void main() {
       'https://abc123.execute-api.ap-northeast-2.amazonaws.com/prod',
     );
     expect(route.requestTimeoutSeconds, 130);
+  });
+
+  test('local planner switch is only honored in a debug build', () {
+    const aws =
+        'https://5px4k98xz2.execute-api.ap-northeast-2.amazonaws.com/prod';
+
+    expect(
+      LlmConfig.selectLongApiBaseUrl(
+        debugMode: true,
+        localPlannerRequested: false,
+        configuredLongApiBaseUrl: aws,
+      ),
+      aws,
+    );
+    expect(
+      LlmConfig.selectLongApiBaseUrl(
+        debugMode: true,
+        localPlannerRequested: true,
+        configuredLongApiBaseUrl: aws,
+      ),
+      LlmConfig.localPlannerBaseUrl,
+    );
+    expect(
+      LlmConfig.selectLongApiBaseUrl(
+        debugMode: false,
+        localPlannerRequested: true,
+        configuredLongApiBaseUrl: aws,
+      ),
+      aws,
+    );
+    expect(
+      LlmConfig.localPlannerSelected(
+        debugMode: false,
+        localPlannerRequested: true,
+      ),
+      isFalse,
+    );
+    expect(LlmConfig.aiV3LocalPlanner, isFalse);
+    expect(LlmConfig.useLocalPlanner, isFalse);
+    expect(
+      LlmConfig.effectiveAiV3RequestRoute.proxyApiBaseUrl,
+      isNot(LlmConfig.localPlannerBaseUrl),
+    );
+    expect(
+      LocalAiMonitor.isEnabled(
+        debugMode: false,
+        monitorRequested: true,
+        localPlannerRequested: true,
+      ),
+      isFalse,
+    );
+    expect(
+      LocalAiMonitor.isEnabled(
+        debugMode: true,
+        monitorRequested: false,
+        localPlannerRequested: false,
+      ),
+      isFalse,
+    );
+    expect(
+      LocalAiMonitor.isEnabled(
+        debugMode: true,
+        monitorRequested: true,
+        localPlannerRequested: false,
+      ),
+      isTrue,
+    );
+    expect(
+      LocalAiMonitor.isEnabled(
+        debugMode: true,
+        monitorRequested: false,
+        localPlannerRequested: true,
+      ),
+      isTrue,
+    );
+    expect(LocalAiMonitor.enabled, isFalse);
   });
 }

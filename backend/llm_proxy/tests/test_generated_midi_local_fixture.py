@@ -34,7 +34,7 @@ class GeneratedMidiLocalFixtureTests(unittest.TestCase):
             self.assertEqual(created['statusCode'], 200)
             notes = json.loads(created['body'])['plan']['commands'][0]['arguments']['notes']
             self.assertEqual(len(notes), 512)
-            self.assertEqual(measurement['provider_attempt_count'], 1)
+            self.assertEqual(measurement['provider_attempt_count'], 2)
             context['clips'] = [{'clip_id': 'created', 'row_id': 101, 'kind': 'midi',
                 'instrument_id': instrument, 'length_beats': 16, 'midi_notes': notes}]
             rejected, measurement = backend.invoke(json.dumps(body), request_number=2)

@@ -10,6 +10,7 @@ import 'package:mixroom/models/mixing_result.dart';
 import 'package:mixroom/models/models.dart';
 
 import 'package:mixroom/ai/ai_debug.dart';
+import 'package:mixroom/ai/local_ai_monitor.dart';
 import 'package:mixroom/ai/assistant_action_utils.dart';
 import 'package:mixroom/ai/debug_system_prompt.dart';
 import 'package:mixroom/ai/ai_execution_guidance.dart';
@@ -3353,25 +3354,32 @@ class CloudLlmService {
     required MixingResult? pendingMix,
     required Map<String, dynamic> clientContext,
   }) {
+    final body = _buildProxyRequestBody(
+      conversation: conversation,
+      userText: userText,
+      projectSnapshot: projectSnapshot,
+      selectionSnapshot: selectionSnapshot,
+      librarySnapshot: librarySnapshot,
+      promptTraceId: promptTraceId,
+      projectId: projectId,
+      aiFeature: aiFeature,
+      conversationSessionId: conversationSessionId,
+      pendingMix: pendingMix,
+      clientContext: clientContext,
+    );
+    LocalAiMonitor.event('provider_request', <String, Object?>{
+      'route': 'llm_proxy',
+      'system_prompt_note':
+          'The Mixroom server adds the system prompt. It is not in this package.',
+      'package': body,
+    });
     return _postJson(
       uri: _resolveProxyUri(),
       headers: {
         'Authorization': 'Bearer $token',
         'Content-Type': 'application/json',
       },
-      body: _buildProxyRequestBody(
-        conversation: conversation,
-        userText: userText,
-        projectSnapshot: projectSnapshot,
-        selectionSnapshot: selectionSnapshot,
-        librarySnapshot: librarySnapshot,
-        promptTraceId: promptTraceId,
-        projectId: projectId,
-        aiFeature: aiFeature,
-        conversationSessionId: conversationSessionId,
-        pendingMix: pendingMix,
-        clientContext: clientContext,
-      ),
+      body: body,
     );
   }
 
@@ -5523,6 +5531,12 @@ class CloudLlmService {
               'conversation_id=${directConversationId ?? '-'}',
         );
         _debugDumpJson('direct-openai', 'request body', requestBody);
+        LocalAiMonitor.event('provider_request', <String, Object?>{
+          'route': 'direct_openai',
+          'model': requestBody['model'],
+          'system_prompt': requestBody['instructions'],
+          'package': requestBody,
+        });
 
         final hasLibrarySnapshot = librarySnapshot.trim().isNotEmpty;
         final hasRetryDroppableContext = pendingMix != null;
@@ -5598,6 +5612,13 @@ class CloudLlmService {
             'retry request body',
             retryRequestBody,
           );
+          LocalAiMonitor.event('provider_request', <String, Object?>{
+            'route': 'direct_openai',
+            'attempt': 'retry',
+            'model': retryRequestBody['model'],
+            'system_prompt': retryRequestBody['instructions'],
+            'package': retryRequestBody,
+          });
           requestStopwatch
             ..reset()
             ..start();
@@ -5625,6 +5646,12 @@ class CloudLlmService {
         'llm-request',
         'request failed before parse: $error\n$stackTrace',
       );
+      LocalAiMonitor.event('provider_response', <String, Object?>{
+        'route': _llmRouteLabel,
+        'elapsed_ms': requestStopwatch.elapsedMilliseconds,
+        'error_code': 'request_failed',
+        'error_type': error.runtimeType.toString(),
+      });
       return _recoverableTextResult(
         _temporaryFailureMessage,
         softErrorCode: 'request_failed',
@@ -5633,6 +5660,13 @@ class CloudLlmService {
 
     parseStopwatch.start();
     var payload = _decodeJsonObject(response.body);
+    LocalAiMonitor.event('provider_response', <String, Object?>{
+      'route': _llmRouteLabel,
+      'http_status': response.statusCode,
+      'elapsed_ms': requestStopwatch.elapsedMilliseconds,
+      'usage': payload?['usage'],
+      'raw': payload ?? response.body,
+    });
     var responseMeta = _buildResponseMeta(payload);
     responseMeta = _mergeMetaObservability(responseMeta, <String, dynamic>{
       if ((promptTraceId ?? '').trim().isNotEmpty)

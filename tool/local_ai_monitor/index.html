@@ -1,0 +1,816 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mixroom AI monitor</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f4f1ea;
+      --panel: #fffdf8;
+      --ink: #1d1a16;
+      --muted: #6d655c;
+      --line: #e4dcd0;
+      --accent: #1f6b4a;
+      --fail: #9d2c2c;
+      --wait: #8a5a12;
+      --question: #1d4e89;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Iowan Old Style", Palatino, Georgia, serif;
+      color: var(--ink);
+      background: var(--bg);
+    }
+    header {
+      padding: 18px 22px 8px;
+    }
+    header h1 {
+      margin: 0;
+      font-size: 28px;
+      font-weight: 600;
+    }
+    header p {
+      margin: 6px 0 0;
+      color: var(--muted);
+      font-family: "Avenir Next", "Segoe UI", sans-serif;
+      font-size: 14px;
+    }
+    main {
+      display: grid;
+      grid-template-columns: 320px 1fr;
+      gap: 16px;
+      padding: 12px 22px 28px;
+      min-height: calc(100vh - 90px);
+    }
+    .list, .detail {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      min-height: 70vh;
+    }
+    .list { overflow: auto; max-height: calc(100vh - 130px); }
+    .empty {
+      padding: 22px;
+      color: var(--muted);
+      font-family: "Avenir Next", "Segoe UI", sans-serif;
+      line-height: 1.45;
+    }
+    button.run {
+      display: block;
+      width: 100%;
+      text-align: left;
+      border: 0;
+      border-bottom: 1px solid var(--line);
+      background: transparent;
+      padding: 14px 16px;
+      cursor: pointer;
+      font: inherit;
+      color: inherit;
+    }
+    button.run.selected { background: #f3efe4; }
+    button.run strong {
+      display: block;
+      font-size: 16px;
+      line-height: 1.3;
+    }
+    .meta {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      margin-top: 6px;
+      color: var(--muted);
+      font-family: "Avenir Next", "Segoe UI", sans-serif;
+      font-size: 12px;
+    }
+    .badge {
+      border-radius: 999px;
+      padding: 2px 8px;
+      font-weight: 600;
+      background: #ece7dc;
+      color: var(--ink);
+    }
+    .badge.Applied { background: #e5f4ec; color: var(--accent); }
+    .badge.Failed, .badge.Rolled { background: #fdeCEC; color: var(--fail); }
+    .badge.Question, .badge.Waiting { background: #e7f0fa; color: var(--question); }
+    .badge.progress { background: #fff4df; color: var(--wait); }
+    .detail { padding: 22px 24px 32px; }
+    .detail h2 {
+      margin: 0 0 8px;
+      font-size: 30px;
+      line-height: 1.25;
+    }
+    .cards {
+      display: grid;
+      grid-template-columns: 1.4fr 1.4fr 0.8fr;
+      gap: 12px;
+      margin: 16px 0 20px;
+    }
+    .card {
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 12px 14px;
+      background: #fff;
+    }
+    .card span {
+      display: block;
+      font-family: "Avenir Next", "Segoe UI", sans-serif;
+      font-size: 12px;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+    .card p { margin: 0; white-space: pre-wrap; line-height: 1.4; }
+    .numbers {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 18px;
+      margin-bottom: 18px;
+      font-family: "Avenir Next", "Segoe UI", sans-serif;
+    }
+    .numbers div strong { display: block; font-size: 20px; }
+    .numbers div span { color: var(--muted); font-size: 13px; }
+    table.calls {
+      width: 100%;
+      max-width: 560px;
+      border-collapse: collapse;
+      margin: 4px 0 8px;
+      font-family: "Avenir Next", "Segoe UI", sans-serif;
+    }
+    table.calls th, table.calls td {
+      text-align: left;
+      padding: 8px 12px 8px 0;
+      border-bottom: 1px solid var(--line);
+    }
+    table.calls th {
+      font-size: 12px;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--muted);
+      font-weight: 600;
+    }
+    table.calls td.num { font-variant-numeric: tabular-nums; }
+    table.calls tr.total td { font-weight: 700; }
+    .pipeline {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin: 4px 0 14px;
+    }
+    .step {
+      flex: 1 1 150px;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 10px 12px;
+      background: #fff;
+    }
+    .step strong {
+      display: block;
+      font-size: 15px;
+      margin-bottom: 4px;
+    }
+    .step p {
+      margin: 0;
+      color: var(--muted);
+      font-family: "Avenir Next", "Segoe UI", sans-serif;
+      font-size: 13px;
+      line-height: 1.35;
+    }
+    .step.match { border-color: #b7d7c6; background: #f4fbf7; }
+    .step.translate { border-color: #ead7b0; background: #fffaf1; }
+    .step.fail { border-color: #f0c7c7; background: #fff6f6; }
+    .step.skip { opacity: 0.7; }
+    h3 {
+      margin: 22px 0 8px;
+      font-size: 18px;
+    }
+    ol.steps { margin: 0; padding-left: 20px; }
+    ol.steps li { margin: 6px 0; line-height: 1.4; }
+    ul.plain { margin: 0; padding-left: 18px; }
+    ul.plain li { margin: 4px 0; }
+    details {
+      border-top: 1px solid var(--line);
+      padding: 10px 0;
+    }
+    summary {
+      cursor: pointer;
+      font-family: "Avenir Next", "Segoe UI", sans-serif;
+      font-weight: 600;
+    }
+    pre {
+      white-space: pre-wrap;
+      word-break: break-word;
+      background: #f7f4ee;
+      border-radius: 10px;
+      padding: 12px;
+      max-height: 420px;
+      overflow: auto;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      line-height: 1.45;
+    }
+    .note { color: var(--muted); }
+    @media (max-width: 900px) {
+      main { grid-template-columns: 1fr; }
+      .cards { grid-template-columns: 1fr; }
+      .list { max-height: 280px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Mixroom AI monitor</h1>
+    <p>Each prompt shows the planner, the language decision, and a translation only when the decision says the language is wrong. This page stays on this computer.</p>
+  </header>
+  <main>
+    <section class="list" id="list"></section>
+    <section class="detail" id="detail"></section>
+  </main>
+  <script>
+    const runs = new Map();
+    let selectedId = null;
+    let newestId = null;
+
+    const kindLabel = {
+      request_started: "You sent the prompt",
+      provider_request: "The app sent a package to the AI",
+      provider_response: "The planner wrote a reply",
+      v3_request: "The app sent the project to the Mixroom server",
+      v3_response: "The server sent a plan back",
+      language_decision: "The language decision ran",
+      reply_check: "The translation call ran",
+      app_result: "The app decided what to tell you",
+      apply_started: "The app started using the plan",
+      apply_finished: "The app finished the plan",
+    };
+
+    function lastEvent(run, kind) {
+      const events = run.events || [];
+      for (let i = events.length - 1; i >= 0; i -= 1) {
+        if (events[i].kind === kind) return events[i];
+      }
+      return null;
+    }
+
+    function fields(event) {
+      return (event && event.fields) || {};
+    }
+
+    function userText(run) {
+      return fields(lastEvent(run, "request_started")).user_text || "(empty prompt)";
+    }
+
+    function appMessage(run) {
+      const app = fields(lastEvent(run, "app_result"));
+      const apply = fields(lastEvent(run, "apply_finished"));
+      return app.message || apply.summary || "";
+    }
+
+    function errorCode(run) {
+      const app = fields(lastEvent(run, "app_result"));
+      const v3 = fields(lastEvent(run, "v3_response"));
+      const apply = fields(lastEvent(run, "apply_finished"));
+      return app.error_code || v3.error_code || apply.error_code || "";
+    }
+
+    function outcome(run) {
+      const apply = fields(lastEvent(run, "apply_finished"));
+      const status = apply.status || "";
+      if (status === "applied") return "Applied";
+      if (status === "rolled_back" || status === "rollback_incomplete") return "Rolled back";
+      if (status === "failed") return "Failed";
+      if (status === "skipped") return "Not applied";
+      if (status === "question") return "Question";
+      if (status === "waiting") return "Waiting for you";
+      const app = fields(lastEvent(run, "app_result"));
+      const decision = app.decision || "";
+      if (app.error_code || decision === "blocked" || decision === "unsupported" || decision === "stale") {
+        return "Failed";
+      }
+      if (decision === "clarify" || decision === "ask_confirmation") return "Question";
+      if (decision === "execute_now") return "Applying";
+      if (app.message) return "Reply";
+      return "In progress";
+    }
+
+    function badgeClass(label) {
+      if (label === "Rolled back") return "Rolled";
+      if (label === "Waiting for you") return "Waiting";
+      if (label === "In progress" || label === "Applying") return "progress";
+      return label;
+    }
+
+    function numberOrNull(value) {
+      if (typeof value === "number" && Number.isFinite(value)) return value;
+      if (typeof value === "string" && value.trim() !== "" && Number.isFinite(Number(value))) {
+        return Number(value);
+      }
+      return null;
+    }
+
+    function times(run) {
+      const events = run.events || [];
+      const start = numberOrNull(events[0] && events[0].mono_ms) || 0;
+      const end = numberOrNull(events.length ? events[events.length - 1].mono_ms : 0) || start;
+      const provider = fields(lastEvent(run, "provider_response"));
+      const v3 = fields(lastEvent(run, "v3_response"));
+      const app = fields(lastEvent(run, "app_result"));
+      const apply = fields(lastEvent(run, "apply_finished"));
+      return {
+        total: Math.max(0, end - start),
+        wait: numberOrNull(provider.elapsed_ms) ?? numberOrNull(v3.elapsed_ms) ?? numberOrNull(app.planner_elapsed_ms),
+        prepare: numberOrNull(app.preparation_elapsed_ms) ?? numberOrNull(app.mix_plan_ms),
+        apply: numberOrNull(apply.elapsed_ms),
+      };
+    }
+
+    function formatMs(value) {
+      if (value == null) return "—";
+      if (value < 1000) return `${Math.round(value)} ms`;
+      return `${(value / 1000).toFixed(1)} s`;
+    }
+
+    // Standard prices per 1M tokens from
+    // https://developers.openai.com/api/docs/pricing (checked 2026-10-19).
+    // A prompt over 272,000 input tokens uses the long-context rates.
+    const tokenPrices = {
+      "gpt-5.6-luna": {
+        input: 0.40,
+        cached: 0.04,
+        cacheWrite: 0.50,
+        output: 2.40,
+        longAfter: 272000,
+        longInput: 2,
+        longOutput: 1.5,
+      },
+      "gpt-6-luna": {
+        input: 0.20,
+        cached: 0.02,
+        cacheWrite: 0.25,
+        output: 1.00,
+        longAfter: 272000,
+        longInput: 2,
+        longOutput: 1.5,
+      },
+      "gpt-5.4-mini": {
+        input: 0.75,
+        cached: 0.075,
+        cacheWrite: null,
+        output: 4.50,
+      },
+    };
+
+    function pricedModel(model) {
+      const name = String(model || "").trim().toLowerCase();
+      if (name.startsWith("gpt-6-luna")) return "gpt-6-luna";
+      if (name.startsWith("gpt-5.6-luna")) return "gpt-5.6-luna";
+      if (name.startsWith("gpt-5.4-mini")) return "gpt-5.4-mini";
+      return "";
+    }
+
+    function pipelineEvents(run) {
+      return (run.events || []).filter((event) =>
+        event.kind === "provider_response" ||
+        event.kind === "language_decision" ||
+        event.kind === "reply_check"
+      );
+    }
+
+    function callTitle(event, events) {
+      if (event.kind === "language_decision") {
+        const round = numberOrNull(fields(event).round);
+        return round ? `Decision ${round}` : "Decision";
+      }
+      if (event.kind === "reply_check") return "Translation";
+      const planners = events.filter((item) => item.kind === "provider_response");
+      return planners.length > 1 && event !== planners[0] ? "Repair" : "Planner";
+    }
+
+    function verdictSentence(extra) {
+      const probabilities = extra.probabilities || {};
+      const bits = [];
+      if (typeof probabilities.same_language === "number") {
+        bits.push(`same language ${Math.round(probabilities.same_language * 100)}%`);
+      }
+      if (typeof probabilities.unsupported_has_next_step === "number") {
+        bits.push(`next step ${Math.round(probabilities.unsupported_has_next_step * 100)}%`);
+      }
+      const score = bits.join(" · ");
+      if (extra.verdict === "match") return `Matched. The reply stayed. ${score}`.trim();
+      if (extra.verdict === "translate") return `Different enough to translate once. ${score}`.trim();
+      if (extra.verdict === "unsure") return `Not sure, so the reply stayed. ${score}`.trim();
+      if (extra.verdict === "failed") return "The decision call failed, so the reply stayed.";
+      return score || "Decision recorded.";
+    }
+
+    function eventCost(event) {
+      const extra = fields(event);
+      if (event.kind === "language_decision") {
+        const parsed = usageFrom(extra.usage);
+        return parsed ? (parsed.input * 0.10) / 1000000 : null;
+      }
+      return callCost(extra.model, extra.usage);
+    }
+
+    function callCost(model, usage) {
+      const rates = tokenPrices[pricedModel(model)];
+      const parsed = usageFrom(usage);
+      if (!rates || !parsed) return null;
+      const details = usage.input_tokens_details || usage.prompt_tokens_details || {};
+      const cacheWrite = Math.min(
+        Math.max(0, numberOrNull(details.cache_write_tokens) || 0),
+        parsed.input,
+      );
+      const cached = Math.min(parsed.cached, Math.max(0, parsed.input - cacheWrite));
+      const uncached = Math.max(0, parsed.input - cached - cacheWrite);
+      const long = Boolean(rates.longAfter) && parsed.input > rates.longAfter;
+      const inputScale = long ? rates.longInput : 1;
+      const outputScale = long ? rates.longOutput : 1;
+      const writeRate = rates.cacheWrite == null ? rates.input : rates.cacheWrite;
+      return (
+        (uncached * rates.input * inputScale) +
+        (cached * rates.cached * inputScale) +
+        (cacheWrite * writeRate * inputScale) +
+        (parsed.output * rates.output * outputScale)
+      ) / 1000000;
+    }
+
+    function formatUsd(value) {
+      if (value == null) return "—";
+      if (value === 0) return "$0";
+      if (value >= 0.01) return `$${value.toFixed(4)}`;
+      return `$${value.toFixed(6)}`;
+    }
+
+    function addNumbers(left, right) {
+      if (left == null && right == null) return null;
+      return (left || 0) + (right || 0);
+    }
+
+    function tokens(run) {
+      const provider = fields(lastEvent(run, "provider_response"));
+      const app = fields(lastEvent(run, "app_result"));
+      return usageFrom(provider.usage || app.usage);
+    }
+
+    function usageFrom(usage) {
+      if (!usage || typeof usage !== "object") return null;
+      const input = numberOrNull(usage.input_tokens ?? usage.prompt_tokens);
+      const output = numberOrNull(usage.output_tokens ?? usage.completion_tokens);
+      if (input == null && output == null) return null;
+      const details = usage.input_tokens_details || usage.prompt_tokens_details || {};
+      const cached = numberOrNull(details.cached_tokens ?? usage.cached_tokens) || 0;
+      return {
+        input: input || 0,
+        output: output || 0,
+        cached,
+        total: (input || 0) + (output || 0),
+      };
+    }
+
+    function systemPrompt(run) {
+      const plannerPrompt = fields(lastEvent(run, "provider_response")).system_prompt;
+      if (typeof plannerPrompt === "string" && plannerPrompt.trim()) return plannerPrompt;
+      const events = run.events || [];
+      for (let i = events.length - 1; i >= 0; i -= 1) {
+        if (events[i].kind === "reply_check") continue;
+        const prompt = fields(events[i]).system_prompt;
+        if (typeof prompt === "string" && prompt.trim()) return prompt;
+      }
+      const note = fields(lastEvent(run, "v3_request")).system_prompt_note
+        || fields(lastEvent(run, "provider_request")).system_prompt_note;
+      return note || "";
+    }
+
+    function packageBody(run) {
+      const events = run.events || [];
+      for (let i = events.length - 1; i >= 0; i -= 1) {
+        const pack = fields(events[i]).package;
+        if (pack) return pack;
+      }
+      return null;
+    }
+
+    function rawResponse(run) {
+      return fields(lastEvent(run, "provider_response")).raw
+        || fields(lastEvent(run, "v3_response")).raw
+        || null;
+    }
+
+    function planObject(run) {
+      const app = fields(lastEvent(run, "app_result"));
+      if (app.plan && typeof app.plan === "object") return app.plan;
+      const raw = rawResponse(run);
+      if (raw && typeof raw === "object" && raw.plan) return raw.plan;
+      const started = fields(lastEvent(run, "apply_started"));
+      if (started.plan && typeof started.plan === "object") return started.plan;
+      return null;
+    }
+
+    function describeCommand(command) {
+      const type = command.type || "change";
+      const args = command.arguments || command.data || {};
+      const bits = [];
+      if (args && typeof args === "object") {
+        for (const [key, value] of Object.entries(args)) {
+          if (bits.length >= 3) break;
+          if (value == null || typeof value === "object") continue;
+          bits.push(`${key}: ${value}`);
+        }
+      }
+      return bits.length ? `${type} (${bits.join(", ")})` : type;
+    }
+
+    function commandLines(run) {
+      const plan = planObject(run);
+      const commands = plan && Array.isArray(plan.commands) ? plan.commands : [];
+      if (commands.length) return commands.map(describeCommand);
+      const app = fields(lastEvent(run, "app_result"));
+      const mix = Array.isArray(app.mix_actions) ? app.mix_actions : [];
+      const assistant = Array.isArray(app.assistant_actions) ? app.assistant_actions : [];
+      return [...mix, ...assistant].map(describeCommand);
+    }
+
+    function changeLines(run) {
+      const apply = fields(lastEvent(run, "apply_finished"));
+      if (Array.isArray(apply.details) && apply.details.length) {
+        return apply.details.map((line) => String(line));
+      }
+      if (apply.summary) return [String(apply.summary)];
+      const lines = commandLines(run);
+      return lines;
+    }
+
+    function hasText(value) {
+      return typeof value === "string" && value.trim() !== "";
+    }
+
+    function decisionParts(extra) {
+      const request = extra.decision_request && typeof extra.decision_request === "object"
+        ? extra.decision_request
+        : null;
+      const response = extra.decision_response && typeof extra.decision_response === "object"
+        ? extra.decision_response
+        : null;
+      let userPrompt = request && hasText(request.user_prompt) ? request.user_prompt.trim() : "";
+      let customerReply = request && hasText(request.customer_reply) ? request.customer_reply.trim() : "";
+      let options = request && Array.isArray(request.question_options)
+        ? request.question_options.filter((item) => hasText(item))
+        : [];
+      if (!userPrompt && hasText(extra.input_excerpt)) {
+        const excerpt = extra.input_excerpt;
+        const marker = "CUSTOMER_REPLY_JSON:\n";
+        if (excerpt.startsWith("USER_PROMPT:\n") && excerpt.includes(marker)) {
+          userPrompt = excerpt.slice("USER_PROMPT:\n".length, excerpt.indexOf(marker)).trim();
+          try {
+            const reply = JSON.parse(excerpt.slice(excerpt.indexOf(marker) + marker.length));
+            if (reply && hasText(reply.user_message)) customerReply = reply.user_message.trim();
+            if (reply && Array.isArray(reply.question_options)) {
+              options = reply.question_options.filter((item) => hasText(item));
+            }
+          } catch (error) {
+            customerReply = "";
+          }
+        }
+      }
+      const questions = request && Array.isArray(request.questions)
+        ? request.questions.filter((item) => item && (hasText(item.instructions) || hasText(item.name)))
+        : [];
+      const answers = response && Array.isArray(response.answers)
+        ? response.answers.filter((item) => item && (item.probability != null || hasText(item.type)))
+        : [];
+      return { userPrompt, customerReply, options, questions, answers };
+    }
+
+    function pretty(value) {
+      if (value == null || value === "") return "Nothing was recorded for this part.";
+      if (typeof value === "string") return value;
+      try {
+        return JSON.stringify(value, null, 2);
+      } catch (error) {
+        return String(value);
+      }
+    }
+
+    function escapeHtml(value) {
+      return String(value)
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;");
+    }
+
+    function shortTime(run) {
+      const first = (run.events || [])[0];
+      if (!first || !first.at) return "";
+      const date = new Date(first.at);
+      if (Number.isNaN(date.getTime())) return "";
+      return date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" });
+    }
+
+    function renderList() {
+      const list = document.getElementById("list");
+      const items = [...runs.values()].sort((a, b) => {
+        const aSeq = a.events.length ? a.events[a.events.length - 1].seq : 0;
+        const bSeq = b.events.length ? b.events[b.events.length - 1].seq : 0;
+        return bSeq - aSeq;
+      });
+      if (!items.length) {
+        list.innerHTML = `<div class="empty">Waiting for a prompt. Start Mixroom with the monitor turned on, then type in the chat.</div>`;
+        return;
+      }
+      list.innerHTML = items.map((run) => {
+        const label = outcome(run);
+        const text = userText(run).replace(/\s+/g, " ");
+        const clipped = text.length > 90 ? `${text.slice(0, 90)}…` : text;
+        return `<button class="run${run.run_id === selectedId ? " selected" : ""}" data-id="${escapeHtml(run.run_id)}">
+          <strong>${escapeHtml(clipped)}</strong>
+          <div class="meta"><span class="badge ${badgeClass(label)}">${escapeHtml(label)}</span><span>${escapeHtml(shortTime(run))}</span></div>
+        </button>`;
+      }).join("");
+      list.querySelectorAll("button.run").forEach((button) => {
+        button.addEventListener("click", () => {
+          selectedId = button.dataset.id;
+          render();
+        });
+      });
+    }
+
+    function renderDetail() {
+      const detail = document.getElementById("detail");
+      const run = selectedId ? runs.get(selectedId) : null;
+      if (!run) {
+        detail.innerHTML = `<div class="empty">Send a prompt in Mixroom. The newest one will open here.</div>`;
+        return;
+      }
+      const label = outcome(run);
+      const message = appMessage(run) || "The app has not answered yet.";
+      const reason = errorCode(run);
+      const clock = times(run);
+      const usage = tokens(run);
+      const calls = pipelineEvents(run);
+      const callRows = calls.map((event) => {
+        const extra = fields(event);
+        const title = callTitle(event, calls);
+        const detail = event.kind === "language_decision"
+          ? verdictSentence(extra)
+          : (event.kind === "reply_check" && extra.result && extra.result.user_message
+            ? `New sentence: ${extra.result.user_message}`
+            : (extra.model || ""));
+        return { event, title, detail, ms: numberOrNull(extra.elapsed_ms), cost: eventCost(event) };
+      });
+      const bothMs = callRows.reduce((sum, row) => addNumbers(sum, row.ms), null);
+      const bothCost = callRows.reduce((sum, row) => addNumbers(sum, row.cost), null);
+      const pricedName = callRows.map((row) => pricedModel(fields(row.event).model)).find(Boolean) || "";
+      const prompt = systemPrompt(run);
+      const promptIsNote = prompt.startsWith("The Mixroom server");
+      const replyCheckFields = fields(lastEvent(run, "reply_check"));
+      const replyCheckPrompt = typeof replyCheckFields.system_prompt === "string"
+        ? replyCheckFields.system_prompt
+        : "";
+      const replyCheckUsage = usageFrom(replyCheckFields.usage);
+      const replyCheckResult = replyCheckFields.result && typeof replyCheckFields.result === "object"
+        ? replyCheckFields.result
+        : null;
+      const replyCheckDraft = replyCheckFields.draft && typeof replyCheckFields.draft === "object"
+        ? replyCheckFields.draft
+        : null;
+      const replyCheckSummary = replyCheckResult
+        ? (replyCheckResult.satisfied === true
+          ? "The check kept the draft."
+          : `The check rewrote it as ${replyCheckResult.outcome || "a new reply"}.`)
+        : (replyCheckPrompt ? "The reply check ran." : "");
+      const commands = commandLines(run);
+      const changes = changeLines(run);
+      const steps = (run.events || []).map((event) => {
+        const extra = fields(event);
+        let sentence = kindLabel[event.kind] || event.kind;
+        if (event.kind === "apply_finished" && extra.summary) {
+          sentence += `: ${extra.summary}`;
+        }
+        if (event.kind === "app_result" && extra.decision) {
+          sentence += ` (${extra.decision})`;
+        }
+        if (event.kind === "reply_check" && extra.result && typeof extra.result === "object") {
+          sentence += extra.result.user_message
+            ? `: wrote “${extra.result.user_message}”`
+            : ": the translation did not return a sentence";
+        }
+        if (event.kind === "language_decision") {
+          sentence += `: ${verdictSentence(extra)}`;
+        }
+        const elapsed = numberOrNull(extra.elapsed_ms);
+        const stamp = elapsed == null ? "" : ` · ${formatMs(elapsed)}`;
+        return `<li>${escapeHtml(sentence)}${escapeHtml(stamp)}</li>`;
+      }).join("");
+      detail.innerHTML = `
+        <h2>${escapeHtml(userText(run))}</h2>
+        <div class="cards">
+          <div class="card"><span>App told you</span><p>${escapeHtml(message)}</p></div>
+          <div class="card"><span>Result</span><p>${escapeHtml(label)}</p>${reason ? `<p class="note">Real reason: ${escapeHtml(reason)}</p>` : ""}</div>
+          <div class="card"><span>Clock</span><p>${escapeHtml(formatMs(clock.total))} from send to last step</p></div>
+        </div>
+        <div class="pipeline">
+          ${callRows.length ? callRows.map((row) => {
+            const verdict = fields(row.event).verdict || "";
+            const tone = verdict === "match" ? "match" : verdict === "translate" ? "translate" : verdict === "failed" ? "fail" : "";
+            return `<div class="step ${tone}"><strong>${escapeHtml(row.title)}</strong><p>${escapeHtml(row.detail || formatMs(row.ms))}</p></div>`;
+          }).join("") : `<div class="step skip"><strong>No model calls yet</strong><p>The local planner has not reported a call.</p></div>`}
+        </div>
+        <table class="calls">
+          <thead><tr><th>Call</th><th>Time</th><th>Cost</th></tr></thead>
+          <tbody>
+            ${callRows.map((row) => `<tr><td>${escapeHtml(row.title)}</td><td class="num">${escapeHtml(formatMs(row.ms))}</td><td class="num">${escapeHtml(formatUsd(row.cost))}</td></tr>`).join("")}
+            <tr class="total"><td>Together</td><td class="num">${escapeHtml(formatMs(bothMs))}</td><td class="num">${escapeHtml(formatUsd(bothCost))}</td></tr>
+          </tbody>
+        </table>
+        <p class="note">Planner and translation costs use the model’s listed price. A decision call is input tokens only, at $0.10 per million. A match of 80% or more keeps the reply. 20% or less allows one translation.</p>
+        <div class="numbers">
+          <div><strong>${escapeHtml(formatMs(clock.prepare))}</strong><span>Preparing the plan</span></div>
+          <div><strong>${escapeHtml(formatMs(clock.apply))}</strong><span>Applying it</span></div>
+          ${usage ? `<div><strong>${escapeHtml(String(usage.total))}</strong><span>Planner tokens · in ${usage.input}, out ${usage.output}, cached ${usage.cached}</span></div>` : ""}
+          ${callRows.some((row) => row.event.kind === "language_decision") ? `<div><strong>${callRows.filter((row) => row.event.kind === "language_decision").length}</strong><span>Language decisions, maximum 2</span></div>` : ""}
+          ${callRows.some((row) => row.event.kind === "reply_check") ? `<div><strong>1</strong><span>Translation call</span></div>` : ""}
+        </div>
+        <h3>Steps</h3>
+        <ol class="steps">${steps}</ol>
+        ${callRows.some((row) => row.event.kind === "language_decision") ? `<h3>Decision API</h3>` : ""}
+        ${callRows.filter((row) => row.event.kind === "language_decision").map((row) => {
+          const extra = fields(row.event);
+          const parts = decisionParts(extra);
+          const sent = [
+            hasText(parts.userPrompt) ? `<p><strong>User prompt</strong><br>${escapeHtml(parts.userPrompt)}</p>` : "",
+            hasText(parts.customerReply) ? `<p><strong>Draft reply</strong><br>${escapeHtml(parts.customerReply)}</p>` : "",
+            parts.options.length ? `<p><strong>Options</strong><br>${escapeHtml(parts.options.join(" · "))}</p>` : "",
+            parts.questions.length ? `<p><strong>Questions sent</strong></p><ul class="plain">${parts.questions.map((question) => `<li>${escapeHtml(question.instructions || question.name)}</li>`).join("")}</ul>` : "",
+          ].join("");
+          const received = parts.answers.length
+            ? `<ul class="plain">${parts.answers.map((answer) => {
+                const percent = typeof answer.probability === "number" ? `${Math.round(answer.probability * 100)}%` : "";
+                return `<li>${escapeHtml(answer.name || answer.type || "answer")}${percent ? `: ${escapeHtml(percent)}` : ""}</li>`;
+              }).join("")}</ul>`
+            : `<p>${escapeHtml(verdictSentence(extra))}</p>`;
+          return `<div class="card" style="margin-bottom:12px"><span>${escapeHtml(row.title)} · sent</span>${sent || `<p class="note">No decision input was recorded.</p>`}<span>Answer</span><p>${escapeHtml(verdictSentence(extra))}</p>${received}</div>`;
+        }).join("")}
+        ${hasText(replyCheckDraft && replyCheckDraft.user_message) || hasText(replyCheckResult && replyCheckResult.user_message) ? `<h3>Translation</h3>${hasText(replyCheckDraft && replyCheckDraft.user_message) ? `<p><strong>Before</strong><br>${escapeHtml(String(replyCheckDraft.user_message))}</p>` : ""}${hasText(replyCheckResult && replyCheckResult.user_message) ? `<p><strong>After</strong><br>${escapeHtml(String(replyCheckResult.user_message))}</p>` : ""}` : ""}
+        ${commands.length ? `<h3>Plan</h3><ul class="plain">${commands.map((line) => `<li>${escapeHtml(line)}</li>`).join("")}</ul>` : ""}
+        ${changes.length ? `<h3>What the app changed</h3><ul class="plain">${changes.map((line) => `<li>${escapeHtml(line)}</li>`).join("")}</ul>` : ""}
+        ${hasText(prompt) && !promptIsNote ? `<details><summary>Planner instructions</summary><pre>${escapeHtml(prompt)}</pre></details>` : ""}
+        ${packageBody(run) ? `<details><summary>Project snapshot</summary><p class="note">This is the project sent with the request. It is not text you typed.</p><pre>${escapeHtml(pretty(packageBody(run)))}</pre></details>` : ""}
+        ${rawResponse(run) ? `<details><summary>Raw planner response</summary><pre>${escapeHtml(pretty(rawResponse(run)))}</pre></details>` : ""}
+      `;
+    }
+
+    function render() {
+      renderList();
+      renderDetail();
+    }
+
+    function mergeRun(event) {
+      const id = event.run_id;
+      let run = runs.get(id);
+      if (!run) {
+        run = { run_id: id, events: [] };
+        runs.set(id, run);
+      }
+      if (run.events.some((item) => item.seq === event.seq)) return;
+      run.events.push(event);
+      run.events.sort((a, b) => a.seq - b.seq);
+      newestId = id;
+      if (!selectedId) selectedId = id;
+    }
+
+    async function loadHistory() {
+      const response = await fetch("/api/runs");
+      const payload = await response.json();
+      for (const run of payload.runs || []) {
+        for (const event of run.events || []) mergeRun(event);
+      }
+      if (newestId) selectedId = newestId;
+      render();
+      return payload.seq || 0;
+    }
+
+    function listen(after) {
+      const source = new EventSource(`/events?after=${after}`);
+      source.onmessage = (message) => {
+        const event = JSON.parse(message.data);
+        const followNewest = selectedId === newestId || selectedId == null;
+        mergeRun(event);
+        if (followNewest) selectedId = event.run_id;
+        render();
+      };
+      source.onerror = () => {
+        source.close();
+        setTimeout(() => listen(after), 1500);
+      };
+    }
+
+    loadHistory().then((seq) => listen(seq)).catch(() => {
+      document.getElementById("detail").innerHTML = `<div class="empty">The monitor page could not read saved requests.</div>`;
+    });
+  </script>
+</body>
+</html>

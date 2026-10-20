@@ -147,9 +147,11 @@ class _Provider:
     ) -> None:
         self.request_body: dict | None = None
         self.timeout_seconds: int | None = None
+        self.timeouts: list[int] = []
         self.forward_error = forward_error
         self.response_bodies = copy.deepcopy(response_bodies or [])
         self.forward_calls = 0
+        self.decision_calls = 0
 
     def forward_request(
         self,
@@ -161,6 +163,7 @@ class _Provider:
         self.forward_calls += 1
         self.request_body = copy.deepcopy(request_body)
         self.timeout_seconds = timeout_seconds
+        self.timeouts.append(timeout_seconds)
         if self.forward_error is not None:
             raise self.forward_error
         if self.response_bodies:
@@ -195,6 +198,35 @@ class _Provider:
             "headers": {"Content-Type": "application/json"},
             "body": json.dumps(response_body),
             "observability": {"provider_roundtrip_ms": 123},
+        }
+
+    def forward_decision(
+        self,
+        *,
+        api_key: str,
+        request_body: dict,
+        timeout_seconds: int,
+    ) -> dict:
+        self.decision_calls += 1
+        return {
+            "statusCode": 200,
+            "headers": {"Content-Type": "application/json"},
+            "body": json.dumps(
+                {
+                    "answers": [
+                        {
+                            "type": "predicate",
+                            "name": "same_language",
+                            "probability": 0.95,
+                        }
+                    ],
+                    "usage": {
+                        "input_tokens": 0,
+                        "output_tokens": 0,
+                        "total_tokens": 0,
+                    },
+                }
+            ),
         }
 
 
@@ -628,7 +660,7 @@ class V3RestAdapterTests(unittest.TestCase):
         )
 
         self.assertEqual(result["statusCode"], 200)
-        self.assertEqual(provider.timeout_seconds, 105)
+        self.assertEqual(provider.timeouts[0], 105)
         self.assertEqual(len(usage.reserve_calls), 1)
         self.assertEqual(len(usage.finalize_calls), 1)
         self.assertEqual(usage.release_calls, [])

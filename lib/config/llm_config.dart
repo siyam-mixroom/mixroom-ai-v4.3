@@ -109,6 +109,14 @@ class LlmConfig {
         'https://5px4k98xz2.execute-api.ap-northeast-2.amazonaws.com/prod',
   );
 
+  /// Debug-only. Release and profile builds ignore this and keep the AWS URL.
+  static const bool aiV3LocalPlanner = bool.fromEnvironment(
+    'AI_V3_LOCAL_PLANNER',
+    defaultValue: false,
+  );
+
+  static const String localPlannerBaseUrl = 'http://127.0.0.1:8766';
+
   static const int _aiV3LongRequestTimeoutSeconds = 130;
 
   static const bool disableProxyInDebug = bool.fromEnvironment(
@@ -143,13 +151,45 @@ class LlmConfig {
 
   static bool get effectiveAiV3Enabled => effectiveAiV3ProxyEnabled;
 
-  static AiV3RequestRoute get effectiveAiV3RequestRoute =>
-      resolveAiV3RequestRoute(
-        standardApiBaseUrl: effectiveProxyApiBaseUrl,
-        standardTimeoutSeconds: aiV3RequestTimeoutSeconds,
-        longPathEnabled: aiV3LongPathEnabled,
-        longApiBaseUrl: aiV3LongApiBaseUrl,
+  static bool get useLocalPlanner => localPlannerSelected(
+    debugMode: kDebugMode,
+    localPlannerRequested: aiV3LocalPlanner,
+  );
+
+  static bool localPlannerSelected({
+    required bool debugMode,
+    required bool localPlannerRequested,
+  }) => debugMode && localPlannerRequested;
+
+  static String selectLongApiBaseUrl({
+    required bool debugMode,
+    required bool localPlannerRequested,
+    required String configuredLongApiBaseUrl,
+  }) {
+    if (localPlannerSelected(
+      debugMode: debugMode,
+      localPlannerRequested: localPlannerRequested,
+    )) {
+      return localPlannerBaseUrl;
+    }
+    return configuredLongApiBaseUrl;
+  }
+
+  static AiV3RequestRoute get effectiveAiV3RequestRoute {
+    if (useLocalPlanner) {
+      return const AiV3RequestRoute(
+        proxyApiBaseUrl: localPlannerBaseUrl,
+        requestTimeoutSeconds: _aiV3LongRequestTimeoutSeconds,
+        usesLongPath: true,
       );
+    }
+    return resolveAiV3RequestRoute(
+      standardApiBaseUrl: effectiveProxyApiBaseUrl,
+      standardTimeoutSeconds: aiV3RequestTimeoutSeconds,
+      longPathEnabled: aiV3LongPathEnabled,
+      longApiBaseUrl: aiV3LongApiBaseUrl,
+    );
+  }
 
   static AiV3RequestRoute resolveAiV3RequestRoute({
     required String standardApiBaseUrl,
@@ -160,10 +200,11 @@ class LlmConfig {
   }) {
     final normalizedStandardUrl = standardApiBaseUrl.trim();
     final rawLongUrl = longApiBaseUrl.trim();
-    final normalizedLongUrl = _isValidLongApiBaseUrl(
-      rawLongUrl,
-      allowInsecureLoopback: allowInsecureLoopback,
-    )
+    final normalizedLongUrl =
+        _isValidLongApiBaseUrl(
+          rawLongUrl,
+          allowInsecureLoopback: allowInsecureLoopback,
+        )
         ? _normalizeProxyApiBaseUrl(rawLongUrl)
         : '';
     final useLongPath =

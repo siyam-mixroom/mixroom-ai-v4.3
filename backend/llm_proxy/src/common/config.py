@@ -28,6 +28,9 @@ AI_RUNTIME_DEFAULT_MODEL = os.environ.get(
     os.environ.get("LLM_MODEL", os.environ.get("OPENAI_MODEL", "gpt-4.1-mini")),
 ).strip() or "gpt-4.1-mini"
 AI_V3_MODEL = os.environ.get("AI_V3_MODEL", "gpt-5.6-luna").strip() or "gpt-5.6-luna"
+AI_V3_DECISION_MODEL = (
+    os.environ.get("AI_V3_DECISION_MODEL", "gpt-6-luna").strip() or "gpt-6-luna"
+)
 AI_V3_REASONING_EFFORT = (
     os.environ.get("AI_V3_REASONING_EFFORT", "low").strip().lower() or "low"
 )

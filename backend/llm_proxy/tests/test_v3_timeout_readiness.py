@@ -46,7 +46,21 @@ class TimeoutReadinessTests(unittest.TestCase):
                     def __init__(self, **kwargs):
                         self.attempt_count = 0
                         self.timeout_seconds = []
-                    def forward_request(self, *, timeout_seconds, **kwargs):
+                    def forward_request(self, *, timeout_seconds, request_body=None, **kwargs):
+                        tools = (request_body or {}).get('tools') or []
+                        if tools and tools[0].get('name') == 'submit_reply_check':
+                            return {'statusCode': 200, 'body': json.dumps({
+                                'output': [{
+                                    'type': 'function_call',
+                                    'name': 'submit_reply_check',
+                                    'arguments': json.dumps({
+                                        'satisfied': True,
+                                        'outcome': 'plan',
+                                        'user_message': valid['user_message'],
+                                        'question_options': [],
+                                    }),
+                                }],
+                            })}
                         self.timeout_seconds.append(timeout_seconds)
                         duration = durations[self.attempt_count]
                         self.attempt_count += 1
@@ -71,7 +85,9 @@ class TimeoutReadinessTests(unittest.TestCase):
                 self.assertEqual(backend.usage.finalize_count, int(status == 200))
                 self.assertEqual(backend.usage.release_count, int(status != 200))
                 self.assertLessEqual(clock[0] - 1000, 105)
-                self.assertLessEqual(measurement['provider_attempt_count'], 2)
+                self.assertLessEqual(
+                    measurement['provider_attempt_count'], 2 + int(status == 200)
+                )
         self.assertEqual(bridge.api_responses._V3_ABSOLUTE_MAX_PROVIDER_TIMEOUT_SECONDS, 105)
 
     def test_lambda_margin_still_applies(self):

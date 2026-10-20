@@ -66,6 +66,11 @@ BOOLEAN_FIELDS = (
     "semantic_repair_attempted",
     "semantic_repair_succeeded",
     "semantic_repair_skipped_deadline",
+    "v3_reply_validator_attempted",
+    "v3_reply_validator_satisfied",
+    "v3_reply_validator_applied",
+    "v3_reply_validator_rejected",
+    "v3_reply_validator_skipped_deadline",
 )
 BACKEND_ALLOWED_FIELDS = frozenset(
     {

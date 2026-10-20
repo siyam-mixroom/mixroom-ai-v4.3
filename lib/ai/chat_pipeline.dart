@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart' show debugPrint, kDebugMode;
 
 import 'ai_debug.dart';
 import 'ai_file_metadata.dart';
+import 'local_ai_monitor.dart';
 import 'v3/ai_v3_context.dart';
 import 'v3/ai_v3_contract.dart';
 import 'v3/ai_v3_planner_service.dart';
@@ -648,8 +649,32 @@ class ChatPipeline {
     //   return ChatPipelineResult.message(msg);
     // }
 
+    LocalAiMonitor.beginRun(
+      userText: userText,
+      promptTraceId: promptTraceId,
+    );
     onThinkingChanged?.call(true);
     try {
+      ChatPipelineResult report(ChatPipelineResult result) {
+        LocalAiMonitor.pipelineResult(
+          message: result.message,
+          meta: result.meta,
+          handoff: result.aiV3Handoff,
+          mixActions: result.mixing?.actions
+              .map((action) => action.toJson())
+              .toList(growable: false),
+          assistantActions: result.assistantActions
+              .map(
+                (action) => <String, dynamic>{
+                  'type': action.type,
+                  'data': action.data,
+                },
+              )
+              .toList(growable: false),
+        );
+        return result;
+      }
+
       int projectStatsMs = 0;
       int mixModelHeuristicMs = 0;
       int? mixModelOnnxMs;
@@ -739,10 +764,15 @@ class ChatPipeline {
           projectId: projectId,
           bypassLearnedMagnitudes: bypassLearnedMagnitudes,
         );
-        return ChatPipelineResult.v3(
-          result.message,
-          result.aiV3Handoff,
-          meta: _mergeObservabilityMeta(result.meta, projectBuildObservability),
+        return report(
+          ChatPipelineResult.v3(
+            result.message,
+            result.aiV3Handoff,
+            meta: _mergeObservabilityMeta(
+              result.meta,
+              projectBuildObservability,
+            ),
+          ),
         );
       }
 
@@ -800,9 +830,11 @@ class ChatPipeline {
         final msg = llmRes.text!.trim();
         _push('user', userText);
         _push('assistant', msg);
-        return ChatPipelineResult.message(
-          msg,
-          meta: finalizeMeta(llmMeta, toolName: llmRes.toolName),
+        return report(
+          ChatPipelineResult.message(
+            msg,
+            meta: finalizeMeta(llmMeta, toolName: llmRes.toolName),
+          ),
         );
       }
 
@@ -872,15 +904,17 @@ class ChatPipeline {
             conversationAssistantText.trim().isNotEmpty) {
           _push('assistant', conversationAssistantText);
         }
-        return ChatPipelineResult.message(
-          msg,
-          meta: finalizeMeta(<String, dynamic>{
-            ...llmMeta,
-            'daw_actions': calls.length == 1
-                ? calls.first
-                : <String, dynamic>{'calls': calls},
-          }, toolName: llmRes.toolName),
-          assistantActions: assistantActions,
+        return report(
+          ChatPipelineResult.message(
+            msg,
+            meta: finalizeMeta(<String, dynamic>{
+              ...llmMeta,
+              'daw_actions': calls.length == 1
+                  ? calls.first
+                  : <String, dynamic>{'calls': calls},
+            }, toolName: llmRes.toolName),
+            assistantActions: assistantActions,
+          ),
         );
       }
 
@@ -895,9 +929,11 @@ class ChatPipeline {
 
         _push('user', userText);
         _push('assistant', msg);
-        return ChatPipelineResult.message(
-          msg,
-          meta: finalizeMeta(llmMeta, toolName: llmRes.toolName),
+        return report(
+          ChatPipelineResult.message(
+            msg,
+            meta: finalizeMeta(llmMeta, toolName: llmRes.toolName),
+          ),
         );
       }
 
@@ -1180,9 +1216,11 @@ class ChatPipeline {
 
         aiDebugLog('pipeline', 'no-op result');
         _push('assistant', msg);
-        return ChatPipelineResult.message(
-          msg,
-          meta: finalizeMeta(modelMeta, toolName: llmRes.toolName),
+        return report(
+          ChatPipelineResult.message(
+            msg,
+            meta: finalizeMeta(modelMeta, toolName: llmRes.toolName),
+          ),
         );
       }
 
@@ -1208,10 +1246,12 @@ class ChatPipeline {
           'execute result actions=${mergedMix.actions.length}',
         );
         _push('assistant', msg);
-        return ChatPipelineResult.mix(
-          mergedMix,
-          msg,
-          meta: finalizeMeta(modelMeta, toolName: llmRes.toolName),
+        return report(
+          ChatPipelineResult.mix(
+            mergedMix,
+            msg,
+            meta: finalizeMeta(modelMeta, toolName: llmRes.toolName),
+          ),
         );
       }
 
@@ -1226,10 +1266,12 @@ class ChatPipeline {
           'auto-apply proposal actions=${mergedMix.actions.length}',
         );
         _push('assistant', msg);
-        return ChatPipelineResult.mix(
-          mergedMix,
-          msg,
-          meta: finalizeMeta(modelMeta, toolName: llmRes.toolName),
+        return report(
+          ChatPipelineResult.mix(
+            mergedMix,
+            msg,
+            meta: finalizeMeta(modelMeta, toolName: llmRes.toolName),
+          ),
         );
       }
 
@@ -1247,10 +1289,19 @@ class ChatPipeline {
         'proposal result actions=${mergedMix.actions.length}',
       );
       _push('assistant', msg);
-      return ChatPipelineResult.message(
-        msg,
-        meta: finalizeMeta(modelMeta, toolName: llmRes.toolName),
+      return report(
+        ChatPipelineResult.message(
+          msg,
+          meta: finalizeMeta(modelMeta, toolName: llmRes.toolName),
+        ),
       );
+    } catch (error) {
+      LocalAiMonitor.pipelineResult(
+        message: '',
+        errorCode: 'pipeline_exception',
+        errorType: error.runtimeType.toString(),
+      );
+      rethrow;
     } finally {
       onThinkingChanged?.call(false);
     }

@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart' show debugPrint, kDebugMode;
 import 'package:http/http.dart' as http;
 
+import '../local_ai_monitor.dart';
 import 'ai_v3_context.dart';
 import 'ai_v3_contract.dart';
 import 'ai_v3_resources.dart';
@@ -190,6 +191,10 @@ class AiV3PlannerService implements AiV3Planner {
   }) async {
     requireCurrent?.call();
     if (proxyApiBaseUrl.trim().isEmpty || authTokenProvider == null) {
+      LocalAiMonitor.event('v3_response', <String, Object?>{
+        'elapsed_ms': 0,
+        'error_code': 'v3_proxy_configuration_missing',
+      });
       _emitDiagnostic(
         AiV3PlannerDiagnostic(
           stage: 'configuration',
@@ -214,6 +219,13 @@ class AiV3PlannerService implements AiV3Planner {
     );
     final encodedBody = jsonEncode(body);
     final requestBodyBytes = utf8.encode(encodedBody).length;
+    LocalAiMonitor.event('v3_request', <String, Object?>{
+      'route': 'v3_proxy',
+      'system_prompt_note':
+          'The Mixroom server adds the system prompt. It is not in this package.',
+      'package': body,
+      'request_body_bytes': requestBodyBytes,
+    });
     final coreContextBytes = utf8
         .encode(jsonEncode(body['core_context']))
         .length;
@@ -251,6 +263,11 @@ class AiV3PlannerService implements AiV3Planner {
     );
     if (requestBodyBytes > maximumRequestBytes ||
         coreContextBytes > maximumCoreContextBytes) {
+      LocalAiMonitor.event('v3_response', <String, Object?>{
+        'elapsed_ms': 0,
+        'error_code': 'v3_context_request_limit',
+        'request_body_bytes': requestBodyBytes,
+      });
       _emitDiagnostic(
         AiV3PlannerDiagnostic(
           stage: 'request_preflight',
@@ -269,6 +286,7 @@ class AiV3PlannerService implements AiV3Planner {
     final lifecycle = requestLifecycle?.call();
     final stopwatch = Stopwatch()..start();
     var requestStage = 'auth';
+    var monitorResponseSent = false;
     try {
       final response = await _postProxy(
         encodedBody,
@@ -285,6 +303,18 @@ class AiV3PlannerService implements AiV3Planner {
         },
       );
       stopwatch.stop();
+      Object? rawResponse;
+      try {
+        rawResponse = jsonDecode(response.body);
+      } catch (_) {
+        rawResponse = response.body;
+      }
+      LocalAiMonitor.event('v3_response', <String, Object?>{
+        'http_status': response.statusCode,
+        'elapsed_ms': stopwatch.elapsedMilliseconds,
+        'raw': rawResponse,
+      });
+      monitorResponseSent = true;
       _emitDiagnostic(
         AiV3PlannerDiagnostic(
           stage: 'response_received',
@@ -377,6 +407,12 @@ class AiV3PlannerService implements AiV3Planner {
       );
     } on TimeoutException {
       stopwatch.stop();
+      if (!monitorResponseSent) {
+        LocalAiMonitor.event('v3_response', <String, Object?>{
+          'elapsed_ms': stopwatch.elapsedMilliseconds,
+          'error_code': 'v3_planner_timeout',
+        });
+      }
       _emitDiagnostic(
         AiV3PlannerDiagnostic(
           stage: requestStage,
@@ -400,6 +436,12 @@ class AiV3PlannerService implements AiV3Planner {
       });
     } on AiV3PlannerException catch (error) {
       stopwatch.stop();
+      if (!monitorResponseSent) {
+        LocalAiMonitor.event('v3_response', <String, Object?>{
+          'elapsed_ms': stopwatch.elapsedMilliseconds,
+          'error_code': error.code,
+        });
+      }
       _emitDiagnostic(
         AiV3PlannerDiagnostic(
           stage: requestStage,
@@ -424,6 +466,13 @@ class AiV3PlannerService implements AiV3Planner {
       });
     } catch (error) {
       stopwatch.stop();
+      if (!monitorResponseSent) {
+        LocalAiMonitor.event('v3_response', <String, Object?>{
+          'elapsed_ms': stopwatch.elapsedMilliseconds,
+          'error_code': 'v3_planner_transport_error',
+          'error_type': error.runtimeType.toString(),
+        });
+      }
       _emitDiagnostic(
         AiV3PlannerDiagnostic(
           stage: requestStage,

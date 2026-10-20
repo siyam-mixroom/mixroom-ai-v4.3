@@ -41,6 +41,7 @@ _ALLOWED_MODEL_OVERRIDES = frozenset(
         "gpt-5.4-mini",
         "gpt-5.4-nano",
         "gpt-5.6-luna",
+        "gpt-6-luna",
     }
 )
 _ALLOWED_REASONING_EFFORT_OVERRIDES = frozenset(

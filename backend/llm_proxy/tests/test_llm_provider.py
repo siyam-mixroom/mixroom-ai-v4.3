@@ -58,6 +58,86 @@ class LlmProviderTests(unittest.TestCase):
         self.assertEqual(get_provider("google").name, "gemini")
         self.assertEqual(get_provider("gemini").name, "gemini")
 
+    def test_openai_decision_posts_to_the_decisions_endpoint(self) -> None:
+        provider = OpenAiResponsesProvider()
+
+        def fake_post_json_request(**kwargs):
+            self.assertEqual(kwargs["url"], "https://api.openai.com/v1/decisions")
+            self.assertEqual(kwargs["body"]["model"], "gpt-6-luna")
+            self.assertEqual(kwargs["body"]["questions"][0]["name"], "same_language")
+            self.assertNotIn("tools", kwargs["body"])
+            return 200, '{"answers":[{"type":"predicate","name":"same_language","probability":0.9}]}'
+
+        with mock.patch.object(
+            llm_provider, "_post_json_request", side_effect=fake_post_json_request
+        ):
+            result = provider.forward_decision(
+                api_key="sk-test",
+                request_body={
+                    "model": "gpt-6-luna",
+                    "input": "USER_PROMPT:\nhi",
+                    "questions": [
+                        {
+                            "type": "predicate",
+                            "name": "same_language",
+                            "instructions": "Same language?",
+                        }
+                    ],
+                },
+                timeout_seconds=5,
+            )
+
+        self.assertEqual(result["statusCode"], 200)
+        self.assertIn("same_language", result["body"])
+
+    def test_language_decision_boundaries_do_not_conflict(self) -> None:
+        from common.v3_reply_validator import interpret_decision
+
+        def verdict(probability, *, unsupported=None, require_next_step=False):
+            answers = [
+                {"type": "predicate", "name": "same_language", "probability": probability}
+            ]
+            if unsupported is not None:
+                answers.append(
+                    {
+                        "type": "predicate",
+                        "name": "unsupported_has_next_step",
+                        "probability": unsupported,
+                    }
+                )
+            return interpret_decision(
+                {"answers": answers},
+                require_unsupported_next_step=require_next_step,
+            )
+
+        self.assertEqual(
+            verdict(0.8),
+            {"failed": False, "matched": True, "needs_translation": False},
+        )
+        self.assertEqual(
+            verdict(0.2),
+            {"failed": False, "matched": False, "needs_translation": True},
+        )
+        self.assertEqual(
+            verdict(0.5),
+            {"failed": False, "matched": False, "needs_translation": False},
+        )
+        self.assertEqual(
+            verdict(float("nan")),
+            {"failed": True, "matched": False, "needs_translation": False},
+        )
+        self.assertEqual(
+            verdict(1.0, unsupported=0.62, require_next_step=True),
+            {"failed": False, "matched": False, "needs_translation": False},
+        )
+        self.assertEqual(
+            verdict(0.1, unsupported=0.95, require_next_step=True),
+            {"failed": False, "matched": False, "needs_translation": True},
+        )
+        both_high = verdict(0.8, unsupported=0.8, require_next_step=True)
+        self.assertTrue(both_high["matched"])
+        self.assertFalse(both_high["needs_translation"])
+
     def test_openai_request_builder_passes_conversation_id(self) -> None:
         request = {
             **_sample_request(),

@@ -640,6 +640,8 @@ class V3ServerContractTests(unittest.TestCase):
             "v3_contract_metadata.json": "5675e9adbf19cdbbf87cd1229adaf80d5228744202683f9fe391faf47a766fc8",
             "v3_instructions.txt": "db92912a052c1060ce668a55e4811948080cbf34071454b9cc05ba941be54dba",
             "v3_instructions_resource_refs.txt": "ee2297a73120c0bef602fd97245b3aaeed51645db461851f2b63383ba5edb792",
+            "v3_reply_validator_instructions.txt": "cf74b55d6650ccf38145f48e25d3f41ee11686b8b51b2f179f2fa3ae8b4eb5e2",
+            "v3_reply_validator_tool.json": "e91622b5dffc4ba190166d0ef43da39f31d6945b07ed809f17cea2e3b3554616",
             "v3_submit_plan_tool.json": "ac6c062d3c19ffbe898d121262b96d8769a909a81437d4a663964c55369bdfea",
             "v3_submit_plan_tool_resource_refs.json": "b585536913325bb9a79fc6dd1021f21be3d7462cf0904bac65af26e611f27bb5",
         }

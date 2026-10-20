@@ -72,6 +72,7 @@ class _FakeProvider:
         self._status_code = status_code
         self._forward_error = forward_error
         self._observability = observability
+        self.decision_bodies: list[dict] = []
 
     def forward_request(
         self,
@@ -83,8 +84,11 @@ class _FakeProvider:
         if self._forward_error is not None:
             raise self._forward_error
         self.api_key = api_key
-        self.request_body = request_body
-        self.timeout_seconds = timeout_seconds
+        # A text-only plan makes one later reply check. Keep the planner request
+        # visible to tests that inspect this single canned response.
+        if self.request_body is None:
+            self.request_body = request_body
+            self.timeout_seconds = timeout_seconds
         result = {
             "statusCode": self._status_code,
             "headers": {"Content-Type": "application/json"},
@@ -94,12 +98,56 @@ class _FakeProvider:
             result["observability"] = dict(self._observability)
         return result
 
+    def forward_decision(
+        self,
+        *,
+        api_key: str,
+        request_body: dict,
+        timeout_seconds: int,
+    ) -> dict:
+        self.decision_bodies.append(json.loads(json.dumps(request_body)))
+        return _matching_decision_response()
+
+
+def _matching_decision_response(*, input_tokens: int = 0) -> dict:
+    return {
+        "statusCode": 200,
+        "headers": {"Content-Type": "application/json"},
+        "body": json.dumps(
+            {
+                "answers": [
+                    {
+                        "type": "predicate",
+                        "name": "same_language",
+                        "probability": 0.95,
+                    },
+                    {
+                        "type": "predicate",
+                        "name": "unsupported_has_next_step",
+                        "probability": 0.95,
+                    },
+                ],
+                "usage": {
+                    "input_tokens": input_tokens,
+                    "output_tokens": 0,
+                    "total_tokens": input_tokens,
+                },
+            }
+        ),
+    }
+
 
 class _SequencedFakeProvider:
-    def __init__(self, responses: list[dict | Exception]) -> None:
+    def __init__(
+        self,
+        responses: list[dict | Exception],
+        decisions: list[dict | Exception] | None = None,
+    ) -> None:
         self.name = "fake-provider"
         self._responses = list(responses)
+        self._decisions = None if decisions is None else list(decisions)
         self.request_bodies: list[dict] = []
+        self.decision_bodies: list[dict] = []
         self.timeout_seconds: list[int] = []
 
     def forward_request(
@@ -122,6 +170,23 @@ class _SequencedFakeProvider:
             "headers": {"Content-Type": "application/json"},
             "body": json.dumps(response),
         }
+
+    def forward_decision(
+        self,
+        *,
+        api_key: str,
+        request_body: dict,
+        timeout_seconds: int,
+    ) -> dict:
+        self.decision_bodies.append(json.loads(json.dumps(request_body)))
+        if self._decisions is None:
+            return _matching_decision_response()
+        if not self._decisions:
+            raise AssertionError("Decision received more calls than expected.")
+        decision = self._decisions.pop(0)
+        if isinstance(decision, Exception):
+            raise decision
+        return decision
 
 
 class _ReservationResult:
@@ -233,6 +298,34 @@ class ApiResponsesTests(unittest.TestCase):
             "user_message": "No project changes were needed.",
             "commands": [],
             "question_options": [],
+        }
+
+    def _v3_reply_check_payload(
+        self,
+        *,
+        satisfied: bool,
+        outcome: str = "respond",
+        user_message: str = "Checked.",
+        question_options: list[str] | None = None,
+        response_id: str = "reply-check",
+    ) -> dict:
+        return {
+            "id": response_id,
+            "output": [
+                {
+                    "type": "function_call",
+                    "name": "submit_reply_check",
+                    "arguments": json.dumps(
+                        {
+                            "satisfied": satisfied,
+                            "outcome": outcome,
+                            "user_message": user_message,
+                            "question_options": question_options or [],
+                        }
+                    ),
+                }
+            ],
+            "usage": {"input_tokens": 5, "output_tokens": 4, "total_tokens": 9},
         }
 
     def _v3_provider_plan_payload(self, plan: dict, *, response_id: str) -> dict:
@@ -1775,14 +1868,17 @@ class ApiResponsesTests(unittest.TestCase):
                 self.assertIn("v3_provider_validation_ms", final_log)
                 self.assertIn("v3_usage_settlement_ms", final_log)
 
-    def test_v3_precision_extension_uses_one_provider_attempt(self):
+    def test_v3_precision_extension_does_not_start_a_repair(self):
         body = self._v3_midi_repair_body()
         body['core_context']['project'].update(bpm=108, midi_boundary_policy='extend_1ms_v1')
         body['core_context']['clips'][0]['length_beats'] = 31.9986
         plan = self._v3_midi_repair_plan(out_of_bounds=False)
         plan['commands'][0]['arguments']['notes'][0]['start_beat'] = 31
         provider = _SequencedFakeProvider([
-            self._v3_provider_plan_payload(plan, response_id='precision-response')])
+            self._v3_provider_plan_payload(plan, response_id='precision-response'),
+            self._v3_reply_check_payload(
+                satisfied=True, outcome='plan', user_message=plan['user_message']),
+        ])
         output = StringIO()
         with mock.patch.dict(os.environ, {
             'AI_V3_ENABLED': 'true', 'AI_V3_SERVER_CONTRACT_ENABLED': 'true'}, clear=False), \
@@ -1795,7 +1891,7 @@ class ApiResponsesTests(unittest.TestCase):
         self.assertEqual(json.loads(result['body'])['plan'], plan)
         self.assertEqual(len(provider.request_bodies), 1)
         final_log = json.loads(output.getvalue().strip().splitlines()[-1])
-        self.assertEqual(final_log['provider_attempt_count'], 1)
+        self.assertEqual(final_log['provider_attempt_count'], 2)
         self.assertFalse(final_log.get('semantic_repair_attempted', False))
         self.assertEqual(self.fake_usage_repo.release_calls, [])
         self.assertEqual(len(self.fake_usage_repo.finalize_calls), 1)
@@ -1816,8 +1912,12 @@ class ApiResponsesTests(unittest.TestCase):
                 plan['commands'][0]['arguments']['notes'] = [
                     {'pitch': 60, 'start_beat': 0, 'length_beats': 0.5, 'velocity': 0.8}
                     for _ in range(count)]
-                provider = _SequencedFakeProvider([
-                    self._v3_provider_plan_payload(plan, response_id='budget-fixture')])
+                responses = [
+                    self._v3_provider_plan_payload(plan, response_id='budget-fixture')]
+                if status == 200:
+                    responses.append(self._v3_reply_check_payload(
+                        satisfied=True, outcome='plan', user_message=plan['user_message']))
+                provider = _SequencedFakeProvider(responses)
                 with mock.patch.dict(os.environ, {'AI_V3_ENABLED': 'true',
                     'AI_V3_SERVER_CONTRACT_ENABLED': 'true',
                     'LLM_MAX_OUTPUT_TOKENS': '16384'}), \
@@ -1907,16 +2007,24 @@ class ApiResponsesTests(unittest.TestCase):
                 self.fake_usage_repo.reserve_calls.clear()
                 self.fake_usage_repo.release_calls.clear()
                 self.fake_usage_repo.finalize_calls.clear()
-                provider = _SequencedFakeProvider(
-                    [
-                        self._v3_provider_plan_payload(
-                            invalid, response_id="invalid-capability"
-                        ),
-                        self._v3_provider_plan_payload(
-                            followup, response_id="capability-repair"
-                        ),
-                    ]
-                )
+                responses = [
+                    self._v3_provider_plan_payload(
+                        invalid, response_id="invalid-capability"
+                    ),
+                    self._v3_provider_plan_payload(
+                        followup, response_id="capability-repair"
+                    ),
+                ]
+                if expected_status == 200:
+                    responses.append(
+                        self._v3_reply_check_payload(
+                            satisfied=True,
+                            outcome=followup["outcome"],
+                            user_message=followup["user_message"],
+                            question_options=followup.get("question_options") or [],
+                        )
+                    )
+                provider = _SequencedFakeProvider(responses)
                 output = StringIO()
                 with mock.patch.dict(
                     os.environ,
@@ -1957,7 +2065,10 @@ class ApiResponsesTests(unittest.TestCase):
                     len(self.fake_usage_repo.release_calls), int(not finalized)
                 )
                 final_log = json.loads(output.getvalue().strip().splitlines()[-1])
-                self.assertEqual(final_log["provider_attempt_count"], 2)
+                self.assertEqual(
+                    final_log["provider_attempt_count"],
+                    3 if expected_status == 200 else 2,
+                )
                 self.assertEqual(
                     final_log["semantic_repair_error_code"],
                     "v3_plan_capability_invalid",
@@ -1998,8 +2109,15 @@ class ApiResponsesTests(unittest.TestCase):
                     result = api_responses.handler(_authed_event(json.dumps(body),
                         path='/v1/llm/v3/responses'), _LambdaContext(60000))
                 self.assertEqual(result['statusCode'], 200 if repaired else 502)
-                self.assertEqual(len(provider.request_bodies), 2)
-                self.assertEqual([item['max_output_tokens'] for item in provider.request_bodies], [16384, 16384])
+                planner_bodies = [
+                    item for item in provider.request_bodies
+                    if item['tools'][0]['name'] == 'submit_plan_v3'
+                ]
+                self.assertEqual(len(planner_bodies), 2)
+                self.assertEqual(
+                    [item['max_output_tokens'] for item in planner_bodies],
+                    [16384, 16384],
+                )
                 self.assertEqual(len(self.fake_usage_repo.finalize_calls), int(repaired))
                 self.assertEqual(len(self.fake_usage_repo.release_calls), int(not repaired))
 
@@ -2298,7 +2416,8 @@ class ApiResponsesTests(unittest.TestCase):
             [
                 self._v3_provider_plan_payload(
                     self._v3_respond_plan(), response_id="valid-response"
-                )
+                ),
+                self._v3_reply_check_payload(satisfied=True),
             ]
         )
         event = _authed_event(
@@ -2318,8 +2437,297 @@ class ApiResponsesTests(unittest.TestCase):
 
         self.assertEqual(result["statusCode"], 200)
         self.assertEqual(len(provider.request_bodies), 1)
+        self.assertEqual(len(provider.decision_bodies), 1)
+        self.assertEqual(provider.decision_bodies[0]["model"], "gpt-6-luna")
         self.assertNotIn("SEMANTIC_REPAIR_REQUIRED", json.dumps(provider.request_bodies))
         self.assertEqual(len(self.fake_usage_repo.finalize_calls), 1)
+
+    def _decision_response(
+        self,
+        *,
+        same_language: float,
+        unsupported: float | None = None,
+        input_tokens: int = 4,
+        status_code: int = 200,
+        refuse: bool = False,
+    ) -> dict:
+        if refuse:
+            answers = [{"type": "refusal", "name": "same_language"}]
+        else:
+            answers = [
+                {
+                    "type": "predicate",
+                    "name": "same_language",
+                    "probability": same_language,
+                }
+            ]
+            if unsupported is not None:
+                answers.append(
+                    {
+                        "type": "predicate",
+                        "name": "unsupported_has_next_step",
+                        "probability": unsupported,
+                    }
+                )
+        return {
+            "statusCode": status_code,
+            "headers": {"Content-Type": "application/json"},
+            "body": json.dumps(
+                {
+                    "answers": answers,
+                    "usage": {
+                        "input_tokens": input_tokens,
+                        "output_tokens": 0,
+                        "total_tokens": input_tokens,
+                    },
+                }
+            ),
+        }
+
+    def _assert_decision_tokens_are_included(self, final_log: dict) -> None:
+        # Planner fixture is 20 + 10 = 30. The decision fixture adds 9 input tokens.
+        self.assertEqual(final_log["prompt_tokens"], 29)
+        self.assertEqual(final_log["completion_tokens"], 10)
+        self.assertEqual(final_log["total_tokens"], 39)
+        self.assertEqual(self.fake_usage_repo.finalize_calls[-1]["actual_tokens"], 39)
+        usage_log = self.fake_usage_repo.log_calls[-1]
+        self.assertEqual(usage_log["prompt_tokens"], 29)
+        self.assertEqual(usage_log["completion_tokens"], 10)
+        self.assertEqual(usage_log["total_tokens"], 39)
+        self.assertEqual(usage_log["status"], "success")
+
+    def _run_v3_provider_case(
+        self,
+        body: dict,
+        responses: list[dict],
+        decisions: list[dict | Exception] | None = None,
+    ):
+        provider = _SequencedFakeProvider(responses, decisions)
+        output = StringIO()
+        with mock.patch.dict(
+            os.environ,
+            {"AI_V3_ENABLED": "true", "AI_V3_SERVER_CONTRACT_ENABLED": "true"},
+            clear=False,
+        ), mock.patch.object(
+            api_responses, "_load_api_key", return_value="sk-test"
+        ), mock.patch.object(
+            api_responses, "get_provider", return_value=provider
+        ), mock.patch.object(
+            api_responses.time, "monotonic", return_value=100.0
+        ), redirect_stdout(output):
+            result = api_responses.handler(
+                _authed_event(json.dumps(body), path="/v1/llm/v3/responses"),
+                _LambdaContext(30_000),
+            )
+        final_log = json.loads(output.getvalue().strip().splitlines()[-1])
+        return result, provider, final_log
+
+    def test_v3_language_decision_keeps_a_matching_reply(self) -> None:
+        body = self._v3_context_body(original_request="How do I export a mix?")
+        draft = self._v3_respond_plan()
+        draft["user_message"] = "Open File and choose Export."
+        result, provider, final_log = self._run_v3_provider_case(
+            body,
+            [self._v3_provider_plan_payload(draft, response_id="draft")],
+            [self._decision_response(same_language=0.91, input_tokens=9)],
+        )
+        self.assertEqual(result["statusCode"], 200)
+        self.assertEqual(json.loads(result["body"])["plan"], draft)
+        self.assertEqual(len(provider.request_bodies), 1)
+        self.assertEqual(len(provider.decision_bodies), 1)
+        self.assertEqual(provider.decision_bodies[0]["model"], "gpt-6-luna")
+        self.assertNotIn("gpt-5.6-luna", json.dumps(provider.decision_bodies))
+        self.assertNotIn("secret-project", json.dumps(provider.decision_bodies))
+        self.assertTrue(final_log["v3_language_decision_matched"])
+        self.assertEqual(final_log["v3_language_decision_count"], 1)
+        self.assertFalse(final_log["v3_language_translation_attempted"])
+        self._assert_decision_tokens_are_included(final_log)
+
+    def test_v3_language_decision_translates_once_then_checks_again(self) -> None:
+        body = self._v3_midi_repair_body()
+        body["original_request"] = "borra la bateria"
+        body["supported_command_types"] = ["row.delete"]
+        second_row = json.loads(json.dumps(body["core_context"]["rows"][0]))
+        second_row["row_id"] = 102
+        body["core_context"]["rows"].append(second_row)
+        body["core_context"]["project"]["row_capacity"]["current_rows"] = 2
+        command = {
+            "command_id": "delete_drums_row",
+            "type": "row.delete",
+            "arguments": {"row_id": 102},
+        }
+        draft = {
+            "schema_version": "plan_v3_prototype_2",
+            "outcome": "plan",
+            "user_message": "Deleted the drum track.",
+            "commands": [command],
+            "question_options": [],
+        }
+        replacement = "La batería ha sido eliminada."
+        result, provider, final_log = self._run_v3_provider_case(
+            body,
+            [
+                self._v3_provider_plan_payload(draft, response_id="draft"),
+                self._v3_reply_check_payload(
+                    satisfied=False,
+                    outcome="plan",
+                    user_message=replacement,
+                ),
+            ],
+            [
+                self._decision_response(same_language=0.1, input_tokens=4),
+                self._decision_response(same_language=0.93, input_tokens=4),
+            ],
+        )
+        self.assertEqual(result["statusCode"], 200)
+        plan = json.loads(result["body"])["plan"]
+        self.assertEqual(plan["user_message"], replacement)
+        self.assertEqual(plan["commands"], [command])
+        self.assertEqual(len(provider.request_bodies), 2)
+        self.assertEqual(
+            provider.request_bodies[1]["tools"][0]["name"], "submit_reply_check"
+        )
+        self.assertEqual(len(provider.decision_bodies), 2)
+        self.assertEqual(provider.decision_bodies[0]["model"], "gpt-6-luna")
+        self.assertTrue(final_log["v3_language_translation_attempted"])
+        self.assertTrue(final_log["v3_language_decision_matched"])
+        self.assertEqual(final_log["v3_language_decision_count"], 2)
+        self.assertEqual(final_log["prompt_tokens"], 33)
+        self.assertEqual(final_log["completion_tokens"], 14)
+        self.assertEqual(final_log["total_tokens"], 47)
+        self.assertEqual(self.fake_usage_repo.finalize_calls[-1]["actual_tokens"], 47)
+
+    def test_v3_language_decision_stops_after_two_checks(self) -> None:
+        body = self._v3_context_body(original_request="delete the drums")
+        draft = self._v3_respond_plan()
+        draft["user_message"] = "Deleted the drum track."
+        replacement = "드럼 트랙을 삭제했습니다."
+        result, provider, final_log = self._run_v3_provider_case(
+            body,
+            [
+                self._v3_provider_plan_payload(draft, response_id="draft"),
+                self._v3_reply_check_payload(
+                    satisfied=False,
+                    outcome="respond",
+                    user_message=replacement,
+                ),
+            ],
+            [
+                self._decision_response(same_language=0.05),
+                self._decision_response(same_language=0.1),
+            ],
+        )
+        self.assertEqual(result["statusCode"], 200)
+        plan = json.loads(result["body"])["plan"]
+        self.assertEqual(plan["user_message"], replacement)
+        self.assertEqual(len(provider.decision_bodies), 2)
+        self.assertEqual(len(provider.request_bodies), 2)
+        self.assertFalse(final_log["v3_language_decision_matched"])
+        self.assertTrue(final_log["v3_language_translation_attempted"])
+        self.assertEqual(final_log["v3_language_decision_count"], 2)
+
+    def test_v3_language_decision_failure_keeps_the_planner_reply(self) -> None:
+        body = self._v3_context_body(original_request="delete the drums")
+        draft = self._v3_respond_plan()
+        draft["user_message"] = "Deleted the drum track."
+        result, provider, final_log = self._run_v3_provider_case(
+            body,
+            [self._v3_provider_plan_payload(draft, response_id="draft")],
+            [self._decision_response(same_language=0.0, status_code=500)],
+        )
+        self.assertEqual(result["statusCode"], 200)
+        self.assertEqual(json.loads(result["body"])["plan"], draft)
+        self.assertEqual(len(provider.request_bodies), 1)
+        self.assertEqual(len(provider.decision_bodies), 1)
+        self.assertFalse(final_log["v3_language_decision_matched"])
+        self.assertFalse(final_log["v3_language_translation_attempted"])
+        self.assertEqual(final_log["v3_language_decision_count"], 1)
+
+    def test_v3_language_decision_rewrites_an_unsupported_explanation(self) -> None:
+        body = self._v3_context_body(original_request="How do I export a mix?")
+        draft = self._v3_respond_plan()
+        draft.update(outcome="unsupported", user_message="That action is not available.")
+        replacement = "Open File and choose Export."
+        result, provider, final_log = self._run_v3_provider_case(
+            body,
+            [
+                self._v3_provider_plan_payload(draft, response_id="draft"),
+                self._v3_reply_check_payload(
+                    satisfied=False,
+                    outcome="respond",
+                    user_message=replacement,
+                ),
+            ],
+            [
+                self._decision_response(same_language=0.95, unsupported=0.1),
+                self._decision_response(same_language=0.95, unsupported=0.9),
+            ],
+        )
+        self.assertEqual(result["statusCode"], 200)
+        plan = json.loads(result["body"])["plan"]
+        self.assertEqual(plan["outcome"], "unsupported")
+        self.assertEqual(plan["user_message"], replacement)
+        self.assertEqual(plan["commands"], [])
+        self.assertEqual(len(provider.request_bodies), 2)
+        self.assertEqual(len(provider.decision_bodies), 2)
+        self.assertTrue(final_log["v3_language_translation_attempted"])
+        self.assertTrue(final_log["v3_language_decision_matched"])
+
+    def test_v3_language_decision_keeps_the_original_when_the_rewrite_is_unsafe(self) -> None:
+        body = self._v3_context_body(original_request="How do I export a mix?")
+        draft = self._v3_respond_plan()
+        draft.update(outcome="unsupported", user_message="That action is not available.")
+        result, provider, final_log = self._run_v3_provider_case(
+            body,
+            [
+                self._v3_provider_plan_payload(draft, response_id="draft"),
+                self._v3_reply_check_payload(
+                    satisfied=False,
+                    outcome="respond",
+                    user_message="See ORIGINAL_REQUEST_VERBATIM for the answer.",
+                ),
+            ],
+            [self._decision_response(same_language=0.95, unsupported=0.05)],
+        )
+        self.assertEqual(result["statusCode"], 200)
+        self.assertEqual(json.loads(result["body"])["plan"], draft)
+        self.assertEqual(len(provider.request_bodies), 2)
+        self.assertEqual(len(provider.decision_bodies), 1)
+        self.assertTrue(final_log["v3_language_translation_attempted"])
+        self.assertFalse(final_log["v3_language_decision_matched"])
+
+    def test_v3_language_decision_rewrites_clarify_options(self) -> None:
+        body = self._v3_context_body(original_request="Which row should I delete?")
+        draft = self._v3_respond_plan()
+        draft.update(
+            outcome="clarify",
+            user_message="¿Qué fila debo borrar?",
+            question_options=["La batería", "La guitarra"],
+        )
+        result, provider, final_log = self._run_v3_provider_case(
+            body,
+            [
+                self._v3_provider_plan_payload(draft, response_id="draft"),
+                self._v3_reply_check_payload(
+                    satisfied=False,
+                    outcome="clarify",
+                    user_message="Which row should I delete?",
+                    question_options=["The drums", "The guitar"],
+                ),
+            ],
+            [
+                self._decision_response(same_language=0.1),
+                self._decision_response(same_language=0.92),
+            ],
+        )
+        self.assertEqual(result["statusCode"], 200)
+        plan = json.loads(result["body"])["plan"]
+        self.assertEqual(plan["outcome"], "clarify")
+        self.assertEqual(plan["user_message"], "Which row should I delete?")
+        self.assertEqual(plan["question_options"], ["The drums", "The guitar"])
+        self.assertEqual(plan["commands"], [])
+        self.assertEqual(len(provider.decision_bodies), 2)
+        self.assertTrue(final_log["v3_language_decision_matched"])
 
     def test_v3_split_replace_target_fails_once_without_repair(self) -> None:
         body = self._v3_midi_repair_body()
