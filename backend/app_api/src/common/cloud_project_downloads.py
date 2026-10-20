@@ -287,12 +287,14 @@ class CloudProjectDownloads:
 
     def initialize(self, caller, group_id, project_id, *, share_token=None):
         caller, group_id, project_id = text(caller, "account"), text(group_id, "group_id"), text(project_id, "project_id")
-        group, _, access, receipt = self._context(caller, group_id, project_id, share_token=share_token)
+        group, source, access, receipt = self._context(caller, group_id, project_id, share_token=share_token)
         expires = int(time.time()) + TRANSFER_SECONDS
         token = mint_token({"sub": caller, "aud": AUDIENCE, "group_id": group_id, "project_id": project_id,
             "publication_session_id": receipt["entity_id"], "exp": expires,
             **({"link_reference": access["link_reference"]} if "link_reference" in access else {})}, ttl_seconds=TRANSFER_SECONDS, token_use=TOKEN_USE)
+        from .cloud_project_family import member_display_name
         return {**self._manifest(group, access, receipt), "account_user_id": caller,
+            **({"display_name": member_display_name(source, group, receipt)} if source.get("display_name_override") else {}),
             **({"access_source": access.get("access_source", "direct"), "link_reference": access["link_reference"]} if "link_reference" in access else {}), "expires_at_epoch": expires,
             "download_path": CONTENT_PATH, "transfer_token": token}
 

@@ -1056,6 +1056,7 @@ class MixroomShellSegmentedControl<T> extends StatelessWidget {
     required this.onChanged,
     this.liquidGlass = false,
     this.wrapLabels = false,
+    this.fitLabels = false,
     this.wrappedLabelFontSize = 14,
     this.wrappedLabelMaxLines = 2,
   });
@@ -1068,6 +1069,7 @@ class MixroomShellSegmentedControl<T> extends StatelessWidget {
 
   /// Allow the glass labels to wrap and grow with the system text size.
   final bool wrapLabels;
+  final bool fitLabels;
   final double wrappedLabelFontSize;
   final int wrappedLabelMaxLines;
 
@@ -1145,6 +1147,28 @@ class MixroomShellSegmentedControl<T> extends StatelessWidget {
                                     244,
                                     244,
                                     option == value ? 0.98 : 0.50,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          )
+                        : fitLabels
+                        ? GlassSegment(
+                            id: option,
+                            semanticLabel: labelBuilder(option),
+                            icon: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 4),
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(
+                                  labelBuilder(option),
+                                  maxLines: 1,
+                                  softWrap: false,
+                                  style: TextStyle(
+                                    fontFamily: 'Pretendard',
+                                    fontSize: 14,
+                                    fontWeight: option == value ? FontWeight.w600 : FontWeight.w400,
+                                    color: Color.fromRGBO(244, 244, 244, option == value ? 0.98 : 0.50),
                                   ),
                                 ),
                               ),

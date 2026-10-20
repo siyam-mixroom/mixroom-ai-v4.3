@@ -1,6 +1,8 @@
 // Sharing presentation resources used by L10n. Do not translate user-entered names.
 const cloudProjectTranslations = <String, Map<String, String>>{
   "en": {
+    "Only the Owner can rename a cloud project.": "Only the Owner can rename a cloud project.",
+    "Project renamed in cloud. The device title could not be updated.": "Project renamed in cloud. The device title could not be updated.",
     "Preparing to share…": "Preparing to share…",
     "Preparing audio for sharing…": "Preparing audio for sharing…",
     "Devices without this project’s plugins need compatible audio for playback.": "Devices without this project’s plugins need compatible audio for playback.",
@@ -767,6 +769,8 @@ const cloudProjectTranslations = <String, Map<String, String>>{
     "{value1} access granted.": "{value1} access granted.",
   },
   "ko": {
+    "Only the Owner can rename a cloud project.": "소유자만 클라우드 프로젝트 이름을 변경할 수 있습니다.",
+    "Project renamed in cloud. The device title could not be updated.": "클라우드 프로젝트 이름을 변경했지만 기기의 이름은 업데이트하지 못했습니다.",
     "Preparing to share…": "공유 준비 중…",
     "Preparing audio for sharing…": "공유용 오디오 준비 중…",
     "Devices without this project’s plugins need compatible audio for playback.": "이 프로젝트의 플러그인이 없는 기기에서는 재생하려면 호환 오디오가 필요합니다.",
@@ -1550,6 +1554,8 @@ const cloudProjectTranslations = <String, Map<String, String>>{
     "{value1} access granted.": "{value1} 권한이 부여되었습니다.",
   },
   "ja": {
+    "Only the Owner can rename a cloud project.": "クラウドプロジェクトの名前を変更できるのはオーナーのみです。",
+    "Project renamed in cloud. The device title could not be updated.": "クラウドのプロジェクト名を変更しました。端末の名前は更新できませんでした。",
     "Preparing to share…": "共有の準備中…",
     "Preparing audio for sharing…": "共有用のオーディオを準備中…",
     "Devices without this project’s plugins need compatible audio for playback.": "このプロジェクトのプラグインがない端末では、再生に互換オーディオが必要です。",

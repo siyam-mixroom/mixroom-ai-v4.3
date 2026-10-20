@@ -220,6 +220,39 @@ class CloudProjectService {
       project.status == 'active' &&
       project.isBundleStorage;
 
+  bool canRenameProject(CloudProjectAccessItem project, String accountId) =>
+      accountId.isNotEmpty && project.ownerUserId == accountId &&
+      project.status == 'active' &&
+      (project.isGrouped ? canManageProjectAccess(project, accountId) : project.canWrite);
+
+  Future<CloudProjectAccessItem> renameProject({
+    required CloudDownloadOperation operation,
+    required CloudProjectAccessItem project,
+    required String name,
+  }) async {
+    operation.check();
+    if (!canRenameProject(project, operation.accountId)) {
+      throw const CloudSharingException('OWNER_REQUIRED', 'Only the Owner can rename a cloud project.');
+    }
+    if (!project.isGrouped) {
+      final json = await _sharingRequest(operation, 'PUT',
+        '/v1/cloud-projects/${Uri.encodeComponent(project.projectId)}',
+        publication: true,
+        body: {'name': name, 'expected_revision': project.documentRevision, 'expected_name': project.name});
+      operation.check();
+      final renamed = CloudProjectAccessItem.fromJson(json['cloud_project']);
+      if (renamed.projectId != project.projectId || renamed.ownerUserId != operation.accountId || renamed.isGrouped) {
+        throw const CloudSharingException('INVALID_RESPONSE', 'Invalid renamed cloud project.');
+      }
+      return renamed;
+    }
+    final json = await _sharingRequest(operation, 'PATCH',
+      '/v1/cloud-projects/groups/${Uri.encodeComponent(project.groupId)}/members/${Uri.encodeComponent(project.projectId)}',
+      body: {'name': name, 'expected_member_version': project.memberVersion});
+    operation.check();
+    return CloudInvitationProject.parse(json, operation.accountId, project.groupId, project.projectId);
+  }
+
   Future<CloudProjectPeoplePage> listProjectAccess({
     required CloudDownloadOperation operation,
     required CloudProjectAccessItem project,

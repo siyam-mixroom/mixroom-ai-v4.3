@@ -90,6 +90,24 @@ Future<void> acknowledgeLegacyCloudUpload({
    publication: publication, service: commentsService));
 }
 
+Future<void> refreshOwnerCloudTitle({
+  required Directory directory,
+  required CloudProjectAccessItem cloud,
+  required CloudDownloadOperation operation,
+}) async {
+  if (cloud.ownerUserId != operation.accountId || cloud.familyDisplayName.isEmpty ||
+      SharedCloudCachePaths.isManaged(directory)) {
+    return;
+  }
+  await ProjectManager.mergeCloudPublication(directory, (current) async {
+    operation.check();
+    if (current['cloudProjectId'] == cloud.projectId && current['cloudAccountId'] == operation.accountId &&
+        current['cloudDocumentRevision'] == cloud.documentRevision && current['name'] == current['cloudPublishedName']) {
+      current['name'] = current['cloudPublishedName'] = cloud.displayName;
+    }
+  }, requireWrite: operation.check, skipIfUnchanged: true);
+}
+
 class VerifiedCloudProjectCache {
   VerifiedCloudProjectCache(this.service);
   final CloudProjectService service;
@@ -202,6 +220,7 @@ class VerifiedCloudProjectCache {
               );
             }
             if (!upgrade && access.revision <= retained.verified.revision) {
+              await store.refreshTitle(retained, access, requireCurrent: operation.check);
               return target.dir;
             }
           } else {
@@ -210,6 +229,7 @@ class VerifiedCloudProjectCache {
               cloud: cloud,
             );
             if (local == null && action == LocalOpenAction.openLocal) {
+              await store.refreshTitle(retained, access, requireCurrent: operation.check);
               return target.dir;
             }
             if (local == null &&

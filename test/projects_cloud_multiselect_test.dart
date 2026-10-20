@@ -295,8 +295,8 @@ void main() {
       kind: PointerDeviceKind.mouse, buttons: kSecondaryMouseButton);
     await _pumpFrames(tester, frames: 20);
     expect(menu.controller!.isOpen, isTrue);
-    expect(find.text('View Details'), findsOneWidget);
-    expect(tester.getTopLeft(find.text('View Details')).dx,
+    expect(find.text('Project Info'), findsOneWidget);
+    expect(tester.getTopLeft(find.text('Project Info')).dx,
       allOf(greaterThanOrEqualTo(position.dx), lessThan(position.dx + 100)));
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
@@ -347,7 +347,7 @@ void main() {
         await tester.tap(_cloudMenuButton('owner-a'));
         await _pumpFrames(tester, frames: 20);
         expect(cardMenu.controller!.isOpen, isTrue);
-        expect(find.text('View Details'), findsOneWidget);
+        expect(find.text('Project Info'), findsOneWidget);
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
         await tester.pumpAndSettle();
         expect(cardMenu.controller!.isOpen, isFalse);
@@ -459,7 +459,7 @@ void main() {
       await tester.ensureVisible(_cloudCard('other-owner'));
       await tester.tap(_cloudMenuButton('other-owner'));
       await _pumpFrames(tester);
-      expect(find.text('View Details'), findsOneWidget);
+      expect(find.text('Project Info'), findsOneWidget);
       expect(find.text('Delete from Cloud'), findsNothing);
       await tester.tapAt(const Offset(8, 8));
       await _pumpFrames(tester);

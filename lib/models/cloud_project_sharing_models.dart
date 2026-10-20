@@ -356,10 +356,11 @@ class CloudSharedProjectPage {
 class CloudProjectGroupDescriptor {
   const CloudProjectGroupDescriptor(this.groupId, this.originalProjectId,
       this.defaultProject, this.name, this.publishedMemberCount,
-      this.groupVersion, this.preparationComplete, {this.status = 'active'});
+      this.groupVersion, this.preparationComplete, {this.status = 'active', this.publishedBytes});
   final String groupId, originalProjectId, name, groupVersion, status;
   final CloudProjectAccessItem defaultProject;
   final int publishedMemberCount;
+  final int? publishedBytes;
   final bool preparationComplete;
 
   factory CloudProjectGroupDescriptor.parse(Map<String, dynamic> row,
@@ -377,7 +378,9 @@ class CloudProjectGroupDescriptor {
         (project.memberKind == 'original' && original != projectId)) { _invalid(); }
     _version(row['group_version']);
     return CloudProjectGroupDescriptor(group, original, project, row['name'],
-        row['published_member_count'], row['group_version'], row['preparation_complete'], status: row['status']);
+        row['published_member_count'], row['group_version'], row['preparation_complete'], status: row['status'],
+        publishedBytes: row['published_bytes'] is int && row['published_bytes'] >= 0
+            ? row['published_bytes'] as int : null);
   }
 }
 

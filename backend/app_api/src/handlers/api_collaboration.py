@@ -78,6 +78,7 @@ def _user_profile_email(user_id: str) -> str:
 def _enrich_cloud_projects_with_profiles(
     cloud_projects: list[Dict[str, Any]],
 ) -> list[Dict[str, Any]]:
+    from common.cloud_project_family import CloudProjectFamilies
     cache: Dict[str, Dict[str, Any]] = {}
     enriched: list[Dict[str, Any]] = []
     for project in cloud_projects:
@@ -86,6 +87,8 @@ def _enrich_cloud_projects_with_profiles(
         enriched.append(
             {
                 **project,
+                **({"display_name": project["display_name_override"]} if project.get("display_name_override") else {}),
+                **({"member_version": CloudProjectFamilies.member_version(project)} if project.get("group_id") else {}),
                 "owner_profile": _user_profile_summary(owner_user_id, cache),
                 "updated_by_profile": _user_profile_summary(
                     updated_by_user_id or owner_user_id,

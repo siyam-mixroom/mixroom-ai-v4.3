@@ -326,6 +326,12 @@ class L10n {
       'Cloud projects: {count} of {limit} used':
           'Cloud projects: {count} of {limit} used',
       'Cloud Location': 'Cloud Location',
+      'Mixes': 'Mixes',
+      'Project Info': 'Project Info',
+      'Shared': 'Shared',
+      'Project size': 'Project size',
+      'You': 'You',
+      'Unavailable': 'Unavailable',
       'Cloud Project Details': 'Cloud Project Details',
       'Read-only cloud storage': 'Read-only cloud storage',
       'This cloud location is read-only. Renew or unlock it to sync changes.':
@@ -2703,6 +2709,12 @@ class L10n {
       'Cloud projects: {count} of {limit} used':
           '클라우드 프로젝트: {count}/{limit} 사용 중',
       'Cloud Location': '클라우드 위치',
+      'Mixes': '믹스 수',
+      'Project Info': '프로젝트 정보',
+      'Shared': '공유받음',
+      'Project size': '프로젝트 크기',
+      'You': '나',
+      'Unavailable': '확인할 수 없음',
       'Cloud Project Details': '클라우드 프로젝트 상세 정보',
       'Read-only cloud storage': '읽기 전용 클라우드 저장소',
       'This cloud location is read-only. Renew or unlock it to sync changes.':
@@ -5141,6 +5153,13 @@ class L10n {
           '免费云项目：已使用 {count}/{limit}',
       'Cloud projects: {count} of {limit} used': '云项目：已使用 {count}/{limit}',
       'Cloud Location': '云位置',
+      'Project Info': '项目信息',
+      'Shared': '与我共享',
+      'Project size': '项目大小',
+      'You': '你',
+      'Owner': '所有者',
+      'Unavailable': '无法获取',
+      'Mixes': '混音数量',
       'Cloud Project Details': '云项目详情',
       'Read-only cloud storage': '只读云存储',
       'This cloud location is read-only. Renew or unlock it to sync changes.':
@@ -5995,6 +6014,12 @@ class L10n {
       'Cloud projects: {count} of {limit} used':
           'クラウドプロジェクト: {count}/{limit} 使用中',
       'Cloud Location': 'クラウドの場所',
+      'Project Info': 'プロジェクト情報',
+      'Shared': '共有',
+      'Project size': 'プロジェクトサイズ',
+      'You': '自分',
+      'Unavailable': '取得できません',
+      'Mixes': 'ミックス数',
       'Cloud Project Details': 'クラウドプロジェクトの詳細',
       'Read-only cloud storage': '読み取り専用クラウドストレージ',
       'This cloud location is read-only. Renew or unlock it to sync changes.':

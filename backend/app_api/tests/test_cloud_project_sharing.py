@@ -461,6 +461,28 @@ class SharingTests(SharingFixture):
         self.failure("RATE_LIMITED", self.invite)
         self.accounts._username_claims.get_item.assert_not_called()
 
+    def test_shared_descriptors_include_the_last_editors_public_profile(self):
+        self.invite()
+        source = self.table.items["cloud_project#cp-1"]
+        source["updated_by_user_id"] = "other"
+        self.accounts._users.items["other"]["email"] = "private@example.com"
+        responses = [self.sharing.shared("recipient")["cloud_projects"][0],
+                     self.sharing.resolve("recipient", "cp-1", "cp-1")["cloud_project"],
+                     self.sharing.families().group("recipient", "cp-1")["cloud_group"]["cloud_project"]]
+        self.table.query.side_effect = lambda **_: {"Items": [copy.deepcopy(source)]}
+        responses += self.sharing.families().members("recipient", "cp-1")["cloud_projects"]
+        self.assertEqual(len(responses), 4)
+        for project in responses:
+            self.assertEqual(project["updated_by_user_id"], "other")
+            self.assertEqual(project["updated_by_profile"]["username"], "other")
+            self.assertNotIn("email", project["updated_by_profile"])
+        self.accounts._users.items["other"]["profile_status"] = "inactive"
+        profile = self.sharing.resolve("recipient", "cp-1", "cp-1")["cloud_project"]["updated_by_profile"]
+        self.assertEqual(profile["username"], "")
+        self.assertEqual(profile["display_name"], "")
+        source.pop("updated_by_user_id")
+        self.assertEqual(self.sharing.resolve("recipient", "cp-1", "cp-1")["cloud_project"]["updated_by_profile"]["username"], "owner")
+
     def test_listing_is_current_and_contains_only_safe_descriptor(self):
         self.invite()
         result = self.sharing.shared("recipient")

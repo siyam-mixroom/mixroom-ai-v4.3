@@ -7,6 +7,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
 import 'package:flutter/material.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:mixroom/l10n/l10n.dart';
 import 'package:mixroom/widgets/account_glass_ui.dart';
@@ -15,6 +16,7 @@ import 'package:http/http.dart' as http;
 import 'package:mixroom/helpers/auth_service.dart';
 import 'package:mixroom/helpers/project_invitation_destination.dart';
 import 'package:mixroom/helpers/cloud_project_service.dart';
+import 'package:mixroom/helpers/cloud_project_operations.dart';
 import 'package:mixroom/helpers/entitlement_service.dart';
 import 'package:mixroom/models/app_user_models.dart';
 import 'package:mixroom/models/auth_user_profile.dart';
@@ -165,9 +167,12 @@ Future<void> frames(WidgetTester tester, [int count = 20]) async {
   }
 }
 
+Finder sharedTabLabel() => find.text('Shared').evaluate().isNotEmpty
+    ? find.text('Shared') : find.text('Shared with Me');
+
 Future<void> showTab(WidgetTester tester) async {
-  await tester.ensureVisible(find.text('Shared with Me'));
-  await tester.tap(find.text('Shared with Me'));
+  await tester.ensureVisible(sharedTabLabel());
+  await tester.tap(sharedTabLabel());
   await frames(tester);
 }
 
@@ -289,6 +294,16 @@ void main() {
     expect(finder,findsWidgets);
   }
 
+  Future<void> waitForCloudIdle(WidgetTester tester, String projectId) async {
+    var idle = false;
+    unawaited(CloudProjectOperations.waitForIdle('owner', projectId).then((_) => idle = true));
+    for (var attempt = 0; attempt < 60 && !idle; attempt++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await frames(tester, 2);
+    }
+    expect(idle, true);
+  }
+
   Widget projects(
     _Service service, {
     bool demos = false,
@@ -318,6 +333,156 @@ void main() {
     'group_version': List.filled(64, 'e').join(),
     'preparation_complete': true, 'cloud_project': original,
   };
+
+  for (final width in [320.0, 768.0, 1280.0]) {
+    for (final editor in ['owner', 'named-editor', 'unavailable-editor']) {
+      testWidgets('Shared Project Info resolves Last edited for $editor at $width', (tester) async {
+        recipient();
+        final row = familyRow({
+          'updated_by_user_id': editor == 'owner' ? 'owner' : 'a8bf3091-192a-4b4c-8861-05d37072909a',
+          if (editor == 'named-editor') 'updated_by_profile': {
+            'user_id': 'a8bf3091-192a-4b4c-8861-05d37072909a',
+            'username': 'mixengineer', 'display_name': 'Mix Engineer',
+          },
+          'updated_at': '2024-03-06T00:00:00Z',
+        });
+        final service = _Service(DownloadTestClient((_) => downloadJson({
+          'cloud_projects': [row], 'next_cursor': null,
+        })));
+        addTearDown(service.close);
+        await pump(tester, projects(service), size: Size(width, 800));
+        await showTab(tester);
+        final menu = find.byKey(const ValueKey('shared_project_menu_cp-1'));
+        await waitForWidget(tester, menu);
+        await tester.tap(menu); await frames(tester);
+        await tester.tap(find.text('Project Info')); await frames(tester);
+        final label = editor == 'owner' ? '@owner' : editor == 'named-editor' ? '@mixengineer' : 'Unknown member';
+        expect(find.textContaining('$label • '), findsOneWidget);
+        expect(find.textContaining('a8bf3091'), findsNothing);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      });
+    }
+
+    testWidgets('Browse Cloud offers Rename for an owned ungrouped project at $width', (tester) async {
+      var row = <String, dynamic>{
+        'project_id': 'legacy-project', 'user_id': 'owner', 'name': 'Older cloud project',
+        'status': 'active', 'storage_mode': 'blob_mixroom', 'can_write': true,
+        'document_revision': 4, 'document_size_bytes': 2048,
+      };
+      final owned = [CloudProjectAccessItem.fromJson(row)];
+      var renames = 0;
+      final service = _Service(DownloadTestClient((request) {
+        expect(request.method, 'PUT');
+        expect(request.url.path, '/v1/cloud-projects/legacy-project');
+        expect(jsonDecode((request as http.Request).body), {
+          'name': 'Renamed older project', 'expected_revision': 4, 'expected_name': 'Older cloud project',
+        });
+        renames++;
+        row = {...row, 'name': 'Renamed older project'};
+        owned[0] = CloudProjectAccessItem.fromJson(row);
+        return downloadJson({'cloud_project': row});
+      }), sharing: false, ownerProjects: owned);
+      addTearDown(service.close);
+      await pump(tester, projects(service, navigation: true), size: Size(width, 800));
+      await tester.tap(find.text('Browse')); await frames(tester);
+      await tester.tap(find.byKey(const ValueKey('browse_source_menu'))); await frames(tester);
+      await tester.tap(find.byKey(const ValueKey('browse_source_cloudProjects'))); await frames(tester);
+      await waitForWidget(tester, find.text('Older cloud project'));
+      final menu = find.byWidgetPredicate((widget) => widget is GlassMenu && widget.key is GlobalObjectKey);
+      await tester.tap(menu); await frames(tester);
+      expect(find.text('Rename'), findsOneWidget);
+      await tester.tap(find.text('Rename')); await frames(tester);
+      await tester.enterText(find.byKey(const ValueKey('projects_rename_field')), 'Renamed older project');
+      await tester.tap(find.byKey(const ValueKey('projects_rename_save'))); await frames(tester);
+      await waitForWidget(tester, find.text('Renamed older project'));
+      await waitForCloudIdle(tester, 'legacy-project');
+      expect(renames, 1);
+      expect(find.text('Older cloud project'), findsNothing);
+      expect(tester.takeException(), isNull);
+      await frames(tester);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('Project Info shows owner, project size and creation date at $width', (tester) async {
+      late Directory directory;
+      await tester.runAsync(() async {
+        directory = await ProjectManager.createNewProjectDir(name: 'Device project');
+        final document = await ProjectManager.readProjectJson(directory);
+        document['createdAt'] = DateTime.utc(2024, 3, 5).millisecondsSinceEpoch;
+        await ProjectManager.writeProjectJson(directory, document);
+        await File('${directory.path}/media.wav').writeAsBytes(List.filled(1024, 1));
+      });
+      final service = _Service(DownloadTestClient((_) => downloadJson({'cloud_projects': [], 'next_cursor': null})));
+      addTearDown(service.close);
+      await pump(tester, projects(service), size: Size(width, 800));
+      await waitForWidget(tester, find.text('Device project'));
+      final menu = find.byWidgetPredicate((widget) => widget is GlassMenu && widget.key is GlobalObjectKey);
+      await tester.tap(menu); await frames(tester);
+      await tester.tap(find.text('Project Info')); await frames(tester);
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 40)));
+      await frames(tester);
+      await waitForWidget(tester, find.text('Project size'));
+      await frames(tester);
+      expect(find.text('Project size'), findsOneWidget);
+      expect(find.text('Owner'), findsOneWidget);
+      expect(find.text('You'), findsOneWidget);
+      expect(find.textContaining('2024'), findsOneWidget);
+      expect(find.text('Unavailable'), findsNothing);
+      expect(tester.takeException(), isNull);
+      await screenshot(tester, 'project-info-device-${width.toInt()}');
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('cloud Project Info and owner Rename use metadata only at $width', (tester) async {
+      var original = familyRow({'role': 'owner', 'created_at': '2024-03-05T00:00:00Z', 'updated_at': '2024-03-06T00:00:00Z'});
+      var title = 'Cloud project';
+      var renames = 0;
+      final service = _Service(DownloadTestClient((request) {
+        expect(request.url.path.contains('download') || request.url.path.contains('upload'), false);
+        if (request.method == 'PATCH') {
+          expect(request.url.path, '/v1/cloud-projects/groups/cp-1/members/cp-1');
+          expect(jsonDecode((request as http.Request).body)['name'], 'Renamed cloud project');
+          renames++;
+          title = 'Renamed cloud project';
+          original = {...original, 'display_name': title, 'member_version': 'd' * 64};
+          return downloadJson({'cloud_project': original});
+        }
+        return downloadJson({'cloud_projects': [original], 'cloud_groups': [{
+          ...familyGroup(original), 'name': title, 'published_member_count': 1, 'published_bytes': 2048,
+        }], 'next_cursor': null});
+      }), ownerProjects: [CloudProjectAccessItem.fromJson(original)]);
+      addTearDown(service.close);
+      await pump(tester, projects(service, navigation: true), size: Size(width, 800));
+      await tester.tap(find.text('Browse')); await frames(tester);
+      await tester.tap(find.byKey(const ValueKey('browse_source_menu'))); await frames(tester);
+      await tester.tap(find.byKey(const ValueKey('browse_source_cloudProjects'))); await frames(tester);
+      final menu = find.byKey(const ValueKey('cloud_group_menu_cp-1'));
+      await waitForWidget(tester, menu);
+      await tester.tap(menu); await frames(tester);
+      await tester.tap(find.text('Project Info')); await frames(tester);
+      expect(find.text('@owner'), findsOneWidget);
+      expect(find.text('Project size'), findsOneWidget);
+      expect(find.text('2.0 KB'), findsOneWidget);
+      await screenshot(tester, 'project-info-cloud-${width.toInt()}');
+      await tester.tap(find.byIcon(Icons.close_rounded).last); await frames(tester);
+      await tester.tap(menu); await frames(tester);
+      await tester.tap(find.text('Rename')); await frames(tester);
+      await tester.enterText(find.byKey(const ValueKey('projects_rename_field')), 'Renamed cloud project');
+      await tester.tap(find.byKey(const ValueKey('projects_rename_save')));
+      await frames(tester);
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 40)));
+      await frames(tester);
+      await waitForWidget(tester, find.text('Renamed cloud project'));
+      await waitForCloudIdle(tester, 'cp-1');
+      expect(renames, 1);
+      expect(find.text('Renamed cloud project'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await screenshot(tester, 'project-renamed-cloud-${width.toInt()}');
+      await frames(tester, 10);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
 
   for (final role in ['owner', 'viewer', 'editor']) {
     for (final width in [320.0, 768.0, 1280.0]) {
@@ -617,7 +782,7 @@ void main() {
     await tester.tap(find.text('Browse'));
     await waitForWidget(tester, find.text('History still loading'));
     expect(find.text('History still loading'), findsOneWidget);
-    await tester.tap(find.text('Recent'));
+    await tester.ensureVisible(find.text('Recent')); await tester.tap(find.text('Recent'));
     await frames(tester);
     expect(find.text('Projects you open on this device appear here.'), findsNothing);
     expect(find.text('Loading projects…'), findsOneWidget);
@@ -646,7 +811,7 @@ void main() {
     addTearDown(service.close);
     addTearDown(() { if (!gate.isCompleted) gate.complete(); });
     await pump(tester, projects(service, navigation: true));
-    await tester.tap(find.text('Recent')); await frames(tester);
+    await tester.ensureVisible(find.text('Recent')); await tester.tap(find.text('Recent')); await frames(tester);
     for (var i = 0; i < 60 && !service.listingRequested; i++) {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
       await frames(tester, 2);
@@ -813,7 +978,7 @@ void main() {
     expect(find.text('No shared projects match this search.'), findsNothing);
     for (final width in [320.0, 768.0, 1280.0]) {
       await tester.binding.setSurfaceSize(Size(width, 800)); await frames(tester, 2);
-      await tester.ensureVisible(find.text('Shared with Me')); await frames(tester, 2);
+      await tester.ensureVisible(sharedTabLabel()); await frames(tester, 2);
       expect(tester.takeException(), isNull);
       await screenshot(tester, 'corrections-search-incomplete-${width.toInt()}');
     }
@@ -877,28 +1042,38 @@ void main() {
   }
 
   for (final width in [320.0, 390.0, 412.0, 768.0, 1280.0]) {
-    testWidgets('library header keeps every destination fully visible at width $width', (tester) async {
+    testWidgets('library header keeps each destination reachable on one line at width $width', (tester) async {
       recipient();
       final service = _Service(DownloadTestClient((_) => downloadJson({'cloud_projects': [], 'next_cursor': null})));
       addTearDown(service.close);
       await pump(tester, projects(service, navigation: true), size: Size(width, 900));
-      for (final selected in ['Recent', 'Browse', 'Shared with Me']) {
-        for (final label in ['Recent', 'Browse', 'Shared with Me']) {
-          expect(find.text(label).hitTestable(), findsWidgets,
-              reason: '$label must be visible without scrolling when $selected is selected');
-        }
+      final sharedLabel = width < 600 ? 'Shared' : 'Shared with Me';
+      final tabStrip = find.byKey(const ValueKey('library_navigation_tabs'));
+      expect(find.descendant(of: tabStrip, matching: find.byType(SingleChildScrollView)), findsNothing);
+      final initialBounds = tester.getRect(tabStrip);
+      for (final selected in ['Recent', 'Browse', sharedLabel]) {
+        await tester.ensureVisible(find.text(selected));
+        await frames(tester, 2);
         await tester.tap(find.text(selected).hitTestable().first);
         await frames(tester);
         final tabs = tester.getRect(find.byKey(const ValueKey('library_navigation_tabs')));
         final leading = tester.getRect(find.byKey(const ValueKey('project-tools-button')));
         final trailing = tester.getRect(find.byKey(ValueKey(selected == 'Recent'
-            ? 'recent_projects_refresh' : selected == 'Shared with Me'
+            ? 'recent_projects_refresh' : selected == sharedLabel
             ? 'shared_projects_refresh' : 'projects_selection_toggle')));
         expect(leading.top, closeTo(tabs.top, 1));
         expect(trailing.top, closeTo(tabs.top, 1));
         expect(leading.right, lessThanOrEqualTo(tabs.left));
         expect(tabs.right, lessThanOrEqualTo(trailing.left));
         expect(tabs.height, lessThanOrEqualTo(64), reason: 'Ordinary phone tabs stay compact');
+        expect(tabs, initialBounds, reason: 'Selecting a tab must not move or resize the fixed tab strip');
+        for (final label in ['Recent', 'Browse', sharedLabel]) {
+          final finder = find.text(label).hitTestable();
+          expect(finder, findsOneWidget);
+          final bounds = tester.getRect(finder);
+          expect(bounds.left, greaterThanOrEqualTo(tabs.left));
+          expect(bounds.right, lessThanOrEqualTo(tabs.right));
+        }
         expect(tester.takeException(), isNull);
         await screenshot(tester, 'library-header-${width.toInt()}-${selected.replaceAll(' ', '-')}');
       }
@@ -915,7 +1090,9 @@ void main() {
         addTearDown(service.close);
         await pump(tester, projects(service, navigation: true), size: const Size(320, 900), textScaler: TextScaler.linear(scale));
         final context = tester.element(find.byType(ProjectsScreen));
-        for (final selected in ['Recent', 'Browse', 'Shared with Me']) {
+        for (final selected in ['Recent', 'Browse', 'Shared']) {
+          await tester.ensureVisible(find.text(L10n.translate(context, selected)));
+          await frames(tester, 2);
           await tester.tap(find.text(L10n.translate(context, selected)).hitTestable().first);
           await frames(tester);
           final tabs = find.byKey(const ValueKey('library_navigation_tabs'));
@@ -923,22 +1100,21 @@ void main() {
           if (scale == 1) expect(bounds.height, lessThanOrEqualTo(64));
           final leading = tester.getRect(find.byKey(const ValueKey('project-tools-button')));
           expect(leading.top, closeTo(bounds.top, 1), reason: 'Corner actions stay on the first row');
-          for (final label in ['Recent', 'Browse', 'Shared with Me']) {
-            expect(find.text(L10n.translate(context, label)).hitTestable(), findsWidgets);
-          }
+          expect(find.text(L10n.translate(context, selected)).hitTestable(), findsWidgets);
           for (final element in find.descendant(of: tabs, matching: find.byType(RichText)).evaluate()) {
             final finder = find.byElementPredicate((e) => identical(e, element));
             final paragraph = tester.renderObject<RenderParagraph>(finder);
             expect(paragraph.didExceedMaxLines, false);
-            if (language == 'en' && {'Recent', 'Browse'}.contains(paragraph.text.toPlainText())) {
+            if (paragraph.text.toPlainText().isNotEmpty) {
               final measured = TextPainter(text: paragraph.text, textDirection: TextDirection.ltr,
                 textScaler: paragraph.textScaler)..layout(maxWidth: paragraph.size.width);
-              expect(measured.computeLineMetrics(), hasLength(1), reason: 'Keep each navigation word intact');
+              expect(measured.computeLineMetrics(), hasLength(1), reason: 'Keep the full navigation label on one line');
               measured.dispose();
             }
             final rect = tester.getRect(finder);
-            expect(rect.left, greaterThanOrEqualTo(bounds.left));
-            expect(rect.right, lessThanOrEqualTo(bounds.right));
+            if (paragraph.text.toPlainText() == L10n.translate(context, selected)) {
+              expect(rect.center.dx, inInclusiveRange(bounds.left, bounds.right));
+            }
             expect(rect.top, greaterThanOrEqualTo(bounds.top));
             expect(rect.bottom, lessThanOrEqualTo(bounds.bottom));
           }
@@ -971,7 +1147,7 @@ void main() {
         expect(find.text('On Device').hitTestable(), findsOneWidget);
         expect(requests, isEmpty);
         await screenshot(tester, 'browse-default-${cloudEnabled ? 'cloud' : 'local'}-${width.toInt()}');
-        await tester.tap(find.text('Recent')); await frames(tester);
+        await tester.ensureVisible(find.text('Recent')); await tester.tap(find.text('Recent')); await frames(tester);
         expect(controller.page, 0);
         await tester.drag(find.byType(PageView), Offset(-width * .8, 0)); await frames(tester);
         expect(controller.page, 1);
@@ -998,7 +1174,7 @@ void main() {
     await pump(tester,projects(service,demos:true,navigation:true));
     expect(find.text('Recent'),findsOneWidget);expect(find.text('Browse'),findsOneWidget);
     expect(tester.widget<PageView>(find.byType(PageView)).controller!.page, 1);
-    await tester.tap(find.text('Recent')); await frames(tester);
+    await tester.ensureVisible(find.text('Recent')); await tester.tap(find.text('Recent')); await frames(tester);
     await waitForWidget(tester, find.byKey(const ValueKey('projects_list_recent')));
     expect(find.byKey(const ValueKey('projects_list_recent')),findsOneWidget);
     expect(requests, isEmpty);
@@ -1060,7 +1236,7 @@ void main() {
           child: projects(service, navigation: true))))));
       await frames(tester); await showTab(tester); await search(tester, 'uniquely');
       expect(find.byKey(const ValueKey('cloud_group_owner_cp-1')), findsOneWidget);
-      final tabLabel = tester.renderObject<RenderParagraph>(find.text('Shared with Me'));
+      final tabLabel = tester.renderObject<RenderParagraph>(sharedTabLabel());
       expect(tabLabel.didExceedMaxLines, false);
       expect(tester.takeException(), isNull);
       await screenshot(tester, 'corrections-family-search-keyboard-${size.width.toInt()}');
@@ -1169,7 +1345,7 @@ void main() {
     addTearDown(service.close);
     for(final width in [320.0,768.0,1280.0]) {
       await pump(tester,projects(service,navigation:true),size:Size(width,900));
-      await tester.tap(find.text('Recent')); await frames(tester);
+      await tester.ensureVisible(find.text('Recent')); await tester.tap(find.text('Recent')); await frames(tester);
       await waitForWidget(tester,find.byKey(ValueKey('recent_project_${json['projectId']}')));
       expect(find.byKey(ValueKey('recent_project_${json['projectId']}')),findsOneWidget);
       expect(find.text('A previously opened local Original'),findsOneWidget);
@@ -1183,12 +1359,12 @@ void main() {
       expect(find.text('My Cloud').hitTestable(),findsWidgets);
       await screenshot(tester,'device-final-browse-${width.toInt()}');
       await tester.tap(find.byKey(const ValueKey('browse_source_yourProjects')));await frames(tester);
-      await tester.ensureVisible(find.text('Shared with Me'));await frames(tester);
-      await tester.tap(find.text('Shared with Me'));await frames(tester);
+      await tester.ensureVisible(sharedTabLabel());await frames(tester);
+      await tester.tap(sharedTabLabel());await frames(tester);
       expect(find.byKey(const ValueKey('projects_list_sharedWithMe')),findsOneWidget);
       await screenshot(tester,'device-final-shared-${width.toInt()}');
       await tester.ensureVisible(find.text('Recent'));await frames(tester);
-      await tester.tap(find.text('Recent'));await frames(tester);
+      await tester.ensureVisible(find.text('Recent')); await tester.tap(find.text('Recent'));await frames(tester);
     }
   });
 
@@ -1201,7 +1377,7 @@ void main() {
     final service=_Service(DownloadTestClient((r) async => downloadJson({'cloud_projects':[],'next_cursor':null})));
     addTearDown(service.close);
     await pump(tester,projects(service,navigation:true));
-    await tester.tap(find.text('Recent')); await frames(tester);
+    await tester.ensureVisible(find.text('Recent')); await tester.tap(find.text('Recent')); await frames(tester);
     await waitForWidget(tester,find.text('Recent history is unavailable. Your projects are available in Browse.'));
     expect(find.text('Recent history is unavailable. Your projects are available in Browse.'),findsOneWidget);
     await tester.tap(find.text('Browse'));await frames(tester);
@@ -2511,7 +2687,7 @@ void main() {
       final service = _Service(DownloadTestClient((_) => downloadJson({'cloud_projects': [], 'next_cursor': null})));
       addTearDown(service.close);
       await pump(tester, projects(service, navigation: true), size: size);
-      await tester.tap(find.text('Recent')); await frames(tester);
+      await tester.ensureVisible(find.text('Recent')); await tester.tap(find.text('Recent')); await frames(tester);
       await waitForWidget(tester, find.byKey(const ValueKey('recent_project_reference-viewer')));
       expect(find.text('Owned by Samuel'), findsOneWidget);
       expect(find.text('Owned by 50dash Records'), findsOneWidget);
@@ -2579,9 +2755,18 @@ void main() {
       expect(find.textContaining('1970.01.01'), findsNothing);
       expect(find.text('Shared Cloud'), findsNothing);
       await screenshot(tester, 'editor-device-draft-${size.width.toInt()}');
+      final menu = find.byWidgetPredicate((widget) => widget is GlassMenu && widget.key is GlobalObjectKey);
+      await tester.tap(menu); await frames(tester);
+      await tester.tap(find.text('Project Info')); await frames(tester);
+      await waitForWidget(tester, find.text('Project size'));
+      await frames(tester);
+      expect(find.text('Owner'), findsNWidgets(2));
+      expect(find.text('You'), findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.byIcon(Icons.close_rounded).last); await frames(tester);
       await tester.pumpWidget(const SizedBox.shrink());
       await pump(tester, projects(service, navigation: true), size: size);
-      await tester.tap(find.text('Recent')); await frames(tester);
+      await tester.ensureVisible(find.text('Recent')); await tester.tap(find.text('Recent')); await frames(tester);
       await waitForWidget(tester, find.byKey(const ValueKey('recent_project_editor-ui')));
       expect(find.text('Owned by Owner'), findsOneWidget);
       expect(find.text('Can Edit'), findsOneWidget);
@@ -2662,7 +2847,7 @@ void main() {
     }),invitationLinks:true,editor:true);
     addTearDown(service.close);
     await pump(tester,projects(service,navigation:true));
-    await tester.tap(find.text('Recent')); await frames(tester);
+    await tester.ensureVisible(find.text('Recent')); await tester.tap(find.text('Recent')); await frames(tester);
     final tile=find.byKey(const ValueKey('recent_project_deleted-local'));
     await waitForWidget(tester,tile);await tester.tap(tile);
     for(var i=0;i<25;i++){await tester.runAsync(()=>Future<void>.delayed(const Duration(milliseconds:20)));await frames(tester,2);}

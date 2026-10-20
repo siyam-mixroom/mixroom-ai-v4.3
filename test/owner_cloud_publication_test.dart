@@ -522,6 +522,15 @@ void main() {
       expect(completed, 1);
     },
   );
+  test('an explicit later device title change carries a rename intent', () async {
+    original['cloudPublishedName'] = 'Original';
+    original['name'] = 'New device title';
+    await ProjectManager.writeProjectJson(project, original);
+    await publish();
+    final initializedRequest = client.requests.where((request) =>
+        request.method == 'POST' && request.url.path.endsWith('/upload-sessions')).single;
+    expect(jsonDecode((initializedRequest as http.Request).body)['rename_project'], true);
+  });
   test('edits and rename during PUT remain dirty and intact', () async {
     duringPut = () async {
       final json = await ProjectManager.readProjectJson(project);

@@ -374,6 +374,42 @@ class SharedCloudCacheStore {
     return updated;
   });
 
+  /// A verified metadata rename does not advance the cached publication base.
+  Future<SharedCloudCacheRecord> refreshTitle(
+    SharedCloudCacheRecord record,
+    VerifiedCloudDownload latest, {
+    required void Function() requireCurrent,
+  }) async {
+    if (latest.displayName.isEmpty || latest.revision != record.verified.revision) return record;
+    if (latest.accountId != record.verified.accountId || latest.groupId != record.verified.groupId ||
+        latest.projectId != record.verified.projectId || latest.effectiveOwnerId != record.verified.effectiveOwnerId) {
+      throw _unavailable;
+    }
+    var updated = record;
+    await ProjectManager.mergeCloudPublication(record.directory, (document) async {
+      await _mutate((records) async {
+        requireCurrent();
+        final row = records[record.key];
+        if (row is! Map || row['pending'] != null ||
+            jsonEncode(row['current']) != jsonEncode(record.toJson()) ||
+            !record.matchesDocument(document, requireFingerprint: false)) {
+          throw _unavailable;
+        }
+        if ((record.baselineTitle != null && document['name'] != record.baselineTitle) ||
+            document['name'] == latest.displayName) {
+          return;
+        }
+        document['name'] = document['cloudPublishedName'] = latest.displayName;
+        updated = SharedCloudCacheRecord.parse({
+          ...record.toJson(),
+          if (record.baselineTitle != null) 'baseline_title': latest.displayName,
+        });
+        records[record.key] = {'current': updated.toJson()};
+      });
+    }, requireWrite: requireCurrent, skipIfUnchanged: true);
+    return updated;
+  }
+
   /// Denial is independent of import success, including a retained pending import.
   /// Historical publication provenance remains intact; legacy Viewer rows stay View.
   Future<void> recordAccessDenied(

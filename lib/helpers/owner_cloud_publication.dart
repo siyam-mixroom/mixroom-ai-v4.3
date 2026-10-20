@@ -618,6 +618,7 @@ class OwnerCloudPublication {
               ])
                 key: intent[key],
               'expected_revision': intent['base_revision'],
+              if (intent['rename_project'] == true) 'rename_project': true,
               if (creation) 'source_mode': 'create_original',
               if (creation) 'local_project_id': intent['local_project_id'],
               if (memberCreation) ...{
@@ -1525,6 +1526,10 @@ class OwnerCloudPublication {
           canonical,
         ),
         'name': canonical['name'],
+        if (editor == null && !creation && memberCreation == null &&
+            source!['cloudPublishedName'] is String &&
+            source!['cloudPublishedName'] != canonical['name'])
+          'rename_project': true,
         'assets_fingerprint': await _assetsFingerprint(snapshot),
         'assets_fingerprint_scope': 'all_assets_v1',
         'size_bytes': size,

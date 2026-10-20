@@ -45,7 +45,7 @@ PROJECT_STATE_FIELDS = (
     "pending_upload", "pending_upload_key", "pending_upload_size_bytes",
     "pending_upload_name", "pending_upload_started_at", "target_document_key",
     "created_at", "updated_at", "updated_by_user_id", "updated_by_email",
-    "member_kind", "frozen_default_label",
+    "member_kind", "frozen_default_label", "display_name_override",
 )
 GROUP_STATE_FIELDS = (
     "entity_id", "entity_type", "group_id", "owner_user_id",
@@ -56,7 +56,7 @@ SESSION_STATE_FIELDS = (
     "status", "expires_at_epoch", "owner_user_id", "project_id", "group_id", "reserved_bytes",
     "uploader_role", "grant_snapshot",
     "source_mode", "local_project_id", "source_absent", "group_absent", "reserved_project_count",
-    "member_kind", "source_project_id", "member_source_snapshot", "required_frozen",
+    "member_kind", "source_project_id", "member_source_snapshot", "required_frozen", "rename_project",
 )
 EDITOR_GROUP_FIELDS = (*GROUP_STATE_FIELDS, "user_id", "workspace_id", "organization_id")
 PUBLICATION_RECEIPT_FIELDS = ("entity_id", "entity_type", "status", "owner_user_id", "user_id",
@@ -394,6 +394,10 @@ class CloudProjectUploadSessions:
             "size_bytes": _whole_number(payload.get("size_bytes"), "size_bytes", 1, MAX_COPY_BYTES),
             "content_md5": _text(payload.get("content_md5"), "content_md5", 24),
         }
+        if not isinstance(payload.get("rename_project", False), bool):
+            raise UploadError("INVALID_REQUEST", "Invalid project rename intent.", 400)
+        if payload.get("rename_project"):
+            request["rename_project"] = True
         creation = payload.get("source_mode") == "create_original"
         member_creation = payload.get("source_mode") == "create_member"
         if "source_mode" in payload and not (creation or member_creation):
@@ -450,6 +454,8 @@ class CloudProjectUploadSessions:
         if not source and not (creation or member_creation):
             raise UploadMissing("PROJECT_NOT_FOUND", "Cloud project not found.")
         role = "owner" if creation or source.get("user_id") == caller else "editor"
+        if request.get("rename_project") and role != "owner":
+            raise UploadDenied("OWNER_REQUIRED", "Only the Owner can rename a cloud project.")
         if member_creation:
             from .cloud_project_family import frozen_cloud_project_id, prepare_existing
             group_id = request["group_id"]
@@ -517,6 +523,7 @@ class CloudProjectUploadSessions:
             "operation_id": operation_id, "request_fingerprint": fingerprint,
             "project_id": request["project_id"], "group_id": group_id,
             "base_revision": request["expected_revision"], "name": request["name"],
+            **({"rename_project": True} if request.get("rename_project") else {}),
             "size_bytes": request["size_bytes"], "content_md5": request["content_md5"],
             "source_snapshot": {} if member_creation else source,
             "group_snapshot": {f: group[f] for f in EDITOR_GROUP_FIELDS if f in group},
@@ -766,6 +773,8 @@ class CloudProjectUploadSessions:
             "storage_mode": cloud_project_storage_mode(), "storage_provider": session["storage_provider"],
             "updated_at": timestamp, "updated_by_user_id": caller, "updated_by_email": "",
         }
+        if session.get("rename_project"):
+            record["display_name_override"] = session["name"]
         if member_kind == "frozen":
             from .cloud_project_family import frozen_default_label
             label = (source.get("frozen_default_label") if not member_creation and source.get("name") == session["name"]
@@ -778,7 +787,13 @@ class CloudProjectUploadSessions:
                      "closed_at_epoch": int(time.time()), "published_etag": final["ETag"], "result": result}
         group_condition = snapshot_condition(session["group_snapshot"], self._group_fields(session))
         group_condition["ExpressionAttributeNames"].update({"#title": "name", "#updated": "updated_at"})
-        group_condition.setdefault("ExpressionAttributeValues", {}).update({":title": session["name"], ":updated": timestamp})
+        group_condition.setdefault("ExpressionAttributeValues", {}).update({
+            ":title": session["name"] if session.get("rename_project") else group.get("display_name_override") or session["name"],
+            ":updated": timestamp})
+        group_update = "SET #title = :title, #updated = :updated"
+        if session.get("rename_project"):
+            group_condition["ExpressionAttributeNames"]["#title_override"] = "display_name_override"
+            group_update += ", #title_override = :title"
         session_condition = snapshot_condition(session, SESSION_STATE_FIELDS)
         session_condition["ConditionExpression"] += " AND #expiry > :now"
         session_condition["ExpressionAttributeNames"]["#expiry"] = "expires_at_epoch"
@@ -793,7 +808,7 @@ class CloudProjectUploadSessions:
             ({"Put": {"TableName": self.table.name, "Item": group,
                 "ConditionExpression": "attribute_not_exists(entity_id)"}} if creation else
              {"Update": {"TableName": self.table.name, "Key": {"entity_id": group["entity_id"]},
-                "UpdateExpression": "SET #title = :title, #updated = :updated", **group_condition}}),
+                "UpdateExpression": group_update, **group_condition}}),
             {"Put": {"TableName": self.table.name, "Item": completed, **session_condition}},
             *self._editor_checks(session.get("grant_snapshot", {}), receipt),
         ]
@@ -821,7 +836,9 @@ class CloudProjectUploadSessions:
                 return
             updated["updated_at"] = timestamp
             if member_kind == "original":
-                updated["name"] = session["name"]
+                if session.get("rename_project"):
+                    updated["display_name_override"] = session["name"]
+                updated["name"] = updated.get("display_name_override") or session["name"]
             operations[1] = {"Put": {"TableName": self.table.name, "Item": updated,
                 **({"ConditionExpression": "attribute_not_exists(entity_id)"} if creation
                    else snapshot_condition(latest, FAMILY_GROUP_FIELDS))}}

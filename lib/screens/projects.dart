@@ -50,6 +50,7 @@ import 'package:mixroom/helpers/app_popup.dart';
 import 'package:mixroom/helpers/project_compatibility_service.dart';
 import 'package:mixroom/helpers/project_family.dart';
 import 'package:mixroom/helpers/project_manager.dart';
+import 'package:mixroom/helpers/project_storage_size.dart';
 import 'package:mixroom/helpers/project_file_operations.dart';
 import 'package:mixroom/helpers/project_version_store.dart';
 import 'package:mixroom/helpers/subscription_limits.dart';
@@ -1828,6 +1829,21 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
       await _pushEditor(meta.dir);
       return;
     }
+    if (cloud != null && cloud.ownerUserId == _signedInUserId &&
+        cloud.familyDisplayName.isNotEmpty && cloud.displayName != meta.name &&
+        cloud.documentRevision == meta.cloudDocumentRevision) {
+      final operation = CloudDownloadOperation(context.read<AuthService>());
+      final release = await CloudProjectOperations.acquire(operation.accountId, cloud.projectId);
+      try {
+        if (!await OwnerCloudPublication.hasAnyIntent(cloud.projectId)) {
+          await refreshOwnerCloudTitle(directory: meta.dir, cloud: cloud, operation: operation);
+        }
+      } finally {
+        release();
+        operation.dispose();
+      }
+      if (!mounted) return;
+    }
     switch (resolveLocalOpenAction(project: meta, cloud: cloud)) {
       case LocalOpenAction.openLocal:
         await _pushEditor(meta.dir);
@@ -2287,14 +2303,14 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     }
   }
 
-  Future<void> _renameProject(ProjectMeta meta) async {
-    if (SharedCloudCachePaths.isManaged(meta.dir)) {
+  Future<void> _renameProject(ProjectMeta? meta, {CloudProjectAccessItem? cloud}) async {
+    if (meta != null && SharedCloudCachePaths.isManaged(meta.dir)) {
       _showLibrarySnackBar(context, 'Source Version History is available only to the Owner.', tone: AppPopupTone.warning);
       return;
     }
-    if(await _blockCreationBindingChange([meta])) return;
+    if(meta != null && await _blockCreationBindingChange([meta])) return;
     if(!mounted) return;
-    final controller = TextEditingController(text: meta.name);
+    final controller = TextEditingController(text: cloud?.displayName ?? meta!.name);
     final focusNode = FocusNode(debugLabel: 'projects_rename');
     var focusScheduled = false;
     var dialogClosing = false;
@@ -2417,6 +2433,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                             controller: controller,
                             focusNode: focusNode,
                             autofocus: false,
+                            maxLength: cloud == null ? null : 256,
                             textInputAction: TextInputAction.done,
                             onSubmitted: (_) {
                               final value = controller.text.trim();
@@ -2498,7 +2515,13 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
       if (res == null) return;
       final newName = res.trim();
       if (newName.isEmpty) return;
+      if (cloud != null) {
+        await _renameCloudProject(cloud, newName);
+        return;
+      }
+      if (meta == null) return;
       if(await _blockCreationBindingChange([meta])) return;
+      if (!mounted) return;
 
       try {
         final renamedDir = (meta.cloudProjectId ?? '').isNotEmpty
@@ -2539,6 +2562,90 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
         controller.dispose();
         focusNode.dispose();
       });
+    }
+  }
+
+  Future<void> _renameCloudProject(
+    CloudProjectAccessItem cloud,
+    String name,
+  ) async {
+    final operation = CloudDownloadOperation(context.read<AuthService>());
+    final release = await CloudProjectOperations.acquire(
+      operation.accountId,
+      cloud.projectId,
+    );
+    try {
+      operation.check();
+      if (await OwnerCloudPublication.hasAnyIntent(cloud.projectId)) {
+        throw const CloudSharingException(
+          'INTENT_RECOVERY_REQUIRED',
+          'Finish or recover the cloud save before renaming this project. Your work is kept.',
+        );
+      }
+      final renamed = await _cloudProjectService.renameProject(
+        operation: operation,
+        project: cloud,
+        name: name,
+      );
+      final local = _localProjectForCloud(cloud);
+      var deviceUpdateFailed = false;
+      if (local != null) {
+        try {
+          await ProjectManager.mergeCloudPublication(
+            local.dir,
+            (current) async {
+              operation.check();
+              if (current['cloudProjectId'] == cloud.projectId &&
+                  current['cloudAccountId'] == operation.accountId &&
+                  (current['name'] == cloud.name ||
+                      current['name'] == cloud.displayName)) {
+                current['name'] = renamed.displayName;
+                current['cloudPublishedName'] = renamed.displayName;
+              }
+            },
+            requireWrite: operation.check,
+            skipIfUnchanged: true,
+          );
+        } catch (_) {
+          operation.check();
+          deviceUpdateFailed = true;
+        }
+      }
+      operation.check();
+      await _refresh(showBlockingLoader: false);
+      operation.check();
+      _cloudGroupMemberOperations.remove(cloud.groupId)?.cancel();
+      _cloudGroupMemberLoads.remove(cloud.groupId);
+      _cloudGroupMembers.remove(cloud.groupId);
+      await _refreshOwnedGroups();
+      operation.check();
+      final group = _ownedGroups[cloud.groupId];
+      if (group != null && _expandedCloudGroups.contains(cloud.groupId)) {
+        await _loadCloudGroupMembers(group);
+      }
+      await _refreshRecent();
+      if (mounted) {
+        _showLibrarySnackBar(
+          context,
+          deviceUpdateFailed
+              ? 'Project renamed in cloud. The device title could not be updated.'
+              : L10n.translate(context, 'Project renamed'),
+          tone: deviceUpdateFailed
+              ? AppPopupTone.warning
+              : AppPopupTone.success,
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        _showLibrarySnackBar(
+          context,
+          '${L10n.translate(context, 'Rename failed')}: $error',
+          tone: AppPopupTone.error,
+        );
+      }
+    } finally {
+      release();
+      operation.dispose();
     }
   }
 
@@ -3137,13 +3244,9 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
 
   String _cloudProjectPersonLabel(
     CloudProjectUserSummary profile,
-    String fallbackUserId,
   ) {
     if (profile.hasLabel) return profile.label;
-    final safeUserId = fallbackUserId.trim();
-    if (safeUserId.isEmpty) return L10n.translate(context, 'Unknown member');
-    if (safeUserId.length <= 8) return safeUserId;
-    return '${safeUserId.substring(0, 8)}…';
+    return L10n.translate(context, 'Unknown member');
   }
 
   bool _hasCloudReference(ProjectMeta meta) {
@@ -3417,7 +3520,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
         filtered.sort((a, b) {
           final location = compareLocation(a, b);
           if (location != 0) return location;
-          return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+          return a.displayName.toLowerCase().compareTo(b.displayName.toLowerCase());
         });
         break;
       case _ProjectSortMode.recent:
@@ -3828,7 +3931,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
 
   bool _matchesCloudFamilySearch(CloudProjectAccessItem project,
       CloudProjectGroupDescriptor? group, String query) =>
-      project.name.toLowerCase().contains(query) ||
+      project.displayName.toLowerCase().contains(query) ||
       project.ownerProfile.displayName.toLowerCase().contains(query) ||
       project.ownerProfile.username.toLowerCase().contains(query) ||
       (group?.name.toLowerCase().contains(query) ?? false) ||
@@ -4069,6 +4172,9 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                 actionKeys: {'Delete whole song': ValueKey('cloud_delete_group_${group.groupId}')},
                 destructiveLabels: const {'Delete whole song'},
                 actions: [
+                  if (_cloudProjectService.canRenameProject(group.defaultProject, _signedInUserId))
+                    (Icons.drive_file_rename_outline_rounded, 'Rename', () => _renameProject(null, cloud: group.defaultProject)),
+                  (Icons.info_outline_rounded, 'Project Info', () => _showCloudProjectDetails(group.defaultProject, group: group)),
                   (Icons.people_outline, 'Share project', () => _shareOwnerProject(group.defaultProject)),
                   if (!deletingGroup) (Icons.delete_outline_rounded, 'Delete whole song', () => _deleteSharedCloud(group)),
                 ],
@@ -4261,6 +4367,9 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                   },
                   destructiveLabels: const {'Delete this mix', 'Delete whole song'},
                   actions: [
+                    if (_cloudProjectService.canRenameProject(cloud, _signedInUserId))
+                      (Icons.drive_file_rename_outline_rounded, 'Rename', () => _renameProject(null, cloud: cloud)),
+                    (Icons.info_outline_rounded, 'Project Info', () => _showCloudProjectDetails(cloud, group: singleOwnerGroup ? group : null)),
                     (
                       Icons.folder_open_rounded,
                       'Open',
@@ -4382,11 +4491,11 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     setState(() => _selectionModePinned = true);
   }
 
-  String _libraryTabTitle(_ProjectLibraryTab tab) => L10n.translate(context, switch (tab) {
+  String _libraryTabTitle(_ProjectLibraryTab tab, {bool compact = false}) => L10n.translate(context, switch (tab) {
     _ProjectLibraryTab.yourProjects => 'On Device',
     _ProjectLibraryTab.cloudProjects => 'Cloud',
     _ProjectLibraryTab.demoProjects => 'Demo Projects',
-    _ProjectLibraryTab.sharedWithMe => 'Shared with Me',
+    _ProjectLibraryTab.sharedWithMe => compact ? 'Shared' : 'Shared with Me',
     _ProjectLibraryTab.recent => 'Recent',
     _ProjectLibraryTab.browse => 'Browse',
   });
@@ -5513,6 +5622,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
         key: key,
         destructiveLabels: const {'Remove from Device'},
         actions: [
+          (Icons.info_outline_rounded, 'Project Info', () => _showLocalProjectDetails(project)),
           (Icons.restore_rounded, 'Recover device draft', () => _recoverDeviceDraft(project)),
           (
             Icons.content_copy_rounded,
@@ -5544,6 +5654,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
       key: key,
       destructiveLabels: const {'Delete', 'Delete from Device'},
       actions: [
+        (Icons.info_outline_rounded, 'Project Info', () => _showLocalProjectDetails(project)),
         if (_canPrepareDeviceOriginal(project))
           (Icons.person_add_alt_1_rounded, 'Share project', () => _shareDeviceOriginal(project)),
         if (_shareableCloudForLocal(project) case final cloud?)
@@ -5607,6 +5718,8 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     return _buildProjectOptionsMenu(
       key: key,
       actions: [
+        if (_cloudProjectService.canRenameProject(project, _signedInUserId))
+          (Icons.drive_file_rename_outline_rounded, 'Rename', () => _renameProject(null, cloud: project)),
         if (_sharingEntryEnabled &&
             (_cloudProjectService.canManageProjectAccess(project, _signedInUserId) || _canPrepareOwnerCloud(project)))
           (
@@ -5616,7 +5729,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
           ),
         (
           Icons.info_outline_rounded,
-          'View Details',
+          'Project Info',
           () => _showCloudProjectDetails(project),
         ),
         (
@@ -5685,30 +5798,134 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     );
   }
 
-  Future<void> _showCloudProjectDetails(CloudProjectAccessItem project) async {
+  Future<void> _showCloudProjectDetails(CloudProjectAccessItem project, {CloudProjectGroupDescriptor? group}) async {
     final locationLabel = _cloudProjectLocationLabel(project);
     final owner = _cloudProjectPersonLabel(
       project.ownerProfile,
-      project.ownerUserId,
     );
     final editorUserId = project.updatedByUserId.trim().isNotEmpty
         ? project.updatedByUserId
         : project.ownerUserId;
     final editor = _cloudProjectPersonLabel(
-      project.updatedByProfile,
-      editorUserId,
+      !project.updatedByProfile.hasLabel && editorUserId == project.ownerUserId
+          ? project.ownerProfile
+          : project.updatedByProfile,
     );
     final createdAt = project.createdAt;
     final updatedAt = project.updatedAt;
     final createdValue = [
       owner,
-      if (createdAt != null) _formatProjectVersionTimestamp(createdAt),
+      if (createdAt != null) _formatProjectDetailsTimestamp(createdAt),
     ].join(' • ');
     final editedValue = [
       editor,
-      if (updatedAt != null) _formatProjectVersionTimestamp(updatedAt),
+      if (updatedAt != null) _formatProjectDetailsTimestamp(updatedAt),
     ].join(' • ');
 
+    await _showProjectDetails(rows: [
+      _CloudProjectDetailRow(
+        icon: Icons.folder_open_rounded,
+        label: L10n.translate(context, 'Project Name'),
+        value: group?.name ?? project.displayName,
+        maxValueLines: 8,
+      ),
+      _CloudProjectDetailRow(
+        icon: Icons.person_outline_rounded,
+        label: L10n.translate(context, 'Owner'),
+        value: owner,
+      ),
+      _CloudProjectDetailRow(
+        icon: Icons.storage_rounded,
+        label: L10n.translate(context, 'Workspace'),
+        value: locationLabel,
+      ),
+      _CloudProjectDetailRow(
+        icon: project.canWrite
+            ? Icons.edit_rounded
+            : Icons.lock_rounded,
+        label: L10n.translate(context, 'Status'),
+        value: L10n.translate(
+          context,
+          project.isGrouped && project.ownerUserId == _signedInUserId
+              ? 'Owner'
+              : project.canWrite ? 'Editable' : 'Read-only',
+        ),
+      ),
+      _CloudProjectDetailRow(
+        icon: Icons.person_outline_rounded,
+        label: L10n.translate(context, 'Created'),
+        value: createdValue,
+      ),
+      _CloudProjectDetailRow(
+        icon: Icons.edit_outlined,
+        label: L10n.translate(context, 'Last edited'),
+        value: editedValue,
+      ),
+      _CloudProjectDetailRow(
+        icon: Icons.data_object_rounded,
+        label: L10n.translate(context, 'Project size'),
+        value: group == null ? _formatBytes(project.documentSizeBytes)
+            : group.publishedBytes == null ? L10n.translate(context, 'Unavailable')
+            : _formatBytes(group.publishedBytes!),
+      ),
+      if (group != null) _CloudProjectDetailRow(
+        icon: Icons.layers_outlined,
+        label: L10n.translate(context, 'Mixes'),
+        value: '${group.publishedMemberCount}',
+      ),
+      _CloudProjectDetailRow(
+        icon: Icons.history_rounded,
+        label: L10n.translate(
+          context,
+          'Number of Revisions',
+        ),
+        value: '${project.documentRevision}',
+      ),
+    ]);
+  }
+
+  Future<void> _showLocalProjectDetails(ProjectMeta project) async {
+    final size = await projectStorageSize(project.dir);
+    if (!mounted) return;
+    final cloud = _cloudProjectForLocal(project);
+    final cachedOwner = _recipientOwnerNames[project.dir.path]?.trim();
+    final owner = cloud != null
+        ? _cloudProjectPersonLabel(cloud.ownerProfile)
+        : cachedOwner != null && cachedOwner.isNotEmpty
+            ? cachedOwner
+            : L10n.translate(context, SharedCloudCachePaths.isManaged(project.dir)
+                ? 'Unknown member' : 'You');
+    await _showProjectDetails(rows: [
+      _CloudProjectDetailRow(
+        icon: Icons.folder_open_rounded,
+        label: L10n.translate(context, 'Project Name'),
+        value: project.name,
+        maxValueLines: 8,
+      ),
+      _CloudProjectDetailRow(
+        icon: Icons.person_outline_rounded,
+        label: L10n.translate(context, 'Owner'),
+        value: owner,
+      ),
+      _CloudProjectDetailRow(
+        icon: Icons.calendar_today_outlined,
+        label: L10n.translate(context, 'Created'),
+        value: _formatProjectDetailsTimestamp(project.createdAt),
+      ),
+      _CloudProjectDetailRow(
+        icon: Icons.history_rounded,
+        label: L10n.translate(context, 'Last opened'),
+        value: _formatProjectDetailsTimestamp(project.lastOpenedAt),
+      ),
+      _CloudProjectDetailRow(
+        icon: Icons.storage_rounded,
+        label: L10n.translate(context, 'Project size'),
+        value: size == null ? L10n.translate(context, 'Unavailable') : _formatBytes(size),
+      ),
+    ]);
+  }
+
+  Future<void> _showProjectDetails({required List<Widget> rows}) async {
     await showModalBottomSheet<void>(
       context: context,
       backgroundColor: Colors.transparent,
@@ -5738,14 +5955,14 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                       Row(
                         children: [
                           const Icon(
-                            Icons.cloud_queue_rounded,
+                            Icons.info_outline_rounded,
                             color: Color(0xFFA4C2FF),
                             size: 22,
                           ),
                           const SizedBox(width: 10),
                           Expanded(
                             child: Text(
-                              L10n.translate(context, 'Cloud Project Details'),
+                              L10n.translate(context, 'Project Info'),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
@@ -5774,56 +5991,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                       const SizedBox(height: 14),
                       Flexible(
                         child: SingleChildScrollView(
-                          child: Column(
-                            children: [
-                              _CloudProjectDetailRow(
-                                icon: Icons.folder_open_rounded,
-                                label: L10n.translate(context, 'Project Name'),
-                                value: project.name,
-                                maxValueLines: 8,
-                              ),
-                              _CloudProjectDetailRow(
-                                icon: Icons.storage_rounded,
-                                label: L10n.translate(context, 'Workspace'),
-                                value: locationLabel,
-                              ),
-                              _CloudProjectDetailRow(
-                                icon: project.canWrite
-                                    ? Icons.edit_rounded
-                                    : Icons.lock_rounded,
-                                label: L10n.translate(context, 'Status'),
-                                value: L10n.translate(
-                                  context,
-                                  project.isGrouped && project.ownerUserId == _signedInUserId
-                                      ? 'Owner'
-                                      : project.canWrite ? 'Editable' : 'Read-only',
-                                ),
-                              ),
-                              _CloudProjectDetailRow(
-                                icon: Icons.person_outline_rounded,
-                                label: L10n.translate(context, 'Created'),
-                                value: createdValue,
-                              ),
-                              _CloudProjectDetailRow(
-                                icon: Icons.edit_outlined,
-                                label: L10n.translate(context, 'Last edited'),
-                                value: editedValue,
-                              ),
-                              _CloudProjectDetailRow(
-                                icon: Icons.data_object_rounded,
-                                label: L10n.translate(context, 'Size'),
-                                value: _formatBytes(project.documentSizeBytes),
-                              ),
-                              _CloudProjectDetailRow(
-                                icon: Icons.history_rounded,
-                                label: L10n.translate(
-                                  context,
-                                  'Number of Revisions',
-                                ),
-                                value: '${project.documentRevision}',
-                              ),
-                            ],
-                          ),
+                          child: Column(children: rows),
                         ),
                       ),
                     ],
@@ -7117,6 +7285,9 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     });
   }
 
+  String _formatProjectDetailsTimestamp(DateTime value) =>
+      DateFormat.yMMMd(L10n.getDeviceLocale(context).toLanguageTag()).add_jm().format(value.toLocal());
+
   String _formatProjectVersionTimestamp(DateTime value) {
     return DateFormat('MMM d, h:mm a').format(value.toLocal());
   }
@@ -8084,6 +8255,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     final entitlement = context.watch<EntitlementService>();
     final cloudProjectsEnabled = entitlement.areCloudProjectsEnabled;
     final visibleLibraryTabs = _visibleLibraryTabs;
+    final compactTabLabels = _finalNavigationEnabled && availableWidth < 600;
     final selectedLibraryTab = visibleLibraryTabs.contains(_libraryTab)
         ? _libraryTab
         : visibleLibraryTabs.first;
@@ -8333,23 +8505,23 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                           tabs: LayoutBuilder(
                             builder: (context, constraints) {
                               final control = MixroomShellSegmentedControl<int>(
-                                key: const ValueKey('library_navigation_tabs'),
-                                wrapLabels: compactLibraryHeader,
-                                wrappedLabelFontSize: compactLibraryHeader ? 12 : 14,
-                                wrappedLabelMaxLines: compactLibraryHeader ? 3 : 2,
                                 value: selectedLibraryTab.index,
                                 options: visibleLibraryTabs.map((tab) => tab.index).toList(),
                                 labelBuilder: (value) =>
-                                    _libraryTabTitle(_ProjectLibraryTab.values[value]),
+                                    _libraryTabTitle(_ProjectLibraryTab.values[value], compact: compactTabLabels),
                                 onChanged: (value) => _setLibraryTab(_ProjectLibraryTab.values[value]),
                                 liquidGlass: true,
+                                fitLabels: _finalNavigationEnabled,
                               );
-                              if (compactLibraryHeader) return control;
-                              final stripWidth = _sharingEntryEnabled
-                                  ? math.max(
-                                      constraints.maxWidth,
-                                      visibleLibraryTabs.length * minimumSegmentWidth,
-                                    )
+                              if (_finalNavigationEnabled) {
+                                return SizedBox(
+                                  key: const ValueKey('library_navigation_tabs'),
+                                  width: constraints.maxWidth,
+                                  child: control,
+                                );
+                              }
+                              final stripWidth = _finalNavigationEnabled || _sharingEntryEnabled
+                                  ? math.max(constraints.maxWidth, visibleLibraryTabs.length * minimumSegmentWidth)
                                   : constraints.maxWidth;
                               final layout = '$selectedLibraryTab/$stripWidth/${constraints.maxWidth}';
                               if (_libraryTabsLayout != layout) {
@@ -8373,6 +8545,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                                 });
                               }
                               return ClipRRect(
+                                key: const ValueKey('library_navigation_tabs'),
                                 borderRadius: BorderRadius.circular(24),
                                 child: SingleChildScrollView(
                                   controller: _libraryTabsScrollController,

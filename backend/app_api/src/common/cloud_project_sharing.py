@@ -530,6 +530,10 @@ class CloudProjectSharing:
                 raise SharingError(503, "INVITATION_UNAVAILABLE", "Invitation outcome is unavailable. Retry with the same operation ID.") from exc
         raise SharingError(503, "INVITATION_CONTENTION", "Project access changed during invitation. Retry with the same operation ID.")
 
+    def _project_editor_fields(self, project):
+        editor = str(project.get("updated_by_user_id") or project["user_id"]).strip()
+        return {"updated_by_user_id": editor, "updated_by_profile": self._public_profile(editor)}
+
     def resolve(self, caller, group_id, project_id, *, include_editor=False, share_token=None):
         caller, group_id, project_id = text(caller, "account"), text(group_id, "group_id"), text(project_id, "project_id")
         group, project, access, publication = self.downloads._context(caller, group_id, project_id, share_token=share_token)
@@ -539,6 +543,7 @@ class CloudProjectSharing:
         profile = self._public_profile(owner)
         from .cloud_project_family import member_display_name
         return {"cloud_project": {**{k: project[k] for k in PUBLIC_PROJECT_FIELDS if k in project},
+            **self._project_editor_fields(project),
             "display_name": member_display_name(project, group, publication), "owner_user_id": owner, "owner_profile": profile, "role": access["role"], "can_write": False}}
 
     def shared(self, caller, *, limit=25, cursor=None, include_editor=False, include_members=False):
@@ -593,6 +598,7 @@ class CloudProjectSharing:
                 owners[owner] = {"user_id": owner, "username": profile.get("username") or "",
                     "display_name": profile.get("display_name") or ""}
             projects.append({**{k: project[k] for k in PUBLIC_PROJECT_FIELDS if k in project},
+                **self._project_editor_fields(project),
                 "owner_user_id": owner, "owner_profile": owners[owner], "role": access["role"], "can_write": False})
             if include_members:
                 groups.append(self.families()._descriptor(caller, group_id, include_editor=include_editor))

@@ -96,12 +96,14 @@ class VerifiedCloudDownload {
     required this.contentMd5,
     required this.etag,
     this.ownerId = '',
+    this.displayName = '',
     this.role = 'owner',
     this.memberKind = 'original',
     this.accessSource = 'direct',
     this.linkReference,
   });
   final String accountId, groupId, projectId, contentMd5, etag;
+  final String displayName;
   final String ownerId, role, accessSource, memberKind;
   final Map<String,dynamic>? linkReference;
   String get effectiveOwnerId => ownerId.isEmpty ? accountId : ownerId;
@@ -186,6 +188,8 @@ class VerifiedCloudDownload {
       contentMd5: checksum as String,
       etag: etag,
       ownerId: owner,
+      displayName: data['display_name'] is String && (data['display_name'] as String).trim().isNotEmpty
+          ? data['display_name'] as String : '',
       role: role as String,
       memberKind: project.memberKind,
       accessSource: accessSource as String,

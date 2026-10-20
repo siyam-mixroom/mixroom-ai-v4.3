@@ -21,7 +21,7 @@ from .cloud_upload_errors import UploadError, UploadDenied
 MEMBER_KINDS = {"original", "frozen"}
 FAMILY_FIELDS = ("family_version", "default_project_id", "published_member_count",
     "published_bytes", "content_version", "required_frozen", "remaining_frozen")
-FAMILY_GROUP_FIELDS = (*EDITOR_GROUP_FIELDS, *FAMILY_FIELDS, "name", "updated_at")
+FAMILY_GROUP_FIELDS = (*EDITOR_GROUP_FIELDS, *FAMILY_FIELDS, "name", "updated_at", "display_name_override")
 MAX_PREPARATION_MEMBERS = 128
 
 
@@ -40,6 +40,9 @@ def frozen_default_label(name, group_name):
 
 
 def member_display_name(source, group, receipt=None):
+    override = source.get("display_name_override")
+    if isinstance(override, str) and override.strip():
+        return override
     name = source.get("name", "")
     if source.get("member_kind") != "frozen":
         return name
@@ -306,9 +309,11 @@ class CloudProjectFamilies:
             "owner_profile": self.sharing._public_profile(group["owner_user_id"]), "name": group.get("name", source.get("name", "")),
             "status": group["status"], "role": access["role"], "original_project_id": group["original_project_id"],
             "default_project_id": project_id, "published_member_count": count,
+            "published_bytes": family_counters(group)[1] if "family_version" in group else source["document_size_bytes"],
             "group_version": self.group_version(group),
             "preparation_complete": not bool(group.get("remaining_frozen")),
             "cloud_project": {**{key: source[key] for key in PUBLIC_PROJECT_FIELDS if key in source},
+                **self.sharing._project_editor_fields(source),
                 "owner_user_id": group["owner_user_id"], "role": access["role"], "can_write": False,
                 "owner_profile": self.sharing._public_profile(group["owner_user_id"]),
                 "member_version": self.member_version(source), "display_name": member_display_name(source, group, publication)}}
@@ -378,6 +383,7 @@ class CloudProjectFamilies:
                     continue
                 raise
             members.append({**{field: source[field] for field in PUBLIC_PROJECT_FIELDS if field in source},
+                **self.sharing._project_editor_fields(source),
                 "owner_user_id": group["owner_user_id"], "owner_profile": descriptor["owner_profile"],
                 "role": access["role"], "can_write": False, "member_version": self.member_version(source),
                 "display_name": member_display_name(source, group, publication)})
@@ -412,6 +418,50 @@ class CloudProjectFamilies:
             groups.append(descriptor)
         return {"cloud_groups": groups, "cloud_projects": [group["cloud_project"] for group in groups],
             "next_cursor": self._cursor(caller, None, mode, False, page.get("LastEvaluatedKey"))}
+
+    def rename(self, caller, session_id, group_id, project_id, payload):
+        from .cloud_project_sharing import PUBLIC_PROJECT_FIELDS, SharingError, _now
+        if not isinstance(payload, dict) or set(payload) != {"name", "expected_member_version"}:
+            raise SharingError(400, "INVALID_REQUEST", "Enter a project name and current version.")
+        name, expected = payload["name"], payload["expected_member_version"]
+        if (not isinstance(name, str) or not name.strip() or len(name) > 256
+                or any(ord(c) < 32 for c in name)
+                or not isinstance(expected, str) or not re.fullmatch(r"[0-9a-f]{64}", expected)):
+            raise SharingError(400, "INVALID_REQUEST", "Use a project name of at most 256 characters.")
+        name = name.strip()
+        for attempt in range(3):
+            group = self.sharing._owner(caller, group_id)
+            source, publication, checks = self._verified(group, project_id)
+            authorization = self.sharing.direct_access()._auth(caller, session_id)
+            if source.get("display_name_override") == name:
+                updated = source
+                break
+            if self.member_version(source) != expected:
+                raise SharingError(409, "MEMBER_CHANGED", "This project changed. Refresh and rename again.")
+            updated = {**source, "display_name_override": name, "updated_at": _now(), "updated_by_user_id": caller}
+            updated_group = dict(group)
+            if project_id == default_project_id(group):
+                updated_group.update(name=name, display_name_override=name, updated_at=updated["updated_at"])
+            operations = [*authorization, checks[1],
+                {"Put": {"TableName": self.table.name, "Item": updated,
+                    **snapshot_condition(source, PROJECT_STATE_FIELDS)}},
+                {"Put": {"TableName": self.table.name, "Item": updated_group,
+                    **snapshot_condition(group, FAMILY_GROUP_FIELDS)}}]
+            try:
+                self.sharing.client.transact_write_items(TransactItems=operations)
+                group = updated_group
+                break
+            except ClientError as exc:
+                if condition_failed(exc) or self.sharing.downloads._retryable(exc):
+                    continue
+                raise
+        else:
+            raise SharingError(503, "RENAME_UNAVAILABLE", "The project changed. Retry renaming.")
+        return {"cloud_project": {**{key: updated[key] for key in PUBLIC_PROJECT_FIELDS if key in updated},
+            **self.sharing._project_editor_fields(updated),
+            "owner_user_id": caller, "role": "owner", "can_write": False,
+            "owner_profile": self.sharing._public_profile(caller),
+            "member_version": self.member_version(updated), "display_name": member_display_name(updated, group, publication)}}
 
     def delete(self, caller, session_id, group_id, payload, *, project_id=None):
         from .cloud_project_sharing import SharingError, _now

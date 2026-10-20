@@ -3130,6 +3130,12 @@ Resources:
             RestApiId: !Ref BillingApi
             Path: /v1/cloud-projects/groups/{group_id}/members
             Method: get
+        MemberRename:
+          Type: Api
+          Properties:
+            RestApiId: !Ref BillingApi
+            Path: /v1/cloud-projects/groups/{group_id}/members/{project_id}
+            Method: patch
         MemberDelete:
           Type: Api
           Properties:

@@ -444,7 +444,8 @@ paths:
         '200':
           description: Cloud project detail
     put:
-      summary: Update one accessible cloud project document with optimistic locking
+      summary: Update a legacy cloud project document or rename its metadata
+      description: A name-only update requires ownership, expected_revision, and expected_name, and preserves the document, revision, and storage usage. Grouped projects use the member PATCH endpoint.
       security:
         - bearerAuth: []
       parameters:
@@ -459,11 +460,16 @@ paths:
           application/json:
             schema:
               type: object
-              required: [document, expected_revision]
+              required: [expected_revision]
+              oneOf:
+                - required: [document]
+                - required: [name, expected_name]
               properties:
                 expected_revision:
                   type: integer
                 name:
+                  type: string
+                expected_name:
                   type: string
                 document:
                   type: object
@@ -534,6 +540,10 @@ paths:
                 operation_id: {type: string, minLength: 1, maxLength: 128}
                 project_id: {type: string, minLength: 1, maxLength: 256, description: Optional and must match the route project.}
                 expected_revision: {type: integer, minimum: 0}
+                rename_project:
+                  type: boolean
+                  default: false
+                  description: Owner explicitly changed the local title since cloudPublishedName; ordinary content saves preserve a cloud metadata rename.
                 name: {type: string, minLength: 1, maxLength: 512}
                 size_bytes: {type: integer, minimum: 1, maximum: 536870912}
                 content_md5: {type: string, minLength: 24, maxLength: 24}
@@ -1511,6 +1521,32 @@ paths:
           description: Unsupported role/member or publication not ready.
         '503':
           description: Disabled entry or retryable dependency failure.
+    patch:
+      summary: Rename the selected cloud project without republishing its bundle
+      description: Owner-only conditional metadata update. Preserves publication revision, objects, and storage usage. The current display title survives stale device publications; explicit subsequent Owner rename intent can replace it.
+      security: [{bearerAuth: []}]
+      parameters:
+        - {in: path, name: group_id, required: true, schema: {type: string, minLength: 1, maxLength: 256}}
+        - {in: path, name: project_id, required: true, schema: {type: string, minLength: 1, maxLength: 256}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name, expected_member_version]
+              properties:
+                name: {type: string, minLength: 1, maxLength: 256}
+                expected_member_version: {type: string, pattern: '^[0-9a-f]{64}$'}
+      responses:
+        '200': {description: Current safe cloud_project descriptor with display_name and member_version.}
+        '400': {description: Invalid project name or version.}
+        '401': {description: Sign in again.}
+        '403': {description: Only the current Owner can rename.}
+        '404': {description: Project unavailable.}
+        '409': {description: Project changed; refresh before renaming.}
+        '503': {description: Retryable dependency failure.}
     delete:
       summary: Conditionally delete a cloud member, preserving device content and published objects
       description: Owner-only, sharing-gated, durable operation receipt. Tombstones prevent ID reuse. Accounting changes once; pending reservations close through the existing upload lifecycle. No storage request or deletion fan-out.

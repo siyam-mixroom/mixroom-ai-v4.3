@@ -1870,6 +1870,26 @@ class CollaborationRepository:
         self._require_legacy_cloud_project(context["project"])
         if not context["can_write"]:
             raise PermissionError("Cloud project is read-only for this account.")
+        if set(payload) == {"name", "expected_revision", "expected_name"}:
+            current = context["project"]
+            if _safe_str(current.get("user_id")) != _safe_str(user_id):
+                raise PermissionError("Only the owner can rename a cloud project.")
+            name = payload["name"]
+            if (not isinstance(name, str) or not name.strip() or len(name) > 256
+                    or any(ord(c) < 32 for c in name)):
+                raise ValueError("Use a project name of at most 256 characters.")
+            if (payload["expected_revision"] != current.get("document_revision", 0)
+                    or payload["expected_name"] != current.get("name")):
+                raise ValueError("Cloud project changed. Refresh before renaming.")
+            if current.get("status") != "active":
+                raise PermissionError("Cloud project is not active.")
+            record = {**current, "name": name.strip(), "updated_at": _utc_now_iso(),
+                      "updated_by_user_id": _safe_str(user_id), "updated_by_email": ""}
+            try:
+                self._table.put_item(Item=record, **self._legacy_cloud_project_condition(current))
+            except ClientError as exc:
+                self._legacy_cloud_project_conflict(project_id, exc)
+            return {**record, "can_write": True}
         document = _coerce_json_document(payload.get("document"))
         if document is None:
             raise ValueError("Cloud project document must be a JSON object.")

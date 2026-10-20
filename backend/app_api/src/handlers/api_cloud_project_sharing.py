@@ -131,6 +131,10 @@ def handler(event, context):
             else:
                 result = family.members(claims["sub"], group_id, limit=query.get("limit", 25), cursor=query.get("cursor"),
                     include_editor=include_editor, share_token=headers.get("x-mixroom-share-token"))
+        elif path.startswith("/v1/cloud-projects/groups/") and method == "PATCH" and len(path.split("/")) == 7 and path.split("/")[5] == "members":
+            parts = path.split("/")
+            result = sharing.families().rename(claims["sub"], claims["sid"], identifier(unquote(parts[4])),
+                identifier(unquote(parts[6])), parse_json_body(event, max_bytes=4096))
         elif path.startswith("/v1/cloud-projects/groups/") and method == "DELETE" and (len(path.split("/")) == 5 or len(path.split("/")) == 7 and path.split("/")[5] == "members"):
             parts = path.split("/")
             result = sharing.families().delete(claims["sub"], claims["sid"], identifier(unquote(parts[4])),

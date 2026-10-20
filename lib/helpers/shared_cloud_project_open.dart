@@ -161,6 +161,7 @@ class SharedCloudProjectOpen {
       );
     }
     if (!upgrade && latest.revision <= record.verified.revision) {
+      record = await store.refreshTitle(record, latest, requireCurrent: operation.check);
       return SharedCloudOpenResult(record);
     }
     final projects = await ProjectManager.listProjects();

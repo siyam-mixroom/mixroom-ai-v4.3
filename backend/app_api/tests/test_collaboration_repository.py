@@ -815,6 +815,34 @@ class CollaborationRepositoryTests(unittest.TestCase):
         self.assertEqual(payload["name"], "Same Studio Name")
         self.assertEqual(payload["status"], "active")
 
+    def test_owner_can_rename_legacy_cloud_project_without_touching_content(self):
+        repository = CollaborationRepository.__new__(CollaborationRepository)
+        repository._table = mock.Mock()
+        repository._s3 = mock.Mock()
+        current = {"entity_type": "cloud_project", "entity_id": "cloud_project#cp-1",
+                   "project_id": "cp-1", "user_id": "owner", "name": "Old title",
+                   "status": "active", "storage_mode": "blob_mixroom",
+                   "document_revision": 4, "document_size_bytes": 2048,
+                   "document_key": "existing.mixroom"}
+        repository._cloud_project_access_context = mock.Mock(return_value={"project": current, "can_write": True})
+        payload = {"name": "New title", "expected_revision": 4, "expected_name": "Old title"}
+        result = repository.update_user_cloud_project("owner", "cp-1", payload)
+        self.assertEqual(result["name"], "New title")
+        for field in ("document_revision", "document_size_bytes", "document_key", "storage_mode"):
+            self.assertEqual(result[field], current[field])
+        repository._table.put_item.assert_called_once()
+        self.assertEqual(repository._s3.mock_calls, [])
+        for changes in ({"expected_name": "Stale title"}, {"expected_revision": 3},
+                        {"name": ""}, {"name": "x" * 257}, {"name": "two\nlines"}):
+            with self.assertRaises(ValueError):
+                repository.update_user_cloud_project("owner", "cp-1", {**payload, **changes})
+        with self.assertRaises(PermissionError):
+            repository.update_user_cloud_project("editor", "cp-1", payload)
+        current["group_id"] = "cp-1"
+        with self.assertRaises(PermissionError):
+            repository.update_user_cloud_project("owner", "cp-1", payload)
+        repository._table.put_item.assert_called_once()
+
     def test_update_user_cloud_project_requires_matching_revision(self):
         repository = CollaborationRepository.__new__(CollaborationRepository)
         repository._table = mock.Mock()

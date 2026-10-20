@@ -43,6 +43,7 @@ void main() {
   late CloudProjectService service;
   late SharedCloudCacheStore store;
   String role = 'editor';
+  String? displayName;
   int revision = 5, status = 200, gets = 0, manifests = 0;
   Future<void> Function()? beforeGet;
   Object? manifestError;
@@ -61,6 +62,7 @@ void main() {
         tokens: downloadTokens(),
       );
     bundle = await createCloudBundle(root);
+    displayName = null;
     role = 'editor';
     revision = 5;
     status = 200;
@@ -81,6 +83,7 @@ void main() {
         final manifest = downloadManifest(bytes, {
           'role': role,
           'revision': revision,
+          if (displayName != null) 'display_name': displayName,
           if (r.method == 'POST') 'project_id': r.url.pathSegments[5],
           if (r.method == 'POST' && r.url.pathSegments[5] != 'cp-1') 'member_kind': 'frozen',
         });
@@ -204,6 +207,44 @@ void main() {
     return (operation: operation, target: target);
   }
 
+  test('cached title follows verified metadata without redownload or revision change', () async {
+    final directory = await open();
+    final before = await store.readFor(directory, 'recipient');
+    displayName = 'Renamed cloud title';
+    final result = await reopen(directory);
+    final document = await ProjectManager.readProjectJson(directory);
+    expect(document['name'], displayName);
+    expect(result.record.verified.revision, before.verified.revision);
+    expect(result.record.fingerprint, before.fingerprint);
+    expect(await result.record.hasLocalChanges(), false);
+    expect(gets, 1);
+  });
+  test('cloud metadata rename preserves unsaved musical edits and their dirty state', () async {
+    final directory = await open();
+    await ProjectManager.mergeCloudPublication(directory, (current) async {
+      current['tempoBpm'] = 137;
+    }, requireWrite: () {});
+    displayName = 'Renamed cloud title';
+    final result = await reopen(directory);
+    final document = await ProjectManager.readProjectJson(directory);
+    expect(document['name'], displayName);
+    expect(document['tempoBpm'], 137);
+    expect(await result.record.hasLocalChanges(), true);
+    expect(gets, 1);
+  });
+  test('cloud metadata rename preserves an explicit local title edit', () async {
+    final directory = await open();
+    final document = await ProjectManager.readProjectJson(directory);
+    document['name'] = 'My device title';
+    await ProjectManager.mergeCloudPublication(directory, (current) async {
+      current['name'] = document['name'];
+    }, requireWrite: () {});
+    displayName = 'Renamed cloud title';
+    final result = await reopen(directory);
+    expect((await ProjectManager.readProjectJson(directory))['name'], 'My device title');
+    expect(await result.record.hasLocalChanges(), true);
+    expect(gets, 1);
+  });
   test('verified MIDI placeholders retain a clean baseline across cached reopening', () async {
     bundle = await createCloudBundle(root, label: 'saved-midi', missingMidiRender: true);
     final dir = await open();

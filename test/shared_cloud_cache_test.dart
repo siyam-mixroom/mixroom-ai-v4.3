@@ -40,6 +40,7 @@ void main() {
   late SharedCloudCacheStore store;
   int revision = 5, gets = 0;
   String memberKind = 'original';
+  String? displayName;
   Future<void> Function()? beforeGet;
   Future<void> Function()? beforeManifest;
   int manifestStatus = 200;
@@ -57,6 +58,7 @@ void main() {
         tokens: downloadTokens(),
       );
     bundle = await createCloudBundle(root);
+    displayName = null;
     revision = 5;
     gets = 0; memberKind = 'original';
     beforeGet = null;
@@ -71,6 +73,7 @@ void main() {
         final manifest = downloadManifest(bytes, {
           'role': 'viewer',
           'revision': revision,
+          if (displayName != null) 'display_name': displayName,
           'member_kind': memberKind,
         });
         if (r.method == 'POST') {
@@ -329,6 +332,18 @@ void main() {
     }
   }
 
+  test('cached title follows verified metadata without redownload or revision change', () async {
+    final directory = await open();
+    final before = await store.readFor(directory, 'recipient');
+    displayName = 'Renamed cloud title';
+    final result = await reopen(directory);
+    final document = await ProjectManager.readProjectJson(directory);
+    expect(document['name'], displayName);
+    expect(result.record.verified.revision, before.verified.revision);
+    expect(result.record.fingerprint, before.fingerprint);
+    expect(await result.record.hasLocalChanges(), false);
+    expect(gets, 1);
+  });
   test(
     'On Device access refresh never advances a dirty cache revision',
     () async {
