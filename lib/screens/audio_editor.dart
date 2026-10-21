@@ -1,3 +1,5 @@
+import 'package:mixroom/ai/ai_chat_connection.dart';
+import 'package:mixroom/widgets/ai_chat_request_feedback.dart';
 import 'package:mixroom/helpers/editor_text_entry.dart';
 import 'package:mixroom/widgets/project_settings_menu.dart';
 import 'package:mixroom/helpers/shared_cloud_cache_store.dart';
@@ -7684,6 +7686,14 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   Future<void> Function(int effectIndex, String paramId)?
   _tabletSelectedRowFxParameterRevealer;
   VoidCallback? _masterFxPlaybackRefresh;
+  final AiChatConnection _aiChatConnection = AiChatConnection();
+  bool _chatWaitingForResponse = false;
+  bool _chatResponseSlow = false;
+  bool _chatKeepWaiting = false;
+  String? _activeChatPrompt;
+  String? _activeChatDisplayText;
+  String? _activeChatRetryContext;
+  final String _chatRetrySessionId = const Uuid().v4();
   bool _isThinking = false;
   int _chatFlowSequence = 0;
   int? _activeChatFlowId;
@@ -11229,6 +11239,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   @override
   void initState() {
     super.initState();
+    _aiChatConnection.addListener(_handleAiChatConnection);
+    _aiChatConnection.start();
     _editorAutoForeground = WidgetsBinding.instance.lifecycleState == null ||
         WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
     try {
@@ -15389,6 +15401,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   @override
   void dispose() {
+    _aiChatConnection.removeListener(_handleAiChatConnection);
+    _aiChatConnection.dispose();
     if (_microphoneSettingsReturnToken != null) {
       unawaited(MicrophoneSettingsReturn.instance
           .cancel(_microphoneSettingsReturnToken)
@@ -15651,7 +15665,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed) unawaited(_comments?.flushDrafts());
-    if (state == AppLifecycleState.resumed) _comments?.resumeCloudComments();
+    if (state == AppLifecycleState.resumed) {
+      _comments?.resumeCloudComments();
+      unawaited(_aiChatConnection.refresh());
+    }
     final wasForeground = _editorAutoForeground;
     if (Platform.isIOS || Platform.isAndroid) {
       _audioRouteCoordinatorV2?.setForeground(state == AppLifecycleState.resumed);
@@ -72091,6 +72108,65 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     );
   }
 
+  void _handleAiChatConnection() {
+    if (!mounted) return;
+    if (_aiChatConnection.offline &&
+        _chatWaitingForResponse &&
+        _activeChatPrompt != null &&
+        _isThinking) {
+      _insertAiChatRequestFailure(
+        AiChatRequestFailure.offline,
+        _activeChatPrompt!,
+      );
+      _stopActiveChatFlow();
+    }
+    setState(() {});
+  }
+
+  String _chatRetryContext() => jsonEncode(<String, dynamic>{
+    'session': _chatRetrySessionId,
+    'state': _freshAiV3StateFingerprint(),
+    'clips': [
+      for (final index in _timelineSelectedClipIndices)
+        if (_isValidClipIndex(index)) _audioTracks[index].clipId,
+    ],
+    'row': _isValidRowIndex(_selectedRow) ? _rowIdAt(_selectedRow) : null,
+  });
+
+  void _retryAiChatRequest(Map<String, dynamic> metadata) {
+    if (_isThinking) return;
+    if (metadata['retry_flow'] != _chatFlowSequence ||
+        metadata['retry_context'] != _chatRetryContext()) {
+      _showSmallNotice(
+        L10n.translate(
+          context,
+          'The project or conversation changed. Review your request before submitting it again.',
+        ),
+      );
+      return;
+    }
+    final displayText = metadata['retry_display_text'];
+    unawaited(_submitChatPrompt(metadata['retry_prompt'] as String,
+      displayText: displayText is String ? displayText : null, retry: true));
+  }
+
+  void _insertAiChatRequestFailure(
+    AiChatRequestFailure failure,
+    String prompt,
+  ) {
+    _insertSystemChatText(
+      '${L10n.translate(context, failure.title)}\n${L10n.translate(context, failure.message)}',
+      metadata: <String, dynamic>{
+        'source': 'ai_request_failure',
+        'failure': failure.name,
+        'retry_prompt': prompt,
+        'retry_flow': _chatFlowSequence,
+        'retry_context': _activeChatRetryContext,
+        'retry_display_text': _activeChatDisplayText,
+      },
+    );
+    _handleBottomChatBarTap(trackUiClick: false);
+  }
   int _beginChatFlow() {
     final flowId = ++_chatFlowSequence;
     if (mounted) {
@@ -72153,6 +72229,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   void _endChatFlow(int flowId) {
     if (_activeChatFlowId != flowId) return;
+    _chatWaitingForResponse = false;
+    _chatResponseSlow = false;
+    _chatKeepWaiting = false;
+    _activeChatPrompt = null;
     if (mounted) {
       setState(() {
         _activeChatFlowId = null;
@@ -72167,6 +72247,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   void _stopActiveChatFlow() {
     if (_activeChatFlowId == null) return;
+    _chatWaitingForResponse = false;
+    _chatResponseSlow = false;
+    _chatKeepWaiting = false;
+    _activeChatPrompt = null;
     _chatAudioReadinessWaiter?.complete();
     _chatAudioReadinessWaiter = null;
     _foregroundChatWaiter?.complete();
@@ -72194,6 +72278,18 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   Widget _buildSystemChatMessage(TextMessage message) {
     final metadata = message.metadata;
+    if (metadata?['source'] == 'ai_request_failure') {
+      AiChatRequestFailure? failure;
+      for (final value in AiChatRequestFailure.values) {
+        if (value.name == metadata?['failure']) failure = value;
+      }
+      final prompt = metadata?['retry_prompt'];
+      if (failure != null && prompt is String && prompt.trim().isNotEmpty &&
+          metadata?['retry_flow'] is int && metadata?['retry_context'] is String) {
+        return AiChatRequestFeedback(failure: failure,
+          onRetry: _isThinking ? null : () => _retryAiChatRequest(metadata!));
+      }
+    }
     final detailLines = _chatExecutionDetailLines(metadata);
     if (detailLines.isEmpty) {
       return GestureDetector(
@@ -73298,6 +73394,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         elapsedMs: executionStopwatch.elapsedMilliseconds,
         errorCode: error.causeCode,
       );
+      if ((error.rollbackIncomplete || !artifactCleanupComplete) &&
+          _activeChatPrompt != null && chatFlowId != null &&
+          _isChatFlowActive(chatFlowId)) {
+        _insertAiChatRequestFailure(AiChatRequestFailure.uncertain, _activeChatPrompt!);
+        return;
+      }
       fail(rollbackSummary);
     } finally {
       releaseTransactionNoticeCapture();
@@ -78324,7 +78426,17 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     });
   }
 
-  Widget _buildThinkingPlaceholderBubble() => const _ChatThinkingBubble();
+  Widget _buildThinkingPlaceholderBubble() =>
+      _chatResponseSlow || _chatKeepWaiting
+      ? AiChatRequestFeedback(
+          waiting: _chatKeepWaiting,
+          onKeepWaiting: () => setState(() {
+            _chatResponseSlow = false;
+            _chatKeepWaiting = true;
+          }),
+          onStop: _stopActiveChatFlow,
+        )
+      : const _ChatThinkingBubble();
 
   void _showCopiedChatMessageFeedback(String messageId) {
     _copiedChatMessageTimer?.cancel();
@@ -80790,7 +80902,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     _showSmallNotice(label);
   }
 
-  Future<bool> _submitChatPrompt(String userText) async {
+  Future<bool> _submitChatPrompt(String userText, {
+    String? displayText,
+    bool retry = false,
+  }) async {
     if (!_allowProjectMutation()) return false;
     final trimmed = userText.trim();
     if (trimmed.isEmpty) return false;
@@ -80823,6 +80938,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     }
     final clarificationIdAtSubmission = _aiV3ClarificationSession.activeId;
     final chatFlowId = _beginChatFlow();
+    _activeChatPrompt = trimmed;
+    _activeChatDisplayText = displayText;
+    _activeChatRetryContext = _chatRetryContext();
+    _chatWaitingForResponse = true;
+    _chatResponseSlow = false;
+    _chatKeepWaiting = false;
     const aiFeature = 'ai_chat';
     final promptCycleStopwatch = Stopwatch()..start();
     final watchdogSuspensionEpoch = _chatSuspensionEpoch;
@@ -80845,6 +80966,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       );
     }
 
+    Timer? slowResponseNotice;
     final slowWatchdog = Timer(const Duration(seconds: 15), () {
       if (!_isChatFlowActive(chatFlowId) || !_editorAutoForeground ||
           watchdogSuspensionEpoch != _chatSuspensionEpoch || _chatAudioReadinessWaiter != null) return;
@@ -80879,6 +81001,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         extra: <String, Object?>{
           'prompt_character_count': trimmed.length,
           'ai_v3_enabled': LlmConfig.effectiveAiV3Enabled,
+          'is_retry': retry,
           'conversation_session_present': _assistantConversationSessionId
               .trim()
               .isNotEmpty,
@@ -80908,7 +81031,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       );
 
       _handleDawOnboardingChatPromptSubmitted();
-      _insertUserChatText(trimmed);
+      _insertUserChatText(displayText ?? trimmed);
+      await _aiChatConnection.refresh();
+      _throwIfChatFlowStopped(chatFlowId);
+      if (_aiChatConnection.offline) {
+        _insertAiChatRequestFailure(AiChatRequestFailure.offline, trimmed);
+        return false;
+      }
       recordDiagnostic('user_message_queued');
 
       Map<String, dynamic>? producerPreSnapshot;
@@ -80963,8 +81092,16 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         final clientStateDigest = _freshAiV3StateFingerprint();
         _throwIfChatFlowStopped(chatFlowId);
         recordDiagnostic('pipeline_dispatch');
+        slowResponseNotice = Timer(const Duration(seconds: 15), () {
+          if (!_isChatFlowActive(chatFlowId) || !_chatWaitingForResponse ||
+              !mounted || !_editorAutoForeground ||
+              watchdogSuspensionEpoch != _chatSuspensionEpoch) return;
+          setState(() => _chatResponseSlow = true);
+          _scrollChatToLatest();
+        });
         reply = await _chatPipeline.handleUserText(
           text: trimmed,
+          requireCurrent: () => _throwIfChatFlowStopped(chatFlowId),
           audioTracks: _audioTracks,
           bpmFallback: _tempo,
           projectKey: _projectKey,
@@ -80996,6 +81133,19 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           clientStateDigest: clientStateDigest,
         );
         _throwIfChatFlowStopped(chatFlowId);
+        _chatWaitingForResponse = false;
+        _chatResponseSlow = false;
+        _chatKeepWaiting = false;
+        final failure = aiChatRequestFailure(
+          reply.meta?['error_code']?.toString() ?? _aiSoftErrorCodeFromMeta(reply.meta),
+          httpStatus: _aiAsInt(reply.meta?['http_status']) ??
+              _aiObservabilityInt(_aiObservabilityFromMeta(reply.meta), 'http_status_code'),
+        );
+        if (failure != null) {
+          _insertAiChatRequestFailure(_aiChatConnection.offline
+              ? AiChatRequestFailure.offline : failure, trimmed);
+          return false;
+        }
         final handoff = reply.aiV3Handoff;
         final observability = _aiObservabilityFromMeta(reply.meta);
         final projectMetrics = <String, Object?>{
@@ -81068,7 +81218,14 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             promptCycleTotalMs: promptCycleStopwatch.elapsedMilliseconds,
           ),
         );
-        _insertAiFailureSystemText(_kAiRequestFailureSystemText);
+        if (error is TimeoutException || error is http.ClientException || error is SocketException) {
+          _insertAiChatRequestFailure(_aiChatConnection.offline
+              ? AiChatRequestFailure.offline
+              : error is TimeoutException ? AiChatRequestFailure.timeout
+              : AiChatRequestFailure.connection, trimmed);
+        } else {
+          _insertAiFailureSystemText(_kAiRequestFailureSystemText);
+        }
         if (mounted) {
           setState(() {});
         }
@@ -81104,8 +81261,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       );
 
       final replyMix = reply.mixing;
-      final replyHasMix =
-          replyMix != null && !(replyMix.isNoOp || replyMix.actions.isEmpty);
       final responseMessageCountBefore =
           _chatResponseMessageCountIncludingPending();
 
@@ -81300,11 +81455,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             promptCycleTotalMs: promptCycleStopwatch.elapsedMilliseconds,
           ),
         );
-        _insertAiFailureSystemText(
-          replyHasMix
-              ? _kAiApplyFailureSystemText
-              : _kAiRequestFailureSystemText,
-        );
+        _insertAiChatRequestFailure(AiChatRequestFailure.uncertain, trimmed);
         if (mounted) {
           setState(() {});
         }
@@ -81363,6 +81514,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       );
       return false;
     } finally {
+      slowResponseNotice?.cancel();
       slowWatchdog.cancel();
       stalledWatchdog.cancel();
       recordDiagnostic(
@@ -83410,6 +83562,24 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       onSubmit: _submitBottomChatPrompt,
       onStop: _stopActiveChatFlow,
     );
+    if (_aiChatConnection.offline || _aiChatConnection.restored) {
+      chatBar = Stack(clipBehavior: Clip.none, children: [
+        chatBar,
+        Positioned(left: 8, right: 8, bottom: _kChatBarFixedHeight + 6,
+          child: IgnorePointer(child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+            L10n.translate(context, _aiChatConnection.offline
+              ? 'You’re offline. AI features require an internet connection.'
+              : 'Connection restored. Try again when you’re ready.'),
+            maxLines: 1, softWrap: false,
+            style: const TextStyle(fontFamily: 'Pretendard', fontSize: 11,
+              color: Colors.white70, height: 1.2),
+          ))),
+        ),
+      ]);
+    }
     if (_showDawOnboarding) {
       chatBar = Halo(
         highlighter: _mixHighlighter,

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:convert';
 
@@ -16,6 +17,7 @@ import 'package:mixroom/ai/v3/ai_v3_mix_materializer.dart';
 import 'package:mixroom/ai/v3/ai_v3_planner_service.dart';
 import 'package:mixroom/ai/v3/ai_v3_preparer.dart';
 import 'package:mixroom/models/mixing_result.dart';
+import 'package:mixroom/models/goal_vector.dart';
 import 'package:mixroom/models/models.dart';
 import 'package:mixroom/models/project_state.dart';
 
@@ -53,6 +55,7 @@ class _QueuedFakeCloudLlmService extends CloudLlmService {
     : super(apiKey: 'test-key', model: 'test');
 
   final List<LlmResult> _results;
+  final List<MixingResult?> seenPendingMixes = [];
   final List<List<Map<String, String>>> seenConversations =
       <List<Map<String, String>>>[];
 
@@ -70,6 +73,7 @@ class _QueuedFakeCloudLlmService extends CloudLlmService {
     MixingResult? pendingMix,
     Map<String, dynamic> clientContext = const <String, dynamic>{},
   }) async {
+    seenPendingMixes.add(pendingMix);
     seenConversations.add(
       conversation
           .map((entry) => Map<String, String>.from(entry))
@@ -139,6 +143,56 @@ class _FailingAiV3Planner implements AiV3Planner {
     String? promptTraceId,
   }) {
     throw AiV3PlannerException(code);
+  }
+}
+
+class _DeferredAiV3Planner implements AiV3Planner {
+  final first = Completer<AiV3PlannerResult>();
+  final entered = Completer<void>();
+  final List<AiV3CoreContext> contexts = [];
+
+  @override
+  Future<AiV3PlannerResult> plan({required AiV3CoreContext context,
+      required String originalRequest, String? promptTraceId}) {
+    contexts.add(context);
+    if (contexts.length == 1) {
+      entered.complete();
+      return first.future;
+    }
+    return Future.value(const AiV3PlannerResult(
+      plan: AiV3Plan(outcome: 'plan', userMessage: 'Latest change', commands: [
+        AiV3Command(commandId: 'gain', type: 'row.adjust_gain_db',
+          arguments: {'row_id': 101, 'delta_db': -2}),
+      ]), meta: {},
+    ));
+  }
+}
+
+class _DeferredMagnitudePredictor extends NoopMixingMagnitudePredictor {
+  final entered = Completer<void>();
+  final first = Completer<MagnitudeRefineResult>();
+  late List<MixAction> firstActions;
+
+  @override
+  Future<MagnitudeRefineResult> refine({
+    required ProjectState project,
+    required GoalVector goal,
+    required List<MixAction> actions,
+    required bool strict,
+    String? projectId,
+  }) {
+    if (!entered.isCompleted) {
+      firstActions = actions;
+      entered.complete();
+      return first.future;
+    }
+    return super.refine(
+      project: project,
+      goal: goal,
+      actions: actions,
+      strict: strict,
+      projectId: projectId,
+    );
   }
 }
 
@@ -419,6 +473,128 @@ Future<AudioTrack> _makeMidiTrack({
 }
 
 void main() {
+  for (final fail in [false, true]) {
+    test('stopped planner ${fail ? 'failure' : 'response'} cannot overwrite a newer pending plan', () async {
+      final planner = _DeferredAiV3Planner();
+      final pipeline = ChatPipeline(
+        llm: _FakeCloudLlmService(LlmResult.text('must not run', null)),
+        projectBuilder: _FakeProjectStateBuilder(rows: 1),
+        mixModel: LocalMixingModel(), aiV3Planner: planner,
+        aiV3Preparer: const _ConfirmingAiV3Preparer(),
+      );
+      var current = true;
+      Future<ChatPipelineResult> run(String text, {void Function()? requireCurrent}) =>
+        pipeline.handleUserText(text: text, audioTracks: const [],
+          rowGain: const [1], rowPan: const [.5], rowAutomation: const [[]],
+          bpmFallback: 120, aiFeature: 'ai_chat', clientStateDigest: 'same-state',
+          timelineRows: [TimelineRow(rowId: 101, name: 'Drums', iconId: 0)],
+          clientContext: _v3ClientContext(), requireCurrent: requireCurrent);
+      final stopped = run('OLD REQUEST', requireCurrent: () {
+        if (!current) throw StateError('cancelled');
+      });
+      await planner.entered.future;
+      current = false;
+      final latest = await run('LATEST REQUEST');
+      expect(pipeline.hasActiveAiV3PendingPlan(), isTrue);
+      final rejection = expectLater(stopped, throwsStateError);
+      if (fail) {
+        planner.first.completeError(const AiV3PlannerException('v3_planner_timeout'));
+      } else {
+        planner.first.complete(const AiV3PlannerResult(
+          plan: AiV3Plan(outcome: 'respond', userMessage: 'STALE RESPONSE', commands: []), meta: {}));
+      }
+      await rejection;
+      expect(pipeline.hasActiveAiV3PendingPlan(), isTrue);
+      final applied = await run('apply');
+      expect(applied.aiV3Handoff?['plan_id'], latest.aiV3Handoff?['plan_id']);
+      expect(applied.aiV3Handoff?['decision'], 'execute_now');
+      await run('NEXT REQUEST');
+      expect(jsonEncode(planner.contexts.last.data['conversation']),
+        isNot(contains('STALE RESPONSE')));
+      expect(jsonEncode(planner.contexts.last.data['conversation']),
+        isNot(contains('OLD REQUEST')));
+    });
+  }
+
+  test('stopped legacy refinement cannot clear a newer pending mix or append old history', () async {
+    LlmResult mix(String mode, String message) =>
+        LlmResult.tool('mix_model_request', {
+          'mode': mode,
+          'assistant_message': message,
+          'actions': [
+            {
+              'goal': {
+                'type': 'mix_request',
+                'intensity': .75,
+                'target': {'scope': 'row', 'row_index': 0, 'confidence': .9},
+                'intents': [
+                  {'kind': 'gain', 'direction': 'up', 'confidence': .95},
+                ],
+              },
+            },
+          ],
+        }, text: message);
+    final llm = _QueuedFakeCloudLlmService([
+      mix('execute', 'OLD RESPONSE'),
+      mix('propose', 'Latest mix'),
+      LlmResult.tool('informational_response', {
+        'cancels_pending': false,
+      }, text: 'Done.'),
+    ]);
+    final predictor = _DeferredMagnitudePredictor();
+    final pipeline = ChatPipeline(
+      llm: llm,
+      projectBuilder: _FakeProjectStateBuilder(rows: 1),
+      mixModel: LocalMixingModel(),
+      magnitudePredictor: predictor,
+    );
+    final audio = await _makeAudioTrack(
+      path: '/tmp/pro165_deferred_refinement.wav',
+      row: 0,
+    );
+    var current = true;
+    Future<ChatPipelineResult> run(
+      String text, {
+      void Function()? requireCurrent,
+    }) => pipeline.handleUserText(
+      text: text,
+      audioTracks: [audio],
+      rowGain: const [1],
+      rowPan: const [.5],
+      rowAutomation: const [[]],
+      bpmFallback: 120,
+      requireCurrent: requireCurrent,
+    );
+    final stopped = run(
+      'OLD REQUEST',
+      requireCurrent: () {
+        if (!current) throw StateError('cancelled');
+      },
+    );
+    await predictor.entered.future;
+    current = false;
+    final latest = await run('LATEST REQUEST');
+    expect(latest.hasMix, isFalse);
+    final rejection = expectLater(stopped, throwsStateError);
+    predictor.first.complete(
+      MagnitudeRefineResult(
+        actions: predictor.firstActions,
+        fallbackUsed: false,
+      ),
+    );
+    await rejection;
+    await run('NEXT REQUEST');
+    expect(llm.seenPendingMixes.last?.summary, 'Latest mix');
+    expect(
+      jsonEncode(llm.seenConversations.last),
+      isNot(contains('OLD REQUEST')),
+    );
+    expect(
+      jsonEncode(llm.seenConversations.last),
+      isNot(contains('OLD RESPONSE')),
+    );
+  });
+
   test('private V3 preparation isolates history, pending plans and typed context', () async {
     final legacy = _FakeCloudLlmService(LlmResult.text('must not run', null));
     final planner = _StaticAiV3Planner(const AiV3Plan(outcome: 'plan', userMessage: 'Lower drums.', commands: [

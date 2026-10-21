@@ -74,7 +74,7 @@ void main() {
     );
 
     final submitStart = editor.indexOf(
-      'Future<bool> _submitChatPrompt(String userText) async {',
+      'Future<bool> _submitChatPrompt(String userText',
     );
     expect(submitStart, greaterThanOrEqualTo(0));
     final submitGuard = editor.substring(submitStart, submitStart + 1000);

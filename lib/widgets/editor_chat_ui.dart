@@ -62,14 +62,18 @@ class EditorChatHeaderAction extends StatelessWidget {
                 children: [
                   Icon(icon, size: 15),
                   const SizedBox(width: 6),
-                  Text(
-                    label,
-                    style: const TextStyle(
-                      fontFamily: 'Pretendard',
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      height: 1,
-                      letterSpacing: -.1,
+                  Flexible(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontFamily: 'Pretendard',
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        height: 1,
+                        letterSpacing: -.1,
+                      ),
                     ),
                   ),
                 ],

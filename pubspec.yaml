@@ -98,6 +98,7 @@ dependencies:
   flutter_neumorphic_plus: ^3.4.0
   path: ^1.9.1
   path_provider: ^2.1.5
+  connectivity_plus: ^6.1.5
   http: ^1.5.0
   image: ^4.5.4
   image_gallery_saver: ^2.0.3

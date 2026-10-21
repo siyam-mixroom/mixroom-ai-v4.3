@@ -630,6 +630,7 @@ class ChatPipeline {
     bool autoApplyProposals = false,
     bool bypassLearnedMagnitudes = false,
     String? oneButtonMixProfileId,
+    void Function()? requireCurrent,
   }) async {
     final userText = text.trim();
     if (_privateV3 && (aiV3Planner == null || aiFeature != 'ai_chat')) {
@@ -708,6 +709,7 @@ class ChatPipeline {
       projectBuildStopwatch.stop();
       projectStatsMs = projectBuildStopwatch.elapsedMilliseconds;
       }
+      requireCurrent?.call();
       final projectBuildObservability = projectBuildMetrics.toObservability(
         totalMs: projectStatsMs,
       );
@@ -753,6 +755,7 @@ class ChatPipeline {
       if (aiV3Planner != null && isProjectChat) {
         final result = await _handleAiV3(
           userText: userText,
+          requireCurrent: requireCurrent,
           project: project,
           audioTracks: audioTracks,
           validationState: validationState,
@@ -790,6 +793,7 @@ class ChatPipeline {
         clientContext: clientContext,
         pendingMix: _pendingMix,
       );
+      requireCurrent?.call();
       final mixPlanStopwatch = Stopwatch()..start();
       final llmMeta = <String, dynamic>{
         'tool': llmRes.toolName,
@@ -1084,6 +1088,7 @@ class ChatPipeline {
               strict: strict,
               projectId: projectId,
             );
+            requireCurrent?.call();
             refineStopwatch.stop();
             mixModelOnnxMs =
                 (mixModelOnnxMs ?? 0) + refineStopwatch.elapsedMilliseconds;
@@ -1275,6 +1280,7 @@ class ChatPipeline {
         );
       }
 
+      requireCurrent?.call();
       _pendingMix = mergedMix;
 
       // Centralized proposal phrasing
@@ -1335,6 +1341,7 @@ class ChatPipeline {
     required String? promptTraceId,
     required String? projectId,
     required bool bypassLearnedMagnitudes,
+    void Function()? requireCurrent,
   }) async {
     final normalized = userText.trim().toLowerCase();
     final pending = _pendingAiV3Bundle;
@@ -1480,6 +1487,7 @@ class ChatPipeline {
         promptTraceId: promptTraceId,
       );
     } catch (error) {
+      requireCurrent?.call();
       final code = error is AiV3PlannerException
           ? error.code
           : 'v3_planner_unexpected';
@@ -1518,9 +1526,14 @@ class ChatPipeline {
       return ChatPipelineResult.v3(
         response.message,
         handoff,
-        meta: <String, dynamic>{'tool': 'ai_v3_planner', 'error_code': code},
+        meta: <String, dynamic>{
+          'tool': 'ai_v3_planner', 'error_code': code,
+          if (error is AiV3PlannerException)
+            'http_status': error.diagnostic['http_status'],
+        },
       );
     }
+    requireCurrent?.call();
     final plan = result.plan;
     final planDiagnostic = aiV3PlanDiagnosticSummary(plan);
     aiDebugLog(
@@ -1559,6 +1572,7 @@ class ChatPipeline {
       required String stage,
       required int stageElapsedMs,
     }) {
+      requireCurrent?.call();
       if (totalPreparationStopwatch.isRunning) {
         totalPreparationStopwatch.stop();
       }
@@ -1677,6 +1691,7 @@ class ChatPipeline {
           'total_elapsed_ms=$preparationElapsedMs '
           'prepared_action_count=${prepared.actions.length}',
     );
+    requireCurrent?.call();
     if (prepared.actions.isEmpty) {
       _pendingAiV3Bundle = null;
       _pendingAiV3PlanId = null;

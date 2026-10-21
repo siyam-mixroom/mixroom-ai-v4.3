@@ -5654,7 +5654,7 @@ class CloudLlmService {
       });
       return _recoverableTextResult(
         _temporaryFailureMessage,
-        softErrorCode: 'request_failed',
+        softErrorCode: error is TimeoutException ? 'request_timeout' : 'request_failed',
       );
     }
 
