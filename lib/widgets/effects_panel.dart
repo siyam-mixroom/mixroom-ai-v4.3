@@ -3156,6 +3156,15 @@ class _RowEffectsPanelState extends State<RowEffectsPanel>
         (match?['name'] ?? match?['id'] ?? targetRaw).toString().trim();
     final matchedParamId =
         (match?['id'] ?? match?['name'] ?? targetRaw).toString().trim();
+    if (effectName == 'EQ Parametric' && match != null) {
+      final name = matchedParamName.toLowerCase();
+      final tab = name.contains('frequency') || name.contains('slope')
+          ? 1
+          : name.endsWith(' q')
+              ? 2
+              : 0;
+      setState(() => _eqParametricTabIndex = tab);
+    }
     final haloKeys = <String>[];
     final seen = <String>{};
     void addHaloKeys(List<String> keys) {
@@ -6078,6 +6087,14 @@ class _RowEffectsPanelState extends State<RowEffectsPanel>
         final paramId = (param['id'] ?? param['name'] ?? '').toString().trim();
         final paramName = (param['name'] ?? label).toString().trim();
         return _EqFaderSpec(
+          wrapControl: (child) => _wrapWithHalos(
+            haloKeys: _paramHaloKeys(
+              effectIndex: idx,
+              effectName: effectName,
+              paramName: paramName,
+            ),
+            child: child,
+          ),
           label: label,
           value: (param['value'] as num).toDouble(),
           min: (param['min'] as num).toDouble(),
@@ -6560,6 +6577,15 @@ class _RowEffectsPanelState extends State<RowEffectsPanel>
                                     _verticalFader(
                                       context: context,
                                       label: 'Low',
+                                      wrapControl: (child) => _wrapWithHalos(
+                                        haloKeys: _paramHaloKeys(
+                                          effectIndex: idx,
+                                          effectName: effectName,
+                                          paramName: (pLow['name'] ?? pLow['id'] ?? '')
+                                              .toString(),
+                                        ),
+                                        child: child,
+                                      ),
                                       onLongPressStart: (globalPos) =>
                                           _showAutomateParameterSheet(
                                         effectIndex: idx,
@@ -6637,6 +6663,15 @@ class _RowEffectsPanelState extends State<RowEffectsPanel>
                                     _verticalFader(
                                       context: context,
                                       label: 'Mid',
+                                      wrapControl: (child) => _wrapWithHalos(
+                                        haloKeys: _paramHaloKeys(
+                                          effectIndex: idx,
+                                          effectName: effectName,
+                                          paramName: (pMid['name'] ?? pMid['id'] ?? '')
+                                              .toString(),
+                                        ),
+                                        child: child,
+                                      ),
                                       onLongPressStart: (globalPos) =>
                                           _showAutomateParameterSheet(
                                         effectIndex: idx,
@@ -6714,6 +6749,15 @@ class _RowEffectsPanelState extends State<RowEffectsPanel>
                                     _verticalFader(
                                       context: context,
                                       label: 'High',
+                                      wrapControl: (child) => _wrapWithHalos(
+                                        haloKeys: _paramHaloKeys(
+                                          effectIndex: idx,
+                                          effectName: effectName,
+                                          paramName: (pHigh['name'] ?? pHigh['id'] ?? '')
+                                              .toString(),
+                                        ),
+                                        child: child,
+                                      ),
                                       onLongPressStart: (globalPos) =>
                                           _showAutomateParameterSheet(
                                         effectIndex: idx,
@@ -7520,6 +7564,15 @@ class _MasterEffectsPanelState extends State<MasterEffectsPanel>
         (match?['name'] ?? match?['id'] ?? targetRaw).toString().trim();
     final matchedParamId =
         (match?['id'] ?? match?['name'] ?? targetRaw).toString().trim();
+    if (effectName == 'EQ Parametric' && match != null) {
+      final name = matchedParamName.toLowerCase();
+      final tab = name.contains('frequency') || name.contains('slope')
+          ? 1
+          : name.endsWith(' q')
+              ? 2
+              : 0;
+      setState(() => _eqParametricTabIndex = tab);
+    }
     final haloKeys = <String>[];
     final seen = <String>{};
     void addHaloKeys(List<String> keys) {
@@ -9544,6 +9597,14 @@ class _MasterEffectsPanelState extends State<MasterEffectsPanel>
         final paramId = (param['id'] ?? param['name'] ?? '').toString().trim();
         final paramName = (param['name'] ?? label).toString().trim();
         return _EqFaderSpec(
+          wrapControl: (child) => _wrapWithHalos(
+            haloKeys: _paramHaloKeys(
+              effectIndex: idx,
+              effectName: effectName,
+              paramName: paramName,
+            ),
+            child: child,
+          ),
           label: label,
           value: (param['value'] as num).toDouble(),
           min: (param['min'] as num).toDouble(),
@@ -10002,6 +10063,15 @@ class _MasterEffectsPanelState extends State<MasterEffectsPanel>
                                 _verticalFader(
                                   context: context,
                                   label: 'Low',
+                                  wrapControl: (child) => _wrapWithHalos(
+                                    haloKeys: _paramHaloKeys(
+                                      effectIndex: idx,
+                                      effectName: effectName,
+                                      paramName: (pLow['name'] ?? pLow['id'] ?? '')
+                                          .toString(),
+                                    ),
+                                    child: child,
+                                  ),
                                   onLongPressStart: (globalPos) =>
                                       _showAutomateParameterSheet(
                                     effectIndex: idx,
@@ -10073,6 +10143,15 @@ class _MasterEffectsPanelState extends State<MasterEffectsPanel>
                                 _verticalFader(
                                   context: context,
                                   label: 'Mid',
+                                  wrapControl: (child) => _wrapWithHalos(
+                                    haloKeys: _paramHaloKeys(
+                                      effectIndex: idx,
+                                      effectName: effectName,
+                                      paramName: (pMid['name'] ?? pMid['id'] ?? '')
+                                          .toString(),
+                                    ),
+                                    child: child,
+                                  ),
                                   onLongPressStart: (globalPos) =>
                                       _showAutomateParameterSheet(
                                     effectIndex: idx,
@@ -10144,6 +10223,15 @@ class _MasterEffectsPanelState extends State<MasterEffectsPanel>
                                 _verticalFader(
                                   context: context,
                                   label: 'High',
+                                  wrapControl: (child) => _wrapWithHalos(
+                                    haloKeys: _paramHaloKeys(
+                                      effectIndex: idx,
+                                      effectName: effectName,
+                                      paramName: (pHigh['name'] ?? pHigh['id'] ?? '')
+                                          .toString(),
+                                    ),
+                                    child: child,
+                                  ),
                                   onLongPressStart: (globalPos) =>
                                       _showAutomateParameterSheet(
                                     effectIndex: idx,
@@ -10572,6 +10660,7 @@ class _EqFaderSpec {
   final VoidCallback? onReset;
   final VoidCallback? onValueTap;
   final ValueChanged<Offset>? onAutomationRequest;
+  final Widget Function(Widget) wrapControl;
 
   const _EqFaderSpec({
     required this.label,
@@ -10587,6 +10676,7 @@ class _EqFaderSpec {
     required this.onReset,
     required this.onValueTap,
     required this.onAutomationRequest,
+    required this.wrapControl,
   });
 }
 
@@ -10778,6 +10868,7 @@ Widget _buildEqFaderRow({
               onValueTap: f.onValueTap,
               onLongPressStart: f.onAutomationRequest,
               width: _eqParametricFaderSlotWidth,
+              wrapControl: f.wrapControl,
             ),
         ],
       ),
@@ -14092,6 +14183,7 @@ Widget _verticalFader({
   String? unit, // e.g. "Hz"
   bool logarithmic = false,
   double? width,
+  Widget Function(Widget)? wrapControl,
 }) {
   final pos = logarithmic
       ? _toLogPos(value, min, max)
@@ -14114,7 +14206,7 @@ Widget _verticalFader({
         _ => 56.0,
       };
 
-  return _EqVerticalFader(
+  final control = _EqVerticalFader(
     width: faderWidth,
     label: label,
     labelText: labelText,
@@ -14132,6 +14224,7 @@ Widget _verticalFader({
     onValueTap: onValueTap,
     onLongPressStart: onLongPressStart,
   );
+  return wrapControl?.call(control) ?? control;
 }
 
 class _EqVerticalFader extends StatefulWidget {

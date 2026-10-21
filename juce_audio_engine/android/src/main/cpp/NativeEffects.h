@@ -5554,4 +5554,16 @@ inline std::atomic<float> *rawParameterValueForBuiltInEffect(
 #undef MIXROOM_TRY_NATIVE_EFFECT_RAW_PARAMETER
     return nullptr;
 }
+
+// Automation writes APVTS raw values without notifying the host on the audio
+// thread. Read that same value for controls instead of the stale JUCE parameter.
+inline float normalizedParameterValueForUi(
+    juce::AudioProcessor &processor,
+    juce::AudioProcessorParameter &parameter)
+{
+    if (auto *ranged = dynamic_cast<juce::RangedAudioParameter *>(&parameter))
+        if (auto *raw = rawParameterValueForBuiltInEffect(processor, ranged->paramID))
+            return ranged->convertTo0to1(raw->load(std::memory_order_relaxed));
+    return parameter.getValue();
+}
 } // namespace mixroom::fx

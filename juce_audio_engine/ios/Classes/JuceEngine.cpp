@@ -14968,6 +14968,8 @@ juce::Array<juce::NamedValueSet> JuceEngine::getTrackPluginParameterInfo(int row
     {
         for (auto *p : processor->getParameters())
         {
+            const float currentNormalized =
+                mixroom::fx::normalizedParameterValueForUi(*processor, *p);
             juce::NamedValueSet e;
             if (auto *withID = dynamic_cast<juce::AudioProcessorParameterWithID *>(p))
                 e.set("id", withID->paramID);
@@ -14979,9 +14981,9 @@ juce::Array<juce::NamedValueSet> JuceEngine::getTrackPluginParameterInfo(int row
             e.set("displayMid", p->getText(0.5f, 128));
             e.set("displayMax", p->getText(1.0f, 128));
             e.set("displayDefault", p->getText(p->getDefaultValue(), 128));
-            e.set("displayValue", p->getText(p->getValue(), 128));
+            e.set("displayValue", p->getText(currentNormalized, 128));
             e.set("defaultNormalized", p->getDefaultValue());
-            e.set("valueNormalized", p->getValue());
+            e.set("valueNormalized", currentNormalized);
 
             if (auto *fp = dynamic_cast<juce::AudioParameterFloat *>(p))
             {
@@ -14991,13 +14993,13 @@ juce::Array<juce::NamedValueSet> JuceEngine::getTrackPluginParameterInfo(int row
                 e.set("interval", fp->range.interval);
                 e.set("default",
                       fp->range.convertFrom0to1(p->getDefaultValue()));
-                e.set("value", fp->get());
+                e.set("value", fp->range.convertFrom0to1(currentNormalized));
             }
-            else if (auto *bp = dynamic_cast<juce::AudioParameterBool *>(p))
+            else if (dynamic_cast<juce::AudioParameterBool *>(p) != nullptr)
             {
                 e.set("type", "bool");
                 e.set("default", p->getDefaultValue() >= 0.5f);
-                e.set("value", bp->get());
+                e.set("value", currentNormalized >= 0.5f);
             }
             else if (auto *cp = dynamic_cast<juce::AudioParameterChoice *>(p))
             {
@@ -15012,13 +15014,13 @@ juce::Array<juce::NamedValueSet> JuceEngine::getTrackPluginParameterInfo(int row
                                             : cp->choices[defaultIndex]);
                 for (int j = 0; j < cp->choices.size(); ++j)
                     e.set("choice_" + juce::String(j), cp->choices[j]);
-                e.set("value", cp->getCurrentChoiceName());
+                e.set("value", p->getText(currentNormalized, 128));
             }
             else
             {
                 const bool isChoice = p->isDiscrete();
                 const int steps = p->getNumSteps();
-                const float curNorm = p->getValue();
+                const float curNorm = currentNormalized;
                 const float defNorm = p->getDefaultValue();
 
                 if (isChoice)
@@ -15070,6 +15072,8 @@ juce::Array<juce::NamedValueSet> JuceEngine::getMasterPluginParameterInfo(int ef
     {
         for (auto *p : processor->getParameters())
         {
+            const float currentNormalized =
+                mixroom::fx::normalizedParameterValueForUi(*processor, *p);
             juce::NamedValueSet e;
             if (auto *withID = dynamic_cast<juce::AudioProcessorParameterWithID *>(p))
                 e.set("id", withID->paramID);
@@ -15081,9 +15085,9 @@ juce::Array<juce::NamedValueSet> JuceEngine::getMasterPluginParameterInfo(int ef
             e.set("displayMid", p->getText(0.5f, 128));
             e.set("displayMax", p->getText(1.0f, 128));
             e.set("displayDefault", p->getText(p->getDefaultValue(), 128));
-            e.set("displayValue", p->getText(p->getValue(), 128));
+            e.set("displayValue", p->getText(currentNormalized, 128));
             e.set("defaultNormalized", p->getDefaultValue());
-            e.set("valueNormalized", p->getValue());
+            e.set("valueNormalized", currentNormalized);
 
             if (auto *fp = dynamic_cast<juce::AudioParameterFloat *>(p))
             {
@@ -15093,13 +15097,13 @@ juce::Array<juce::NamedValueSet> JuceEngine::getMasterPluginParameterInfo(int ef
                 e.set("interval", fp->range.interval);
                 e.set("default",
                       fp->range.convertFrom0to1(p->getDefaultValue()));
-                e.set("value", fp->get());
+                e.set("value", fp->range.convertFrom0to1(currentNormalized));
             }
-            else if (auto *bp = dynamic_cast<juce::AudioParameterBool *>(p))
+            else if (dynamic_cast<juce::AudioParameterBool *>(p) != nullptr)
             {
                 e.set("type", "bool");
                 e.set("default", p->getDefaultValue() >= 0.5f);
-                e.set("value", bp->get());
+                e.set("value", currentNormalized >= 0.5f);
             }
             else if (auto *cp = dynamic_cast<juce::AudioParameterChoice *>(p))
             {
@@ -15114,13 +15118,13 @@ juce::Array<juce::NamedValueSet> JuceEngine::getMasterPluginParameterInfo(int ef
                                             : cp->choices[defaultIndex]);
                 for (int j = 0; j < cp->choices.size(); ++j)
                     e.set("choice_" + juce::String(j), cp->choices[j]);
-                e.set("value", cp->getCurrentChoiceName());
+                e.set("value", p->getText(currentNormalized, 128));
             }
             else
             {
                 const bool isChoice = p->isDiscrete();
                 const int steps = p->getNumSteps();
-                const float curNorm = p->getValue();
+                const float curNorm = currentNormalized;
                 const float defNorm = p->getDefaultValue();
 
                 if (isChoice)

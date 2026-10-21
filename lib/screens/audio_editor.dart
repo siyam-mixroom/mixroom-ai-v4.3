@@ -6187,7 +6187,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   Duration _lastTransportSampleElapsed = Duration.zero;
   Duration _lastTransportUiNotifyElapsed = Duration.zero;
   Duration _lastFxPlaybackRefreshElapsed = Duration.zero;
-  bool _visiblePluginAutomationUiSyncInFlight = false;
   Duration _transportPlayStartSyncGraceUntil = Duration.zero;
   Duration _transportEndCheckGraceUntil = Duration.zero;
   double _lastTransportSampleSeconds = 0.0;
@@ -7144,9 +7143,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     _refreshMixAutomationUiForPlaybackTick(
       _globalAudioClock.inMilliseconds.toDouble(),
     );
-    _refreshVisiblePluginAutomationUiForPlaybackTick(
-      _globalAudioClock.inMilliseconds.toDouble(),
-    );
     for (int row = 0; row < _rowCount; row++) {
       _refreshRowFxPlayback(row);
     }
@@ -7274,74 +7270,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if (changed && mounted) {
       setState(() {});
     }
-  }
-
-  void _refreshVisiblePluginAutomationUiForPlaybackTick(double timeMs) {
-    if (_visiblePluginAutomationUiSyncInFlight) return;
-    final row = _tabletSelectedRowFxRow;
-    final effectIndex = _tabletSelectedRowFxIndex;
-    if (row == null ||
-        effectIndex == null ||
-        row < 0 ||
-        row >= _rowCount ||
-        effectIndex < 0) {
-      return;
-    }
-
-    final targets =
-        _rowAutomationTargets[row] ?? const <String, _AutomationTargetMeta>{};
-    final visibleTargets = targets.entries
-        .where((entry) {
-          final target = entry.value;
-          if (target.isOrphan || target.isVolume) return false;
-          if (target.effectIndex != effectIndex) return false;
-          if (target.paramId.trim().isEmpty) return false;
-          final parsed = _parseAutomationTargetId(entry.key);
-          return parsed.isEffectParameter &&
-              !parsed.isMaster &&
-              _hasExplicitAutomationForTarget(row, entry.key);
-        })
-        .toList(growable: false);
-    if (visibleTargets.isEmpty) return;
-
-    _visiblePluginAutomationUiSyncInFlight = true;
-    unawaited(() async {
-      var changed = false;
-      try {
-        for (final entry in visibleTargets) {
-          final targetId = entry.key;
-          final target = entry.value;
-          final normalized = _resolvedAutomationValueAtMs(
-            row,
-            targetId,
-            timeMs,
-          ).clamp(0.0, 1.0).toDouble();
-          final last = _lastAppliedAutomationNormalized['$row|$targetId'];
-          if (last != null && (last - normalized).abs() < 0.0005) {
-            continue;
-          }
-          final value = _denormalizeAutomationValue(normalized, target);
-          await JuceAudioEngine.setTrackEffect(
-            row,
-            effectIndex,
-            target.paramId,
-            value,
-          );
-          _lastAppliedAutomationNormalized['$row|$targetId'] = normalized;
-          changed = true;
-        }
-        if (changed) {
-          _refreshRowFxUiForAutomatedEffectParameter(
-            row: row,
-            effectIndex: effectIndex,
-          );
-        }
-      } catch (_) {
-        // Playback UI mirroring is best-effort; native automation remains active.
-      } finally {
-        _visiblePluginAutomationUiSyncInFlight = false;
-      }
-    }());
   }
 
   // === Recording state (Dart-only, no JUCE) ===

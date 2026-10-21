@@ -10192,67 +10192,219 @@ void main() {
     );
   });
 
-  testWidgets('automation tab opens point-lane editor for selected target', (
-    tester,
-  ) async {
-    final clips = <AudioTrack>[await _buildClip()];
-    const targetId = 'fxid:test:mix';
+  for (final (platform, tablet) in [
+    (TargetPlatform.android, false),
+    (TargetPlatform.iOS, false),
+    (TargetPlatform.iOS, true),
+    (TargetPlatform.macOS, true),
+    (TargetPlatform.windows, true),
+  ]) {
+    testWidgets('automation lane playhead aligns on $platform tablet=$tablet', (
+      tester,
+    ) async {
+      _setTestTargetPlatform(platform);
+      try {
+        final controller = AudioCanvasTimelineController();
+        final clock = ValueNotifier(const Duration(milliseconds: 1500));
+        addTearDown(clock.dispose);
+        final clips = <AudioTrack>[await _buildClip()];
+        const targetId = 'fxid:test:mix';
 
-    await tester.pumpWidget(
-      _buildHarness(
-        clips: clips,
-        onMoveClipCommit: (_, __, ___) async {},
-        automationTargets: const <Map<String, dynamic>>[
-          <String, dynamic>{
-            'id': targetId,
-            'label': 'Mix',
-            'fullLabel': 'Delay Mix',
-            'paramId': 'mix',
-            'min': 0.0,
-            'max': 1.0,
-            'isVolume': false,
-            'isOrphan': false,
-          },
-        ],
-        initialSelectedAutomationTargetId: targetId,
-      ),
-    );
-    await tester.pumpAndSettle();
+        await tester.pumpWidget(
+          _buildHarness(
+            clips: clips,
+            controller: controller,
+            transportClockListenable: clock,
+            useTabletDawLayout: tablet,
+            onMoveClipCommit: (_, __, ___) async {},
+            automationTargets: const <Map<String, dynamic>>[
+              <String, dynamic>{
+                'id': targetId,
+                'label': 'Mix',
+                'fullLabel': 'Delay Mix',
+                'paramId': 'mix',
+                'min': 0.0,
+                'max': 1.0,
+                'isVolume': false,
+                'isOrphan': false,
+              },
+            ],
+            initialSelectedAutomationTargetId: targetId,
+          ),
+        );
+        await tester.pumpAndSettle();
 
-    await tester.tapAt(const Offset(24, _kRulerHeight + 40.0));
-    await tester.pumpAndSettle();
+        controller.ensureRowExpanded(0, tab: 2);
+        await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Automation'));
-    await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('automation_panel')), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('automation_panel_title')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('automation_panel_subtitle')),
+          findsOneWidget,
+        );
+        expect(find.text('Delay Mix'), findsWidgets);
+        final playhead = find.byKey(const ValueKey('automation_lane_playhead'));
+        expect(playhead, findsOneWidget);
+        expect(
+          find.ancestor(
+            of: playhead,
+            matching: find.byKey(const ValueKey('automation_panel')),
+          ),
+          findsOneWidget,
+        );
+        expect(tester.getSize(playhead).height, greaterThan(0));
+        for (final timeMs in [1500, 2000]) {
+          clock.value = Duration(milliseconds: timeMs);
+          await tester.pump();
+          final position = tester.widget<Positioned>(playhead);
+          final dynamic painter = _timelineForegroundPainter(tester);
+          expect(
+            position.left! + EditorTimelineStyle.playheadWidth / 2,
+            closeTo(painter.playheadPx as double, 0.01),
+          );
+        }
 
-    expect(find.byKey(const ValueKey('automation_panel')), findsOneWidget);
-    expect(
-      find.byKey(const ValueKey('automation_panel_title')),
-      findsOneWidget,
-    );
-    expect(
-      find.byKey(const ValueKey('automation_panel_subtitle')),
-      findsOneWidget,
-    );
-    expect(find.text('Delay Mix'), findsWidgets);
-    expect(
-      find.byKey(const ValueKey('automation_clip_hit_automation_fixture')),
-      findsNothing,
-    );
+        expect(
+          find.byKey(const ValueKey('automation_clip_hit_automation_fixture')),
+          findsNothing,
+        );
 
-    await tester.tap(find.widgetWithText(EditorPanelAction, 'Copy'));
-    await tester.pumpAndSettle();
-    expect(find.byType(AppSnackBarContent), findsOneWidget);
-    expect(find.text('Copied all automation points'), findsOneWidget);
-    expect(
-      tester.widget<SnackBar>(find.byType(SnackBar)).duration,
-      const Duration(milliseconds: 1200),
-    );
-    // Copy remains non-destructive and retains the active parameter.
-    expect(find.text('Delay Mix'), findsWidgets);
-    expect(clips, hasLength(1));
-    expect(tester.takeException(), isNull);
-  });
+        await tester.tap(find.widgetWithText(EditorPanelAction, 'Copy'));
+        await tester.pumpAndSettle();
+        expect(find.byType(AppSnackBarContent), findsOneWidget);
+        expect(find.text('Copied all automation points'), findsOneWidget);
+        expect(
+          tester.widget<SnackBar>(find.byType(SnackBar)).duration,
+          const Duration(milliseconds: 1200),
+        );
+        // Copy remains non-destructive and retains the active parameter.
+        expect(find.text('Delay Mix'), findsWidgets);
+        expect(clips, hasLength(1));
+        expect(tester.takeException(), isNull);
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        _setTestTargetPlatform(null);
+      }
+    });
+  }
+
+  for (final platform in [TargetPlatform.macOS, TargetPlatform.windows]) {
+    for (final tab in [0, 2]) {
+      testWidgets(
+        'desktop automation graph pinch zooms on $platform tab=$tab',
+        (tester) async {
+          _setTestTargetPlatform(platform);
+          try {
+            final controller = AudioCanvasTimelineController();
+            final clock = ValueNotifier(const Duration(milliseconds: 1500));
+            addTearDown(clock.dispose);
+            final clips = <AudioTrack>[await _buildClip()];
+            await tester.pumpWidget(
+              _buildHarness(
+                clips: clips,
+                controller: controller,
+                transportClockListenable: clock,
+                useTabletDawLayout: true,
+                rowsOverride: _namedTrackRows(12),
+                onMoveClipCommit: (_, __, ___) async {},
+              ),
+            );
+            await tester.pumpAndSettle();
+            controller.ensureRowExpanded(0, tab: tab);
+            await tester.pumpAndSettle();
+
+            final playhead = find.byKey(
+              const ValueKey('automation_lane_playhead'),
+            );
+            expect(playhead, findsOneWidget);
+            final graph = find
+                .ancestor(of: playhead, matching: find.byType(Stack))
+                .first;
+            final center = tester.getCenter(graph);
+            final dynamic before = _timelineForegroundPainter(tester);
+            final beforeScale = before.pixelsPerMs as double;
+            final focalPx = center.dx - tester.getTopLeft(graph).dx;
+            final focalMs =
+                (before.scrollOffsetMs as double) + focalPx / beforeScale;
+            final gesture = await tester.createGesture(
+              pointer: 103,
+              kind: PointerDeviceKind.trackpad,
+            );
+            await gesture.panZoomStart(center);
+            await tester.pump();
+            await gesture.panZoomUpdate(center, scale: 1.25);
+            await tester.pump();
+            await gesture.panZoomUpdate(center, scale: 2.0);
+            await tester.pump();
+            await gesture.panZoomEnd();
+            await tester.pumpAndSettle();
+
+            final dynamic after = _timelineForegroundPainter(tester);
+            expect(after.pixelsPerMs, closeTo(beforeScale * 2, 0.000001));
+            expect(
+              (after.scrollOffsetMs as double) +
+                  focalPx / (after.pixelsPerMs as double),
+              closeTo(focalMs, 0.000001),
+            );
+            for (final timeMs in [1500, 2000]) {
+              clock.value = Duration(milliseconds: timeMs);
+              await tester.pump();
+              final dynamic painter = _timelineForegroundPainter(tester);
+              final position = tester.widget<Positioned>(playhead);
+              expect(
+                position.left! + EditorTimelineStyle.playheadWidth / 2,
+                closeTo(painter.playheadPx as double, 0.000001),
+              );
+              expect(
+                tester.getSize(playhead).width,
+                EditorTimelineStyle.playheadWidth,
+              );
+              final line = find.descendant(
+                of: playhead,
+                matching: find.byType(ColoredBox),
+              );
+              expect(
+                tester.widget<ColoredBox>(line).color,
+                EditorTimelineStyle.playhead,
+              );
+            }
+            final header = find.byKey(
+              const ValueKey('timeline_tablet_row_header_0'),
+            );
+            final topBefore = tester.getTopLeft(header).dy;
+            await _sendTrackpadPanZoomUpdate(
+              tester,
+              position: tester.getCenter(graph),
+              panDelta: const Offset(0, -60),
+            );
+            await tester.pumpAndSettle();
+            expect(tester.getTopLeft(header).dy, lessThan(topBefore - 20));
+
+            final topAfterPan = tester.getTopLeft(header).dy;
+            await tester.sendEventToBinding(
+              PointerScrollEvent(
+                position: tester.getCenter(graph),
+                scrollDelta: const Offset(0, 40),
+              ),
+            );
+            await tester.pumpAndSettle();
+            expect(tester.getTopLeft(header).dy, lessThan(topAfterPan));
+            final dynamic afterScroll = _timelineForegroundPainter(tester);
+            expect(afterScroll.pixelsPerMs, after.pixelsPerMs);
+            expect(afterScroll.scrollOffsetMs, after.scrollOffsetMs);
+            expect(tester.takeException(), isNull);
+          } finally {
+            await tester.pumpWidget(const SizedBox.shrink());
+            _setTestTargetPlatform(null);
+          }
+        },
+      );
+    }
+  }
 
   testWidgets('desktop panByMs scrolls the timeline view', (tester) async {
     _setTestTargetPlatform(TargetPlatform.macOS);

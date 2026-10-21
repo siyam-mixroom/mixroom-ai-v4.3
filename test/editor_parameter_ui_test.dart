@@ -24,10 +24,12 @@ Widget host(Widget child, {bool reduced = false, double scale = 1}) =>
     );
 
 void main() {
-  testWidgets('row FX steps retain parameter routing and commit exactly once', (
+  testWidgets('row FX playback refresh preserves parameter editing', (
     tester,
   ) async {
     final meters = MeterBus(numRows: 1);
+    var parameterValue = 50.0;
+    late VoidCallback refreshPlayback;
     final sent = <(int, int, String, dynamic)>[];
     final committed = <(int, int, String, dynamic, dynamic)>[];
     await tester.pumpWidget(
@@ -52,13 +54,14 @@ void main() {
                 {
                   'name': 'Amount',
                   'type': 'float',
-                  'value': 50.0,
+                  'value': parameterValue,
                   'min': 0.0,
                   'max': 100.0,
                   'interval': 1.0,
                   'default': 50.0,
                 },
               ],
+              registerPlaybackRefresh: (refresh) => refreshPlayback = refresh,
               scanPlugins: () async => [],
               setTrackEffectParam: (row, index, name, value) async {
                 sent.add((row, index, name, value));
@@ -79,6 +82,12 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    parameterValue = 75.0;
+    refreshPlayback();
+    await tester.pumpAndSettle();
+    expect(tester.widget<Slider>(find.byType(Slider)).value, 0.75);
+    expect(sent, isEmpty);
+    expect(committed, isEmpty);
     final increase = find.widgetWithIcon(
       EditorParameterAction,
       Icons.add_rounded,
@@ -89,8 +98,8 @@ void main() {
     expect(step.height, 30);
     await tester.tap(increase);
     await tester.pumpAndSettle();
-    expect(sent, [(0, 0, 'Amount', 51.0)]);
-    expect(committed, [(0, 0, 'Amount', 50.0, 51.0)]);
+    expect(sent, [(0, 0, 'Amount', 76.0)]);
+    expect(committed, [(0, 0, 'Amount', 75.0, 76.0)]);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
     meters.dispose();

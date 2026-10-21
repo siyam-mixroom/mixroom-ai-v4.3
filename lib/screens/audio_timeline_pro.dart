@@ -1893,6 +1893,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   bool _timelineModifierTrackpadNavigationActive = false;
   double? _timelineModifierTrackpadNavigationVerticalOffset;
   _TimelineTrackpadPanAxis? _timelineTrackpadPanAxis;
+  bool _automationGraphTrackpadScaling = false;
   PointerPanZoomUpdateEvent? _lastTimelinePointerPanZoomUpdateEvent;
   Timer? _timelineTrackpadHorizontalInertiaTimer;
   Timer? _waveformDetailViewportTimer;
@@ -12870,7 +12871,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
                 return Stack(
                   children: [
                     Positioned.fill(child: child!),
-                    _buildMasterAutomationPlayhead(playheadPx),
+                    _buildAutomationPlayhead(playheadPx),
                   ],
                 );
               },
@@ -12972,23 +12973,67 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     );
   }
 
-  Widget _buildMasterAutomationPlayhead(double playheadPx) {
+  Widget _buildAutomationPlayhead(double playheadPx) {
     return Positioned(
-      left: playheadPx - 2.0,
+      key: const ValueKey('automation_lane_playhead'),
+      left: playheadPx - EditorTimelineStyle.playheadWidth / 2,
       top: 0,
       bottom: 0,
-      child: IgnorePointer(
+      child: const IgnorePointer(
         child: SizedBox(
-          width: 4,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: const Color.fromRGBO(240, 169, 87, 0.22),
-              border: Border(
-                left: BorderSide(color: const Color(0xFFF0A957), width: 1.5),
-              ),
-            ),
-          ),
+          width: EditorTimelineStyle.playheadWidth,
+          child: ColoredBox(color: EditorTimelineStyle.playhead),
         ),
+      ),
+    );
+  }
+
+  Widget _buildAutomationGraph(Widget lane, {bool showPlayhead = true}) {
+    return Listener(
+      behavior: HitTestBehavior.opaque,
+      onPointerSignal: (event) {
+        widget.comments?.dismissDraft();
+        if (!_handleTimelineNavigationPointerSignal(event)) {
+          _handleVerticalTimelinePointerSignal(event);
+        }
+      },
+      // Handle trackpad scale directly so a scale recognizer cannot consume
+      // the vertical pans intended for the surrounding timeline scroll view.
+      onPointerPanZoomStart: (event) {
+        _automationGraphTrackpadScaling = false;
+        _initialPixelsPerMs = _pixelsPerMs;
+        _initialScrollMs = _scrollOffsetMs;
+        _tutorialPanStartPixelsPerMs = _pixelsPerMs;
+        _tutorialPanStartScrollMs = _scrollOffsetMs;
+        _tutorialZoomNotifiedForGesture = false;
+        _tutorialScrollNotifiedForGesture = false;
+        _onTimelinePointerPanZoomStart(event);
+      },
+      onPointerPanZoomUpdate: (event) {
+        if (event.scale != 1.0) _automationGraphTrackpadScaling = true;
+        if (_automationGraphTrackpadScaling) {
+          _handlePanZoomUpdate(
+            ScaleUpdateDetails(
+              scale: event.scale,
+              localFocalPoint: event.localPosition,
+              focalPoint: event.position,
+            ),
+          );
+        } else {
+          _onTimelinePointerPanZoomUpdate(event);
+        }
+      },
+      onPointerPanZoomEnd: (event) {
+        _automationGraphTrackpadScaling = false;
+        _initialPixelsPerMs = null;
+        _initialScrollMs = null;
+        _onTimelinePointerPanZoomEnd(event);
+      },
+      child: Stack(
+        children: [
+          lane,
+          if (showPlayhead) _buildAutomationPlayhead(_getPlayheadPx(context)),
+        ],
       ),
     );
   }
@@ -13209,51 +13254,49 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
                 builder: (context, constraints) {
                   final double laneHeight = constraints.maxHeight;
 
-                  return _AutomationLane(
-                    canEdit: _allowProjectMutation,
-                    rowIndex: row,
-                    points: widget.rowVolumeAutomation[row],
-                    pixelsPerMs: _pixelsPerMs,
-                    scrollOffsetMs: _scrollOffsetMs,
-                    laneHeight: laneHeight,
-                    timelineDurationMs: _maxDurationMs,
-                    targetLabel: 'Volume',
-                    targetParamId: 'volume',
-                    targetUnit: 'dB',
-                    targetMin: 0.0,
-                    targetMax: 1.0,
-                    targetDefaultNormalized: null,
-                    targetDisplayLabels: const <double, String>{},
-                    isVolumeLane: true,
-                    highlightStartMs: null,
-                    highlightEndMs: null,
-                    onChanged: (pts) {
-                      if (!_allowProjectMutation()) return;
-                      final before = widget.rowVolumeAutomation[row];
-                      widget.onAutomationCommit!(
-                        // for updating undo/redo history
-                        row,
-                        before,
-                        pts.map((p) => p.copy()).toList(),
-                      );
+                  return _buildAutomationGraph(
+                    _AutomationLane(
+                      canEdit: _allowProjectMutation,
+                      rowIndex: row,
+                      points: widget.rowVolumeAutomation[row],
+                      pixelsPerMs: _pixelsPerMs,
+                      scrollOffsetMs: _scrollOffsetMs,
+                      laneHeight: laneHeight,
+                      timelineDurationMs: _maxDurationMs,
+                      targetLabel: 'Volume',
+                      targetParamId: 'volume',
+                      targetUnit: 'dB',
+                      targetMin: 0.0,
+                      targetMax: 1.0,
+                      targetDefaultNormalized: null,
+                      targetDisplayLabels: const <double, String>{},
+                      isVolumeLane: true,
+                      highlightStartMs: null,
+                      highlightEndMs: null,
+                      onChanged: (pts) {
+                        if (!_allowProjectMutation()) return;
+                        final before = widget.rowVolumeAutomation[row];
+                        widget.onAutomationCommit!(
+                          // for updating undo/redo history
+                          row,
+                          before,
+                          pts.map((p) => p.copy()).toList(),
+                        );
 
-                      setState(() => widget.rowVolumeAutomation[row] = pts);
-                      widget.setTrackAutomationPoints(
-                        row,
-                        pts.map((p) => p.toMap()).toList(),
-                      ); // careful of doing on update, maybe better to do once on end
-                    },
-                    onPanStartExternal: (pos) =>
-                        _automationPanStart(row, pos, laneHeight),
-                    onPanUpdateExternal: (pos) =>
-                        _automationPanUpdate(row, pos),
-                    onPanEndExternal: () => _automationPanEnd(row),
-                    onPanCancelExternal: _cancelAutomationPointInteraction,
-                    onBackgroundPanStartExternal:
-                        _automationLaneBackgroundPanStart,
-                    onBackgroundPanUpdateExternal:
-                        _automationLaneBackgroundPanUpdate,
-                    onBackgroundPanEndExternal: _automationLaneBackgroundPanEnd,
+                        setState(() => widget.rowVolumeAutomation[row] = pts);
+                        widget.setTrackAutomationPoints(
+                          row,
+                          pts.map((p) => p.toMap()).toList(),
+                        ); // careful of doing on update, maybe better to do once on end
+                      },
+                      onPanStartExternal: (pos) => _automationPanStart(row, pos, laneHeight),
+                      onPanUpdateExternal: (pos) => _automationPanUpdate(row, pos),
+                      onPanEndExternal: () => _automationPanEnd(row),
+                      onPanCancelExternal: _cancelAutomationPointInteraction,
+                      onBackgroundPanStartExternal: _automationLaneBackgroundPanStart,
+                      onBackgroundPanUpdateExternal: _automationLaneBackgroundPanUpdate,
+                      onBackgroundPanEndExternal: _automationLaneBackgroundPanEnd,
+                    ),
                   );
                 },
               ),
@@ -13881,65 +13924,55 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
                   final laneHeight = constraints.maxHeight;
                   return Stack(
                     children: [
-                      _AutomationLane(
-                        canEdit: _allowProjectMutation,
-                        rowIndex: row,
-                        points: lanePoints,
-                        pixelsPerMs: _pixelsPerMs,
-                        scrollOffsetMs: _scrollOffsetMs,
-                        laneHeight: laneHeight,
-                        timelineDurationMs: _maxDurationMs,
-                        targetLabel: targetLabel.isEmpty
-                            ? activeTargetId
-                            : targetLabel,
-                        targetParamId: targetParamId.isEmpty
-                            ? activeTargetId
-                            : targetParamId,
-                        targetUnit: targetUnit,
-                        targetMin: targetMin,
-                        targetMax: targetMax,
-                        targetDefaultNormalized: targetDefaultNormalized,
-                        targetDisplayLabels: targetDisplayLabels,
-                        isVolumeLane: isVolumeTarget,
-                        highlightStartMs: laneHighlightStartMs,
-                        highlightEndMs: laneHighlightEndMs,
-                        onChanged: (pts) {
- if (!_allowProjectMutation()) return;
-                          if (rangeSelectionActiveForTarget) return;
-                          final copiedAfter = pts
-                              .map((p) => p.copy())
-                              .toList(growable: false);
-                          final before = lanePoints
-                              .map((p) => p.copy())
-                              .toList(growable: false);
-                          _commitAutomationPointsForTarget(
-                            row,
-                            activeTargetId,
-                            before,
-                            copiedAfter,
-                          );
-                          setState(() {});
-                        },
-                        onPanStartExternal: (pos) => masterLane
-                            ? _masterAutomationPanStart(
-                                activeTargetId,
-                                pos,
-                                laneHeight,
-                              )
-                            : _automationPanStart(row, pos, laneHeight),
-                        onPanUpdateExternal: (pos) => masterLane
-                            ? _masterAutomationPanUpdate(activeTargetId, pos)
-                            : _automationPanUpdate(row, pos),
-                        onPanEndExternal: () => masterLane
-                            ? _masterAutomationPanEnd(activeTargetId)
-                            : _automationPanEnd(row),
-                        onPanCancelExternal: _cancelAutomationPointInteraction,
-                        onBackgroundPanStartExternal:
-                            _automationLaneBackgroundPanStart,
-                        onBackgroundPanUpdateExternal:
-                            _automationLaneBackgroundPanUpdate,
-                        onBackgroundPanEndExternal:
-                            _automationLaneBackgroundPanEnd,
+                      _buildAutomationGraph(
+                        _AutomationLane(
+                          canEdit: _allowProjectMutation,
+                          rowIndex: row,
+                          points: lanePoints,
+                          pixelsPerMs: _pixelsPerMs,
+                          scrollOffsetMs: _scrollOffsetMs,
+                          laneHeight: laneHeight,
+                          timelineDurationMs: _maxDurationMs,
+                          targetLabel: targetLabel.isEmpty ? activeTargetId : targetLabel,
+                          targetParamId: targetParamId.isEmpty ? activeTargetId : targetParamId,
+                          targetUnit: targetUnit,
+                          targetMin: targetMin,
+                          targetMax: targetMax,
+                          targetDefaultNormalized: targetDefaultNormalized,
+                          targetDisplayLabels: targetDisplayLabels,
+                          isVolumeLane: isVolumeTarget,
+                          highlightStartMs: laneHighlightStartMs,
+                          highlightEndMs: laneHighlightEndMs,
+                          onChanged: (pts) {
+                            if (!_allowProjectMutation()) return;
+                            if (rangeSelectionActiveForTarget) return;
+                            final copiedAfter = pts.map((p) => p.copy()).toList(growable: false);
+                            final before = lanePoints
+                                .map((p) => p.copy())
+                                .toList(growable: false);
+                            _commitAutomationPointsForTarget(
+                              row,
+                              activeTargetId,
+                              before,
+                              copiedAfter,
+                            );
+                            setState(() {});
+                          },
+                          onPanStartExternal: (pos) => masterLane
+                              ? _masterAutomationPanStart(activeTargetId, pos, laneHeight)
+                              : _automationPanStart(row, pos, laneHeight),
+                          onPanUpdateExternal: (pos) => masterLane
+                              ? _masterAutomationPanUpdate(activeTargetId, pos)
+                              : _automationPanUpdate(row, pos),
+                          onPanEndExternal: () => masterLane
+                              ? _masterAutomationPanEnd(activeTargetId)
+                              : _automationPanEnd(row),
+                          onPanCancelExternal: _cancelAutomationPointInteraction,
+                          onBackgroundPanStartExternal: _automationLaneBackgroundPanStart,
+                          onBackgroundPanUpdateExternal: _automationLaneBackgroundPanUpdate,
+                          onBackgroundPanEndExternal: _automationLaneBackgroundPanEnd,
+                        ),
+                        showPlayhead: !masterLane,
                       ),
                       if (rangeSelectionActiveForTarget)
                         Positioned.fill(
@@ -23800,6 +23833,11 @@ class _AutomationPointPanGestureRecognizer extends PanGestureRecognizer {
   final bool Function(Offset globalPosition) shouldAcceptGlobalPosition;
 
   @override
+  void addAllowedPointerPanZoom(PointerPanZoomStartEvent event) {
+    resolvePointer(event.pointer, GestureDisposition.rejected);
+  }
+
+  @override
   void addAllowedPointer(PointerDownEvent event) {
     if (!shouldAcceptGlobalPosition(event.position)) {
       resolvePointer(event.pointer, GestureDisposition.rejected);
@@ -23816,6 +23854,11 @@ class _AutomationLaneBackgroundHorizontalDragRecognizer
   });
 
   final bool Function(Offset globalPosition) shouldAcceptGlobalPosition;
+
+  @override
+  void addAllowedPointerPanZoom(PointerPanZoomStartEvent event) {
+    resolvePointer(event.pointer, GestureDisposition.rejected);
+  }
 
   @override
   void addAllowedPointer(PointerDownEvent event) {
