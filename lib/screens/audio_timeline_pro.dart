@@ -1924,6 +1924,9 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   bool _selectionBoxActive = false;
   Offset? _selectionBoxStart;
   Offset? _selectionBoxCurrent;
+  double? _selectionBoxStartScrollMs;
+  Offset? _selectionBoxPointerGlobalPosition;
+  Timer? _selectionBoxScrollTimer;
   final Set<int> _selectionBoxBaseClipIndices = <int>{};
   int? _pendingSelectionBoxPointer;
   Offset? _pendingSelectionBoxStart;
@@ -3049,12 +3052,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
       preserveExistingSelection: _desktopSelectionModifierPressed(),
     );
     if (localPosition != origin) {
-      _selectionBoxCurrent = localPosition;
-      final rect = _currentSelectionRect();
-      if (rect != null) {
-        _updateSelectionFromRect(rect);
-        _maybeHideSelectionArmIndicatorForRect(rect);
-      }
+      _updateSelectionBoxAt(localPosition);
     }
     return true;
   }
@@ -3091,6 +3089,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     Offset localPosition, {
     bool preserveExistingSelection = false,
     bool showArmIndicator = false,
+    Offset? pointerGlobalPosition,
   }) {
     _cancelDeadZoneHoldTimer();
     _resetDeadZonePointerState();
@@ -3113,6 +3112,14 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     _selectionBoxActive = true;
     _selectionBoxStart = localPosition;
     _selectionBoxCurrent = localPosition;
+    _selectionBoxStartScrollMs = _scrollOffsetMs;
+    _selectionBoxPointerGlobalPosition = pointerGlobalPosition;
+    if (pointerGlobalPosition != null) {
+      _selectionBoxScrollTimer ??= Timer.periodic(
+        const Duration(milliseconds: 16),
+        (_) => _scrollSelectionBox(),
+      );
+    }
     _selectionArmIndicatorAt = showArmIndicator ? localPosition : null;
     _clipPopupMs = null;
     _showPastePopup = false;
@@ -3131,7 +3138,95 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     _selectionArmIndicatorAt = null;
   }
 
+  void _updateSelectionBoxAt(Offset localPosition, {Offset? globalPosition}) {
+    if (_selectionBoxPointerGlobalPosition != null && globalPosition != null) {
+      _selectionBoxPointerGlobalPosition = globalPosition;
+      final viewport = _globalRectForKey(_headerDragViewportKey);
+      if (viewport != null) {
+        localPosition = Offset(
+          globalPosition.dx - viewport.left - _headerWidth,
+          globalPosition.dy - viewport.top + _verticalScrollOffset,
+        );
+      }
+    }
+    _selectionBoxCurrent = localPosition;
+    final rect = _currentSelectionRect();
+    if (rect != null) {
+      _updateSelectionFromRect(rect);
+      _maybeHideSelectionArmIndicatorForRect(rect);
+    }
+  }
+
+  void _scrollSelectionBox() {
+    final pointer = _selectionBoxPointerGlobalPosition;
+    final viewport = _globalRectForKey(_headerDragViewportKey);
+    if (!_selectionBoxActive || pointer == null || viewport == null) return;
+
+    double edgeDelta(
+      double position,
+      double start,
+      double end, {
+      double endEdge = 36.0,
+    }) {
+      const edge = 36.0;
+      if (position < start + edge) {
+        return -12.0 * ((start + edge - position) / edge).clamp(0.0, 1.0);
+      }
+      if (position > end - endEdge) {
+        return 12.0 * ((position - end + endEdge) / endEdge).clamp(0.0, 1.0);
+      }
+      return 0.0;
+    }
+
+    final dx = edgeDelta(
+      pointer.dx,
+      viewport.left + _headerWidth,
+      viewport.right,
+    );
+    // Start downward scrolling before the finger reaches the bottom controls.
+    final dy = edgeDelta(
+      pointer.dy,
+      viewport.top,
+      viewport.bottom,
+      endEdge: 96.0,
+    );
+    if (dx == 0 && dy == 0) return;
+    final previousScrollMs = _scrollOffsetMs;
+    final previousVerticalOffset = _verticalScrollOffset;
+    _scrollOffsetMs += dx / _pixelsPerMs;
+    _clampScroll();
+    if (_verticalScrollController.hasClients && dy != 0) {
+      final position = _verticalScrollController.position;
+      _verticalScrollController.jumpTo(
+        (_verticalScrollOffset + dy)
+            .clamp(position.minScrollExtent, position.maxScrollExtent)
+            .toDouble(),
+      );
+    }
+    if (_scrollOffsetMs == previousScrollMs &&
+        _verticalScrollOffset == previousVerticalOffset) {
+      return;
+    }
+    setState(() {
+      _updateSelectionBoxAt(_selectionBoxCurrent!, globalPosition: pointer);
+    });
+    _publishHorizontalScrollbarState(viewportWidth: _getViewportWidth(context));
+  }
+
   void _clearSelectionBoxGestureState() {
+    if (_selectionBoxPointerGlobalPosition != null &&
+        _selectionBoxStartScrollMs != _scrollOffsetMs &&
+        !widget.isPlaying &&
+        !widget.isRecording) {
+      // Match mobile panning: leave the transport at the new viewport center.
+      widget.onScrubRequested(
+        _scrollOffsetMs + _getPlayheadPx(context) / _pixelsPerMs,
+      );
+    }
+    _selectionBoxScrollTimer?.cancel();
+    _selectionBoxScrollTimer = null;
+    _selectionBoxPointerGlobalPosition = null;
+    _selectionBoxStartScrollMs = null;
     _selectionBoxActive = false;
     _selectionBoxStart = null;
     _selectionBoxCurrent = null;
@@ -3177,12 +3272,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     _clearPendingSelectionBox();
     _beginSelectionBoxAt(start, preserveExistingSelection: preserve);
     if (current != start) {
-      _selectionBoxCurrent = current;
-      final rect = _currentSelectionRect();
-      if (rect != null) {
-        _updateSelectionFromRect(rect);
-        _maybeHideSelectionArmIndicatorForRect(rect);
-      }
+      _updateSelectionBoxAt(current);
     }
     return true;
   }
@@ -3493,12 +3583,10 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     }
     if (_selectionBoxActive && _selectionBoxStart != null) {
       setState(() {
-        _selectionBoxCurrent = event.localPosition;
-        final rect = _currentSelectionRect();
-        if (rect != null) {
-          _updateSelectionFromRect(rect);
-          _maybeHideSelectionArmIndicatorForRect(rect);
-        }
+        _updateSelectionBoxAt(
+          event.localPosition,
+          globalPosition: event.position,
+        );
       });
       return;
     }
@@ -6017,8 +6105,12 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
         _selectionBoxCurrent == null) {
       return null;
     }
-    final left = math.min(_selectionBoxStart!.dx, _selectionBoxCurrent!.dx);
-    final right = math.max(_selectionBoxStart!.dx, _selectionBoxCurrent!.dx);
+    // Keep the origin attached to timeline time as the viewport scrolls.
+    final startX =
+        _selectionBoxStart!.dx +
+        (_selectionBoxStartScrollMs! - _scrollOffsetMs) * _pixelsPerMs;
+    final left = math.min(startX, _selectionBoxCurrent!.dx);
+    final right = math.max(startX, _selectionBoxCurrent!.dx);
     final top = math.min(_selectionBoxStart!.dy, _selectionBoxCurrent!.dy);
     final bottom = math.max(_selectionBoxStart!.dy, _selectionBoxCurrent!.dy);
     return Rect.fromLTRB(left, top, right, bottom);
@@ -6898,6 +6990,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   @override
   void dispose() {
     _cancelHeaderHoldTimer();
+    _selectionBoxScrollTimer?.cancel();
     _headerDragScrollTimer?.cancel();
     _headerDragImage?.dispose();
     _cancelDeadZoneHoldTimer();
@@ -12250,6 +12343,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
       }
       return playheadPx;
     }
+    if (_selectionBoxActive) return playheadPx;
     if (_scrollOffsetMs == 0.0 && _currentPlayheadMs == 0.0) {
       _scrollOffsetMs = -(playheadPx) / _pixelsPerMs;
     }
@@ -18701,12 +18795,10 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
       }
       if (_selectionBoxActive && _selectionBoxStart != null) {
         setState(() {
-          _selectionBoxCurrent = details.localFocalPoint;
-          final rect = _currentSelectionRect();
-          if (rect != null) {
-            _updateSelectionFromRect(rect);
-            _maybeHideSelectionArmIndicatorForRect(rect);
-          }
+          _updateSelectionBoxAt(
+            details.localFocalPoint,
+            globalPosition: details.focalPoint,
+          );
         });
       }
       _isUserInteracting = false;
@@ -19111,7 +19203,11 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
       _resetTrimInteractionState();
       _clearPastePopup();
       _touchMultiSelectMode = true;
-      _beginSelectionBoxAt(details.localPosition, showArmIndicator: true);
+      _beginSelectionBoxAt(
+        details.localPosition,
+        showArmIndicator: true,
+        pointerGlobalPosition: details.globalPosition,
+      );
     });
     unawaited(AppHaptics.impact(AppHapticImpact.medium));
   }
@@ -19119,12 +19215,10 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   void _onTimelineLongPressMoveUpdate(LongPressMoveUpdateDetails details) {
     if (!_selectionBoxActive) return;
     setState(() {
-      _selectionBoxCurrent = details.localPosition;
-      final rect = _currentSelectionRect();
-      if (rect != null) {
-        _updateSelectionFromRect(rect);
-        _maybeHideSelectionArmIndicatorForRect(rect);
-      }
+      _updateSelectionBoxAt(
+        details.localPosition,
+        globalPosition: details.globalPosition,
+      );
     });
   }
 

@@ -2452,6 +2452,192 @@ void main() {
     },
   );
 
+  for (final direction in ['right', 'left', 'down', 'up']) {
+    testWidgets(
+      'mobile marquee auto-scrolls $direction with a stationary finger',
+      (tester) async {
+        _setTestTargetPlatform(TargetPlatform.iOS);
+        try {
+          final horizontal = direction == 'right' || direction == 'left';
+          final backwards = direction == 'left' || direction == 'up';
+          final controller = AudioCanvasTimelineController();
+          final clock = ValueNotifier(
+            direction == 'left' ? const Duration(seconds: 12) : Duration.zero,
+          );
+          final originRow = horizontal ? 1 : (backwards ? 8 : 1);
+          final targetRow = horizontal ? 1 : (backwards ? 0 : 10);
+          final origin = await _buildClip(row: originRow, rowId: originRow + 1);
+          final target = await _buildClip(row: targetRow, rowId: targetRow + 1);
+          origin.offset = direction == 'left' ? 8000 : 0;
+          target.offset = direction == 'right' ? 6500 : 0;
+          List<int> selected = [];
+          var moveCommits = 0;
+          var scrubRequests = 0;
+          await tester.pumpWidget(
+            _buildHarness(
+              controller: controller,
+              transportClockListenable: clock,
+              onScrubRequested: (ms) {
+                scrubRequests++;
+                clock.value = Duration(microseconds: (ms * 1000).round());
+              },
+              clips: [origin, target],
+              rowsOverride: List.generate(
+                12,
+                (index) => TimelineRow(
+                  rowId: index + 1,
+                  name: 'Track ${index + 1}',
+                  iconId: 0,
+                ),
+              ),
+              onMoveClipCommit: (_, __, ___) async {
+                moveCommits++;
+              },
+              onSelectionChanged: (indices, _, __) =>
+                  selected = List.of(indices),
+            ),
+          );
+          await tester.pumpAndSettle();
+          final vertical = _timelineVerticalScrollController(tester);
+          if (direction == 'left') controller.panByMs(8000);
+          if (direction == 'up') vertical.jumpTo(480);
+          await tester.pumpAndSettle();
+          final initialHorizontal =
+              ((_timelineForegroundPainter(tester) as dynamic).scrollOffsetMs
+                  as double);
+          final initialVertical = vertical.offset;
+          final timeline = tester.getRect(find.byType(AudioCanvasTimeline));
+          final press =
+              timeline.topLeft +
+              Offset(
+                _kHeaderWidth +
+                    (origin.offset - initialHorizontal) * _kInitialPixelsPerMs +
+                    100,
+                _kRulerHeight + originRow * 80 + 40 - initialVertical,
+              );
+          final gesture = await tester.startGesture(press);
+          await tester.pump(kLongPressTimeout + kPressTimeout);
+          await tester.pump();
+          expect(selected, contains(0));
+          expect(scrubRequests, 0);
+          final edge = switch (direction) {
+            'right' => Offset(timeline.right - 4, press.dy),
+            'left' => Offset(timeline.left + _kHeaderWidth + 4, press.dy),
+            'down' => Offset(press.dx, timeline.bottom - 72),
+            _ => Offset(press.dx, timeline.top + _kRulerHeight + 4),
+          };
+          await gesture.moveTo(edge);
+          await tester.pump(Duration(seconds: direction == 'down' ? 4 : 1));
+          final afterHorizontal =
+              ((_timelineForegroundPainter(tester) as dynamic).scrollOffsetMs
+                  as double);
+          final afterVertical = vertical.offset;
+          expect(
+            horizontal ? afterHorizontal : afterVertical,
+            backwards
+                ? lessThan(horizontal ? initialHorizontal : initialVertical)
+                : greaterThan(horizontal ? initialHorizontal : initialVertical),
+          );
+          expect(selected.toSet(), {0, 1});
+          final box = tester.getRect(
+            find.byKey(const ValueKey('timeline_selection_box')),
+          );
+          final expectedAnchor =
+              press -
+              Offset(
+                (afterHorizontal - initialHorizontal) * _kInitialPixelsPerMs,
+                afterVertical - initialVertical,
+              );
+          if (horizontal) {
+            expect(
+              backwards ? box.right : box.left,
+              closeTo(expectedAnchor.dx, 0.1),
+            );
+          } else {
+            expect(
+              backwards ? box.bottom : box.top,
+              closeTo(expectedAnchor.dy, 0.1),
+            );
+          }
+          expect(moveCommits, 0);
+          expect(scrubRequests, 0);
+          if (direction == 'up') expect(vertical.offset, 0);
+          await gesture.moveTo(timeline.center);
+          await tester.pump(const Duration(milliseconds: 200));
+          expect(
+            ((_timelineForegroundPainter(tester) as dynamic).scrollOffsetMs
+                as double),
+            afterHorizontal,
+          );
+          expect(vertical.offset, afterVertical);
+          if (backwards) {
+            await gesture.cancel();
+          } else {
+            await gesture.up();
+          }
+          await tester.pump(const Duration(seconds: 1));
+          expect(
+            ((_timelineForegroundPainter(tester) as dynamic).scrollOffsetMs
+                as double),
+            afterHorizontal,
+          );
+          expect(vertical.offset, afterVertical);
+          expect(
+            find.byKey(const ValueKey('timeline_selection_box')),
+            findsNothing,
+          );
+          expect(scrubRequests, horizontal ? 1 : 0);
+        } finally {
+          _setTestTargetPlatform(null);
+        }
+      },
+    );
+  }
+
+  for (final recording in [false, true]) {
+    testWidgets(
+      'mobile marquee does not seek during ${recording ? 'recording' : 'playback'}',
+      (tester) async {
+        _setTestTargetPlatform(TargetPlatform.iOS);
+        try {
+          final clip = await _buildClip(row: 1, rowId: 2);
+          var scrubRequests = 0;
+          await tester.pumpWidget(
+            _buildHarness(
+              clips: [clip],
+              rowsOverride: [
+                TimelineRow(rowId: 1, name: 'Track 1', iconId: 0),
+                TimelineRow(rowId: 2, name: 'Track 2', iconId: 0),
+              ],
+              isPlaying: !recording,
+              isRecording: recording,
+              onMoveClipCommit: (_, __, ___) async {},
+              onScrubRequested: (_) => scrubRequests++,
+            ),
+          );
+          await tester.pumpAndSettle();
+          final gesture = await tester.startGesture(
+            _clipCenter(tester, row: 1),
+          );
+          await tester.pump(kLongPressTimeout + kPressTimeout);
+          final timeline = tester.getRect(find.byType(AudioCanvasTimeline));
+          await gesture.moveTo(Offset(timeline.right - 4, timeline.top + 160));
+          await tester.pump(const Duration(seconds: 1));
+          await gesture.up();
+          await tester.pump();
+          expect(scrubRequests, 0);
+          // Unmount during another active marquee to exercise timer cleanup.
+          final active = await tester.startGesture(_clipCenter(tester, row: 1));
+          await tester.pump(kLongPressTimeout + kPressTimeout);
+          await tester.pumpWidget(const SizedBox.shrink());
+          await active.removePointer();
+          await tester.pump(const Duration(seconds: 1));
+        } finally {
+          _setTestTargetPlatform(null);
+        }
+      },
+    );
+  }
   testWidgets(
     'mobile long-press ring stays on the finger after closing an effects row',
     (tester) async {
