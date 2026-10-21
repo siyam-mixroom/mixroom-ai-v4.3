@@ -1913,6 +1913,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   double? _instrumentLaneRegionMs;
   Offset? _instrumentLaneRegionAnchorLocal;
   _TimelineGestureSelectionSnapshot? _singleTouchSelectionSnapshot;
+  bool _timelinePointerDownHadSelection = false;
   double? _clipPopupMs;
   int? _inlineClipControlIndex;
   _InlineClipControlKind? _inlineClipControlKind;
@@ -2061,6 +2062,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   bool _magnetMenuShownFromHold = false;
   final GlobalKey _magnetButtonKey = GlobalKey();
   final GlobalKey _externalSampleDropTargetKey = GlobalKey();
+  final GlobalKey _timelineGestureKey = GlobalKey();
   SampleDropTargetKind? _externalSampleDropTargetKind;
   int? _externalSampleDropRow;
   double? _externalSampleDropStartMs;
@@ -2783,6 +2785,16 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     _suppressNextTimelineTapAfterInstrumentLaneCreate = false;
   }
 
+  void _dismissInstrumentLaneRegionPopup() {
+    if (!_showInstrumentLaneRegionPopup) return;
+    setState(() {
+      _clearInstrumentLaneRegionPopupState();
+      _highlightedSegmentRow = null;
+      _highlightedSegmentStartMs = null;
+      _highlightedSegmentEndMs = null;
+    });
+  }
+
   void _clearCutPreview() {
     if (_cutPreviewClipIndex == null &&
         _cutPreviewRawMs == null &&
@@ -2996,9 +3008,11 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
       return false;
     }
     final row = _rowForLocalY(localPosition.dy);
-    if (row == null || !_isLocalYInMainTrackLane(row, localPosition.dy)) {
-      return false;
+    if (row == null) {
+      return !PlatformCapabilities.current.isDesktop &&
+          localPosition.dy >= _totalTimelineHeight;
     }
+    if (!_isLocalYInMainTrackLane(row, localPosition.dy)) return false;
     if (_timelineAutomationClipAt(localPosition) != null) {
       return false;
     }
@@ -3057,14 +3071,14 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     return true;
   }
 
-  bool _hasTimelineSelectionFeedback() {
+  bool _hasTimelineSelectionFeedback({bool includeInstrumentPrompt = true}) {
     return _selectedClipIndex >= 0 ||
         _selectedClipIndices.isNotEmpty ||
         _selectedAutomationClipByLane.isNotEmpty ||
         _automationClipMenuClipId != null ||
         _clipPopupMs != null ||
         _showPastePopup ||
-        _showInstrumentLaneRegionPopup ||
+        (includeInstrumentPrompt && _showInstrumentLaneRegionPopup) ||
         _trimClipIndex != null ||
         _stretchClipIndex != null ||
         _activeTrimHandleX != null;
@@ -3365,6 +3379,27 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     _desktopPointerDownLocal = event.localPosition;
     _desktopPointerDownId = event.pointer;
     if (_commentToolActive) return;
+    // A tap clears an existing selection before it can offer MIDI creation.
+    _timelinePointerDownHadSelection =
+        _hasTimelineSelectionFeedback(includeInstrumentPrompt: false);
+    // A new empty-space touch must not inherit a previous clip's drag/trim
+    // state or a tap suppression left behind when scale won the gesture arena.
+    if (!PlatformCapabilities.current.isDesktop &&
+        _activeTimelinePointers.length == 1 &&
+        (_activeTool == _TimelineTool.pencil ||
+            _activeTool == _TimelineTool.stretch) &&
+        !_hasActiveAutomationClipDrag &&
+        _getGestureClipIndexAt(event.localPosition) == null &&
+        _timelineAutomationClipAt(event.localPosition) == null) {
+      setState(() {
+        _clearPendingClipTapState();
+        _resetTrimInteractionState();
+        _interactionMode = '';
+        _isUserInteracting = false;
+        _suppressNextTimelineTapAfterTentativeSelectionCommit = false;
+        _suppressedTimelineTapCount = 0;
+      });
+    }
     final keyboard = HardwareKeyboard.instance;
     final desktopSelectionModifierPressed = _desktopSelectionModifierPressed();
     final desktopPrimaryPointer = _isDesktopPrimaryTimelinePointer(event);
@@ -3605,12 +3640,16 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   }
 
   void _onTimelinePointerSignal(PointerSignalEvent event) {
-    if (event is PointerScrollEvent) widget.comments?.dismissDraft();
+    if (event is PointerScrollEvent) {
+      widget.comments?.dismissDraft();
+      _dismissInstrumentLaneRegionPopup();
+    }
     _handleTimelineNavigationPointerSignal(event);
   }
 
   void _onTimelinePointerPanZoomStart(PointerPanZoomStartEvent event) {
     widget.comments?.dismissDraft();
+    _dismissInstrumentLaneRegionPopup();
     _stopTimelineTrackpadHorizontalInertia();
     _timelineTrackpadPanAxis = null;
     _lastTimelinePointerPanZoomUpdateEvent = null;
@@ -8878,11 +8917,14 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
 
   double get _timelinePaintHeight => math.max(_totalTimelineHeight, _rowHeight);
   double get _scrollContentHeight {
+    final touchPadding = PlatformCapabilities.current.isDesktop
+        ? 0.0
+        : _rowHeight;
     if (_usesTabletDawLayout) {
       return _timelinePaintHeight + _kTabletStickyFooterTotalHeight +
-          widget.bottomDockInset;
+          widget.bottomDockInset + touchPadding;
     }
-    return _timelinePaintHeight +
+    return _timelinePaintHeight + touchPadding +
         kHeaderFooterHeight +
         _kAddRowPillHeight +
         _kAddRowSectionGap +
@@ -11999,11 +12041,10 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
         left = (_headerWidth + anchor.dx - popupWidth / 2)
             .clamp(_headerWidth, _headerWidth + viewportWidth - popupWidth)
             .toDouble();
-        final anchorViewportY = _contentYToTimelineViewportY(anchor.dy);
-        top = anchorViewportY - popupHeight - 8;
-        if (top < 0) {
-          top = anchorViewportY + 8;
-        }
+        final rowTop = _contentYToTimelineViewportY(
+          _rowTopForIndex(row) + 2,
+        );
+        top = rowTop - popupHeight - 8;
         top = top
             .clamp(0.0, math.max(0.0, viewportHeight - popupHeight))
             .toDouble();
@@ -12018,12 +12059,21 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
         child: AnimatedOpacity(
           key: const ValueKey('instrument_lane_region_popup'),
           opacity: visible ? 1.0 : 0.0,
-          duration: const Duration(milliseconds: 90),
+          duration: Duration.zero,
           curve: Curves.easeOut,
           child: TapRegion(
             enabled: visible,
-            onTapOutside: (_) {
+            onTapOutside: (event) {
               if (!_showInstrumentLaneRegionPopup) return;
+              final box = _timelineGestureKey.currentContext?.findRenderObject();
+              if (!PlatformCapabilities.current.isDesktop &&
+                  _activeTool == _TimelineTool.pencil && box is RenderBox) {
+                final local = box.globalToLocal(event.position);
+                if ((Offset.zero & box.size).contains(local) &&
+                    _canShowInstrumentLaneRegionMenuAt(local)) {
+                  return;
+                }
+              }
               setState(() {
                 _clearInstrumentLaneRegionPopupState();
                 _highlightedSegmentRow = null;
@@ -12206,7 +12256,12 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
                                       ? const NeverScrollableScrollPhysics()
                                       : const ClampingScrollPhysics(),
                                   child: SizedBox(
-                                    height: _scrollContentHeight,
+                                    height: PlatformCapabilities.current.isDesktop
+                                        ? _scrollContentHeight
+                                        : math.max(
+                                            visibleTimelineHeight,
+                                            _scrollContentHeight,
+                                          ),
                                     child: Stack(
                                       fit: StackFit.expand,
                                       children: [
@@ -12589,114 +12644,136 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
                 onPointerPanZoomEnd: _onTimelinePointerPanZoomEnd,
                 onPointerUp: _onTimelinePointerUp,
                 onPointerCancel: _onTimelinePointerCancel,
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onScaleStart: _onScaleStart,
-                  onScaleUpdate: _onScaleUpdate,
-                  onScaleEnd: _onScaleEnd,
-                  onLongPressStart: PlatformCapabilities.current.isDesktop
-                      ? null
-                      : _onTimelineLongPressStart,
-                  onLongPressMoveUpdate: PlatformCapabilities.current.isDesktop
-                      ? null
-                      : _onTimelineLongPressMoveUpdate,
-                  onLongPressEnd: PlatformCapabilities.current.isDesktop
-                      ? null
-                      : _onTimelineLongPressEnd,
-                  onDoubleTapDown: _commentToolActive ? null : _onTimelineDoubleTapDown,
-                  onTapDown: _handleTapDown,
-                  onTapUp: _onTimelineTap,
-                  child: SizedBox.expand(
-                    child: Align(
-                      alignment: Alignment.topLeft,
-                      child: ClipRect(
-                        child: RepaintBoundary(
-                          child: CustomPaint(
-                            painter: _TimelinePainter(
-                              rows: widget.rows,
-                              clips: widget.clips,
-                              visibleClipIndices: visibleClipIndices,
-                              visibleRowLayouts: visibleRowLayouts,
-                              rowTopPositions: _rowYPositions,
-                              clipVisualRevision: widget.clipVisualRevision,
-                              clipOverlapMode: widget.clipOverlapMode,
-                              getStartMs: widget.getStartMs,
-                              getDurationMs: widget.getDurationMs,
-                              getTimelineDurationMs:
-                                  widget.getTimelineDurationMs,
-                              getTrimStartMs: widget.getTrimStartMs,
-                              getTrimEndMs: widget.getTrimEndMs,
-                              getFullDurationMs: widget.getFullDurationMs,
-                              getPeaks: widget.getPeaks,
-                              waveformDetailLookup: widget.waveformDetailLookup,
-                              pixelsPerMs: _pixelsPerMs,
-                              scrollOffsetMs: _scrollOffsetMs,
-                              viewportWidth: viewportWidth,
-                              rulerHeight: _timeRulerHeight,
-                              playheadPx: playheadPx,
-                              transportMs: loopPreviewTransportMs,
-                              clipLoopPreviewClipIndex: loopPreviewClipIndex,
-                              clipLoopPreviewStartMs: loopPreviewStartMs,
-                              clipLoopPreviewFallbackMs: loopPreviewFallbackMs,
-                              selectedClipIndex: _selectedClipIndex,
-                              selectedClipIndices: _selectedClipIndices.toList(
-                                growable: false,
+                child: RawGestureDetector(
+                  key: _timelineGestureKey,
+                  gestures: {
+                    _TimelineDoubleTapGestureRecognizer:
+                        GestureRecognizerFactoryWithHandlers<
+                            _TimelineDoubleTapGestureRecognizer>(
+                      () => _TimelineDoubleTapGestureRecognizer(),
+                      (recognizer) {
+                        recognizer
+                          ..shouldTrack = ((event) =>
+                              PlatformCapabilities.current.isDesktop ||
+                              _activeTool != _TimelineTool.pencil ||
+                              _getGestureClipIndexAt(event.localPosition) !=
+                                  null ||
+                              _timelineAutomationClipAt(event.localPosition) !=
+                                  null)
+                          ..onDoubleTapDown = _commentToolActive
+                              ? null
+                              : _onTimelineDoubleTapDown;
+                      },
+                    ),
+                  },
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onScaleStart: _onScaleStart,
+                    onScaleUpdate: _onScaleUpdate,
+                    onScaleEnd: _onScaleEnd,
+                    onLongPressStart: PlatformCapabilities.current.isDesktop
+                        ? null
+                        : _onTimelineLongPressStart,
+                    onLongPressMoveUpdate: PlatformCapabilities.current.isDesktop
+                        ? null
+                        : _onTimelineLongPressMoveUpdate,
+                    onLongPressEnd: PlatformCapabilities.current.isDesktop
+                        ? null
+                        : _onTimelineLongPressEnd,
+                    onTapDown: _handleTapDown,
+                    onTapUp: _onTimelineTap,
+                    child: SizedBox.expand(
+                      child: Align(
+                        alignment: Alignment.topLeft,
+                        child: ClipRect(
+                          child: RepaintBoundary(
+                            child: CustomPaint(
+                              painter: _TimelinePainter(
+                                rows: widget.rows,
+                                clips: widget.clips,
+                                visibleClipIndices: visibleClipIndices,
+                                visibleRowLayouts: visibleRowLayouts,
+                                rowTopPositions: _rowYPositions,
+                                clipVisualRevision: widget.clipVisualRevision,
+                                clipOverlapMode: widget.clipOverlapMode,
+                                getStartMs: widget.getStartMs,
+                                getDurationMs: widget.getDurationMs,
+                                getTimelineDurationMs:
+                                    widget.getTimelineDurationMs,
+                                getTrimStartMs: widget.getTrimStartMs,
+                                getTrimEndMs: widget.getTrimEndMs,
+                                getFullDurationMs: widget.getFullDurationMs,
+                                getPeaks: widget.getPeaks,
+                                waveformDetailLookup: widget.waveformDetailLookup,
+                                pixelsPerMs: _pixelsPerMs,
+                                scrollOffsetMs: _scrollOffsetMs,
+                                viewportWidth: viewportWidth,
+                                rulerHeight: _timeRulerHeight,
+                                playheadPx: playheadPx,
+                                transportMs: loopPreviewTransportMs,
+                                clipLoopPreviewClipIndex: loopPreviewClipIndex,
+                                clipLoopPreviewStartMs: loopPreviewStartMs,
+                                clipLoopPreviewFallbackMs: loopPreviewFallbackMs,
+                                selectedClipIndex: _selectedClipIndex,
+                                selectedClipIndices: _selectedClipIndices.toList(
+                                  growable: false,
+                                ),
+                                clipVisualStackOrder: _clipVisualStackOrder,
+                                clipVisualStackRevision: _clipVisualStackCounter,
+                                stretchToolActive:
+                                    _activeTool == _TimelineTool.stretch,
+                                trimClipIndex: _trimClipIndex,
+                                draggedClipIndex: _interactionMode == 'drag'
+                                    ? _draggedClipIndex
+                                    : null,
+                                draggedClipStartMs: _interactionMode == 'drag'
+                                    ? _dragStartClipMs
+                                    : null,
+                                draggedClipRowIndex: _interactionMode == 'drag'
+                                    ? _dragStartRow
+                                    : null,
+                                rowExpanded: _rowExpanded,
+                                rowHeight: _rowHeight,
+                                kExpandedRowHeight: _expandedRowHeight,
+                                verticalScrollOffset: _verticalScrollOffset,
+                                expandedTab: _expandedTab,
+                                effectsPanelHeights: _effectsPanelHeights,
+                                expandedHeights: expandedHeights,
+                                automationLaneHeights: automationLaneHeights,
+                                masterAutomationLaneHeight:
+                                    _masterAutomationLanePaintHeight,
+                                contentTopInset: _trackContentTopInset,
+                                isRecording: widget.isRecording,
+                                recordingRowIndex: widget.recordingRowIndex,
+                                recordingStartMs: widget.recordingStartMs,
+                                recordingPeaks: widget.recordingPeaks,
+                                recordingPeakTimesMs: widget.recordingPeakTimesMs,
+                                bpm: widget.bpm,
+                                beatsPerBar: widget.beatsPerBar,
+                                beatUnit: widget.beatUnit,
+                                quantizeDivisions:
+                                    _effectiveQuantizeDivisionsPerBar,
+                                foregroundGridEnabled: _foregroundGridEnabled,
+                                highlightedSegmentRow: _highlightedSegmentRow,
+                                highlightedSegmentStartMs:
+                                    _highlightedSegmentStartMs,
+                                highlightedSegmentEndMs: _highlightedSegmentEndMs,
+                                sampleDropPreviewRow: _externalSampleDropRow,
+                                sampleDropPreviewStartMs:
+                                    _externalSampleDropStartMs,
+                                sampleDropPreviewEndMs: _externalSampleDropEndMs,
+                                sampleDropPreviewAllowed:
+                                    _externalSampleDropAllowed,
+                                cutPreviewClipIndex: _cutPreviewClipIndex,
+                                cutPreviewMs: _cutPreviewMs,
+                                automationClipVisuals:
+                                    timelineAutomationClipVisuals,
+                                rowsHiddenByCollapsedGroups:
+                                    rowsHiddenByCollapsedGroups,
+                                leftVisibleExtensionPx: 0.0,
                               ),
-                              clipVisualStackOrder: _clipVisualStackOrder,
-                              clipVisualStackRevision: _clipVisualStackCounter,
-                              stretchToolActive:
-                                  _activeTool == _TimelineTool.stretch,
-                              trimClipIndex: _trimClipIndex,
-                              draggedClipIndex: _interactionMode == 'drag'
-                                  ? _draggedClipIndex
-                                  : null,
-                              draggedClipStartMs: _interactionMode == 'drag'
-                                  ? _dragStartClipMs
-                                  : null,
-                              draggedClipRowIndex: _interactionMode == 'drag'
-                                  ? _dragStartRow
-                                  : null,
-                              rowExpanded: _rowExpanded,
-                              rowHeight: _rowHeight,
-                              kExpandedRowHeight: _expandedRowHeight,
-                              verticalScrollOffset: _verticalScrollOffset,
-                              expandedTab: _expandedTab,
-                              effectsPanelHeights: _effectsPanelHeights,
-                              expandedHeights: expandedHeights,
-                              automationLaneHeights: automationLaneHeights,
-                              masterAutomationLaneHeight:
-                                  _masterAutomationLanePaintHeight,
-                              contentTopInset: _trackContentTopInset,
-                              isRecording: widget.isRecording,
-                              recordingRowIndex: widget.recordingRowIndex,
-                              recordingStartMs: widget.recordingStartMs,
-                              recordingPeaks: widget.recordingPeaks,
-                              recordingPeakTimesMs: widget.recordingPeakTimesMs,
-                              bpm: widget.bpm,
-                              beatsPerBar: widget.beatsPerBar,
-                              beatUnit: widget.beatUnit,
-                              quantizeDivisions:
-                                  _effectiveQuantizeDivisionsPerBar,
-                              foregroundGridEnabled: _foregroundGridEnabled,
-                              highlightedSegmentRow: _highlightedSegmentRow,
-                              highlightedSegmentStartMs:
-                                  _highlightedSegmentStartMs,
-                              highlightedSegmentEndMs: _highlightedSegmentEndMs,
-                              sampleDropPreviewRow: _externalSampleDropRow,
-                              sampleDropPreviewStartMs:
-                                  _externalSampleDropStartMs,
-                              sampleDropPreviewEndMs: _externalSampleDropEndMs,
-                              sampleDropPreviewAllowed:
-                                  _externalSampleDropAllowed,
-                              cutPreviewClipIndex: _cutPreviewClipIndex,
-                              cutPreviewMs: _cutPreviewMs,
-                              automationClipVisuals:
-                                  timelineAutomationClipVisuals,
-                              rowsHiddenByCollapsedGroups:
-                                  rowsHiddenByCollapsedGroups,
-                              leftVisibleExtensionPx: 0.0,
+                              size: Size(viewportWidth, _timelinePaintHeight),
                             ),
-                            size: Size(viewportWidth, _timelinePaintHeight),
                           ),
                         ),
                       ),
@@ -19161,11 +19238,6 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
 
   void _onTimelineLongPressStart(LongPressStartDetails details) {
     _clearPendingAutomationClipSelection();
-    if (_activeTool == _TimelineTool.pencil &&
-        _canShowInstrumentLaneRegionMenuAt(details.localPosition)) {
-      _showInstrumentLaneRegionMenuAt(details.localPosition);
-      return;
-    }
     if (_activeTool != _TimelineTool.pencil &&
         _activeTool != _TimelineTool.stretch) {
       return;
@@ -19658,6 +19730,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   }
 
   void _handlePanZoomUpdate(ScaleUpdateDetails details) {
+    _dismissInstrumentLaneRegionPopup();
     bool didZoom = false;
     bool didScroll = false;
     bool adaptiveGridChanged = false;
@@ -20010,6 +20083,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     if (_commentToolActive) return;
     if (!_allowProjectMutation()) {
       final index = _getGestureClipIndexAt(details.localPosition);
+      if (!PlatformCapabilities.current.isDesktop && index == null) return;
       setState(() {
         _resetTrimInteractionState();
         _clearPendingClipTapState();
@@ -20060,6 +20134,15 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
         _suppressNextTimelineTap();
         _toggleClipInSelection(additiveClipIndex);
       });
+      return;
+    }
+
+    // Empty touch space may become a pan or pinch. Defer deselection to
+    // tap-up so navigation keeps both single and multiple selections intact.
+    if (!PlatformCapabilities.current.isDesktop &&
+        touchedClipIndex == null &&
+        _timelineAutomationClipAt(details.localPosition) == null &&
+        _activeTool != _TimelineTool.paint) {
       return;
     }
 
@@ -20280,6 +20363,21 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
       _openAutomationClipEditor(tappedAutomationClip);
       return;
     }
+    if (!PlatformCapabilities.current.isDesktop &&
+        _activeTool == _TimelineTool.pencil &&
+        _canShowInstrumentLaneRegionMenuAt(details.localPosition)) {
+      // Double-tap reports before this pointer's listener updates the snapshot.
+      _timelinePointerDownHadSelection =
+          _hasTimelineSelectionFeedback(includeInstrumentPrompt: false);
+      _onTimelineTap(
+        TapUpDetails(
+          localPosition: details.localPosition,
+          globalPosition: details.globalPosition,
+          kind: details.kind ?? PointerDeviceKind.touch,
+        ),
+      );
+      return;
+    }
     _openDesktopClipFromDoubleTap(details.localPosition);
   }
 
@@ -20370,7 +20468,8 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   }
 
   bool _canShowInstrumentLaneRegionMenuAt(Offset localPosition) {
-    if (widget.onCreateMidiClipInInstrumentLane == null) {
+    if (!_allowProjectMutation() ||
+        widget.onCreateMidiClipInInstrumentLane == null) {
       return false;
     }
     final tapRow = _rowForLocalY(localPosition.dy);
@@ -20382,7 +20481,10 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     return true;
   }
 
-  void _showInstrumentLaneRegionMenuAt(Offset localPosition) {
+  void _showInstrumentLaneRegionMenuAt(
+    Offset localPosition, {
+    bool suppressNextTap = true,
+  }) {
     if (!_canShowInstrumentLaneRegionMenuAt(localPosition)) {
       return;
     }
@@ -20408,7 +20510,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
       _highlightedSegmentStartMs = _magnetEnabled ? quantizedStartMs : null;
       _highlightedSegmentEndMs = _magnetEnabled ? quantizedEndMs : null;
       _clearSelectionBoxGestureState();
-      _suppressNextTimelineTapAfterInstrumentLaneCreate = true;
+      _suppressNextTimelineTapAfterInstrumentLaneCreate = suppressNextTap;
     });
   }
 
@@ -20625,28 +20727,14 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     final rawTapMs = _scrollOffsetMs + localX / _pixelsPerMs;
 
     final tapRow = _rowForLocalY(localY);
-    if (tapRow == null) return;
-    final topIndex = _getGestureClipIndexAt(details.localPosition);
-
-    // If a MIDI clip is already selected, allow forgiving re-taps around it
-    // so opening piano roll remains easy even when zoomed out.
-    if (!PlatformCapabilities.current.isDesktop &&
-        topIndex == null &&
-        _selectedClipIndex >= 0 &&
-        _selectedClipIndex < widget.clips.length) {
-      final selectedClip = widget.clips[_selectedClipIndex];
-      if (selectedClip.clipKind == ClipKind.midi &&
-          selectedClip.rowIndex == tapRow) {
-        final selectedRect = _getClipRect(_selectedClipIndex);
-        if (selectedRect != null) {
-          final forgivingRect = selectedRect.inflate(24.0);
-          if (forgivingRect.contains(details.localPosition)) {
-            widget.onOpenMidiClip?.call(_selectedClipIndex);
-            return;
-          }
-        }
+    if (tapRow == null) {
+      if (!PlatformCapabilities.current.isDesktop &&
+          localY >= _totalTimelineHeight) {
+        setState(_clearTimelineSelectionFeedback);
       }
+      return;
     }
+    final topIndex = _getGestureClipIndexAt(details.localPosition);
 
     if (topIndex != null) {
       final clip = widget.clips[topIndex];
@@ -20677,6 +20765,20 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
         _highlightedSegmentEndMs = null;
       });
     } else {
+      if (!PlatformCapabilities.current.isDesktop &&
+          _activeTool == _TimelineTool.pencil) {
+        if (_timelinePointerDownHadSelection) {
+          setState(_clearTimelineSelectionFeedback);
+          return;
+        }
+        if (_canShowInstrumentLaneRegionMenuAt(details.localPosition)) {
+          _showInstrumentLaneRegionMenuAt(
+            details.localPosition,
+            suppressNextTap: false,
+          );
+          return;
+        }
+      }
       setState(() {
         _resetTrimInteractionState();
         _clearClipSelection();
@@ -20698,6 +20800,17 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
         }
       });
     }
+  }
+}
+
+// Empty timeline taps must not wait for the double-tap timeout. Keeping
+// this filter in the arena preserves scale and long-press arbitration.
+class _TimelineDoubleTapGestureRecognizer extends DoubleTapGestureRecognizer {
+  bool Function(PointerDownEvent)? shouldTrack;
+
+  @override
+  bool isPointerAllowed(PointerDownEvent event) {
+    return (shouldTrack?.call(event) ?? true) && super.isPointerAllowed(event);
   }
 }
 

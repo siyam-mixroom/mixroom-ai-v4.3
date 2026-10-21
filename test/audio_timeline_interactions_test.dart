@@ -4055,6 +4055,371 @@ void main() {
     expect(moveCommits, isEmpty);
   });
 
+  for (final tablet in <bool>[false, true]) {
+    testWidgets(
+      'touch MIDI tap deselects before opening creation (tablet: $tablet)',
+      (tester) async {
+        _setTestTargetPlatform(TargetPlatform.iOS);
+        try {
+          final clip = await _buildMidiClip();
+          var creates = 0;
+          final selections = <List<int>>[];
+          await tester.pumpWidget(
+            _buildHarness(
+              clips: [clip],
+              rowsOverride: [
+                TimelineRow(
+                  rowId: 1,
+                  name: 'Keys',
+                  iconId: 1,
+                  kind: TimelineRowKind.instrument,
+                  instrumentId: 'piano',
+                ),
+              ],
+              useTabletDawLayout: tablet,
+              selectedClipIndex: 0,
+              selectedClipIndices: [0],
+              onMoveClipCommit: (_, __, ___) async {},
+              onSelectionChanged: (indices, _, __) => selections.add(indices),
+              onCreateMidiClipInInstrumentLane: (_, __) async {
+                creates++;
+              },
+            ),
+          );
+          await tester.pumpAndSettle();
+          final empty = _laneCenter(tester) + Offset(0, tablet ? 31 : 0);
+          await tester.tapAt(empty);
+          await tester.pumpAndSettle();
+          expect(selections.last, isEmpty);
+          expect(_instrumentLanePopupOpacity(tester), 0);
+          await tester.pump(Duration(milliseconds: tablet ? 60 : 400));
+          await tester.tapAt(empty);
+          await tester.pump();
+          expect(_instrumentLanePopupOpacity(tester), 1);
+          expect(creates, 0);
+          await tester.tap(find.text('Add MIDI Region'));
+          await tester.pumpAndSettle();
+          expect(creates, 1);
+        } finally {
+          _setTestTargetPlatform(null);
+        }
+      },
+    );
+
+    for (final instrument in <bool>[false, true]) {
+      testWidgets(
+        'touch empty lane long-press selects clips (tablet: $tablet, MIDI: $instrument)',
+        (tester) async {
+          _setTestTargetPlatform(TargetPlatform.android);
+          try {
+            final clip = instrument
+                ? await _buildMidiClip()
+                : await _buildClip();
+            final selections = <List<int>>[];
+            await tester.pumpWidget(
+              _buildHarness(
+                clips: [clip],
+                rowsOverride: [
+                  TimelineRow(
+                    rowId: 1,
+                    name: 'Track',
+                    iconId: 1,
+                    kind: instrument
+                        ? TimelineRowKind.instrument
+                        : TimelineRowKind.audio,
+                    instrumentId: instrument ? 'piano' : '',
+                  ),
+                ],
+                useTabletDawLayout: tablet,
+                onMoveClipCommit: (_, __, ___) async {},
+                onSelectionChanged: (indices, _, __) => selections.add(indices),
+                onCreateMidiClipInInstrumentLane: (_, __) async {},
+              ),
+            );
+            await tester.pumpAndSettle();
+            final gesture = await tester.startGesture(
+              _laneCenter(tester) + Offset(0, tablet ? 31 : 0),
+            );
+            await tester.pump(kLongPressTimeout + kPressTimeout);
+            expect(
+              find.byKey(const ValueKey('timeline_selection_arm_ring')),
+              findsOneWidget,
+            );
+            expect(_instrumentLanePopupOpacity(tester), 0);
+            await gesture.moveTo(
+              _clipCenter(tester, rowHeight: tablet ? 102 : 80),
+            );
+            await tester.pump();
+            expect(selections.last, [0]);
+            await gesture.up();
+            await tester.pumpAndSettle();
+            expect(selections.last, [0]);
+          } finally {
+            _setTestTargetPlatform(null);
+          }
+        },
+      );
+    }
+
+    testWidgets(
+      'touch short timeline keeps blank viewport space interactive (tablet: $tablet)',
+      (tester) async {
+        _setTestTargetPlatform(TargetPlatform.android);
+        try {
+          final clip = await _buildClip();
+          final selections = <List<int>>[];
+          await tester.pumpWidget(
+            _buildHarness(
+              clips: [clip],
+              useTabletDawLayout: tablet,
+              selectedClipIndex: 0,
+              selectedClipIndices: [0],
+              onMoveClipCommit: (_, __, ___) async {},
+              onSelectionChanged: (indices, _, __) => selections.add(indices),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(
+            _timelineVerticalScrollController(tester).position.maxScrollExtent,
+            0,
+          );
+          await tester.tapAt(
+            tester.getTopLeft(find.byType(AudioCanvasTimeline)) +
+                const Offset(650, 480),
+          );
+          await tester.pumpAndSettle();
+          expect(selections.last, isEmpty);
+        } finally {
+          _setTestTargetPlatform(null);
+        }
+      },
+    );
+
+    testWidgets(
+      'touch filled viewport scrolls to blank deselection and marquee area (tablet: $tablet)',
+      (tester) async {
+        _setTestTargetPlatform(TargetPlatform.android);
+        try {
+          final rows = _namedTrackRows(8);
+          final clips = <AudioTrack>[];
+          for (var row = 0; row < rows.length; row++) {
+            clips.add(
+              await _buildClip(
+                row: row,
+                rowId: row + 1,
+                engineClipId: row + 1,
+                durationMs: 20000,
+              ),
+            );
+            clips.last.offset = -4000;
+          }
+          final selections = <List<int>>[];
+          await tester.pumpWidget(
+            _buildHarness(
+              clips: clips,
+              rowsOverride: rows,
+              useTabletDawLayout: tablet,
+              selectedClipIndex: 7,
+              selectedClipIndices: [7],
+              onMoveClipCommit: (_, __, ___) async {},
+              onSelectionChanged: (indices, _, __) => selections.add(indices),
+            ),
+          );
+          await tester.pumpAndSettle();
+          final scroll = _timelineVerticalScrollController(tester);
+          final rowHeight = tablet ? 102.0 : 80.0;
+          scroll.jumpTo(scroll.position.maxScrollExtent);
+          await tester.pumpAndSettle();
+          final origin = tester.getTopLeft(find.byType(AudioCanvasTimeline));
+          // Keep clear of the centered add-row control and tablet header footer.
+          final blank =
+              origin +
+              Offset(650, _kRulerHeight + 8 * rowHeight - scroll.offset + 20);
+          expect(
+            tester.getRect(find.byType(AudioCanvasTimeline)).contains(blank),
+            isTrue,
+          );
+          await tester.tapAt(blank);
+          await tester.pumpAndSettle();
+          expect(selections.last, isEmpty);
+          await tester.pump(const Duration(milliseconds: 400));
+          final gesture = await tester.startGesture(blank);
+          await tester.pump(kLongPressTimeout + kPressTimeout);
+          expect(
+            find.byKey(const ValueKey('timeline_selection_arm_ring')),
+            findsOneWidget,
+          );
+          await gesture.moveBy(Offset(-100, -rowHeight));
+          await tester.pump();
+          expect(selections.last, contains(7));
+          await gesture.up();
+          await tester.pumpAndSettle();
+        } finally {
+          _setTestTargetPlatform(null);
+        }
+      },
+    );
+  }
+
+  testWidgets('touch MIDI pan and viewer taps never open clip creation', (
+    tester,
+  ) async {
+    _setTestTargetPlatform(TargetPlatform.iOS);
+    try {
+      var editable = true;
+      final rows = [
+        TimelineRow(
+          rowId: 1,
+          name: 'Keys',
+          iconId: 1,
+          kind: TimelineRowKind.instrument,
+          instrumentId: 'piano',
+        ),
+      ];
+      Widget build() => _buildHarness(
+        clips: [],
+        rowsOverride: rows,
+        canEdit: () => editable,
+        onMoveClipCommit: (_, __, ___) async {},
+        onCreateMidiClipInInstrumentLane: (_, __) async {},
+      );
+      await tester.pumpWidget(build());
+      await tester.pumpAndSettle();
+      await tester.dragFrom(_laneCenter(tester), const Offset(-80, 0));
+      await tester.pumpAndSettle();
+      expect(_instrumentLanePopupOpacity(tester), 0);
+      expect(
+        find.byKey(const ValueKey('timeline_selection_arm_ring')),
+        findsNothing,
+      );
+      editable = false;
+      await tester.pumpWidget(build());
+      await tester.pumpAndSettle();
+      await tester.tapAt(_laneCenter(tester));
+      await tester.pumpAndSettle();
+      expect(_instrumentLanePopupOpacity(tester), 0);
+    } finally {
+      _setTestTargetPlatform(null);
+    }
+  });
+
+  for (final selected in <List<int>>[[0], [0, 1]]) {
+    testWidgets('touch navigation preserves selection $selected until a tap', (tester) async {
+      _setTestTargetPlatform(TargetPlatform.iOS);
+      try {
+        final selections = <List<int>>[];
+        await tester.pumpWidget(_buildHarness(
+          clips: [await _buildMidiClip(), await _buildMidiClip(row: 1, rowId: 2)],
+          rowsOverride: List.generate(3, (row) => TimelineRow(
+            rowId: row + 1, name: 'Keys $row', iconId: 1,
+            kind: TimelineRowKind.instrument, instrumentId: 'piano')),
+          expandRowsOnTrackSelect: false,
+          onCreateMidiClipInInstrumentLane: (_, __) async {},
+          selectedClipIndex: 0,
+          selectedClipIndices: selected,
+          onMoveClipCommit: (_, __, ___) async {},
+          onSelectionChanged: (indices, _, __) => selections.add(List.of(indices)),
+        ));
+        await tester.pumpAndSettle();
+        selections.clear();
+        final empty = _laneCenter(tester, row: 2);
+        await tester.dragFrom(empty, const Offset(-60, 0));
+        await tester.pumpAndSettle();
+        expect(selections.where((value) => value.isEmpty), isEmpty);
+        final painter = _timelineClipPainter(tester) as dynamic;
+        expect(painter.selectedClipIndices, unorderedEquals(selected));
+
+        final first = await tester.startGesture(empty, pointer: 11);
+        await tester.pump();
+        final second = await tester.startGesture(empty + const Offset(60, 0), pointer: 12);
+        await tester.pump();
+        await first.moveBy(const Offset(20, 0));
+        await second.moveBy(const Offset(-20, 0));
+        await tester.pump();
+        await first.up();
+        await second.up();
+        await tester.pumpAndSettle();
+        expect(selections.where((value) => value.isEmpty), isEmpty);
+        expect((_timelineClipPainter(tester) as dynamic).selectedClipIndices,
+          unorderedEquals(selected));
+
+        await tester.tapAt(empty);
+        await tester.pumpAndSettle();
+        expect(selections.last, isEmpty);
+      } finally {
+        _setTestTargetPlatform(null);
+      }
+    });
+  }
+
+  for (final drag in [false, true]) {
+    testWidgets('fresh empty touch after selecting a clip stays empty (drag: $drag)', (tester) async {
+      _setTestTargetPlatform(TargetPlatform.iOS);
+      try {
+        final selections = <List<int>>[];
+        var moves = 0;
+        await tester.pumpWidget(_buildHarness(
+          clips: [await _buildMidiClip()],
+          rowsOverride: List.generate(3, (row) => TimelineRow(
+            rowId: row + 1, name: 'Keys $row', iconId: 1,
+            kind: TimelineRowKind.instrument, instrumentId: 'piano')),
+          expandRowsOnTrackSelect: false,
+          onMoveClipCommit: (_, __, ___) async { moves++; },
+          onSelectionChanged: (indices, _, __) => selections.add(List.of(indices)),
+          onCreateMidiClipInInstrumentLane: (_, __) async {},
+        ));
+        await tester.pumpAndSettle();
+        await tester.tapAt(_clipCenter(tester));
+        await tester.pump();
+        expect(selections.last, [0]);
+        final empty = _laneCenter(tester, row: 2);
+        if (drag) {
+          await tester.dragFrom(empty, const Offset(-100, 0));
+          await tester.pumpAndSettle();
+          expect(moves, 0);
+          expect((_timelineClipPainter(tester) as dynamic).selectedClipIndices, [0]);
+        }
+        await tester.tapAt(empty);
+        await tester.pump();
+        expect(selections.last, isEmpty);
+        expect(moves, 0);
+        await tester.pumpAndSettle();
+      } finally {
+        _setTestTargetPlatform(null);
+      }
+    });
+  }
+
+  testWidgets('touch MIDI prompt appears and retargets without a delay', (tester) async {
+    _setTestTargetPlatform(TargetPlatform.iOS);
+    try {
+      await tester.pumpWidget(_buildHarness(
+        clips: [],
+        rowsOverride: [TimelineRow(rowId: 1, name: 'Keys', iconId: 1,
+          kind: TimelineRowKind.instrument, instrumentId: 'piano')],
+        onMoveClipCommit: (_, __, ___) async {},
+        onCreateMidiClipInInstrumentLane: (_, __) async {},
+      ));
+      await tester.pumpAndSettle();
+      final empty = _laneCenter(tester);
+      await tester.tapAt(empty);
+      await tester.pump();
+      expect(_instrumentLanePopupOpacity(tester), 1);
+      final popup = find.byKey(const ValueKey('instrument_lane_region_popup'));
+      final first = tester.getTopLeft(popup);
+      await tester.tapAt(empty + const Offset(110, 20));
+      await tester.pump();
+      expect(_instrumentLanePopupOpacity(tester), 1);
+      expect(tester.getTopLeft(popup).dx, greaterThan(first.dx));
+      expect(tester.getTopLeft(popup).dy, first.dy);
+      await tester.dragFrom(empty + const Offset(110, 20), const Offset(-80, 0));
+      await tester.pumpAndSettle();
+      expect(_instrumentLanePopupOpacity(tester), 0);
+    } finally {
+      _setTestTargetPlatform(null);
+    }
+  });
+
   testWidgets('tapping an empty instrument lane does not create a MIDI clip', (
     tester,
   ) async {
@@ -4715,7 +5080,7 @@ void main() {
     final popupRect = tester.getRect(
       find.byKey(const ValueKey('instrument_lane_region_popup')),
     );
-    expect(popupRect.bottom, moreOrLessEquals(tapPosition.dy - 8.0));
+    expect(popupRect.bottom, moreOrLessEquals(tapPosition.dy - 40.0 + 2.0 - 8.0));
   });
 
   testWidgets('instrument lane menu dismisses on cancel interactions', (
@@ -5097,12 +5462,13 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.longPressAt(_laneCenter(tester, row: 1));
+    await tester.tapAt(_laneCenter(tester, row: 1));
+    await tester.pump(kDoubleTapTimeout);
     await tester.pumpAndSettle();
 
     expect(
-      find.byKey(const ValueKey('instrument_lane_region_popup')),
-      findsOneWidget,
+      _instrumentLanePopupOpacity(tester),
+      1,
     );
     expect(find.text('Add MIDI Region'), findsOneWidget);
 
