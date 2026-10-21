@@ -57,6 +57,10 @@ class L10n {
   /// Simple translation map (replace with your ARB-generated translations)
   static Map<String, Map<String, String>> get _translations => const {
     'en': {
+      'Microphone access': 'Microphone access',
+      'To record audio, please allow microphone access for Mixroom in Settings.':
+          'To record audio, please allow microphone access for Mixroom in Settings.',
+      'Open Settings': 'Open Settings',
       'AI-assisted music production': 'AI-assisted music production',
       'Checking for updates…': 'Checking for updates…',
       'Version {version} is available': 'Version {version} is available',
@@ -2457,6 +2461,10 @@ class L10n {
       'Finish': 'Finish',
     },
     'ko': {
+      'Microphone access': '마이크 접근 권한',
+      'To record audio, please allow microphone access for Mixroom in Settings.':
+          '오디오를 녹음하려면 설정에서 Mixroom의 마이크 접근을 허용해 주세요.',
+      'Open Settings': '설정 열기',
       ...projectCommentKorean,
       'AI-assisted music production': 'AI 지원 음악 제작',
       'Checking for updates…': '업데이트 확인 중…',
@@ -5783,6 +5791,10 @@ class L10n {
       'Retune Speed: how fast notes move.': 'Retune Speed: 音符移动速度。',
     },
     'ja': {
+      'Microphone access': 'マイクへのアクセス',
+      'To record audio, please allow microphone access for Mixroom in Settings.':
+          '音声を録音するには、設定でMixroomのマイクへのアクセスを許可してください。',
+      'Open Settings': '設定を開く',
       ...projectCommentJapanese,
       'AI-assisted music production': 'AI支援による音楽制作',
       'Checking for updates…': 'アップデートを確認中…',

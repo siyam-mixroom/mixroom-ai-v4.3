@@ -12,6 +12,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:intl/intl.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:mixroom/helpers/desktop_file_ingress_service.dart';
+import 'package:mixroom/helpers/microphone_settings_return.dart';
 import 'package:mixroom/helpers/cloud_open_resolver.dart';
 import 'package:mixroom/helpers/cloud_project_service.dart';
 import 'package:mixroom/helpers/owner_cloud_publication.dart';
@@ -1040,6 +1041,8 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     // Cold start
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       final initial = OpenMixroomService.consumeInitialPathOnce();
+      // An explicit file open supersedes and consumes an older Settings return.
+      await _restoreMicrophoneSettingsProject(allowOpening: initial == null);
       if (initial != null) {
         await _importProjectFromIncomingFile(File(initial));
       }
@@ -1060,6 +1063,36 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
         await _handleDesktopFinderDrop(items);
       });
     });
+  }
+
+  Future<void> _restoreMicrophoneSettingsProject({bool allowOpening = true}) async {
+    if (!Platform.isIOS || widget.demoOnly || !mounted) return;
+    final auth = context.read<AuthService>();
+    final accountId = auth.signedInUser?.userId;
+    final generation = auth.sessionGeneration;
+    if (accountId == null) return;
+    try {
+      final path = await MicrophoneSettingsReturn.instance
+          .consumeAfterRestart(accountId);
+      bool anotherOpenPending() =>
+          ProjectInvitationDestinations.instance.pending != null ||
+          _destinationBusy || _cloudProjectsInFlight.isNotEmpty || _filePickerInFlight;
+      if (!allowOpening || path == null || !mounted || anotherOpenPending()) {
+        return;
+      }
+      final directory = Directory(path);
+      if (!await directory.exists()) return;
+      await _refresh(showBlockingLoader: false);
+      if (!mounted || auth.sessionGeneration != generation ||
+          auth.signedInUser?.userId != accountId ||
+          anotherOpenPending() ||
+          ModalRoute.of(context)?.isCurrent != true) {
+        return;
+      }
+      await _openProject(directory);
+    } catch (error) {
+      debugPrint('Could not restore project after microphone Settings: $error');
+    }
   }
 
   @override

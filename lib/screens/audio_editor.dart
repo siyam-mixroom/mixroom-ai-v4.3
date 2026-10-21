@@ -34,6 +34,8 @@ import 'package:mixroom/core/analytics/analytics_service.dart';
 import 'package:mixroom/core/crash_reporting/crash_reporting_service.dart';
 import 'package:mixroom/core/privacy/producer_training_consent.dart';
 import 'package:mixroom/helpers/midi_clip_arming.dart';
+import 'package:mixroom/helpers/microphone_permission_prompt.dart';
+import 'package:mixroom/helpers/microphone_settings_return.dart';
 import 'package:mixroom/helpers/midi_loop_recording.dart';
 import 'package:mixroom/helpers/midi_pitch_ranges.dart';
 import 'package:mixroom/helpers/midi_preview_note_coordinator.dart';
@@ -7587,6 +7589,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   bool _loadingDevices = false;
   bool _microphoneAccessBlocked = false;
+  Future<bool>? _microphoneRecordingPermissionCheck;
+  bool _openingMicrophoneSettings = false;
+  String? _microphoneSettingsReturnToken;
   PermissionStatus _microphonePermissionStatus = PermissionStatus.denied;
   bool _dawEntryMicPromptHandled = false;
   bool _advancedBluetoothMonitorOverride = false;
@@ -15384,6 +15389,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   @override
   void dispose() {
+    if (_microphoneSettingsReturnToken != null) {
+      unawaited(MicrophoneSettingsReturn.instance
+          .cancel(_microphoneSettingsReturnToken)
+          .catchError((Object error) => debugPrint('Settings return cleanup: $error')));
+    }
     _commentSuggestionSession?.cancel();
     _unregisterCommentsHandoff?.call();
     _comments?.removeListener(_localCommentsChanged);
@@ -15703,6 +15713,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     } else if (defaultTargetPlatform == TargetPlatform.iOS) {
       if (state == AppLifecycleState.resumed) {
         if (_isBluetoothV2Session) {
+          unawaited(_refreshMicrophonePermissionState());
           unawaited(_resumeIOSV2AudioAfterForeground());
         } else if (_bluetoothImplementationSessionV2 != null &&
             !_isBluetoothV2Session) {
@@ -27451,23 +27462,40 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     return _restoreV2PlaybackOnlyAfterRecording();
   }
 
-  Future<bool> _ensureMicrophonePermissionForRecording() async {
+  Future<bool> _ensureMicrophonePermissionForRecording() {
+    return _microphoneRecordingPermissionCheck ??=
+        _checkMicrophonePermissionForRecording().whenComplete(() {
+          _microphoneRecordingPermissionCheck = null;
+        });
+  }
+
+  Future<bool> _checkMicrophonePermissionForRecording() async {
     if (!(Platform.isAndroid || Platform.isIOS || Platform.isMacOS)) {
       return true;
     }
 
-    if (_microphonePermissionStatus.isGranted ||
-        _microphonePermissionStatus.isLimited) {
+    final isMobile = Platform.isAndroid || Platform.isIOS;
+    if (!isMobile &&
+        (_microphonePermissionStatus.isGranted ||
+            _microphonePermissionStatus.isLimited)) {
       return true;
     }
 
     var status = await _getMicrophonePermissionStatus();
+    if (!mounted) return false;
     if (status.isGranted || status.isLimited) {
+      if (isMobile) {
+        _setStateAndRefreshProjectSettings(() {
+          _microphonePermissionStatus = status;
+          _microphoneAccessBlocked = false;
+        });
+      }
       return true;
     }
-
-    status = await _requestMicrophonePermission();
-    if (!mounted) return false;
+    if (!(isMobile && (status.isPermanentlyDenied || status.isRestricted))) {
+      status = await _requestMicrophonePermission();
+      if (!mounted) return false;
+    }
 
     final granted = status.isGranted || status.isLimited;
     _setStateAndRefreshProjectSettings(() {
@@ -27480,6 +27508,14 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         unawaited(_loadInputDevicesFromJuce());
       }
       return true;
+    }
+
+    if (isMobile) {
+      await promptMicrophonePermissionSettings(
+        context: context,
+        openSettings: _openAppPermissionsSettings,
+      );
+      return false;
     }
 
     ScaffoldMessenger.of(context).showSnackBar(
@@ -35557,9 +35593,48 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       }
       return;
     }
+    if (Platform.isIOS) {
+      await _openMicrophoneSettingsOnIOS();
+      return;
+    }
+    // This completes when Settings opens. Refresh on resume, in the existing
+    // editor, rather than loading audio inputs while the app leaves foreground.
     await openAppSettings();
-    if (!mounted) return;
-    unawaited(_refreshMicrophonePermissionAndInputs());
+  }
+
+  Future<void> _openMicrophoneSettingsOnIOS() async {
+    if (_openingMicrophoneSettings) return;
+    final auth = context.read<AuthService>();
+    final accountId = auth.signedInUser?.userId;
+    final generation = auth.sessionGeneration;
+    if (accountId == null) return;
+    bool current() => mounted && auth.sessionGeneration == generation &&
+        auth.signedInUser?.userId == accountId;
+    _openingMicrophoneSettings = true;
+    try {
+      if (_isRecording) await _stopRecordingJuce(keepPlaying: false);
+      await _commentSuggestionExecutionSettlement?.future;
+      await _projectAutosaveCoordinator.flush();
+      if (!current()) return;
+      if (_isRecording || _projectAutosaveCoordinator.isDirty) {
+        throw StateError('Project changes could not be saved.');
+      }
+      _microphoneSettingsReturnToken = await MicrophoneSettingsReturn.instance.remember(
+        accountId: accountId,
+        projectPath: _projectDir.path,
+      );
+      if (!current() || !await openAppSettings()) {
+        await MicrophoneSettingsReturn.instance.cancel(_microphoneSettingsReturnToken);
+        _microphoneSettingsReturnToken = null;
+      }
+    } catch (error) {
+      await MicrophoneSettingsReturn.instance.cancel(_microphoneSettingsReturnToken);
+      _microphoneSettingsReturnToken = null;
+      debugPrint('Could not prepare microphone Settings: $error');
+      if (mounted) _showSmallNotice(L10n.translate(context, 'Save failed'));
+    } finally {
+      _openingMicrophoneSettings = false;
+    }
   }
 
   Future<bool> _addSampleBrowserRootFromPath(
