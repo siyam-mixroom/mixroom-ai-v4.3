@@ -73174,24 +73174,20 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       final verifiedActionNotices = deferredActionNotices.isNotEmpty
           ? deferredActionNotices
           : deferredExecutionNotices;
-      final localizedExecutionSummaries =
-          Localizations.localeOf(context).languageCode == 'en'
-          ? executionSummariesByCommandId
-          : const <String, List<String>>{};
       final verifiedBundle = aiV3BundleWithRuntimeAlreadySatisfiedReceipts(
         bundle,
         runtimeAlreadySatisfiedCommandIds,
       );
       final executionDetails = aiV3VerifiedExecutionDetails(
         verifiedBundle,
-        executionSummariesByCommandId: localizedExecutionSummaries,
+        executionSummariesByCommandId: executionSummariesByCommandId,
         actionNotices: verifiedActionNotices,
         receiptLabelLocalizer: _localizedAiV3ReceiptLabel,
         alreadySatisfiedLocalizer: _localizedAiV3AlreadySatisfiedLabel,
       );
       final conversationMessage = aiV3VerifiedConversationMessage(
         verifiedBundle,
-        executionSummariesByCommandId: localizedExecutionSummaries,
+        executionSummariesByCommandId: executionSummariesByCommandId,
         actionNotices: verifiedActionNotices,
         receiptLabelLocalizer: _localizedAiV3ReceiptLabel,
         alreadySatisfiedLocalizer: _localizedAiV3AlreadySatisfiedLabel,
