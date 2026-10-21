@@ -11001,6 +11001,14 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       return false;
     }
 
+    // The tutorial owns editor interaction, including Escape and transport keys.
+    // Keep keyboard activation of its own Next/Skip controls available.
+    if (_showDawOnboarding) {
+      return focusedContext
+              ?.findAncestorWidgetOfExactType<DawTutorialOverlay>() ==
+          null;
+    }
+
     if (!_editorSessionReady) {
       if (_desktopMidiHeldKeys.isNotEmpty) {
         unawaited(_releaseAllDesktopMidiNotes());
@@ -35387,6 +35395,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _pickAndInsertAudioTrack({int? explicitRow}) async {
+    if (_showDawOnboarding) return;
     if (!await _ensureAndroidMediaLibraryAccess()) {
       return;
     }
@@ -38626,6 +38635,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _handleAddActionSelection(String action) async {
+    if (_showDawOnboarding) return;
     final groupingRows = action == 'group_rows'
         ? _rowsForActiveGroupingAction()
         : const <int>[];
@@ -44280,85 +44290,89 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           right: rightInset,
           top: lane.top,
           height: lane.height,
-          child: Semantics(
-            slider: true,
-            label: L10n.translate(context, 'Timeline scrollbar'),
-            value: '$semanticPosition%',
-            increasedValue: L10n.translate(context, 'Scroll timeline right'),
-            decreasedValue: L10n.translate(context, 'Scroll timeline left'),
-            onIncrease: () {
-              _timelineController.dragHorizontalScrollbarBy(semanticStep);
-            },
-            onDecrease: () {
-              _timelineController.dragHorizontalScrollbarBy(-semanticStep);
-            },
-            child: Listener(
-              behavior: HitTestBehavior.translucent,
-              onPointerDown: (event) {
-                final localX = event.localPosition.dx;
-                _timelineHorizontalScrollbarPointerCaptured = true;
-                if (!thumbContains(localX)) {
-                  _timelineController.jumpHorizontalScrollbarTo(localX);
-                }
-                _timelineController.beginHorizontalScrollbarDrag(localX);
+          child: Halo(
+            highlighter: _mixHighlighter,
+            haloKey: const HaloKey('tutorial:timeline_scrollbar'),
+            child: Semantics(
+              slider: true,
+              label: L10n.translate(context, 'Timeline scrollbar'),
+              value: '$semanticPosition%',
+              increasedValue: L10n.translate(context, 'Scroll timeline right'),
+              decreasedValue: L10n.translate(context, 'Scroll timeline left'),
+              onIncrease: () {
+                _timelineController.dragHorizontalScrollbarBy(semanticStep);
               },
-              onPointerUp: (_) {
-                _timelineController.endHorizontalScrollbarDrag();
+              onDecrease: () {
+                _timelineController.dragHorizontalScrollbarBy(-semanticStep);
               },
-              onPointerCancel: (_) {
-                _timelineHorizontalScrollbarPointerCaptured = false;
-                _timelineController.endHorizontalScrollbarDrag();
-              },
-              child: GestureDetector(
+              child: Listener(
                 behavior: HitTestBehavior.translucent,
-                dragStartBehavior: DragStartBehavior.down,
-                onTapUp: (details) {
-                  if (_timelineHorizontalScrollbarPointerCaptured ||
-                      thumbContains(details.localPosition.dx)) {
-                    _timelineHorizontalScrollbarPointerCaptured = false;
-                    return;
-                  }
-                  _timelineController.jumpHorizontalScrollbarTo(
-                    details.localPosition.dx,
-                  );
-                  _timelineHorizontalScrollbarPointerCaptured = false;
-                },
-                onTapCancel: () {
-                  _timelineHorizontalScrollbarPointerCaptured = false;
-                },
-                onHorizontalDragStart: (details) {
-                  if (!_timelineHorizontalScrollbarPointerCaptured &&
-                      !thumbContains(details.localPosition.dx)) {
-                    return;
-                  }
+                onPointerDown: (event) {
+                  final localX = event.localPosition.dx;
                   _timelineHorizontalScrollbarPointerCaptured = true;
-                  _timelineController.beginHorizontalScrollbarDrag(
-                    details.localPosition.dx,
-                  );
-                },
-                onHorizontalDragUpdate: (details) {
-                  if (!_timelineHorizontalScrollbarPointerCaptured) {
-                    return;
+                  if (!thumbContains(localX)) {
+                    _timelineController.jumpHorizontalScrollbarTo(localX);
                   }
-                  _timelineController.dragHorizontalScrollbarBy(
-                    details.delta.dx,
-                  );
+                  _timelineController.beginHorizontalScrollbarDrag(localX);
                 },
-                onHorizontalDragEnd: (_) {
+                onPointerUp: (_) {
+                  _timelineController.endHorizontalScrollbarDrag();
+                },
+                onPointerCancel: (_) {
                   _timelineHorizontalScrollbarPointerCaptured = false;
                   _timelineController.endHorizontalScrollbarDrag();
                 },
-                onHorizontalDragCancel: () {
-                  _timelineHorizontalScrollbarPointerCaptured = false;
-                  _timelineController.endHorizontalScrollbarDrag();
-                },
-                child: EditorTimelineScrollbar(
-                  thumbLeft: state.thumbLeft,
-                  thumbWidth: state.thumbWidth,
-                  endInset: state.endInset,
-                  trailingInset: state.trailingInset,
-                  hitHeight: hitHeight,
-                  active: state.dragging,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  dragStartBehavior: DragStartBehavior.down,
+                  onTapUp: (details) {
+                    if (_timelineHorizontalScrollbarPointerCaptured ||
+                        thumbContains(details.localPosition.dx)) {
+                      _timelineHorizontalScrollbarPointerCaptured = false;
+                      return;
+                    }
+                    _timelineController.jumpHorizontalScrollbarTo(
+                      details.localPosition.dx,
+                    );
+                    _timelineHorizontalScrollbarPointerCaptured = false;
+                  },
+                  onTapCancel: () {
+                    _timelineHorizontalScrollbarPointerCaptured = false;
+                  },
+                  onHorizontalDragStart: (details) {
+                    if (!_timelineHorizontalScrollbarPointerCaptured &&
+                        !thumbContains(details.localPosition.dx)) {
+                      return;
+                    }
+                    _timelineHorizontalScrollbarPointerCaptured = true;
+                    _timelineController.beginHorizontalScrollbarDrag(
+                      details.localPosition.dx,
+                    );
+                  },
+                  onHorizontalDragUpdate: (details) {
+                    if (!_timelineHorizontalScrollbarPointerCaptured) {
+                      return;
+                    }
+                    _timelineController.dragHorizontalScrollbarBy(
+                      details.delta.dx,
+                    );
+                  },
+                  onHorizontalDragEnd: (_) {
+                    _timelineHorizontalScrollbarPointerCaptured = false;
+                    _timelineController.endHorizontalScrollbarDrag();
+                  },
+                  onHorizontalDragCancel: () {
+                    _timelineHorizontalScrollbarPointerCaptured = false;
+                    _timelineController.endHorizontalScrollbarDrag();
+                  },
+                  child: EditorTimelineScrollbar(
+                    thumbLeft: state.thumbLeft,
+                    thumbWidth: state.thumbWidth,
+                    endInset: state.endInset,
+                    trailingInset: state.trailingInset,
+                    hitHeight: hitHeight,
+                    active: state.dragging,
+                  ),
                 ),
               ),
             ),
@@ -89314,6 +89328,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             keyboardLift;
         return WillPopScope(
           onWillPop: () async {
+            if (_showDawOnboarding) {
+              await _finishDawOnboarding();
+              return false;
+            }
             if (_activeTopPopup != _TopPopupType.none) {
               _closeTopPopup();
               return false;
@@ -91742,6 +91760,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         emphasizeTarget: step.id == _DawTutorialStepId.exportInfo,
         combineTargets: step.id == _DawTutorialStepId.rowVolume,
         targets: step.haloKeys.map(HaloKey.new).toList(growable: false),
+        interactionTargets: step.id == _DawTutorialStepId.timelineScroll
+            ? const [
+                HaloKey('tutorial:timeline'),
+                HaloKey('tutorial:timeline_scrollbar'),
+              ]
+            : null,
         stepKey: step.id,
         title: step.title,
         body: step.body,

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 
 import '../helpers/mix_change_highlighter.dart';
 import 'editor_popup_ui.dart';
@@ -32,6 +33,7 @@ class DawTutorialOverlay extends StatefulWidget {
     this.belowTarget = false,
     this.bottomClearance = 0,
     this.emphasizeTarget = false,
+    this.interactionTargets,
     this.onNext,
     this.onSkipAction,
     this.skipActionLabel,
@@ -41,6 +43,8 @@ class DawTutorialOverlay extends StatefulWidget {
   final List<HaloKey> targets;
   // Placement may protect a smaller working area than the spotlight itself.
   final List<HaloKey>? placementTargets;
+  // Highlights can describe controls without making them interactive.
+  final List<HaloKey>? interactionTargets;
   final bool belowTarget;
   final double bottomClearance;
   final Object stepKey;
@@ -68,6 +72,10 @@ class DawTutorialOverlay extends StatefulWidget {
 
 class _DawTutorialOverlayState extends State<DawTutorialOverlay>
     with SingleTickerProviderStateMixin {
+  final _focusScope = FocusScopeNode(
+    debugLabel: 'DAW tutorial',
+    traversalEdgeBehavior: TraversalEdgeBehavior.closedLoop,
+  );
   late final AnimationController _positionAnimation = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 300),
@@ -199,6 +207,10 @@ class _DawTutorialOverlayState extends State<DawTutorialOverlay>
   void didUpdateWidget(covariant DawTutorialOverlay oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.stepKey != widget.stepKey ||
+        (!oldWidget.completed && widget.completed)) {
+      _focusScope.requestFocus();
+    }
+    if (oldWidget.stepKey != widget.stepKey ||
         oldWidget.centerCard != widget.centerCard) {
       _placementPending = true;
       _candidateBounds = null;
@@ -213,6 +225,7 @@ class _DawTutorialOverlayState extends State<DawTutorialOverlay>
     _anchorTimer?.cancel();
     _settleTimer?.cancel();
     _positionAnimation.dispose();
+    _focusScope.dispose();
     super.dispose();
   }
 
@@ -247,9 +260,16 @@ class _DawTutorialOverlayState extends State<DawTutorialOverlay>
         ),
       ),
     );
-    return Stack(
+    final overlay = Stack(
       fit: StackFit.expand,
       children: [
+        _TutorialInteractionBarrier(
+          highlighter: widget.highlighter,
+          targets: widget.completed || widget.waiting
+              ? const []
+              : widget.interactionTargets ??
+                    (widget.actionRequired ? widget.targets : const []),
+        ),
         IgnorePointer(
           child: CustomPaint(
             painter: _TutorialSpotlightPainter(
@@ -470,6 +490,48 @@ class _DawTutorialOverlayState extends State<DawTutorialOverlay>
         ),
       ],
     );
+    return FocusScope(node: _focusScope, autofocus: true, child: overlay);
+  }
+}
+
+class _TutorialInteractionBarrier extends LeafRenderObjectWidget {
+  const _TutorialInteractionBarrier({
+    required this.highlighter,
+    required this.targets,
+  });
+
+  final MixChangeHighlighter highlighter;
+  final List<HaloKey> targets;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderTutorialInteractionBarrier(highlighter, targets);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderTutorialInteractionBarrier renderObject,
+  ) {
+    renderObject
+      ..highlighter = highlighter
+      ..targets = targets;
+  }
+}
+
+class _RenderTutorialInteractionBarrier extends RenderProxyBox {
+  _RenderTutorialInteractionBarrier(this.highlighter, this.targets);
+
+  MixChangeHighlighter highlighter;
+  List<HaloKey> targets;
+
+  @override
+  bool hitTestSelf(Offset position) {
+    final global = localToGlobal(position);
+    // Use live anchors, not the delayed/combined spotlight bounds. A moving or
+    // unmounted target must never leave a hole over an unrelated control.
+    return !highlighter
+        .targetBounds(targets)
+        .any((rect) => rect.contains(global));
   }
 }
 
