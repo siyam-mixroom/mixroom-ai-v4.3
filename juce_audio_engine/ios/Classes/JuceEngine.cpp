@@ -1,5 +1,8 @@
 #include "JuceEngine.h"
 #include "ProducerPluginIdentity.h"
+#if JUCE_MAC && !JUCE_IOS
+#include "../../native/PluginScanProcessQueue.h"
+#endif
 #if JUCE_IOS
 #include "MixroomIOSAudioSessionPolicy.h"
 #endif
@@ -183,76 +186,19 @@ juce::File hostedPluginListCacheFile()
 constexpr int kPluginCacheVersion = 2;
 
 #if JUCE_MAC && !JUCE_IOS
-constexpr int kPluginScannerTimeoutMs = 15000;
-
-bool scanPluginCandidateInChild(const juce::String &formatName,
-                                const juce::String &candidate,
-                                juce::Array<juce::PluginDescription> &descriptions,
-                                juce::String &failure,
-                                const std::atomic<bool> &cancellationRequested)
+bool readPluginScanResult(PluginScanProcessQueue::Scan &scan,
+                          juce::Array<juce::PluginDescription> &descriptions,
+                          juce::String &failure)
 {
-    const auto resultFile = juce::File::getSpecialLocation(juce::File::tempDirectory)
-                                .getNonexistentChildFile("mixroom-plugin-scan", ".xml", false);
-    juce::StringArray arguments;
-    arguments.add(juce::File::getSpecialLocation(
-                      juce::File::currentExecutableFile)
-                      .getFullPathName());
-    arguments.add("--mixroom-plugin-scan-child");
-    arguments.add(formatName);
-    arguments.add(candidate);
-    arguments.add(resultFile.getFullPathName());
-
-    juce::ChildProcess child;
-    if (!child.start(arguments, 0))
-    {
-        failure = "Unable to start isolated plugin scanner: " + candidate;
+    failure = scan.failure;
+    if (failure.isNotEmpty())
         return false;
-    }
 
-    int elapsedMs = 0;
-    while (child.isRunning() &&
-           elapsedMs < kPluginScannerTimeoutMs &&
-           !cancellationRequested.load(std::memory_order_relaxed))
+    const auto &candidate = scan.candidate;
+    auto xml = juce::XmlDocument::parse(scan.resultFile);
+    if (xml == nullptr || !xml->hasTagName("KNOWNPLUGINS"))
     {
-        child.waitForProcessToFinish(100);
-        elapsedMs += 100;
-    }
-
-    if (cancellationRequested.load(std::memory_order_relaxed))
-    {
-        child.kill();
-        child.waitForProcessToFinish(2000);
-        resultFile.deleteFile();
-        failure = "Plugin scan cancelled";
-        return false;
-    }
-
-    if (child.isRunning())
-    {
-        child.kill();
-        child.waitForProcessToFinish(2000);
-        resultFile.deleteFile();
-        failure = "Plugin validation timed out after " +
-                  juce::String(kPluginScannerTimeoutMs / 1000) +
-                  " seconds: " + candidate;
-        return false;
-    }
-
-    const auto exitCode = child.getExitCode();
-    auto xml = juce::XmlDocument::parse(resultFile);
-    resultFile.deleteFile();
-    if (exitCode != 0 || xml == nullptr || !xml->hasTagName("KNOWNPLUGINS"))
-    {
-        if (exitCode >= 128 && exitCode <= 255)
-        {
-            failure = "Isolated plugin scanner caught fatal signal " +
-                      juce::String((int)exitCode - 128) + ": " + candidate;
-        }
-        else
-        {
-            failure = "Isolated plugin validation failed (exit " +
-                      juce::String((int)exitCode) + "): " + candidate;
-        }
+        failure = "Invalid isolated plugin scanner result: " + candidate;
         return false;
     }
 
@@ -9742,6 +9688,16 @@ void JuceEngine::performPluginScan(bool reuseUnchangedPlugins)
             candidates = filterMacVST3CandidatesForCurrentArchitecture(
                 candidates, pluginScanFailures);
 
+        candidates.removeDuplicates(false);
+        juce::StringArray candidatesToValidate;
+        for (const auto &candidate : candidates)
+            if (!reuseUnchangedPlugins || !pluginList.isListingUpToDate(candidate, *format))
+                candidatesToValidate.add(candidate);
+
+        PluginScanProcessQueue scans(
+            juce::File::getSpecialLocation(juce::File::currentExecutableFile).getFullPathName(),
+            formatName, candidatesToValidate, pluginScanCancellationRequested);
+
         for (const auto &candidate : candidates)
         {
             if (pluginScanCancellationRequested.load(std::memory_order_relaxed))
@@ -9797,8 +9753,7 @@ void JuceEngine::performPluginScan(bool reuseUnchangedPlugins)
 
             sendProgress("scanning", nullptr);
 
-            if (reuseUnchangedPlugins &&
-                pluginList.isListingUpToDate(candidate, *format))
+            if (!candidatesToValidate.contains(candidate))
             {
                 ++scannedCandidateCount;
                 for (const auto &known : pluginList.getTypes())
@@ -9811,12 +9766,11 @@ void JuceEngine::performPluginScan(bool reuseUnchangedPlugins)
                 ("Validating plugin in isolated process: " + candidate).toRawUTF8());
             juce::Array<juce::PluginDescription> descriptions;
             juce::String failure;
-            const auto succeeded = scanPluginCandidateInChild(
-                formatName,
-                candidate,
-                descriptions,
-                failure,
-                pluginScanCancellationRequested);
+            auto scan = scans.next();
+            if (scan == nullptr)
+                break;
+            jassert(scan->candidate == candidate);
+            const auto succeeded = readPluginScanResult(*scan, descriptions, failure);
 
             if (pluginScanCancellationRequested.load(std::memory_order_relaxed))
                 break;
