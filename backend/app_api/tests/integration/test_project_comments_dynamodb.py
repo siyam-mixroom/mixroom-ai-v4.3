@@ -123,7 +123,7 @@ class ProjectCommentsDynamoDBTests(unittest.TestCase):
         self.assertEqual(first[1]["revision"], 0)
         self.assertEqual(first[1]["entries"], [])
         self.assertEqual(first[1]["capabilities"]["operations"],
-            ["create_thread", "add_reply", "set_resolved", "edit_message", "delete_message", "delete_thread", "import_thread", "import_reply"])
+            ["create_thread", "add_reply", "set_resolved", "move_thread", "edit_message", "delete_message", "delete_thread", "import_thread", "import_reply"])
         self.assertEqual(self.rows(), [])
         self.assertEqual(self.source_rows(), before)
 

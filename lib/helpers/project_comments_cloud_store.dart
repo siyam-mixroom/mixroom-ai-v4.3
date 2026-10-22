@@ -39,12 +39,13 @@ class ProjectCommentsCloudReader {
     try { operation.check(); return _authorProfiles; } catch (_) { return const {}; }
   }
   bool _canPost = false, _canReply = false, _canResolve = false;
-  bool _canEdit = false, _canDelete = false;
+  bool _canEdit = false, _canDelete = false, _canMoveThread = false;
   bool _canModerate = false, _canDeleteThread = false;
   bool _canImport = false;
   bool get canCreate => service.createThreadsEnabled && _canPost;
   bool get canReply => service.repliesEnabled && _canReply;
   bool get canResolve => service.resolutionEnabled && _canResolve;
+  bool get canMoveThread => service.messageChangesEnabled && _canMoveThread;
   bool get canEdit => service.messageChangesEnabled && _canEdit;
   bool get canDelete => service.messageChangesEnabled && _canDelete;
   bool get canModerate => service.messageChangesEnabled && _canModerate;
@@ -160,6 +161,7 @@ class ProjectCommentsCloudReader {
     _canReply = loaded.state!.device['canReplyComments'] == true;
     _canResolve = loaded.state!.device['canResolveComments'] == true;
     _canEdit = loaded.state!.device['canEditComments'] == true;
+    _canMoveThread = loaded.state!.device['canMoveThread'] == true;
     _canDelete = loaded.state!.device['canDeleteComments'] == true;
     _canModerate = loaded.state!.device['canModerateComments'] == true;
     _canDeleteThread = loaded.state!.device['canDeleteThread'] == true;
@@ -219,6 +221,7 @@ class ProjectCommentsCloudReader {
           'canReplyComments': snapshot.canReply,
           'canResolveComments': snapshot.canResolve,
           'canEditComments': snapshot.canEdit,
+          'canMoveThread': snapshot.canMoveThread,
           'canDeleteComments': snapshot.canDelete,
           'canModerateComments': snapshot.canModerate,
           'canDeleteThread': snapshot.canDeleteThread,
@@ -243,6 +246,7 @@ class ProjectCommentsCloudReader {
     _canReply = snapshot.canReply;
     _canResolve = snapshot.canResolve;
     _canEdit = snapshot.canEdit;
+    _canMoveThread = snapshot.canMoveThread;
     _canDelete = snapshot.canDelete;
     _canModerate = snapshot.canModerate;
     _canDeleteThread = snapshot.canDeleteThread;

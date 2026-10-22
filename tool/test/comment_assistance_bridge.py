@@ -104,6 +104,9 @@ def main():
                     "user_message": "Lower the commented track by 2 dB.", "question_options": [],
                     "commands": [{"command_id": "comment-gain", "type": "row.adjust_gain_db",
                         "arguments": {"row_id": target["row_id"], "delta_db": -2}}]}
+                if state["v3_mode"] == "clarify_once" and len(state["v3_provider_calls"]) == 1:
+                    plan.update(outcome="clarify", user_message="Should I lower the commented track?",
+                        question_options=["Lower by 2 dB", "Leave it unchanged"], commands=[])
                 if state["v3_mode"] == "fail_execution":
                     plan["commands"].append({"command_id": "comment-stems", "type": "clip.separate_stems",
                         "arguments": {"clip_id": target["clip_id"]}})
@@ -136,8 +139,10 @@ def main():
                 if self.path == "/control":
                     control = json.loads(raw)
                     if "v3_mode" in control:
-                        if control["v3_mode"] not in {"normal", "fail_execution"}: return self.respond(400, {})
+                        if control["v3_mode"] not in {"normal", "fail_execution", "clarify_once"}: return self.respond(400, {})
                         state["v3_mode"] = control["v3_mode"]
+                        if state["v3_mode"] == "clarify_once":
+                            state["v3_provider_calls"].clear()
                         return self.respond(200, {"v3_mode": state["v3_mode"]})
                     mode = control.get("mode")
                     if mode not in {"normal", "timeout", "invalid"}: return self.respond(400, {})

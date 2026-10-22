@@ -236,6 +236,8 @@ void main() {
           await tap(find.byKey(const Key('project_comments_toggle')));
           await tap(controlWithLabel('Project Settings'));
         }
+        await tap(controlWithLabel('Timeline tool'));
+        await tap(find.byKey(const ValueKey('timeline_tool_menu_comment')));
         const instruction =
             'Set the volume of this clip’s track to -3 dB. Leave clip gain unchanged.';
         if (!comments.threads.any(
@@ -717,6 +719,8 @@ void main() {
           await tap(find.byKey(const Key('project_comments_toggle')));
         }
         await tap(controlWithLabel('Project Settings'));
+        await tap(controlWithLabel('Timeline tool'));
+        await tap(find.byKey(const ValueKey('timeline_tool_menu_comment')));
       }
 
       try {

@@ -294,15 +294,20 @@ class ProjectCommentThread {
       throw const FormatException('Inconsistent comment resolution state.');
     }
     if (_json['deletedAtUtc'] != null) _date(_json, 'deletedAtUtc');
-    anchor = ProjectCommentAnchor.fromJson(_object(_json['anchor']));
+    final originalAnchor = ProjectCommentAnchor.fromJson(
+      _object(_json['anchor']),
+    );
+    anchor = _json['locationAnchor'] == null
+        ? originalAnchor
+        : ProjectCommentAnchor.fromJson(_object(_json['locationAnchor']));
     creationContext = ProjectCommentCreationContext.fromJson(
       _object(_json['creationContext']),
     );
-    if (anchor case ClipCommentAnchor(:final clipRef)) {
+    if (originalAnchor case ClipCommentAnchor(:final clipRef)) {
       if (creationContext.clipRef != clipRef) {
         throw const FormatException('Clip anchor and original context differ.');
       }
-    } else if (anchor case TimelineCommentAnchor(
+    } else if (originalAnchor case TimelineCommentAnchor(
       :final timeUs,
       :final laneRef,
     )) {
@@ -338,9 +343,13 @@ class ProjectCommentThread {
   }
 
   final Map<String, Object?> _json;
+  /// Current attachment; JSON anchor and creationContext keep the original location.
   late final ProjectCommentAnchor anchor;
   late final ProjectCommentCreationContext creationContext;
   late final List<ProjectCommentMessage> messages;
+  late final List<ProjectCommentMessage> visibleMessages = List.unmodifiable(
+    messages.where((message) => !message.isDeleted),
+  );
   String get id => _json['id'] as String;
   String? get memberRef => _json['memberRef'] as String?;
   int get version => _json['version'] as int;

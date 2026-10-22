@@ -91,7 +91,6 @@ import 'package:mixroom/helpers/project_comment_translations.dart';
 import 'package:mixroom/helpers/project_comment_capture_delivery.dart';
 import 'package:mixroom/models/project_comment_assistance.dart';
 import 'package:mixroom/models/project_comment_suggestion.dart';
-import 'package:mixroom/helpers/project_comment_suggestion_session.dart';
 import 'package:mixroom/widgets/project_comment_assistance_view.dart';
 import 'package:mixroom/models/project_comment_clip_source.dart';
 import 'package:mixroom/models/project_comments.dart';
@@ -1409,14 +1408,6 @@ class _AssistantActionApplyException implements Exception {
 
   @override
   String toString() => 'Assistant action failed ($actionType): $cause';
-}
-
-class _PrivateCommentSuggestionScope {
-  final notices = <String>[];
-  bool active = true;
-  void record(String text) {
-    if (active && text.trim().isNotEmpty && !notices.contains(text)) notices.add(text);
-  }
 }
 
 class _ChatFlowCancelledException implements Exception {
@@ -4170,7 +4161,6 @@ bool audioEditorPlayheadAtOrPastTransportEnd({
 class AudioEditorScreen extends StatefulWidget {
   final ProjectCommentsService? projectCommentsService;
   final ProjectCommentAssistanceService? commentAssistanceService;
-  final AiV3Planner Function(CommentAssistanceOperation)? commentSuggestionPlanner;
   final ProjectCommentCaptureDelivery Function(AuthService, Directory? Function(), bool Function())? commentCaptureDeliveryFactory;
   final CloudProjectService? cloudProjectService;
   final DawProjectAccessContext? projectAccess;
@@ -4188,7 +4178,6 @@ class AudioEditorScreen extends StatefulWidget {
   const AudioEditorScreen({
     this.projectCommentsService,
     this.commentAssistanceService,
-    this.commentSuggestionPlanner,
     this.commentCaptureDeliveryFactory,
     this.cloudProjectService,
     Key? key,
@@ -4607,7 +4596,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       _editorCaptureQuiescence ??= _performInvalidatedEditorCaptureQuiescence();
 
   Future<void> _performInvalidatedEditorCaptureQuiescence() async {
-    await _commentSuggestionExecutionSettlement?.future;
     try {
       // Retain the detached take until native shutdown succeeds, including Retry.
       _accessLossPendingTake ??= _detachPendingUnpublishedRecordingPath();
@@ -4718,7 +4706,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           child: IgnorePointer(child: Opacity(opacity: 0.5, child: child)));
 
   void _handleProjectAccessInvalidated() {
-    _commentSuggestionSession?.cancel();
     _editorAutoSave.pause('ACCESS_DENIED');
     _recordStartCancelRequested = true;
     if (_isSharedEditor || (_editorPermissionLost && !_projectAccessPolicy.isValid)) _editorDraftPreservation ??= _preserveInvalidatedEditorDraft();
@@ -4894,7 +4881,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   bool get _canAttemptEditorAutoSave => _canPrepareEditorAutoSave();
 
   bool _canPrepareEditorAutoSave({bool exiting = false}) => mounted && _isSharedEditor && _canMutateProject &&
-      _commentSuggestionExecutionSettlement == null &&
       _editorCacheRecord != null && _editorAutoPublicationAvailable && _cloudSyncModeLoaded &&
       _cloudSyncMode == CloudSyncMode.auto && _editorAutoForeground && (exiting || !_editorAutoLeaving) &&
       _loadedOnce && _editorSessionReady && !_isProjectLoading && !_viewerCopyInFlight &&
@@ -6015,9 +6001,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   ({String threadId, String messageId, String text, String location, int opening,
     String directory, String projectId, int action})? _commentAssistanceSource;
   int _commentAssistanceAction = 0;
-  CommentSuggestionSession? _commentSuggestionSession;
-  Completer<void>? _commentSuggestionExecutionSettlement;
-  final Object _privateCommentSuggestionZone = Object();
+  ({CommentSuggestionIntent intent, String account, int session, String projectId,
+    ProjectCommentsController comments})? _chatCommentContext;
   String? _commentsPreviousPanelTab;
   bool _commentsPreviousPanelCollapsed = false;
 
@@ -10872,7 +10857,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   void _handleDesktopOpenChatShortcut() {
-    if (_comments?.enabled == true) {
+    if (_commentToolActive) {
       _startLocalCommentDraft();
       return;
     }
@@ -11069,8 +11054,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
     // Text fields keep their normal editing shortcuts. Outside text entry,
     // Comment mode must not mutate music through the global desktop handler.
-    final commentToolActive = _comments?.enabled == true &&
-        _timelineController.topControlsState.toolLabel == 'Comment';
+    final commentToolActive = _commentToolActive;
     if (commentToolActive) {
       if (_desktopMidiHeldKeys.isNotEmpty) {
         unawaited(_releaseAllDesktopMidiNotes());
@@ -11269,6 +11253,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     }
     unawaited(_setIOSSystemGestureDeferral(true));
     WidgetsBinding.instance.addObserver(this);
+    _timelineController.topControlsListenable.addListener(
+      _handleTimelineToolChanged,
+    );
     unawaited(_refreshPlatformCapabilities());
     _sampleBrowserPreferencesFuture = _loadDesktopEditorPrefs();
     unawaited(_loadBluetoothRecordingPrefs());
@@ -11328,7 +11315,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     );
     _projectAutosaveCoordinator = AutosaveCoordinator(
       performSave: _performAutosaveWrite,
-      canSave: () => _canMutateProject && _commentSuggestionExecutionSettlement == null,
+      canSave: () => _canMutateProject,
       onError: (error, _) {
         debugPrint('Project autosave failed: $error');
       },
@@ -11403,8 +11390,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           );
     _magnitudePredictor = CapturingMagnitudePredictor(
       baseMagnitudePredictor,
-      captureEnabled: () => _producerDataMode && _producerCollector.isEnabled &&
-          Zone.current[_privateCommentSuggestionZone] == null,
+      captureEnabled: () => _producerDataMode && _producerCollector.isEnabled,
       onTrace: _producerCollector.recordInferenceTrace,
       captureToken: () => _producerCollector.inferenceCaptureToken,
     );
@@ -15416,7 +15402,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           .cancel(_microphoneSettingsReturnToken)
           .catchError((Object error) => debugPrint('Settings return cleanup: $error')));
     }
-    _commentSuggestionSession?.cancel();
     _unregisterCommentsHandoff?.call();
     _comments?.removeListener(_localCommentsChanged);
     _comments?.dispose();
@@ -15559,6 +15544,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     _meters.dispose();
     _transportClock.dispose();
     _activePianoRollGridResolution.dispose();
+    _timelineController.topControlsListenable.removeListener(
+      _handleTimelineToolChanged,
+    );
     _timelineController.dispose();
     final shutdown = _engineHandedOffToCopy
         ? Future<void>.value() : _shutdownAudioEngineV2Aware();
@@ -15591,9 +15579,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           // This editor must still close its own coordinator and engine.
         }
       }
-      // A forced route teardown must retain this graph until its private AI
-      // transaction settles. The next opening already waits on this shutdown.
-      await _commentSuggestionExecutionSettlement?.future;
       try { await _sharedAccessReductionFuture; } catch (_) { /* Back retains the recovery error and working window. */ }
       await _editorDraftPreservation;
       await _performAudioEngineShutdownV2Aware();
@@ -18577,7 +18562,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   bool _canAttemptAutoCloudSync() {
-    if (_commentSuggestionExecutionSettlement != null) return false;
     if (!_cloudProjectsFeatureEnabled) return false;
     if (_cloudSyncMode != CloudSyncMode.auto) return false;
     // The compatible projection is a local, plugin-free view of a canonical
@@ -18614,7 +18598,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   /// start of [_runCloudAutoSync]; subsequent checks only guard mutable editor
   /// conditions that can make packaging unsafe.
   bool _canContinueCloudAutoSync() {
-    if (_commentSuggestionExecutionSettlement != null) return false;
     if (_cloudGroupId.isNotEmpty &&
         (!(widget.cloudProjectService?.ownerUploadsEnabled ?? AppApiConfig.cloudProjectUploadSessionsEnabled) ||
           _projectAccessPolicy.context?.role == DawProjectRole.editor || SharedCloudCachePaths.isManaged(_projectDir))) {
@@ -20481,7 +20464,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _performAutosaveWrite() async {
-    await _commentSuggestionExecutionSettlement?.future;
     if (!_allowProjectMutation()) return;
     if (!_loadedOnce || !_editorSessionReady) {
       debugPrint('Skipping autosave because the editor is not ready.');
@@ -22409,7 +22391,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _saveProject({bool showSnackBar = true, bool propagateFailure = false}) async {
-    await _commentSuggestionExecutionSettlement?.future;
     if (!_allowProjectMutation()) {
       if (propagateFailure) throw const ProjectAccessDenied();
       return;
@@ -22645,7 +22626,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _handleBackPressed() async {
-    if (_commentSuggestionExecutionSettlement != null) return;
     if (_commentAssistanceVisible) {
       setState(() { _commentAssistanceSource = null; });
       return;
@@ -35639,7 +35619,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     _openingMicrophoneSettings = true;
     try {
       if (_isRecording) await _stopRecordingJuce(keepPlaying: false);
-      await _commentSuggestionExecutionSettlement?.future;
       await _projectAutosaveCoordinator.flush();
       if (!current()) return;
       if (_isRecording || _projectAutosaveCoordinator.isDirty) {
@@ -42216,7 +42195,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Widget _buildExpandedChatHistoryOverlay() {
-    if (_comments?.enabled == true) return const SizedBox.shrink();
+    if (_commentToolActive) return const SizedBox.shrink();
     if (_isViewOnly || !_chatWarm || !_chatExpanded) {
       return const SizedBox.shrink();
     }
@@ -42997,7 +42976,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       : (_chatFocusNode.hasFocus || _chatInputActive);
 
   bool _chatShouldTrackKeyboardInset(BuildContext overlayContext) {
-    if (_comments?.enabled == true) {
+    if (_commentToolActive) {
       return MediaQuery.viewInsetsOf(overlayContext).bottom > 0 &&
           (_commentComposerFocus.hasFocus || _commentReplyFocus.hasFocus);
     }
@@ -54758,11 +54737,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         } on _ChatFlowCancelledException {
           rethrow;
         } catch (e, st) {
-          if (Zone.current[_privateCommentSuggestionZone] != null) {
-            debugPrint('Private AI action failed: type=$type error_type=${e.runtimeType}');
-          } else {
-            debugPrint('Assistant action failed ($type): $e\n$st');
-          }
+          debugPrint('Assistant action failed ($type): $e\n$st');
           hadFailure = true;
           throw _AssistantActionApplyException(
             actionType: type,
@@ -72442,12 +72417,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     bool modelAuthored = false,
     Map<String, dynamic>? metadata,
   }) {
-    final privateScope = Zone.current[_privateCommentSuggestionZone] as _PrivateCommentSuggestionScope?;
-    if (privateScope != null) {
-      if (privateScope.active && !modelAuthored && _assistantActionNoticeCaptureDepth > 0) _assistantActionExecutionMessageCount++;
-      privateScope.record(text);
-      return;
-    }
     if (!modelAuthored && _assistantActionNoticeCaptureDepth > 0) {
       _insertAssistantActionExecutionSystemText(text);
       return;
@@ -72464,8 +72433,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     Map<String, dynamic>? metadata,
     bool persist = true,
   }) {
-    final privateScope = Zone.current[_privateCommentSuggestionZone] as _PrivateCommentSuggestionScope?;
-    if (privateScope != null) { privateScope.record(text); return; }
     final deferredNotices = _deferredAssistantExecutionNotices;
     if (_assistantActionNoticeCaptureDepth > 0 && deferredNotices != null) {
       final normalized = text.trim();
@@ -72569,7 +72536,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   void _insertAssistantActionExecutionSystemText(String text) {
-    if ((Zone.current[_privateCommentSuggestionZone] as _PrivateCommentSuggestionScope?)?.active == false) return;
     final displayText = _centeredSystemChatText(text);
     if (displayText.isEmpty) return;
     _assistantActionExecutionMessageCount += 1;
@@ -72602,8 +72568,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     Map<String, dynamic>? metadata,
     bool persist = true,
   }) {
-    final privateScope = Zone.current[_privateCommentSuggestionZone] as _PrivateCommentSuggestionScope?;
-    if (privateScope != null) { privateScope.record(text); return; }
     if (!mounted || _chatMutationDisposed) return;
     final trimmed = text.trim();
     if (trimmed.isEmpty) return;
@@ -72686,9 +72650,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   Future<void> _presentPipelineReply(
     ChatPipelineResult reply, {
     int? chatFlowId,
+    ValueChanged<String>? onActionApplied,
   }) async {
     if (reply.hasAiV3Handoff) {
-      await _presentAiV3Handoff(reply.aiV3Handoff!, chatFlowId: chatFlowId);
+      await _presentAiV3Handoff(reply.aiV3Handoff!, chatFlowId: chatFlowId,
+        onActionApplied: onActionApplied);
       return;
     }
     // Ordering note for source-coverage tests:
@@ -72723,6 +72689,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       );
     }
 
+    if (reply.hasAssistantActions && actionsApplied) {
+      onActionApplied?.call(reply.message);
+    }
     final assistantMessagesAfter = _chatTextMessageCount(authorId: 'assistant');
     final shouldInsertPrimaryReply =
         actionsApplied &&
@@ -72908,6 +72877,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   Future<void> _presentAiV3Handoff(
     Map<String, dynamic> handoff, {
     int? chatFlowId,
+    ValueChanged<String>? onActionApplied,
   }) async {
     if (!_allowProjectMutation()) {
       _monitorAiApply(
@@ -72948,7 +72918,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       final message = resolvedMessage.isNotEmpty ? resolvedMessage : question;
 
       if (message.isNotEmpty) {
-        if (question.isNotEmpty && options.isNotEmpty) {
+        if (question.isNotEmpty) {
           final clarificationId = const Uuid().v4();
           if (mounted) {
             setState(() {
@@ -73099,6 +73069,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         handoff: handoff,
         bundle: bundle,
         chatFlowId: chatFlowId,
+        onActionApplied: onActionApplied,
       );
     } finally {
       _setV3ExecutionInProgress(false);
@@ -73109,19 +73080,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     required Map<String, dynamic> handoff,
     required Map<String, dynamic> bundle,
     required int? chatFlowId,
-    void Function()? requireCurrent,
-    ValueChanged<CommentSuggestionExecutionResult>? onPrivateResult,
+    ValueChanged<String>? onActionApplied,
   }) async {
-    void fail(String message) {
-      if (onPrivateResult != null) {
-        onPrivateResult(CommentSuggestionExecutionResult(CommentSuggestionOutcome.rejected, message));
-      } else {
-        _insertAiFailureSystemText(message);
-      }
-    }
-    requireCurrent?.call();
+    void fail(String message) => _insertAiFailureSystemText(message);
     await _awaitChatAudioReady(chatFlowId);
-    requireCurrent?.call();
     if (!_allowProjectMutation()) {
       _monitorAiApply('skipped', 'The project cannot be changed right now.');
       fail('Editing is unavailable. Nothing was changed.');
@@ -73178,17 +73140,15 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       fail(summary);
       return;
     }
-    final producerBefore = onPrivateResult == null && _producerDataMode
+    final producerBefore = _producerDataMode
         ? await _safeProducerSnapshot()
         : null;
     final expectations = await _captureAiV3Expectations(actions);
-    EditorUndoAction? privateUndoToken;
     final workflowRuntime = AiV3WorkflowRuntime();
     final executionSummariesByCommandId = <String, List<String>>{};
     final runtimeAlreadySatisfiedCommandIds = <String>{};
     final deferredActionNotices = <String>[];
-    final deferredExecutionNotices = onPrivateResult == null ? <String>[]
-        : (Zone.current[_privateCommentSuggestionZone] as _PrivateCommentSuggestionScope?)?.notices ?? <String>[];
+    final deferredExecutionNotices = <String>[];
     final executionStopwatch = Stopwatch()..start();
     final previousDeferredNotices = _deferredAssistantActionNotices;
     final previousDeferredExecutionNotices = _deferredAssistantExecutionNotices;
@@ -73213,10 +73173,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               >()
               .run(
                 executeAndCapture: () => _undoManager.captureActions(() async {
-                  requireCurrent?.call();
                   final applied = await _applyAssistantActions(
                     actions,
-                    requireCurrent: requireCurrent,
                     chatFlowId: chatFlowId,
                     v3RuntimeExpectations: expectations,
                     v3ExecutionSummariesByCommandId:
@@ -73228,24 +73186,19 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                   if (!applied) throw StateError('v3_action_not_fully_applied');
                 }),
                 verify: () async {
-                  requireCurrent?.call();
                   await _awaitChatAudioReady(chatFlowId);
-                  requireCurrent?.call();
                   final verified = await _verifyAiV3Expectations(expectations);
                   if (verified) {
                     await _refreshAiV3ExpectedEffectSnapshots(expectations);
                   }
-                  requireCurrent?.call();
                   return verified;
                 },
                 observe: () {
-                  requireCurrent?.call();
                   return _observeAiV3Expectations(expectations);
                 },
                 rollback: (action) => action.undo(),
                 rollbackAll: _undoEditorActionsInReverse,
                 commit: (captured) async {
-                  requireCurrent?.call();
                   final persistentActions = captured
                       .where(
                         (action) => action is! _AiV3TransportRollbackAction,
@@ -73254,7 +73207,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                   if (persistentActions.isEmpty) return;
                   final action = CompoundUndoAction('AI changes', persistentActions);
                   await _undoManager.addWithoutExecute(action);
-                  if (identical(_undoManager.lastAction, action)) privateUndoToken = action;
                 },
               );
       if (_producerDataMode && producerBefore != null) {
@@ -73309,11 +73261,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         elapsedMs: executionStopwatch.elapsedMilliseconds,
         detail: executionDetails,
       );
-      if (onPrivateResult != null) {
-        onPrivateResult(CommentSuggestionExecutionResult(CommentSuggestionOutcome.applied,
-          completionMessage, details: executionDetails, undoToken: privateUndoToken));
-        return;
-      }
       _chatPipeline.recordAiV3Execution(
         handoff: handoff,
         result: <String, dynamic>{
@@ -73354,6 +73301,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           'source': 'ai_v3_verified_completion',
         },
       );
+      onActionApplied?.call(completionMessage);
       _showSmallNotice(applied);
       if (LlmConfig.aiLiveEvaluationEnabled) {
         await _performAutosaveWrite();
@@ -73371,13 +73319,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         await _refreshAiV3ExpectedEffectSnapshots(expectations);
       } catch (refreshError) {
         debugPrint('V3 rollback effect snapshot refresh failed: $refreshError');
-      }
-      if (onPrivateResult != null) {
-        onPrivateResult(CommentSuggestionExecutionResult(CommentSuggestionOutcome.failed,
-          error.rollbackIncomplete || !artifactCleanupComplete
-            ? 'The changes failed and could not be fully rolled back. Review the project state.'
-            : aiV3RolledBackFailureMessage(error.cause)));
-        return;
       }
       _chatPipeline.recordAiV3Execution(
         handoff: handoff,
@@ -78615,6 +78556,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     Map<String, dynamic> json,
   ) async {
     _aiV3ClarificationSession.clear();
+    _chatCommentContext = null;
     final history = ProjectChatHistory.fromJson(
       json['assistantChat'] ?? json['chatHistory'],
     );
@@ -78642,6 +78584,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   Future<void> _clearChatHistory() async {
     if (!_allowProjectMutation()) return;
     _aiV3ClarificationSession.clear();
+    _chatCommentContext = null;
     await _setChatMessages(const <Message>[], animated: false);
     _chatPipeline.clearConversation();
     _rotateAssistantConversationSessionId();
@@ -80917,6 +80860,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<bool> _submitChatPrompt(String userText, {
+    CommentSuggestionIntent? commentSuggestion,
+    ValueChanged<CommentSuggestionUseResult>? onSuggestionResult,
     String? displayText,
     bool retry = false,
   }) async {
@@ -80950,7 +80895,24 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       await _showPromptRateLimitDialog();
       return false;
     }
+    if ((retry || _aiV3ClarificationSession.activeId != null) &&
+        _chatCommentContext != null && _currentCommentChatContext() == null) {
+      _showSmallNotice('The comment or project changed. Ask AI again.');
+      return false;
+    }
+    if (commentSuggestion != null) {
+      _aiV3ClarificationSession.clear();
+      _chatPipeline.clearPendingAiV3Plan();
+    }
     final clarificationIdAtSubmission = _aiV3ClarificationSession.activeId;
+    if (commentSuggestion != null) {
+      final auth = context.read<AuthService>();
+      _chatCommentContext = (intent: commentSuggestion,
+        account: auth.signedInUser!.userId, session: auth.sessionGeneration,
+        projectId: _projectId, comments: _comments!);
+    } else if (!retry && clarificationIdAtSubmission == null) {
+      _chatCommentContext = null;
+    }
     final chatFlowId = _beginChatFlow();
     _activeChatPrompt = trimmed;
     _activeChatDisplayText = displayText;
@@ -81103,6 +81065,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           },
         );
         final clientContext = _buildAiClientContext(fileMetadata);
+        final commentContext = _currentCommentChatContext();
+        if (commentContext != null) clientContext['comment_assistance'] = commentContext;
         final clientStateDigest = _freshAiV3StateFingerprint();
         _throwIfChatFlowStopped(chatFlowId);
         recordDiagnostic('pipeline_dispatch');
@@ -81274,11 +81238,21 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         ),
       );
 
+      String? appliedMessage;
+      void recordApplied(String message) {
+        appliedMessage = message;
+        onSuggestionResult?.call(CommentSuggestionUseResult(
+          applied: true, message: message, inChat: true));
+      }
       final replyMix = reply.mixing;
       final responseMessageCountBefore =
           _chatResponseMessageCountIncludingPending();
 
       try {
+        if (commentSuggestion != null && _currentCommentChatContext() == null) {
+          _showSmallNotice('The comment or project changed. Ask AI again.');
+          return false;
+        }
         if (replyMix != null &&
             !replyMix.isNoOp &&
             replyMix.actions.isNotEmpty) {
@@ -81346,6 +81320,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             unawaited(_handleDawOnboardingChatReplyReady());
             return false;
           }
+          recordApplied(applyReport.summaries.join('\n'));
           _showAiMixCompletionFeedback(applyReport);
 
           _chatPipeline.recordAppliedMix(
@@ -81386,7 +81361,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             'response_message_count_before': responseMessageCountBefore,
           },
         );
-        await _presentPipelineReply(reply, chatFlowId: chatFlowId);
+        await _presentPipelineReply(reply, chatFlowId: chatFlowId,
+          onActionApplied: recordApplied);
         _throwIfChatFlowStopped(chatFlowId);
         // Insertion is intentionally queued through a microtask so animated
         // list mutations remain serialized. Wait for that queue before
@@ -81396,6 +81372,17 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         await Future<void>.delayed(Duration.zero);
         await _chatMutationQueue;
         _throwIfChatFlowStopped(chatFlowId);
+        final responseHandoff = reply.aiV3Handoff;
+        final responseBundle = responseHandoff?['prepared_bundle'];
+        final preview = responseBundle is Map ? responseBundle['preview']?.toString() ?? '' : '';
+        final followupMessage = responseHandoff?['decision'] == 'ask_confirmation' && preview.isNotEmpty
+            ? preview : reply.message.isNotEmpty ? reply.message
+            : responseHandoff?['message']?.toString() ?? '';
+        onSuggestionResult?.call(CommentSuggestionUseResult(
+          applied: appliedMessage != null,
+          message: appliedMessage ?? followupMessage,
+          inChat: true,
+        ));
         final responseMessageCountAfter =
             _chatResponseMessageCountIncludingPending();
         final visibleResponseDelta =
@@ -81478,7 +81465,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       }
 
       final visibleReplyMessage = _completedAssistantReplyText(reply.message);
-      if (!_chatExpanded && mounted && visibleReplyMessage.isNotEmpty) {
+      if (onSuggestionResult == null && !_chatExpanded && mounted && visibleReplyMessage.isNotEmpty) {
         ScaffoldMessenger.of(context).showSnackBar(
           buildAppSnackBar(
             content: Text(visibleReplyMessage),
@@ -82435,7 +82422,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           ),
         Padding(
           padding: EdgeInsets.only(bottom: chatBarKeyboardOffset),
-          child: Row(crossAxisAlignment: _isViewOnly && _comments?.enabled == true
+          child: Row(crossAxisAlignment: _isViewOnly && _commentToolActive
               ? CrossAxisAlignment.end : CrossAxisAlignment.center, children: [
             Expanded(child: Padding(
               padding: EdgeInsets.fromLTRB(
@@ -82889,6 +82876,21 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     unawaited(comments.translations!.initialize().catchError((Object _) {}));
   }
 
+  bool _commentToolSelected = false;
+
+  bool get _commentToolActive => _comments?.enabled == true && _commentToolSelected;
+
+  void _handleTimelineToolChanged() {
+    final selected = _timelineController.topControlsState.toolLabel == 'Comment';
+    if (!mounted || selected == _commentToolSelected) return;
+    setState(() { _commentToolSelected = selected; });
+    if (selected) {
+      _collapseChatWindow();
+    } else {
+      _commentComposerFocus.unfocus();
+    }
+  }
+
   void _localCommentsChanged() {
     if (!mounted) return;
     if (_comments?.enabled != true) {
@@ -82918,8 +82920,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           activeTrackColor: const Color(0xFF0088FF),
           value: _comments!.enabled,
           onChanged: (value) {
-            if (value) _collapseChatWindow();
-            else {
+            if (!value) {
               _commentComposerFocus.unfocus();
               _commentReplyFocus.unfocus();
               if (_tabletRightPanelTab == 'comments') {
@@ -83107,16 +83108,112 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     _commentReplyFocus.unfocus();
     setState(() {
       _commentAssistanceSource = (threadId: thread.id, messageId: message.id,
-        text: message.originalText, location: _commentLocation(thread),
+        text: _comments!.translations?.visibleSource(thread.id, message.id,
+          L10n.getDeviceLocale(context).languageCode).text ?? message.originalText,
+        location: _commentLocation(thread),
         opening: _commentsOpenGeneration, directory: _projectDir.path,
         projectId: _projectId, action: ++_commentAssistanceAction);
     });
+  }
+
+  Map<String, dynamic>? _currentCommentChatContext() {
+    final active = _chatCommentContext;
+    if (active == null) return null;
+    final auth = context.read<AuthService>();
+    try {
+      final source = active.intent.request.toJson()['source'] as Map;
+      if (active.account == auth.signedInUser?.userId &&
+          active.session == auth.sessionGeneration && active.projectId == _projectId &&
+          identical(active.comments, _comments) &&
+          _captureCommentAssistance(active.comments, source['thread_id'] as String,
+            source['message_id'] as String).sourceFingerprint == active.intent.request.sourceFingerprint) {
+        return active.intent.context;
+      }
+    } catch (_) {}
+    _chatCommentContext = null;
+    return null;
+  }
+
+  void _openCommentAIChat() {
+    _commentComposerFocus.unfocus();
+    _commentReplyFocus.unfocus();
+    if (_tabletRightPanelTab == 'comments') {
+      _tabletRightPanelTab = _commentsPreviousPanelTab ?? 'mixer';
+      _tabletRightPanelCollapsed = _commentsPreviousPanelCollapsed;
+    }
+    _timelineController.leaveCommentTool();
+    setState(() {
+      _commentAssistanceSource = null;
+      _chatExpanded = true;
+      _chatInputActive = true;
+    });
+    _setDawPanelVisible('chat_panel', true);
+    _setDawPanelVisible('chat_input', true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _chatFocusNode.requestFocus();
+    });
+  }
+
+  Future<CommentSuggestionUseResult> _useCommentSuggestion(
+    ProjectCommentsController comments, CommentAssistanceRequest request,
+    CommentAssistanceResult answer,
+  ) async {
+    if (!mounted || _isThinking || !_allowProjectMutation() || !identical(comments, _comments)) {
+      return const CommentSuggestionUseResult(applied: false,
+        message: 'AI changes could not be prepared. Nothing was changed. Try again.');
+    }
+    final source = request.toJson()['source'] as Map;
+    if (_captureCommentAssistance(comments, source['thread_id'] as String,
+        source['message_id'] as String).sourceFingerprint != request.sourceFingerprint) {
+      return const CommentSuggestionUseResult(applied: false,
+        message: 'The comment or project changed. Ask AI again.');
+    }
+    final intent = CommentSuggestionIntent(request, answer);
+    CommentSuggestionUseResult? result;
+    final previousFlow = _chatFlowSequence;
+    await _submitChatPrompt(intent.text, commentSuggestion: intent,
+      onSuggestionResult: (value) { result = value; },
+      displayText: L10n.translateWithParams(context,
+        'Use this suggestion for the comment:\n{comment}\n\nSuggestion:\n{suggestion}',
+        {'comment': source['text'] as String, 'suggestion': answer.text}));
+    final outcome = result ?? CommentSuggestionUseResult(applied: false,
+      inChat: previousFlow != _chatFlowSequence,
+      message: L10n.translate(context,
+        'The changes could not be applied. Review the project state.'));
+    if (result != null && !outcome.applied && outcome.inChat && _chatCommentContext != null &&
+        _aiV3ClarificationSession.activeId == null) {
+      // Keep the chosen comment attached to the next chat turn, including a
+      // plain informational response or confirmation without question options.
+      _aiV3ClarificationSession.activate(const Uuid().v4());
+    }
+    return outcome;
+  }
+
+  Future<void> _continueCommentInChat(ProjectCommentsController comments,
+      CommentAssistanceRequest request, CommentAssistanceResult answer) async {
+    if (!mounted || _isThinking || !_allowProjectMutation() || !identical(comments, _comments)) return;
+    final source = request.toJson()['source'] as Map;
+    try {
+      if (_captureCommentAssistance(comments, source['thread_id'] as String,
+          source['message_id'] as String).sourceFingerprint != request.sourceFingerprint) return;
+      final intent = CommentSuggestionIntent(request, answer);
+      _openCommentAIChat();
+      await _submitChatPrompt(intent.text, commentSuggestion: intent,
+        displayText: L10n.translateWithParams(context,
+          'Use this suggestion for the comment:\n{comment}\n\nSuggestion:\n{suggestion}',
+          {'comment': source['text'] as String, 'suggestion': answer.text}));
+      if (mounted) _chatFocusNode.requestFocus();
+    } catch (_) {
+      if (mounted) _showSmallNotice('This comment is unavailable for AI assistance.');
+    }
   }
 
   CommentAssistanceRequest _captureCommentAssistance(
       ProjectCommentsController comments, String threadId, String messageId) {
     final thread = comments.document.threads.where((t) => t.id == threadId).firstOrNull;
     if (thread == null) throw const FormatException('Comment unavailable.');
+    final visible = comments.translations?.visibleSource(
+      threadId, messageId, L10n.getDeviceLocale(context).languageCode);
     final canLocate = comments.canLocateThread(thread);
     final geometry = _audioTracks.map(_commentGeometry).toList();
     final resolved = canLocate && thread.anchor is ClipCommentAnchor
@@ -83142,7 +83239,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     }
     return CommentAssistanceRequest.capture(
       document: comments.document, threadId: threadId, messageId: messageId,
-      canLocate: canLocate, outputLanguage: L10n.getDeviceLocale(context).languageCode,
+      canLocate: canLocate,
+      visibleText: visible?.text, outputLanguage: visible?.language,
       project: CommentAssistanceProjectSnapshot(
         tempo: _tempo, meterNumerator: _timeSignatureNumerator,
         meterDenominator: _timeSignatureDenominator, musicDigest: _commentMusicDigest,
@@ -83155,284 +83253,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     );
   }
 
-  CommentSuggestionSession _createCommentSuggestionSession(
-    ProjectCommentsController comments,
-    CommentAssistanceRequest request,
-    CommentAssistanceResult answer,
-  ) {
-    final source = _commentAssistanceSource!;
-    final auth = context.read<AuthService>();
-    final intent = CommentSuggestionIntent(request, answer);
-    final captureSource = request.toJson()['source'] as Map;
-    final captureThread = comments.document.threads.firstWhere((t) => t.id == captureSource['thread_id']);
-    final captureMessage = captureThread.messages.firstWhere((m) => m.id == captureSource['message_id']);
-    final account = auth.signedInUser?.userId,
-        generation = auth.sessionGeneration;
-    late final CommentSuggestionSession session;
-    bool openingCurrent() =>
-        mounted &&
-        auth.signedInUser?.userId == account &&
-        auth.sessionGeneration == generation &&
-        identical(_comments, comments) &&
-        comments.ready &&
-        comments.enabled &&
-        _commentAssistanceSource?.action == source.action &&
-        source.opening == _commentsOpenGeneration &&
-        source.directory == _projectDir.path &&
-        source.projectId == _projectId;
-    session = CommentSuggestionSession(
-      auth: auth,
-      intent: intent,
-      isCurrent: (applying) {
-        if (!openingCurrent()) return false;
-        try {
-          final current = _captureCommentAssistance(
-            comments,
-            source.threadId,
-            source.messageId,
-          );
-          return applying
-              ? intent.matchesSource(current)
-              : current.sourceFingerprint == request.sourceFingerprint;
-        } catch (_) {
-          return false;
-        }
-      },
-      unavailableReason: () {
-        if (!_canMutateProject || _usingCompatibilityAudio) {
-          return 'Editing is unavailable for this project.';
-        }
-        if (!LlmConfig.effectiveAiV3Enabled &&
-            widget.commentSuggestionPlanner == null) {
-          return 'AI changes are unavailable on this device.';
-        }
-        if ((_v3ExecutionInProgress && !session.applying) ||
-            _isThinking ||
-            _editorPublicationInFlight ||
-            _ownerSharePublicationActive ||
-            _cloudAutoSyncInFlight ||
-            _compatibilityPreparationActive ||
-            _sharedAccessChecking ||
-            _pendingSharedAccessReduction != null ||
-            _viewerCopyInFlight ||
-            _isProjectLoading ||
-            !_editorSessionReady ||
-            _isRecording ||
-            _isMidiClipRecording ||
-            _recordTransitionInFlight) {
-          return 'Finish the current operation before using this suggestion.';
-        }
-        return null;
-      },
-      prepare: _prepareCommentSuggestion,
-      execute: _executeCommentSuggestion,
-      isPreparedCurrent: (prepared) =>
-          openingCurrent() &&
-          prepared.stateDigest == _freshAiV3StateFingerprint(),
-      canUndo: (token) =>
-          openingCurrent() &&
-          _canMutateProject &&
-          !_v3ExecutionInProgress &&
-          _undoManager.canUndo &&
-          _undoManager._undo.isNotEmpty &&
-          identical(_undoManager._undo.last.action, token),
-      undo: (token) async {
-        if (!openingCurrent() ||
-            !_canMutateProject ||
-            (_undoManager._undo.isEmpty ||
-                !identical(_undoManager._undo.last.action, token))) {
-          return;
-        }
-        await _performEditorUndo();
-      },
-      onCapture: (type, refs, token) {
-        final undoRecord = token == null ? null : _undoManager._undo
-            .where((entry) => identical(entry.action, token)).firstOrNull?.snapshot;
-        unawaited(comments.capturePrivateOutcome(type, captureThread, captureMessage, {
-          'suggestion_request_id': answer.requestId,
-          'output_language': request.toJson()['output_language'],
-          ...refs,
-          if (undoRecord != null) 'transaction_id': undoRecord.id,
-        }, undoRecordId: undoRecord?.id));
-      },
-    );
-    _commentSuggestionSession = session;
-    return session;
-  }
-
-  Future<Map<String, dynamic>> _prepareCommentSuggestion(
-    CommentSuggestionIntent intent,
-    CommentAssistanceOperation operation,
-  ) async {
-    operation.check();
-    _requireProjectSourceWrite();
-    final digest = _freshAiV3StateFingerprint();
-    final planningRequestId = const Uuid().v4();
-    void current() {
-      operation.check();
-      _requireProjectSourceWrite();
-      if (_freshAiV3StateFingerprint() != digest) {
-        throw StateError('v3_execution_state_changed');
-      }
-    }
-
-    final privateScope = _PrivateCommentSuggestionScope();
-    final route = LlmConfig.effectiveAiV3RequestRoute;
-    final planner =
-        widget.commentSuggestionPlanner?.call(operation) ??
-        AiV3PlannerService(
-          proxyApiBaseUrl: route.proxyApiBaseUrl,
-          proxyPath: LlmConfig.aiV3ProxyPath,
-          requestTimeout: Duration(seconds: route.requestTimeoutSeconds),
-          authTokenProvider: operation.auth.getIdTokenOrNull,
-          refreshAuthTokenProvider: operation.auth.refreshIdTokenOrNull,
-          resourceRefsEnabled: LlmConfig.aiV3ResourceRefsEnabled,
-          requireCurrent: current,
-          abortTrigger: operation.aborted,
-        );
-    try {
-      return await Future.any([
-        runZoned(() async {
-          await _ensureAiModelsLoaded();
-          current();
-          final metadata = await resolveAiFileMetadata(
-            _audioTracks.map((track) => track.file),
-          );
-          current();
-          final library = await _buildAiLibrarySnapshot();
-          current();
-          final groups = await _trackGroupsForAiProjectState();
-          current();
-          final clipIndex = intent.clipId == null
-              ? -1
-              : _clipIndexForPersistentId(intent.clipId!);
-          final rowIndex = intent.laneRef == null
-              ? -1
-              : _rows.indexWhere((r) => r.rowId.toString() == intent.laneRef);
-          if (!intent.locationAvailable ||
-              (intent.clipId != null && clipIndex < 0) ||
-              (intent.laneRef != null && rowIndex < 0)) {
-            throw StateError('v3_comment_location_unavailable');
-          }
-          final clientContext = _buildAiClientContext(metadata);
-          clientContext['comment_assistance'] = intent.context;
-          final pipeline = _chatPipeline.forkPrivateV3(planner: planner);
-          final reply = await pipeline.handleUserText(
-            text: intent.text,
-            audioTracks: _audioTracks,
-            bpmFallback: _tempo,
-            projectKey: _projectKey,
-            rowNames: _visibleAiRowNames(),
-            timelineRows: _visibleAiRows(),
-            trackGroups: groups,
-            librarySnapshot: library,
-            clientContext: clientContext,
-            fileMetadata: metadata,
-            rowGain: _rowGain,
-            rowPan: _rowPan,
-            rowAutomation: _rowVolumeAutomation,
-            masterGain0to3: _masterGain,
-            masterPan0to1: _masterPan,
-            selectedClipIndices: clipIndex < 0 ? const [] : [clipIndex],
-            primarySelectedClipIndex: clipIndex,
-            selectedRowIndex: rowIndex < 0 ? null : rowIndex,
-            automationClipSnapshot: _aiAutomationClipSnapshot(),
-            beatsPerBar: _timeSignatureNumerator,
-            beatUnit: _timeSignatureDenominator,
-            validationAutomationTargets: _aiValidationAutomationTargets(),
-            validationMasterAutomationTargets:
-                _aiValidationMasterAutomationTargets(),
-            validationAutomationClips: _aiValidationAutomationClips(),
-            promptTraceId: planningRequestId,
-            projectId: _projectId,
-            aiFeature: 'ai_chat',
-            clientStateDigest: digest,
-          );
-          current();
-          final handoff = reply.aiV3Handoff;
-          if (handoff == null) throw StateError('v3_comment_plan_missing');
-          final code = handoff['error_code'];
-          if (kDebugMode &&
-              code is String &&
-              RegExp(r'^[a-z0-9_]{1,120}$').hasMatch(code)) {
-            debugPrint('[CommentSuggestion] stage=plan code=$code');
-          }
-          return {...handoff, 'comment_capture_planning_request_id': planningRequestId};
-        }, zoneValues: {_privateCommentSuggestionZone: privateScope}),
-        operation.aborted.then<Map<String, dynamic>>(
-          (_) => throw const CommentAssistanceException(
-            CommentAssistanceFailure.cancelled,
-          ),
-        ),
-      ]);
-    } finally {
-      privateScope.active = false;
-      if (planner is AiV3PlannerService) planner.close();
-    }
-  }
-
-  Future<CommentSuggestionExecutionResult> _executeCommentSuggestion(
-    CommentSuggestionPreparation prepared,
-    CommentAssistanceOperation operation,
-  ) async {
-    operation.check();
-    _requireProjectSourceWrite();
-    if (_v3ExecutionInProgress || _usingCompatibilityAudio) {
-      return const CommentSuggestionExecutionResult(
-        CommentSuggestionOutcome.rejected,
-        'Editing is unavailable. Nothing was changed.',
-      );
-    }
-    await _projectAutosaveCoordinator.flush();
-    operation.check();
-    if (prepared.stateDigest != _freshAiV3StateFingerprint()) {
-      return const CommentSuggestionExecutionResult(
-        CommentSuggestionOutcome.rejected,
-        'The project changed after the plan was prepared. Use the suggestion again.',
-      );
-    }
-    _quiesceEditorAutoPreparation();
-    final settled = Completer<void>();
-    _commentSuggestionExecutionSettlement = settled;
-    _setV3ExecutionInProgress(true);
-    final privateScope = _PrivateCommentSuggestionScope();
-    CommentSuggestionExecutionResult? result;
-    try {
-      await runZoned(
-        () => _executePreparedAiV3Bundle(
-          handoff: {
-            ...prepared.handoff,
-            'decision': 'execute_now',
-            'confirmation_granted': true,
-          },
-          bundle: prepared.bundle,
-          chatFlowId: null,
-          requireCurrent: () {
-            operation.check();
-            _requireProjectSourceWrite();
-          },
-          onPrivateResult: (value) {
-            result = value;
-          },
-        ),
-        zoneValues: {_privateCommentSuggestionZone: privateScope},
-      );
-      return result ??
-          const CommentSuggestionExecutionResult(
-            CommentSuggestionOutcome.failed,
-            'The changes could not be applied. Review the project state.',
-          );
-    } finally {
-      privateScope.active = false;
-      _commentSuggestionExecutionSettlement = null;
-      settled.complete();
-      _setV3ExecutionInProgress(false);
-      if (_canMutateProject) {
-        _markProjectDirty();
-        _scheduleEditorAutoSave();
-      }
-    }
-  }
   bool get _commentAssistanceVisible {
     final source = _commentAssistanceSource, comments = _comments;
     return mounted && source != null && comments?.enabled == true && comments!.ready &&
@@ -83458,8 +83278,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         child: ProjectCommentAssistanceView(
           key: ValueKey('comment_assistance_${source.action}'),
           auth: auth, comments: comments,
+          onUseSuggestion: _canMutateProject && LlmConfig.effectiveAiV3Enabled
+              ? (request, answer) => _useCommentSuggestion(comments, request, answer) : null,
+          onResumeInChat: _openCommentAIChat,
+          onCancelUse: _stopActiveChatFlow,
+          onContinueInChat: (request, answer) =>
+              unawaited(_continueCommentInChat(comments, request, answer)),
           service: _commentAssistanceService ??= widget.commentAssistanceService ?? ProjectCommentAssistanceService(),
-          createSuggestionSession: (request, answer) => _createCommentSuggestionSession(comments, request, answer),
           onGenerated: (request, answer) {
             final raw = request.toJson()['source'] as Map;
             final thread = comments.document.threads.firstWhere((t) => t.id == raw['thread_id']);
@@ -83500,8 +83325,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           },
           onClose: () {
             if (!mounted) return;
-            _commentSuggestionSession?.cancel();
-            _commentSuggestionSession = null;
             setState(() { _commentAssistanceSource = null; });
           },
         ),
@@ -83526,7 +83349,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Widget _buildBottomChatBarSurface() {
-    if (_comments?.enabled == true) {
+    if (_commentToolActive) {
       final composer = ProjectCommentComposer(controller: _comments!,
           focusNode: _commentComposerFocus,
           onStartDraft: () => _startLocalCommentDraft(focus: false),
@@ -83606,7 +83429,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   bool _shouldFloatTabletDesktopChatBar(BuildContext context) {
-    if (_comments?.enabled == true) {
+    if (_commentToolActive) {
       // The Viewer dock has measured, variable height. Its existing keyboard
       // translation moves both access controls and composer together.
       return !_isViewOnly && mixroomUsesTabletLandscapeShell(context) &&
@@ -83887,7 +83710,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           final leftPanelWidth = _tabletLeftPanelWidthFor(screenWidth);
           final leftLaneWidth = math.max(0.0, leftPanelWidth - 28.0);
           return Row(
-            crossAxisAlignment: _isViewOnly && _comments?.enabled == true
+            crossAxisAlignment: _isViewOnly && _commentToolActive
                 ? CrossAxisAlignment.end : CrossAxisAlignment.center,
             children: [
               SizedBox(
@@ -83905,7 +83728,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         }
         return Row(
           mainAxisAlignment: MainAxisAlignment.center,
-          crossAxisAlignment: _isViewOnly && _comments?.enabled == true
+          crossAxisAlignment: _isViewOnly && _commentToolActive
               ? CrossAxisAlignment.end : CrossAxisAlignment.center,
           children: [
             if (includeTransport) ...[

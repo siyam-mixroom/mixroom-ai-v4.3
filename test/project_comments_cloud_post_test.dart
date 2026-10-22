@@ -56,7 +56,7 @@ void main() {
   var revision = 0, status = 200, readStatus = 200;
   var loseNextAck = false, wrongAck = false;
   var useRetryAfter = false;
-  var moderation = false, threadDeletionSupported = true;
+  var moderation = false, threadDeletionSupported = true, moveSupported = true;
   Future<void> Function()? beforePost;
   String scope = 'personal', project = 'cp-1';
   String sharedRole = 'viewer';
@@ -111,6 +111,7 @@ void main() {
             'resolvedAtUtc': now,
           },
           'anchor': payload['anchor'],
+          if (payload['location_anchor'] != null) 'locationAnchor': payload['location_anchor'],
           'creationContext': payload['creation_context'],
           'creator': payload['_creator'] ?? auth.signedInUser!.userId,
           'createdAtUtc': now,
@@ -152,10 +153,10 @@ void main() {
       'type': p['type'],
       'document_id': cloudCommentDocumentId('cp-1'),
       'thread_id': p['thread_id'],
-      if (p['type'] != 'set_resolved' && p['type'] != 'delete_thread')
+      if (p['type'] != 'set_resolved' && p['type'] != 'delete_thread' && p['type'] != 'move_thread')
         'message_id': p['message_id'],
       'thread_version': p['_threadVersion'] ?? 1,
-      if (p['type'] != 'set_resolved' && p['type'] != 'delete_thread')
+      if (p['type'] != 'set_resolved' && p['type'] != 'delete_thread' && p['type'] != 'move_thread')
         'message_version': p['_ackMessageVersion'] ?? 1,
       'revision': p['_revision'],
       'server_created_at_utc':
@@ -176,7 +177,7 @@ void main() {
                   (e) => (e['message'] as Map)['id'] == p['message_id'],
                 ),
           ]
-        : p['type'] == 'set_resolved' || p['type'] == 'delete_thread'
+        : p['type'] == 'set_resolved' || p['type'] == 'delete_thread' || p['type'] == 'move_thread'
         ? entries(
             saved.values.firstWhere((r) => r['thread_id'] == p['thread_id']),
           ).take(1).toList()
@@ -363,6 +364,7 @@ void main() {
     useRetryAfter = false;
     moderation = false;
     threadDeletionSupported = true;
+    moveSupported = true;
     beforePost = null;
     service = ProjectCommentsService(
       baseUrl: 'https://api.test/prod',
@@ -382,6 +384,10 @@ void main() {
             entries: saved.values.expand(entries).toList(),
           );
           (page['capabilities'] as Map)['canModerateComments'] = moderation;
+          (page['capabilities'] as Map)['canMoveThread'] = moveSupported;
+          if (moveSupported) {
+            ((page['capabilities'] as Map)['operations'] as List).add('move_thread');
+          }
           if (!threadDeletionSupported) {
             ((page['capabilities'] as Map)['operations'] as List).remove(
               'delete_thread',
@@ -473,7 +479,7 @@ void main() {
           }
           return downloadJson(receipt(item));
         }
-        if (p['type'] == 'set_resolved' || p['type'] == 'delete_thread') {
+        if (p['type'] == 'set_resolved' || p['type'] == 'delete_thread' || p['type'] == 'move_thread') {
           final root = saved.values
               .where((r) => r['thread_id'] == p['thread_id'])
               .firstOrNull;
@@ -502,10 +508,12 @@ void main() {
               }, status: 409);
             }
             final changed =
-                p['type'] == 'delete_thread' ||
+                p['type'] == 'move_thread' || p['type'] == 'delete_thread' ||
                 (root['_resolved'] == true) != p['resolved'];
             if (p['type'] == 'delete_thread') {
               root['_deleted'] = true;
+            } else if (p['type'] == 'move_thread') {
+              root['location_anchor'] = p['location_anchor'];
             } else {
               root['_resolved'] = p['resolved'];
             }
@@ -636,6 +644,52 @@ void main() {
       ),
       false,
     );
+  });
+
+  test('move survives lost acknowledgement and restart without changing historical context', () async {
+    enableMessageChanges();
+    final c = await open();
+    compose(c);
+    await c.post();
+    await waitFor(() => c.threads.single.version == 1 && !c.canRetryCloud);
+    final thread = c.threads.single;
+    expect(c.canMoveThread(thread), isTrue);
+    loseNextAck = true;
+    final anchor = TimelineCommentAnchor(timeUs: 3500000, laneRef: '2');
+    expect(await c.moveThread(thread.id, anchor), isTrue);
+    await waitFor(() => creates.any((p) => p['type'] == 'move_thread') &&
+        c.syncStatusFor(thread.id) == 'Pending');
+    final sent = creates.last;
+    expect(c.threads.single.anchor.toJson(), anchor.toJson());
+    expect(c.threads.single.toJson()['anchor'], thread.toJson()['anchor']);
+    expect(c.threads.single.creationContext.toJson(), thread.creationContext.toJson());
+    final pending = ((await journal(c))['_device']['pendingOperations'] as List).single as Map;
+    expect(pending['payload'], sent);
+    c.dispose(); controllers.remove(c);
+    final reopened = await open();
+    await waitFor(() => reopened.threads.single.version == 2 && !reopened.canRetryCloud);
+    expect(creates.last, sent);
+    expect(reopened.threads.single.anchor.toJson(), anchor.toJson());
+    expect(reopened.threads.single.creationContext.toJson(), thread.creationContext.toJson());
+    expect(resolutions, hasLength(1));
+  });
+
+  test('move requires backend capability and original message edit ownership', () async {
+    enableMessageChanges();
+    moveSupported = false;
+    final c = await open();
+    compose(c);
+    await c.post();
+    await waitFor(() => c.threads.single.version == 1 && !c.canRetryCloud);
+    expect(c.canMoveThread(c.threads.single), isFalse);
+    expect(await c.moveThread(c.threads.single.id, TimelineCommentAnchor(timeUs: 0)), isFalse);
+    moveSupported = true;
+    seedOther();
+    final reopened = await open();
+    final other = reopened.threads.firstWhere((t) => t.creator == 'other');
+    expect(reopened.canMoveThread(other), isFalse);
+    expect(await reopened.moveThread(other.id, TimelineCommentAnchor(timeUs: 0)), isFalse);
+    expect(creates.where((p) => p['type'] == 'move_thread'), isEmpty);
   });
 
   test('lost acknowledgement survives restart and retries identical UUID/payload without duplication', () async {

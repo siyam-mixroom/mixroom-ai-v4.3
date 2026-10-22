@@ -281,6 +281,10 @@ void main() {
           await tap(find.byKey(const Key('project_comments_toggle')));
           await tap(controlWithLabel('Project Settings'));
         }
+        if (timeline().controller!.topControlsState.toolLabel != 'Comment') {
+          await tap(controlWithLabel('Timeline tool'));
+          await tap(find.byKey(const ValueKey('timeline_tool_menu_comment')));
+        }
         await tap(find.byTooltip('All Comments'));
         await tester.pump(const Duration(milliseconds: 500));
         expect(timeline().controller!.topControlsState.toolLabel, 'Comment');
@@ -356,6 +360,7 @@ void main() {
         expect(find.byKey(const Key('daw_view_only_banner')), findsOneWidget);
         expect(find.byKey(const Key('project_comment_composer')), findsNothing);
         timeline().comments!.setEnabled(true);
+        await showList();
         await waitFor(() => find.byKey(const Key('project_comment_composer')).evaluate().isNotEmpty,
           'The comment composer did not return');
         verifyViewerDock();

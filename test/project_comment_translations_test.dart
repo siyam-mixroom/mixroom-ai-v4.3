@@ -88,6 +88,24 @@ void main() {
     auth.dispose();
     await root.delete(recursive: true);
   });
+  test('visible AI source follows translation visibility and language override', () async {
+    final h = helper();
+    await h.initialize();
+    final r = h.request('thread-1', 'thread-1-root', 'en');
+    final original = doc.threads.first.messages.first.originalText;
+    expect(h.visibleSource('thread-1', 'thread-1-root', 'en'), (text: original, language: null));
+    h.entry(r).text = 'Lower these drums';
+    expect(h.visibleSource('thread-1', 'thread-1-root', 'en'),
+      (text: 'Lower these drums', language: 'en'));
+    h.toggleOriginal(r);
+    expect(h.visibleSource('thread-1', 'thread-1-root', 'en'), (text: original, language: null));
+    await h.configure(language: 'ja', auto: false);
+    final japanese = h.request('thread-1', 'thread-1-root', 'en');
+    h.entry(japanese).text = 'ドラムを下げてください';
+    expect(h.visibleSource('thread-1', 'thread-1-root', 'en'),
+      (text: 'ドラムを下げてください', language: 'ja'));
+  });
+
   test('signed-out passive lookup stays quiet until translation is requested', () async {
     auth.dispose();
     auth = AuthService(restoreSessionOnInit: false);

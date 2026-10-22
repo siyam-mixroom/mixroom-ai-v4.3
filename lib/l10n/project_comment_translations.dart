@@ -1,4 +1,6 @@
 const projectCommentKorean = <String, String>{
+  'Use this suggestion for the comment:\n{comment}\n\nSuggestion:\n{suggestion}':
+      '다음 댓글에 이 제안을 적용해 주세요:\n{comment}\n\n제안:\n{suggestion}',
   'Try again': '다시 시도',
   '{count} reply': '답글 {count}개',
   '{count} replies': '답글 {count}개',
@@ -85,6 +87,7 @@ const projectCommentKorean = <String, String>{
       '실행 취소를 완료하지 못했습니다. 프로젝트 상태를 확인하세요.',
   'Request edit access': '편집 권한 요청',
   "Use suggestion": "제안 사용",
+  "Continue in AI chat": "AI 채팅에서 계속",
   "Review changes": "변경 사항 검토",
   "Preparing changes…": "변경 사항 준비 중…",
   "Applying changes…": "변경 사항 적용 중…",
@@ -200,6 +203,8 @@ const projectCommentKorean = <String, String>{
 };
 
 const projectCommentJapanese = <String, String>{
+  'Use this suggestion for the comment:\n{comment}\n\nSuggestion:\n{suggestion}':
+      '次のコメントにこの提案を適用してください:\n{comment}\n\n提案:\n{suggestion}',
   'Try again': '再試行',
   '{count} reply': '返信{count}件',
   '{count} replies': '返信{count}件',
@@ -286,6 +291,7 @@ const projectCommentJapanese = <String, String>{
       '元に戻す操作を完了できませんでした。プロジェクトの状態を確認してください。',
   'Request edit access': '編集権限をリクエスト',
   "Use suggestion": "提案を使用",
+  "Continue in AI chat": "AIチャットで続ける",
   "Review changes": "変更内容の確認",
   "Preparing changes…": "変更内容を準備中…",
   "Applying changes…": "変更を適用中…",

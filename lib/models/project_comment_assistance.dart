@@ -66,7 +66,8 @@ class CommentAssistanceRequest {
     required String threadId,
     required String messageId,
     required CommentAssistanceProjectSnapshot project,
-    String outputLanguage = 'en',
+    String? outputLanguage,
+    String? visibleText,
     required bool canLocate,
     String? requestId,
   }) {
@@ -80,6 +81,9 @@ class CommentAssistanceRequest {
         message.isDeleted) {
       throw const FormatException('The source comment is unavailable.');
     }
+    final selectedText = visibleText ?? message.originalText;
+    validateCommentAssistanceText(selectedText);
+    final language = outputLanguage ?? commentTextLanguage(selectedText);
     final id = requestId ?? const Uuid().v4();
     if (!RegExp(
       r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
@@ -177,6 +181,7 @@ class CommentAssistanceRequest {
         'document_id': document.documentId,
         'thread_id': thread.id,
         ...messageData(message),
+        'text': selectedText,
         if (message.id != thread.messages.first.id)
           'root': {
             ...messageData(thread.messages.first),
@@ -191,8 +196,8 @@ class CommentAssistanceRequest {
             'en',
             'ko',
             'ja',
-          }.contains(outputLanguage.split(RegExp('[-_]')).first.toLowerCase())
-          ? outputLanguage.split(RegExp('[-_]')).first.toLowerCase()
+          }.contains(language.split(RegExp('[-_]')).first.toLowerCase())
+          ? language.split(RegExp('[-_]')).first.toLowerCase()
           : 'en',
     });
   }
@@ -238,6 +243,10 @@ class CommentAssistanceRequest {
   /// Matching saved advice across openings; request-lifetime matching stays strict.
   String get persistenceFingerprint {
     final body = toJson()..remove('request_id');
+    // Advice cached before this policy may use the app locale.
+    if (body['task'] == 'suggest') {
+      body['language_policy'] = 'visible_text_v2';
+    }
     if (body['current_context'] case final Map<String, dynamic> current) {
       current.remove('musicDigest');
       (current['facts'] as Map).remove('musicHasUnsavedChanges');
@@ -261,6 +270,7 @@ class CommentAssistanceRequest {
     required CommentAssistanceProjectSnapshot project,
     required bool canLocate,
     String? outputLanguage,
+    String? visibleText,
   }) {
     final body = toJson(), source = toJson()['source'] as Map;
     try {
@@ -271,6 +281,7 @@ class CommentAssistanceRequest {
             threadId: source['thread_id'] as String,
             messageId: source['message_id'] as String,
             canLocate: canLocate,
+            visibleText: visibleText,
             outputLanguage: outputLanguage ?? body['output_language'] as String,
             requestId: requestId,
           ).sourceFingerprint;
@@ -278,6 +289,16 @@ class CommentAssistanceRequest {
       return false;
     }
   }
+}
+
+/// Script detection supplies a useful hint even to older assistance handlers.
+/// The provider still infers the language of the visible text itself.
+String commentTextLanguage(String text) {
+  final korean = RegExp(r'[ᄀ-ᇿ㄰-㆏가-힯]').allMatches(text).length;
+  final japanese = RegExp(r'[぀-ヿ一-鿿]').allMatches(text).length;
+  if (korean > 0 && korean >= japanese) return 'ko';
+  if (japanese > 0) return 'ja';
+  return 'en';
 }
 
 String _sourceFingerprint(Map<String, Object?> body) {
@@ -291,7 +312,8 @@ String _sourceFingerprint(Map<String, Object?> body) {
   // Keep it in the immutable request, but do not invalidate/recharge for a save.
   final facts = Map<String, Object?>.from(current['facts'] as Map)
     ..remove('musicHasUnsavedChanges');
-  final stable = {...body}..remove('request_id');
+  final stable = {...body, 'language_policy': 'visible_text_v2'}
+    ..remove('request_id');
   stable['current_context'] = {...current, 'facts': facts};
   return sha256.convert(utf8.encode(jsonEncode(stable))).toString();
 }

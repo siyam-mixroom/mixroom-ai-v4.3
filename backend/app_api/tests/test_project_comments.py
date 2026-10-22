@@ -43,6 +43,11 @@ def thread_delete_payload(thread_id, version=1, **changes):
         "expected_thread_version": version, **changes}
 
 
+def move_payload(thread_id, version=1, **changes):
+    return {"operation_id": str(uuid4()), "type": "move_thread", "thread_id": thread_id,
+        "expected_thread_version": version, "location_anchor": {"type": "timeline", "timeUs": 2500000}, **changes}
+
+
 def import_payload(*, reply=False, **changes):
     source = create_payload()
     payload = {"operation_id": source["operation_id"], "type": "import_reply" if reply else "import_thread",
@@ -200,6 +205,23 @@ class ProjectCommentsContractTests(unittest.TestCase):
                 {"message_id": str(uuid4())}, {"resolved": True}, {"moderator": True}):
             with self.subTest(changes=changes), self.assertRaises(contract.CommentError):
                 contract.operation_request({**payload, **changes})
+
+    def test_move_requires_an_anchor_and_thread_version_without_rewriting_history(self):
+        for anchor in ({"type": "timeline", "timeUs": 0, "laneRef": "1"},
+                {"type": "clip", "clipRef": "new-clip", "sourcePosition": {"unit": "beats", "value": 2.5}}):
+            payload = move_payload(str(uuid4()), location_anchor=anchor)
+            self.assertEqual(contract.operation_request(payload), payload)
+            imported = import_payload(historical_thread={"status": "open", "locationAnchor": anchor})
+            self.assertEqual(contract.operation_request(imported), imported)
+        for changes in ({"expected_thread_version": 0}, {"expected_thread_version": True},
+                {"anchor": {}}, {"creation_context": create_payload()["creation_context"]},
+                {"location_anchor": None}, {"location_anchor": {"type": "timeline", "timeUs": -1}},
+                {"location_anchor": {"type": "clip", "clipRef": "new-clip", "sourcePosition": {"unit": "beats", "value": True}}}):
+            with self.subTest(changes=changes), self.assertRaises(contract.CommentError):
+                contract.operation_request(move_payload(str(uuid4()), **changes))
+        for anchor in (None, {}, {"type": "timeline", "timeUs": -1}):
+            with self.subTest(anchor=anchor), self.assertRaises(contract.CommentError):
+                contract.operation_request(import_payload(historical_thread={"status": "open", "locationAnchor": anchor}))
 
     def test_history_import_preserves_context_attribution_and_normalizes_observed_times(self):
         payload = import_payload()

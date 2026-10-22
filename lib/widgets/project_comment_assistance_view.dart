@@ -1,14 +1,15 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:mixroom/helpers/auth_service.dart';
 import 'package:mixroom/helpers/project_comment_assistance_cache.dart';
 import 'package:mixroom/helpers/project_comment_assistance_service.dart';
-import 'package:mixroom/helpers/project_comment_suggestion_session.dart';
 import 'package:mixroom/helpers/project_comments_controller.dart';
 import 'package:mixroom/l10n/l10n.dart';
 import 'package:mixroom/models/project_comment_assistance.dart';
+import 'package:mixroom/models/project_comment_suggestion.dart';
 
 import 'package:mixroom/widgets/editor_chat_ui.dart';
 import 'package:mixroom/widgets/editor_popup_ui.dart';
@@ -20,8 +21,8 @@ class CommentSuggestionAccessAction {
   final VoidCallback onPressed;
 }
 
-/// The private opening exchange for a comment. The editor owns its opening;
-/// this surface neither changes comments/music nor calls normal chat submission.
+/// The private opening exchange for a comment. The editor owns execution and
+/// conversation handoff; this surface never changes comments or music itself.
 class ProjectCommentAssistanceView extends StatefulWidget {
   const ProjectCommentAssistanceView({
     super.key,
@@ -35,9 +36,12 @@ class ProjectCommentAssistanceView extends StatefulWidget {
     required this.onClose,
     this.onResult,
     this.onGenerated,
+    this.onContinueInChat,
+    this.onUseSuggestion,
+    this.onResumeInChat,
+    this.onCancelUse,
     this.openCache,
     this.cachedResult,
-    this.createSuggestionSession,
     this.suggestionAccessActions = const [],
   });
 
@@ -51,13 +55,13 @@ class ProjectCommentAssistanceView extends StatefulWidget {
   final ValueChanged<CommentAssistanceResult>? onResult;
   final void Function(CommentAssistanceRequest, CommentAssistanceResult)?
   onGenerated;
+  final void Function(CommentAssistanceRequest, CommentAssistanceResult)?
+  onContinueInChat;
+  final Future<CommentSuggestionUseResult> Function(
+    CommentAssistanceRequest, CommentAssistanceResult)? onUseSuggestion;
+  final VoidCallback? onResumeInChat, onCancelUse;
   final Future<ProjectCommentAssistanceCache> Function()? openCache;
   final CommentAssistanceResult? cachedResult;
-  final CommentSuggestionSession Function(
-    CommentAssistanceRequest,
-    CommentAssistanceResult,
-  )?
-  createSuggestionSession;
   final List<CommentSuggestionAccessAction> suggestionAccessActions;
 
   @override
@@ -70,9 +74,9 @@ class _ProjectCommentAssistanceViewState
   CommentAssistanceOperation? _operation;
   CommentAssistanceRequest? _request;
   CommentAssistanceResult? _result;
-  CommentSuggestionSession? _suggestion;
   CommentAssistanceFailure? _failure;
-  bool _busy = false, _changed = false, _closing = false;
+  bool _busy = false, _changed = false, _closing = false, _using = false;
+  CommentSuggestionUseResult? _useResult;
   bool _cacheUnavailable = false, _saveFailed = false;
   int _attempt = 0;
   final _replyKey = GlobalKey();
@@ -123,35 +127,35 @@ class _ProjectCommentAssistanceViewState
     }
   }
 
+  bool _sameSource() {
+    try {
+      // A verified music edit can reattach/split the comment's clip. Keep its
+      // completion visible, while edits to the actual message still invalidate it.
+      final before = Map<String, dynamic>.from(_request!.toJson()['source'] as Map)..remove('anchor');
+      final after = Map<String, dynamic>.from(widget.capture().toJson()['source'] as Map)..remove('anchor');
+      return jsonEncode(before) == jsonEncode(after);
+    } catch (_) { return false; }
+  }
+
   void _validate() {
     if (!mounted || _closing) return;
     if (!widget.isOpeningCurrent() ||
         !widget.comments.enabled ||
         widget.auth.signedInUser?.userId != _account ||
         widget.auth.sessionGeneration != _session) {
-      _suggestion?.cancel();
-      if (_suggestion?.applying == true) {
-        setState(() {});
-        return;
-      }
       _close();
       return;
     }
-    if (_suggestion?.applying == true) return;
-    var appliedSourceCurrent = false;
-    if (_suggestion?.completed == true) {
-      try {
-        appliedSourceCurrent = _suggestion!.intent.matchesSource(
-          widget.capture(),
-        );
-      } catch (_) {
-        /* Unreadable source. */
-      }
+    if (_using) {
+      if (!_sameSource()) _close();
+      return;
     }
-    if (_request != null &&
-        !_changed &&
-        !appliedSourceCurrent &&
-        !_matches(_request!)) {
+    final sourceOnly = _useResult?.applied == true;
+    bool matches = _request == null || _matches(_request!);
+    if (sourceOnly && _request != null) {
+      matches = _sameSource();
+    }
+    if (_request != null && !_changed && !matches) {
       _attempt++;
       _operation?.cancel();
       setState(() {
@@ -159,32 +163,21 @@ class _ProjectCommentAssistanceViewState
         _busy = false;
         _result = null;
       });
-      _suggestion?.dispose();
-      _suggestion = null;
     }
-    _suggestion?.validate();
-  }
-
-  void _suggestionChanged() {
-    if (!mounted || _closing) return;
-    setState(() {});
-    _validate();
   }
 
   void _close() {
-    if (_suggestion?.applying == true) return;
     if (_closing) return;
     _closing = true;
+    if (_using) widget.onCancelUse?.call();
     _attempt++;
     _operation?.cancel();
-    _suggestion?.cancel();
     widget.onClose();
   }
 
   Future<void> _ask({bool useCache = false}) async {
-    if (_suggestion?.applying == true) return;
-    _suggestion?.dispose();
-    _suggestion = null;
+    if (_using) return;
+    _useResult = null;
     final attempt = ++_attempt;
     _operation?.cancel();
     _operation?.dispose();
@@ -260,8 +253,6 @@ class _ProjectCommentAssistanceViewState
       final result = reused ? cached : await widget.service.suggest(operation);
       operation.check();
       if (!mounted || attempt != _attempt) return;
-      _suggestion = widget.createSuggestionSession?.call(request, result);
-      _suggestion?.addListener(_suggestionChanged);
       setState(() {
         _result = result;
         _busy = false;
@@ -395,9 +386,9 @@ class _ProjectCommentAssistanceViewState
 
   @override
   void dispose() {
+    if (_using && !_closing) widget.onCancelUse?.call();
     _attempt++;
     _operation?.dispose();
-    _suggestion?.dispose();
     widget.auth.removeListener(_validate);
     widget.comments.removeListener(_validate);
     _keyboardFocus.dispose();
@@ -422,169 +413,81 @@ class _ProjectCommentAssistanceViewState
           _ => 'AI assistance is unavailable. Check your connection and try again.',
         };
 
+  Future<void> _useSuggestion() async {
+    if (_using || _request == null || _result == null || !_matches(_request!)) return;
+    setState(() { _using = true; _useResult = null; });
+    CommentSuggestionUseResult result;
+    try {
+      result = await widget.onUseSuggestion!(_request!, _result!);
+    } catch (_) {
+      result = const CommentSuggestionUseResult(applied: false,
+        message: 'AI changes could not be prepared. Nothing was changed. Try again.');
+    }
+    if (!mounted || _closing) return;
+    setState(() { _using = false; _useResult = result; });
+    _validate();
+  }
+
   Widget _buildSuggestionActions() {
-    final session = _suggestion;
-    if (session == null) return const SizedBox.shrink();
-    final reason = session.unavailableReason();
-    final locationAvailable = session.intent.locationAvailable;
-    Widget action(
-      String label,
-      IconData icon,
-      VoidCallback? callback,
-      String key,
-    ) => EditorChatHeaderAction(
-      key: Key(key),
-      label: _t(label),
-      icon: icon,
-      onPressed: callback,
-    );
-    Widget status(String text, {Key? key}) => Padding(
-      key: key,
-      padding: const EdgeInsets.only(top: 10),
-      child: Text(
-        _t(text),
-        style: EditorPopupStyle.text.copyWith(
-          fontSize: 12,
-          color: Colors.white70,
-        ),
-      ),
-    );
-    return Padding(
-      padding: const EdgeInsets.only(top: 14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (session.preparation != null &&
-              session.phase == CommentSuggestionPhase.preview) ...[
-            Text(
-              _t('Review changes'),
-              style: EditorPopupStyle.text.copyWith(
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            const SizedBox(height: 8),
-            SelectableText(
-              session.preparation!.preview,
-              key: const Key('comment_suggestion_preview'),
-              style: EditorPopupStyle.text,
-            ),
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                action(
-                  'Apply',
-                  Icons.check_rounded,
-                  () => unawaited(session.apply()),
-                  'comment_suggestion_apply',
-                ),
-                action(
-                  'Cancel',
-                  Icons.close_rounded,
-                  session.cancel,
-                  'comment_suggestion_cancel',
-                ),
-              ],
-            ),
-          ] else if (session.busy) ...[
-            Row(
-              children: [
-                const SizedBox.square(
-                  dimension: 16,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 1.5,
-                    color: Colors.white70,
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    _t(
-                      session.applying
-                          ? 'Applying changes…'
-                          : 'Preparing changes…',
-                    ),
-                    style: EditorPopupStyle.text,
-                  ),
-                ),
-              ],
-            ),
-            if (!session.applying) ...[
-              const SizedBox(height: 10),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: action(
-                  'Cancel',
-                  Icons.close_rounded,
-                  session.cancel,
-                  'comment_suggestion_cancel',
-                ),
-              ),
-            ],
-          ] else if (session.completed) ...[
-            if (session.message != null)
-              status(
-                session.message!,
-                key: const Key('comment_suggestion_result'),
-              ),
-            for (final detail in session.result?.details ?? const <String>[])
-              status(detail),
-            if (session.undoAvailable) ...[
-              const SizedBox(height: 10),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: action(
-                  'Undo',
-                  Icons.undo_rounded,
-                  () => unawaited(session.undoApplied()),
-                  'comment_suggestion_undo',
-                ),
-              ),
-            ],
-          ] else ...[
-            if (widget.suggestionAccessActions.isNotEmpty)
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (final alternative in widget.suggestionAccessActions)
-                    action(
-                      alternative.label,
-                      alternative.icon,
-                      alternative.onPressed,
-                      'comment_suggestion_${alternative.label}',
-                    ),
-                ],
-              )
-            else ...[
-              Align(
-                alignment: Alignment.centerLeft,
-                child: action(
-                  'Use suggestion',
-                  Icons.auto_fix_high_rounded,
-                  reason == null && locationAvailable
-                      ? () => unawaited(session.use())
-                      : null,
-                  'comment_suggestion_use',
-                ),
-              ),
-              status(
-                !locationAvailable
-                    ? 'Location unavailable. Nothing was changed.'
-                    : reason ?? 'Preparing changes uses your AI prompt allowance. Review before applying.',
-              ),
-            ],
-            if (session.message != null) status(session.message!),
-          ],
+    if (widget.onContinueInChat == null ||
+        _request == null ||
+        _result == null) {
+      return const SizedBox.shrink();
+    }
+    Widget action;
+    if (widget.suggestionAccessActions.isNotEmpty) {
+      action = Wrap(spacing: 8, runSpacing: 8, children: [
+        for (final item in widget.suggestionAccessActions)
+          EditorChatHeaderAction(key: Key('comment_suggestion_${item.label}'),
+            label: _t(item.label), icon: item.icon, onPressed: item.onPressed),
+      ]);
+    } else if (_using) {
+      action = Row(children: [
+        const SizedBox.square(dimension: 16,
+          child: CircularProgressIndicator(strokeWidth: 1.5, color: Colors.white70)),
+        const SizedBox(width: 10),
+        Text(_t('Thinking…'), style: _messageText),
+      ]);
+    } else if (_useResult?.applied == true) {
+      action = const Icon(Icons.check_circle_outline_rounded, color: Colors.white70);
+    } else if (widget.onUseSuggestion != null && _useResult?.inChat != true &&
+        _request!.toJson()['current_context']['target']['kind'] != 'unavailable') {
+      action = EditorChatHeaderAction(
+        key: const Key('comment_suggestion_use'), label: _t('Use suggestion'),
+        icon: Icons.auto_awesome_outlined,
+        onPressed: _matches(_request!) ? () => unawaited(_useSuggestion()) : null,
+      );
+    } else {
+      action = EditorChatHeaderAction(
+        key: const Key('comment_suggestion_continue_chat'),
+        label: _t('Continue in AI chat'), icon: Icons.chat_bubble_outline_rounded,
+        onPressed: _matches(_request!) ? () {
+          if (_useResult?.inChat == true && widget.onResumeInChat != null) {
+            widget.onResumeInChat!();
+          } else {
+            widget.onContinueInChat!(_request!, _result!);
+          }
+        } : null,
+      );
+    }
+    return Padding(padding: const EdgeInsets.only(top: 14), child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (_useResult case final result?) ...[
+          Semantics(liveRegion: true, child: SelectableText(
+            result.message.isNotEmpty ? _t(result.message) : _t(result.applied
+              ? 'Applied 1 change.' : 'No changes were prepared. Nothing was changed.'),
+            key: const Key('comment_suggestion_result'), style: _messageText)),
+          const SizedBox(height: 10),
         ],
-      ),
-    );
+        action,
+      ],
+    ));
   }
 
   @override
   Widget build(BuildContext context) {
-    // A revoked session must not keep private text visible while rollback settles.
+    // A revoked session must not keep private text visible.
     if (widget.auth.signedInUser?.userId != _account ||
         widget.auth.sessionGeneration != _session) {
       return const SizedBox.shrink();
@@ -611,9 +514,7 @@ class _ProjectCommentAssistanceViewState
                         label: _t('Back to comments'),
                         icon: Icons.arrow_back_rounded,
                         iconOnly: true,
-                        onPressed: _suggestion?.applying == true
-                            ? null
-                            : _close,
+                        onPressed: _close,
                       ),
                       const SizedBox(width: 8),
                       Expanded(
@@ -631,9 +532,7 @@ class _ProjectCommentAssistanceViewState
                         label: _t('Close'),
                         icon: Icons.close_rounded,
                         iconOnly: true,
-                        onPressed: _suggestion?.applying == true
-                            ? null
-                            : _close,
+                        onPressed: _close,
                       ),
                     ],
                   ),

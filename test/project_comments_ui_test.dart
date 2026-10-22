@@ -362,6 +362,30 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('pin short drags scroll and long-press drags move without opening', (tester) async {
+    var taps = 0, moves = 0, ends = 0, pans = 0;
+    Offset? moved;
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: Center(child:
+      ProjectCommentPin(author: const {'displayName': 'Me'}, height: 94,
+        selected: false, onTap: () { taps++; },
+        onMoveStart: () { moves++; }, onMoveUpdate: (delta) { moved = delta; },
+        onMoveEnd: () { ends++; }, onPan: (_) { pans++; },
+      ),
+    ))));
+    final pin = find.byType(ProjectCommentPin);
+    await tester.drag(pin, const Offset(60, 20));
+    expect(pans, greaterThan(0));
+    expect(moves, 0);
+    final gesture = await tester.startGesture(tester.getCenter(pin));
+    await tester.pump(const Duration(milliseconds: 600));
+    await gesture.moveBy(const Offset(60, 20));
+    await gesture.up();
+    expect(moves, 1);
+    expect(ends, 1);
+    expect(moved, const Offset(60, 20));
+    expect(taps, 0);
+  });
+
   for (final laneHeight in [20.0, 94.0]) {
     testWidgets('posting keeps the avatar at its anchor with stem $laneHeight', (tester) async {
       place();
@@ -2002,10 +2026,11 @@ void main() {
           controller.threads.single.messages.last.originalText,
           'Keep this reply 한국어',
         );
-        expect(find.text('Comment deleted'), findsOneWidget);
+        expect(find.text('Comment deleted'), findsNothing);
+        expect(find.text('Keep this reply 한국어'), findsOneWidget);
         await tester.tap(find.byTooltip('Comment actions').first);
         await tester.pumpAndSettle();
-        expect(find.text('Delete'), findsNothing);
+        expect(find.text('Delete'), findsOneWidget);
         await tester.tap(find.text('Delete thread'));
         await tester.pumpAndSettle();
         expect(find.text('Delete thread?'), findsOneWidget);

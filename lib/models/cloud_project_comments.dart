@@ -126,6 +126,7 @@ class CloudProjectCommentsSnapshot {
     this.canReply = false,
     this.canResolve = false,
     this.canEdit = false,
+    this.canMoveThread = false,
     this.canDelete = false,
     this.canModerate = false,
     this.canDeleteThread = false,
@@ -136,7 +137,7 @@ class CloudProjectCommentsSnapshot {
   final ProjectCommentsDocument document;
   final int revision;
   final bool canPost, canReply, canResolve, canEdit, canDelete, canImport;
-  final bool canModerate, canDeleteThread;
+  final bool canModerate, canDeleteThread, canMoveThread;
 
   /// Current presentation only. Not part of the portable discussion or grants.
   final Map<String, Map<String, Object?>> authorProfiles;

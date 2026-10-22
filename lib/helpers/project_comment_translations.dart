@@ -102,6 +102,18 @@ class ProjectCommentTranslations extends ChangeNotifier {
         (const {'en', 'ko', 'ja'}.contains(locale) ? locale : 'en'),
   );
 
+  /// Use exactly the original/translation currently displayed by the comment row.
+  ({String text, String? language}) visibleSource(
+    String threadId, String messageId, String locale,
+  ) {
+    final r = request(threadId, messageId, locale);
+    final item = entry(r);
+    if (item.text != null && !item.showOriginal) {
+      return (text: item.text!, language: r.toJson()['output_language'] as String);
+    }
+    return (text: r.toJson()['source']['text'] as String, language: null);
+  }
+
   CommentTranslationEntry entry(CommentAssistanceRequest request) => _entries
       .putIfAbsent(request.persistenceFingerprint, CommentTranslationEntry.new);
 

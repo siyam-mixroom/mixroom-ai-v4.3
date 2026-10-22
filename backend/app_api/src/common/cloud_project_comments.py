@@ -109,9 +109,9 @@ class CloudProjectComments:
     @staticmethod
     def _capabilities(context):
         return {"canReadComments": True, "canPostComments": True,
-                "canResolveThread": True, "canModerateComments": context.can_moderate,
+                "canResolveThread": True, "canMoveThread": True, "canModerateComments": context.can_moderate,
                 "canImportComments": context.can_import,
-                "operations": ["create_thread", "add_reply", "set_resolved", "edit_message", "delete_message", "delete_thread",
+                "operations": ["create_thread", "add_reply", "set_resolved", "move_thread", "edit_message", "delete_message", "delete_thread",
                     "import_thread", "import_reply"]}
 
     @staticmethod
@@ -404,9 +404,24 @@ class CloudProjectComments:
                 message_delta = 1 if new_message else 0
                 thread_delta = 1 if new_thread else 0
                 mutations = []
-                if operation in {"set_resolved", "delete_thread"}:
+                if operation in {"set_resolved", "delete_thread", "move_thread"}:
                     if operation == "delete_thread" and not target.can_moderate:
                         raise CommentError(403, "COMMENT_MODERATION_DENIED", "Only a project moderator can delete a thread.")
+                    if operation == "move_thread":
+                        roots = self.table.query(KeyConditionExpression="document_key = :d AND begins_with(entity_key, :p)",
+                            ExpressionAttributeValues={":d": partition, ":p": prefix + "#1#"}, ConsistentRead=True, Limit=1)
+                        record = self._decoded(roots["Items"][0]) if roots.get("Items") else {}
+                        root = record.get("data") or {}
+                        if (record.get("kind") != "message" or record.get("thread_id") != thread["id"]
+                                or root.get("authorRef") != caller or root.get("provenance") != "serverVerified"):
+                            raise CommentError(403, "COMMENT_MESSAGE_ACCESS_DENIED", "You cannot move this comment.")
+                        if root.get("deletedAtUtc"):
+                            previous = self._acknowledgement(caller, session, context, operation_key, fingerprint, share_token)
+                            if previous is not None:
+                                return previous
+                            raise CommentError(409, "COMMENT_MESSAGE_DELETED", "This comment was deleted.")
+                        checks.append({"ConditionCheck": {"TableName": self.table.name,
+                            "Key": {"document_key": partition, "entity_key": record["entity_key"]}, **self._snapshot(record)}})
                     if thread["version"] != request["expected_thread_version"]:
                         # A duplicate may have committed after the receipt read.
                         previous = self._acknowledgement(caller, session, context, operation_key, fingerprint, share_token)
@@ -415,7 +430,10 @@ class CloudProjectComments:
                         raise CommentError(409, "COMMENT_VERSION_CONFLICT", "This thread changed. Reopen to review it.")
                     updated = copy.deepcopy(thread)
                     desired = "resolved" if request.get("resolved") else "open"
-                    if operation == "delete_thread":
+                    if operation == "move_thread":
+                        updated.update(locationAnchor=request["location_anchor"], version=updated["version"] + 1)
+                        updated.pop("locationUnavailable", None)
+                    elif operation == "delete_thread":
                         updated.update(deletedAtUtc=now, version=updated["version"] + 1)
                     elif updated["status"] != desired:
                         updated.update(status=desired, version=updated["version"] + 1)

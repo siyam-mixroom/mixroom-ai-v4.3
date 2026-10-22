@@ -290,6 +290,11 @@ class ProjectCommentsController extends ChangeNotifier {
           : delete ||
                 message.authorRef == authorRef &&
                     message.provenance == ProjectCommentProvenance.local);
+  bool canMoveThread(ProjectCommentThread thread) =>
+      canLocateThread(thread) &&
+      canEditMessage(thread, thread.messages.first) &&
+      (!isCloud || _cloudOutbox?.canMoveThread(thread) == true);
+
   bool canDeleteThread(ProjectCommentThread thread) =>
       _canWrite &&
       !thread.isDeleted &&
@@ -358,7 +363,12 @@ class ProjectCommentsController extends ChangeNotifier {
       ? 'Comments could not be saved. Your draft is kept. Try again.'
       : 'Choose Comment in the timeline tools, then tap a clip or an empty timeline point. Comments are saved on this device.';
   List<ProjectCommentThread> get threads => ready
-      ? document.threads.where((thread) => !thread.isDeleted).toList()
+      ? document.threads
+            .where(
+              (thread) =>
+                  !thread.isDeleted && thread.visibleMessages.isNotEmpty,
+            )
+            .toList()
       : const [];
   ProjectCommentThread? get selectedThread {
     for (final thread in threads) {
@@ -918,6 +928,52 @@ class ProjectCommentsController extends ChangeNotifier {
       unawaited(flushDrafts());
     }
     return success;
+  }
+
+  Future<bool> moveThread(String id, ProjectCommentAnchor anchor) async {
+    final thread = threads.where((thread) => thread.id == id).firstOrNull;
+    if (thread == null || !canMoveThread(thread)) return false;
+    if (!isCloud) {
+      return _change(
+        (current) => current.document.withThreads(
+          current.document.threads.map((currentThread) {
+            if (currentThread.id != id) return currentThread;
+            if (currentThread.isDeleted ||
+                currentThread.version != thread.version) {
+              throw StateError('The comment changed before it could move.');
+            }
+            return ProjectCommentThread.fromJson({
+              ...currentThread.toJson(),
+              'version': currentThread.version + 1,
+              'locationAnchor': anchor.toJson(),
+              'locationUnavailable': false,
+            });
+          }).toList(),
+        ),
+      );
+    }
+    posting = true;
+    final settled = Completer<void>();
+    _writeSettled = settled;
+    _draftTimer?.cancel();
+    _notify();
+    try {
+      await _cloudOutbox!.enqueueMove(thread, anchor);
+      lastError = null;
+      _cloudSaveFailed = false;
+      return true;
+    } catch (error) {
+      lastError = error;
+      _cloudSaveFailed = true;
+      if (error is ProjectCommentsRecoveryRequired) needsRecovery = true;
+      return false;
+    } finally {
+      posting = false;
+      settled.complete();
+      if (identical(_writeSettled, settled)) _writeSettled = null;
+      _notify();
+      if (!_disposed) unawaited(flushDrafts());
+    }
   }
 
   Future<bool> setResolved(String id, bool resolved) {

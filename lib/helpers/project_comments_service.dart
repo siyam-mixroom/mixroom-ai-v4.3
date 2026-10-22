@@ -279,6 +279,10 @@ class ProjectCommentsService {
               capabilities['canPostComments'] == true &&
               (capabilities['operations'] is List &&
                   (capabilities['operations'] as List).contains('add_reply')),
+          canMoveThread:
+              capabilities['canMoveThread'] == true &&
+              capabilities['operations'] is List &&
+              (capabilities['operations'] as List).contains('move_thread'),
           canEdit:
               capabilities['canPostComments'] == true &&
               capabilities['operations'] is List &&
@@ -378,7 +382,8 @@ class ProjectCommentsService {
         payload['type'] == 'add_reply' || payload['type'] == 'import_reply';
     final resolution = payload['type'] == 'set_resolved';
     final threadDeletion = payload['type'] == 'delete_thread';
-    final threadChange = resolution || threadDeletion;
+    final move = payload['type'] == 'move_thread';
+    final threadChange = resolution || threadDeletion || move;
     final change =
         payload['type'] == 'edit_message' ||
         payload['type'] == 'delete_message';
@@ -398,7 +403,7 @@ class ProjectCommentsService {
     if (!enabled ||
         (importing
             ? !historyImportsEnabled
-            : change || threadDeletion
+            : change || threadDeletion || move
             ? !messageChangesEnabled
             : resolution
             ? !resolutionEnabled
@@ -553,8 +558,11 @@ class ProjectCommentsService {
                     ? !saved.isDeleted
                     : saved.version == ack['thread_version'] &&
                           !saved.isDeleted &&
-                          (saved.status == ProjectCommentStatus.resolved) !=
-                              payload['resolved']
+                          (move
+                              ? !const DeepCollectionEquality().equals(
+                                  saved.anchor.toJson(), payload['location_anchor'])
+                              : (saved.status == ProjectCommentStatus.resolved) !=
+                                  payload['resolved'])
               : message.id != payload['message_id'] ||
                     message.authorRef !=
                         (importing
@@ -597,7 +605,7 @@ class ProjectCommentsService {
                     importing &&
                         message.toJson()['importedBy'] !=
                             operation.accountId) ||
-          !_equality.equals(saved.anchor.toJson(), thread.anchor.toJson()) ||
+          !_equality.equals(saved.toJson()['anchor'], thread.toJson()['anchor']) ||
           !_equality.equals(
             saved.creationContext.toJson(),
             thread.creationContext.toJson(),
@@ -740,7 +748,8 @@ void validateCloudCommentWritePayload(Map<String, Object?> payload) {
   final create = payload['type'] == 'create_thread';
   final resolution = payload['type'] == 'set_resolved';
   final threadDeletion = payload['type'] == 'delete_thread';
-  final threadChange = resolution || threadDeletion;
+  final move = payload['type'] == 'move_thread';
+  final threadChange = resolution || threadDeletion || move;
   final delete = payload['type'] == 'delete_message';
   final change = delete || payload['type'] == 'edit_message';
   final required = {
@@ -750,6 +759,7 @@ void validateCloudCommentWritePayload(Map<String, Object?> payload) {
     if (threadChange) ...[
       'expected_thread_version',
       if (resolution) 'resolved',
+      if (move) 'location_anchor',
     ] else ...[
       'message_id',
       if (change) 'expected_message_version' else 'created_at_utc',
@@ -785,6 +795,14 @@ void validateCloudCommentWritePayload(Map<String, Object?> payload) {
               (payload['original_language'] as String).length > 64) ||
       utf8.encode(jsonEncode(payload)).length > 64 * 1024) {
     throw const FormatException('Invalid queued comment payload.');
+  }
+  if (move) {
+    if (payload['location_anchor'] is! Map) {
+      throw const FormatException('Invalid comment location.');
+    }
+    ProjectCommentAnchor.fromJson(
+      Map<String, Object?>.from(payload['location_anchor'] as Map),
+    );
   }
   if (threadChange || delete) return;
   final message = ProjectCommentMessage.fromJson({
@@ -886,6 +904,7 @@ void _validateHistoricalPayload(Map<String, Object?> payload) {
           'originThreadId',
           'originMemberRef',
           'locationUnavailable',
+          'locationAnchor',
         },
       ) ||
       [

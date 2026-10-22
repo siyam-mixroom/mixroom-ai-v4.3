@@ -1080,6 +1080,7 @@ class AudioCanvasTimelineController {
   VoidCallback? _copySelectedClips;
   VoidCallback? _pasteCopiedClipsAfterSelection;
   VoidCallback? _toggleMagnet;
+  VoidCallback? _leaveCommentTool;
   Future<void> Function({Rect? anchorRect})? _showToolMenu;
   Future<void> Function({Rect? anchorRect})? _showQuantizeMenu;
   VoidCallback? _publishTopControlsState;
@@ -1114,6 +1115,9 @@ class AudioCanvasTimelineController {
 
   TimelineTopControlsState get topControlsState => _topControls.value;
 
+  /// Restore the previous tool while keeping project comments visible.
+  void leaveCommentTool() => _leaveCommentTool?.call();
+
   ValueListenable<TimelineHorizontalScrollbarState>
   get horizontalScrollbarListenable => _horizontalScrollbar;
 
@@ -1128,6 +1132,7 @@ class AudioCanvasTimelineController {
     required VoidCallback copySelectedClips,
     required VoidCallback pasteCopiedClipsAfterSelection,
     required VoidCallback toggleMagnet,
+    required VoidCallback leaveCommentTool,
     required Future<void> Function({Rect? anchorRect}) showToolMenu,
     required Future<void> Function({Rect? anchorRect}) showQuantizeMenu,
     required VoidCallback publishTopControlsState,
@@ -1157,6 +1162,7 @@ class AudioCanvasTimelineController {
     _copySelectedClips = copySelectedClips;
     _pasteCopiedClipsAfterSelection = pasteCopiedClipsAfterSelection;
     _toggleMagnet = toggleMagnet;
+    _leaveCommentTool = leaveCommentTool;
     _showToolMenu = showToolMenu;
     _showQuantizeMenu = showQuantizeMenu;
     _publishTopControlsState = publishTopControlsState;
@@ -1185,6 +1191,7 @@ class AudioCanvasTimelineController {
     required VoidCallback copySelectedClips,
     required VoidCallback pasteCopiedClipsAfterSelection,
     required VoidCallback toggleMagnet,
+    required VoidCallback leaveCommentTool,
     required Future<void> Function({Rect? anchorRect}) showToolMenu,
     required Future<void> Function({Rect? anchorRect}) showQuantizeMenu,
     required VoidCallback publishTopControlsState,
@@ -1230,6 +1237,9 @@ class AudioCanvasTimelineController {
     }
     if (identical(_toggleMagnet, toggleMagnet)) {
       _toggleMagnet = null;
+    }
+    if (identical(_leaveCommentTool, leaveCommentTool)) {
+      _leaveCommentTool = null;
     }
     if (identical(_showToolMenu, showToolMenu)) {
       _showToolMenu = null;
@@ -3364,7 +3374,6 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   bool get _commentToolActive => widget.comments?.enabled == true &&
       _activeTool == _TimelineTool.comment;
   _TimelineTool _toolBeforeComment = _TimelineTool.pencil;
-  bool _commentsWereEnabled = false;
 
   void _onTimelinePointerDown(PointerDownEvent event) {
     final dismissCommentPlacement = !PlatformCapabilities.current.isDesktop &&
@@ -4376,7 +4385,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   }
 
   Future<void> _showToolMenu({Rect? anchorRect}) async {
-    if (!_allowProjectMutation() && widget.comments?.enabled != true) return;
+    if (!_allowProjectMutation() && widget.comments == null) return;
     if (!mounted) return;
     final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
     final position = anchorRect != null
@@ -4394,7 +4403,6 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
       position: position,
       items: <PopupMenuEntry<Object>>[
         ..._TimelineTool.values.where((tool) =>
-          (tool != _TimelineTool.comment || widget.comments?.enabled == true) &&
           (_allowProjectMutation() || tool == _TimelineTool.comment || tool == _TimelineTool.pencil)
         ).map((tool) {
           final isSelected = tool == _activeTool;
@@ -4476,10 +4484,13 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   }
 
   void _selectTimelineTool(_TimelineTool tool) {
-    if (tool == _TimelineTool.comment && widget.comments?.enabled != true) return;
+    if (tool == _TimelineTool.comment && widget.comments == null) return;
     if (!_allowProjectMutation() &&
-        !(widget.comments?.enabled == true &&
+        !(widget.comments != null &&
           (tool == _TimelineTool.comment || tool == _TimelineTool.pencil))) return;
+    if (tool == _TimelineTool.comment && widget.comments?.enabled != true) {
+      widget.comments!.setEnabled(true);
+    }
     if (tool == _TimelineTool.comment && _activeTool != _TimelineTool.comment) {
       _toolBeforeComment = _activeTool;
     }
@@ -4505,6 +4516,11 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
       _cutPreviewMs = null;
     });
     _publishTopControlsState();
+  }
+
+  void _leaveCommentTool() {
+    if (_activeTool != _TimelineTool.comment) return;
+    _selectTimelineTool(_allowProjectMutation() ? _toolBeforeComment : _TimelineTool.pencil);
   }
 
   int _fallbackTimelineToolShortcutIndex(LogicalKeyboardKey key) {
@@ -6738,8 +6754,6 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   void initState() {
     super.initState();
     _timelineFocusNode = FocusNode(debugLabel: 'Audio timeline');
-    _commentsWereEnabled = widget.comments?.enabled == true;
-    if (_commentsWereEnabled && !_allowProjectMutation()) _activeTool = _TimelineTool.comment;
     TrackpadTouchCount.ensureListening();
     _syncLoopStateFromWidget();
     widget.controller?._bind(
@@ -6750,6 +6764,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
       copySelectedClips: _copySelectedClips,
       pasteCopiedClipsAfterSelection: _pasteCopiedClipsAfterSelection,
       toggleMagnet: _toggleMagnetFromRuler,
+      leaveCommentTool: _leaveCommentTool,
       showToolMenu: _showToolMenu,
       showQuantizeMenu: _showQuantizeMenu,
       publishTopControlsState: _publishTopControlsState,
@@ -6799,12 +6814,14 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   @override
   void didUpdateWidget(covariant AudioCanvasTimeline oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final commentsEnabled = widget.comments?.enabled == true;
-    if (commentsEnabled && !_commentsWereEnabled && !_allowProjectMutation()) {
-      _activeTool = _TimelineTool.comment;
-      WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) _publishTopControlsState(); });
+    if (!identical(oldWidget.comments, widget.comments) || widget.comments?.enabled != true) {
+      _movingCommentId = null;
+      _movingCommentAnchor = null;
+      _movingCommentOrigin = null;
+      _movingCommentController = null;
+      _movingCommentVersion = null;
+      _pendingCommentMoves.clear();
     }
-    _commentsWereEnabled = commentsEnabled;
     if (widget.comments?.enabled != true && _activeTool == _TimelineTool.comment) {
       _activeTool = _allowProjectMutation() ? _toolBeforeComment : _TimelineTool.pencil;
       WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) _publishTopControlsState(); });
@@ -6869,6 +6886,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
         copySelectedClips: _copySelectedClips,
         pasteCopiedClipsAfterSelection: _pasteCopiedClipsAfterSelection,
         toggleMagnet: _toggleMagnetFromRuler,
+        leaveCommentTool: _leaveCommentTool,
         showToolMenu: _showToolMenu,
         showQuantizeMenu: _showQuantizeMenu,
         publishTopControlsState: _publishTopControlsState,
@@ -6894,6 +6912,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
         copySelectedClips: _copySelectedClips,
         pasteCopiedClipsAfterSelection: _pasteCopiedClipsAfterSelection,
         toggleMagnet: _toggleMagnetFromRuler,
+        leaveCommentTool: _leaveCommentTool,
         showToolMenu: _showToolMenu,
         showQuantizeMenu: _showQuantizeMenu,
         publishTopControlsState: _publishTopControlsState,
@@ -7050,6 +7069,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
       copySelectedClips: _copySelectedClips,
       pasteCopiedClipsAfterSelection: _pasteCopiedClipsAfterSelection,
       toggleMagnet: _toggleMagnetFromRuler,
+      leaveCommentTool: _leaveCommentTool,
       showToolMenu: _showToolMenu,
       showQuantizeMenu: _showQuantizeMenu,
       publishTopControlsState: _publishTopControlsState,
@@ -15104,7 +15124,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
       button: true,
       child: GestureDetector(
       key: _toolMenuButtonKey,
-      onTapDown: _allowProjectMutation() || widget.comments?.enabled == true
+      onTapDown: _allowProjectMutation() || widget.comments != null
           ? (_) => _showToolMenu()
           : null,
       child: SizedBox(
@@ -19850,6 +19870,79 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     if (row != null) _ensureRowVisibleInViewport(row);
   }
 
+  // Keep dropped pins at their preview anchors until persistence publishes them.
+  final _pendingCommentMoves = <String, ({
+    ProjectCommentsController controller,
+    ProjectCommentAnchor anchor,
+    Object token,
+  })>{};
+  String? _movingCommentId;
+  bool _movingCommentChanged = false;
+  ProjectCommentsController? _movingCommentController;
+  int? _movingCommentVersion;
+  ProjectCommentAnchor? _movingCommentAnchor;
+  Offset? _movingCommentOrigin;
+
+  void _moveCommentPin(CommentPinPlacement pin, Offset delta) {
+    if (_movingCommentId != pin.id || _movingCommentOrigin == null ||
+        !identical(_movingCommentController, widget.comments) ||
+        widget.comments?.enabled != true) return;
+    final point = _movingCommentOrigin! + delta;
+    final timeUs = math.max(0, ((_scrollOffsetMs +
+        (point.dx - _headerWidth) / _pixelsPerMs) * 1000).round());
+    final local = Offset(point.dx - _headerWidth,
+        point.dy - _timeRulerHeight + _verticalScrollOffset);
+    final row = point.dy < _timeRulerHeight ? null : _rowForLocalY(local.dy);
+    final clip = row == null ? null : _getClipAt(local);
+    final anchor = clip == null ? TimelineCommentAnchor(timeUs: timeUs,
+        laneRef: row == null ? null : widget.rows[row].rowId.toString())
+        : widget.commentGeometry?.call(clip).anchorAt(timeUs);
+    if (anchor != null) setState(() {
+      _movingCommentAnchor = anchor;
+      _movingCommentChanged = delta != Offset.zero;
+    });
+  }
+
+  void _cancelCommentMove() {
+    if (_movingCommentId == null) return;
+    setState(() {
+      _movingCommentId = null;
+      _movingCommentAnchor = null;
+      _movingCommentOrigin = null;
+      _movingCommentController = null;
+      _movingCommentVersion = null;
+    });
+  }
+
+  void _finishCommentMove() {
+    final id = _movingCommentId, anchor = _movingCommentAnchor;
+    final comments = _movingCommentController, version = _movingCommentVersion;
+    final changed = _movingCommentChanged;
+    if (!changed || id == null || anchor == null || comments?.enabled != true ||
+        !identical(comments, widget.comments)) {
+      _cancelCommentMove();
+      return;
+    }
+    final thread = comments!.threads.where((t) => t.id == id).firstOrNull;
+    if (thread == null || thread.version != version || !comments.canMoveThread(thread)) {
+      _cancelCommentMove();
+      return;
+    }
+    final token = Object();
+    _pendingCommentMoves[id] = (controller: comments, anchor: anchor, token: token);
+    // Release the pickup highlight, retaining the dropped position while saving.
+    _cancelCommentMove();
+    unawaited(() async {
+      try {
+        await comments.moveThread(id, anchor);
+      } finally {
+        if (mounted && identical(_pendingCommentMoves[id]?.token, token)) {
+          setState(() { _pendingCommentMoves.remove(id); });
+        }
+      }
+    }());
+  }
+
   Widget _buildCommentOverlay() {
     final comments = widget.comments!;
     if (!comments.ready || widget.commentReplyFocus == null) return const SizedBox.shrink();
@@ -19891,7 +19984,12 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     for (final thread in comments.threads) {
       if (!comments.canLocateThread(thread)) continue;
       if (thread.status == ProjectCommentStatus.resolved && thread.id != comments.selectedThreadId) continue;
-      addPin(thread.id, thread.anchor, comments.displayFor(thread.messages.first));
+      final pendingMove = _pendingCommentMoves[thread.id];
+      final settledAnchor = identical(pendingMove?.controller, comments)
+          ? pendingMove!.anchor : thread.anchor;
+      addPin(thread.id, _movingCommentId == thread.id ?
+          _movingCommentAnchor ?? settledAnchor : settledAnchor,
+          comments.displayFor(thread.visibleMessages.first));
     }
     if (comments.pendingAnchor != null && comments.draftPinVisible) {
       addPin('draft', comments.pendingAnchor!, {...comments.authorDisplaySnapshot,
@@ -19899,6 +19997,36 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     }
     return Positioned.fill(child: ProjectCommentsTimelineOverlay(
       controller: comments, pins: pins, replyFocus: widget.commentReplyFocus!,
+      movingPinId: _movingCommentId,
+      onMoveStart: (pin) {
+        final thread = comments.threads.where((t) => t.id == pin.id).firstOrNull;
+        if (thread == null || !comments.canMoveThread(thread)) return;
+        setState(() {
+          _movingCommentId = pin.id;
+          _movingCommentChanged = false;
+          _movingCommentController = comments;
+          _movingCommentVersion = thread.version;
+          _movingCommentAnchor = thread.anchor;
+          _movingCommentOrigin = pin.position + Offset(0, pin.laneHeight / 2);
+        });
+        unawaited(HapticFeedback.mediumImpact());
+      },
+      onMoveUpdate: _moveCommentPin,
+      onMoveEnd: _finishCommentMove, onMoveCancel: _cancelCommentMove,
+      onPanStart: _automationLaneBackgroundPanStart,
+      onPanEnd: _automationLaneBackgroundPanEnd,
+      onPan: (delta) {
+        if (PlatformCapabilities.current.isDesktop) {
+          _panTimelineByMs(-delta.dx / _pixelsPerMs);
+        } else {
+          _automationLaneBackgroundPanUpdate(delta.dx);
+        }
+        if (_verticalScrollController.hasClients) {
+          final position = _verticalScrollController.position;
+          _verticalScrollController.jumpTo((_verticalScrollController.offset - delta.dy)
+              .clamp(position.minScrollExtent, position.maxScrollExtent));
+        }
+      },
       keepListOnClose: _usesDesktopOrTabletDawLayout,
       // The existing side-panel handle extends 32 px into the timeline.
       rightInset: _usesDesktopOrTabletDawLayout ? 32 : 0,

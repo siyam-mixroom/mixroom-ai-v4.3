@@ -432,6 +432,16 @@ Run the existing foundation suite plus
 includes race regressions, actual portable snapshots and unchanged sharing
 replays. No client/UI wiring, visual redesign, deployment or activation is included.
 
+### Moving comment attachments
+
+`move_thread` requires `thread_id`, `expected_thread_version`, `location_anchor`
+and an operation UUID. Only the live root's verified author can move it, matching
+message editing permissions. The conditional transaction advances the thread
+version and supports durable receipt replay. The optional `locationAnchor` stores
+the current attachment while `anchor` and `creationContext` retain the original
+location and musical facts. History imports preserve this field. Clients enable
+moving only when the server advertises `canMoveThread` and `move_thread`.
+
 ### Editing and deletion
 
 The same gated route now accepts `edit_message` and `delete_message` with

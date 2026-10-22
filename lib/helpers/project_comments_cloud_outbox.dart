@@ -99,11 +99,25 @@ class ProjectCommentsCloudOutbox extends ChangeNotifier {
         .every((p) => p.isThreadDeletion && _reviewedConflict(p, thread));
   }
 
+  bool canMoveThread(ProjectCommentThread thread) {
+    if (!ready ||
+        !reader.canMoveThread ||
+        thread.version == 0 ||
+        !canChangeMessage(thread, thread.messages.first) ||
+        hasPendingHistory(thread.id)) {
+      return false;
+    }
+    return _pending(_state!)
+        .where((p) => p.threadId == thread.id)
+        .every((p) => p.isMove && _reviewedConflict(p, thread));
+  }
+
   bool canSetResolved(ProjectCommentThread thread) {
     if (!ready ||
         !reader.canResolve ||
         thread.isDeleted ||
         hasPendingDeletion(thread.id) ||
+        _current.any((p) => p.isMove && p.threadId == thread.id) ||
         hasPendingHistory(thread.id)) {
       return false;
     }
@@ -494,7 +508,7 @@ class ProjectCommentsCloudOutbox extends ChangeNotifier {
     }
     final operations = _pending(state), ids = <String>{}, messages = <String>{};
     final creates = <String>{}, resolutions = <String>{}, changes = <String>{};
-    final deletions = <String>{};
+    final deletions = <String>{}, moves = <String>{};
     for (final item in operations) {
       if (!ids.add(item.operationId) ||
           !item.isThreadChange &&
@@ -506,9 +520,12 @@ class ProjectCommentsCloudOutbox extends ChangeNotifier {
       }
       final thread = _thread(state, item.threadId);
       if (item.isThreadChange) {
-        if (!(item.isThreadDeletion ? deletions : resolutions).add(
-              item.threadId,
-            ) ||
+        if (!(item.isThreadDeletion
+                    ? deletions
+                    : item.isMove
+                    ? moves
+                    : resolutions)
+                .add(item.threadId) ||
             thread.memberRef == null ||
             item.dependsOn != null ||
             item.queuedAtUtc == null ||
@@ -546,7 +563,7 @@ class ProjectCommentsCloudOutbox extends ChangeNotifier {
             item.isRoot &&
                 (thread.messages.first.id != item.messageId ||
                     !_equal.equals(
-                      thread.anchor.toJson(),
+                      thread.toJson()['anchor'],
                       item.payload['anchor'],
                     ) ||
                     !_equal.equals(
@@ -591,7 +608,7 @@ class ProjectCommentsCloudOutbox extends ChangeNotifier {
                   thread.memberRef != item.projectId ||
                   thread.messages.first.id != item.messageId ||
                   !_equal.equals(
-                    thread.anchor.toJson(),
+                    thread.toJson()['anchor'],
                     item.payload['anchor'],
                   ) ||
                   !_equal.equals(
@@ -767,7 +784,12 @@ class ProjectCommentsCloudOutbox extends ChangeNotifier {
             (actual.isDeleted ||
                 item.isResolution &&
                     (actual.status == ProjectCommentStatus.resolved) ==
-                        item.payload['resolved']);
+                        item.payload['resolved'] ||
+                item.isMove &&
+                    _equal.equals(
+                      actual.anchor.toJson(),
+                      item.payload['location_anchor'],
+                    ));
       }).toList();
       final settledIds = settled.map((p) => p.operationId).toSet();
       final settledThreads = settled.map((p) => p.threadId).toSet();
@@ -853,6 +875,21 @@ class ProjectCommentsCloudOutbox extends ChangeNotifier {
         reader.operation.accountId,
         item.queuedAtUtc!,
       );
+    }
+    for (final item in _pending(
+      _state!,
+    ).where((p) => includePending && p.isMove && !p.paused)) {
+      final thread = threads[item.threadId];
+      if (thread == null ||
+          thread.isDeleted ||
+          thread.version > (item.payload['expected_thread_version'] as int)) {
+        continue;
+      }
+      threads[thread.id] = ProjectCommentThread.fromJson({
+        ...thread.toJson(),
+        'locationAnchor': item.payload['location_anchor'],
+        'locationUnavailable': false,
+      });
     }
     for (final item in _pending(
       _state!,
@@ -1081,6 +1118,55 @@ class ProjectCommentsCloudOutbox extends ChangeNotifier {
     }, capture: capture);
     start();
     return cancelled;
+  }
+
+  Future<void> enqueueMove(
+    ProjectCommentThread parent,
+    ProjectCommentAnchor anchor,
+  ) async {
+    if (!canMoveThread(parent)) {
+      throw StateError('This comment cannot be moved yet.');
+    }
+    final item = _PendingComment(member, {
+      'operation_id': const Uuid().v4(),
+      'type': 'move_thread',
+      'thread_id': parent.id,
+      'expected_thread_version': parent.version,
+      'location_anchor': anchor.toJson(),
+    }, queuedAtUtc: DateTime.now().toUtc());
+    await _change((state) {
+      final operations = _pending(state);
+      if (operations.any(
+        (p) =>
+            p.threadId == parent.id &&
+            !(p.isMove && _reviewedConflict(p, parent)),
+      )) {
+        throw StateError('A change is already saved for this thread.');
+      }
+      final own = state.document.threads.firstWhereOrNull(
+        (t) => t.id == parent.id,
+      );
+      final carrier = ProjectCommentThread.fromJson({
+        ...parent.toJson(),
+        'messages': [parent.messages.first.toJson()],
+      });
+      return ProjectCommentsState(
+        document: state.document.withThreads([
+          ...state.document.threads.where((t) => t.id != parent.id),
+          own == null ? carrier : _mergeThread(own, carrier),
+        ]),
+        device: {
+          ...state.device,
+          'pendingOperations': [
+            ...operations
+                .where((p) => !(p.isMove && p.threadId == parent.id))
+                .map((p) => p.toJson()),
+            item.toJson(),
+          ],
+        },
+      );
+    });
+    start();
   }
 
   Future<void> enqueueResolution(
@@ -1772,7 +1858,8 @@ class _PendingComment {
   bool get isRoot => isCreate || payload['type'] == 'import_thread';
   bool get isResolution => payload['type'] == 'set_resolved';
   bool get isThreadDeletion => payload['type'] == 'delete_thread';
-  bool get isThreadChange => isResolution || isThreadDeletion;
+  bool get isMove => payload['type'] == 'move_thread';
+  bool get isThreadChange => isResolution || isThreadDeletion || isMove;
   bool get isDelete => payload['type'] == 'delete_message';
   bool get isMessageChange => isDelete || payload['type'] == 'edit_message';
   bool get needsReview =>

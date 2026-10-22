@@ -314,7 +314,9 @@ conversation-store permission and adds no table.
 Schema `1` currently accepts only `task: "suggest"`. Requests carry a UUID
 `request_id`, `source` (document/thread/message identity/version, text/language,
 optional root, original anchor and sanitized `creation_context`),
-`current_context` and `output_language` (`en`, `ko`, `ja`). Shared cross-language
+`current_context` and `output_language` (`en`, `ko`, `ja`). Suggestions infer their
+language from the selected source text, ignoring locale-derived language fields.
+Translation still uses `output_language`. Shared cross-language
 examples live in `test/fixtures/comment_assistance_v1.json` at repository root.
 The complete UTF-8 request is limited to 128 KiB, each factual context to 32 KiB,
 and each message/suggestion to 4,000 Unicode scalars / 16 KiB. Unknown fields,

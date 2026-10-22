@@ -190,9 +190,15 @@ void main() {
         httpClient: client,
         allowLoopbackForTesting: true,
       );
-      final editor = AudioEditorEvaluationController();
+      final editor = AudioEditorEvaluationController(
+        aiV3Planner: AiV3PlannerService(
+          proxyApiBaseUrl: endpoint,
+          authTokenProvider: auth.getIdTokenOrNull,
+          refreshAuthTokenProvider: auth.refreshIdTokenOrNull,
+          httpClient: _BorrowedClient(v3Client),
+        ),
+      );
       final captureKey = GlobalKey();
-      Completer<void>? stemsEntered, stemsRelease;
       final directory = restoreRoot.isEmpty
           ? await ProjectManager.createNewProjectDir(
               name: 'Private comment assistance',
@@ -262,13 +268,23 @@ void main() {
         fail(reason);
       }
 
+      Future<void> submit(String prompt) async {
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        var completed = false;
+        final pending = editor
+            .submit(prompt)
+            .whenComplete(() => completed = true);
+        await wait(() => completed, 'The chat request did not settle');
+        await pending;
+      }
+
       Future<void> tap(Finder finder) async {
         await wait(
           () => finder.hitTestable().evaluate().isNotEmpty,
           'Control unavailable: $finder',
         );
         await tester.pump(const Duration(milliseconds: 250));
-        await tester.tap(finder);
+        await tester.tap(finder.hitTestable().last);
         await tester.pump(const Duration(milliseconds: 50));
       }
 
@@ -307,26 +323,6 @@ void main() {
                     allowLoopbackForTesting: true,
                     client: IOClient(),
                   ),
-            stemSeparatorOverride:
-                ({
-                  required String inputPath,
-                  required String vocalsOutputPath,
-                  required String instrumentalOutputPath,
-                }) async {
-                  if (stemsEntered != null) {
-                    stemsEntered.complete();
-                    await stemsRelease!.future;
-                  }
-                  throw StateError('v3_fixture_stem_failure');
-                },
-            commentSuggestionPlanner: (operation) => AiV3PlannerService(
-              proxyApiBaseUrl: endpoint,
-              authTokenProvider: auth.getIdTokenOrNull,
-              refreshAuthTokenProvider: auth.refreshIdTokenOrNull,
-              requireCurrent: operation.check,
-              abortTrigger: operation.aborted,
-              httpClient: _BorrowedClient(v3Client),
-            ),
           ),
         ),
       );
@@ -355,10 +351,19 @@ void main() {
           comments.openThread(thread.id);
           timeline().controller!.revealComment(2500, 0);
           if (completionAcceptance) {
-            final translated = comments.translations!.request(thread.id, thread.messages.first.id, 'en');
-            await wait(() => comments.translations!.entry(translated).text != null,
-              'Translation did not survive a separate native app process');
-            expect(comments.translations!.entry(translated).text, contains('Translated comment'));
+            final translated = comments.translations!.request(
+              thread.id,
+              thread.messages.first.id,
+              'en',
+            );
+            await wait(
+              () => comments.translations!.entry(translated).text != null,
+              'Translation did not survive a separate native app process',
+            );
+            expect(
+              comments.translations!.entry(translated).text,
+              contains('Translated comment'),
+            );
             await shot('native-cold-translation-restored');
           }
           await tap(
@@ -435,8 +440,14 @@ void main() {
         );
         expect(client.requests, hasLength(1));
         expect(find.text('Private chat'), findsOneWidget);
-        expect(find.byKey(const Key('comment_assistance_context')), findsOneWidget);
-        expect(find.byKey(const Key('comment_assistance_reply')), findsOneWidget);
+        expect(
+          find.byKey(const Key('comment_assistance_context')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('comment_assistance_reply')),
+          findsOneWidget,
+        );
         expect(find.text('Drums · Track 1 · 0:02.500'), findsOneWidget);
         expect(
           client.requests.first['current_context']['target']['clipRef'],
@@ -640,36 +651,76 @@ void main() {
         );
         expect(reopened.composer.text, 'PRIVATE MAIN DRAFT');
         expect(reopened.replyComposer.text, 'PRIVATE REPLY DRAFT');
-        // An actual V3 request must use the comment, even with another clip selected.
+        // Continue in the normal chat, retaining a draft and the comment target.
+        reopened.setEnabled(false);
+        final mainChatFinder = find.byWidgetPredicate(
+          (widget) => widget.runtimeType.toString() == '_ChatBar',
+        );
+        await wait(
+          () => mainChatFinder.evaluate().isNotEmpty,
+          'The normal chatbar did not return after disabling comments',
+        );
+        final dynamic mainChatBar = tester.widget(mainChatFinder);
+        final mainDraft = mainChatBar.controller as TextEditingController;
+        mainDraft.text = 'UNSENT AI DRAFT';
+        reopened.setEnabled(true);
+        await tester.pump();
+        await tap(controlWithLabel('Timeline tool'));
+        await tap(find.byKey(const ValueKey('timeline_tool_menu_comment')));
+        reopened.openThread(thread.id);
+        await tester.pump();
+        await tap(
+          find.byKey(ValueKey('comment_ask_ai_${thread.messages.first.id}')),
+        );
+        await wait(
+          () => find
+              .byKey(const Key('comment_suggestion_use'))
+              .evaluate()
+              .isNotEmpty,
+          'Saved suggestion did not restore before chat handoff',
+        );
         editor.selectClipForInspector('midi-1');
         final beforeUse = editor.snapshot();
         final beforeUseDigest = editor.stateDigest;
-        final beforeChat = jsonEncode(
-          (await ProjectManager.readProjectJson(directory))['assistantChat'],
-        );
         final beforeComments = await discussionState();
+        final configured = await http.post(
+          Uri.parse('$endpoint/control'),
+          headers: {'content-type': 'application/json'},
+          body: jsonEncode({'v3_mode': 'clarify_once'}),
+        );
+        expect(configured.statusCode, 200);
         await tester.ensureVisible(
           find.byKey(const Key('comment_suggestion_use')),
         );
         await tap(find.byKey(const Key('comment_suggestion_use')));
-        try {
-          await wait(
-            () => find
-                .byKey(const Key('comment_suggestion_preview'))
-                .evaluate()
-                .isNotEmpty,
-            'V3 did not prepare a private preview',
-          );
-        } catch (_) {
-          await shot('native-preview-unavailable');
-          debugPrint(
-            '[CommentSuggestionFixture] v3Requests=${v3Client.requests.length}',
-          );
-          rethrow;
-        }
+        await wait(
+          () => find
+              .text('Should I lower the commented track?')
+              .evaluate()
+              .isNotEmpty,
+          'Use suggestion did not present the follow-up question',
+        );
+        expect(find.byType(ProjectCommentAssistanceView), findsOneWidget);
+        expect(editor.stateDigest, beforeUseDigest);
+        expect(v3Client.requests, hasLength(1));
+        await tap(find.byKey(const Key('comment_suggestion_continue_chat')));
+        expect(v3Client.requests, hasLength(1),
+          reason: 'Continue must open the existing clarification without resubmitting it.');
+        expect(reopened.enabled, isTrue);
+        expect(timeline().controller!.topControlsState.toolLabel, isNot('Comment'));
+        expect(find.byType(ProjectCommentAssistanceView), findsNothing);
+        expect(mainDraft.text, 'UNSENT AI DRAFT');
+        expect(
+          find.textContaining('Use this suggestion for the comment:'),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining('comment_assistance.source.text'),
+          findsNothing,
+        );
+        expect(editor.stateDigest, beforeUseDigest);
         expect(v3Client.requests, hasLength(1));
         final context = v3Client.requests.single['core_context'];
-        expect(context['selection']['primary_selected_clip_id'], 'drums-1');
         expect(
           context['comment_assistance']['execution_target']['clip_id'],
           'drums-1',
@@ -679,217 +730,69 @@ void main() {
           2500,
         );
         expect(context['project']['playhead_ms'], isNot(2500));
-        expect(v3Client.requests.single['conversation'], isEmpty);
         expect(jsonEncode(v3Client.requests), isNot(contains('PRIVATE')));
         expect(
-          editor.stateDigest,
-          beforeUseDigest,
-          reason: 'Preview changes no music or real selection',
+          jsonEncode(v3Client.requests),
+          isNot(contains('UNSENT AI DRAFT')),
         );
-        await shot('native-suggestion-preview');
-        await tester.ensureVisible(
-          find.byKey(const Key('comment_suggestion_apply')),
-        );
-        await tap(find.byKey(const Key('comment_suggestion_apply')));
-        await wait(
-          () => find
-              .byKey(const Key('comment_suggestion_undo'))
-              .evaluate()
-              .isNotEmpty,
-          'Verified private application did not finish',
-        );
-        expect(
-          v3Client.requests,
-          hasLength(1),
-          reason: 'Apply must not ask the provider again',
-        );
-        final applied = editor.snapshot();
-        final rowsBefore = beforeUse['rows'] as List,
-            rowsAfter = applied['rows'] as List;
-        expect(
-          rowsAfter[0]['gain_ui'],
-          lessThan(rowsBefore[0]['gain_ui'] as num),
-        );
-        expect(rowsAfter[1]['gain_ui'], rowsBefore[1]['gain_ui']);
-        expect(applied['undo_depth'], (beforeUse['undo_depth'] as int) + 1);
-        expect(
-          find.text('The comment or project changed. Ask AI again.'),
-          findsNothing,
-        );
-        await shot('native-suggestion-applied');
-        await tester.ensureVisible(
-          find.byKey(const Key('comment_suggestion_undo')),
-        );
-        await tap(find.byKey(const Key('comment_suggestion_undo')));
+        await shot('native-suggestion-main-chat');
+        await submit('Lower by 2 dB');
         await wait(
           () =>
-              (editor.snapshot()['rows'] as List)[0]['gain_ui'] ==
-              rowsBefore[0]['gain_ui'],
-          'Private Undo failed',
+              editor.hasPendingPlan ||
+              (editor.snapshot()['rows'] as List)[0]['gain_ui'] !=
+                  (beforeUse['rows'] as List)[0]['gain_ui'],
+          'The normal chat could not continue the suggestion',
         );
-        expect(editor.snapshot()['undo_depth'], beforeUse['undo_depth']);
-        await tap(find.byTooltip('Back to comments'));
-        await editor.redo();
+        if (editor.hasPendingPlan) await submit('Yes');
+        await wait(
+          () =>
+              (editor.snapshot()['rows'] as List)[0]['gain_ui'] !=
+              (beforeUse['rows'] as List)[0]['gain_ui'],
+          'The confirmed suggestion did not apply',
+        );
+        expect(v3Client.requests, hasLength(2));
+        expect(
+          v3Client
+              .requests
+              .last['core_context']['comment_assistance']['execution_target']['clip_id'],
+          'drums-1',
+        );
+        final applied = editor.snapshot();
+        expect(
+          (applied['rows'] as List)[0]['gain_ui'],
+          lessThan((beforeUse['rows'] as List)[0]['gain_ui'] as num),
+        );
+        expect(
+          (applied['rows'] as List)[1]['gain_ui'],
+          (beforeUse['rows'] as List)[1]['gain_ui'],
+        );
+        expect(applied['undo_depth'], (beforeUse['undo_depth'] as int) + 1);
+        await editor.undo();
         expect(
           (editor.snapshot()['rows'] as List)[0]['gain_ui'],
-          rowsAfter[0]['gain_ui'],
+          (beforeUse['rows'] as List)[0]['gain_ui'],
         );
-        await tester.pump(const Duration(seconds: 4));
         expect(
-          jsonEncode(
-            (await ProjectManager.readProjectJson(directory))['assistantChat'],
-          ),
-          beforeChat,
+          (await discussionState())..remove('_device'),
+          {...beforeComments}..remove('_device'),
         );
-        expect(await discussionState(), beforeComments);
         expect(reopened.composer.text, 'PRIVATE MAIN DRAFT');
         expect(reopened.replyComposer.text, 'PRIVATE REPLY DRAFT');
+        expect(mainDraft.text, 'UNSENT AI DRAFT');
+        await editor.redo();
+        await tester.pump(const Duration(seconds: 4));
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pump(const Duration(milliseconds: 500));
         await open();
         expect(
           (editor.snapshot()['rows'] as List)[0]['gain_ui'],
-          rowsAfter[0]['gain_ui'],
+          (applied['rows'] as List)[0]['gain_ui'],
         );
         expect(timeline().comments!.threads.single.messages, hasLength(2));
         debugPrint(
-          '[CommentSuggestionV3Acceptance] native=true realV3Handler=true previewReadOnly=true '
-          'correctTarget=true private=true confirmed=true requests=1 compoundUndo=true redo=true restart=true',
-        );
-        // Fail a real second action after gain changes; the shared transaction must restore it.
-        final failureComments = timeline().comments!;
-        failureComments.openThread(thread.id);
-        await tester.pump();
-        await tap(
-          find.byKey(ValueKey('comment_ask_ai_${thread.messages.first.id}')),
-        );
-        await wait(
-          () => find
-              .byKey(const Key('comment_assistance_suggestion'))
-              .evaluate()
-              .isNotEmpty,
-          'Saved source missing before rollback check',
-        );
-        final failureBefore = editor.snapshot();
-        final configured = await http.post(
-          Uri.parse('$endpoint/control'),
-          headers: {'content-type': 'application/json'},
-          body: jsonEncode({'v3_mode': 'fail_execution'}),
-        );
-        expect(configured.statusCode, 200);
-        await tester.ensureVisible(
-          find.byKey(const Key('comment_suggestion_use')),
-        );
-        await tap(find.byKey(const Key('comment_suggestion_use')));
-        await wait(
-          () => find
-              .byKey(const Key('comment_suggestion_preview'))
-              .evaluate()
-              .isNotEmpty,
-          'Rollback plan preview missing',
-        );
-        await tester.ensureVisible(
-          find.byKey(const Key('comment_suggestion_apply')),
-        );
-        await tap(find.byKey(const Key('comment_suggestion_apply')));
-        await wait(
-          () => find
-              .byKey(const Key('comment_suggestion_result'))
-              .evaluate()
-              .isNotEmpty,
-          'Private rollback did not settle',
-        );
-        final failureAfter = editor.snapshot();
-        expect(failureAfter['rows'], failureBefore['rows']);
-        expect(failureAfter['clips'], failureBefore['clips']);
-        expect(failureAfter['undo_depth'], failureBefore['undo_depth']);
-        expect(find.byKey(const Key('comment_suggestion_undo')), findsNothing);
-        expect(v3Client.requests, hasLength(2));
-        await shot('native-suggestion-rolled-back');
-        await tap(find.byTooltip('Back to comments'));
-        debugPrint(
-          '[CommentSuggestionRollbackAcceptance] realHandler=true partialExecution=true rollback=true '
-          'private=true undoUnchanged=true commentsUnchanged=true',
-        );
-        await http.post(
-          Uri.parse('$endpoint/control'),
-          headers: {'content-type': 'application/json'},
-          body: jsonEncode({'v3_mode': 'normal'}),
-        );
-        // Force disposal while the second native action is held. The next
-        // opening must wait for the outgoing transaction and engine shutdown.
-        final transitionComments = timeline().comments!;
-        transitionComments.openThread(thread.id);
-        await tester.pump();
-        await tap(
-          find.byKey(ValueKey('comment_ask_ai_${thread.messages.first.id}')),
-        );
-        await wait(
-          () => find
-              .byKey(const Key('comment_assistance_suggestion'))
-              .evaluate()
-              .isNotEmpty,
-          'Saved source missing before opening transition check',
-        );
-        final transitionBefore = editor.snapshot();
-        stemsEntered = Completer<void>();
-        stemsRelease = Completer<void>();
-        await http.post(
-          Uri.parse('$endpoint/control'),
-          headers: {'content-type': 'application/json'},
-          body: jsonEncode({'v3_mode': 'fail_execution'}),
-        );
-        await tester.ensureVisible(
-          find.byKey(const Key('comment_suggestion_use')),
-        );
-        await tap(find.byKey(const Key('comment_suggestion_use')));
-        await wait(
-          () => find
-              .byKey(const Key('comment_suggestion_preview'))
-              .evaluate()
-              .isNotEmpty,
-          'Opening transition preview missing',
-        );
-        await tester.ensureVisible(
-          find.byKey(const Key('comment_suggestion_apply')),
-        );
-        await tap(find.byKey(const Key('comment_suggestion_apply')));
-        await wait(
-          () => stemsEntered!.isCompleted,
-          'Native second action was not held',
-        );
-        await tester.pumpWidget(const SizedBox.shrink());
-        await tester.pump(const Duration(milliseconds: 100));
-        await tester.pumpWidget(editorHost());
-        for (var i = 0; i < 20; i++) {
-          await tester.pump(const Duration(milliseconds: 100));
-        }
-        expect(
-          editor.snapshot()['project_ready'],
-          isFalse,
-          reason: 'A new opening must not replace the outgoing native graph before settlement',
-        );
-        stemsRelease.complete();
-        await wait(
-          () =>
-              editor.snapshot()['project_ready'] == true &&
-              timeline().comments?.ready == true,
-          'The replacement opening did not resume after settlement',
-        );
-        expect(
-          (editor.snapshot()['rows'] as List)[0]['gain_ui'],
-          (transitionBefore['rows'] as List)[0]['gain_ui'],
-        );
-        expect(timeline().comments!.threads.single.messages, hasLength(2));
-        expect(find.byType(ProjectCommentAssistanceView), findsNothing);
-        await http.post(
-          Uri.parse('$endpoint/control'),
-          headers: {'content-type': 'application/json'},
-          body: jsonEncode({'v3_mode': 'normal'}),
-        );
-        debugPrint(
-          '[CommentSuggestionOpeningAcceptance] forcedTeardown=true heldNativeAction=true '
-          'newOpeningWaits=true musicPreserved=true noLatePrivateOutput=true',
+          '[CommentSuggestionV3Acceptance] mainChat=true commentsVisible=true commentToolOff=true '
+          'clarification=true correctTarget=true draftPreserved=true undo=true redo=true restart=true',
         );
         if (completionAcceptance) {
           final comments = timeline().comments!;
@@ -914,8 +817,11 @@ void main() {
             await tap(actions.first);
             await tap(find.byKey(ValueKey(key)));
           }
+
           Future<void> language(String label) async {
-            await translationAction('comment_translation_options_${message.id}');
+            await translationAction(
+              'comment_translation_options_${message.id}',
+            );
             await shot('native-translation-settings');
             final choice = {
               'Korean': 'ko',
@@ -1053,30 +959,11 @@ void main() {
               .map((e) => (e as Map)['event'] as Map)
               .toList();
           final types = events.map((e) => e['event_type']).toSet();
-          expect(
-            types,
-            containsAll([
-              'created',
-              'replied',
-              'ai_suggested',
-              'ai_prepared',
-              'ai_applied',
-              'ai_undone',
-              'ai_redone',
-            ]),
-          );
+          expect(types, containsAll(['created', 'replied', 'ai_suggested']));
           expect(capture['failures'], 0);
           expect(capture['photo_requests'], greaterThan(0));
-          final applied = events.firstWhere(
-            (e) => e['event_type'] == 'ai_applied',
-          );
-          final undone = events.firstWhere(
-            (e) => e['event_type'] == 'ai_undone',
-          );
-          expect(undone['application_id'], applied['application_id']);
-          expect(undone['transaction_id'], applied['transaction_id']);
           debugPrint(
-            '[CommentCompletionAcceptance] translation=true override=true autoOptIn=true offlineCacheZeroRequests=true profilePhoto=true readOnlyPreview=true captureRealHandler=true undoJoin=true events=${events.length}',
+            '[CommentCompletionAcceptance] translation=true override=true autoOptIn=true offlineCacheZeroRequests=true profilePhoto=true captureRealHandler=true mainChatHandoff=true events=${events.length}',
           );
         }
         await JuceAudioEngine.seekTransport(2.2);
@@ -1101,9 +988,6 @@ void main() {
         debugPrint('[SavedAssistanceFixture] root=${root.path}');
         expect(tester.takeException(), isNull);
       } finally {
-        if (stemsRelease != null && !stemsRelease.isCompleted) {
-          stemsRelease.complete();
-        }
         if (client.gate != null && !client.gate!.isCompleted) {
           client.gate!.complete();
         }

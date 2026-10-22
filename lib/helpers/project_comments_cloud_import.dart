@@ -65,6 +65,8 @@ CloudCommentHistory _prepareHistory(Map<String, Object?> input) {
     final history = <String, Object?>{
       'status': raw['status'],
       if (raw['locationUnavailable'] == true) 'locationUnavailable': true,
+      if (raw['locationAnchor'] != null)
+        'locationAnchor': raw['locationAnchor'],
       for (final key in ['resolvedBy', 'resolvedAtUtc', 'deletedAtUtc'])
         if (raw[key] != null) key: raw[key],
       'originDocumentId': raw['originDocumentId'] ?? source.documentId,
@@ -115,7 +117,7 @@ CloudCommentHistory _prepareHistory(Map<String, Object?> input) {
         'message_id': pending.id,
         'historical_message': historicalMessage,
         if (isRoot) ...{
-          'anchor': thread.anchor.toJson(),
+          'anchor': raw['anchor'],
           'creation_context': thread.creationContext.toJson(),
           'historical_thread': history,
         },

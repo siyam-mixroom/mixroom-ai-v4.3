@@ -262,13 +262,83 @@ void main() {
 
     try {
       await open();
-      if (const bool.fromEnvironment('PRO11_DRAFT_PLACEMENT_ONLY')) {
+      if (const bool.fromEnvironment('PRO186_TOOL_MODE_ACCEPTANCE')) {
+        final comments = timeline().comments!;
+        final input = find.byKey(const Key('project_comment_input'));
+        Finder aiBar() => find.byWidgetPredicate((w) => w.runtimeType.toString() == '_ChatBar');
+        Future<void> choose(String tool) async {
+          await tap(timelineToolControl());
+          await tap(find.byKey(ValueKey('timeline_tool_menu_$tool')));
+          await tester.pump(const Duration(milliseconds: 300));
+        }
+        Future<void> openSettings() async {
+          await tap(projectSettingsControl());
+          if (PlatformCapabilities.current.isDesktop) {
+            await tap(find.byKey(const ValueKey('project_settings_sharing')));
+          }
+        }
+        expect(comments.enabled, isFalse);
+        await choose('comment');
+        expect(comments.enabled, isTrue);
+        expect(input, findsOneWidget);
+        expect(aiBar(), findsNothing);
+        await openSettings();
+        final dynamic toggle = tester.widget(find.byKey(const Key('project_comments_toggle')));
+        expect(toggle.value, isTrue);
+        await tap(projectSettingsControl());
+        timeline().onCommentPlacement!(1500000, 0, 0);
+        type(input, 'Visible while I use AI chat');
+        expect(await comments.post(), isTrue);
+        final pin = find.byKey(ValueKey('comment_pin_${comments.threads.single.id}'));
+        comments.closeSurface();
+        timeline().onCommentPlacement!(2500000, 0, 0);
+        type(input, 'Keep this comment draft');
+        final anchor = comments.pendingAnchor;
+        await choose('pencil');
+        expect(comments.enabled, isTrue);
+        expect(input, findsNothing);
+        expect(aiBar(), findsOneWidget);
+        expect(pin, findsOneWidget);
+        expect(comments.composer.text, 'Keep this comment draft');
+        expect(comments.pendingAnchor, anchor);
         await tap(projectSettingsControl());
         if (PlatformCapabilities.current.isDesktop) {
           await tap(find.byKey(const ValueKey('project_settings_sharing')));
         }
         await tap(find.byKey(const Key('project_comments_toggle')));
+        expect(comments.enabled, isFalse);
+        await tap(find.byKey(const Key('project_comments_toggle')));
+        expect(comments.enabled, isTrue);
         await tap(projectSettingsControl());
+        expect(timeline().controller!.topControlsState.toolLabel, 'Select');
+        expect(aiBar(), findsOneWidget);
+        await tap(find.text('Type...').first);
+        await waitFor(() => find.byType(TextField).evaluate().isNotEmpty,
+          'AI chat did not open with comments visible');
+        type(find.byType(TextField).first, 'Keep this AI draft');
+        await choose('comment');
+        expect(input, findsOneWidget);
+        expect(comments.composer.text, 'Keep this comment draft');
+        await choose('pencil');
+        final dynamic bar = tester.widget(aiBar());
+        expect((bar.controller as TextEditingController).text, 'Keep this AI draft');
+        final focus = tester.widget<Focus>(find.byWidgetPredicate((w) =>
+          w is Focus && w.focusNode?.debugLabel == 'Audio timeline')).focusNode!;
+        focus.requestFocus();
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+        await tester.pump(const Duration(milliseconds: 300));
+        expect((bar.focusNode as FocusNode).hasFocus, isTrue);
+        expect(comments.enabled, isTrue);
+        await capture('comments-visible-ai-chat');
+        expect(tester.takeException(), isNull);
+        debugPrint('[PRO186ToolModeAcceptance] permanentTool=true autoEnable=true '
+          'toggleIndependent=true aiChatWithComments=true draftsPreserved=true chatShortcut=true');
+        return;
+      }
+      if (const bool.fromEnvironment('PRO11_DRAFT_PLACEMENT_ONLY')) {
+        await tap(timelineToolControl());
+        await tap(find.byKey(const ValueKey('timeline_tool_menu_comment')));
         final comments = timeline().comments!;
         final input = find.byKey(const Key('project_comment_input'));
         final secondLane = timeline().rows[1].rowId.toString();
@@ -546,7 +616,7 @@ void main() {
       await capture('native-enabled');
       await tap(projectSettingsControl());
       await tester.pump(const Duration(milliseconds: 250));
-      expect(find.byKey(const Key('project_comment_input')), findsOneWidget);
+      expect(find.byKey(const Key('project_comment_input')), findsNothing);
       final comments = timeline().comments!;
       await tap(timelineToolControl());
       await tester.pump(const Duration(milliseconds: 250));
@@ -555,6 +625,7 @@ void main() {
         () => timeline().controller!.topControlsState.toolLabel == 'Comment',
         'Comment tool did not become active',
       );
+      expect(find.byKey(const Key('project_comment_input')), findsOneWidget);
       if (!mobileVisuals) {
         final musicBefore = jsonEncode(editor.snapshot());
         timeline().onCopyClips!([0]);

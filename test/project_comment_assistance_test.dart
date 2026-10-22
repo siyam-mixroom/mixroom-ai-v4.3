@@ -375,6 +375,36 @@ void main() {
     );
   });
 
+  test('suggestions infer the visible source language without trusting its stored locale', () {
+    for (final sample in [
+      ('드럼을 조금 줄여 주세요', 'ko'),
+      ('ドラムを小さくしてください', 'ja'),
+      ('Lower the drums', 'en'),
+    ]) {
+      final raw = commentDocumentJson();
+      final message = (((raw['threads'] as List).first as Map)['messages'] as List).first as Map;
+      message['originalText'] = sample.$1;
+      message['originalLanguage'] = 'en';
+      final request = CommentAssistanceRequest.capture(
+        document: ProjectCommentsDocument.fromJson(raw), threadId: 'thread-1',
+        messageId: 'thread-1-root', project: project(), canLocate: true);
+      expect(request.toJson()['output_language'], sample.$2);
+      expect(request.toJson()['source']['text'], sample.$1);
+    }
+  });
+
+  test('a visible translation changes advice input and invalidates original-language caches', () {
+    final original = CommentAssistanceRequest.capture(document: commentDocument(),
+      threadId: 'thread-1', messageId: 'thread-1-root', project: project(), canLocate: true);
+    final translated = CommentAssistanceRequest.capture(document: commentDocument(),
+      threadId: 'thread-1', messageId: 'thread-1-root', project: project(), canLocate: true,
+      visibleText: 'ドラムを小さくしてください', outputLanguage: 'ja');
+    expect(translated.toJson()['source']['text'], 'ドラムを小さくしてください');
+    expect(translated.toJson()['source']['message_version'], original.toJson()['source']['message_version']);
+    expect(translated.toJson()['output_language'], 'ja');
+    expect(translated.persistenceFingerprint, isNot(original.persistenceFingerprint));
+  });
+
   test('supported locale variants normalize and unsupported locale falls back to English', () {
     for (final entry in {
       'ko-KR': 'ko',

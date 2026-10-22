@@ -2,6 +2,7 @@ import 'package:mixroom/widgets/project_comments_ui.dart';
 import 'dart:io';
 import 'dart:async';
 import 'package:mixroom/helpers/project_comments_controller.dart';
+import 'package:mixroom/helpers/project_file_operations.dart';
 import 'package:mixroom/helpers/project_comment_anchor_resolver.dart';
 import 'package:mixroom/models/project_comments.dart';
 import 'dart:ui' as ui;
@@ -1183,6 +1184,62 @@ void main() {
     });
   }
 
+  for (final canEdit in [true, false]) {
+    testWidgets('Comment tool enables visibility independently of other tools (canEdit: $canEdit)', (tester) async {
+      final dir = (await tester.runAsync(() => Directory.systemTemp.createTemp('comment_tool_visibility_')))!;
+      final savedVisibility = <bool>[];
+      final comments = ProjectCommentsController(directory: dir, authorRef: 'me',
+        authorDisplaySnapshot: const {'displayName': 'Me'}, originalLanguage: 'en',
+        persistEnabled: (value) async { savedVisibility.add(value); });
+      final timeline = AudioCanvasTimelineController();
+      await tester.runAsync(comments.load);
+      await tester.pumpWidget(AnimatedBuilder(animation: comments,
+        builder: (_, __) => _buildHarness(clips: [], controller: timeline,
+          comments: comments, canEdit: () => canEdit,
+          onMoveClipCommit: (_, __, ___) async => fail('Tool selection must not edit music'))));
+      await tester.pumpAndSettle();
+      expect(comments.enabled, isFalse);
+      expect(timeline.topControlsState.toolLabel, 'Select');
+
+      Future<void> choose(String tool) async {
+        unawaited(timeline.showToolMenu());
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(ValueKey('timeline_tool_menu_$tool')));
+        await tester.pumpAndSettle();
+      }
+
+      await choose('comment');
+      expect(comments.enabled, isTrue);
+      expect(savedVisibility, [true]);
+      expect(timeline.topControlsState.toolLabel, 'Comment');
+      await choose('pencil');
+      expect(comments.enabled, isTrue);
+      expect(timeline.topControlsState.toolLabel, 'Select');
+
+      await tester.runAsync(() async { comments.setEnabled(false); await comments.flushDrafts(); });
+      await tester.pumpAndSettle();
+      await tester.runAsync(() async { comments.setEnabled(true); await comments.flushDrafts(); });
+      await tester.pumpAndSettle();
+      expect(timeline.topControlsState.toolLabel, 'Select');
+      await choose('comment');
+      timeline.leaveCommentTool();
+      await tester.pumpAndSettle();
+      expect(timeline.topControlsState.toolLabel, 'Select');
+      expect(comments.enabled, isTrue);
+      await choose('comment');
+      await tester.runAsync(() async { comments.setEnabled(false); await comments.flushDrafts(); });
+      await tester.pumpAndSettle();
+      expect(timeline.topControlsState.toolLabel, 'Select');
+      await choose('comment');
+      expect(comments.enabled, isTrue);
+      expect(timeline.topControlsState.toolLabel, 'Comment');
+      await tester.runAsync(comments.flushDrafts);
+      await tester.pumpWidget(const SizedBox.shrink());
+      comments.dispose(); timeline.dispose();
+      await tester.runAsync(() => dir.delete(recursive: true));
+    });
+  }
+
   testWidgets('Comment tool places clip and timeline points without music mutations', (tester) async {
     final dir = await tester.runAsync(() => Directory.systemTemp.createTemp('timeline_comments_'));
     final comments = ProjectCommentsController(directory: dir!, authorRef: 'me',
@@ -1228,7 +1285,7 @@ void main() {
     expect(timeline.topControlsState.toolLabel, 'Select');
     unawaited(timeline.showToolMenu());
     await tester.pumpAndSettle();
-    expect(find.text('Comment'), findsNothing);
+    expect(find.text('Comment'), findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
     await tester.runAsync(comments.flushDrafts);
@@ -1305,6 +1362,138 @@ void main() {
     comments.dispose(); reply.dispose();
     await tester.runAsync(() => dir.delete(recursive: true));
   }, variant: TargetPlatformVariant({TargetPlatform.android, TargetPlatform.iOS, TargetPlatform.macOS}));
+
+  for (final midi in [false, true]) {
+    testWidgets('long-press comment reattaches to ${midi ? 'MIDI' : 'audio'} and ruler without moving music', (tester) async {
+      _setTestTargetPlatform(defaultTargetPlatform);
+      addTearDown(() => _setTestTargetPlatform(null));
+      final dir = (await tester.runAsync(() => Directory.systemTemp.createTemp('comment_drag_')))!;
+      final comments = ProjectCommentsController(directory: dir, authorRef: 'me',
+        authorDisplaySnapshot: const {'displayName': 'Me'}, originalLanguage: 'en', enabled: true);
+      final clip = midi ? await _buildMidiClip() : await _buildClip();
+      final reply = FocusNode();
+      final seeks = <double>[];
+      final haptics = <Object?>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform, (call) async {
+          if (call.method == 'HapticFeedback.vibrate') haptics.add(call.arguments);
+          return null;
+        });
+      addTearDown(() => tester.binding.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, null));
+      CommentClipGeometry geometry(AudioTrack clip) => CommentClipGeometry(
+        clipRef: clip.clipId, laneRef: clip.rowId.toString(), startUs: 0,
+        durationUs: 2000000, sourceStartUs: 0, sourceEndUs: 2000000,
+        midiSourceTempo: midi ? 120 : null);
+      await tester.runAsync(() async {
+        await comments.load();
+        comments.beginDraft(TimelineCommentAnchor(timeUs: 1000000, laneRef: '1'),
+          ProjectCommentCreationContext(timeUs: 1000000, laneRef: '1', tempo: 120,
+            meterNumerator: 4, meterDenominator: 4, musicDigest: 'original'));
+        comments.composer.text = 'Reposition this'; await comments.post();
+        comments.closeSurface(); comments.selectedThreadId = null;
+      });
+      await tester.pumpWidget(AnimatedBuilder(animation: comments, builder: (_, __) =>
+        _buildHarness(clips: [clip], comments: comments, commentReplyFocus: reply,
+          commentGeometry: geometry, onScrubRequested: seeks.add, onMoveClipCommit: (_, __, ___) async => fail('Music moved'))));
+      await tester.pumpAndSettle();
+      final before = comments.threads.single;
+      final pin = find.byKey(ValueKey('comment_pin_${before.id}'));
+      AnimatedScale pickupScale() => tester.widget<AnimatedScale>(
+        find.descendant(of: pin, matching: find.byType(AnimatedScale)));
+      Future<void> move(Offset delta) async {
+        haptics.clear();
+        expect(tester.widget<ProjectCommentPin>(pin).moving, isFalse);
+        expect(pickupScale().scale, 1);
+        final gesture = await tester.startGesture(tester.getCenter(pin),
+          kind: defaultTargetPlatform == TargetPlatform.macOS ? PointerDeviceKind.mouse : PointerDeviceKind.touch);
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(tester.widget<ProjectCommentPin>(pin).moving, isFalse);
+        expect(haptics, isEmpty);
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(tester.widget<ProjectCommentPin>(pin).moving, isTrue);
+        expect(pickupScale().scale, 1.2);
+        expect(haptics, ['HapticFeedbackType.mediumImpact']);
+        await gesture.moveBy(delta); await tester.pump();
+        final droppedPosition = tester.getTopLeft(pin);
+        final previousAnchor = comments.threads.single.anchor.toJson();
+        // Hold the real project write lock so frames render before saving ends.
+        late Completer<void> releaseWrite;
+        late Future<void> writeLock;
+        await tester.runAsync(() async {
+          releaseWrite = Completer<void>();
+          final entered = Completer<void>();
+          writeLock = ProjectFileOperations.exclusive(dir, () async {
+            entered.complete();
+            await releaseWrite.future;
+          });
+          await entered.future;
+          await gesture.up();
+        });
+        for (var frame = 0; frame < 3; frame++) {
+          await tester.pump(const Duration(milliseconds: 16));
+          expect(comments.threads.single.anchor.toJson(), previousAnchor);
+          expect(tester.getTopLeft(pin), droppedPosition,
+            reason: 'Dropping must not flash the old anchor while the move saves.');
+          expect(tester.widget<ProjectCommentPin>(pin).moving, isFalse);
+        }
+        await tester.runAsync(() async {
+          releaseWrite.complete();
+          await writeLock;
+          await comments.flushDrafts();
+        });
+        await tester.pumpAndSettle();
+        expect(tester.getTopLeft(pin), droppedPosition);
+        expect(tester.widget<ProjectCommentPin>(pin).moving, isFalse);
+        expect(pickupScale().scale, 1);
+        expect(haptics, ['HapticFeedbackType.mediumImpact']);
+      }
+      await move(const Offset(25, 0));
+      final attached = comments.threads.single.anchor as ClipCommentAnchor;
+      expect(attached.clipRef, clip.clipId);
+      if (midi) { expect(attached.sourceBeat, closeTo(2.5, .01)); }
+      else { expect(attached.sourceTimeUs, closeTo(1250000, 1000)); }
+      await move(const Offset(20, -100));
+      final ruler = comments.threads.single.anchor as TimelineCommentAnchor;
+      expect(ruler.laneRef, isNull);
+      expect(ruler.timeUs, closeTo(1450000, 1000));
+      expect(comments.threads.single.creationContext.toJson(), before.creationContext.toJson());
+      expect(clip.offset, 0);
+      final cancelledPickup = await tester.startGesture(tester.getCenter(pin),
+        kind: defaultTargetPlatform == TargetPlatform.macOS ? PointerDeviceKind.mouse : PointerDeviceKind.touch);
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(tester.widget<ProjectCommentPin>(pin).moving, isTrue);
+      await cancelledPickup.cancel();
+      await tester.pumpAndSettle();
+      expect(tester.widget<ProjectCommentPin>(pin).moving, isFalse);
+      expect(pickupScale().scale, 1);
+      final hapticsBeforeScroll = haptics.length;
+      final anchorBeforeScroll = comments.threads.single.anchor.toJson();
+      final beforeScroll = tester.getTopLeft(pin);
+      final swipe = await tester.startGesture(tester.getCenter(pin));
+      await swipe.moveBy(const Offset(-35, 0));
+      await swipe.moveBy(const Offset(-15, 0));
+      await tester.pump();
+      expect(tester.getTopLeft(pin).dx, lessThan(beforeScroll.dx));
+      await swipe.up();
+      await tester.pumpAndSettle();
+      if (defaultTargetPlatform != TargetPlatform.macOS) expect(seeks, isNotEmpty);
+      expect(comments.threads.single.anchor.toJson(), anchorBeforeScroll);
+      expect(haptics.length, hapticsBeforeScroll);
+      final anchorBeforeCancel = comments.threads.single.anchor.toJson();
+      final gesture = await tester.startGesture(tester.getCenter(pin),
+          kind: defaultTargetPlatform == TargetPlatform.macOS ? PointerDeviceKind.mouse : PointerDeviceKind.touch);
+      await tester.pump(const Duration(milliseconds: 600));
+      await gesture.moveBy(const Offset(20, 0));
+      comments.setEnabled(false); await tester.pump();
+      await gesture.up(); await tester.pump();
+      expect(comments.threads.single.anchor.toJson(), anchorBeforeCancel);
+      await tester.runAsync(comments.flushDrafts);
+      await tester.pumpWidget(const SizedBox.shrink());
+      comments.dispose(); reply.dispose();
+      await tester.runAsync(() => dir.delete(recursive: true));
+    }, variant: TargetPlatformVariant({TargetPlatform.android, TargetPlatform.iOS, TargetPlatform.macOS}));
+  }
 
   testWidgets('comment pins follow clip moves while fixed timeline pins stay put', (tester) async {
     _setTestTargetPlatform(defaultTargetPlatform);
@@ -1477,6 +1666,11 @@ void main() {
           })));
       await tester.pumpAndSettle();
       await tester.runAsync(comments.flushDrafts);
+      expect(timeline.topControlsState.toolLabel, 'Select');
+      unawaited(timeline.showToolMenu());
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('timeline_tool_menu_comment')));
+      await tester.pumpAndSettle();
       final point = _clipCenter(tester);
       await tester.tapAt(point);
       await tester.pumpAndSettle();

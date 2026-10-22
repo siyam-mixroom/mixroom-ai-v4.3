@@ -458,15 +458,29 @@ class ProjectCommentPin extends StatelessWidget {
     required this.author,
     required this.height,
     required this.selected,
+    this.moving = false,
     required this.onTap,
+    this.onMoveStart,
+    this.onMoveUpdate,
+    this.onMoveEnd,
+    this.onMoveCancel,
+    this.onPan,
+    this.onPanStart,
+    this.onPanEnd,
   });
+  final VoidCallback? onMoveStart, onMoveEnd, onMoveCancel;
+  final ValueChanged<Offset>? onMoveUpdate, onPan;
+  final VoidCallback? onPanStart, onPanEnd;
   final Map<String, Object?> author;
   final double height;
   final bool selected;
+  final bool moving;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
+    final pickupDuration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero : const Duration(milliseconds: 120);
     final faceSize = selected ? 27.723 : 16.0;
     final assetSize = selected
         ? const Size(44.7783, 148.392)
@@ -479,6 +493,15 @@ class ProjectCommentPin extends StatelessWidget {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
+      onLongPressStart: onMoveStart == null ? null : (_) => onMoveStart!(),
+      onLongPressMoveUpdate: onMoveStart == null || onMoveUpdate == null ? null :
+          (details) => onMoveUpdate!(details.offsetFromOrigin),
+      onLongPressEnd: onMoveStart == null || onMoveEnd == null ? null : (_) => onMoveEnd!(),
+      onLongPressCancel: onMoveStart == null ? null : onMoveCancel,
+      onPanStart: onPanStart == null ? null : (_) => onPanStart!(),
+      onPanUpdate: onPan == null ? null : (details) => onPan!(details.delta),
+      onPanEnd: onPanEnd == null ? null : (_) => onPanEnd!(),
+      onPanCancel: onPanEnd,
       child: SizedBox(
         width: width,
         height: totalHeight,
@@ -490,7 +513,25 @@ class ProjectCommentPin extends StatelessWidget {
               top: 5,
               width: 2,
               height: math.max(0, totalHeight - capHeight),
-              child: const ColoredBox(color: ProjectCommentStyle.light),
+              child: AnimatedContainer(
+                duration: pickupDuration,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(2),
+                  boxShadow: moving ? const [
+                    BoxShadow(
+                      color: Color(0xFF64CFFF),
+                      blurRadius: 12,
+                      spreadRadius: 3,
+                    ),
+                    BoxShadow(
+                      color: ProjectCommentStyle.light,
+                      blurRadius: 4,
+                      spreadRadius: 1,
+                    ),
+                  ] : const [],
+                ),
+                child: const ColoredBox(color: ProjectCommentStyle.light),
+              ),
             ),
             // Only the stem varies with lane height. Keep the original Figma
             // circle/pointer at its native aspect ratio, including short
@@ -524,10 +565,27 @@ class ProjectCommentPin extends StatelessWidget {
             Positioned(
               left: (width - faceSize) / 2,
               bottom: faceBottom,
-              child: ProjectCommentAvatar(
-                author: author,
-                size: faceSize,
-                onTap: onTap,
+              child: AnimatedScale(
+                scale: moving ? 1.2 : 1,
+                duration: pickupDuration,
+                curve: Curves.easeOutCubic,
+                child: AnimatedContainer(
+                  duration: pickupDuration,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    boxShadow: moving ? const [
+                      BoxShadow(color: ProjectCommentStyle.blue,
+                        blurRadius: 12, spreadRadius: 4),
+                      BoxShadow(color: ProjectCommentStyle.light,
+                        spreadRadius: 2),
+                    ] : const [],
+                  ),
+                  child: ProjectCommentAvatar(
+                    author: author,
+                    size: faceSize,
+                    onTap: onTap,
+                  ),
+                ),
               ),
             ),
           ],
@@ -604,6 +662,7 @@ class _ProjectCommentThreadCardState extends State<ProjectCommentThreadCard> {
     final thread = controller.selectedThread;
     if (thread == null) return const SizedBox.shrink();
     final resolved = thread.status == ProjectCommentStatus.resolved;
+    final messages = thread.visibleMessages;
     return Material(
       color: ProjectCommentStyle.light,
       elevation: 4,
@@ -621,11 +680,11 @@ class _ProjectCommentThreadCardState extends State<ProjectCommentThreadCard> {
                 shrinkWrap: true,
                 scrollCacheExtent: const ScrollCacheExtent.pixels(0),
                 padding: const EdgeInsets.fromLTRB(10, 8, 6, 0),
-                itemCount: thread.messages.length,
+                itemCount: messages.length,
                 itemBuilder: (context, index) => _CommentMessageRow(
                   controller: controller,
                   thread: thread,
-                  message: thread.messages[index],
+                  message: messages[index],
                   dark: false,
                   inCard: true,
                   location: location,
@@ -894,7 +953,7 @@ class _ProjectCommentsListState extends State<ProjectCommentsList> {
                           onPressed:
                               widget.controller.selectedThread != null &&
                               widget.controller.canEditMessage(widget.controller.selectedThread!,
-                                widget.controller.selectedThread!.messages.first, delete: true)
+                                widget.controller.selectedThread!.visibleMessages.first, delete: true)
                               ? () => _editProjectComment(
                                   context,
                                   widget.controller,
@@ -902,7 +961,7 @@ class _ProjectCommentsListState extends State<ProjectCommentsList> {
                                   widget
                                       .controller
                                       .selectedThread!
-                                      .messages
+                                      .visibleMessages
                                       .first,
                                   true,
                                 )
@@ -971,7 +1030,7 @@ class _ProjectCommentsListState extends State<ProjectCommentsList> {
                             child: _CommentMessageRow(
                               controller: widget.controller,
                               thread: thread,
-                              message: thread.messages.first,
+                              message: thread.visibleMessages.first,
                               dark: widget.dark,
                               location: widget.location(thread),
                               root: true,
@@ -1046,9 +1105,7 @@ class _CommentMessageRow extends StatelessWidget {
     return _buildRow(
       context,
       Text(
-        message.isDeleted
-            ? _t(context, 'Comment deleted')
-            : message.originalText,
+        message.originalText,
         style: style,
       ),
       const [],
@@ -1286,12 +1343,12 @@ class _CommentMessageRow extends StatelessWidget {
                     color: color.withValues(alpha: .6),
                   ),
                 ),
-              if (root && thread.messages.length > 1 && onLocate != null)
+              if (root && thread.visibleMessages.length > 1 && onLocate != null)
                 Text(
                   L10n.translateWithParams(
                     context,
-                    thread.messages.length == 2 ? '{count} reply' : '{count} replies',
-                    {'count': '${thread.messages.length - 1}'},
+                    thread.visibleMessages.length == 2 ? '{count} reply' : '{count} replies',
+                    {'count': '${thread.visibleMessages.length - 1}'},
                   ),
                   style: ProjectCommentStyle.font.copyWith(
                     fontSize: 12,
@@ -1426,7 +1483,21 @@ class ProjectCommentsTimelineOverlay extends StatelessWidget {
     this.onAskAI,
     this.keepListOnClose = false,
     this.rightInset = 0,
+    this.movingPinId,
+    this.onMoveStart,
+    this.onMoveUpdate,
+    this.onMoveEnd,
+    this.onMoveCancel,
+    this.onPan,
+    this.onPanStart,
+    this.onPanEnd,
   });
+  final String? movingPinId;
+  final ValueChanged<CommentPinPlacement>? onMoveStart;
+  final void Function(CommentPinPlacement, Offset)? onMoveUpdate;
+  final VoidCallback? onMoveEnd, onMoveCancel;
+  final ValueChanged<Offset>? onPan;
+  final VoidCallback? onPanStart, onPanEnd;
   final ProjectCommentsController controller;
   final List<CommentPinPlacement> pins;
   final FocusNode replyFocus;
@@ -1468,13 +1539,11 @@ class ProjectCommentsTimelineOverlay extends StatelessWidget {
         final thread = controller.threads.firstWhere(
           (t) => t.id == placement.id,
         );
-        final message = thread.messages.first;
+        final message = thread.visibleMessages.first;
         return PopupMenuItem(
           value: placement.id,
           child: Text(
-            message.isDeleted
-                ? _t(context, 'Comment deleted')
-                : message.originalText,
+            message.originalText,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
             style: EditorPopupStyle.text,
@@ -1530,7 +1599,16 @@ class ProjectCommentsTimelineOverlay extends StatelessWidget {
                     author: pin.author,
                     height: pin.laneHeight,
                     selected: isSelected(pin),
+                    moving: pin.id == movingPinId,
                     onTap: pin.draft ? () {} : () => _openPin(context, pin),
+                    onMoveStart: !pin.draft && onMoveStart != null &&
+                        controller.threads.any((t) => t.id == pin.id && controller.canMoveThread(t))
+                        ? () => onMoveStart!(pin) : null,
+                    onMoveUpdate: onMoveUpdate == null ? null :
+                        (delta) => onMoveUpdate!(pin, delta),
+                    onMoveEnd: onMoveEnd,
+                    onMoveCancel: onMoveCancel,
+                    onPan: onPan, onPanStart: onPanStart, onPanEnd: onPanEnd,
                   ),
                 ),
               ),

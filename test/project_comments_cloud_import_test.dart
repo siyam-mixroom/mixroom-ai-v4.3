@@ -1324,6 +1324,24 @@ void main() {
       );
     },
   );
+  test('history import keeps a moved attachment separate from original context', () async {
+    final document = history();
+    final before = document.threads.first;
+    final target = ClipCommentAnchor.midi(clipRef: 'new-midi', sourceBeat: 2.5);
+    final moved = ProjectCommentThread.fromJson({...before.toJson(),
+      'locationAnchor': target.toJson()});
+    final prepared = await CloudCommentHistory.prepare(
+      document.withThreads([moved]),
+      CloudProjectCommentsBinding.fromJson(cloudCommentBinding()),
+    );
+    final root = prepared.commands.first;
+    expect(root.payload['anchor'], before.toJson()['anchor']);
+    expect(root.payload['creation_context'], before.creationContext.toJson());
+    expect((root.payload['historical_thread'] as Map)['locationAnchor'], target.toJson());
+    expect(root.carrier.anchor.toJson(), target.toJson());
+    expect(prepared.document.threads.single.anchor.toJson(), target.toJson());
+  });
+
   test(
     'legacy IDs map deterministically and valid UUIDs remain unchanged',
     () async {

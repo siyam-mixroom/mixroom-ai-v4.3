@@ -399,6 +399,30 @@ void main() {
     },
   );
 
+  test('moving a local attachment persists without rewriting creation facts or attribution', () async {
+    final controller = create();
+    await controller.load();
+    place(controller);
+    controller.composer.text = 'Move this comment';
+    await controller.post();
+    final before = controller.threads.single;
+    final target = ClipCommentAnchor.audio(clipRef: 'new-clip', sourceTimeUs: 2000000);
+    expect(controller.canMoveThread(before), isTrue);
+    expect(await controller.moveThread(before.id, target), isTrue);
+    final reopened = create();
+    await reopened.load();
+    final moved = reopened.threads.single;
+    expect(moved.anchor.toJson(), target.toJson());
+    expect(moved.toJson()['anchor'], before.toJson()['anchor']);
+    expect(moved.creationContext.toJson(), before.creationContext.toJson());
+    expect(moved.messages.single.toJson(), before.messages.single.toJson());
+    expect(moved.version, before.version + 1);
+    final other = create(author: 'someone-else');
+    await other.load();
+    expect(other.canMoveThread(other.threads.single), isFalse);
+    expect(await other.moveThread(before.id, TimelineCommentAnchor(timeUs: 0)), isFalse);
+  });
+
   test('deleting a root retains replies and the original context', () async {
     final controller = create();
     await controller.load();

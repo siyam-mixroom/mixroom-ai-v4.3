@@ -16,14 +16,13 @@ import 'package:mixroom/helpers/cognito_auth_client.dart';
 import 'package:mixroom/helpers/daw_project_access.dart';
 import 'package:mixroom/helpers/project_comment_assistance_service.dart';
 import 'package:mixroom/helpers/project_comment_anchor_resolver.dart';
-import 'package:mixroom/helpers/project_comment_suggestion_session.dart';
-import 'package:mixroom/models/project_comment_suggestion.dart';
 import 'package:mixroom/helpers/project_comment_assistance_cache.dart';
 import 'package:mixroom/helpers/project_comments_cloud_store.dart';
 import 'package:mixroom/helpers/project_comments_controller.dart';
 import 'package:mixroom/helpers/project_comments_service.dart';
 import 'package:mixroom/helpers/project_comments_store.dart';
 import 'package:mixroom/models/project_comment_assistance.dart';
+import 'package:mixroom/models/project_comment_suggestion.dart';
 import 'package:mixroom/models/project_comments.dart';
 import 'package:mixroom/models/cloud_project_comments.dart';
 import 'package:mixroom/widgets/project_comment_assistance_view.dart';
@@ -84,11 +83,13 @@ void main() {
   late ProjectCommentAssistanceService service;
   late ProjectCommentsDocument document;
   late FocusNode replyFocus;
-  var opening = true, visible = true;
+  var opening = true, visible = true, locationAvailable = true;
   var closes = 0;
   var language = 'en', musicDigest = 'current-music';
   var clips = <CommentAssistanceClipSnapshot>[];
-  CommentSuggestionSession Function(CommentAssistanceRequest, CommentAssistanceResult)? createSuggestionSession;
+  void Function(CommentAssistanceRequest, CommentAssistanceResult)? continueInChat;
+  Future<CommentSuggestionUseResult> Function(CommentAssistanceRequest, CommentAssistanceResult)? useSuggestion;
+  VoidCallback? resumeInChat, cancelUse;
   List<CommentSuggestionAccessAction> accessActions = [];
   Future<ProjectCommentAssistanceCache> Function()? openCache;
   final requests = <Map<String, dynamic>>[];
@@ -130,7 +131,7 @@ void main() {
     document: document,
     threadId: 'thread-1',
     messageId: 'thread-1-root',
-    canLocate: true,
+    canLocate: locationAvailable,
     outputLanguage: language,
     project: CommentAssistanceProjectSnapshot(
       tempo: 120,
@@ -172,7 +173,8 @@ void main() {
     language = 'en';
     musicDigest = 'current-music';
     clips = [];
-    createSuggestionSession = null;
+    continueInChat = null; useSuggestion = null; resumeInChat = cancelUse = null;
+    locationAvailable = true;
     accessActions = [];
     openCache = null;
     requests.clear();
@@ -231,7 +233,9 @@ void main() {
                         document.threads.first.messages.first.originalText,
                     location: 'Drums · 0:04.500',
                     cachedResult: cached,
-                    createSuggestionSession: createSuggestionSession,
+                    onContinueInChat: continueInChat,
+                    onUseSuggestion: useSuggestion, onResumeInChat: resumeInChat,
+                    onCancelUse: cancelUse,
                     suggestionAccessActions: accessActions,
                     openCache: openCache,
                     onClose: () => setState(() {
@@ -456,6 +460,38 @@ void main() {
     expect(find.text('Location unavailable · Drums · 0:04.500'), findsOneWidget);
     expect(requests.last['current_context']['target']['kind'], 'unavailable');
     expect(requests.last['source']['creation_context']['timeUs'], 4500000);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('retry after a moved comment rejection sends fresh current state', (tester) async {
+    final raw = jsonDecode(jsonEncode(document.toJson())) as Map<String, dynamic>;
+    ((raw['threads'] as List).first as Map)['locationAnchor'] =
+        TimelineCommentAnchor(timeUs: 9000000, laneRef: 'lane-1').toJson();
+    document = ProjectCommentsDocument.fromJson(raw);
+    service.close();
+    network((request) => requests.length <= 2
+        ? http.Response('{"error":{"code":"invalid_request"}}', 400)
+        : success(request));
+    await tester.pumpWidget(host());
+    await wait(tester, () => find.text('Try again').evaluate().isNotEmpty);
+    expect(find.text('This comment is unavailable for AI assistance.'), findsOneWidget);
+    expect(requests, hasLength(1));
+    await tester.ensureVisible(find.text('Try again'));
+    await tester.tap(find.text('Try again'));
+    await wait(tester, () => requests.length == 2 && find.text('Try again').evaluate().isNotEmpty);
+    expect(accepted, isEmpty);
+
+    // Another explicit retry succeeds once the backend accepts moved attachments.
+    await tester.ensureVisible(find.text('Try again'));
+    await tester.tap(find.text('Try again'));
+    await wait(tester, () => accepted.isNotEmpty);
+    expect(requests, hasLength(3));
+    expect(requests.map((r) => r['request_id']).toSet(), hasLength(3));
+    for (final request in requests) {
+      expect(request['source']['anchor']['timeUs'], 9000000);
+      expect(request['current_context']['target']['timeUs'], 9000000);
+      expect(request['source']['creation_context']['timeUs'], 4500000);
+    }
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -1017,94 +1053,160 @@ void main() {
       },
     );
   }
-  testWidgets('Use previews before Apply, remains private after its own changes, and Undo is explicit', (tester) async {
-    var preparations = 0, executions = 0, undos = 0;
-    final token = Object();
-    late CommentSuggestionSession session;
-    createSuggestionSession = (request, answer) => session = CommentSuggestionSession(
-      auth: auth, intent: CommentSuggestionIntent(request, answer),
-      isCurrent: (applying) => opening && (applying || request.sourceFingerprint == capture().sourceFingerprint),
-      unavailableReason: () => null, isPreparedCurrent: (_) => true,
-      prepare: (_, operation) async { preparations++; return {
-        'schema_version': 'ai_v3_handoff_prototype_1', 'decision': 'execute_now',
-        'prepared_bundle': {'execution_policy': 'auto_apply', 'state_digest': 'state-1',
-          'preview': 'Lower Drums by 2 dB', 'actions': [{'type': 'v3_mix_actions', 'data': {}}]},
-      }; },
-      execute: (_, operation) async { executions++; musicDigest = 'applied-music';
-        return CommentSuggestionExecutionResult(CommentSuggestionOutcome.applied, 'Applied.', undoToken: token); },
-      canUndo: (_) => undos == 0, undo: (_) async { undos++; });
-    final before = Directory(directory.path).listSync().whereType<File>().toList();
-    final bytes = {for (final file in before) file.path: file.readAsBytesSync()};
-    await tester.pumpWidget(host()); await wait(tester, () => accepted.length == 1);
-    await tester.ensureVisible(find.byKey(const Key('comment_suggestion_use')));
-    await tester.tap(find.byKey(const Key('comment_suggestion_use'))); await tester.pumpAndSettle();
-    expect(preparations, 1); expect(executions, 0);
-    expect(find.byKey(const Key('comment_suggestion_preview')), findsOneWidget);
-    await screenshot(tester, 'phone-suggestion-preview');
-    await tester.ensureVisible(find.byKey(const Key('comment_suggestion_apply')));
-    await tester.tap(find.byKey(const Key('comment_suggestion_apply'))); await tester.pumpAndSettle();
-    expect(executions, 1); expect(requests, hasLength(1));
-    expect(find.text('Applied.'), findsOneWidget);
-    await screenshot(tester, 'suggestion-applied');
-    expect(find.text('The comment or project changed. Ask AI again.'), findsNothing);
-    await tester.ensureVisible(find.byKey(const Key('comment_suggestion_undo')));
-    await tester.tap(find.byKey(const Key('comment_suggestion_undo'))); await tester.pumpAndSettle();
-    expect(undos, 1); expect(session.lastOutcome, CommentSuggestionOutcome.undone);
-    await screenshot(tester, 'suggestion-undone');
+  testWidgets('Use suggestion finishes an action in place and keeps the completion after music changes', (tester) async {
+    var continued = 0, uses = 0;
+    continueInChat = (_, __) { continued++; };
+    useSuggestion = (request, answer) async {
+      uses++;
+      musicDigest = 'after-verified-action';
+      final raw = jsonDecode(jsonEncode(document.toJson())) as Map<String, dynamic>;
+      ((raw['threads'] as List).first as Map)['locationAnchor'] =
+          {'type': 'timeline', 'timeUs': 9000000, 'laneRef': 'lane-1'};
+      document = ProjectCommentsDocument.fromJson(raw);
+      return const CommentSuggestionUseResult(applied: true,
+        message: 'Lowered the commented track by 2 dB.', inChat: true);
+    };
+    await tester.pumpWidget(host());
+    await wait(tester, () => accepted.length == 1);
+    expect(find.byKey(const Key('comment_suggestion_continue_chat')), findsNothing);
+    final use = find.byKey(const Key('comment_suggestion_use'));
+    await tester.ensureVisible(use); await tester.tap(use); await tester.pumpAndSettle();
+    expect(uses, 1); expect(continued, 0);
+    expect(find.text('Lowered the commented track by 2 dB.'), findsOneWidget);
+    expect(find.byKey(const Key('comment_suggestion_use')), findsNothing);
+    expect(find.byKey(const Key('comment_suggestion_continue_chat')), findsNothing);
     expect(comments.composer.text, 'PRIVATE ROOT DRAFT');
-    expect(comments.replyComposer.text, 'PRIVATE REPLY DRAFT');
-    for (final entry in bytes.entries) { expect(File(entry.key).readAsBytesSync(), entry.value); }
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('Viewer alternatives do not prepare changes and fit a narrow localized view', (tester) async {
-    var copies = 0, requestsForEdit = 0, preparations = 0;
-    createSuggestionSession = (request, answer) => CommentSuggestionSession(auth: auth,
-      intent: CommentSuggestionIntent(request, answer), isCurrent: (_) => true,
-      unavailableReason: () => 'Editing is unavailable for this project.',
-      isPreparedCurrent: (_) => false, prepare: (_, operation) async { preparations++; return {}; },
-      execute: (_, operation) async => const CommentSuggestionExecutionResult(CommentSuggestionOutcome.failed, ''),
-      canUndo: (_) => false, undo: (_) async {});
-    accessActions = [CommentSuggestionAccessAction('Request edit access', Icons.edit_outlined, () { requestsForEdit++; }),
-      CommentSuggestionAccessAction('Save a copy', Icons.copy_rounded, () { copies++; })];
-    await tester.pumpWidget(host(width: 360, scale: 1.5, locale: const Locale('ko')));
+  testWidgets('a non-action result offers Continue and resumes without resubmitting the suggestion', (tester) async {
+    var forwarded = 0, resumed = 0, uses = 0;
+    continueInChat = (_, __) { forwarded++; };
+    resumeInChat = () { resumed++; };
+    useSuggestion = (_, __) async {
+      uses++;
+      return const CommentSuggestionUseResult(applied: false,
+        message: 'Which track should I change?', inChat: true);
+    };
+    await tester.pumpWidget(host(width: 320, scale: 2, locale: const Locale('ko')));
+    await wait(tester, () => accepted.length == 1);
+    final use = find.byKey(const Key('comment_suggestion_use'));
+    await tester.ensureVisible(use); await tester.tap(use); await tester.pumpAndSettle();
+    expect(find.text('Which track should I change?'), findsOneWidget);
+    expect(find.byKey(const Key('comment_suggestion_use')), findsNothing);
+    final next = find.byKey(const Key('comment_suggestion_continue_chat'));
+    await tester.ensureVisible(next); await tester.tap(next);
+    expect(uses, 1); expect(resumed, 1); expect(forwarded, 0);
+    expect(requests, hasLength(1));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('an unavailable attachment goes to chat instead of directly applying', (tester) async {
+    var uses = 0, continued = 0;
+    locationAvailable = false;
+    continueInChat = (_, __) { continued++; };
+    useSuggestion = (_, __) async {
+      uses++;
+      return const CommentSuggestionUseResult(applied: true, message: 'Must not run');
+    };
+    await tester.pumpWidget(host());
     await wait(tester, () => accepted.length == 1);
     expect(find.byKey(const Key('comment_suggestion_use')), findsNothing);
-    await tester.ensureVisible(find.byKey(const Key('comment_suggestion_Save a copy')));
-    await tester.tap(find.byKey(const Key('comment_suggestion_Save a copy')));
-    await tester.ensureVisible(find.byKey(const Key('comment_suggestion_Request edit access')));
-    await tester.tap(find.byKey(const Key('comment_suggestion_Request edit access')));
-    expect(copies, 1); expect(requestsForEdit, 1); expect(preparations, 0);
-    expect(tester.takeException(), isNull);
-    await screenshot(tester, 'narrow-korean-suggestion-viewer');
+    final next = find.byKey(const Key('comment_suggestion_continue_chat'));
+    await tester.ensureVisible(next); await tester.tap(next);
+    expect(uses, 0); expect(continued, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('closing an in-progress Use cancels it and ignores its late result', (tester) async {
+    final held = Completer<CommentSuggestionUseResult>();
+    var cancelled = 0, uses = 0;
+    continueInChat = (_, __) {};
+    cancelUse = () { cancelled++; };
+    useSuggestion = (_, __) { uses++; return held.future; };
+    await tester.pumpWidget(host());
+    await wait(tester, () => accepted.length == 1);
+    final use = find.byKey(const Key('comment_suggestion_use'));
+    await tester.ensureVisible(use); await tester.tap(use); await tester.pump();
+    expect(uses, 1);
+    await tester.tap(find.byTooltip('Back to comments')); await tester.pump();
+    expect(cancelled, 1);
+    held.complete(const CommentSuggestionUseResult(applied: false, message: 'Late reply', inChat: true));
+    await tester.pumpAndSettle();
+    expect(find.text('Late reply'), findsNothing);
+    expect(find.byType(ProjectCommentAssistanceView), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('editing the source during Use cancels it instead of applying stale advice', (tester) async {
+    final held = Completer<CommentSuggestionUseResult>();
+    var cancelled = 0;
+    continueInChat = (_, __) {};
+    cancelUse = () { cancelled++; };
+    useSuggestion = (_, __) => held.future;
+    await tester.pumpWidget(host());
+    await wait(tester, () => accepted.length == 1);
+    final use = find.byKey(const Key('comment_suggestion_use'));
+    await tester.ensureVisible(use); await tester.tap(use); await tester.pump();
+    final raw = jsonDecode(jsonEncode(document.toJson())) as Map<String, dynamic>;
+    final message = (((raw['threads'] as List).first as Map)['messages'] as List).first as Map;
+    message['originalText'] = 'Changed request';
+    message['version'] = 1;
+    document = ProjectCommentsDocument.fromJson(raw);
+    await tester.pumpWidget(host()); await tester.pump();
+    expect(cancelled, 1);
+    held.complete(const CommentSuggestionUseResult(applied: false, message: 'Cancelled'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ProjectCommentAssistanceView), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('Continue forwards the chosen source and advice without changing comments', (tester) async {
+    CommentAssistanceRequest? forwarded;
+    CommentAssistanceResult? advice;
+    continueInChat = (request, answer) { forwarded = request; advice = answer; };
+    await tester.pumpWidget(host());
+    await wait(tester, () => accepted.length == 1);
+    await tester.ensureVisible(find.byKey(const Key('comment_suggestion_continue_chat')));
+    await tester.tap(find.byKey(const Key('comment_suggestion_continue_chat')));
+    expect(forwarded!.sourceFingerprint, capture().sourceFingerprint);
+    expect(advice!.text, accepted.single.text);
+    expect(comments.enabled, isTrue);
+    expect(comments.composer.text, 'PRIVATE ROOT DRAFT');
+    expect(comments.replyComposer.text, 'PRIVATE REPLY DRAFT');
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
   for (final layout in [(320.0, 2.0, const Locale('ja')), (1100.0, 1.0, const Locale('ko'))]) {
-    testWidgets('suggestion preview fits ${layout.$1} ${layout.$3} scale ${layout.$2}', (tester) async {
-      createSuggestionSession = (request, answer) => CommentSuggestionSession(auth: auth,
-        intent: CommentSuggestionIntent(request, answer), isCurrent: (_) => true,
-        unavailableReason: () => null, isPreparedCurrent: (_) => true,
-        prepare: (_, operation) async => {'schema_version': 'ai_v3_handoff_prototype_1', 'decision': 'execute_now',
-          'prepared_bundle': {'execution_policy': 'auto_apply', 'state_digest': 'state-1',
-            'preview': List.filled(12, 'Drums · 드럼 · ドラム · Lower by 2 dB').join('\n'),
-            'actions': [{'type': 'v3_mix_actions', 'data': {}}]}},
-        execute: (_, operation) async => const CommentSuggestionExecutionResult(CommentSuggestionOutcome.applied, 'Applied.'),
-        canUndo: (_) => false, undo: (_) async {});
+    testWidgets('Continue fits ${layout.$1} ${layout.$3} text scale ${layout.$2}', (tester) async {
+      var continued = 0;
+      continueInChat = (_, __) { continued++; };
       await tester.pumpWidget(host(width: layout.$1, scale: layout.$2, locale: layout.$3));
       await wait(tester, () => accepted.length == 1);
-      await tester.ensureVisible(find.byKey(const Key('comment_suggestion_use')));
-      await tester.tap(find.byKey(const Key('comment_suggestion_use'))); await tester.pumpAndSettle();
-      await tester.ensureVisible(find.byKey(const Key('comment_suggestion_apply')));
-      await tester.pumpAndSettle();
-      expect(find.byKey(const Key('comment_suggestion_apply')).hitTestable(), findsOneWidget);
+      final action = find.byKey(const Key('comment_suggestion_continue_chat'));
+      await tester.ensureVisible(action);
+      expect(action.hitTestable(), findsOneWidget);
+      await tester.tap(action);
+      expect(continued, 1);
       expect(tester.takeException(), isNull);
-      await screenshot(tester, 'suggestion-preview-${layout.$1}-${layout.$3}');
-      await tester.ensureVisible(find.byKey(const Key('comment_suggestion_cancel')));
-      await tester.tap(find.byKey(const Key('comment_suggestion_cancel'))); await tester.pumpAndSettle();
-      expect(find.byKey(const Key('comment_suggestion_use')), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
     });
   }
 
+  testWidgets('Viewer alternatives replace Continue in a narrow localized view', (tester) async {
+    var copies = 0, requestsForEdit = 0, continued = 0;
+    continueInChat = (_, __) { continued++; };
+    accessActions = [CommentSuggestionAccessAction('Request edit access', Icons.edit_outlined, () { requestsForEdit++; }),
+      CommentSuggestionAccessAction('Save a copy', Icons.copy_rounded, () { copies++; })];
+    await tester.pumpWidget(host(width: 360, scale: 1.5, locale: const Locale('ko')));
+    await wait(tester, () => accepted.length == 1);
+    expect(find.byKey(const Key('comment_suggestion_continue_chat')), findsNothing);
+    await tester.ensureVisible(find.byKey(const Key('comment_suggestion_Save a copy')));
+    await tester.tap(find.byKey(const Key('comment_suggestion_Save a copy')));
+    await tester.ensureVisible(find.byKey(const Key('comment_suggestion_Request edit access')));
+    await tester.tap(find.byKey(const Key('comment_suggestion_Request edit access')));
+    expect(copies, 1); expect(requestsForEdit, 1); expect(continued, 0);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 }

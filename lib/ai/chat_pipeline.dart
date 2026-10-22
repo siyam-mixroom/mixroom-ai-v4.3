@@ -452,25 +452,6 @@ class ChatPipeline {
   AiV3PreparedBundle? _pendingAiV3Bundle;
   String? _pendingAiV3PlanId;
   final Map<int, String> _roleOverrides = {};
-  bool _privateV3 = false;
-
-  /// Reuse preparation machinery without sharing chat history or pending plans.
-  /// The caller owns the planner's account-bound request lifetime.
-  ChatPipeline forkPrivateV3({required AiV3Planner planner}) {
-    return ChatPipeline(
-      llm: llm,
-      projectBuilder: projectBuilder,
-      mixModel: mixModel,
-      magnitudePredictor: magnitudePredictor,
-      aiV3Planner: planner,
-      aiV3ContextProfile: aiV3ContextProfile,
-      aiV3Preparer: _aiV3Preparer,
-      aiV3MixMaterializer: _aiV3MixMaterializer,
-      aiV3ClipTempoDetector: _aiV3ClipTempoDetector,
-      aiV3ClipBoundaryAnalyzer: _aiV3ClipBoundaryAnalyzer,
-      exposeAiV3TechnicalDetails: false,
-    ).._privateV3 = true;
-  }
 
   ChatPipeline({
     required this.llm,
@@ -633,9 +614,6 @@ class ChatPipeline {
     void Function()? requireCurrent,
   }) async {
     final userText = text.trim();
-    if (_privateV3 && (aiV3Planner == null || aiFeature != 'ai_chat')) {
-      throw const AiV3PlannerException('v3_planner_not_configured');
-    }
     if (userText.isEmpty) {
       return const ChatPipelineResult.message(
         "Let me know what you would like to change, and I'll do my best to help.",
@@ -679,12 +657,10 @@ class ChatPipeline {
       int projectStatsMs = 0;
       int mixModelHeuristicMs = 0;
       int? mixModelOnnxMs;
-      if (!_privateV3) {
-        aiDebugLog(
-          'pipeline',
-          'start text="$userText" autoApplyProposals=$autoApplyProposals selectedRow=$selectedRowIndex primaryClip=$primarySelectedClipIndex clips=${selectedClipIndices.length}',
-        );
-      }
+      aiDebugLog(
+        'pipeline',
+        'start text="$userText" autoApplyProposals=$autoApplyProposals selectedRow=$selectedRowIndex primaryClip=$primarySelectedClipIndex clips=${selectedClipIndices.length}',
+      );
       // 1) Build project snapshot (local)
       final projectBuildStopwatch = Stopwatch()..start();
       final projectBuildMetrics = ProjectStateBuildMetrics();
@@ -1313,6 +1289,11 @@ class ChatPipeline {
     }
   }
 
+  void clearPendingAiV3Plan() {
+    _pendingAiV3Bundle = null;
+    _pendingAiV3PlanId = null;
+  }
+
   bool hasActiveAiV3PendingPlan([String planId = '']) {
     if (_pendingAiV3Bundle == null || _pendingAiV3PlanId == null) return false;
     return planId.trim().isEmpty || planId.trim() == _pendingAiV3PlanId;
@@ -1446,9 +1427,7 @@ class ChatPipeline {
         pendingPlan: pending?.plan.toJson(),
         requestMode: isModification ? 'modify_pending_plan' : 'new_request',
         modificationRequest: isModification ? modificationRequest : null,
-        commentAssistance: _privateV3
-            ? clientContext['comment_assistance'] as Map<String, dynamic>?
-            : null,
+        commentAssistance: clientContext['comment_assistance'] as Map<String, dynamic>?,
       );
     } on AiV3ContextException catch (error) {
       _pendingAiV3Bundle = null;

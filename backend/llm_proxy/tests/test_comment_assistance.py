@@ -182,6 +182,52 @@ class CommentAssistanceTests(unittest.TestCase):
             self.assertIn(text, upstream["messages"][0]["content"])
             self.assertNotIn("tools", upstream)
 
+    def test_suggestions_follow_selected_text_despite_conflicting_locale_and_root(self):
+        for text in ("드럼을 줄여 주세요", "ドラムを小さくして", "Lower the drums", "Baissez la batterie"):
+            body = request()
+            body["output_language"] = "ja"
+            body["source"]["original_language"] = "ja"
+            body["source"]["text"] = text
+            body["source"]["root"] = {
+                "message_id": "other-root", "message_version": 0,
+                "text": "日本語の元コメント", "original_language": "ja", "deleted": False,
+            }
+            self.assertEqual(self.call(body)[0], 200)
+            upstream = self.provider.calls[-1]["request_body"]
+            self.assertIn("language of source.text, the selected comment", upstream["instructions"])
+            self.assertIn("not original_language", upstream["instructions"])
+            self.assertIn("output_language, the root comment, or the app locale", upstream["instructions"])
+            self.assertIn(text, upstream["messages"][0]["content"])
+            self.assertNotIn("requested output_language", upstream["instructions"])
+
+    def test_moved_attachment_keeps_original_creation_context(self):
+        for originally_clip in (False, True):
+            for kind in ("timeline", "audio", "midi", "unavailable"):
+                with self.subTest(originally_clip=originally_clip, kind=kind):
+                    body = request()
+                    if originally_clip:
+                        body["source"]["creation_context"]["clipRef"] = "old-clip"
+                    historical = copy.deepcopy(body["source"]["creation_context"])
+                    if kind in {"timeline", "unavailable"}:
+                        anchor = {"type": "timeline", "timeUs": 9000000, "laneRef": "new-lane"}
+                        target = {"kind": "timeline", "timeUs": 9000000, "laneRef": "new-lane"}
+                    else:
+                        anchor = {"type": "clip", "clipRef": "new-clip", "sourcePosition": {
+                            "unit": "beats" if kind == "midi" else "microseconds",
+                            "value": 2.5 if kind == "midi" else 1250000}}
+                        target = {"kind": "clip", "timeUs": 1250000,
+                                  "clipRef": "new-clip", "laneRef": "new-lane"}
+                    if kind == "unavailable":
+                        target = {"kind": "unavailable"}
+                        body["current_context"]["facts"] = {}
+                    body["source"]["anchor"] = anchor
+                    body["current_context"]["target"] = target
+                    self.assertEqual(self.call(body)[0], 200)
+                    content = json.loads(self.provider.calls[-1]["request_body"]["messages"][0]["content"])
+                    self.assertEqual(content["source"]["creation_context"], historical)
+                    self.assertEqual(content["source"]["anchor"], anchor)
+                    self.assertEqual(content["current_context"]["target"], target)
+
     def test_gain_slider_has_explicit_units_and_legacy_requests_remain_valid(self):
         base = request()
         base['source']['anchor'] = {'type': 'clip', 'clipRef': 'audio',

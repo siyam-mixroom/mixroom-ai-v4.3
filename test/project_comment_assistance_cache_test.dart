@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mixroom/helpers/auth_service.dart';
 import 'package:mixroom/helpers/authenticated_cloud_download.dart';
@@ -9,6 +10,7 @@ import 'package:mixroom/helpers/project_comment_assistance_cache.dart';
 import 'package:mixroom/helpers/project_comment_assistance_service.dart';
 import 'package:mixroom/helpers/project_comments_cloud_store.dart';
 import 'package:mixroom/helpers/project_comments_service.dart';
+import 'package:mixroom/helpers/project_comments_store.dart';
 import 'package:mixroom/helpers/project_file_operations.dart';
 import 'package:mixroom/models/cloud_project_comments.dart';
 import 'package:mixroom/models/project_comment_assistance.dart';
@@ -116,6 +118,46 @@ void main() {
     expect(restored.result!.sourceFingerprint, nextOpening.sourceFingerprint);
     expect(restored.result!.text, answer(first).text);
     expect(restored.result!.promptLimit, isNull);
+  });
+
+  test('locale-based cached advice is stale until regenerated with source language', () async {
+    final r = request();
+    expect(await cache.save(r, answer(r), auth), isTrue);
+    final legacy = r.toJson()..remove('request_id');
+    final current = legacy['current_context'] as Map;
+    current.remove('musicDigest');
+    (current['facts'] as Map).remove('musicHasUnsavedChanges');
+    Object? canonical(Object? value) => value is Map
+        ? {
+            for (final key in value.keys.cast<String>().toList()..sort())
+              key: canonical(value[key]),
+          }
+        : value is List
+        ? value.map(canonical).toList()
+        : value;
+    final legacyFingerprint = sha256
+        .convert(utf8.encode(jsonEncode(canonical(legacy))))
+        .toString();
+    await const ProjectCommentsStore().update(cache.directory, (state) {
+      final entries = (state!.device['entries'] as List)
+          .map(
+            (entry) => <String, Object?>{
+              ...Map<String, Object?>.from(entry as Map),
+              'fingerprint': legacyFingerprint,
+            },
+          )
+          .toList();
+      return ProjectCommentsState(
+        document: state.document,
+        device: {...state.device, 'entries': entries},
+      );
+    });
+    expect((await lookup(r)).status, CommentAssistanceCacheStatus.stale);
+    final regenerated = request();
+    expect(await cache.save(regenerated, answer(regenerated), auth), isTrue);
+    final restored = await lookup(regenerated, local());
+    expect(restored.status, CommentAssistanceCacheStatus.hit);
+    expect(restored.result!.text, answer(regenerated).text);
   });
 
   test('immediate reopening waits for an accepted save instead of reporting a cache miss', () async {

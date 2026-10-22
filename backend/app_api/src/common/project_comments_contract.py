@@ -122,10 +122,12 @@ def operation_request(payload):
         optional = {"original_language", "created_at_utc"}
         if operation == "create_thread":
             required |= {"anchor", "creation_context"}
-    elif operation in {"set_resolved", "delete_thread"}:
+    elif operation in {"set_resolved", "delete_thread", "move_thread"}:
         required |= {"expected_thread_version"}
         if operation == "set_resolved":
             required |= {"resolved"}
+        elif operation == "move_thread":
+            required |= {"location_anchor"}
     elif operation in {"edit_message", "delete_message"}:
         required |= {"message_id", "expected_message_version"}
         if operation == "edit_message":
@@ -146,10 +148,12 @@ def operation_request(payload):
         uuid(payload[key], key)
     if operation in {"import_thread", "import_reply"}:
         return _import_request(payload)
-    if operation in {"set_resolved", "delete_thread"}:
+    if operation in {"set_resolved", "delete_thread", "move_thread"}:
         integer(payload["expected_thread_version"], 1)
         if operation == "set_resolved" and not isinstance(payload["resolved"], bool):
             invalid("Comment resolution must be true or false.")
+        if operation == "move_thread":
+            _anchor(payload["location_anchor"])
         return json.loads(encoded(payload))
     uuid(payload["message_id"], "message_id")
     if operation in {"edit_message", "delete_message"}:
@@ -180,8 +184,8 @@ def operation_request(payload):
     return _detached_request(payload, date)
 
 
-def _anchor_context(anchor, context):
-    if not isinstance(anchor, dict) or not isinstance(context, dict):
+def _anchor(anchor):
+    if not isinstance(anchor, dict):
         invalid()
     if anchor.get("type") == "timeline":
         integer(anchor.get("timeUs"))
@@ -200,6 +204,12 @@ def _anchor_context(anchor, context):
             invalid("Invalid clip source unit.")
     else:
         invalid("Invalid comment anchor.")
+
+
+def _anchor_context(anchor, context):
+    _anchor(anchor)
+    if not isinstance(context, dict):
+        invalid()
     integer(context.get("timeUs"))
     number(context.get("tempo"), positive=True)
     integer(context.get("meterNumerator"), 1)
@@ -261,7 +271,7 @@ def _import_request(payload):
         _anchor_context(result["anchor"], result["creation_context"])
         thread = result["historical_thread"]
         optional = {"resolvedBy", "resolvedAtUtc", "deletedAtUtc", "originDocumentId", "originThreadId", "originMemberRef",
-                    "locationUnavailable"}
+                    "locationUnavailable", "locationAnchor"}
         if (not isinstance(thread, dict) or "status" not in thread or set(thread) - optional - {"status"}
                 or not isinstance(thread["status"], str) or thread["status"] not in {"open", "resolved"}
                 or (thread["status"] == "resolved") != ("resolvedBy" in thread)
@@ -269,6 +279,8 @@ def _import_request(payload):
             invalid("Invalid historical thread state.")
         if "locationUnavailable" in thread and not isinstance(thread["locationUnavailable"], bool):
             invalid("Invalid historical location availability.")
+        if "locationAnchor" in thread:
+            _anchor(thread["locationAnchor"])
         for key in ("resolvedBy", "originDocumentId", "originThreadId", "originMemberRef"):
             if key in thread:
                 identifier(thread[key], key)
