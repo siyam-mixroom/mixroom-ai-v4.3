@@ -2846,6 +2846,222 @@ void main() {
     },
   );
 
+  for (final platform in [
+    TargetPlatform.iOS,
+    TargetPlatform.android,
+    TargetPlatform.macOS,
+    TargetPlatform.windows,
+    TargetPlatform.linux,
+  ]) {
+    final desktop =
+        platform != TargetPlatform.iOS && platform != TargetPlatform.android;
+  testWidgets(
+    'group clip edge scroll preserves offsets and stops away from edge on $platform',
+    (tester) async {
+      _setTestTargetPlatform(platform);
+      try {
+        final first = await _buildClip(row: 1, rowId: 2);
+        final second = await _buildClip(row: 2, rowId: 3, engineClipId: 2);
+        second.offset = 500;
+        final clock = ValueNotifier(Duration.zero);
+        final moves = <int, (double, int)>{};
+        await tester.pumpWidget(
+          _buildHarness(
+            clips: [first, second],
+            rowsOverride: _namedTrackRows(12),
+            selectedClipIndex: 0,
+            selectedClipIndices: [0, 1],
+            transportClockListenable: clock,
+            onScrubRequested: (ms) {
+              clock.value = Duration(microseconds: (ms * 1000).round());
+            },
+            onMoveClipCommit: (index, ms, row) async {
+              moves[index] = (ms, row);
+            },
+          ),
+        );
+        await tester.pumpAndSettle();
+        final timeline = tester.getRect(find.byType(AudioCanvasTimeline));
+        final press = desktop
+            ? timeline.topLeft +
+                  const Offset(_kHeaderWidth + 100, _kRulerHeight + 120)
+            : _clipCenter(tester, row: 1);
+        final originalScroll =
+            ((_timelineForegroundPainter(tester) as dynamic).scrollOffsetMs
+                as double);
+        final gesture = await tester.startGesture(
+          press,
+          kind: desktop ? PointerDeviceKind.mouse : PointerDeviceKind.touch,
+        );
+        await tester.pump();
+        await gesture.moveBy(const Offset(30, 0));
+        await tester.pump();
+        await gesture.moveTo(Offset(timeline.right - 4, press.dy));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+        final scrolled =
+            ((_timelineForegroundPainter(tester) as dynamic).scrollOffsetMs
+                as double);
+        expect(scrolled, greaterThan(originalScroll));
+        final away = Offset(timeline.center.dx, press.dy);
+        await gesture.moveTo(away);
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+        expect(
+          ((_timelineForegroundPainter(tester) as dynamic).scrollOffsetMs
+              as double),
+          scrolled,
+          reason:
+              'Moving away from an edge must stop stationary-finger scrolling.',
+        );
+        await gesture.up();
+        await tester.pumpAndSettle();
+        expect(moves.keys.toSet(), {0, 1});
+        expect(moves[1]!.$1 - moves[0]!.$1, 500);
+        expect(moves[0]!.$2, 1);
+        expect(moves[1]!.$2, 2);
+        final rawDelta =
+            (away.dx - press.dx) / _kInitialPixelsPerMs +
+            scrolled -
+            originalScroll;
+        expect(moves[0]!.$1, closeTo(rawDelta, desktop ? 251 : 126));
+      } finally {
+        _setTestTargetPlatform(null);
+      }
+    },
+  );
+
+    for (final direction in ['right', 'left', 'down', 'up']) {
+      for (final cancel in direction == 'right' ? [false, true] : [false]) {
+        testWidgets(
+          'selected clip edge scrolls $direction on $platform cancel=$cancel',
+          (tester) async {
+            _setTestTargetPlatform(platform);
+            try {
+              final backwards = direction == 'left' || direction == 'up';
+              final horizontal = direction == 'left' || direction == 'right';
+              final row = direction == 'up' ? 8 : 1;
+              final clip = await _buildClip(row: row, rowId: row + 1);
+              if (direction == 'left') clip.offset = 8000;
+              final clock = ValueNotifier(
+                direction == 'left'
+                    ? const Duration(seconds: 12)
+                    : Duration.zero,
+              );
+              final controller = AudioCanvasTimelineController();
+              final moves = <(double, int)>[];
+              await tester.pumpWidget(
+                _buildHarness(
+                  clips: [clip],
+                  controller: controller,
+                  rowsOverride: _namedTrackRows(12),
+                  transportClockListenable: clock,
+                  onScrubRequested: (ms) {
+                    clock.value = Duration(microseconds: (ms * 1000).round());
+                  },
+                  onMoveClipCommit: (_, ms, row) async {
+                    moves.add((ms, row));
+                  },
+                ),
+              );
+              await tester.pumpAndSettle();
+              final vertical = _timelineVerticalScrollController(tester);
+              if (direction == 'up') vertical.jumpTo(480);
+              if (direction == 'left') {
+                controller.panByMs(8000);
+              }
+              await tester.pumpAndSettle();
+              final initialHorizontal =
+                  ((_timelineForegroundPainter(
+                        tester,
+                      ) as dynamic).scrollOffsetMs
+                      as double);
+              final initialVertical = vertical.offset;
+              final timeline = tester.getRect(find.byType(AudioCanvasTimeline));
+              final press =
+                  timeline.topLeft +
+                  Offset(
+                    _kHeaderWidth +
+                        (clip.offset - initialHorizontal) *
+                            _kInitialPixelsPerMs +
+                        100,
+                    _kRulerHeight + row * 80 + 40 - initialVertical,
+                  );
+              await tester.tapAt(press);
+              await tester.pumpAndSettle();
+              await tester.pump(const Duration(milliseconds: 400));
+              final pickup = press;
+              final gesture = await tester.startGesture(
+                pickup,
+                kind: desktop ? PointerDeviceKind.mouse : PointerDeviceKind.touch,
+              );
+              await gesture.moveBy(const Offset(25, 0));
+              await tester.pump();
+              final edge = switch (direction) {
+                'right' => Offset(timeline.right - 4, press.dy),
+                'left' => Offset(timeline.left + _kHeaderWidth + 4, press.dy),
+                'down' => Offset(press.dx, timeline.bottom - (desktop ? 4 : 72)),
+                _ => Offset(press.dx, timeline.top + _kRulerHeight + 4),
+              };
+              await gesture.moveTo(edge);
+              await tester.pump();
+              // A stationary pointer must keep moving through the project.
+              await tester.pump(const Duration(seconds: 1));
+              final scrolled =
+                  ((_timelineForegroundPainter(
+                        tester,
+                      ) as dynamic).scrollOffsetMs
+                      as double);
+              expect(
+                horizontal ? scrolled : vertical.offset,
+                backwards
+                    ? lessThan(horizontal ? initialHorizontal : initialVertical)
+                    : greaterThan(
+                        horizontal ? initialHorizontal : initialVertical,
+                      ),
+              );
+              if (cancel) {
+                await gesture.cancel();
+              } else {
+                await gesture.up();
+              }
+              await tester.pumpAndSettle();
+              expect(moves, hasLength(cancel ? 0 : 1));
+              if (!cancel && horizontal) {
+                final raw =
+                    clip.offset +
+                    (edge.dx - pickup.dx) / _kInitialPixelsPerMs +
+                    scrolled -
+                    initialHorizontal;
+                expect(moves.single.$1, closeTo(raw, desktop ? 251 : 126));
+              } else if (!cancel) {
+                expect(
+                  moves.single.$2,
+                  backwards ? lessThan(row) : greaterThan(row),
+                );
+              }
+              final stoppedHorizontal =
+                  ((_timelineForegroundPainter(
+                        tester,
+                      ) as dynamic).scrollOffsetMs
+                      as double);
+              final stoppedVertical = vertical.offset;
+              await tester.pump(const Duration(seconds: 1));
+              expect(
+                ((_timelineForegroundPainter(tester) as dynamic).scrollOffsetMs
+                    as double),
+                stoppedHorizontal,
+              );
+              expect(vertical.offset, stoppedVertical);
+            } finally {
+              _setTestTargetPlatform(null);
+            }
+          },
+        );
+      }
+    }
+  }
+
   for (final direction in ['right', 'left', 'down', 'up']) {
     testWidgets(
       'mobile marquee auto-scrolls $direction with a stationary finger',

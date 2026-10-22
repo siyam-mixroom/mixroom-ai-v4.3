@@ -1794,6 +1794,91 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   String _interactionMode = '';
 
   // Drag state
+  Timer? _clipDragScrollTimer;
+  Offset? _clipDragPointer;
+  double? _clipDragStartScrollMs;
+
+  void _stopClipDragScroll({bool scrub = false}) {
+    if (scrub &&
+        _clipDragStartScrollMs != null &&
+        _clipDragStartScrollMs != _scrollOffsetMs &&
+        !widget.isPlaying &&
+        !widget.isRecording) {
+      widget.onScrubRequested(
+        _scrollOffsetMs + _getPlayheadPx(context) / _pixelsPerMs,
+      );
+    }
+    _clipDragScrollTimer?.cancel();
+    _clipDragScrollTimer = null;
+    _clipDragPointer = null;
+    _clipDragStartScrollMs = null;
+  }
+
+  void _scrollDraggedClip() {
+    final pointer = _clipDragPointer;
+    final viewport = _globalRectForKey(_headerDragViewportKey);
+    if (!mounted ||
+        _interactionMode != 'drag' ||
+        pointer == null ||
+        viewport == null ||
+        !_allowProjectMutation()) {
+      _stopClipDragScroll();
+      return;
+    }
+    double edgeDelta(double value, double start, double end, double endZone) {
+      const startZone = 36.0;
+      if (value < start + startZone) {
+        return -12 * ((start + startZone - value) / startZone).clamp(0.0, 1.0);
+      }
+      if (value > end - endZone) {
+        return 12 * ((value - end + endZone) / endZone).clamp(0.0, 1.0);
+      }
+      return 0;
+    }
+
+    final dx = _timelineClipDragXAxisLockPressed
+        ? 0.0
+        : edgeDelta(
+            pointer.dx,
+            viewport.left + _headerWidth,
+            viewport.right,
+            36,
+          );
+    final dy = edgeDelta(
+      pointer.dy,
+      viewport.top,
+      viewport.bottom,
+      PlatformCapabilities.current.isDesktop ? 36 : 96,
+    );
+    final previousHorizontal = _scrollOffsetMs;
+    final previousVertical = _verticalScrollOffset;
+    _scrollOffsetMs += dx / _pixelsPerMs;
+    _clampScroll();
+    if (dy != 0 && _verticalScrollController.hasClients) {
+      final position = _verticalScrollController.position;
+      _verticalScrollController.jumpTo(
+        (_verticalScrollOffset + dy).clamp(
+          position.minScrollExtent,
+          position.maxScrollExtent,
+        ),
+      );
+    }
+    if (previousHorizontal == _scrollOffsetMs &&
+        previousVertical == _verticalScrollOffset) {
+      return;
+    }
+    final box = _timelineGestureKey.currentContext?.findRenderObject();
+    if (box is RenderBox) {
+      _handleDragUpdate(
+        ScaleUpdateDetails(
+          focalPoint: pointer,
+          localFocalPoint: box.globalToLocal(pointer),
+        ),
+      );
+    }
+    _publishHorizontalScrollbarState(viewportWidth: _getViewportWidth(context));
+  }
+
   int? _draggedClipIndex;
   double? _dragStartClipMs;
   int? _dragStartRow;
@@ -4764,6 +4849,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   }
 
   void _clearPendingClipTapState() {
+    _stopClipDragScroll();
     _pendingDrag = false;
     _pendingDragStartedFromSelection = false;
     _tentativeClipSelectionActive = false;
@@ -7049,6 +7135,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   void dispose() {
     _cancelHeaderHoldTimer();
     _selectionBoxScrollTimer?.cancel();
+    _stopClipDragScroll();
     _headerDragScrollTimer?.cancel();
     _headerDragImage?.dispose();
     _cancelDeadZoneHoldTimer();
@@ -12418,7 +12505,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
       }
       return playheadPx;
     }
-    if (_selectionBoxActive) return playheadPx;
+    if (_selectionBoxActive || _clipDragPointer != null) return playheadPx;
     if (_scrollOffsetMs == 0.0 && _currentPlayheadMs == 0.0) {
       _scrollOffsetMs = -(playheadPx) / _pixelsPerMs;
     }
@@ -19054,6 +19141,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   }
 
   void _onScaleEnd(ScaleEndDetails details) async {
+    _stopClipDragScroll(scrub: true);
     if (!_allowProjectMutation()) {
       if (_interactionMode == 'pan' && !PlatformCapabilities.current.isDesktop) {
         final playheadPx = _getPlayheadPx(context);
@@ -19355,6 +19443,12 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
       return;
     }
 
+    _clipDragStartScrollMs ??= _initialScrollMs ?? _scrollOffsetMs;
+    _clipDragPointer = details.focalPoint;
+    _clipDragScrollTimer ??= Timer.periodic(
+      const Duration(milliseconds: 16),
+      (_) => _scrollDraggedClip(),
+    );
     setState(() {
       final draggedClip = widget.clips[draggedIndex];
 
@@ -19364,7 +19458,12 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
       _dragXAxisLocked = xLocked;
 
       // Convert to delta in Ms
-      final deltaMs = xLocked ? 0.0 : totalDx / _pixelsPerMs;
+      final deltaMs = xLocked
+          ? 0.0
+          : totalDx / _pixelsPerMs +
+                (_clipDragStartScrollMs == null
+                    ? 0
+                    : _scrollOffsetMs - _clipDragStartScrollMs!);
       _dragDeltaMs = deltaMs;
 
       // Convert total vertical displacement to row index
