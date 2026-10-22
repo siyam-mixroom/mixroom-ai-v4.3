@@ -197,6 +197,7 @@ flutter:
     - assets/soundcloud_icon.png
     - assets/short_white.png
     - assets/short_white_splash.png
+    - ios/Runner/Assets.xcassets/LaunchBackground.imageset/background-ipad.png
     - assets/mixroom_launch_screen.webp
     - assets/mixroom_launch_screen_tablet.png
     - assets/auth/

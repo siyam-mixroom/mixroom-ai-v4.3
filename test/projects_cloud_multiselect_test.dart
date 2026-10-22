@@ -51,6 +51,271 @@ void main() {
     }
   });
 
+  testWidgets('project menus remain available during device and cloud sync', (
+    tester,
+  ) async {
+    final local = (await tester.runAsync(
+      () => ProjectManager.createNewProjectDir(name: 'Syncing project'),
+    ))!;
+    final json = await ProjectManager.readProjectJson(local);
+    json['cloudProjectId'] = 'syncing-cloud';
+    await ProjectManager.writeProjectJson(local, json);
+    final service = _FakeCloudProjectService([
+      _cloudProject(
+        'syncing-cloud',
+        ownerUserId: 'user-1',
+        localProjectId: json['projectId'] as String,
+      ),
+    ]);
+    addTearDown(service.close);
+    await _pumpProjects(tester, service);
+    ProjectManager.cloudProjectSyncInFlight.value = {'syncing-cloud'};
+    await _pumpFrames(tester, frames: 5);
+    final deviceMenu = find.byWidgetPredicate(
+      (widget) =>
+          widget is GlassMenu &&
+          widget.key is GlobalObjectKey &&
+          (widget.key! as GlobalObjectKey).value.toString().startsWith(
+            'project_actions_',
+          ),
+    );
+    expect(deviceMenu, findsOneWidget);
+    await tester.tap(deviceMenu);
+    await _pumpFrames(tester, frames: 12);
+    expect(find.text('Rename'), findsOneWidget);
+    tester.widget<GlassMenu>(deviceMenu).controller!.close();
+    await _pumpFrames(tester, frames: 12);
+    await _openCloudTab(tester);
+    final cloudMenu = find.descendant(
+      of: _cloudCard('syncing-cloud'),
+      matching: find.byType(GlassMenu),
+    );
+    expect(cloudMenu, findsOneWidget);
+    await tester.tap(cloudMenu);
+    await _pumpFrames(tester, frames: 12);
+    expect(tester.widget<GlassMenu>(cloudMenu).controller!.isOpen, isTrue);
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'manual sync shows locations before waiting for account refresh',
+    (tester) async {
+      await tester.runAsync(
+        () => ProjectManager.createNewProjectDir(name: 'Ready to sync'),
+      );
+      final service = _FakeCloudProjectService([])
+        ..storageLocations = [
+          const CloudProjectStorageLocation(
+            storageScope: 'workspace',
+            workspaceId: 'studio',
+            organizationId: 'org',
+            label: 'My Studio',
+            usedBytes: 0,
+            limitBytes: 1024,
+            projectCount: 0,
+            projectLimit: 10,
+            planCode: 'studio',
+            status: 'active',
+            workspaceStatus: 'active',
+            organizationStatus: 'active',
+            canWrite: true,
+          ),
+        ];
+      addTearDown(service.close);
+      final entitlement = _FakeEntitlementService(service.snapshot);
+      await _pumpProjects(tester, service, entitlement: entitlement);
+      entitlement.pendingRefresh = Completer<void>();
+      final before = entitlement.refreshCalls;
+      final menu = find.byWidgetPredicate(
+        (widget) =>
+            widget is GlassMenu &&
+            widget.key is GlobalObjectKey &&
+            (widget.key! as GlobalObjectKey).value.toString().startsWith(
+              'project_actions_',
+            ),
+      );
+      await tester.tap(menu);
+      await _pumpFrames(tester, frames: 12);
+      await tester.tap(find.text('Sync to Cloud'));
+      for (
+        var i = 0;
+        i < 20 && find.text('Save project to').evaluate().isEmpty;
+        i++
+      ) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await _pumpFrames(tester, frames: 2);
+      }
+      expect(find.text('Save project to'), findsOneWidget);
+      expect(find.text('My Studio'), findsOneWidget);
+      expect(entitlement.refreshCalls, before);
+      await tester.tapAt(const Offset(10, 10));
+      await _pumpFrames(tester, frames: 12);
+      expect(entitlement.refreshCalls, before);
+      entitlement.pendingRefresh!.complete();
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  for (final action in ['Rename', 'Delete']) {
+    for (final duringDialog in [false, true]) {
+      testWidgets(
+        '$action cannot change a syncing directory, sync starts during dialog=$duringDialog',
+        (tester) async {
+          final local = (await tester.runAsync(
+            () => ProjectManager.createNewProjectDir(name: 'Safe during sync'),
+          ))!;
+          final original = await ProjectManager.readProjectJson(local);
+          final service = _FakeCloudProjectService([]);
+          addTearDown(service.close);
+          await _pumpProjects(tester, service);
+          if (!duringDialog)
+            ProjectManager.cloudProjectSyncInFlight.value = {
+              original['projectId'] as String,
+            };
+          await _pumpFrames(tester, frames: 5);
+          final menu = find.byWidgetPredicate(
+            (widget) =>
+                widget is GlassMenu &&
+                widget.key is GlobalObjectKey &&
+                (widget.key! as GlobalObjectKey).value.toString().startsWith(
+                  'project_actions_',
+                ),
+          );
+          await tester.tap(menu);
+          await _pumpFrames(tester, frames: 12);
+          await tester.tap(find.text(action));
+          if (duringDialog) {
+            final dialog = find.byKey(
+              ValueKey(
+                action == 'Rename'
+                    ? 'projects_rename_dialog'
+                    : 'projects_delete_dialog',
+              ),
+            );
+            for (var n = 0; n < 30 && dialog.evaluate().isEmpty; n++) {
+              await tester.runAsync(
+                () => Future<void>.delayed(const Duration(milliseconds: 10)),
+              );
+              await _pumpFrames(tester, frames: 2);
+            }
+            expect(dialog, findsOneWidget);
+            ProjectManager.cloudProjectSyncInFlight.value = {
+              original['projectId'] as String,
+            };
+            if (action == 'Rename') {
+              await tester.enterText(
+                find.byKey(const ValueKey('projects_rename_field')),
+                'Changed',
+              );
+            }
+            await tester.tap(
+              find.byKey(
+                ValueKey(
+                  action == 'Rename'
+                      ? 'projects_rename_save'
+                      : 'projects_delete_confirm',
+                ),
+              ),
+            );
+          }
+          final warning = find.text(
+            'Please wait for this cloud project to finish syncing.',
+          );
+          for (var n = 0; n < 30 && warning.evaluate().isEmpty; n++) {
+            await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 10)),
+            );
+            await _pumpFrames(tester, frames: 2);
+          }
+          expect(warning, findsOneWidget);
+          expect(local.existsSync(), isTrue);
+          expect(await ProjectManager.readProjectJson(local), original);
+          await _pumpFrames(tester, frames: 12);
+          await tester.pumpWidget(const SizedBox.shrink());
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+  }
+  testWidgets(
+    'sync starting in the duplicate-name popup preserves both projects',
+    (tester) async {
+      final source = (await tester.runAsync(
+        () => ProjectManager.createNewProjectDir(name: 'Current'),
+      ))!;
+      await tester.runAsync(
+        () => ProjectManager.createNewProjectDir(name: 'Taken'),
+      );
+      final original = await ProjectManager.readProjectJson(source);
+      final service = _FakeCloudProjectService([]);
+      addTearDown(service.close);
+      await _pumpProjects(tester, service);
+      final card = find.byWidgetPredicate(
+        (widget) =>
+            widget is Semantics &&
+            widget.properties.identifier ==
+                'device_project_${original['projectId']}',
+      );
+      final menu = find.descendant(of: card, matching: find.byType(GlassMenu));
+      await tester.tap(menu);
+      await _pumpFrames(tester, frames: 12);
+      await tester.tap(find.text('Rename'));
+      final dialog = find.byKey(const ValueKey('projects_rename_dialog'));
+      for (var n = 0; n < 30 && dialog.evaluate().isEmpty; n++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await _pumpFrames(tester, frames: 2);
+      }
+      await tester.enterText(
+        find.byKey(const ValueKey('projects_rename_field')),
+        'Taken',
+      );
+      await tester.tap(find.byKey(const ValueKey('projects_rename_save')));
+      final conflict = find.text('Save as “Taken #1” instead?');
+      for (var n = 0; n < 30 && conflict.evaluate().isEmpty; n++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await _pumpFrames(tester, frames: 2);
+      }
+      expect(conflict, findsOneWidget);
+      ProjectManager.cloudProjectSyncInFlight.value = {
+        original['projectId'] as String,
+      };
+      await tester.tap(find.text('Save Anyway'));
+      for (
+        var n = 0;
+        n < 30 &&
+            find
+                .text('Please wait for this cloud project to finish syncing.')
+                .evaluate()
+                .isEmpty;
+        n++
+      ) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await _pumpFrames(tester, frames: 2);
+      }
+      expect(
+        find.text('Please wait for this cloud project to finish syncing.'),
+        findsOneWidget,
+      );
+      expect(await ProjectManager.readProjectJson(source), original);
+      expect(
+        (await ProjectManager.listProjects()).map((project) => project.name),
+        unorderedEquals(['Current', 'Taken']),
+      );
+      await _pumpFrames(tester, frames: 12);
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(tester.takeException(), isNull);
+    },
+  );
   testWidgets('account switching clears cloud rows and ignores the old pending list', (tester) async {
     final service = _FakeCloudProjectService([
       _cloudProject('previous-account-project', ownerUserId: 'user-1'),
@@ -1218,6 +1483,7 @@ class _FakeEntitlementService extends EntitlementService {
   final CloudProjectAccessSnapshot _snapshot;
   final bool cloudProjectsEnabled;
   int refreshCalls = 0;
+  Completer<void>? pendingRefresh;
 
   @override
   bool get areCloudProjectsEnabled => cloudProjectsEnabled;
@@ -1234,5 +1500,6 @@ class _FakeEntitlementService extends EntitlementService {
   @override
   Future<void> refreshAccountSurface({bool force = false}) async {
     refreshCalls += 1;
+    await pendingRefresh?.future;
   }
 }

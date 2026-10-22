@@ -2848,6 +2848,28 @@ class _NewsletterCheckbox extends StatelessWidget {
   }
 }
 
+Future<void> showSetPasswordSheet(BuildContext context, {
+  required AuthService auth,
+  required String email,
+}) async {
+  final generation = auth.sessionGeneration;
+  await showModalBottomSheet<bool>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: Colors.transparent,
+    barrierColor: const Color.fromRGBO(0, 0, 0, 0.58),
+    builder: (_) => _ForgotPasswordSheet(
+      auth: auth,
+      initialEmail: email,
+      isLikelyEmail: (value) => value == email,
+      setupGeneration: generation,
+      onPasswordSet: () async {
+        if (auth.sessionGeneration == generation) await auth.signOut();
+      },
+    ),
+  );
+}
+
 enum _ResetStep { requestCode, confirmReset }
 
 class _ForgotPasswordSheet extends StatefulWidget {
@@ -2855,11 +2877,15 @@ class _ForgotPasswordSheet extends StatefulWidget {
     required this.auth,
     required this.initialEmail,
     required this.isLikelyEmail,
+    this.setupGeneration,
+    this.onPasswordSet,
   });
 
   final AuthService auth;
   final String initialEmail;
   final bool Function(String) isLikelyEmail;
+  final int? setupGeneration;
+  final Future<void> Function()? onPasswordSet;
 
   @override
   State<_ForgotPasswordSheet> createState() => _ForgotPasswordSheetState();
@@ -2891,7 +2917,12 @@ class _ForgotPasswordSheetState extends State<_ForgotPasswordSheet> {
     super.dispose();
   }
 
+  bool get _currentSession => widget.setupGeneration == null ||
+      (widget.auth.sessionGeneration == widget.setupGeneration &&
+       widget.auth.signedInUser?.email == widget.initialEmail);
+
   Future<void> _requestCode() async {
+    if (!_currentSession) return;
     final email = _emailController.text.trim();
     if (!widget.isLikelyEmail(email)) {
       _showSnack('Enter a valid email address.');
@@ -2903,16 +2934,17 @@ class _ForgotPasswordSheetState extends State<_ForgotPasswordSheet> {
         email: email,
         localeCode: Localizations.localeOf(context).languageCode,
       );
-      if (!mounted) return;
+      if (!mounted || !_currentSession) return;
       setState(() => _step = _ResetStep.confirmReset);
       _showSnack('Verification code sent.');
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || !_currentSession) return;
       _showSnack(e.toString().replaceFirst('Bad state: ', ''));
     }
   }
 
   Future<void> _confirmReset() async {
+    if (!_currentSession) return;
     final email = _emailController.text.trim();
     final code = _codeController.text.trim();
     final newPassword = _newPasswordController.text;
@@ -2942,12 +2974,18 @@ class _ForgotPasswordSheetState extends State<_ForgotPasswordSheet> {
         code: code,
         newPassword: newPassword,
       );
+      if (!_currentSession) return;
+      await widget.onPasswordSet?.call();
       if (!mounted) return;
-      Navigator.of(context).pop();
-      showAppSnackBar(context, 'Password updated. You can sign in now.',
-          tone: AppPopupTone.success);
+      if (widget.setupGeneration != null) {
+        Navigator.of(context).pop(true);
+      } else {
+        Navigator.of(context).pop();
+        showAppSnackBar(context, 'Password updated. You can sign in now.',
+            tone: AppPopupTone.success);
+      }
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || !_currentSession) return;
       _showSnack(e.toString().replaceFirst('Bad state: ', ''));
     }
   }
@@ -2989,7 +3027,8 @@ class _ForgotPasswordSheetState extends State<_ForgotPasswordSheet> {
                   const SizedBox(height: 14),
                   Text(
                     _step == _ResetStep.requestCode
-                        ? L10n.translate(context, 'Reset your password')
+                        ? L10n.translate(context, widget.setupGeneration == null
+                            ? 'Reset your password' : 'Set password')
                         : L10n.translate(context, 'Enter verification code'),
                     style: const TextStyle(
                       color: Colors.white,
@@ -3015,6 +3054,7 @@ class _ForgotPasswordSheetState extends State<_ForgotPasswordSheet> {
                     label: 'Email',
                     hint: 'you@example.com',
                     controller: _emailController,
+                    readOnly: widget.setupGeneration != null,
                     keyboardType: TextInputType.emailAddress,
                     textInputAction: TextInputAction.done,
                     onSubmitted: (_) {

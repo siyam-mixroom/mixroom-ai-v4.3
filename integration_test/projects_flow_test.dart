@@ -8,8 +8,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:mixroom/helpers/project_manager.dart';
 import 'package:mixroom/screens/audio_editor.dart';
+import 'package:mixroom/screens/projects.dart';
 import 'package:mixroom/screens/signed_in_shell.dart';
 import 'package:path/path.dart' as p;
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'test_harness.dart';
 
@@ -104,13 +106,17 @@ Future<void> _pumpFor(
   }
 }
 
-String _projectToken(String name) => Uri.encodeComponent(name.trim());
+Finder _projectTile(String name) => find.byWidgetPredicate(
+      (widget) => widget is Semantics &&
+          (widget.properties.label ?? '').startsWith('Open project $name,'),
+    );
 
-Finder _projectTile(String name) =>
-    find.byKey(ValueKey('project_tile_${_projectToken(name)}'));
-
-Finder _projectEditButton(String name) =>
-    find.byKey(ValueKey('project_edit_${_projectToken(name)}'));
+Finder _projectEditButton(String name) => find.descendant(
+      of: _projectTile(name),
+      matching: find.byWidgetPredicate((widget) =>
+          widget.key is GlobalObjectKey &&
+          (widget.key! as GlobalObjectKey).value.toString().startsWith('project_actions_')),
+    );
 
 Future<void> _pumpShell(WidgetTester tester) async {
   await tester.pumpWidget(
@@ -134,6 +140,13 @@ Future<void> _openProjectFromList(
     find.byKey(_audioEditorScreenKey),
     timeout: const Duration(seconds: 45),
   );
+}
+
+Future<void> _pumpProjectLibrary(WidgetTester tester) async {
+  await tester.pumpWidget(buildIntegrationTestApp(
+    home: const Scaffold(body: ProjectsScreen()),
+  ));
+  await _pumpUntilFound(tester, find.byKey(_projectsScreenKey));
 }
 
 Future<void> _returnToProjectsFromEditor(WidgetTester tester) async {
@@ -241,7 +254,9 @@ Future<Directory> _createAudioFixtureProject({
 }
 
 void main() {
-  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  setUp(binding.testTextInput.register);
+  tearDown(binding.testTextInput.unregister);
 
   setUp(() async {
     await deleteAllProjects();
@@ -287,13 +302,55 @@ void main() {
     await _returnToProjectsFromEditor(tester);
   });
 
+  testWidgets('duplicate name Cancel keeps the editor open before Save Anyway',
+      (tester) async {
+    _ignoreKnownEditorSemanticsAssertion();
+    SharedPreferences.setMockInitialValues({
+      'mixroom.daw_onboarding.seen.v1.integration-user': true,
+      'mixroom.daw_onboarding.seen.v1.guest': true,
+    });
+    final taken = await ProjectManager.createNewProjectDir(name: 'Taken');
+    final original = await ProjectManager.readProjectJson(taken);
+    await ProjectManager.createNewProjectDir(name: 'Untitled Project');
+    await _pumpProjectLibrary(tester);
+    await _openProjectFromList(tester, 'Untitled Project');
+    await _pumpFor(tester);
+
+    Future<void> submitConflictingName() async {
+      await tester.tap(find.byKey(_editorBackButtonKey));
+      await _pumpUntilFound(tester, find.text('Name Your Project'));
+      final nameField = find.descendant(
+        of: find.byType(Dialog), matching: find.byType(TextField));
+      await _pumpFor(tester);
+      await tester.enterText(nameField, 'Taken');
+      await _pumpFor(tester, duration: const Duration(milliseconds: 400));
+      expect(tester.widget<TextField>(nameField).controller!.text, 'Taken');
+      await tester.tap(find.text('Save'));
+      await _pumpUntilFound(tester, find.text('Save as “Taken #1” instead?'));
+    }
+
+    await submitConflictingName();
+    await tester.tap(find.text('Cancel'));
+    await _pumpFor(tester);
+    expect(find.byKey(_audioEditorScreenKey), findsOneWidget);
+    expect((await ProjectManager.listProjects()).map((p) => p.name),
+        unorderedEquals(['Taken', 'Untitled Project']));
+
+    await submitConflictingName();
+    await tester.tap(find.text('Save Anyway'));
+    await _pumpUntilFound(tester, find.byKey(_projectsScreenKey));
+    expect((await ProjectManager.listProjects()).map((p) => p.name),
+        unorderedEquals(['Taken', 'Taken #1']));
+    expect(await ProjectManager.readProjectJson(taken), original);
+  });
+
   testWidgets('project card rename and delete actions update the list',
       (tester) async {
     const originalName = 'Project Action Fixture';
     const renamedName = 'Project Action Fixture Renamed';
     await ProjectManager.createNewProjectDir(name: originalName);
 
-    await _pumpShell(tester);
+    await _pumpProjectLibrary(tester);
     await _pumpUntilFound(tester, _projectEditButton(originalName));
 
     await tester.tap(_projectEditButton(originalName));

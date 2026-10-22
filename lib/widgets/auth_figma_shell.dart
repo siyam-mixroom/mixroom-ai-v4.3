@@ -225,6 +225,15 @@ class MixroomLaunchSplash extends StatelessWidget {
         ],
       );
     }
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
+      final tablet = isTabletLogicalSize(MediaQuery.sizeOf(context));
+      return Image.asset(
+        tablet
+            ? 'ios/Runner/Assets.xcassets/LaunchBackground.imageset/background-ipad.png'
+            : kMixroomLaunchSplashAsset,
+        fit: BoxFit.fill,
+      );
+    }
     return const ColoredBox(color: Color(0xFF090909));
   }
 }

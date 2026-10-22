@@ -18,6 +18,7 @@ import 'package:mixroom/helpers/cloud_project_service.dart';
 import 'package:mixroom/helpers/owner_cloud_publication.dart';
 import 'package:mixroom/helpers/cloud_project_family_preparation.dart';
 import 'package:mixroom/helpers/project_recent_history.dart';
+import 'package:mixroom/helpers/project_name_confirmation.dart';
 import 'package:mixroom/models/cloud_owner_upload.dart';
 import 'package:uuid/uuid.dart';
 import 'package:mixroom/config/app_api_config.dart';
@@ -2556,12 +2557,23 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
       if(await _blockCreationBindingChange([meta])) return;
       if (!mounted) return;
 
+      Future<bool> confirmName(String proposedName) async {
+        if (!mounted || !await confirmProjectNameConflict(context, proposedName)) {
+          return false;
+        }
+        if (!mounted) return false;
+        final blocked = await _blockCreationBindingChange([meta]);
+        return mounted && !blocked;
+      }
+
       try {
         final renamedDir = (meta.cloudProjectId ?? '').isNotEmpty
             ? await OwnerCloudPublication.renameOwnerProject(
                 auth: context.read<AuthService>(), directory: meta.dir,
-                name: newName, projectId: meta.cloudProjectId!)
-            : await ProjectManager.renameProject(meta.dir, newName);
+                name: newName, projectId: meta.cloudProjectId!,
+                onNameConflict: confirmName)
+            : await ProjectManager.renameProject(meta.dir, newName,
+                onNameConflict: confirmName);
         if (!projectIsFrozenMix(meta)) {
           await _renameLinkedFrozenMixIfFollowing(
             original: meta,
@@ -2582,6 +2594,8 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
           L10n.translate(context, 'Project renamed'),
           tone: AppPopupTone.success,
         );
+      } on ProjectRenameCancelled {
+        return;
       } catch (e) {
         if (!mounted) return;
         _showLibrarySnackBar(
@@ -4295,7 +4309,9 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    _ProjectTileHeader(title: title ?? cloud.displayName),
+                    _ProjectTileHeader(title: title ?? cloud.displayName,
+                      status: busy ? const _ProjectTileStatus(label: 'Syncing to cloud…',
+                        icon: Icons.sync_rounded, color: Color(0xFFA4C2FF)) : null),
                     if (title != null && title != cloud.displayName) ...[
                       const SizedBox(height: 4),
                       Text(cloud.displayName, maxLines: 2,
@@ -4381,13 +4397,6 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                 ),
               ),
               const SizedBox(width: 8),
-              if (busy)
-                const SizedBox(
-                  width: 22,
-                  height: 22,
-                  child: CircularProgressIndicator(color: Colors.white),
-                )
-              else
                 _buildProjectOptionsMenu(
                   key: singleOwnerGroup
                       ? ValueKey('cloud_group_menu_${group.groupId}')
@@ -6152,6 +6161,15 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
         return true;
       }
     }
+    if (projects.any((project) =>
+        _localCloudSyncInFlight(project, _cloudProjectForLocal(project)))) {
+      if (mounted) {
+        _showLibrarySnackBar(context,
+          'Please wait for this cloud project to finish syncing.',
+          tone: AppPopupTone.warning);
+      }
+      return true;
+    }
     return false;
   }
 
@@ -6376,28 +6394,17 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
         ? meta.projectId.trim()
         : await ProjectManager.ensureProjectId(meta.dir);
     if (!mounted) return;
-    await entitlement.refreshAccountSurface(force: true);
-    if (!mounted) return;
-    await _refreshCloudProjectsSilently();
-    if (!mounted) return;
-    final destination = await _resolveCloudSyncDestination(
+    final syncGeneration = auth.sessionGeneration;
+    final syncAccount = auth.signedInUser?.userId;
+    bool currentSyncSession() => mounted &&
+        auth.sessionGeneration == syncGeneration &&
+        auth.signedInUser?.userId == syncAccount;
+    var destination = await _resolveCloudSyncDestination(
       meta: meta,
       entitlement: entitlement,
       promptForNewProject: true,
     );
-    if (destination == null) return;
-    if (!mounted) return;
-    if (!destination.canWrite) {
-      _showLibrarySnackBar(
-        context,
-        L10n.translate(
-          context,
-          'This cloud location is read-only. Renew or unlock it to sync changes.',
-        ),
-        tone: AppPopupTone.warning,
-      );
-      return;
-    }
+    if (destination == null || !currentSyncSession()) return;
     if (!mounted) return;
     if (_cloudProjectsInFlight.contains(projectId)) return;
     setState(() => _cloudProjectsInFlight.add(projectId));
@@ -6408,7 +6415,31 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     var loadingOpen = true;
     CloudDownloadOperation? uploadOperation;
     try {
-      await Future.delayed(const Duration(milliseconds: 200));
+      final selectedWorkspace = destination.workspaceId;
+      await entitlement.refreshAccountSurface(force: true);
+      if (!mounted || !currentSyncSession()) return;
+      await _refreshCloudProjectsSilently();
+      if (!mounted || !currentSyncSession()) return;
+      destination = _availableCloudDestinations(entitlement)
+          .where((location) => location.workspaceId == selectedWorkspace)
+          .firstOrNull;
+      if (destination == null) {
+        _showLibrarySnackBar(context, 'This cloud location is no longer available.',
+            tone: AppPopupTone.warning);
+        return;
+      }
+      if (!destination.canWrite) {
+        _showLibrarySnackBar(
+          context,
+          L10n.translate(
+            context,
+            'This cloud location is read-only. Renew or unlock it to sync changes.',
+          ),
+          tone: AppPopupTone.warning,
+        );
+        return;
+      }
+      if (!mounted || !currentSyncSession()) return;
       final operation = CloudDownloadOperation(auth);
       uploadOperation = operation;
       await ProjectManager.prepareFirstPublicationClipIdentities(meta.dir, requireWrite: operation.check);
@@ -7711,15 +7742,6 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                                 height: 23,
                               ),
                             ),
-                          ),
-                        )
-                      else if (cloudInFlight)
-                        const Padding(
-                          padding: EdgeInsets.only(top: 10),
-                          child: SizedBox(
-                            width: 22,
-                            height: 22,
-                            child: CircularProgressIndicator(strokeWidth: 2),
                           ),
                         )
                       else
@@ -9343,22 +9365,6 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                                                             ),
                                                           ),
                                                         )
-                                                      else if (inFlight)
-                                                        const Padding(
-                                                          padding:
-                                                              EdgeInsets.only(
-                                                                top: 10,
-                                                              ),
-                                                          child: SizedBox(
-                                                            width: 22,
-                                                            height: 22,
-                                                            child:
-                                                                CircularProgressIndicator(
-                                                                  strokeWidth:
-                                                                      2,
-                                                                ),
-                                                          ),
-                                                        )
                                                       else
                                                         _buildCloudProjectItemMenu(
                                                           key: anchorKey,
@@ -9738,7 +9744,11 @@ class _ProjectTileStatusView extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(status.icon, size: 14, color: status.color),
+          if (status.icon == Icons.sync_rounded)
+            SizedBox.square(dimension: 14,
+              child: CircularProgressIndicator(strokeWidth: 1.6, color: status.color))
+          else
+            Icon(status.icon, size: 14, color: status.color),
           const SizedBox(width: 4),
           Flexible(
             child: Text(

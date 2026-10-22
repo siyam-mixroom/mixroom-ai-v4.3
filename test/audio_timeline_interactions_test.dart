@@ -11754,6 +11754,62 @@ void main() {
     },
   );
 
+  for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+    for (final tablet in [false, true]) {
+      for (final start in [true, false]) {
+        testWidgets(
+          'mobile loop edge accepts an outward drag from outside $platform tablet=$tablet start=$start',
+          (tester) async {
+            _setTestTargetPlatform(platform);
+            try {
+              final regions = <List<int>>[];
+              await tester.pumpWidget(
+                _buildHarness(
+                  clips: const <AudioTrack>[],
+                  useTabletDawLayout: tablet,
+                  onMoveClipCommit: (_, __, ___) async {},
+                  loopEnabled: true,
+                  loopStartMs: 1000,
+                  loopEndMs: 2500,
+                  onLoopRegionChanged: (a, b) => regions.add([a, b]),
+                ),
+              );
+              await tester.pumpAndSettle();
+              final ruler = tester.getRect(
+                find.byKey(const ValueKey('timeline_ruler_ticks')),
+              );
+              final region = tester.getRect(
+                find.byKey(const ValueKey('timeline_loop_region')),
+              );
+              final x = start ? region.left - 20 : region.right + 20;
+              final drag = await tester.startGesture(
+                Offset(x, ruler.center.dy),
+              );
+              await drag.moveBy(Offset(start ? -30 : 30, 0));
+              await tester.pump();
+              await drag.moveBy(Offset(start ? -20 : 20, 0));
+              await tester.pump();
+              await drag.up();
+              await tester.pumpAndSettle();
+              expect(regions, isNotEmpty);
+              expect(
+                start ? regions.last[1] : regions.last[0],
+                start ? 2500 : 1000,
+              );
+              expect(
+                start ? regions.last[0] : regions.last[1],
+                start ? lessThan(1000) : greaterThan(2500),
+              );
+              expect(tester.takeException(), isNull);
+            } finally {
+              _setTestTargetPlatform(null);
+            }
+          },
+        );
+      }
+    }
+  }
+
   testWidgets('desktop loop strip resizes an edge and moves the middle', (
     tester,
   ) async {

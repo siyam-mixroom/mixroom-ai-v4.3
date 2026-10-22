@@ -39,6 +39,10 @@ import 'package:mixroom/models/models.dart';
 import 'package:mixroom/helpers/project_comments_portability.dart';
 import 'package:mixroom/helpers/project_comment_anchor_resolver.dart';
 
+class ProjectRenameCancelled implements Exception {
+  const ProjectRenameCancelled();
+}
+
 class ProjectMeta {
   final Directory dir;
   final String name;
@@ -425,10 +429,16 @@ class ProjectManager {
     }
   }
 
-  static Future<Directory> renameProject(Directory dir, String newName, {void Function()? requireWrite}) =>
-      ProjectFileOperations.exclusive(dir, () => _renameProject(dir, newName, requireWrite: requireWrite));
+  static Future<Directory> renameProject(Directory dir, String newName, {
+    void Function()? requireWrite,
+    Future<bool> Function(String proposedName)? onNameConflict,
+  }) => ProjectFileOperations.exclusive(dir, () => _renameProject(dir, newName,
+      requireWrite: requireWrite, onNameConflict: onNameConflict));
 
-  static Future<Directory> _renameProject(Directory dir, String newName, {void Function()? requireWrite}) async {
+  static Future<Directory> _renameProject(Directory dir, String newName, {
+    void Function()? requireWrite,
+    Future<bool> Function(String proposedName)? onNameConflict,
+  }) async {
     requireWrite?.call();
     final trimmed = newName.trim();
     if (trimmed.isEmpty) {
@@ -469,7 +479,16 @@ class ProjectManager {
       resolved = "$base #$i";
       i++;
     }
+    if (resolved != base && onNameConflict != null &&
+        !await onNameConflict(resolved)) {
+      throw const ProjectRenameCancelled();
+    }
+    requireWrite?.call();
     final desired = Directory(p.join(parent.path, resolved));
+    if (p.normalize(desired.path) != selfPathNorm && await desired.exists()) {
+      return _renameProject(dir, newName,
+          requireWrite: requireWrite, onNameConflict: onNameConflict);
+    }
 
     // 1) Rename folder FIRST (so folder+json will match)
     Directory finalDir = dir;

@@ -100,6 +100,23 @@ class _FakeRepo:
         self.accounts[payload["user_id"]] = payload
         self.accounts_by_email[payload["email_lc"]] = payload["user_id"]
 
+    def create_auth_account_if_absent(self, record):
+        if record["user_id"] in self.accounts:
+            return False
+        self.put_auth_account(record)
+        return True
+
+    def update_auth_account_fields(self, user_id, fields, *, expected):
+        account = self.accounts.get(user_id)
+        if account is None or any(account.get(key) != value for key, value in expected.items()):
+            return False
+        for key, value in fields.items():
+            if value is None:
+                account.pop(key, None)
+            else:
+                account[key] = value
+        return True
+
     def create_auth_account_with_cloud_quota(self, record):
         if record["user_id"] in self.accounts:
             raise RuntimeError("Identity already exists")
@@ -754,6 +771,96 @@ class NativeAuthFlowTests(unittest.TestCase):
             )
 
         self.assertEqual(sign_in["tokens"]["accessToken"], "access-token-reset")
+
+    def test_social_password_setup_preserves_identity_and_social_sign_in(self):
+        for provider in ("google", "apple", "kakao"):
+            with self.subTest(provider=provider):
+                repo = _FakeRepo()
+                native_auth.upsert_social_account(repo, provider=provider, subject="social-subject",
+                    email="social@example.com", email_verified=True)
+                account = repo.get_auth_account_by_email("social@example.com")
+                user_id = account["user_id"]
+                repo.entitlements[user_id] = {"user_id": user_id, "plan_code": "studio"}
+                repo.sessions["old"] = {"session_id": "old", "user_id": user_id}
+                with mock.patch.object(native_auth, "send_auth_email"), mock.patch.object(
+                        native_auth, "_generate_numeric_code", return_value="654321"):
+                    native_auth.request_password_reset(repo, email="social@example.com")
+                native_auth.confirm_password_reset(repo, email="social@example.com", code="654321",
+                    new_password="CorrectHorseBatteryStaple1!")
+                password_hash = repo.accounts[user_id]["password_hash"]
+                self.assertFalse(repo.sessions)
+                social = native_auth.upsert_social_account(repo, provider=provider, subject="social-subject",
+                    email="social@example.com", email_verified=True)
+                self.assertEqual(social["account"]["user_id"], user_id)
+                self.assertEqual(repo.accounts[user_id]["password_hash"], password_hash)
+                migrated = native_auth._migrate_legacy_cognito_account(repo, claims={
+                    "sub": user_id, "email": "social@example.com", "email_verified": True,
+                    "provider": provider}, password="", allow_passwordless_email=True)
+                self.assertEqual(migrated["account"]["password_hash"], password_hash)
+                with mock.patch.object(native_auth, "issue_session", side_effect=lambda repo, **kw: kw):
+                    signed_in = native_auth.complete_password_sign_in(repo,
+                        identifier="social@example.com", password="CorrectHorseBatteryStaple1!")
+                self.assertEqual(signed_in["account"]["user_id"], user_id)
+                self.assertEqual(signed_in["account"]["auth_provider"], provider)
+                self.assertEqual(repo.entitlements[user_id]["plan_code"], "studio")
+                self.assertEqual(len(repo.accounts), 1)
+                with self.assertRaises(native_auth.AppUserAuthError) as raised:
+                    native_auth.confirm_password_reset(repo, email="social@example.com", code="654321",
+                        new_password="AnotherCorrectHorseBatteryStaple1!")
+                self.assertEqual(raised.exception.code, "INVALID_RESET_CODE")
+
+    def test_social_account_repair_preserves_concurrently_created_credentials(self):
+        repo = _FakeRepo()
+        repo.customer_links["google:auth:subject"] = {"user_id": "same-owner"}
+        repo.profiles["same-owner"] = {"user_id": "same-owner", "email": "social@example.com"}
+        def concurrent_creation(record):
+            repo.put_auth_account({**record, "password_hash": "winner-password",
+                "password_salt": "winner-salt", "password_reset_code_hash": "winner-code"})
+            return False
+        with mock.patch.object(repo, "create_auth_account_if_absent", side_effect=concurrent_creation):
+            native_auth.upsert_social_account(repo, provider="google", subject="subject",
+                email="social@example.com", email_verified=True)
+        self.assertEqual(repo.accounts["same-owner"]["password_hash"], "winner-password")
+        self.assertEqual(repo.accounts["same-owner"]["password_reset_code_hash"], "winner-code")
+        self.assertEqual(len(repo.accounts), 1)
+
+    def test_legacy_social_repair_preserves_concurrently_created_credentials(self):
+        repo = _FakeRepo()
+        def concurrent_creation(record):
+            repo.put_auth_account({**record, "password_hash": "winner-password",
+                "password_salt": "winner-salt", "password_reset_code_hash": "winner-code"})
+            return False
+        with mock.patch.object(repo, "create_auth_account_if_absent", side_effect=concurrent_creation):
+            native_auth._migrate_legacy_cognito_account(repo, claims={"sub": "same-owner",
+                "email": "social@example.com", "email_verified": True, "provider": "google"},
+                password="", allow_passwordless_email=True)
+        self.assertEqual(repo.accounts["same-owner"]["password_hash"], "winner-password")
+        self.assertEqual(repo.accounts["same-owner"]["password_reset_code_hash"], "winner-code")
+        self.assertEqual(len(repo.accounts), 1)
+
+    def test_social_password_setup_requires_verified_email(self):
+        repo = _FakeRepo()
+        repo.put_auth_account({"user_id": "social", "email": "social@example.com",
+            "email_lc": "social@example.com", "email_verified": False, "auth_provider": "google"})
+        with mock.patch.object(native_auth, "send_auth_email") as send:
+            with self.assertRaises(native_auth.AppUserAuthError) as raised:
+                native_auth.request_password_reset(repo, email="social@example.com")
+        self.assertEqual(raised.exception.code, "SOCIAL_EMAIL_UNVERIFIED")
+        send.assert_not_called()
+        self.assertNotIn("password_hash", repo.accounts["social"])
+
+    def test_failed_code_delivery_does_not_replace_a_newer_code_or_social_credentials(self):
+        repo = _FakeRepo()
+        repo.put_auth_account({"user_id": "social", "email": "social@example.com",
+            "email_lc": "social@example.com", "email_verified": True, "auth_provider": "google"})
+        def failed_delivery(**kwargs):
+            repo.accounts["social"].update(password_reset_code_hash="newer-code", password_hash="new-password")
+            raise RuntimeError("delivery failed")
+        with mock.patch.object(native_auth, "send_auth_email", side_effect=failed_delivery):
+            with self.assertRaises(RuntimeError):
+                native_auth.request_password_reset(repo, email="social@example.com")
+        self.assertEqual(repo.accounts["social"]["password_reset_code_hash"], "newer-code")
+        self.assertEqual(repo.accounts["social"]["password_hash"], "new-password")
 
     def test_password_reset_rejects_weak_new_password(self) -> None:
         repo = _FakeRepo()

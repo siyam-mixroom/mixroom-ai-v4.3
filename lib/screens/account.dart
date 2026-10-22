@@ -30,6 +30,7 @@ import 'package:mixroom/models/auth_user_profile.dart';
 import 'package:mixroom/models/music_profile_option.dart';
 import 'package:mixroom/providers/locale_provider.dart';
 import 'package:mixroom/screens/legal_privacy_center.dart';
+import 'package:mixroom/screens/login.dart' show showSetPasswordSheet;
 import 'package:mixroom/widgets/app_responsive_body.dart';
 import 'package:mixroom/widgets/app_shell_figma.dart';
 import 'package:mixroom/widgets/auth_figma_shell.dart';
@@ -3828,15 +3829,6 @@ class _SecurityAccessCard extends StatelessWidget {
       providerLabel: providerLabel,
       email: email,
     );
-    final socialSupportingText = email.isEmpty
-        ? L10n.translate(
-            context,
-            'If you want to add a password later, sign out and use Forgot password from the sign-in screen.',
-          )
-        : L10n.translate(
-            context,
-            'If you want to add a password later, sign out and use Forgot password with that email on the sign-in screen.',
-          );
 
     return AccountGlassSurface(
       padding: const EdgeInsets.fromLTRB(14, 14, 12, 14),
@@ -3876,19 +3868,6 @@ class _SecurityAccessCard extends StatelessWidget {
                     height: 1.4,
                   ),
                 ),
-                if (!isEmailAccount) ...[
-                  const SizedBox(height: 6),
-                  Text(
-                    socialSupportingText,
-                    style: const TextStyle(
-                      fontFamily: 'Pretendard',
-                      color: Colors.white54,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w400,
-                      height: 1.4,
-                    ),
-                  ),
-                ],
               ],
             ),
           ),
@@ -3908,6 +3887,13 @@ class _SecurityAccessCard extends StatelessWidget {
                     },
               primary: false,
               child: Text(L10n.translate(context, 'Change')),
+            )
+          else if (email.isNotEmpty && user.emailVerified)
+            AccountGlassAction(
+              onPressed: auth.isBusy ? null : () =>
+                  showSetPasswordSheet(context, auth: auth, email: email),
+              primary: false,
+              child: Text(L10n.translate(context, 'Set password')),
             ),
         ],
       ),

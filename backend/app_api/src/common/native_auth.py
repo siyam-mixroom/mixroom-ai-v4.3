@@ -372,7 +372,7 @@ def complete_password_sign_in(
         account = resolved["account"]
         profile = resolved["profile"]
         provider = str(account.get("auth_provider") or "").strip().lower()
-        if provider != "email":
+        if provider != "email" and not account.get("password_hash"):
             raise AppUserAuthError(
                 "Password sign-in is not available for this account.",
                 code="PASSWORD_SIGN_IN_UNAVAILABLE",
@@ -482,13 +482,11 @@ def request_password_reset(
             raise _native_error_from_legacy_cognito(exc) from exc
         return {"sent": True}
 
-    provider = str(account.get("auth_provider") or "").strip().lower() or "email"
-    if provider != "email":
+    if not bool(account.get("email_verified")) and account.get("auth_provider") != "email":
         raise AppUserAuthError(
-            "Password reset is not available for this account. Try signing in with the original social provider instead.",
-            code="PASSWORD_RESET_UNAVAILABLE",
-            status_code=409,
-            details={"provider": provider},
+            "A verified email address is required to set a password.",
+            code="SOCIAL_EMAIL_UNVERIFIED",
+            status_code=400,
         )
     if _can_attempt_legacy_cognito_email_flow(account):
         try:
@@ -497,14 +495,18 @@ def request_password_reset(
             raise _native_error_from_legacy_cognito(exc) from exc
         return {"sent": True}
 
-    previous_account = dict(account)
     reset_code = _generate_numeric_code()
-    account["password_reset_code_hash"] = _hash_value(reset_code)
-    account["password_reset_expires_at"] = _future_iso(minutes=20)
-    account["password_reset_sent_at"] = _utc_now_iso()
-    account["updated_at"] = _utc_now_iso()
+    fields = {
+        "password_reset_code_hash": _hash_value(reset_code),
+        "password_reset_expires_at": _future_iso(minutes=20),
+        "password_reset_sent_at": _utc_now_iso(),
+        "updated_at": _utc_now_iso(),
+    }
+    expected = {key: account.get(key) for key in
+                ("email_lc", "email_verified", "password_reset_code_hash")}
+    if not repo.update_auth_account_fields(account["user_id"], fields, expected=expected):
+        raise AppUserAuthError("Request a new verification code.", code="INVALID_RESET_CODE")
     try:
-        repo.put_auth_account(account)
         profile = repo.get_user_profile(str(account.get("user_id") or "").strip()) or {}
         _send_password_reset_email(
             email=safe_email,
@@ -513,7 +515,9 @@ def request_password_reset(
             locale=locale,
         )
     except Exception:
-        repo.put_auth_account(previous_account)
+        repo.update_auth_account_fields(account["user_id"],
+            {key: account.get(key) for key in fields},
+            expected={"password_reset_code_hash": fields["password_reset_code_hash"]})
         raise
     return {"sent": True}
 
@@ -547,7 +551,9 @@ def confirm_password_reset(
             repo.delete_auth_sessions_for_user(str(migrated["account"].get("user_id") or "").strip())
         return {"reset": True}
 
-    account = _require_email_account(repo, email=safe_email)
+    if not bool(account.get("email_verified")) and account.get("auth_provider") != "email":
+        raise AppUserAuthError("A verified email address is required to set a password.",
+                               code="SOCIAL_EMAIL_UNVERIFIED")
     if not _code_matches(account.get("password_reset_code_hash"), code):
         raise AppUserAuthError(
             "Invalid or expired verification code.",
@@ -562,13 +568,18 @@ def confirm_password_reset(
         )
 
     password_salt = secrets.token_hex(16)
-    account["password_salt"] = password_salt
-    account["password_hash"] = _hash_password(password=new_password, salt=password_salt)
-    account["password_iterations"] = 210000
-    account["password_reset_code_hash"] = ""
-    account["password_reset_expires_at"] = ""
-    account["updated_at"] = _utc_now_iso()
-    repo.put_auth_account(account)
+    fields = {
+        "password_salt": password_salt,
+        "password_hash": _hash_password(password=new_password, salt=password_salt),
+        "password_iterations": 210000,
+        "password_reset_code_hash": "",
+        "password_reset_expires_at": "",
+        "updated_at": _utc_now_iso(),
+    }
+    expected = {key: account.get(key) for key in
+                ("email_lc", "email_verified", "password_reset_code_hash", "password_reset_expires_at")}
+    if not repo.update_auth_account_fields(account["user_id"], fields, expected=expected):
+        raise AppUserAuthError("Invalid or expired verification code.", code="INVALID_RESET_CODE")
     repo.delete_auth_sessions_for_user(str(account.get("user_id") or "").strip())
     return {"reset": True}
 
@@ -836,6 +847,7 @@ def upsert_social_account(
         user_id = str(linked_account.get("user_id") or "").strip()
         account = repo.get_auth_account(user_id)
         existing_profile = repo.get_user_profile(user_id) or {}
+        previous_account = dict(account) if account else None
         resolved_email = _resolve_linked_social_email(
             repo,
             user_id=user_id,
@@ -867,14 +879,21 @@ def upsert_social_account(
                 password="",
                 allow_passwordless_email=True,
             )
-            repo.put_auth_account(account)
         if resolved_email:
             account["email"] = resolved_email
             account["email_lc"] = resolved_email
         account["email_verified"] = bool(email_verified) or bool(account.get("email_verified"))
         account["auth_provider"] = normalized_provider
         account["updated_at"] = _utc_now_iso()
-        repo.put_auth_account(account)
+        if previous_account is None and not repo.create_auth_account_if_absent(account):
+            previous_account = repo.get_auth_account(user_id)
+            if (not previous_account or previous_account.get("email_lc") != account.get("email_lc")
+                    or previous_account.get("auth_provider") != normalized_provider):
+                raise AppUserAuthError("Account changed. Sign in again.", code="ACCOUNT_STATE_INVALID", status_code=409)
+        if previous_account is not None and not repo.update_auth_account_fields(user_id,
+                {key: account[key] for key in ("email", "email_lc", "email_verified", "auth_provider", "updated_at")},
+                expected={"email_lc": previous_account.get("email_lc")}):
+            raise AppUserAuthError("Account changed. Sign in again.", code="ACCOUNT_STATE_INVALID", status_code=409)
         _upsert_user_profile(
             repo,
             account,
@@ -931,6 +950,10 @@ def upsert_social_account(
     account["updated_at"] = _utc_now_iso()
     if new_cloud_owner:
         repo.create_auth_account_with_cloud_quota(account)
+    elif existing and existing_provider == normalized_provider:
+        if not repo.update_auth_account_fields(account["user_id"],
+                {"updated_at": account["updated_at"]}, expected={"email_lc": safe_email}):
+            raise AppUserAuthError("Account changed. Sign in again.", code="ACCOUNT_STATE_INVALID", status_code=409)
     else:
         repo.put_auth_account(account)
     repo.put_customer_link(
@@ -1083,7 +1106,21 @@ def _migrate_legacy_cognito_account(
         password=password,
         allow_passwordless_email=allow_passwordless_email,
     )
-    repo.put_auth_account(account)
+    if not existing and account["auth_provider"] != "email":
+        if not repo.create_auth_account_if_absent(account):
+            existing = repo.get_auth_account(safe_user_id)
+            if (not existing or existing.get("email_lc") != account.get("email_lc")
+                    or existing.get("auth_provider") != account["auth_provider"]):
+                raise AppUserAuthError("Account changed. Sign in again.", code="ACCOUNT_STATE_INVALID", status_code=409)
+    if existing and account["auth_provider"] != "email":
+        fields = {key: value for key, value in account.items()
+                  if not key.startswith("password_") and key != "user_id"}
+        if not repo.update_auth_account_fields(safe_user_id, fields,
+                expected={"email_lc": existing.get("email_lc")}):
+            raise AppUserAuthError("Account changed. Sign in again.", code="ACCOUNT_STATE_INVALID", status_code=409)
+        account = repo.get_auth_account(safe_user_id) or account
+    elif account["auth_provider"] == "email":
+        repo.put_auth_account(account)
 
     profile = build_user_profile_from_claims(claims, existing=existing_profile)
     repo.upsert_user_profile(
@@ -1132,8 +1169,8 @@ def _build_migrated_account(
         }
     )
     if provider != "email":
-        account["password_hash"] = ""
-        account["password_salt"] = ""
+        account.setdefault("password_hash", "")
+        account.setdefault("password_salt", "")
     elif password.strip():
         password_salt = secrets.token_hex(16)
         account["password_salt"] = password_salt

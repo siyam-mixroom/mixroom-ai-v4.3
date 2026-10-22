@@ -202,6 +202,7 @@ import 'package:mixroom/helpers/desktop_file_ingress_service.dart';
 import 'package:mixroom/helpers/effect_parameter_exposure.dart';
 import 'package:mixroom/ai/effect_parameter_refinement.dart';
 import 'package:mixroom/helpers/entitlement_service.dart';
+import 'package:mixroom/helpers/project_name_confirmation.dart';
 import 'package:mixroom/helpers/project_manager.dart';
 import 'package:mixroom/helpers/project_undo_history_store.dart';
 import 'package:mixroom/helpers/project_version_preferences.dart';
@@ -22578,8 +22579,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           ? await OwnerCloudPublication.renameOwnerProject(
               auth: context.read<AuthService>(), directory: _projectDir,
               name: renamed, projectId: _cloudProjectId,
-              requireWrite: _requireProjectSourceWrite)
-          : await ProjectManager.renameProject(_projectDir, renamed, requireWrite: _requireProjectSourceWrite);
+              requireWrite: _requireProjectSourceWrite,
+              onNameConflict: (name) async =>
+                    mounted && await confirmProjectNameConflict(context, name))
+          : await ProjectManager.renameProject(_projectDir, renamed, requireWrite: _requireProjectSourceWrite,
+              onNameConflict: (name) async =>
+                    mounted && await confirmProjectNameConflict(context, name));
       _setStateAndRefreshProjectSettings(() {
         _projectDir = newDir;
         _comments?.directory = newDir;
@@ -22591,6 +22596,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         );
       });
       _scheduleProjectAutosave();
+    } on ProjectRenameCancelled {
+      return false;
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

@@ -131,6 +131,7 @@ class OwnerCloudPublication {
     required String name,
     required String projectId,
     void Function()? requireWrite,
+    Future<bool> Function(String proposedName)? onNameConflict,
   }) async {
     final operation = CloudDownloadOperation(auth);
     final release = await CloudProjectOperations.acquire(operation.accountId, projectId);
@@ -144,7 +145,7 @@ class OwnerCloudPublication {
       }
       return await ProjectManager.renameProject(directory, name, requireWrite: () {
         operation.check(); requireWrite?.call();
-      });
+      }, onNameConflict: onNameConflict);
     } finally { releaseBinding(); release(); operation.dispose(); }
   }
 

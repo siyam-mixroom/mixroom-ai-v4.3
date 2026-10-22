@@ -14893,6 +14893,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
       loopEndMs: _loopEndMs?.toDouble(),
       pixelsPerMs: _pixelsPerMs,
       scrollOffsetMs: _scrollOffsetMs,
+      edgeSlopPx: PlatformCapabilities.current.isMobile ? 24 : 10,
     );
   }
 
@@ -15418,6 +15419,9 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
                             onSecondaryTapDown: isDesktop
                                 ? _onDesktopRulerSecondaryTap
                                 : null,
+                            dragStartBehavior: isDesktop
+                                ? DragStartBehavior.start
+                                : DragStartBehavior.down,
                             onPanStart: _onRulerPanStart,
                             onPanUpdate: _onRulerPanUpdate,
                             onPanEnd: _onRulerPanEnd,

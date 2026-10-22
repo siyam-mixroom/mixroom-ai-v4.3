@@ -57,6 +57,13 @@ class L10n {
   /// Simple translation map (replace with your ARB-generated translations)
   static Map<String, Map<String, String>> get _translations => const {
     'en': {
+      'Account changed. Sign in again.': 'Account changed. Sign in again.',
+      'Project name already exists': 'Project name already exists',
+      'Save as “{name}” instead?': 'Save as “{name}” instead?',
+      'Save Anyway': 'Save Anyway',
+      'Set password': 'Set password',
+      'This cloud location is no longer available.': 'This cloud location is no longer available.',
+      'A verified email address is required to set a password.': 'A verified email address is required to set a password.',
       'Microphone access': 'Microphone access',
       'To record audio, please allow microphone access for Mixroom in Settings.':
           'To record audio, please allow microphone access for Mixroom in Settings.',
@@ -2461,6 +2468,13 @@ class L10n {
       'Finish': 'Finish',
     },
     'ko': {
+      'Account changed. Sign in again.': '계정이 변경되었습니다. 다시 로그인해 주세요.',
+      'Project name already exists': '같은 프로젝트 이름이 있습니다',
+      'Save as “{name}” instead?': '“{name}”(으)로 저장할까요?',
+      'Save Anyway': '저장하기',
+      'Set password': '비밀번호 설정',
+      'This cloud location is no longer available.': '이 클라우드 위치는 더 이상 사용할 수 없습니다.',
+      'A verified email address is required to set a password.': '비밀번호를 설정하려면 인증된 이메일 주소가 필요합니다.',
       "Working on your request…": "요청을 처리하고 있습니다…",
       "We couldn’t confirm whether the request finished. Check your project before trying again.": "요청이 완료되었는지 확인하지 못했습니다. 다시 시도하기 전에 프로젝트를 확인하세요.",
       "The project or conversation changed. Review your request before submitting it again.": "프로젝트나 대화가 변경되었습니다. 요청을 확인한 후 다시 제출하세요.",
@@ -5809,6 +5823,13 @@ class L10n {
       'Retune Speed: how fast notes move.': 'Retune Speed: 音符移动速度。',
     },
     'ja': {
+      'Account changed. Sign in again.': 'アカウントが変更されました。再度サインインしてください。',
+      'Project name already exists': '同じプロジェクト名が存在します',
+      'Save as “{name}” instead?': '「{name}」として保存しますか？',
+      'Save Anyway': '保存する',
+      'Set password': 'パスワードを設定',
+      'This cloud location is no longer available.': 'このクラウドの保存先は利用できなくなりました。',
+      'A verified email address is required to set a password.': 'パスワードの設定には認証済みのメールアドレスが必要です。',
       "Working on your request…": "リクエストを処理しています…",
       "We couldn’t confirm whether the request finished. Check your project before trying again.": "リクエストが完了したか確認できませんでした。再試行する前にプロジェクトを確認してください。",
       "The project or conversation changed. Review your request before submitting it again.": "プロジェクトまたは会話が変更されました。リクエストを確認して再送信してください。",

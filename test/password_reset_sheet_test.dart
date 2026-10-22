@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:mixroom/models/auth_user_profile.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mixroom/helpers/auth_service.dart';
@@ -14,6 +17,20 @@ class _ResetAuth extends AuthService {
   int requests = 0;
   int confirmations = 0;
   bool busy = false;
+  int signOuts = 0;
+  int generation = 0;
+  @override
+  int get sessionGeneration => generation;
+  AuthUserProfile? user;
+  Completer<void>? confirmation;
+  @override
+  AuthUserProfile? get signedInUser => user;
+  @override
+  Future<void> signOut() async {
+    signOuts++;
+    user = null;
+  }
+
   @override
   bool get isBusy => busy;
   @override
@@ -31,6 +48,7 @@ class _ResetAuth extends AuthService {
     required String newPassword,
   }) async {
     confirmations++;
+    await confirmation?.future;
   }
 }
 
@@ -81,6 +99,89 @@ void main() {
     await tester.tap(find.text('Forgot password?'));
     await tester.pumpAndSettle();
     return auth;
+  }
+
+  for (final outcome in ['open', 'dismissed', 'account switched']) {
+    final dismiss = outcome == 'dismissed';
+    testWidgets(
+      'social password setup signs out after success after $outcome',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        final auth = _ResetAuth()
+          ..user = AuthUserProfile(
+            userId: 'social-owner',
+            email: 'owner@example.com',
+            displayName: 'Owner',
+            provider: AuthProviderType.google,
+            emailVerified: true,
+            createdAt: DateTime(2026),
+          );
+        final locale = LocaleProvider();
+        addTearDown(auth.dispose);
+        addTearDown(locale.dispose);
+        await tester.pumpWidget(
+          MultiProvider(
+            providers: [
+              ChangeNotifierProvider<AuthService>.value(value: auth),
+              ChangeNotifierProvider<LocaleProvider>.value(value: locale),
+            ],
+            child: MaterialApp(
+              home: Scaffold(
+                body: Builder(
+                  builder: (context) => TextButton(
+                    onPressed: () => showSetPasswordSheet(
+                      context,
+                      auth: auth,
+                      email: 'owner@example.com',
+                    ),
+                    child: const Text('Set password'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('Set password'));
+        await tester.pumpAndSettle();
+        expect(
+          tester.widget<TextField>(find.byType(TextField).first).readOnly,
+          isTrue,
+        );
+        await tester.tap(find.text('Send Reset Code'));
+        await tester.pumpAndSettle();
+        final fields = find.byType(TextField);
+        await tester.enterText(fields.at(1), '654321');
+        await tester.enterText(fields.at(2), 'CorrectHorseBatteryStaple1!');
+        await tester.enterText(fields.at(3), 'CorrectHorseBatteryStaple1!');
+        auth.confirmation = Completer<void>();
+        await tester.ensureVisible(find.text('Update Password'));
+        await tester.tap(find.text('Update Password'));
+        await tester.pump();
+        expect(auth.confirmations, 1);
+        if (dismiss) {
+          await tester.tapAt(const Offset(10, 10));
+          await tester.pumpAndSettle();
+        }
+        if (outcome == 'account switched') {
+          auth.generation++;
+          auth.user = auth.user!.copyWith(
+            userId: 'different-owner',
+            email: 'different@example.com',
+          );
+        }
+        auth.confirmation!.complete();
+        await tester.pumpAndSettle();
+        expect(auth.signOuts, outcome == 'account switched' ? 0 : 1);
+        if (outcome == 'account switched') {
+          expect(auth.user!.userId, 'different-owner');
+          expect(find.byType(TextField), findsNWidgets(4));
+          await tester.pumpWidget(const SizedBox.shrink());
+        } else {
+          expect(find.byType(TextField), findsNothing);
+        }
+        expect(tester.takeException(), isNull);
+      },
+    );
   }
 
   testWidgets('auth layout suppresses movement for reduced motion', (

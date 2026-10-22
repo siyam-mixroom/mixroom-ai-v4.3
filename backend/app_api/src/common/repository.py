@@ -308,6 +308,51 @@ class BillingRepository:
         payload.setdefault("updated_at", _utc_now_iso())
         self._auth_accounts.put_item(Item=payload)
 
+    def create_auth_account_if_absent(self, record: Dict[str, Any]) -> bool:
+        try:
+            self._auth_accounts.put_item(Item=record,
+                ConditionExpression="attribute_not_exists(user_id)")
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+                return False
+            raise
+        return True
+
+    def update_auth_account_fields(self, user_id: str, fields: Dict[str, Any], *,
+                                    expected: Dict[str, Any]) -> bool:
+        """Patch an existing identity only while the supplied fields still match."""
+        names = {"#id": "user_id"}
+        values = {}
+        updates, removals, conditions = [], [], ["attribute_exists(#id)"]
+        for index, (key, value) in enumerate(fields.items()):
+            names[f"#f{index}"] = key
+            if value is None:
+                removals.append(f"#f{index}")
+            else:
+                values[f":f{index}"] = value
+                updates.append(f"#f{index} = :f{index}")
+        for index, (key, value) in enumerate(expected.items()):
+            names[f"#e{index}"] = key
+            if value is None:
+                conditions.append(f"attribute_not_exists(#e{index})")
+            else:
+                values[f":e{index}"] = value
+                conditions.append(f"#e{index} = :e{index}")
+        try:
+            self._auth_accounts.update_item(
+                Key={"user_id": user_id},
+                UpdateExpression=("SET " + ", ".join(updates) if updates else "") +
+                    (" REMOVE " + ", ".join(removals) if removals else ""),
+                ConditionExpression=" AND ".join(conditions),
+                ExpressionAttributeNames=names,
+                ExpressionAttributeValues=values,
+            )
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+                return False
+            raise
+        return True
+
     def create_auth_account_with_cloud_quota(self, record: Dict[str, Any]) -> None:
         """Create only a freshly generated identity, with unused Owner accounting.
 
