@@ -6,13 +6,16 @@ import android.content.ContentValues
 import android.content.ClipData
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.media.AudioAttributes
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.MediaStore
+import android.provider.Settings
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.view.HapticFeedbackConstants
@@ -74,6 +77,10 @@ class MainActivity : FlutterFragmentActivity() {
           val args = call.arguments as? Map<*, *>
           val style = (args?.get("style") as? String) ?: "light"
           performHapticImpact(style)
+          result.success(null)
+        }
+        "responseLanded" -> {
+          performResponseLandedHaptic()
           result.success(null)
         }
         else -> result.notImplemented()
@@ -493,6 +500,71 @@ class MainActivity : FlutterFragmentActivity() {
     } else {
       @Suppress("DEPRECATION")
       vibrator.vibrate(durationMs)
+    }
+  }
+
+  /// Three fading taps when a chat reply appears. Touch feedback, not a notification buzz.
+  private fun performResponseLandedHaptic() {
+    if (!isSystemHapticEnabled()) return
+    val vibrator = systemVibrator() ?: return
+    if (!vibrator.hasVibrator()) return
+
+    vibrateAsTouch(vibrator, responseLandedEffect(vibrator))
+  }
+
+  private fun responseLandedEffect(vibrator: Vibrator): VibrationEffect {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      if (
+        vibrator.areAllPrimitivesSupported(
+          VibrationEffect.Composition.PRIMITIVE_TICK,
+          VibrationEffect.Composition.PRIMITIVE_LOW_TICK,
+        )
+      ) {
+        return VibrationEffect.startComposition()
+          .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, 0.55f, 0)
+          .addPrimitive(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, 0.35f, 70)
+          .addPrimitive(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, 0.20f, 70)
+          .compose()
+      }
+    }
+    return VibrationEffect.createPredefined(VibrationEffect.EFFECT_DOUBLE_CLICK)
+  }
+
+  private fun isSystemHapticEnabled(): Boolean {
+    return try {
+      Settings.System.getInt(
+        contentResolver,
+        Settings.System.HAPTIC_FEEDBACK_ENABLED,
+        1,
+      ) == 1
+    } catch (_: RuntimeException) {
+      true
+    }
+  }
+
+  private fun systemVibrator(): Vibrator? {
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+      val manager = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+      manager?.defaultVibrator
+    } else {
+      @Suppress("DEPRECATION")
+      getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+    }
+  }
+
+  private fun vibrateAsTouch(vibrator: Vibrator, effect: VibrationEffect) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      val attrs = VibrationAttributes.Builder()
+        .setUsage(VibrationAttributes.USAGE_TOUCH)
+        .build()
+      vibrator.vibrate(effect, attrs)
+    } else {
+      val attrs = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+        .build()
+      @Suppress("DEPRECATION")
+      vibrator.vibrate(effect, attrs)
     }
   }
 

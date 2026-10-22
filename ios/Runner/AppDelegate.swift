@@ -1,6 +1,7 @@
 import Flutter
 import UIKit
 import AVFAudio
+import AudioToolbox
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate,
@@ -18,13 +19,15 @@ import AVFAudio
   private var savedExportScopedURL: URL?
   private var initialMixroomPath: String?
   private var initialMixroomUrl: String?
-  private var didAttemptHapticsAudioSessionConfig = false
   private var channelsInitialized = false
 
   override func application(
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
+    // Set this before the audio engine activates playAndRecord. A later call
+    // does not unblock haptics for an already running session.
+    enableHapticsDuringRecording()
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 
@@ -141,10 +144,40 @@ import AVFAudio
     }
   }
 
+  /// Same UIKit taps the rest of the app uses, plus a short motor pulse.
+  /// Core Haptics stays silent while the DAW audio session is running.
+  private func performResponseLandedHaptic() {
+    DispatchQueue.main.async {
+      self.enableHapticsDuringRecording()
+      NSLog("mixroom: response haptic")
+      self.playImpactLanding()
+    }
+  }
+
+  private func playImpactLanding() {
+    // 1519 is the short "peek" vibration. It still runs when Core Haptics is muted.
+    let buzz = SystemSoundID(1519)
+    let taps: [(UIImpactFeedbackGenerator.FeedbackStyle, CGFloat, TimeInterval)] = [
+      (.heavy, 1.0, 0.00),
+      (.medium, 0.7, 0.09),
+      (.light, 0.4, 0.18),
+    ]
+    for tap in taps {
+      DispatchQueue.main.asyncAfter(deadline: .now() + tap.2) {
+        AudioServicesPlaySystemSound(buzz)
+        let generator = UIImpactFeedbackGenerator(style: tap.0)
+        generator.prepare()
+        generator.impactOccurred(intensity: tap.1)
+      }
+    }
+  }
+
   private func configureHapticsForAudioSession() {
+    enableHapticsDuringRecording()
+  }
+
+  private func enableHapticsDuringRecording() {
     guard #available(iOS 13.0, *) else { return }
-    if didAttemptHapticsAudioSessionConfig { return }
-    didAttemptHapticsAudioSessionConfig = true
     do {
       try AVAudioSession.sharedInstance().setAllowHapticsAndSystemSoundsDuringRecording(true)
     } catch {
@@ -223,15 +256,18 @@ import AVFAudio
         return
       }
 
-      guard call.method == "impact" else {
+      switch call.method {
+      case "impact":
+        let args = call.arguments as? [String: Any]
+        let style = (args?["style"] as? String) ?? "light"
+        self.performHapticImpact(style: style)
+        result(nil)
+      case "responseLanded":
+        self.performResponseLandedHaptic()
+        result(nil)
+      default:
         result(FlutterMethodNotImplemented)
-        return
       }
-
-      let args = call.arguments as? [String: Any]
-      let style = (args?["style"] as? String) ?? "light"
-      self.performHapticImpact(style: style)
-      result(nil)
     }
 
     edgeGesturesChannel?.setMethodCallHandler { [weak self] call, result in

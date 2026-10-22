@@ -7657,6 +7657,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   Future<void> _chatMutationQueue = Future<void>.value();
   bool _chatInsertionFlushScheduled = false;
   bool _chatMutationDisposed = false;
+  bool _chatReplyHapticArmed = false;
   int _chatScrollRequest = 0;
   bool _chatHistoryPruneScheduled = false;
   bool _chatHistoryPruneInFlight = false;
@@ -72409,6 +72410,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   void _insertUserChatText(String text) {
+    _chatReplyHapticArmed = true;
     _insertChatTextMessage(authorId: 'user', text: text);
   }
 
@@ -72561,6 +72563,20 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     );
   }
 
+  /// One pulse after a new reply is queued.
+  /// Does not wait on later chat work, or the bubble can appear with no pulse.
+  /// Skips history restore, duplicates, private suggestions, and a disposed editor.
+  Future<void> _playChatReplyLandedHaptic() async {
+    try {
+      if (!mounted || _chatMutationDisposed) return;
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      if (!mounted || _chatMutationDisposed) return;
+      await AppHaptics.responseLanded();
+    } catch (error) {
+      debugPrint('Chat reply haptic failed: $error');
+    }
+  }
+
   void _insertChatTextMessage({
     required String authorId,
     required String text,
@@ -72598,6 +72614,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     );
 
     _scheduleChatInsertionFlush();
+    if (_chatReplyHapticArmed &&
+        (authorId == 'assistant' || authorId == 'system')) {
+      _chatReplyHapticArmed = false;
+      unawaited(_playChatReplyLandedHaptic());
+    }
     if (authorId == 'assistant') {
       _dawTutorialReplyTracker.recordReply();
       // Arrival is known now, even if the chat mutation queue has not painted it.
@@ -81412,6 +81433,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           );
         }
       } on _ChatFlowCancelledException {
+        _chatReplyHapticArmed = false;
         recordDiagnostic(
           'presentation_cancelled',
           status: 'cancelled',
@@ -81508,6 +81530,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       );
       return true;
     } on _ChatFlowCancelledException {
+      _chatReplyHapticArmed = false;
       recordDiagnostic(
         'cycle_cancelled',
         status: 'cancelled',
@@ -81951,11 +81974,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   Future<void> runOneButtonMix() async {
     if (!_allowProjectMutation()) return;
     // optional: show system “Mixing…” message
+    _chatReplyHapticArmed = false;
     _insertSystemChatText(
       L10n.translate(context, 'Mixing…'),
       metadata: {'typing': true},
       persist: false,
     );
+    _chatReplyHapticArmed = true;
 
     final selectedProfile = OneButtonMixProfiles.byId(
       _selectedOneButtonMixProfileId,
