@@ -11673,10 +11673,14 @@ bool JuceEngine::startRecordingToWav(const juce::File &file,
     const double acceptedSampleRate = getKnownDeviceSampleRate(
         deviceManager,
         hostSampleRateAtomic.load(std::memory_order_relaxed));
+    const double latencyMs = recordingRoundTripLatencyMs(
+        dev->getInputLatencyInSamples(), dev->getOutputLatencyInSamples(), acceptedSampleRate);
+    recordingLatencyMs.store(latencyMs, std::memory_order_relaxed);
     if (!wavCapture.start(file,
                           acceptedSampleRate,
                           channelCount,
-                          channelStart))
+                          channelStart,
+                          latencyMs))
         return failAndRestorePlaybackMode();
 
     if (!v2Recording || !liveInputMonitoringEnabled)
@@ -11741,7 +11745,12 @@ bool JuceEngine::isRecording() const
 
 void JuceEngine::captureInput(const float *const *input, int numInputChannels, int numSamples)
 {
-    wavCapture.capture(input, numInputChannels, numSamples);
+    if (!wavCapture.isActive() ||
+        !canCaptureRecordingBlock(isTransportPlaying(), wavCapture.getAcceptedSamples()))
+        return;
+    wavCapture.capture(input, numInputChannels, numSamples, -1,
+                       getTransportSeconds() * 1000.0 -
+                           recordingLatencyMs.load(std::memory_order_relaxed));
 }
 
 double JuceEngine::getRecordingPeak() const

@@ -25,6 +25,7 @@
 #endif
 #if TARGET_OS_OSX
 #import <AudioUnit/AudioUnit.h>
+#include <mach/mach_time.h>
 #import <Cocoa/Cocoa.h>
 #import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
@@ -3564,7 +3565,7 @@ public:
         return running.load(std::memory_order_acquire);
     }
 
-    bool startCapture(const juce::File &file)
+    bool startCapture(const juce::File &file, AudioDeviceID outputDeviceID)
     {
         const std::lock_guard<std::mutex> lock(controlMutex);
         if (!running.load(std::memory_order_acquire) ||
@@ -3576,7 +3577,10 @@ public:
         if (!JuceEngine::get().startIndependentInputRecordingToWav(
                 file,
                 sampleRate.load(std::memory_order_acquire),
-                channelCount.load(std::memory_order_acquire)))
+                channelCount.load(std::memory_order_acquire),
+                channelStart.load(std::memory_order_acquire),
+                deviceID.load(std::memory_order_acquire),
+                outputDeviceID))
             return false;
 
         captureEnabled.store(true, std::memory_order_release);
@@ -3680,7 +3684,9 @@ private:
                 JuceEngine::get().captureIndependentInput(
                     captureChannels,
                     activeChannels,
-                    static_cast<int>(numberFrames));
+                    static_cast<int>(numberFrames),
+                    timestamp != nullptr && (timestamp->mFlags & kAudioTimeStampHostTimeValid) != 0
+                        ? static_cast<std::uint64_t>(timestamp->mHostTime * hostTicksToNs) : 0);
         }
         else
         {
@@ -3757,6 +3763,12 @@ private:
     std::atomic<bool> cancelled{false};
     std::atomic<bool> active{false};
     std::atomic<bool> running{false};
+    const double hostTicksToNs = []
+    {
+        mach_timebase_info_data_t timebase{};
+        mach_timebase_info(&timebase);
+        return double(timebase.numer) / double(timebase.denom);
+    }();
     std::atomic<bool> captureEnabled{false};
 };
 
@@ -3996,12 +4008,13 @@ MixroomMacInputProbe &mixroomMacInputProbeV2()
 + (BOOL)startMacInputRecordingV2ObjC:(NSString *)path
                          channelStart:(NSInteger)channelStart
                          channelCount:(NSInteger)channelCount
+                       outputDeviceID:(uint32_t)outputDeviceID
 {
     const auto &probe = mixroomMacInputProbeV2();
     if (probe.getChannelStart() != channelStart ||
         probe.getChannelCount() != channelCount)
         return NO;
-    return mixroomMacInputProbeV2().startCapture(juceFileFromNSString(path));
+    return mixroomMacInputProbeV2().startCapture(juceFileFromNSString(path), outputDeviceID);
 }
 
 + (NSDictionary<NSString *, id> *)stopMacInputRecordingV2ObjC
@@ -4022,6 +4035,8 @@ MixroomMacInputProbe &mixroomMacInputProbeV2()
         @"droppedSamples": @(result.droppedSamples),
         @"invalidBlockCount": @(result.invalidBlockCount),
         @"actualSampleRate": @(result.actualSampleRate),
+        @"timelineStartMs": std::isfinite(result.timelineStartMs) ? @(result.timelineStartMs) : [NSNull null],
+        @"recordingLatencyMs": @(result.recordingLatencyMs),
         @"channelCount": @(result.channelCount),
         @"inputCallbackCount": @((unsigned long long)inputCallbackCount),
         @"inputInvalidCallbackCount":
@@ -7012,6 +7027,8 @@ MixroomMacInputProbe &mixroomMacInputProbeV2()
         @"droppedSamples" : @(result.droppedSamples),
         @"invalidBlockCount" : @(result.invalidBlockCount),
         @"actualSampleRate" : @(result.actualSampleRate),
+        @"timelineStartMs" : std::isfinite(result.timelineStartMs) ? @(result.timelineStartMs) : [NSNull null],
+        @"recordingLatencyMs" : @(result.recordingLatencyMs),
         @"channelCount" : @(result.channelCount),
     };
 }
@@ -7027,6 +7044,8 @@ MixroomMacInputProbe &mixroomMacInputProbeV2()
         @"droppedSamples" : @(result.droppedSamples),
         @"invalidBlockCount" : @(result.invalidBlockCount),
         @"actualSampleRate" : @(result.actualSampleRate),
+        @"timelineStartMs" : std::isfinite(result.timelineStartMs) ? @(result.timelineStartMs) : [NSNull null],
+        @"recordingLatencyMs" : @(result.recordingLatencyMs),
         @"channelCount" : @(result.channelCount),
     };
 }

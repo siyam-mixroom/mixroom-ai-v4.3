@@ -112,6 +112,7 @@ import 'package:mixroom/helpers/desktop_slider_wheel_sensitivity.dart';
 import 'package:mixroom/helpers/export_progress_ui.dart';
 import 'package:mixroom/helpers/feedback_service.dart';
 import 'package:mixroom/helpers/midi_recording_generation.dart';
+import 'package:mixroom/helpers/recording_alignment.dart';
 import 'package:mixroom/helpers/mutable_midi_notes.dart';
 import 'package:mixroom/helpers/project_telemetry_service.dart';
 import 'package:mixroom/helpers/producer_training_upload_service.dart';
@@ -27746,11 +27747,24 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         }
         return;
       }
-      final double startMs = _recordingStartMs;
-      final recordingLatencyMs =
-          await JuceAudioEngine.getEstimatedRecordingLatencyMs();
-      final compensatedStartMs = math.max(0.0, startMs - recordingLatencyMs);
-      final appliedAlignmentOffsetMs = compensatedStartMs - startMs;
+      final nativeStartMs = captureResult.timelineStartMs;
+      final placement = recordingPlacement(
+        nativeStartMs != null && nativeStartMs.isFinite
+            ? nativeStartMs
+            : _recordingStartMs,
+      );
+      final recordingLatencyMs = captureResult.recordingLatencyMs;
+      if (captureResult.actualSampleRate > 0 &&
+          placement.trimStart.inMilliseconds >=
+              captureResult.acceptedSamples *
+                  1000.0 /
+                  captureResult.actualSampleRate) {
+        await _discardPendingUnpublishedRecordingFile(
+          expectedPath: recordingPath,
+        );
+        if (mounted) _showSmallNotice('Recording failed or no data captured.');
+        return;
+      }
       if (!mounted) {
         await _discardPendingUnpublishedRecordingFile(
           expectedPath: recordingPath,
@@ -27796,14 +27810,17 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                   timeMs,
                   transcodeTo48k: false,
                   showLoadingOverlay: false,
+                  trimStartRequested: trimStartRequested,
+                  trimEndRequested: trimEndRequested,
                   recordingLatencyMs: recordingLatencyMs,
-                  alignmentOffsetMs: appliedAlignmentOffsetMs,
+                  alignmentOffsetMs: -recordingLatencyMs,
                 ),
             tracks: _audioTracks,
             restoreTrack: _addClipFromUndoPayload,
             file: File(recordingPath),
             row: row,
-            timeMs: compensatedStartMs,
+            timeMs: placement.timeMs,
+            trimStart: placement.trimStart,
             onRemove: _syncRemovedClipFadesAfterUndo,
           ),
         );

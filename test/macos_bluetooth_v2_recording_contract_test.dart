@@ -326,7 +326,7 @@ void main() {
     expect(start, isNot(contains('reconfigureRecordingRouteV2ObjC')));
     expect(
       externalCapture,
-      contains('wavCapture.start(file, inputSampleRate, channelCount, 0)'),
+      contains('wavCapture.start(file, inputSampleRate, channelCount, 0, latencyMs)'),
     );
     expect(externalCapture, contains('independentInputCaptureMode.store(true'));
     expect(
@@ -334,7 +334,7 @@ void main() {
       contains(
         'if (independentInputCaptureMode.load(std::memory_order_acquire))\n'
         '        return;\n'
-        '    wavCapture.capture(input, numInputChannels, numSamples);',
+        '    if (!wavCapture.isActive() ||',
       ),
     );
     expect(

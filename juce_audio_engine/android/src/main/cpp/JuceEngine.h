@@ -5,6 +5,7 @@
 #include "NativeEffects.h"
 #include "JuceLogBridge.h"
 #include "../../../../native/RealtimeWavCapture.h"
+#include "../../../../native/RecordingTimelineClock.h"
 #include "../../../../native/SampledPitchSemantics.h"
 #include "../../../../native/TimelineMidiBoundary.h"
 
@@ -5893,6 +5894,7 @@ private:
 
     // Recording state
     RealtimeWavCapture wavCapture;
+    std::atomic<double> recordingLatencyMs{0.0};
     std::atomic<int> recordingRestoreDesiredInputs{0};
     juce::AudioDeviceManager::AudioDeviceSetup recordingRestorePlaybackSetup;
     bool hasRecordingRestorePlaybackSetup = false;
@@ -6137,6 +6139,10 @@ public:
         }
 
         const auto callbackStartTicks = juce::Time::getHighResolutionTicks();
+
+        const bool blockWasPlaying = engine.isTransportPlaying();
+        engine.setBlockPlayingState(blockWasPlaying);
+        engine.wrapPlayingTransportToLoopIfNeeded();
         engine.captureInput(inputChannelData, numInputChannels, numSamples);
 
         // ===============================
@@ -6148,9 +6154,6 @@ public:
                 juce::FloatVectorOperations::clear(outputChannelData[ch], numSamples);
         }
 
-        const bool blockWasPlaying = engine.isTransportPlaying();
-        engine.setBlockPlayingState(blockWasPlaying);
-        engine.wrapPlayingTransportToLoopIfNeeded();
         transportMs = engine.getTransportSeconds() * 1000.0;
         alignToTransport();
 

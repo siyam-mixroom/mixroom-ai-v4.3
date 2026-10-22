@@ -5,6 +5,7 @@
 #include "NativeEffects.h"
 #include "JuceLogBridge.h"
 #include "../../native/RealtimeWavCapture.h"
+#include "../../native/RecordingTimelineClock.h"
 #include "../../native/MacIndependentMonitorBuffer.h"
 #include "../../native/SampledPitchSemantics.h"
 #include "../../native/TimelineMidiBoundary.h"
@@ -6733,10 +6734,14 @@ public:
 #if JUCE_MAC && !JUCE_IOS
     bool startIndependentInputRecordingToWav(const juce::File &file,
                                              double inputSampleRate,
-                                             int channelCount);
+                                             int channelCount,
+                                             int inputChannelStart,
+                                             unsigned int inputDeviceID,
+                                             unsigned int outputDeviceID);
     void captureIndependentInput(const float *const *inputs,
                                  int numChannels,
-                                 int numSamples) noexcept;
+                                 int numSamples,
+                                 std::uint64_t hostTimeNs = 0) noexcept;
     juce::NamedValueSet getIndependentInputCaptureFacts() const;
     bool prepareMacIndependentInputMonitoringV2(int row,
                                                 int channelCount,
@@ -6762,6 +6767,13 @@ public:
                        int numOutputChannels,
                        int numSamples);
     double getRecordingPeak() const;
+#if JUCE_MAC && !JUCE_IOS
+    void updateRecordingTimelineClock(std::uint64_t hostTimeNs) noexcept
+    {
+        recordingTimelineClock.publish(getTransportSeconds() * 1000.0,
+                                       hostTimeNs, isTransportPlaying());
+    }
+#endif
 
     // Metering/Visualization
     void applyOutputSafetyGuard(float *const *output,
@@ -7485,7 +7497,13 @@ private:
 
     // Recording state
     RealtimeWavCapture wavCapture;
+    std::atomic<double> recordingLatencyMs{0.0};
+#if JUCE_MAC && !JUCE_IOS
+    RecordingTimelineClock recordingTimelineClock;
+#endif
     std::atomic<bool> independentInputCaptureMode{false};
+    std::atomic<double> independentHardwareLatencyMs{0.0};
+    std::atomic<unsigned> independentCaptureClockGeneration{0};
     std::atomic<int> recordingRestoreDesiredInputs{0};
     std::atomic<int> desiredInputOpenChannels{0};
     juce::String preferredInputDeviceName;
@@ -7831,6 +7849,12 @@ public:
 
         const auto callbackStartTicks = juce::Time::getHighResolutionTicks();
 
+        const bool blockWasPlaying = engine.isTransportPlaying();
+        engine.setBlockPlayingState(blockWasPlaying);
+        engine.wrapPlayingTransportToLoopIfNeeded();
+#if JUCE_MAC && !JUCE_IOS
+        engine.updateRecordingTimelineClock(context.hostTimeNs != nullptr ? *context.hostTimeNs : 0);
+#endif
         engine.captureInput(inputChannelData, numInputChannels, numSamples);
 
         // ===============================
@@ -7842,9 +7866,6 @@ public:
                 juce::FloatVectorOperations::clear(outputChannelData[ch], numSamples);
         }
 
-        const bool blockWasPlaying = engine.isTransportPlaying();
-        engine.setBlockPlayingState(blockWasPlaying);
-        engine.wrapPlayingTransportToLoopIfNeeded();
         transportMs = engine.getTransportSeconds() * 1000.0;
         alignToTransport();
         engine.dispatchQueuedLiveMidiInputEventsForAudioThread();

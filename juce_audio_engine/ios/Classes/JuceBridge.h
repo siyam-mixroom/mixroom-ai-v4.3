@@ -36,7 +36,8 @@
 + (void)stopMacInputProbeV2ObjC;
 + (BOOL)startMacInputRecordingV2ObjC:(NSString * _Nonnull)path
                          channelStart:(NSInteger)channelStart
-                         channelCount:(NSInteger)channelCount;
+                         channelCount:(NSInteger)channelCount
+                       outputDeviceID:(uint32_t)outputDeviceID;
 + (NSDictionary<NSString *, id> * _Nonnull)stopMacInputRecordingV2ObjC;
 + (void)discardMacInputRecordingV2ObjC;
 + (BOOL)isMacInputRecordingV2ObjC;

@@ -3383,7 +3383,8 @@ static NSString *MixroomFlutterAssetRootPath(void) {
 
     if (![JuceBridge startMacInputRecordingV2ObjC:path
                                       channelStart:channelStart
-                                      channelCount:channelCount])
+                                      channelCount:channelCount
+                                    outputDeviceID:[output[@"deviceID"] unsignedIntValue]])
         return NO;
 
     NSDictionary *captureFacts =

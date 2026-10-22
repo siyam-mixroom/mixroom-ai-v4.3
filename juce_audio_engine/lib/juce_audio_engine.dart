@@ -255,6 +255,8 @@ class RecordingCaptureResult {
     required this.invalidBlockCount,
     required this.actualSampleRate,
     required this.channelCount,
+    this.timelineStartMs,
+    this.recordingLatencyMs = 0.0,
   });
 
   final bool success;
@@ -265,6 +267,10 @@ class RecordingCaptureResult {
   final int invalidBlockCount;
   final double actualSampleRate;
   final int channelCount;
+
+  /// Signed timeline position of the first captured sample, already compensated.
+  final double? timelineStartMs;
+  final double recordingLatencyMs;
 
   factory RecordingCaptureResult.fromMap(Map<String, dynamic> map) {
     return RecordingCaptureResult(
@@ -277,6 +283,8 @@ class RecordingCaptureResult {
       invalidBlockCount: (map['invalidBlockCount'] as num?)?.toInt() ?? 0,
       actualSampleRate: (map['actualSampleRate'] as num?)?.toDouble() ?? 0.0,
       channelCount: (map['channelCount'] as num?)?.toInt() ?? 0,
+      timelineStartMs: (map['timelineStartMs'] as num?)?.toDouble(),
+      recordingLatencyMs: (map['recordingLatencyMs'] as num?)?.toDouble() ?? 0.0,
     );
   }
 
@@ -3617,18 +3625,6 @@ class JuceAudioEngine {
       return;
     } on PlatformException catch (e) {
       _logError('setRowMonitorTarget', e);
-    }
-  }
-
-  static Future<double> getEstimatedRecordingLatencyMs() async {
-    try {
-      final res = await _ch.invokeMethod<num>('getEstimatedRecordingLatencyMs');
-      return (res ?? 0).toDouble();
-    } on MissingPluginException {
-      return 0.0;
-    } on PlatformException catch (e) {
-      _logError('getEstimatedRecordingLatencyMs', e);
-      return 0.0;
     }
   }
 

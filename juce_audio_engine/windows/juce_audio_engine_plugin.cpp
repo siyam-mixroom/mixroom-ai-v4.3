@@ -2474,8 +2474,10 @@ void JuceAudioEnginePlugin::HandleMethodCall(
     }
 
     if (method_call.method_name() == "stopRecording") {
-      CallOnMessageThreadSync([] { JuceEngine::get().stopRecording(); });
-      result->Success(flutter::EncodableValue());
+      const auto capture = CallOnMessageThreadSync([] { return JuceEngine::get().stopRecording(); });
+      auto object = std::make_unique<juce::DynamicObject>();
+      object->getProperties() = capture.toNamedValueSet();
+      result->Success(JuceVarToEncodable(juce::var(object.release())));
       return;
     }
 

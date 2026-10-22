@@ -651,8 +651,7 @@ void main() {
     expect(
       stop,
       contains(
-        'final recordingLatencyMs =\n'
-        '          await JuceAudioEngine.getEstimatedRecordingLatencyMs();',
+        'final recordingLatencyMs = captureResult.recordingLatencyMs;',
       ),
     );
     expect(

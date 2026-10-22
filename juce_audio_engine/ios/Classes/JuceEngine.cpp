@@ -313,6 +313,55 @@ UInt32 coreAudioDeviceTransport(AudioDeviceID deviceId)
     return transport;
 }
 
+// Query only while arming a take, never from an audio callback.
+static double coreAudioRecordingLatencyMs(AudioDeviceID device, bool input,
+                                         double sampleRate, bool includeBuffer,
+                                         const juce::BigInteger &selectedChannels)
+{
+    const auto scope = input ? kAudioDevicePropertyScopeInput : kAudioDevicePropertyScopeOutput;
+    const auto read = [](AudioObjectID object, AudioObjectPropertySelector selector,
+                         AudioObjectPropertyScope propertyScope) -> UInt32
+    {
+        AudioObjectPropertyAddress address{selector, propertyScope, kMixroomCoreAudioElement};
+        UInt32 value = 0, size = sizeof(value);
+        AudioObjectGetPropertyData(object, &address, 0, nullptr, &size, &value);
+        return value;
+    };
+    double frames = read(device, kAudioDevicePropertyLatency, scope);
+    AudioObjectPropertyAddress streamsAddress{kAudioDevicePropertyStreams, scope, kMixroomCoreAudioElement};
+    UInt32 size = 0;
+    if (AudioObjectGetPropertyDataSize(device, &streamsAddress, 0, nullptr, &size) == noErr && size > 0)
+    {
+        std::vector<AudioStreamID> streams(size / sizeof(AudioStreamID));
+        if (AudioObjectGetPropertyData(device, &streamsAddress, 0, nullptr, &size, streams.data()) == noErr)
+        {
+            UInt32 streamLatency = 0;
+            for (auto stream : streams)
+            {
+                const auto startingChannel = read(stream, kAudioStreamPropertyStartingChannel,
+                                                   kAudioObjectPropertyScopeGlobal);
+                AudioStreamBasicDescription format{};
+                AudioObjectPropertyAddress formatAddress{kAudioStreamPropertyVirtualFormat,
+                                                           kAudioObjectPropertyScopeGlobal, kMixroomCoreAudioElement};
+                UInt32 formatSize = sizeof(format);
+                if (AudioObjectGetPropertyData(stream, &formatAddress, 0, nullptr, &formatSize, &format) != noErr)
+                    continue;
+                if (startingChannel == 0 || startingChannel > static_cast<unsigned>(std::numeric_limits<int>::max()))
+                    continue;
+                const int firstSelected = selectedChannels.findNextSetBit(static_cast<int>(startingChannel - 1));
+                if (recordingStreamOverlapsChannels(startingChannel, format.mChannelsPerFrame, firstSelected, 1))
+                    streamLatency = juce::jmax(streamLatency, read(stream, kAudioStreamPropertyLatency,
+                                                                  kAudioObjectPropertyScopeGlobal));
+            }
+            frames += streamLatency;
+        }
+    }
+    if (includeBuffer)
+        frames += read(device, kAudioDevicePropertySafetyOffset, scope) +
+                  read(device, kAudioDevicePropertyBufferFrameSize, kAudioObjectPropertyScopeGlobal);
+    return sampleRate > 0.0 ? frames * 1000.0 / sampleRate : 0.0;
+}
+
 bool coreAudioDeviceHasInput(AudioDeviceID deviceId)
 {
     AudioObjectPropertyAddress address{
@@ -16648,10 +16697,14 @@ bool JuceEngine::startRecordingToWav(const juce::File &file,
         deviceManager,
         hostSampleRateAtomic.load(std::memory_order_relaxed));
     independentInputCaptureMode.store(false, std::memory_order_release);
+    const double latencyMs = recordingRoundTripLatencyMs(
+        dev->getInputLatencyInSamples(), dev->getOutputLatencyInSamples(), acceptedSampleRate);
+    recordingLatencyMs.store(latencyMs, std::memory_order_relaxed);
     if (!wavCapture.start(file,
                           acceptedSampleRate,
                           channelCount,
-                          channelStart))
+                          channelStart,
+                          latencyMs))
         return false;
 
     if (!v2Recording || !liveInputMonitoringEnabled)
@@ -16664,10 +16717,13 @@ bool JuceEngine::startRecordingToWav(const juce::File &file,
 bool JuceEngine::startIndependentInputRecordingToWav(
     const juce::File &file,
     double inputSampleRate,
-    int channelCount)
+    int channelCount,
+    int inputChannelStart,
+    unsigned int inputDeviceID,
+    unsigned int outputDeviceID)
 {
     if (wavCapture.isActive() || !engineInitialized ||
-        !isV2PlaybackSession() || inputSampleRate <= 1000.0 ||
+        !isV2PlaybackSession() || inputSampleRate <= 1000.0 || inputChannelStart < 0 ||
         (channelCount != 1 && channelCount != 2))
         return false;
 
@@ -16680,8 +16736,19 @@ bool JuceEngine::startIndependentInputRecordingToWav(
         device->getCurrentBufferSizeSamples() <= 0)
         return false;
 
+    const double outputSampleRate = device->getCurrentSampleRate();
+    juce::BigInteger inputChannels;
+    inputChannels.setRange(inputChannelStart, channelCount, true);
+    const auto outputChannels = device->getActiveOutputChannels();
+    const double inputHardwareMs = coreAudioRecordingLatencyMs(inputDeviceID, true, inputSampleRate, false, inputChannels);
+    const double outputHardwareMs = coreAudioRecordingLatencyMs(outputDeviceID, false, outputSampleRate, false, outputChannels);
+    const double latencyMs = coreAudioRecordingLatencyMs(inputDeviceID, true, inputSampleRate, true, inputChannels) +
+                             coreAudioRecordingLatencyMs(outputDeviceID, false, outputSampleRate, true, outputChannels);
+    independentCaptureClockGeneration.store(recordingTimelineClock.generation(), std::memory_order_relaxed);
+    independentHardwareLatencyMs.store(inputHardwareMs + outputHardwareMs, std::memory_order_relaxed);
+    recordingLatencyMs.store(latencyMs, std::memory_order_relaxed);
     independentInputCaptureMode.store(true, std::memory_order_release);
-    if (!wavCapture.start(file, inputSampleRate, channelCount, 0))
+    if (!wavCapture.start(file, inputSampleRate, channelCount, 0, latencyMs))
     {
         independentInputCaptureMode.store(false, std::memory_order_release);
         return false;
@@ -16693,11 +16760,26 @@ bool JuceEngine::startIndependentInputRecordingToWav(
 
 void JuceEngine::captureIndependentInput(const float *const *inputs,
                                          int numChannels,
-                                         int numSamples) noexcept
+                                         int numSamples,
+                                         std::uint64_t hostTimeNs) noexcept
 {
     if (!independentInputCaptureMode.load(std::memory_order_acquire))
         return;
-    wavCapture.capture(inputs, inputs != nullptr ? numChannels : 0, numSamples, 0);
+    if (!wavCapture.isActive() ||
+        !canCaptureRecordingBlock(isTransportPlaying(), wavCapture.getAcceptedSamples()))
+        return;
+    double timelineMs = std::numeric_limits<double>::quiet_NaN();
+    if (wavCapture.getAcceptedSamples() == 0)
+    {
+        const double timestampPosition = recordingTimelineClock.positionAt(
+            hostTimeNs, independentCaptureClockGeneration.load(std::memory_order_relaxed));
+        // Wait for this take's first playing output block. Once writing begins,
+        // a transient clock publication must never drop recorded samples.
+        if (!std::isfinite(timestampPosition))
+            return;
+        timelineMs = timestampPosition - independentHardwareLatencyMs.load(std::memory_order_relaxed);
+    }
+    wavCapture.capture(inputs, inputs != nullptr ? numChannels : 0, numSamples, 0, timelineMs);
 }
 
 juce::NamedValueSet JuceEngine::getIndependentInputCaptureFacts() const
@@ -16880,7 +16962,12 @@ void JuceEngine::captureInput(const float *const *input, int numInputChannels, i
 {
     if (independentInputCaptureMode.load(std::memory_order_acquire))
         return;
-    wavCapture.capture(input, numInputChannels, numSamples);
+    if (!wavCapture.isActive() ||
+        !canCaptureRecordingBlock(isTransportPlaying(), wavCapture.getAcceptedSamples()))
+        return;
+    wavCapture.capture(input, numInputChannels, numSamples, -1,
+                       getTransportSeconds() * 1000.0 -
+                           recordingLatencyMs.load(std::memory_order_relaxed));
 }
 
 double JuceEngine::getRecordingPeak() const

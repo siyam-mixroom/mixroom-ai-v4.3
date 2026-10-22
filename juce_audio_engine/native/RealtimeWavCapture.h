@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdint>
 #include <memory>
+#include <limits>
 #include <mutex>
 
 // A bounded disk-capture queue. Device routing and graph ownership remain with
@@ -22,6 +23,8 @@ public:
         std::int64_t invalidBlockCount = 0;
         double actualSampleRate = 0.0;
         int channelCount = 0;
+        double timelineStartMs = std::numeric_limits<double>::quiet_NaN();
+        double recordingLatencyMs = 0.0;
 
         juce::NamedValueSet toNamedValueSet() const
         {
@@ -34,6 +37,9 @@ public:
             values.set("invalidBlockCount", (juce::int64)invalidBlockCount);
             values.set("actualSampleRate", actualSampleRate);
             values.set("channelCount", channelCount);
+            if (std::isfinite(timelineStartMs))
+                values.set("timelineStartMs", timelineStartMs);
+            values.set("recordingLatencyMs", recordingLatencyMs);
             return values;
         }
     };
@@ -44,7 +50,8 @@ public:
     bool start(const juce::File &targetFile,
                double sampleRate,
                int channelCount,
-               int channelOffset)
+               int channelOffset,
+               double latencyMs = 0.0)
     {
         const std::lock_guard<std::mutex> lock(controlMutex);
         if (admissionOpen.load(std::memory_order_acquire) || threadedWriter != nullptr)
@@ -94,6 +101,8 @@ public:
         actualSampleRate = sampleRate;
         captureChannelCount = channelCount;
         captureChannelOffset = channelOffset;
+        recordingLatencyMs = std::isfinite(latencyMs) ? juce::jmax(0.0, latencyMs) : 0.0;
+        timelineStartMs = std::numeric_limits<double>::quiet_NaN();
         attemptedSamples.store(0, std::memory_order_relaxed);
         acceptedSamples.store(0, std::memory_order_relaxed);
         droppedSamples.store(0, std::memory_order_relaxed);
@@ -138,6 +147,8 @@ public:
             invalidBlockCount.load(std::memory_order_relaxed);
         result.actualSampleRate = actualSampleRate;
         result.channelCount = captureChannelCount;
+        result.timelineStartMs = timelineStartMs;
+        result.recordingLatencyMs = recordingLatencyMs;
 
         const bool invalidShape = result.invalidBlockCount > 0;
         const bool overrun = result.droppedSamples > 0 && !invalidShape;
@@ -217,7 +228,8 @@ public:
     void capture(const float *const *channels,
                  int availableChannelCount,
                  int numSamples,
-                 int channelOffsetOverride = -1) noexcept
+                 int channelOffsetOverride = -1,
+                 double alignedTimelineStartMs = std::numeric_limits<double>::quiet_NaN()) noexcept
     {
         inFlightCallbacks.fetch_add(1, std::memory_order_acq_rel);
         const auto leave = [this]() noexcept
@@ -272,7 +284,11 @@ public:
         publishPeak(peak);
 
         if (writer->write(selected.data(), numSamples))
+        {
+            if (acceptedSamples.load(std::memory_order_relaxed) == 0)
+                timelineStartMs = alignedTimelineStartMs;
             acceptedSamples.fetch_add((std::int64_t)numSamples, std::memory_order_relaxed);
+        }
         else
             droppedSamples.fetch_add((std::int64_t)numSamples, std::memory_order_relaxed);
         leave();
@@ -327,6 +343,8 @@ private:
     double actualSampleRate = 0.0;
     int captureChannelCount = 0;
     int captureChannelOffset = 0;
+    double timelineStartMs = std::numeric_limits<double>::quiet_NaN();
+    double recordingLatencyMs = 0.0;
     bool captureSessionPresent = false;
     StopResult lastStopResult;
 };

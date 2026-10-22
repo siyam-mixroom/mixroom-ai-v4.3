@@ -1,6 +1,7 @@
 #include <juce_audio_formats/juce_audio_formats.h>
 #include "../MacIndependentMonitorBuffer.h"
 #include "../RealtimeWavCapture.h"
+#include "../RecordingTimelineClock.h"
 #include <iostream>
 #include <stdexcept>
 
@@ -92,13 +93,84 @@ static void run(int channels, int blockFrames, const juce::File& directory)
     offFile.deleteFile();
 }
 
+static void testRecordingAlignment(const juce::File &directory)
+{
+    require(!canCaptureRecordingBlock(false, 0), "paused startup wait recorded");
+    require(canCaptureRecordingBlock(true, 0), "playing take never starts");
+    require(canCaptureRecordingBlock(false, 960), "stop tail discarded before finalization");
+
+    require(recordingRoundTripLatencyMs(240, 480, 48000) == 15.0, "48k round trip");
+    require(recordingRoundTripLatencyMs(441, 441, 44100) == 20.0, "44.1k round trip");
+    require(recordingRoundTripLatencyMs(480, 480, 96000) == 10.0, "96k round trip");
+    require(recordingRoundTripLatencyMs(-1, 240, 48000) == 5.0, "unknown input latency");
+    require(recordingRoundTripLatencyMs(1, 1, 0) == 0.0, "unknown rate");
+
+    require(recordingStreamOverlapsChannels(1, 2, 0, 1), "first mono input stream");
+    require(recordingStreamOverlapsChannels(3, 2, 2, 2), "later stereo input stream");
+    require(recordingStreamOverlapsChannels(3, 2, 1, 2), "selection spans streams");
+    require(!recordingStreamOverlapsChannels(3, 2, 0, 2), "unused stream latency included");
+    require(!recordingStreamOverlapsChannels(1, 2, 2, 2), "earlier stream latency included");
+    require(!recordingStreamOverlapsChannels(0, 2, 0, 1), "invalid channel origin");
+    require(!recordingStreamOverlapsChannels(1, 2, -1, 1), "inactive output included");
+
+    RecordingTimelineClock clock;
+    require(!std::isfinite(clock.positionAt(100)), "uninitialized clock");
+    clock.publish(1000.0, 5000000000, false);
+    require(!std::isfinite(clock.positionAt(4990000000)), "paused capture admitted");
+    const auto armedGeneration = clock.generation();
+    clock.publish(1000.0, 5000000000, true);
+    // Input is 10ms behind the scheduled output. Only the extra 5ms hardware
+    // latency remains; subtracting the full buffer latency again is incorrect.
+    const double alignedStart = clock.positionAt(4990000000, armedGeneration) - 5.0;
+    require(alignedStart == 985.0, "independent timestamp alignment");
+    require(!std::isfinite(clock.positionAt(4990000000, clock.generation())), "previous take clock reused");
+    clock.publish(0.0, 6000000000, true);
+    require(clock.positionAt(5990000000) - 5.0 == -15.0, "zero/loop-start alignment clamped");
+    clock.publish(4000.0, 7000000000, false);
+    require(!std::isfinite(clock.positionAt(7000000000)), "paused callback advances capture");
+
+    RealtimeWavCapture capture;
+    juce::AudioBuffer<float> input(1, 960);
+    input.clear();
+    input.setSample(0, 720, 0.5f); // 15ms into this take, exactly timeline 1000ms.
+    for (int take = 0; take < 3; ++take)
+    {
+        auto file = directory.getNonexistentChildFile("recording-alignment", ".wav");
+        const double start = take == 2 ? -15.0 : alignedStart;
+        require(capture.start(file, 48000, 1, 0, 15.0), "alignment start");
+        capture.capture(input.getArrayOfReadPointers(), 1, 960, -1, start);
+        capture.capture(input.getArrayOfReadPointers(), 1, 960, -1, start + 20.0);
+        const auto result = capture.stop(take == 1);
+        require(result.timelineStartMs == start, "first-sample anchor changed");
+        require(result.recordingLatencyMs == 15.0, "capture-time latency lost");
+        if (take == 1)
+            require(!result.success && !file.existsAsFile(), "cancelled take retained");
+        else
+        {
+            require(result.success && result.acceptedSamples == 1920, "alignment finalize");
+            juce::WavAudioFormat wav;
+            std::unique_ptr<juce::AudioFormatReader> reader(wav.createReaderFor(file.createInputStream().release(), true));
+            juce::AudioBuffer<float> recorded(1, 1920);
+            require(reader->read(&recorded, 0, 1920, 0, true, false), "alignment read");
+            require(recorded.getSample(0, 720) == 0.5f, "recorded impulse moved");
+            require(result.timelineStartMs + 720.0 / 48.0 == (take == 2 ? 0.0 : 1000.0), "impulse timeline drift");
+            reader.reset();
+            file.deleteFile();
+        }
+        // A route or device change after capture cannot rewrite this result.
+        clock.publish(9000.0, 8000000000, false);
+        require(capture.stop().timelineStartMs == start, "stop-time route changed alignment");
+    }
+}
+
 int main(int argc, char** argv)
 {
     try {
         require(argc == 2, "test directory required");
+        testRecordingAlignment(juce::File(argv[1]));
         for (int channels : {1, 2})
             for (int block : {64, 256, 1024}) run(channels, block, juce::File(argv[1]));
-        std::cout << "PASS: mono/stereo monitor continuity, WAV samples, repeated takes, cancellation, failed start, monitoring off\n";
+        std::cout << "PASS: recording alignment/clock/latency, mono/stereo monitor continuity, WAV samples, repeated takes, cancellation, failed start, monitoring off\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << "FAIL: " << error.what() << '\n';

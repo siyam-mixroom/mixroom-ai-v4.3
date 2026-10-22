@@ -12,6 +12,8 @@ void main() {
       'invalidBlockCount': 0,
       'actualSampleRate': 48000,
       'channelCount': 1,
+      'timelineStartMs': -15,
+      'recordingLatencyMs': 15,
       'futureField': 'ignored',
     });
 
@@ -23,11 +25,15 @@ void main() {
     expect(result.invalidBlockCount, 0);
     expect(result.actualSampleRate, 48000.0);
     expect(result.channelCount, 1);
+    expect(result.timelineStartMs, -15.0);
+    expect(result.recordingLatencyMs, 15.0);
   });
 
   test('missing recording stop facts fail closed', () {
     final result = RecordingCaptureResult.fromMap(<String, dynamic>{});
     expect(result.success, isFalse);
     expect(result.diagnosticCode, 'writer_finalize_failed');
+    expect(result.timelineStartMs, isNull);
+    expect(result.recordingLatencyMs, 0.0);
   });
 }
