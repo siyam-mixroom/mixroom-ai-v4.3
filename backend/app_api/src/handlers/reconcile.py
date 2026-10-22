@@ -22,7 +22,7 @@ from common.models import (
 from common.collaboration_repository import CollaborationRepository
 from common.billing_catalog_repository import BillingCatalogRepository
 from common.google_play import verify_google_purchase
-from common.monitoring import capture_exception, init_sentry
+from common.monitoring import bind_account, capture_exception, init_sentry
 from common.providers import charge_toss_billing_key
 from common.repository import BillingRepository
 from common.secrets import load_provider_api_key
@@ -711,6 +711,7 @@ def _subscription_iterable(
 
 
 def handler(_event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
+    bind_account(_event)
     now = datetime.now(timezone.utc)
     if isinstance(_event, dict) and _event.get("action") == "send_test_billing_notifications":
         return _send_test_billing_notifications(_event, now)

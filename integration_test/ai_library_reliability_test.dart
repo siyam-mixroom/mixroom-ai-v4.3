@@ -60,6 +60,7 @@ class _Planner implements AiV3Planner {
     required AiV3CoreContext context,
     required String originalRequest,
     String? promptTraceId,
+    String? conversationSessionId,
   }) async {
     contexts.add(context);
     final assets = (context.data['library_assets'] as List).cast<Map>();

@@ -95,6 +95,7 @@ class _FakeAiV3Planner implements AiV3Planner {
     required AiV3CoreContext context,
     required String originalRequest,
     String? promptTraceId,
+    String? conversationSessionId,
   }) async {
     callCount += 1;
     seenRequest = originalRequest;
@@ -121,6 +122,7 @@ class _StaticAiV3Planner implements AiV3Planner {
     required AiV3CoreContext context,
     required String originalRequest,
     String? promptTraceId,
+    String? conversationSessionId,
   }) async {
     callCount += 1;
     seenContexts.add(context);
@@ -141,6 +143,7 @@ class _FailingAiV3Planner implements AiV3Planner {
     required AiV3CoreContext context,
     required String originalRequest,
     String? promptTraceId,
+    String? conversationSessionId,
   }) {
     throw AiV3PlannerException(code);
   }
@@ -153,7 +156,8 @@ class _DeferredAiV3Planner implements AiV3Planner {
 
   @override
   Future<AiV3PlannerResult> plan({required AiV3CoreContext context,
-      required String originalRequest, String? promptTraceId}) {
+      required String originalRequest, String? promptTraceId,
+      String? conversationSessionId}) {
     contexts.add(context);
     if (contexts.length == 1) {
       entered.complete();

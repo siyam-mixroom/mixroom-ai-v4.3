@@ -7,6 +7,7 @@ import re
 from typing import Any, Dict
 
 from common.auth import extract_claims_from_event, json_response, unauthorized
+from common.monitoring import bind_account, bind_account_id, capture_exception, init_sentry
 from common.events import RequestBodyError, parse_json_body
 from common.producer_training_repository import (
     ProducerTrainingRepository,
@@ -21,6 +22,7 @@ _SHA256_RE = re.compile(r"^[a-f0-9]{64}$")
 _SESSION_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 _SUPPORTED_SCHEMA_VERSIONS = frozenset({"producer_training_capture_v4"})
 logger = logging.getLogger(__name__)
+init_sentry("mixroom-app-api-producer-training")
 
 
 def _path(event: Dict[str, Any]) -> str:
@@ -78,6 +80,7 @@ def _validated_capture_contract(body: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
+    bind_account(event)
     claims = extract_claims_from_event(event)
     user_id = str(claims.get("sub") or "").strip()
     if not user_id:
@@ -186,8 +189,13 @@ def handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
     except ValueError as exc:
         status = 409 if "already reserved" in str(exc) else 400
         return json_response(status, {"error": str(exc)})
-    except Exception:
+    except Exception as error:
         logger.exception("Producer training storage operation failed")
+        capture_exception(
+            error,
+            context={"user_id": user_id},
+            tags={"service": "mixroom-app-api-producer-training"},
+        )
         return json_response(
             503, {"error": "Producer training storage operation failed."}
         )
@@ -196,6 +204,9 @@ def handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
 
 def verify_worker(event, _context):
     """Invoked only by the upload API's Lambda role, never exposed over HTTP."""
+    bind_account_id(
+        str(event.get("user_id") or "") if isinstance(event, dict) else ""
+    )
     try:
         repo.complete_upload(**event)
     except ValueError:

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
@@ -22,6 +23,7 @@ import 'one_button_mix_profiles.dart';
 import '../models/goal_vector.dart';
 import '../models/mixing_result.dart';
 
+import 'package:mixroom/core/crash_reporting/crash_reporting_service.dart';
 import 'package:mixroom/models/models.dart';
 import 'package:mixroom/models/project_state.dart';
 
@@ -741,6 +743,7 @@ class ChatPipeline {
           beatUnit: beatUnit,
           promptTraceId: promptTraceId,
           projectId: projectId,
+          conversationSessionId: conversationSessionId,
           bypassLearnedMagnitudes: bypassLearnedMagnitudes,
         );
         return report(
@@ -1321,6 +1324,7 @@ class ChatPipeline {
     required int beatUnit,
     required String? promptTraceId,
     required String? projectId,
+    required String? conversationSessionId,
     required bool bypassLearnedMagnitudes,
     void Function()? requireCurrent,
   }) async {
@@ -1464,6 +1468,7 @@ class ChatPipeline {
         context: context,
         originalRequest: userText,
         promptTraceId: promptTraceId,
+        conversationSessionId: conversationSessionId,
       );
     } catch (error) {
       requireCurrent?.call();
@@ -1573,6 +1578,13 @@ class ChatPipeline {
             'total_elapsed_ms=$preparationElapsedMs '
             'diagnostic=${jsonEncode(error.diagnostic)} '
             'summary=${jsonEncode(planDiagnostic)}',
+      );
+      unawaited(
+        CrashReportingService.instance.captureAiPlanRefusal(
+          userText: userText,
+          reply: plan.userMessage,
+          code: error.code,
+        ),
       );
       final actionable = _aiV3PreparationFailureResponse(
         error,

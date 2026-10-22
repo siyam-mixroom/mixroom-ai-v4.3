@@ -6,9 +6,11 @@ from common import config
 from common.auth import extract_claims_from_event, json_response, unauthorized
 from common.events import RequestBodyError, parse_json_body
 from common.feedback_repository import FeedbackRepository
+from common.monitoring import bind_account, init_sentry
 from common.rate_limits import RequestRateLimiter, client_ip_from_event
 
 repo = FeedbackRepository()
+init_sentry("mixroom-app-api-feedback")
 rate_limiter = RequestRateLimiter()
 _MAX_FEEDBACK_REQUEST_BYTES = 350000
 
@@ -90,6 +92,7 @@ def _submit_feedback(event: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
+    bind_account(event)
     path = _path(event)
     method = _method(event)
 

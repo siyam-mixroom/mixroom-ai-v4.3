@@ -17,7 +17,10 @@ from common.models import (
     status_has_active_access,
     subscription_effective_status,
 )
+from common.monitoring import init_sentry
 from common.repository import BillingRepository
+
+init_sentry("mixroom-app-api-projector")
 
 repo = BillingRepository()
 collaboration_repo = CollaborationRepository()

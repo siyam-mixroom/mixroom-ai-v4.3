@@ -217,6 +217,7 @@ Globals:
         POSTHOG_API_KEY: !Ref PostHogApiKey
         POSTHOG_HOST: !Ref PostHogHost
         SENTRY_DSN: !Ref SentryDsn
+        SENTRY_RELEASE: !Sub "${AWS::StackName}"
         ENVIRONMENT: !Ref StageName
         APP_AUTH_SECRET_PARAMETER_NAME: !Ref AppAuthSecretParameterName
         APP_AUTH_SECRET_ARN: !Ref AppAuthSecretArn

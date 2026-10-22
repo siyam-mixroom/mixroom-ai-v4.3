@@ -7,7 +7,9 @@ from typing import Any, Dict
 from common.auth import extract_claims_from_event, json_response, unauthorized
 from common.events import RequestBodyError, parse_json_body
 from common.logging_utils import build_request_log_context, log_request_complete
-from common.monitoring import capture_exception
+from common.monitoring import bind_account, capture_exception, init_sentry
+
+init_sentry("mixroom-app-api-auth")
 from common.native_auth import (
     AppUserAuthError,
     change_password,
@@ -645,6 +647,7 @@ def _handle_password_sign_in(event: Dict[str, Any], aws_context: Any) -> Dict[st
 
 
 def handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
+    bind_account(event)
     path = _path(event)
     method = _method(event)
 

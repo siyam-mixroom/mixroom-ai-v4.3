@@ -722,6 +722,14 @@ void main() {
     expect(body['resource_refs_enabled'], isTrue);
     expect(body['project_id'], 'project-1');
     expect(body['prompt_trace_id'], 'trace-1');
+    expect(body.containsKey('conversation_session_id'), isFalse);
+
+    final withSession = buildAiV3ContextRequestBody(
+      contextData: _context(conversation: conversation).data,
+      originalRequest: 'Group this chat',
+      conversationSessionId: ' assistant_chat_1_abc ',
+    );
+    expect(withSession['conversation_session_id'], 'assistant_chat_1_abc');
     expect(body['conversation'], hasLength(12));
     expect((body['conversation'] as List).first['content'], 'turn-2');
     final core = body['core_context'] as Map;

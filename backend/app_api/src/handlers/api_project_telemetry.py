@@ -4,6 +4,7 @@ from typing import Any, Dict
 
 from common.auth import extract_claims_from_event, json_response, unauthorized
 from common.events import RequestBodyError, parse_json_body
+from common.monitoring import bind_account, init_sentry
 from common.project_telemetry_repository import ProjectTelemetryRepository
 from common.rate_limits import RequestRateLimiter, client_ip_from_event
 from common.repository import BillingRepository
@@ -11,6 +12,7 @@ from common.comment_capture_privacy import redact_comment_capture_data
 from common.project_comment_capture import MAX_BYTES, validate_capture
 
 repo = ProjectTelemetryRepository()
+init_sentry("mixroom-app-api-project-telemetry")
 user_repo = BillingRepository()
 rate_limiter = RequestRateLimiter()
 _MAX_PROJECT_TELEMETRY_REQUEST_BYTES = 2_000_000
@@ -138,6 +140,7 @@ def _submit_project_telemetry(event: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
+    bind_account(event)
     path = _path(event)
     method = _method(event)
 

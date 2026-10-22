@@ -6,6 +6,7 @@ import json
 from typing import Any, Dict
 
 from common.auth import extract_user_id_from_event, json_response
+from common.monitoring import bind_account
 from common import v3_server_contract
 from handlers import api_responses
 
@@ -106,6 +107,7 @@ def _contract_unsupported() -> Dict[str, Any]:
 
 def handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
     """Accept only REST API v1 POST events for the contract-6 V3 route."""
+    bind_account(event)
 
     if not isinstance(event, dict) or _rest_path(event) != V3_RESPONSES_PATH:
         return _route_not_found()

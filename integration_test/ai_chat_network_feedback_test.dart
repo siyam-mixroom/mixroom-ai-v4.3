@@ -44,6 +44,7 @@ class _Planner implements AiV3Planner {
     required AiV3CoreContext context,
     required String originalRequest,
     String? promptTraceId,
+    String? conversationSessionId,
   }) async {
     requests.add(originalRequest);
     if (mode == 'timeout') {

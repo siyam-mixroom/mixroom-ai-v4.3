@@ -9,6 +9,7 @@ import urllib.parse
 import urllib.request
 from typing import Any, Dict, List, Tuple
 
+from common.ai_trace import record_openai_roundtrip
 from common.llm_contract import (
     DEFAULT_MODEL,
     NormalizedLlmRequest,
@@ -55,35 +56,54 @@ class OpenAiResponsesProvider(LlmProviderAdapter):
     ) -> Dict[str, Any]:
         started_at = time.perf_counter()
         upstream_body = build_openai_responses_request(request_body)
-        status_code, response_body = _post_json_request(
-            url=_OPENAI_RESPONSES_URL,
-            headers={
-                "Authorization": f"Bearer {api_key}",
-                "Content-Type": "application/json",
-            },
-            body=upstream_body,
-            timeout_seconds=timeout_seconds,
-            fallback_error_message="OpenAI upstream error",
-        )
-        conversation_id = str(upstream_body.get("conversation") or "").strip()
-        appended_tool_outputs = 0
-        if 200 <= status_code < 300 and conversation_id:
-            appended_tool_outputs = append_openai_function_call_outputs(
-                api_key=api_key,
-                conversation_id=conversation_id,
-                response_body=response_body,
+        status_code = 0
+        response_body = ""
+        error_name = ""
+        try:
+            status_code, response_body = _post_json_request(
+                url=_OPENAI_RESPONSES_URL,
+                headers={
+                    "Authorization": f"Bearer {api_key}",
+                    "Content-Type": "application/json",
+                },
+                body=upstream_body,
                 timeout_seconds=timeout_seconds,
+                fallback_error_message="OpenAI upstream error",
             )
-        elapsed_ms = int((time.perf_counter() - started_at) * 1000)
-        return {
-            **_json_response(status_code, response_body),
-            "observability": {
-                "provider_roundtrip_ms": elapsed_ms,
-                "openai_api_ms": elapsed_ms,
-                "openai_conversation_tool_outputs_appended": appended_tool_outputs
-                or None,
-            },
-        }
+            conversation_id = str(upstream_body.get("conversation") or "").strip()
+            appended_tool_outputs = 0
+            if 200 <= status_code < 300 and conversation_id:
+                appended_tool_outputs = append_openai_function_call_outputs(
+                    api_key=api_key,
+                    conversation_id=conversation_id,
+                    response_body=response_body,
+                    timeout_seconds=timeout_seconds,
+                )
+            elapsed_ms = int((time.perf_counter() - started_at) * 1000)
+            return {
+                **_json_response(status_code, response_body),
+                "observability": {
+                    "provider_roundtrip_ms": elapsed_ms,
+                    "openai_api_ms": elapsed_ms,
+                    "openai_conversation_tool_outputs_appended": appended_tool_outputs
+                    or None,
+                },
+            }
+        except Exception as error:
+            error_name = type(error).__name__
+            raise
+        finally:
+            elapsed_ms = int((time.perf_counter() - started_at) * 1000)
+            try:
+                record_openai_roundtrip(
+                    request_model=str(upstream_body.get("model") or ""),
+                    status_code=status_code,
+                    response_body=response_body,
+                    error_name=error_name,
+                    elapsed_ms=elapsed_ms,
+                )
+            except Exception:
+                pass
 
     def forward_decision(
         self,

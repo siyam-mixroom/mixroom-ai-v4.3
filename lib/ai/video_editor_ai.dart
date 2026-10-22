@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -352,6 +353,13 @@ class VideoEditorAiService {
   final Future<String?> Function()? refreshAuthTokenProvider;
   final Duration requestTimeout;
   final http.Client _httpClient;
+  final String _conversationSessionId = _newConversationSessionId();
+
+  static String _newConversationSessionId() {
+    final timestamp = DateTime.now().microsecondsSinceEpoch;
+    final random = math.Random().nextInt(0x7fffffff).toRadixString(16);
+    return 'video_chat_${timestamp}_$random';
+  }
 
   bool get _isProxyEnabled => proxyApiBaseUrl.trim().isNotEmpty;
   bool get _canUseDirectOpenAi =>
@@ -510,6 +518,7 @@ class VideoEditorAiService {
               'selection_snapshot': snapshot.toSelectionSnapshot(),
               'project_id': snapshot.projectId,
               'ai_feature': _videoAiFeature,
+              'conversation_session_id': _conversationSessionId,
               ...AnalyticsService.instance.buildRequestContext(),
             },
           ),

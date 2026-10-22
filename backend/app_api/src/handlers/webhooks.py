@@ -11,7 +11,7 @@ from common import config
 from common.apple_app_store import verify_apple_notification
 from common.auth import json_response
 from common.logging_utils import build_request_log_context, log_request_complete
-from common.monitoring import capture_exception, init_sentry
+from common.monitoring import bind_account, capture_exception, init_sentry
 from common.events import (
     RequestBodyError,
     build_event_record,
@@ -538,6 +538,7 @@ def _handle_stibee_webhook(
 
 
 def handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
+    bind_account(event)
     started_at = time.perf_counter()
     path = _path(event)
     provider = provider_from_path(path)

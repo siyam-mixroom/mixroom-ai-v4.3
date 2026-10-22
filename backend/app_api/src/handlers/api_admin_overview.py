@@ -10,7 +10,7 @@ from common.admin_ai_access import can_edit_ai_settings
 from common.admin_overview_repository import AdminOverviewRepository
 from common.auth import extract_claims_from_event, json_response, unauthorized
 from common.logging_utils import build_request_log_context, log_request_complete
-from common.monitoring import capture_exception, init_sentry
+from common.monitoring import bind_account, capture_exception, init_sentry
 from common.secrets import get_parameter_string
 
 repo = AdminOverviewRepository()
@@ -143,6 +143,7 @@ def _company_dashboard_summary() -> Dict[str, Any]:
 
 
 def handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
+    bind_account(event)
     started_at = time.perf_counter()
     if _is_company_dashboard_request(event):
         request_context = build_request_log_context(event, _context)

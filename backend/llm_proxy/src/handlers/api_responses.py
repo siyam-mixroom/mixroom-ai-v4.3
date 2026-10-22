@@ -15,6 +15,13 @@ try:
 except ModuleNotFoundError:  # pragma: no cover - local dev/test fallback
     boto3 = None
 
+from common.ai_trace import (
+    agent_name_for_feature,
+    bind_mixroom_ai_turn,
+    finish_ai_turn,
+    note_ai_turn_reason,
+    user_text_from_request,
+)
 from common.ai_limits import (
     apply_server_output_token_cap,
     calculate_credit_cost,
@@ -49,7 +56,7 @@ from common.llm_provider import (
     is_upstream_timeout_error,
 )
 from common.logging_utils import build_request_log_context, log_request_complete
-from common.monitoring import capture_exception, init_sentry
+from common.monitoring import bind_account_id, capture_exception, init_sentry
 from common.request_replay import RequestReplay
 from common.usage_repository import AiUsageRepository
 from common import v3_server_contract as v3_server_contract_v2
@@ -3480,6 +3487,7 @@ def _apply_ai_runtime_overrides(
 def handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
     started_at = time.perf_counter()
     user_id = extract_user_id_from_event(event)
+    bind_account_id(user_id)
     http_method = _event_http_method(event)
     request_path = _event_path(event)
     is_v3_path = _is_v3_responses_path(request_path)
@@ -3497,6 +3505,10 @@ def handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
         request_log_context["lifecycle_stage"] = stage
 
     def _finalize(response: Dict[str, Any], *, error: str = "") -> Dict[str, Any]:
+        try:
+            finish_ai_turn()
+        except Exception:
+            pass
         if replay_claim is not None:
             try:
                 replay_claim.complete(response)
@@ -4334,6 +4346,13 @@ def handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
     status_code = 500
     response_payload: Dict[str, Any] = {}
     provider_attempt_started_at = time.perf_counter()
+    bind_mixroom_ai_turn(
+        user_id=str(user_id or ""),
+        conversation_id=conversation_session_id or prompt_trace_id,
+        agent_name=agent_name_for_feature(ai_feature),
+        user_text=user_text_from_request(v3_request=v3_server_request, body=body),
+        ai_feature=ai_feature,
+    )
     try:
         _mark_lifecycle_stage("provider_request_started")
         if provider_deadline_exhausted:
@@ -4511,6 +4530,7 @@ def handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
                         request_log_context["semantic_repair_skipped_deadline"] = True
                         break
                 semantic_repair_attempted = True
+                note_ai_turn_reason("max_repair")
                 request_log_context["semantic_repair_attempted"] = True
                 request_log_context["semantic_repair_error_code"] = error.code
                 request_log_context["provider_repair_timeout_seconds"] = (
@@ -4750,6 +4770,7 @@ def handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
                     ),
                     provider_roundtrip_ms=provider_roundtrip_ms,
                 )
+                note_ai_turn_reason("server_rejected_plan")
                 return _finalize(
                     json_response(
                         502,

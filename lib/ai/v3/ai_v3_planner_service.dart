@@ -85,6 +85,7 @@ abstract interface class AiV3Planner {
     required AiV3CoreContext context,
     required String originalRequest,
     String? promptTraceId,
+    String? conversationSessionId,
   });
 }
 
@@ -92,6 +93,7 @@ Map<String, dynamic> buildAiV3ContextRequestBody({
   required Map<String, dynamic> contextData,
   required String originalRequest,
   String? promptTraceId,
+  String? conversationSessionId,
   Set<String> commandTypes = aiV3CommandTypes,
   bool resourceRefsEnabled = false,
 }) {
@@ -117,6 +119,7 @@ Map<String, dynamic> buildAiV3ContextRequestBody({
       ? project['project_id']?.toString().trim() ?? ''
       : '';
   final normalizedTraceId = (promptTraceId ?? '').trim();
+  final normalizedSessionId = (conversationSessionId ?? '').trim();
   final sortedCommandTypes = commandTypes.toList(growable: false)..sort();
   return <String, dynamic>{
     'request_contract': aiV3ContextRequestContract,
@@ -128,6 +131,8 @@ Map<String, dynamic> buildAiV3ContextRequestBody({
     'resource_refs_enabled': resourceRefsEnabled,
     if (projectId.isNotEmpty) 'project_id': projectId,
     if (normalizedTraceId.isNotEmpty) 'prompt_trace_id': normalizedTraceId,
+    if (normalizedSessionId.isNotEmpty)
+      'conversation_session_id': normalizedSessionId,
   };
 }
 
@@ -188,6 +193,7 @@ class AiV3PlannerService implements AiV3Planner {
     required AiV3CoreContext context,
     required String originalRequest,
     String? promptTraceId,
+    String? conversationSessionId,
   }) async {
     requireCurrent?.call();
     if (proxyApiBaseUrl.trim().isEmpty || authTokenProvider == null) {
@@ -214,6 +220,7 @@ class AiV3PlannerService implements AiV3Planner {
       contextData: context.data,
       originalRequest: originalRequest,
       promptTraceId: promptTraceId,
+      conversationSessionId: conversationSessionId,
       commandTypes: commandTypes,
       resourceRefsEnabled: resourceRefsEnabled,
     );

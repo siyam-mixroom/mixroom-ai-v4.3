@@ -17,6 +17,7 @@ from common.producer_capture_whitelist_repository import (
 )
 from common.social_auth import SocialAuthError, verify_social_reauthentication
 from common.stibee import StibeeConfigError, StibeeSyncError, sync_user_profile
+from common.monitoring import bind_account, capture_exception, init_sentry
 from common.users import (
     apply_user_profile_patch,
     build_user_profile_from_claims,
@@ -31,6 +32,7 @@ producer_capture_whitelist_repo = ProducerCaptureWhitelistRepository()
 avatar_storage = AvatarStorage()
 comment_capture_storage = ProjectTelemetryRepository()
 logger = logging.getLogger(__name__)
+init_sentry("mixroom-app-api-users")
 
 
 def _path(event: Dict[str, Any]) -> str:
@@ -108,7 +110,12 @@ def _profile_response(profile: Dict[str, Any]) -> Dict[str, Any]:
     payload = dict(profile)
     try:
         avatar_url = avatar_storage.avatar_url(payload)
-    except Exception:
+    except Exception as error:
+        capture_exception(
+            error,
+            context={"user_id": str(payload.get("user_id") or "")},
+            tags={"service": "mixroom-app-api-users"},
+        )
         avatar_url = str(payload.get("avatar_url") or "").strip()
     if avatar_url:
         payload["avatar_url"] = avatar_url
@@ -231,8 +238,13 @@ def _post_avatar(event: Dict[str, Any]) -> Dict[str, Any]:
         )
     except AvatarStorageError as exc:
         return json_response(400, {"error": str(exc)})
-    except Exception:
+    except Exception as error:
         logger.exception("Avatar upload failed.", extra={"user_id": user_id})
+        capture_exception(
+            error,
+            context={"user_id": user_id},
+            tags={"service": "mixroom-app-api-users"},
+        )
         return json_response(503, {"error": "Avatar upload is not available."})
 
     profile.update(avatar)
@@ -421,6 +433,7 @@ def _delete_me(event: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
+    bind_account(event)
     path = _path(event)
     method = _method(event)
 

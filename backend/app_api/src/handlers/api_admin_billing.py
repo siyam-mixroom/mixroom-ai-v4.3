@@ -12,7 +12,7 @@ from common.collaboration_repository import CollaborationRepository
 from common.events import RequestBodyError, parse_json_body
 from common.feature_flags import FeatureFlagsRepository
 from common.logging_utils import build_request_log_context, log_request_complete
-from common.monitoring import capture_exception, init_sentry
+from common.monitoring import bind_account, capture_exception, init_sentry
 
 catalog_repo = BillingCatalogRepository()
 feature_flags_repo = FeatureFlagsRepository()
@@ -59,6 +59,7 @@ def _admin_identity(event: Dict[str, Any]) -> tuple[str, str, str]:
 
 
 def handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
+    bind_account(event)
     started_at = time.perf_counter()
     admin_client_id, admin_user_id, admin_email = _admin_identity(event)
     request_context = build_request_log_context(event, _context, user_id=admin_user_id)

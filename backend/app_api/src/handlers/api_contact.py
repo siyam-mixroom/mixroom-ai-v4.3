@@ -7,7 +7,7 @@ from typing import Any, Dict
 
 from common.email_delivery import EmailDeliveryError, send_postmark_email
 from common.events import RequestBodyError, parse_json_body
-from common.monitoring import capture_exception, init_sentry
+from common.monitoring import bind_account, capture_exception, init_sentry
 from common.rate_limits import RequestRateLimiter, client_ip_from_event
 
 init_sentry("mixroom-app-api-contact")
@@ -230,6 +230,7 @@ def _submit_contact(event: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
+    bind_account(event)
     path = _path(event)
     method = _method(event)
 

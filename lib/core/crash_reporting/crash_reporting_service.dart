@@ -31,6 +31,8 @@ class CrashReportingService {
         options.debug = false;
         options.enableAutoSessionTracking = kReleaseMode;
         options.tracesSampleRate = 0.0;
+        options.enableUserInteractionBreadcrumbs = false;
+        options.enableUserInteractionTracing = false;
         options.beforeSend = (event, hint) {
           if (!_enabled) return null;
           return event;
@@ -55,6 +57,32 @@ class CrashReportingService {
     } catch (_) {}
   }
 
+  /// Sent only when the phone refuses a plan the server already accepted.
+  /// The account id is already on the session. Email and the project stay off.
+  Future<void> captureAiPlanRefusal({
+    required String userText,
+    required String reply,
+    required String code,
+  }) async {
+    if (!_initialized || !_enabled) return;
+    final refusalCode = code.trim();
+    if (refusalCode.isEmpty) return;
+    try {
+      await Sentry.captureMessage(
+        'The app refused an AI plan.',
+        level: SentryLevel.warning,
+        withScope: (scope) {
+          scope.setTag('ai_report_reason', 'app_rejected_plan');
+          scope.setTag('ai_refusal_code', refusalCode);
+          scope.setContexts('ai_chat', <String, String>{
+            'user_text': _clipAiText(userText),
+            'reply': _clipAiText(reply),
+          });
+        },
+      );
+    } catch (_) {}
+  }
+
   Future<void> captureFlutterError(FlutterErrorDetails details) async {
     if (!_initialized || !_enabled) return;
     try {
@@ -71,14 +99,9 @@ class CrashReportingService {
     String? username,
   }) async {
     if (!_initialized) return;
+    // Email and display name stay off the crash report.
     await Sentry.configureScope((scope) {
-      scope.setUser(
-        SentryUser(
-          id: id,
-          email: email,
-          username: username,
-        ),
-      );
+      scope.setUser(SentryUser(id: id));
     });
   }
 
@@ -88,4 +111,11 @@ class CrashReportingService {
       scope.setUser(null);
     });
   }
+}
+
+String _clipAiText(String value) {
+  final text = value.trim();
+  const limit = 8000;
+  if (text.length <= limit) return text;
+  return '${text.substring(0, limit - 1)}…';
 }

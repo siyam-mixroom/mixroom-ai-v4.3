@@ -71,7 +71,12 @@ _REQUIRED_REQUEST_FIELDS = frozenset(
     }
 )
 _OPTIONAL_REQUEST_FIELDS = frozenset(
-    {"project_id", "prompt_trace_id", "analytics_context"}
+    {
+        "project_id",
+        "prompt_trace_id",
+        "analytics_context",
+        "conversation_session_id",
+    }
 )
 _ALLOWED_REQUEST_FIELDS = _REQUIRED_REQUEST_FIELDS | _OPTIONAL_REQUEST_FIELDS
 _PROHIBITED_AI_FIELDS = frozenset(
@@ -1169,6 +1174,14 @@ def validate_context_request(
     )
     prompt_trace_id = _bounded_string(
         body.get("prompt_trace_id", ""), field="prompt_trace_id", maximum=MAX_TRACE_ID_CHARS, allow_empty=True
+    )
+    # Checked here so a bad id is rejected. The handler reads it from the raw
+    # body for Sentry grouping, so it stays out of the model-building result.
+    _bounded_string(
+        body.get("conversation_session_id", ""),
+        field="conversation_session_id",
+        maximum=MAX_IDENTIFIER_CHARS,
+        allow_empty=True,
     )
     capability_surface = extract_capability_surface(
         core_context,

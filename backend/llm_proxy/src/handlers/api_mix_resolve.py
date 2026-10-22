@@ -10,7 +10,7 @@ from common.mix_resolve import (
     MixResolveValidationError,
     contract_version,
 )
-from common.monitoring import capture_exception, init_sentry
+from common.monitoring import bind_account_id, capture_exception, init_sentry
 
 init_sentry("mixroom-llm-proxy")
 
@@ -20,6 +20,7 @@ _resolver = MixResolveService()
 def handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
     started_at = time.time()
     user_id = extract_user_id_from_event(event)
+    bind_account_id(user_id)
     if not user_id:
         return unauthorized()
 

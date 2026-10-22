@@ -19,7 +19,7 @@ from common.analytics import (
 )
 from common.auth import extract_user_id_from_event, json_response, unauthorized
 from common.logging_utils import build_request_log_context, log_request_complete
-from common.monitoring import capture_exception, init_sentry
+from common.monitoring import bind_account, capture_exception, init_sentry
 from common.apple_app_store import verify_apple_purchase
 from common.billing_catalog_repository import BillingCatalogRepository
 from common.billing_catalog import catalog_plan_by_code, infer_plan_code
@@ -2355,6 +2355,7 @@ def _handle_billing_subscriptions(user_id: str) -> Dict[str, Any]:
 
 
 def handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
+    bind_account(event)
     started_at = time.perf_counter()
     user_id = extract_user_id_from_event(event)
     request_context = build_request_log_context(event, _context, user_id=user_id)
