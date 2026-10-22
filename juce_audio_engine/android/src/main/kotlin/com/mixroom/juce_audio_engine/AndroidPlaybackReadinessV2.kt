@@ -16,6 +16,21 @@ internal data class AndroidPlaybackFactsV2(
 )
 
 internal object AndroidPlaybackReadinessV2 {
+  fun audioHoldReason(audioMode: Int, musicActive: Boolean = false): String =
+    when (audioMode) {
+      AudioManager.MODE_IN_CALL,
+      AudioManager.MODE_RINGTONE -> "phone_call"
+      AudioManager.MODE_IN_COMMUNICATION -> "app_call"
+      else -> if (musicActive) "other_audio" else "none"
+    }
+
+  fun heldByAnotherApp(audioMode: Int): Boolean = when (audioMode) {
+    AudioManager.MODE_IN_CALL,
+    AudioManager.MODE_IN_COMMUNICATION,
+    AudioManager.MODE_RINGTONE -> true
+    else -> false
+  }
+
   fun validate(facts: AndroidPlaybackFactsV2): String {
     if (!facts.ownedByV2) return "implementation_conflict"
     if (

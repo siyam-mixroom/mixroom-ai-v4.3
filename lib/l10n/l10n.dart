@@ -402,6 +402,13 @@ class L10n {
       'Could not load projects.': 'Could not load projects.',
       'Retry': 'Retry',
       "Audio couldn't start.": "Audio couldn't start.",
+      'A phone call is using the audio. Sound will start when the call ends.':
+          'A phone call is using the audio. Sound will start when the call ends.',
+      'A voice or video call is using the audio. Sound will start when the call ends.':
+          'A voice or video call is using the audio. Sound will start when the call ends.',
+      'Another app is using the audio. Sound will start when it stops.':
+          'Another app is using the audio. Sound will start when it stops.',
+      'Sound is ready.': 'Sound is ready.',
       'Audio is unavailable, so this project has not loaded. Your saved project remains unchanged.':
           'Audio is unavailable, so this project has not loaded. Your saved project remains unchanged.',
       'This project could not be opened safely. Reopen it to try again.':
@@ -2811,6 +2818,13 @@ class L10n {
       'Could not load projects.': '프로젝트를 불러올 수 없습니다.',
       'Retry': '다시 시도',
       "Audio couldn't start.": '오디오를 시작할 수 없습니다.',
+      'A phone call is using the audio. Sound will start when the call ends.':
+          '전화가 오디오를 사용 중입니다. 통화가 끝나면 소리가 시작됩니다.',
+      'A voice or video call is using the audio. Sound will start when the call ends.':
+          '음성 또는 영상 통화가 오디오를 사용 중입니다. 통화가 끝나면 소리가 시작됩니다.',
+      'Another app is using the audio. Sound will start when it stops.':
+          '다른 앱이 오디오를 사용 중입니다. 그 오디오가 멈추면 소리가 시작됩니다.',
+      'Sound is ready.': '소리를 사용할 수 있습니다.',
       'Audio is unavailable, so this project has not loaded. Your saved project remains unchanged.':
           '오디오를 사용할 수 없어 프로젝트를 불러오지 못했습니다. 저장된 프로젝트는 변경되지 않았습니다.',
       'This project could not be opened safely. Reopen it to try again.':
@@ -5316,6 +5330,13 @@ class L10n {
       'Gain:': '增益:',
       'Project saved': '项目已保存',
       "Audio couldn't start.": '无法启动音频。',
+      'A phone call is using the audio. Sound will start when the call ends.':
+          '电话正在使用音频。通话结束后声音会开始。',
+      'A voice or video call is using the audio. Sound will start when the call ends.':
+          '语音或视频通话正在使用音频。通话结束后声音会开始。',
+      'Another app is using the audio. Sound will start when it stops.':
+          '其他应用正在使用音频。该音频停止后声音会开始。',
+      'Sound is ready.': '声音已准备好。',
       'Audio is unavailable, so this project has not loaded. Your saved project remains unchanged.':
           '音频当前不可用，因此项目尚未加载。已保存的项目不会受到影响。',
       'This project could not be opened safely. Reopen it to try again.':
@@ -6145,6 +6166,13 @@ class L10n {
       'Could not load projects.': 'プロジェクトを読み込めませんでした。',
       'Retry': '再試行',
       "Audio couldn't start.": 'オーディオを開始できませんでした。',
+      'A phone call is using the audio. Sound will start when the call ends.':
+          '電話がオーディオを使用しています。通話が終わると音が始まります。',
+      'A voice or video call is using the audio. Sound will start when the call ends.':
+          '音声またはビデオ通話がオーディオを使用しています。通話が終わると音が始まります。',
+      'Another app is using the audio. Sound will start when it stops.':
+          '他のアプリがオーディオを使用しています。その音声が止まると音が始まります。',
+      'Sound is ready.': '音を使えるようになりました。',
       'Audio is unavailable, so this project has not loaded. Your saved project remains unchanged.':
           'オーディオを利用できないため、プロジェクトは読み込まれていません。保存済みのプロジェクトは変更されていません。',
       'This project could not be opened safely. Reopen it to try again.':

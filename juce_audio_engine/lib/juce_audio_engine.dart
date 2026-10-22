@@ -530,6 +530,33 @@ class JuceAudioEngine {
     }
   }
 
+  /// `phone_call`, `app_call`, `other_audio`, or `none`.
+  /// `none` means it is worth trying to open the device.
+  static Future<String> currentAudioHoldReason() async {
+    if (kIsWeb) return 'none';
+    try {
+      final reason = await _ch.invokeMethod<String>('currentAudioHoldReason');
+      if (reason == 'phone_call' ||
+          reason == 'app_call' ||
+          reason == 'other_audio') {
+        return reason!;
+      }
+      return 'none';
+    } on Object {
+      return 'none';
+    }
+  }
+
+  /// Opens the output that was left closed when a call owned the session.
+  static Future<bool> resumeDeferredPlaybackV2() async {
+    if (kIsWeb) return false;
+    try {
+      return await _ch.invokeMethod<bool>('resumeDeferredPlaybackV2') == true;
+    } on Object {
+      return false;
+    }
+  }
+
   static AudioPlaybackStartupResultV2 _unavailablePlaybackStartupV2([
     String diagnosticCode = 'actual_state_unavailable',
   ]) {

@@ -13,6 +13,7 @@
 #import "JuceEngine.h"
 #if JUCE_IOS
 #include "MixroomIOSAudioSessionPolicy.h"
+#import <AVFoundation/AVFoundation.h>
 #endif
 #include "InstrumentRenderers.h"
 #include "JuceHeader.h"
@@ -3813,6 +3814,24 @@ MixroomMacInputProbe &mixroomMacInputProbeV2()
         juceStringFromNSString(outputDeviceName));
 }
 
++ (BOOL)initialiseDeferredPlaybackV2ObjC
+{
+#if JUCE_IOS
+    return JuceEngine::get().initialiseDeferredPlaybackV2();
+#else
+    return NO;
+#endif
+}
+
++ (BOOL)resumeDeferredPlaybackV2ObjC
+{
+#if JUCE_IOS
+    return JuceEngine::get().resumeDeferredPlaybackV2();
+#else
+    return NO;
+#endif
+}
+
 #if TARGET_OS_OSX
 + (BOOL)initialiseMacPlaybackV2ObjC:(NSString *)outputDeviceName
                          sampleRate:(double)sampleRate
@@ -4280,8 +4299,18 @@ MixroomMacInputProbe &mixroomMacInputProbeV2()
     case MixroomIOSAudioSessionPolicyStatus::noInput:
         diagnosticCode = @"no_input";
         break;
-    case MixroomIOSAudioSessionPolicyStatus::sessionConfigurationFailed:
     case MixroomIOSAudioSessionPolicyStatus::sessionActivationFailed:
+    {
+        AVAudioSession *session = [AVAudioSession sharedInstance];
+        // A failed activation while something else is playing is a call or
+        // another app holding the session, not a broken project.
+        const BOOL held = session.secondaryAudioShouldBeSilencedHint ||
+            session.otherAudioPlaying;
+        diagnosticCode = held ? @"audio_held_by_another_app"
+                              : @"actual_state_unavailable";
+        break;
+    }
+    case MixroomIOSAudioSessionPolicyStatus::sessionConfigurationFailed:
     case MixroomIOSAudioSessionPolicyStatus::ambiguousInput:
     case MixroomIOSAudioSessionPolicyStatus::preferredInputFailed:
         diagnosticCode = @"actual_state_unavailable";

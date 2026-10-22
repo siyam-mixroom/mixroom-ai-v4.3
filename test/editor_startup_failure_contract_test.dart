@@ -240,6 +240,33 @@ void main() {
     expect(recoveryCard, contains('editor_audio_startup_recovery_overlay'));
     expect(editor, contains('_buildAudioStartupRecoveryOverlay()'));
     expect(editor, isNot(contains('_buildAudioStartupFailedBanner()')));
+    expect(editor, contains('call_audio_hold_notice'));
+    expect(editor, contains('_playbackDeferredForCall'));
+    expect(editor, contains('audioHoldBlocksReclaim'));
+    expect(startup, contains('playbackDeferred'));
+    expect(startup, contains('audioHoldReason'));
+    final play = _methodBody(editor, 'Future<void> _togglePlayPauseAudio(');
+    expect(
+      play.indexOf('_audioHoldActive'),
+      lessThan(play.indexOf('_applyOptimisticTransportVisual(')),
+    );
+    final foreground = _methodBody(
+      editor,
+      'Future<void> _resumeIOSV2AudioAfterForeground() async',
+    );
+    expect(
+      foreground.indexOf('audioHoldBlocksReclaim'),
+      lessThan(
+        foreground.indexOf('_recoverV2PlaybackAfterAudioSessionInvalidation'),
+      ),
+    );
+    final save = _methodBody(editor, 'Future<void> _saveProject(');
+    expect(save, contains('_playbackDeferredForCall'));
+    final autosave = _methodBody(
+      editor,
+      'Future<void> _performAutosaveWrite() async',
+    );
+    expect(autosave, contains('_playbackDeferredForCall'));
   });
 
   test('startup diagnostics are concise and omit project paths', () {
@@ -275,7 +302,13 @@ void main() {
 
   test('startup recovery copy exists in every translation table', () {
     final l10n = File('lib/l10n/l10n.dart').readAsStringSync();
-    for (final key in <String>[_recoveryMessageKey, _safeOpenMessageKey]) {
+    for (final key in <String>[
+      _recoveryMessageKey,
+      _safeOpenMessageKey,
+      _phoneCallHoldMessageKey,
+      _appCallHoldMessageKey,
+      _otherAudioHoldMessageKey,
+    ]) {
       final translationKey = RegExp("'${RegExp.escape(key)}'\\s*:");
       expect(translationKey.allMatches(l10n), hasLength(4), reason: key);
     }
@@ -286,3 +319,9 @@ const _recoveryMessageKey =
     'Audio is unavailable, so this project has not loaded. Your saved project remains unchanged.';
 const _safeOpenMessageKey =
     'This project could not be opened safely. Reopen it to try again.';
+const _phoneCallHoldMessageKey =
+    'A phone call is using the audio. Sound will start when the call ends.';
+const _appCallHoldMessageKey =
+    'A voice or video call is using the audio. Sound will start when the call ends.';
+const _otherAudioHoldMessageKey =
+    'Another app is using the audio. Sound will start when it stops.';

@@ -13,6 +13,8 @@ object JuceBridge {
     // Engine lifecycle
     @JvmStatic external fun initialiseEngineJNI()
     @JvmStatic external fun initialisePlaybackV2JNI(): Boolean
+    @JvmStatic external fun initialiseDeferredPlaybackV2JNI(): Boolean
+    @JvmStatic external fun resumeDeferredPlaybackV2JNI(): Boolean
     @JvmStatic external fun quiescePlaybackV2JNI(closeDevice: Boolean): Boolean
     @JvmStatic external fun reconfigurePlaybackV2JNI(): Boolean
     @JvmStatic external fun prepareRecordingV2JNI(inputChannels: Int): Boolean

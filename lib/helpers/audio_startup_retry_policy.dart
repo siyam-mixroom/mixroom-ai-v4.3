@@ -11,6 +11,13 @@ const Set<String> kTerminalAudioStartupCodes = {
   'input_open',
 };
 
+/// Another app, usually a phone or video call, owns the output.
+///
+/// This is not a retry code. A successful open reports it with playback
+/// deferred, and the project loads without the device. If that graph cannot
+/// be built, startup fails once instead of retrying into the call.
+const String kAudioHeldByAnotherAppCode = 'audio_held_by_another_app';
+
 class AudioStartupRetryDecision {
   const AudioStartupRetryDecision({
     required this.retry,

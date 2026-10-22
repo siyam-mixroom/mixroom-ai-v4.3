@@ -4801,6 +4801,8 @@ public:
 
     void initialiseEngine();
     bool initialisePlaybackV2Android();
+    bool initialiseDeferredPlaybackV2Android();
+    bool resumeDeferredPlaybackV2Android();
     bool quiescePlaybackV2Android(bool closeDevice);
     bool reconfigurePlaybackV2Android();
     bool prepareRecordingV2Android(int inputChannels);
@@ -5324,6 +5326,7 @@ private:
     static const juce::StringArray mixroomPlugins;
 
     bool engineInitialized = false;
+    bool playbackDeferredForAnotherApp = false;
     std::mutex engineLifecycleMutex;
     std::atomic<std::uint64_t> engineLifecycleGeneration{1};
     std::mutex midiLoadRequestMutex;
@@ -6028,7 +6031,7 @@ private:
     void clearLiveInputMonitorConnectionsLocked(
         juce::AudioProcessorGraph::UpdateKind updateKind = juce::AudioProcessorGraph::UpdateKind::sync);
     void registerFormatsIfNeeded();
-    void initialiseSharedPlaybackGraph();
+    void initialiseSharedPlaybackGraph(bool attachAudioCallback = true);
 };
 
 class MetronomeAudioCallback : public juce::AudioIODeviceCallback

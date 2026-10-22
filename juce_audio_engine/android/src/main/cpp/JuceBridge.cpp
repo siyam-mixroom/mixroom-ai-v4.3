@@ -1338,6 +1338,38 @@ Java_com_mixroom_juce_1audio_1engine_JuceBridge_initialisePlaybackV2JNI(JNIEnv *
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
+Java_com_mixroom_juce_1audio_1engine_JuceBridge_initialiseDeferredPlaybackV2JNI(
+    JNIEnv *env, jclass)
+{
+    if (!ensureJuceAndroidRuntimeInitialised(env))
+        return JNI_FALSE;
+
+    bool success = false;
+    if (auto *mm = juce::MessageManager::getInstance())
+        mm->callSync([&success]
+                     { success = JuceEngine::get().initialiseDeferredPlaybackV2Android(); });
+    else
+        success = JuceEngine::get().initialiseDeferredPlaybackV2Android();
+    return success ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_mixroom_juce_1audio_1engine_JuceBridge_resumeDeferredPlaybackV2JNI(
+    JNIEnv *env, jclass)
+{
+    if (!ensureJuceAndroidRuntimeInitialised(env))
+        return JNI_FALSE;
+
+    bool success = false;
+    if (auto *mm = juce::MessageManager::getInstance())
+        mm->callSync([&success]
+                     { success = JuceEngine::get().resumeDeferredPlaybackV2Android(); });
+    else
+        success = JuceEngine::get().resumeDeferredPlaybackV2Android();
+    return success ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
 Java_com_mixroom_juce_1audio_1engine_JuceBridge_quiescePlaybackV2JNI(
     JNIEnv *, jclass, jboolean closeDevice)
 {

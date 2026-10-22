@@ -2902,6 +2902,114 @@ bool JuceEngine::initialisePlaybackV2(const juce::String &outputDeviceName,
 #endif
 }
 
+bool JuceEngine::initialiseDeferredPlaybackV2()
+{
+#if JUCE_IOS
+    if (isApplicationTerminating())
+        return false;
+    if (engineInitialized)
+        return playbackDeferredForAnotherApp;
+    if (audioRouteImplementation != AudioRouteImplementation::none)
+        return false;
+
+    audioRouteImplementation = AudioRouteImplementation::v2Playback;
+    const std::lock_guard<std::mutex> lifecycleLock(engineLifecycleMutex);
+    if (isApplicationTerminating())
+    {
+        audioRouteImplementation = AudioRouteImplementation::none;
+        return false;
+    }
+
+    const auto crashedPluginId =
+        readHostedPluginGuardIdentifier(hostedPluginPendingLoadFile());
+    if (crashedPluginId.isNotEmpty())
+    {
+        quarantineHostedPluginIdentifier(
+            crashedPluginId,
+            "Previous Mixroom session ended while loading this plugin.");
+        clearHostedPluginPendingLoadAttempt();
+    }
+
+    desiredInputOpenChannels.store(0, std::memory_order_relaxed);
+    recordingRestoreDesiredInputs.store(0, std::memory_order_relaxed);
+    ignoredDeviceChangeCallbacks.store(0, std::memory_order_relaxed);
+
+    if (!formatsRegistered)
+    {
+        formatManager.registerBasicFormats();
+        pluginFormatManager.addDefaultFormats();
+        pluginFormatManager.addFormat(new juce::AudioUnitPluginFormat());
+        formatsRegistered = true;
+    }
+
+    // No device open. A call can own the session while the project graph
+    // still loads. The callback stays detached until resumeDeferredPlaybackV2.
+    GraphMutationScope renderLock(
+        deviceManager.getAudioCallbackLock(), graphRenderMutex);
+
+    const double hostRate = getKnownDeviceSampleRate(deviceManager, 44100.0);
+    const int blockSize = getKnownDeviceBufferSize(deviceManager, 512);
+    audioPlayer.setProcessor(&graph);
+    if (!metronomeCallback)
+        metronomeCallback =
+            std::make_unique<MetronomeAudioCallback>(audioPlayer, *this);
+    inputNode = graph.addNode(
+        std::make_unique<juce::AudioProcessorGraph::AudioGraphIOProcessor>(
+            juce::AudioProcessorGraph::AudioGraphIOProcessor::audioInputNode));
+    outputNode = graph.addNode(std::make_unique<AudioProcessorGraph::AudioGraphIOProcessor>(
+        AudioProcessorGraph::AudioGraphIOProcessor::audioOutputNode));
+    if (rows.empty())
+        addRow("Track 1", 0);
+    ensureBusGraphInitialised();
+    hostSampleRateAtomic.store(hostRate, std::memory_order_relaxed);
+    graph.prepareToPlay(hostRate, blockSize);
+
+    v2PlaybackCallbackDetached = true;
+    playbackDeferredForAnotherApp = true;
+    engineInitialized = true;
+    return true;
+#else
+    return false;
+#endif
+}
+
+bool JuceEngine::resumeDeferredPlaybackV2()
+{
+#if JUCE_IOS
+    const std::lock_guard<std::mutex> lifecycleLock(engineLifecycleMutex);
+    if (!playbackDeferredForAnotherApp || !engineInitialized ||
+        !isV2PlaybackSession() || isApplicationTerminating())
+        return false;
+    if (!openPlaybackOutputOnlyV2({}, 0.0, 0))
+        return false;
+
+    const double hostRate = getKnownDeviceSampleRate(deviceManager, 44100.0);
+    const int blockSize = getKnownDeviceBufferSize(deviceManager, 512);
+    hostSampleRateAtomic.store(hostRate, std::memory_order_relaxed);
+    {
+        GraphMutationScope renderLock(
+            deviceManager.getAudioCallbackLock(), graphRenderMutex);
+        graph.prepareToPlay(hostRate, blockSize);
+    }
+    if (!metronomeCallback)
+        metronomeCallback =
+            std::make_unique<MetronomeAudioCallback>(audioPlayer, *this);
+    if (v2PlaybackCallbackDetached)
+    {
+        if (!attachAudioCallbackIfAllowed(metronomeCallback.get()))
+        {
+            deviceManager.closeAudioDevice();
+            return false;
+        }
+        v2PlaybackCallbackDetached = false;
+    }
+    playbackDeferredForAnotherApp = false;
+    return true;
+#else
+    return false;
+#endif
+}
+
 bool JuceEngine::openPlaybackOutputOnlyV2(const juce::String &outputDeviceName,
                                           double preferredSampleRate,
                                           int preferredBufferFrames)
@@ -3661,6 +3769,7 @@ void JuceEngine::shutdownEngine()
         liveMidiInputPendingForFlutter.clear();
     }
     busGraphInitialised = false;
+    playbackDeferredForAnotherApp = false;
     engineInitialized = false;
     v2PlaybackCallbackDetached = false;
     iosBluetoothDuplexProbeCallbackAttached = false;

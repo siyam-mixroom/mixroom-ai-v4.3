@@ -684,12 +684,21 @@ class AudioPlaybackStartupResultV2 {
     required this.diagnosticCode,
     required this.snapshot,
     this.bluetoothCommunicationQualityReduced = false,
+    this.playbackDeferred = false,
+    this.audioHoldReason = 'none',
   });
 
   final bool success;
   final String diagnosticCode;
   final AudioRouteSnapshotV2 snapshot;
   final bool bluetoothCommunicationQualityReduced;
+
+  /// The project graph is ready, but the output device was left closed
+  /// because another app owns the audio session.
+  final bool playbackDeferred;
+
+  /// `phone_call`, `app_call`, `other_audio`, or `none`.
+  final String audioHoldReason;
 
   factory AudioPlaybackStartupResultV2.fromMap(Map<String, dynamic> map) {
     final rawSnapshot = map['snapshot'];
@@ -699,6 +708,8 @@ class AudioPlaybackStartupResultV2 {
           map['diagnosticCode']?.toString() ?? 'actual_state_unavailable',
       bluetoothCommunicationQualityReduced:
           map['bluetoothCommunicationQualityReduced'] == true,
+      playbackDeferred: map['playbackDeferred'] == true,
+      audioHoldReason: map['audioHoldReason']?.toString() ?? 'none',
       snapshot: AudioRouteSnapshotV2.fromMap(
         rawSnapshot is Map
             ? Map<String, dynamic>.from(rawSnapshot)

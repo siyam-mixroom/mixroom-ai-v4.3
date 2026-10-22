@@ -3738,6 +3738,21 @@ class JuceAudioEnginePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
     if (lifecycleDisposedV2) {
       return playbackStartupResult(false, "coordinator_disposed")
     }
+    val audioManager =
+      applicationContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    if (AndroidPlaybackReadinessV2.heldByAnotherApp(audioManager.mode)) {
+      if (JuceBridge.initialiseDeferredPlaybackV2JNI()) {
+        engineOwnership = EngineOwnership.V2_SESSION
+        return playbackStartupResult(true, "audio_held_by_another_app")
+          .toMutableMap()
+          .apply {
+            this["playbackDeferred"] = true
+            this["audioHoldReason"] =
+              AndroidPlaybackReadinessV2.audioHoldReason(audioManager.mode)
+          }
+      }
+      return playbackStartupResult(false, "audio_held_by_another_app")
+    }
     JuceBridge.resetPlaybackPolicyV2JNI()
     val expectedRoute = resolveMediaRouteV2()
     if (expectedRoute.diagnosticCode != "ok") {
@@ -3912,6 +3927,32 @@ class JuceAudioEnginePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
         }
         "initialisePlaybackV2" -> {
           initialisePlaybackV2(result)
+        }
+        "currentAudioHoldReason" -> {
+          val audioManager =
+            applicationContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+          @Suppress("DEPRECATION")
+          val musicActive = audioManager.isMusicActive
+          result.success(
+            AndroidPlaybackReadinessV2.audioHoldReason(
+              audioManager.mode,
+              musicActive,
+            ),
+          )
+        }
+        "resumeDeferredPlaybackV2" -> {
+          audioLifecycleExecutorV2.execute {
+            val resumed = try {
+              val audioManager =
+                applicationContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+              !AndroidPlaybackReadinessV2.heldByAnotherApp(audioManager.mode) &&
+                JuceBridge.resumeDeferredPlaybackV2JNI()
+            } catch (error: Exception) {
+              Log.e("JuceAudioEngine", "Deferred playback resume failed", error)
+              false
+            }
+            mainHandler.post { result.success(resumed) }
+          }
         }
         "getAudioRouteSnapshotV2" -> {
           result.success(capturePlaybackSnapshotV2())

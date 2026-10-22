@@ -6248,6 +6248,8 @@ public:
     bool initialisePlaybackV2(const juce::String &outputDeviceName,
                               double sampleRate = 0.0,
                               int bufferFrames = 0);
+    bool initialiseDeferredPlaybackV2();
+    bool resumeDeferredPlaybackV2();
     bool pausePlaybackForRouteChangeV2();
     bool quiescePlaybackRouteV2(bool closeRemovedDevice);
     bool reconfigurePlaybackRouteV2(const juce::String &outputDeviceName,
@@ -6892,6 +6894,7 @@ private:
     static const juce::StringArray mixroomPlugins;
 
     bool engineInitialized = false;
+    bool playbackDeferredForAnotherApp = false;
     std::atomic<bool> applicationTerminationStarted{false};
     std::mutex engineLifecycleMutex;
     std::atomic<std::uint64_t> engineLifecycleGeneration{1};

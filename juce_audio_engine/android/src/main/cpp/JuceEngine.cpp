@@ -721,7 +721,7 @@ void JuceEngine::flushDeferredAudioRouteRefreshAsync(const juce::String &reason)
 {
     juce::MessageManager::callAsync([this, reason]
                                     {
-        if (!engineInitialized)
+        if (!engineInitialized || playbackDeferredForAnotherApp)
         {
             audioRouteRefreshPending.store(false, std::memory_order_release);
             return;
@@ -847,6 +847,10 @@ bool JuceEngine::hardResetPlaybackOnlyRoute(const juce::String &reason)
 void JuceEngine::changeListenerCallback(juce::ChangeBroadcaster *source)
 {
     if (source != &deviceManager || !engineInitialized)
+        return;
+    // The project graph can be live while a call still owns the output.
+    // Do not try to open that output until the call mode clears.
+    if (playbackDeferredForAnotherApp)
         return;
 
     int ignored = ignoredDeviceChangeCallbacks.load(std::memory_order_relaxed);
@@ -1090,7 +1094,7 @@ void JuceEngine::registerFormatsIfNeeded()
     formatsRegistered = true;
 }
 
-void JuceEngine::initialiseSharedPlaybackGraph()
+void JuceEngine::initialiseSharedPlaybackGraph(bool attachAudioCallback)
 {
     const double hostRate = getKnownDeviceSampleRate(deviceManager, 44100.0);
     const int blockSize = getKnownDeviceBufferSize(deviceManager, 512);
@@ -1128,9 +1132,19 @@ void JuceEngine::initialiseSharedPlaybackGraph()
     prepareLiveClipProcessorsForCurrentDevice();
     juceLogToFlutter(("graph.prepareToPlay(" + String(hostRate) + ", " + String(blockSize) + ")").toRawUTF8());
 
-    // Only expose the live callback after the graph and IO nodes are fully ready.
-    deviceManager.addAudioCallback(metronomeCallback.get());
-    audioCallbackAttached = true;
+    // A call can own the output. Build the graph anyway and attach the
+    // callback later, once the call mode is gone.
+    if (attachAudioCallback)
+    {
+        deviceManager.addAudioCallback(metronomeCallback.get());
+        audioCallbackAttached = true;
+    }
+    else
+    {
+        audioCallbackAttached = false;
+        playbackDeferredForAnotherApp = true;
+        v2PlaybackCallbackDetached = true;
+    }
 
     // Register plugin/MIDI input callbacks lazily on demand.
     // Eager scanning here can stall first project open on iOS route discovery.
@@ -1232,6 +1246,72 @@ bool JuceEngine::initialisePlaybackV2Android()
         androidV2CallbackReady.reset();
     }
     return initialised;
+#else
+    return false;
+#endif
+}
+
+bool JuceEngine::initialiseDeferredPlaybackV2Android()
+{
+#if JUCE_ANDROID
+    const std::lock_guard<std::mutex> lifecycleLock(engineLifecycleMutex);
+    if (engineInitialized)
+        return playbackDeferredForAnotherApp;
+
+    desiredInputOpenChannels.store(0, std::memory_order_relaxed);
+    recordingRestoreDesiredInputs.store(0, std::memory_order_relaxed);
+    hasRecordingRestorePlaybackSetup = false;
+    liveInputMonitoringActiveV2.store(false, std::memory_order_release);
+    androidV2RecordingPrepared = false;
+    ignoredDeviceChangeCallbacks.store(0, std::memory_order_relaxed);
+
+    registerFormatsIfNeeded();
+    deviceManager.removeChangeListener(this);
+    deviceManager.addChangeListener(this);
+    initialiseSharedPlaybackGraph(false);
+    return engineInitialized && playbackDeferredForAnotherApp &&
+        !audioCallbackAttached;
+#else
+    return false;
+#endif
+}
+
+bool JuceEngine::resumeDeferredPlaybackV2Android()
+{
+#if JUCE_ANDROID
+    const std::lock_guard<std::mutex> lifecycleLock(engineLifecycleMutex);
+    if (!playbackDeferredForAnotherApp || !engineInitialized ||
+        metronomeCallback == nullptr)
+        return false;
+
+    const juce::String initError = deviceManager.initialise(
+        0,
+        2,
+        nullptr,
+        true);
+    auto *device = deviceManager.getCurrentAudioDevice();
+    if (!initError.isEmpty() || device == nullptr || !device->isOpen() ||
+        device->getActiveOutputChannels().countNumberOfSetBits() <= 0 ||
+        device->getActiveInputChannels().countNumberOfSetBits() != 0)
+    {
+        juceLogToFlutter(("Android deferred playback resume failed: " + initError).toRawUTF8());
+        deviceManager.closeAudioDevice();
+        return false;
+    }
+
+    const double hostRate = getKnownDeviceSampleRate(deviceManager, 44100.0);
+    const int blockSize = getKnownDeviceBufferSize(deviceManager, 512);
+    hostSampleRateAtomic.store(hostRate, std::memory_order_relaxed);
+    graph.prepareToPlay(hostRate, blockSize);
+    prepareLiveClipProcessorsForCurrentDevice();
+    if (!audioCallbackAttached)
+    {
+        deviceManager.addAudioCallback(metronomeCallback.get());
+        audioCallbackAttached = true;
+    }
+    v2PlaybackCallbackDetached = false;
+    playbackDeferredForAnotherApp = false;
+    return audioCallbackAttached;
 #else
     return false;
 #endif
@@ -1566,6 +1646,7 @@ void JuceEngine::shutdownEngine()
         liveMidiInputPendingForFlutter.clear();
     }
     busGraphInitialised = false;
+    playbackDeferredForAnotherApp = false;
     engineInitialized = false;
     audioCallbackAttached = false;
     v2PlaybackCallbackDetached = false;

@@ -20,6 +20,44 @@ internal class AndroidPlaybackReadinessV2Test {
     )
 
   @Test
+  fun audioHoldReasonNamesTheRealOwner() {
+    assertEquals(
+      "phone_call",
+      AndroidPlaybackReadinessV2.audioHoldReason(AudioManager.MODE_IN_CALL),
+    )
+    assertEquals(
+      "phone_call",
+      AndroidPlaybackReadinessV2.audioHoldReason(AudioManager.MODE_RINGTONE),
+    )
+    assertEquals(
+      "app_call",
+      AndroidPlaybackReadinessV2.audioHoldReason(AudioManager.MODE_IN_COMMUNICATION),
+    )
+    assertEquals(
+      "other_audio",
+      AndroidPlaybackReadinessV2.audioHoldReason(
+        AudioManager.MODE_NORMAL,
+        musicActive = true,
+      ),
+    )
+    assertEquals(
+      "none",
+      AndroidPlaybackReadinessV2.audioHoldReason(AudioManager.MODE_NORMAL),
+    )
+  }
+
+  @Test
+  fun callModesAreHeldByAnotherApp() {
+    assertEquals(true, AndroidPlaybackReadinessV2.heldByAnotherApp(AudioManager.MODE_IN_CALL))
+    assertEquals(
+      true,
+      AndroidPlaybackReadinessV2.heldByAnotherApp(AudioManager.MODE_IN_COMMUNICATION),
+    )
+    assertEquals(true, AndroidPlaybackReadinessV2.heldByAnotherApp(AudioManager.MODE_RINGTONE))
+    assertEquals(false, AndroidPlaybackReadinessV2.heldByAnotherApp(AudioManager.MODE_NORMAL))
+  }
+
+  @Test
   fun validOutputOnlyFactsAreReady() {
     assertEquals("ok", AndroidPlaybackReadinessV2.validate(validFacts()))
   }

@@ -62,6 +62,7 @@ import 'package:mixroom/helpers/daw_project_access.dart';
 import 'package:mixroom/helpers/daw_project_copy.dart';
 import 'package:mixroom/helpers/shared_cloud_cache_paths.dart';
 import 'package:mixroom/helpers/audio_import_target.dart';
+import 'package:mixroom/helpers/audio_hold_reason.dart';
 import 'package:mixroom/helpers/audio_startup_retry_policy.dart';
 import 'package:mixroom/helpers/daw_add_menu_config.dart';
 import 'package:mixroom/helpers/daw_output_sample_rate.dart';
@@ -4562,6 +4563,8 @@ enum _DesktopPluginBrowserFilter {
   hidden,
 }
 
+const _kCallAudioReadyMessage = 'Sound is ready.';
+
 class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     with WidgetsBindingObserver {
   late final DawProjectAccessPolicy _projectAccessPolicy;
@@ -4893,6 +4896,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       _projectAccessError == null && _editorAutoSave.pausedCode == null && !_sharedAccessChecking;
 
   void _scheduleEditorAutoSave() {
+    if (_playbackDeferredForCall) return;
     if (!_isSharedEditor) return;
     _cloudAutoSyncTimer?.cancel();
     _cloudAutoSyncTimer = null;
@@ -6066,6 +6070,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   int _loadedProjectTrackCount = 0;
   bool _editorStartupInFlight = false;
   bool _audioStartupFailed = false;
+  bool _playbackDeferredForCall = false;
+  AudioHoldReason _audioHoldReason = AudioHoldReason.none;
+  bool _audioHoldCheckBypass = false;
+  bool _deferredProjectEditPending = false;
+  bool _callResumeInFlight = false;
+  DateTime? _callResumeNotBefore;
+  Timer? _callAudioResumeTimer;
   final FocusNode _audioStartupRetryFocusNode = FocusNode(
     debugLabel: 'audio_startup_retry',
   );
@@ -11563,6 +11574,163 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     });
   }
 
+  bool get _audioHoldActive =>
+      audioHoldBlocksReclaim(_audioHoldReason) ||
+      (_playbackDeferredForCall &&
+          _audioHoldReason == AudioHoldReason.otherAudio);
+
+  bool _liveHoldStillBlocks(AudioHoldReason live) {
+    if (audioHoldBlocksReclaim(live)) return true;
+    return _playbackDeferredForCall && live == AudioHoldReason.otherAudio;
+  }
+
+  void _beginObservedAudioHold(AudioHoldReason reason) {
+    if (!mounted || !_liveHoldStillBlocks(reason)) return;
+    final changed = _audioHoldReason != reason;
+    _audioHoldReason = reason;
+    _v2AudioSessionRecoveryInProgress = false;
+    if (changed) setState(() {});
+    if (_callAudioResumeTimer == null) _startCallAudioResumeWatch();
+  }
+
+  void _showAudioHoldNotice() {
+    final key = audioHoldNoticeKey(_audioHoldReason);
+    if (key == null || !mounted) return;
+    _showSmallNotice(L10n.translate(context, key));
+  }
+
+  void _stopCallAudioResumeWatch() {
+    _callAudioResumeTimer?.cancel();
+    _callAudioResumeTimer = null;
+  }
+
+  void _startCallAudioResumeWatch() {
+    _stopCallAudioResumeWatch();
+    _callAudioResumeTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      unawaited(_tryResumeDeferredPlayback());
+    });
+  }
+
+  Future<void> _tryResumeDeferredPlayback() async {
+    if ((!_playbackDeferredForCall && !_audioHoldActive) ||
+        _callResumeInFlight ||
+        !mounted) {
+      return;
+    }
+    final notBefore = _callResumeNotBefore;
+    if (notBefore != null && DateTime.now().isBefore(notBefore)) return;
+    final live = audioHoldReasonFromCode(
+      await JuceAudioEngine.currentAudioHoldReason(),
+    );
+    if (!mounted) return;
+    if (_liveHoldStillBlocks(live)) {
+      _beginObservedAudioHold(live);
+      return;
+    }
+    _callResumeInFlight = true;
+    try {
+      if (!_playbackDeferredForCall) {
+        await _recoverV2PlaybackAfterAudioSessionInvalidation(
+          shouldAttemptSystemOutputRecovery: true,
+          unpublishedRecordingPath: null,
+          reconcileInterruption: true,
+          trigger: 'audioHoldCleared',
+          successNotice: null,
+        );
+        if (!mounted || _v2AudioSessionInvalidated) {
+          _callResumeNotBefore = DateTime.now().add(const Duration(seconds: 2));
+          return;
+        }
+        _stopCallAudioResumeWatch();
+        setState(() => _audioHoldReason = AudioHoldReason.none);
+        _showSmallNotice(L10n.translate(context, _kCallAudioReadyMessage));
+        return;
+      }
+      final opened = await JuceAudioEngine.resumeDeferredPlaybackV2();
+      if (!opened || !mounted || !_playbackDeferredForCall) {
+        _callResumeNotBefore = DateTime.now().add(const Duration(seconds: 2));
+        return;
+      }
+      _callResumeNotBefore = null;
+      await _startRouteCoordinatorAfterDeferredPlayback();
+      if (!mounted || !_playbackDeferredForCall) return;
+      _stopCallAudioResumeWatch();
+      final editedDuringCall = _deferredProjectEditPending;
+      _deferredProjectEditPending = false;
+      setState(() {
+        _playbackDeferredForCall = false;
+        _audioHoldReason = AudioHoldReason.none;
+      });
+      _showSmallNotice(L10n.translate(context, _kCallAudioReadyMessage));
+      if (_isSharedEditor &&
+          (_editorHasUnpublishedChanges ||
+              _editorPublicationNeedsRecovery ||
+              editedDuringCall)) {
+        if (editedDuringCall) _editorHasUnpublishedChanges = true;
+        _editorAutoSave.changed();
+        _scheduleEditorAutoSave();
+      }
+      if (editedDuringCall ||
+          (!_usingCompatibilityAudio &&
+              (!_isSharedEditor || _editorHasUnpublishedChanges))) {
+        _scheduleProjectAutosave(debounce: const Duration(seconds: 3));
+      }
+    } finally {
+      _callResumeInFlight = false;
+    }
+  }
+
+  Future<void> _startRouteCoordinatorAfterDeferredPlayback() async {
+    if (!mounted || !_isBluetoothV2Session || _audioRouteCoordinatorV2 != null) {
+      return;
+    }
+    if (!_usesLiveAudioRouteCoordinatorV2) return;
+    final coordinator = AudioRouteCoordinatorV2(
+      adapter: const MethodChannelAudioRouteAdapterV2(),
+      allowRecoveryGenerationSupersession: Platform.isIOS || Platform.isMacOS,
+      recoveryRetryDelays: const [
+        Duration(milliseconds: 250),
+        Duration(milliseconds: 750),
+      ],
+      onStateChanged: _handleAudioRouteCoordinatorStateV2,
+      onTransition: _handleAudioRouteTransitionV2,
+      onIntentInvalidated: _handleAudioRouteIntentInvalidatedV2,
+      onRecoveryAttempt: _logAudioRecoveryAttempt,
+    );
+    _audioRouteCoordinatorV2 = coordinator;
+    try {
+      final initialRoute = await coordinator.start();
+      if (!mounted) return;
+      if (initialRoute.captureConsistency ==
+          AudioRouteCaptureConsistencyV2.unavailable) {
+        _showSmallNotice(
+          'Audio started, but the output route could not be confirmed.',
+        );
+        return;
+      }
+      _v2UserVisibleOutputIdentity = _userVisibleOutputIdentityV2(initialRoute);
+      if (Platform.isMacOS) {
+        await _loadMacV2AudioDevices();
+      }
+      await _refreshSystemSelectedRouteInfoV2();
+      if (Platform.isIOS && _v2HardwareSettingsApplicationPending) {
+        _v2HardwareSettingsApplicationPending = false;
+        await _applyAudioEngineSettingsToNative(
+          reason: 'projectLoadDeferred',
+          notifyOnFailure: false,
+        );
+      }
+    } catch (error, stackTrace) {
+      debugPrint('Route coordinator after call failed: $error');
+      unawaited(
+        CrashReportingService.instance.captureException(
+          error,
+          stackTrace: stackTrace,
+        ),
+      );
+    }
+  }
+
   Future<void> _startEditorSession() async {
     if (!mounted ||
         _editorStartupInFlight ||
@@ -11570,6 +11738,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         _projectLoadAttempted) {
       return;
     }
+    _playbackDeferredForCall = false;
+    _audioHoldReason = AudioHoldReason.none;
+    _deferredProjectEditPending = false;
+    _callResumeNotBefore = null;
+    _stopCallAudioResumeWatch();
     final startupTotal = Stopwatch()..start();
     var startupStage = 'session_resolution';
     var startupAttempt = 0;
@@ -11673,7 +11846,16 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       }
       startupRouteSnapshot =
           JuceAudioEngine.lastPlaybackStartupResultV2?.snapshot;
-      _audioStartupDiagnosticCode = null;
+      final startupResult = JuceAudioEngine.lastPlaybackStartupResultV2;
+      _playbackDeferredForCall = startupResult?.playbackDeferred == true;
+      _audioHoldReason = audioHoldReasonFromCode(startupResult?.audioHoldReason);
+      if (_playbackDeferredForCall &&
+          _audioHoldReason == AudioHoldReason.none) {
+        _audioHoldReason = AudioHoldReason.otherAudio;
+      }
+      _audioStartupDiagnosticCode = _playbackDeferredForCall
+          ? startupResult?.diagnosticCode
+          : null;
       if (Platform.isMacOS &&
           JuceAudioEngine.v2BluetoothCommunicationQualityReduced) {
         _macBluetoothCommunicationQualityNoticeShown = true;
@@ -11686,7 +11868,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       );
       if (_isBluetoothV2Session &&
           _usesLiveAudioRouteCoordinatorV2 &&
-          !Platform.isIOS) {
+          !Platform.isIOS &&
+          !_playbackDeferredForCall) {
         startupStage = 'route_coordinator';
         final coordinator = AudioRouteCoordinatorV2(
           adapter: const MethodChannelAudioRouteAdapterV2(),
@@ -11843,7 +12026,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       await _shutdownAudioEngineV2Aware();
       return false;
     }
-    if (_isBluetoothV2Session && Platform.isIOS) {
+    if (_isBluetoothV2Session && Platform.isIOS && !_playbackDeferredForCall) {
       startupStage = 'route_coordinator';
       final coordinator = AudioRouteCoordinatorV2(
         adapter: const MethodChannelAudioRouteAdapterV2(),
@@ -11894,15 +12077,23 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       _sharedAccessRefreshDeferred = false;
       unawaited(_refreshSharedProjectAccess());
     }
-    if (_isSharedEditor && (_editorHasUnpublishedChanges || _editorPublicationNeedsRecovery)) {
+    if (_isSharedEditor &&
+        !_playbackDeferredForCall &&
+        (_editorHasUnpublishedChanges || _editorPublicationNeedsRecovery)) {
       _editorAutoSave.changed();
       _scheduleEditorAutoSave();
     }
     setState(() => _isLoadingNextScreen = false);
     // Loading a verified recipient bundle must not turn hydration/defaults
     // into an Editor draft. Real mutations use the normal autosave boundary.
-    if (!_usingCompatibilityAudio && (!_isSharedEditor || _editorHasUnpublishedChanges)) {
+    // A call-held open waits until the output device actually starts.
+    if (!_playbackDeferredForCall &&
+        !_usingCompatibilityAudio &&
+        (!_isSharedEditor || _editorHasUnpublishedChanges)) {
       _scheduleProjectAutosave(debounce: const Duration(seconds: 3));
+    }
+    if (_playbackDeferredForCall) {
+      _startCallAudioResumeWatch();
     }
     _trackSuccessfulProjectOpen();
     unawaited(_flushDeferredAndroidRouteRefreshIfNeeded());
@@ -11910,7 +12101,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       stage: 'ready',
       attempt: startupAttempt,
       elapsed: startupTotal.elapsed,
-      diagnosticCode: 'ok',
+      diagnosticCode: _playbackDeferredForCall
+          ? kAudioHeldByAnotherAppCode
+          : 'ok',
       routeSnapshot: startupRouteSnapshot,
       projectLoadBegan: projectLoadBegan,
     );
@@ -11951,6 +12144,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     AudioRouteSnapshotV2? routeSnapshot,
   }) async {
     _editorSessionReady = false;
+    _playbackDeferredForCall = false;
+    _audioHoldReason = AudioHoldReason.none;
+    _stopCallAudioResumeWatch();
     _projectAutosaveCoordinator.clearDirty();
     _stopMidiDeviceConnectionPolling();
     try {
@@ -11989,6 +12185,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     required bool projectLoadBegan,
   }) async {
     _editorSessionReady = false;
+    _playbackDeferredForCall = false;
+    _audioHoldReason = AudioHoldReason.none;
+    _stopCallAudioResumeWatch();
     _loadedOnce = false;
     _projectAutosaveCoordinator.clearDirty();
     _cloudAutoSyncTimer?.cancel();
@@ -15425,6 +15624,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     _projectAccessPolicy.dispose();
     _manualNavigationIdleTimer?.cancel();
     _manualNavigationIdleTimer = null;
+    _stopCallAudioResumeWatch();
     if (kDawPerformanceMetricsEnabled) {
       GestureBinding.instance.pointerRouter.removeGlobalRoute(
         _handleManualPerformancePointerEvent,
@@ -15697,6 +15897,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       }
       return;
     }
+    if ((_playbackDeferredForCall || _audioHoldActive) &&
+        state == AppLifecycleState.resumed) {
+      unawaited(_tryResumeDeferredPlayback());
+    }
     if (defaultTargetPlatform == TargetPlatform.android) {
       if (state == AppLifecycleState.resumed) {
         debugPrint("App Resumed on Android - Re-initializing.");
@@ -15813,6 +16017,15 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   Future<void> _resumeIOSV2AudioAfterForeground() async {
     if (!mounted || _audioRouteCoordinatorV2 == null) return;
     _audioRouteCoordinatorV2!.setForeground(true);
+    final hold = audioHoldReasonFromCode(
+      await JuceAudioEngine.currentAudioHoldReason(),
+    );
+    if (!mounted || _audioRouteCoordinatorV2 == null) return;
+    if (audioHoldBlocksReclaim(hold)) {
+      _iosV2ForegroundRecoveryPending = false;
+      _beginObservedAudioHold(hold);
+      return;
+    }
     if (!_iosV2ForegroundRecoveryPending && !_v2AudioSessionInvalidated) return;
     _iosV2ForegroundRecoveryPending = false;
     await _recoverV2PlaybackAfterAudioSessionInvalidation(
@@ -15890,6 +16103,18 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<bool> _ensurePlaybackRouteReady({required String reason}) async {
+    if (!_audioHoldActive && (Platform.isIOS || Platform.isAndroid)) {
+      final hold = audioHoldReasonFromCode(
+        await JuceAudioEngine.currentAudioHoldReason(),
+      );
+      if (_liveHoldStillBlocks(hold)) _beginObservedAudioHold(hold);
+    }
+    if (_audioHoldActive) {
+      if (mounted && reason.startsWith('transportResume')) {
+        _showAudioHoldNotice();
+      }
+      return false;
+    }
     if (_isBluetoothV2Session) {
       final coordinator = _audioRouteCoordinatorV2;
       if (coordinator == null) {
@@ -15945,6 +16170,42 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     return ok;
   }
 
+  Future<void> _deferRecoveryWhileCallHoldsAudio(
+    AudioRouteChangeEventV2 event,
+  ) async {
+    final hold = audioHoldReasonFromCode(
+      await JuceAudioEngine.currentAudioHoldReason(),
+    );
+    if (!mounted) return;
+    if (audioHoldBlocksReclaim(hold)) {
+      final notice = audioHoldNoticeKey(hold)!;
+      if (!_v2AudioSessionInvalidated) {
+        final unpublished = _enterV2AudioSessionSafetyBoundary(notice: notice);
+        final cleanup = _cleanupV2InterruptedAudio(
+          unpublishedRecordingPath: unpublished,
+        );
+        _v2AudioSessionCleanupFuture = cleanup;
+        unawaited(
+          cleanup.whenComplete(() {
+            if (identical(_v2AudioSessionCleanupFuture, cleanup)) {
+              _v2AudioSessionCleanupFuture = null;
+            }
+          }),
+        );
+      } else {
+        _v2AudioSessionInvalidationNotice = notice;
+      }
+      _beginObservedAudioHold(hold);
+      return;
+    }
+    _audioHoldCheckBypass = true;
+    try {
+      _handleAudioRouteIntentInvalidatedV2(event);
+    } finally {
+      _audioHoldCheckBypass = false;
+    }
+  }
+
   void _handleAudioRouteIntentInvalidatedV2(AudioRouteChangeEventV2 event) {
     if (Platform.isAndroid && mounted) {
       ++_androidInputRefreshRevision;
@@ -15955,6 +16216,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       unawaited(_refreshIOSRecordingInput());
     }
     if (!mounted || !_supportsV2AudioRecording || !_isBluetoothV2Session) {
+      return;
+    }
+    final interruptionBegan = event.cause == 'audioInterruptionBegan' ||
+        event.cause == 'audioInterrupted';
+    if (interruptionBegan && !_audioHoldCheckBypass) {
+      unawaited(_deferRecoveryWhileCallHoldsAudio(event));
       return;
     }
     if (_v2AudioSessionInvalidated) {
@@ -16357,6 +16624,15 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _resumeAndroidV2AudioAfterForeground() async {
+    final hold = audioHoldReasonFromCode(
+      await JuceAudioEngine.currentAudioHoldReason(),
+    );
+    if (!mounted) return;
+    if (audioHoldBlocksReclaim(hold)) {
+      _androidV2ForegroundRecoveryPending = false;
+      _beginObservedAudioHold(hold);
+      return;
+    }
     if (!_androidV2ForegroundRecoveryPending || !mounted) return;
     final cleanup = _v2AudioSessionCleanupFuture ?? _v2AudioSessionRecoveryFuture;
     if (cleanup != null) await cleanup;
@@ -18324,6 +18600,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     bool immediate = false,
   }) {
     if (!_allowProjectMutation()) return;
+    if (_playbackDeferredForCall) {
+      _deferredProjectEditPending = true;
+      return;
+    }
     if (!_loadedOnce || !_editorSessionReady) return;
     if (_isProjectLoading) return;
     _projectAutosaveCoordinator.markDirty();
@@ -18339,6 +18619,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     Duration debounce = const Duration(seconds: 1),
   }) {
     if (!_allowProjectMutation()) return;
+    if (_playbackDeferredForCall) {
+      _deferredProjectEditPending = true;
+      if (_usingCompatibilityAudio) _listenOnlyInMemoryDirty = true;
+      return;
+    }
     if (!_loadedOnce || !_editorSessionReady || _isProjectLoading) return;
     if (_isSharedEditor) _editorDraftGeneration++;
     if (_usingCompatibilityAudio) {
@@ -18673,6 +18958,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     Duration debounce = const Duration(seconds: 60),
     bool immediate = false,
   }) {
+    if (_playbackDeferredForCall) return;
     if (_isSharedEditor) { _scheduleEditorAutoSave(); return; }
     if (SharedCloudCachePaths.isManaged(_projectDir)) return;
     if (!_allowProjectMutation()) return;
@@ -20468,6 +20754,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   Future<void> _performAutosaveWrite() async {
     if (!_allowProjectMutation()) return;
+    if (_playbackDeferredForCall) return;
     if (!_loadedOnce || !_editorSessionReady) {
       debugPrint('Skipping autosave because the editor is not ready.');
       return;
@@ -22243,6 +22530,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }) {
     if (!_allowProjectMutation() || !_projectAccessPolicy.canReadHistory) return;
     if (!_loadedOnce || !_editorSessionReady || _isProjectLoading) return;
+    if (_playbackDeferredForCall) return;
     if (_usingCompatibilityAudio) return;
     if (_localVersionSnapshotInFlight) return;
     _localVersionSnapshotInFlight = true;
@@ -22269,6 +22557,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }) {
     if (!_allowProjectMutation() || !_projectAccessPolicy.canReadHistory) return;
     if (!_loadedOnce || !_editorSessionReady || _isProjectLoading) return;
+    if (_playbackDeferredForCall) return;
     if (_usingCompatibilityAudio) return;
     if (_localVersionSnapshotInFlight) return;
     _localVersionSnapshotInFlight = true;
@@ -22394,6 +22683,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _saveProject({bool showSnackBar = true, bool propagateFailure = false}) async {
+    if (_playbackDeferredForCall) {
+      if (mounted && showSnackBar) _showAudioHoldNotice();
+      if (propagateFailure) {
+        throw StateError('Audio is waiting for another app to release it.');
+      }
+      return;
+    }
     if (!_allowProjectMutation()) {
       if (propagateFailure) throw const ProjectAccessDenied();
       return;
@@ -22715,6 +23011,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       // that was not turned into a Frozen mix is discarded with the editor.
       _listenOnlyInMemoryDirty = false;
       _projectAutosaveCoordinator.clearDirty();
+    } else if (_playbackDeferredForCall) {
+      debugPrint(
+        'Exiting without saving because audio is waiting for a call to end.',
+      );
+      _projectAutosaveCoordinator.clearDirty();
     } else if (_loadedOnce && _editorSessionReady) {
       await _saveProject(showSnackBar: false);
       if (_canPrepareEditorAutoSave(exiting: true) &&
@@ -22999,6 +23300,20 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     final targetPlaying = !(_transportNativeCommandInFlight
         ? _transportDesiredPlaying
         : _isPlaying);
+    if (targetPlaying && (Platform.isIOS || Platform.isAndroid)) {
+      if (!_audioHoldActive) {
+        final hold = audioHoldReasonFromCode(
+          await JuceAudioEngine.currentAudioHoldReason(),
+        );
+        if (!mounted) return;
+        if (_liveHoldStillBlocks(hold)) _beginObservedAudioHold(hold);
+      }
+      if (!mounted) return;
+      if (_audioHoldActive) {
+        _showAudioHoldNotice();
+        return;
+      }
+    }
     if (targetPlaying) _quiesceEditorAutoPreparation();
     if (targetPlaying && _rejectTransportStartWhileProjectLoading()) {
       return;
@@ -26750,6 +27065,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _startRecordingJuce() async {
+    if (_playbackDeferredForCall || _audioHoldActive) {
+      if (mounted) _showAudioHoldNotice();
+      return;
+    }
     if (!_allowProjectMutation()) return;
     if (_rejectTransportStartWhileProjectLoading()) return;
     final explicitAudioRowSelected =
@@ -87425,6 +87744,47 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     }());
   }
 
+  Widget _buildCallAudioHoldNotice() {
+    return Material(
+      key: const Key('call_audio_hold_notice'),
+      color: const Color(0xF21C1C1E),
+      elevation: 6,
+      borderRadius: BorderRadius.circular(14),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        child: Row(
+          children: [
+            Icon(
+              switch (_audioHoldReason) {
+                AudioHoldReason.phoneCall => Icons.phone,
+                AudioHoldReason.appCall => Icons.phone_in_talk,
+                AudioHoldReason.otherAudio => Icons.volume_up,
+                AudioHoldReason.none => Icons.volume_off,
+              },
+              color: Colors.white,
+              size: 18,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                L10n.translate(
+                  context,
+                  audioHoldNoticeKey(_audioHoldReason) ??
+                      'Audio is temporarily unavailable.',
+                ),
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 13,
+                  height: 1.3,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildAudioStartupRecoveryOverlay() {
     return AudioStartupRecoveryCard(
       title: L10n.translate(context, "Audio couldn't start."),
@@ -91578,6 +91938,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                     ),
                   ),
                 if (_showDawOnboarding) _buildDawOnboardingOverlay(),
+                if (_audioHoldActive && !_isLoadingNextScreen)
+                  Positioned(
+                    left: 12,
+                    right: 12,
+                    bottom: MediaQuery.paddingOf(context).bottom + 72,
+                    child: _buildCallAudioHoldNotice(),
+                  ),
                 if (_audioStartupFailed)
                   Positioned.fill(child: _buildAudioStartupRecoveryOverlay()),
               ],

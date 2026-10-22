@@ -51,6 +51,15 @@ void main() {
     }
   });
 
+  test('a call holding audio does not retry the open', () {
+    final decision = decideStartupRetry(
+      diagnosticCode: kAudioHeldByAnotherAppCode,
+      attempt: 1,
+    );
+
+    expect(decision.retry, isFalse);
+  });
+
   test('unknown codes never retry', () {
     final decision = decideStartupRetry(
       diagnosticCode: 'session_activation_failed',

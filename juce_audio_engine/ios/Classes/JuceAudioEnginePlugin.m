@@ -245,6 +245,17 @@ static OSStatus MixroomAudioRoutePropertyListenerV2(
 }
 #endif
 
+static NSString *MixroomCurrentAudioHoldReason(void) {
+#if TARGET_OS_OSX
+    return @"none";
+#else
+    AVAudioSession *session = [AVAudioSession sharedInstance];
+    if (session.secondaryAudioShouldBeSilencedHint) return @"app_call";
+    if (session.otherAudioPlaying) return @"other_audio";
+    return @"none";
+#endif
+}
+
 @implementation JuceAudioEnginePlugin
 
 static dispatch_queue_t MixroomPromptAnalysisQueue(void) {
@@ -2866,6 +2877,24 @@ static NSString *MixroomFlutterAssetRootPath(void) {
         if ([policyCode isEqualToString:@"ok"]) {
             policyCode = @"juce_open_failed";
         }
+        // A failed open resets the policy facts, so the call has to be read
+        // from the live session. A call sets the silence hint. Other audio
+        // plus a failed open is the same situation when the hint is late.
+        AVAudioSession *session = [AVAudioSession sharedInstance];
+        const BOOL anotherAppHoldsAudio =
+            session.secondaryAudioShouldBeSilencedHint ||
+            session.otherAudioPlaying;
+        if ((anotherAppHoldsAudio ||
+             [policyCode isEqualToString:@"audio_held_by_another_app"]) &&
+            [JuceBridge initialiseDeferredPlaybackV2ObjC]) {
+            return @{
+                @"success": @YES,
+                @"diagnosticCode": @"audio_held_by_another_app",
+                @"playbackDeferred": @YES,
+                @"audioHoldReason": MixroomCurrentAudioHoldReason(),
+                @"snapshot": [self buildAudioRouteSnapshotV2],
+            };
+        }
         return @{
             @"success": @NO,
             @"diagnosticCode": policyCode,
@@ -2958,7 +2987,24 @@ static NSString *MixroomFlutterAssetRootPath(void) {
 
     const BOOL success = [diagnosticCode isEqualToString:@"ok"];
     if (!success) {
+        const BOOL callSilencesAudio =
+            [AVAudioSession sharedInstance].secondaryAudioShouldBeSilencedHint;
+        const BOOL canDeferForCall =
+            callSilencesAudio &&
+            ([diagnosticCode isEqualToString:@"actual_state_unavailable"] ||
+             [diagnosticCode isEqualToString:@"no_output"] ||
+             [diagnosticCode isEqualToString:@"route_unstable"] ||
+             [diagnosticCode isEqualToString:@"juce_open_failed"]);
         [JuceBridge shutdownEngineObjC];
+        if (canDeferForCall && [JuceBridge initialiseDeferredPlaybackV2ObjC]) {
+            return @{
+                @"success": @YES,
+                @"diagnosticCode": @"audio_held_by_another_app",
+                @"playbackDeferred": @YES,
+                @"audioHoldReason": MixroomCurrentAudioHoldReason(),
+                @"snapshot": [self buildAudioRouteSnapshotV2],
+            };
+        }
     } else {
         self.iosVerifiedPlaybackOutputFingerprintV2 =
             MixroomIOSOutputFingerprint(session.currentRoute);
@@ -9108,6 +9154,16 @@ static JuceAudioEnginePlugin* _sharedInstance = nil;
         });
 #else
         result([self initialisePlaybackV2]);
+#endif
+    }
+    else if ([call.method isEqualToString:@"currentAudioHoldReason"]) {
+        result(MixroomCurrentAudioHoldReason());
+    }
+    else if ([call.method isEqualToString:@"resumeDeferredPlaybackV2"]) {
+#if TARGET_OS_OSX
+        result(@NO);
+#else
+        result(@([JuceBridge resumeDeferredPlaybackV2ObjC]));
 #endif
     }
     else if ([call.method isEqualToString:@"startAudioRouteMonitoringV2"]) {

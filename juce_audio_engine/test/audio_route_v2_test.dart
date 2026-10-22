@@ -243,7 +243,30 @@ void main() {
     expect(result.success, isTrue);
     expect(result.diagnosticCode, 'ok');
     expect(result.bluetoothCommunicationQualityReduced, isTrue);
+    expect(result.playbackDeferred, isFalse);
+    expect(result.audioHoldReason, 'none');
     expect(result.snapshot.implementation, BluetoothImplementationV2.v2);
+  });
+
+  test('deferred playback is explicit and absent means the device opened', () {
+    final deferred = AudioPlaybackStartupResultV2.fromMap(<String, dynamic>{
+      'success': true,
+      'diagnosticCode': 'audio_held_by_another_app',
+      'playbackDeferred': true,
+      'audioHoldReason': 'app_call',
+      'snapshot': snapshot().toRawMap(),
+    });
+    final omitted = AudioPlaybackStartupResultV2.fromMap(<String, dynamic>{
+      'success': true,
+      'diagnosticCode': 'ok',
+      'snapshot': snapshot().toRawMap(),
+    });
+
+    expect(deferred.playbackDeferred, isTrue);
+    expect(deferred.diagnosticCode, 'audio_held_by_another_app');
+    expect(deferred.audioHoldReason, 'app_call');
+    expect(omitted.playbackDeferred, isFalse);
+    expect(omitted.audioHoldReason, 'none');
   });
 
   test('JUCE callback readiness remains nullable and forward compatible', () {
