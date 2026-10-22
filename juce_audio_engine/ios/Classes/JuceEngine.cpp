@@ -1,5 +1,6 @@
 #include "JuceEngine.h"
 #include "ProducerPluginIdentity.h"
+#include "../../native/HostedMidiPauseRelease.h"
 #if JUCE_MAC && !JUCE_IOS
 #include "../../native/PluginScanProcessQueue.h"
 #endif
@@ -1048,7 +1049,7 @@ public:
             return;
         }
 
-        const bool hostPlaying =
+        bool hostPlaying =
             (isPlaying == nullptr) || isPlaying->load(std::memory_order_relaxed);
         const double incomingBlockStart =
             blockTransportStartSec->load(std::memory_order_relaxed);
@@ -1085,7 +1086,10 @@ public:
 
         processMidiBuffer.clear();
         auto &midiBuffer = processMidiBuffer;
-        applyPendingLiveMidiPanic(midiBuffer);
+        const bool fullPanicApplied = applyPendingLiveMidiPanic(midiBuffer);
+        hostPlaying = mixroom::hostedMidiTimelinePlayingAfterPanic(
+            hostPlaying, fullPanicApplied,
+            isPlaying == nullptr || isPlaying->load(std::memory_order_relaxed));
         if (pendingTimelineReset ||
             (hostPlaying && discontinuity))
         {
@@ -1372,12 +1376,12 @@ private:
         }
     }
 
-    void applyPendingLiveMidiPanic(juce::MidiBuffer &midiBuffer) noexcept
+    bool applyPendingLiveMidiPanic(juce::MidiBuffer &midiBuffer) noexcept
     {
         const auto request = liveMidiPanicRequest.exchange(
             0, std::memory_order_acq_rel);
         if (request == 0)
-            return;
+            return false;
 
         LiveMidiEvent dropped;
         while (dequeueLiveMidiEventLockFree(dropped))
@@ -1397,17 +1401,17 @@ private:
         const auto fullMask =
             static_cast<std::uint8_t>(LiveMidiPanicMode::full);
         if ((request & fullMask) != fullMask)
-            return;
+            return false;
 
-        // Full panic runs only at host-wide stop/shutdown boundaries.
-        for (int channel = 1; channel <= 16; ++channel)
-        {
-            midiBuffer.addEvent(juce::MidiMessage::allNotesOff(channel), 0);
-            midiBuffer.addEvent(juce::MidiMessage::allSoundOff(channel), 0);
-        }
+        // Release tracked timeline keys before clearing them. Some hosted
+        // instruments ignore channel-mode panic controllers, and a sustain
+        // pedal can keep an otherwise released voice sounding indefinitely.
+        mixroom::appendHostedMidiPauseRelease(
+            midiBuffer, activeTimelineNotes, activeTimelinePitches);
         activeTimelineNotes.reset();
         pendingTimelineReset = false;
         sentStoppedIdleAllNotesOff = true;
+        return true;
     }
 
     bool drainPendingLiveMidiEvents(juce::MidiBuffer &midiBuffer)

@@ -44,7 +44,9 @@ void main() {
       );
 
       for (final source in <String>[header, engine]) {
-        final body = _functionBody(source, 'void applyPendingLiveMidiPanic(');
+        final body = _functionBody(source, identical(source, header)
+            ? 'void applyPendingLiveMidiPanic('
+            : 'bool applyPendingLiveMidiPanic(');
         expect(body, isNot(contains('std::lock_guard')));
         expect(body, isNot(contains('Logger')));
         expect(body, isNot(contains('juceLogToFlutter')));
@@ -68,21 +70,19 @@ void main() {
       ).readAsStringSync();
       final panic = _functionBody(
         engine,
-        'void applyPendingLiveMidiPanic(',
+        'bool applyPendingLiveMidiPanic(',
       );
 
       final fullGuard = panic.indexOf('if ((request & fullMask) != fullMask)');
       final individualNoteOff = panic.indexOf('MidiMessage::noteOff');
-      final allNotesOff = panic.indexOf('MidiMessage::allNotesOff');
-      final allSoundOff = panic.indexOf('MidiMessage::allSoundOff');
+      final timelineRelease = panic.indexOf('appendHostedMidiPauseRelease(');
       expect(fullGuard, greaterThanOrEqualTo(0));
       expect(individualNoteOff, greaterThanOrEqualTo(0));
       expect(individualNoteOff, lessThan(fullGuard));
-      expect(allNotesOff, greaterThan(fullGuard));
-      expect(allSoundOff, greaterThan(allNotesOff));
+      expect(timelineRelease, greaterThan(fullGuard));
       expect(
         panic.indexOf('activeTimelineNotes.reset()'),
-        greaterThan(fullGuard),
+        greaterThan(timelineRelease),
       );
     },
   );
