@@ -70226,24 +70226,20 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       }
     }
 
+    // Keep the full undo transaction, including internal FX chain reordering.
+    // Only successful user-facing change summaries contribute to the report count.
     final List<EditorUndoAction> groupedActions = [];
-    final reportSummaries = <String>[];
-    final skippedReasons = <String>[];
+    final accounting = MixChangeAccounting();
+    final reportSummaries = accounting.summaries;
     final appliedMutations = <Map<String, dynamic>>[];
-    void emitActionSummary(String text) {
-      reportSummaries.add(text);
-    }
-
-    void skipAction(String reason) {
-      if (reason.trim().isEmpty) return;
-      skippedReasons.add(reason.trim());
-    }
+    final emitActionSummary = accounting.recordChange;
+    final skipAction = accounting.recordSkipped;
 
     void flushActionSummaries() {
       if (!emitActionSummaries || reportSummaries.isEmpty) return;
       _insertExecutionDetailSystemText(
         source: 'mix_action_execution',
-        collapsedTitle: 'Applied ${reportSummaries.length} mix changes',
+        collapsedTitle: 'Applied ${accounting.applied} mix changes',
         detailLines: reportSummaries,
       );
     }
@@ -70422,6 +70418,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               newGain = (oldGain + delta).clamp(0.0, 3.0);
             }
 
+            if ((newGain - oldGain).abs() < 0.0000001) continue;
+
             // _undoManager.execute(
             //   SetRowGainAction(
             //     row: row,
@@ -70507,6 +70505,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               newPan01 = ((newPanSigned + 1.0) * 0.5).clamp(0.0, 1.0);
             }
 
+            if ((newPan01 - oldPan01).abs() < 0.0000001) continue;
+
             // _undoManager.execute(
             //   SetRowPanAction(
             //     row: row,
@@ -70562,6 +70562,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               newGain = (oldGain + delta).clamp(0.0, 3.0);
             }
 
+            if ((newGain - oldGain).abs() < 0.0000001) continue;
+
             final finalAct = SetMasterGainAction(
               oldGain: oldGain,
               newGain: newGain,
@@ -70595,6 +70597,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               final nextSigned = (oldPanSigned + deltaSigned).clamp(-1.0, 1.0);
               newPan01 = ((nextSigned + 1.0) * 0.5).clamp(0.0, 1.0);
             }
+
+            if ((newPan01 - oldPan01).abs() < 0.0000001) continue;
 
             final finalAct = SetMasterPanAction(
               oldPan: oldPan01,
@@ -70788,8 +70792,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             continue;
           }
           if (!_canUseEffectForCurrentPlan(effectName)) {
-            emitActionSummary(
-              '• $effectName is available on Starter and higher plans •',
+            skipAction(
+              '$effectName is available on Starter and higher plans.',
             );
             continue;
           }
@@ -70962,8 +70966,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               continue;
             }
             if (!_canUseEffectForCurrentPlan(effectName)) {
-              emitActionSummary(
-                '• $effectName is available on Starter and higher plans •',
+              skipAction(
+                '$effectName is available on Starter and higher plans.',
               );
               continue;
             }
@@ -70977,10 +70981,15 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             );
 
             await _undoManager.executeWithoutAdd(finalAct);
+            if (!accounting.recordChangeIfSucceeded(
+              finalAct.inserted,
+              '• Added $effectName to Master Bus •',
+              failureReason: 'Could not add the requested master effect.',
+            )) {
+              continue;
+            }
             groupedActions.add(finalAct);
             groupedActions.addAll(await _ensureAiCanonicalChainOrderOnMaster());
-
-            emitActionSummary('• Added $effectName to Master Bus •');
             continue;
           }
 
@@ -71372,11 +71381,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     }
     if (groupedActions.isEmpty) {
       flushActionSummaries();
-      return MixApplyReport(
+      return accounting.toReport(
         attempted: mix.actions.length,
-        applied: 0,
-        summaries: reportSummaries,
-        skippedReasons: skippedReasons,
         appliedMutations: appliedMutations,
       );
     }
@@ -71389,11 +71395,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       ),
     );
     flushActionSummaries();
-    return MixApplyReport(
+    return accounting.toReport(
       attempted: mix.actions.length,
-      applied: groupedActions.length,
-      summaries: reportSummaries,
-      skippedReasons: skippedReasons,
       appliedMutations: appliedMutations,
     );
   }
@@ -81704,7 +81707,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                       {'capture_warning': 'snapshot_unavailable'},
                   resolvedActions: mix.actions.map((a) => a.toJson()).toList(),
                   llmPayload: reply.meta,
-                  captureWarning: applyReport.applied < applyReport.attempted
+                  captureWarning: applyReport.partial
                       ? 'partial_ai_application'
                       : null,
                   undoTransactionId: _undoManager.lastAction == null
@@ -82514,7 +82517,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                     {'capture_warning': 'snapshot_unavailable'},
                 resolvedActions: mix.actions.map((a) => a.toJson()).toList(),
                 llmPayload: reply.meta,
-                captureWarning: applyReport.applied < applyReport.attempted
+                captureWarning: applyReport.partial
                     ? 'partial_ai_application'
                     : null,
                 undoTransactionId: _undoManager.lastAction == null

@@ -92,6 +92,46 @@ class MixingResult {
   }
 }
 
+/// Accounts for completed user-visible changes independently of undo commands.
+/// Internal graph housekeeping must stay in the undo transaction without being
+/// recorded here as another requested change.
+class MixChangeAccounting {
+  final List<String> summaries = <String>[];
+  final List<String> skippedReasons = <String>[];
+
+  int get applied => summaries.length;
+
+  void recordChange(String summary) => summaries.add(summary);
+
+  bool recordChangeIfSucceeded(
+    bool succeeded,
+    String summary, {
+    required String failureReason,
+  }) {
+    if (!succeeded) {
+      recordSkipped(failureReason);
+      return false;
+    }
+    recordChange(summary);
+    return true;
+  }
+
+  void recordSkipped(String reason) {
+    if (reason.trim().isNotEmpty) skippedReasons.add(reason.trim());
+  }
+
+  MixApplyReport toReport({
+    required int attempted,
+    List<Map<String, dynamic>> appliedMutations = const [],
+  }) => MixApplyReport(
+    attempted: attempted,
+    applied: applied,
+    summaries: List<String>.unmodifiable(summaries),
+    skippedReasons: List<String>.unmodifiable(skippedReasons),
+    appliedMutations: List<Map<String, dynamic>>.unmodifiable(appliedMutations),
+  );
+}
+
 class MixApplyReport {
   final int attempted;
   final int applied;
