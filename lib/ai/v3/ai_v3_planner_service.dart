@@ -676,6 +676,31 @@ class AiV3PlannerService implements AiV3Planner {
         replayDeadline: replayDeadline,
       );
     }
+    if (response.statusCode == 400) {
+      Object? rejection;
+      try {
+        rejection = jsonDecode(response.body);
+      } on FormatException {
+        // Leave malformed responses to the normal response parser.
+      }
+      final error = rejection is Map ? rejection['error'] : null;
+      if (error is Map && error['code'] == 'v3_context_unknown_fields') {
+        final compatibleBody = jsonDecode(encodedBody) as Map<String, dynamic>;
+        if (compatibleBody.containsKey('conversation_session_id')) {
+          // Older deployments reject this optional telemetry before replay
+          // claims, quota reservation, or provider execution. Retry once with
+          // the same music request and trace, omitting only that new field.
+          compatibleBody.remove('conversation_session_id');
+          onStageChanged?.call('session_compatibility_retry');
+          response = await _postProxyWithToken(
+            jsonEncode(compatibleBody),
+            token: token,
+            lifecycle: lifecycle,
+            replayDeadline: replayDeadline,
+          );
+        }
+      }
+    }
     return response;
   }
 

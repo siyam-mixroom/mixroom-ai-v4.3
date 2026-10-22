@@ -202,13 +202,16 @@ class ProjectCommentsController extends ChangeNotifier {
 
   Map<String, Object?> displayFor(ProjectCommentMessage message) {
     final snapshot = portableCommentDisplaySnapshot(message.authorDisplaySnapshot);
-    if (message.provenance == ProjectCommentProvenance.imported) {
+    final own = projectCommentAuthorMatches(message.authorRef, authorRef);
+    if (message.provenance == ProjectCommentProvenance.imported && !own) {
       return {...snapshot, 'accessLabel': 'Historical author'};
     }
-    final live = message.provenance == ProjectCommentProvenance.serverVerified
-        ? cloudReader?.authorProfiles[message.authorRef] : null;
+    final live = own
+        ? cloudReader?.authorProfiles[authorRef]
+        : message.provenance == ProjectCommentProvenance.serverVerified
+            ? cloudReader?.authorProfiles[message.authorRef] : null;
     if (live != null) return live;
-    if (message.authorRef == authorRef) {
+    if (own) {
       return {...snapshot, ...?currentAuthorProfile?.call(),
         'accessLabel': isCloud ? 'Comment author' : 'Local author'};
     }
@@ -291,8 +294,11 @@ class ProjectCommentsController extends ChangeNotifier {
                 message.authorRef == authorRef &&
                     message.provenance == ProjectCommentProvenance.local);
   bool canMoveThread(ProjectCommentThread thread) =>
+      _canWrite &&
       canLocateThread(thread) &&
-      canEditMessage(thread, thread.messages.first) &&
+      !thread.isDeleted &&
+      !thread.messages.first.isDeleted &&
+      projectCommentAuthorMatches(thread.messages.first.authorRef, authorRef) &&
       (!isCloud || _cloudOutbox?.canMoveThread(thread) == true);
 
   bool canDeleteThread(ProjectCommentThread thread) =>

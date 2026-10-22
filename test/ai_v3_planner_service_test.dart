@@ -77,6 +77,65 @@ AiV3PlannerService _service(
 );
 
 void main() {
+  test('retries an older server without optional chat session telemetry', () async {
+    final requests = <http.Request>[];
+    final service = _service(MockClient((request) async {
+      requests.add(request);
+      final body = jsonDecode(request.body) as Map;
+      if (body.containsKey('conversation_session_id')) {
+        return http.Response(jsonEncode({'error': {
+          'code': 'v3_context_unknown_fields',
+          'message': 'V3 context request contains unknown fields.',
+        }}), 400);
+      }
+      return http.Response(jsonEncode(_serverResponse({
+        ..._respondPlan(),
+        'outcome': 'plan',
+        'user_message': 'Added reverb to the commented track.',
+        'commands': [{
+          'command_id': 'reverb',
+          'type': 'effect.ensure_configured',
+          'arguments': {'row_id': 101, 'effect_id': 'Reverb', 'parameters': []},
+        }],
+      })), 200);
+    }));
+    final context = _context();
+    context.data['comment_assistance'] = {
+      'source': {'text': 'put some reverb'},
+      'execution_target': {'scope': 'row', 'row_id': 101},
+    };
+    final result = await service.plan(context: context,
+      originalRequest: 'Apply this suggestion', promptTraceId: 'suggestion-trace',
+      conversationSessionId: 'chat-session');
+    expect(result.plan.outcome, 'plan');
+    expect(result.plan.commands.single.type, 'effect.ensure_configured');
+    expect(result.plan.commands.single.arguments['row_id'], 101);
+    expect(requests, hasLength(2));
+    final original = jsonDecode(requests.first.body) as Map;
+    final retried = jsonDecode(requests.last.body) as Map;
+    expect(original.remove('conversation_session_id'), 'chat-session');
+    expect(retried, original);
+    expect(requests.last.headers['Idempotency-Key'],
+      requests.first.headers['Idempotency-Key']);
+    expect(requests.last.headers['authorization'], 'Bearer session-token');
+    service.close();
+  });
+
+  for (final code in ['v3_context_unknown_fields', 'invalid_v3_context_request']) {
+    test('session compatibility retry is bounded for $code', () async {
+      var calls = 0;
+      final service = _service(MockClient((request) async {
+        calls++;
+        return http.Response(jsonEncode({'error': {'code': code}}), 400);
+      }));
+      await expectLater(service.plan(context: _context(),
+        originalRequest: 'Apply this suggestion', conversationSessionId: 'session'),
+        throwsA(isA<AiV3PlannerException>()));
+      expect(calls, code == 'v3_context_unknown_fields' ? 2 : 1);
+      service.close();
+    });
+  }
+
   testWidgets(
     'PRO-167 ten-minute suspension replays a lost response without a timeout failure',
     (tester) async {
@@ -247,8 +306,9 @@ void main() {
     final service = _service(
       MockClient((request) async {
         requests.add(request);
-        if (requests.length == 1)
+        if (requests.length == 1) {
           return http.Response('{}', 202, headers: {'Retry-After': '2'});
+        }
         if (requests.length < 4) {
           epoch++;
           throw http.ClientException('suspended');

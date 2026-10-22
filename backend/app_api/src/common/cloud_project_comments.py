@@ -413,7 +413,8 @@ class CloudProjectComments:
                         record = self._decoded(roots["Items"][0]) if roots.get("Items") else {}
                         root = record.get("data") or {}
                         if (record.get("kind") != "message" or record.get("thread_id") != thread["id"]
-                                or root.get("authorRef") != caller or root.get("provenance") != "serverVerified"):
+                                or root.get("authorRef") not in {caller, "account:" + caller}
+                                or root.get("provenance") not in {"serverVerified", "imported"}):
                             raise CommentError(403, "COMMENT_MESSAGE_ACCESS_DENIED", "You cannot move this comment.")
                         if root.get("deletedAtUtc"):
                             previous = self._acknowledgement(caller, session, context, operation_key, fingerprint, share_token)

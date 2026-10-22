@@ -646,6 +646,40 @@ void main() {
     );
   });
 
+  for (final prefix in ['', 'account:']) {
+    test('own imported comment with prefix "$prefix" moves and keeps its history', () async {
+      enableMessageChanges();
+      final id = seedOther();
+      saved['seed']!['_creator'] = '$prefix${auth.signedInUser!.userId}';
+      saved['seed']!['_provenance'] = 'imported';
+      final c = await open();
+      final before = c.threads.single;
+      expect(c.canMoveThread(before), isTrue);
+      expect(c.canEditMessage(before, before.messages.first), isFalse);
+      expect(c.displayFor(before.messages.first)['accessLabel'], isNot('Historical author'));
+      final anchor = TimelineCommentAnchor(timeUs: 3500000, laneRef: '2');
+      expect(await c.moveThread(id, anchor), isTrue);
+      await waitFor(() => c.threads.single.version == 2 && !c.canRetryCloud);
+      expect(c.threads.single.anchor.toJson(), anchor.toJson());
+      expect(c.threads.single.messages.first.toJson(), before.messages.first.toJson());
+      c.dispose(); controllers.remove(c);
+      final reopened = await open();
+      expect(reopened.canMoveThread(reopened.threads.single), isTrue);
+      expect(reopened.threads.single.anchor.toJson(), anchor.toJson());
+      expect(reopened.threads.single.messages.first.provenance, ProjectCommentProvenance.imported);
+    });
+  }
+
+  test('imported comments from another account remain immovable', () async {
+    enableMessageChanges();
+    final id = seedOther();
+    saved['seed']!['_provenance'] = 'imported';
+    final c = await open();
+    expect(c.canMoveThread(c.threads.single), isFalse);
+    expect(await c.moveThread(id, TimelineCommentAnchor(timeUs: 0)), isFalse);
+    expect(creates, isEmpty);
+  });
+
   test('move survives lost acknowledgement and restart without changing historical context', () async {
     enableMessageChanges();
     final c = await open();
@@ -674,7 +708,7 @@ void main() {
     expect(resolutions, hasLength(1));
   });
 
-  test('move requires backend capability and original message edit ownership', () async {
+  test('move requires backend capability and root authorship', () async {
     enableMessageChanges();
     moveSupported = false;
     final c = await open();

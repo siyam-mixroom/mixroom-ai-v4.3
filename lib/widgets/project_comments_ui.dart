@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/services.dart';
@@ -452,6 +453,29 @@ class ProjectCommentAvatar extends StatelessWidget {
   }
 }
 
+// A mouse often drifts a few pixels during pickup. Flutter's normal mouse pan
+// slop is smaller than its long-press slop, so it steals the hold prematurely.
+class _CommentPinPanRecognizer extends PanGestureRecognizer {
+  @override
+  bool hasSufficientGlobalDistanceToAccept(
+    PointerDeviceKind kind,
+    double? slop,
+  ) => kind == PointerDeviceKind.mouse
+      ? globalDistanceMoved.abs() > kTouchSlop
+      : super.hasSufficientGlobalDistanceToAccept(kind, slop);
+}
+
+// Mouse drags can pick up a movable pin without waiting for a touch hold.
+// Retain the origin on the recognizer because moving the pin rebuilds its UI.
+class _CommentPinMouseDragRecognizer extends _CommentPinPanRecognizer {
+  _CommentPinMouseDragRecognizer() {
+    supportedDevices = {PointerDeviceKind.mouse};
+    dragStartBehavior = DragStartBehavior.down;
+  }
+
+  Offset? moveOrigin;
+}
+
 class ProjectCommentPin extends StatelessWidget {
   const ProjectCommentPin({
     super.key,
@@ -480,7 +504,8 @@ class ProjectCommentPin extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final pickupDuration = MediaQuery.disableAnimationsOf(context)
-        ? Duration.zero : const Duration(milliseconds: 120);
+        ? Duration.zero
+        : const Duration(milliseconds: 120);
     final faceSize = selected ? 27.723 : 16.0;
     final assetSize = selected
         ? const Size(44.7783, 148.392)
@@ -490,105 +515,164 @@ class ProjectCommentPin extends StatelessWidget {
     final faceBottom = selected ? 8.5277 : 7.0361;
     // Selection changes the face size, not its location at the stem's end.
     final totalHeight = height + faceSize / 2 + faceBottom;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      onLongPressStart: onMoveStart == null ? null : (_) => onMoveStart!(),
-      onLongPressMoveUpdate: onMoveStart == null || onMoveUpdate == null ? null :
-          (details) => onMoveUpdate!(details.offsetFromOrigin),
-      onLongPressEnd: onMoveStart == null || onMoveEnd == null ? null : (_) => onMoveEnd!(),
-      onLongPressCancel: onMoveStart == null ? null : onMoveCancel,
-      onPanStart: onPanStart == null ? null : (_) => onPanStart!(),
-      onPanUpdate: onPan == null ? null : (details) => onPan!(details.delta),
-      onPanEnd: onPanEnd == null ? null : (_) => onPanEnd!(),
-      onPanCancel: onPanEnd,
-      child: SizedBox(
-        width: width,
-        height: totalHeight,
-        child: Stack(
-          clipBehavior: Clip.none,
-          children: [
-            Positioned(
-              left: (width - 2) / 2,
-              top: 5,
-              width: 2,
-              height: math.max(0, totalHeight - capHeight),
-              child: AnimatedContainer(
-                duration: pickupDuration,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(2),
-                  boxShadow: moving ? const [
-                    BoxShadow(
-                      color: Color(0xFF64CFFF),
-                      blurRadius: 12,
-                      spreadRadius: 3,
-                    ),
-                    BoxShadow(
-                      color: ProjectCommentStyle.light,
-                      blurRadius: 4,
-                      spreadRadius: 1,
-                    ),
-                  ] : const [],
-                ),
-                child: const ColoredBox(color: ProjectCommentStyle.light),
+    return RawGestureDetector(
+      gestures: {
+        if (onMoveStart != null && onMoveUpdate != null)
+          _CommentPinMouseDragRecognizer:
+              GestureRecognizerFactoryWithHandlers<_CommentPinMouseDragRecognizer>(
+                _CommentPinMouseDragRecognizer.new,
+                (recognizer) => recognizer
+                  ..onStart = (details) {
+                    recognizer.moveOrigin = details.globalPosition;
+                    onMoveStart!();
+                  }
+                  ..onUpdate = (details) {
+                    final origin = recognizer.moveOrigin;
+                    if (origin != null) {
+                      onMoveUpdate!(details.globalPosition - origin);
+                    }
+                  }
+                  ..onEnd = (_) {
+                    recognizer.moveOrigin = null;
+                    onMoveEnd?.call();
+                  }
+                  ..onCancel = () {
+                    // A long press can win before the mouse drag starts.
+                    if (recognizer.moveOrigin == null) return;
+                    recognizer.moveOrigin = null;
+                    onMoveCancel?.call();
+                  },
               ),
-            ),
-            // Only the stem varies with lane height. Keep the original Figma
-            // circle/pointer at its native aspect ratio, including short
-            // timeline-wide anchors and expanded rows.
-            Positioned(
-              left: (width - assetSize.width) / 2,
-              bottom: 0,
-              width: assetSize.width,
-              height: capHeight,
-              child: ClipRect(
-                child: OverflowBox(
-                  alignment: Alignment.bottomCenter,
-                  minWidth: assetSize.width,
-                  maxWidth: assetSize.width,
-                  minHeight: assetSize.height,
-                  maxHeight: assetSize.height,
-                  child: Transform.flip(
-                    flipY: true,
-                    child: SvgPicture.asset(
-                      selected
-                          ? ProjectCommentStyle.selectedPinAsset
-                          : ProjectCommentStyle.pinAsset,
-                      width: assetSize.width,
-                      height: assetSize.height,
-                      fit: BoxFit.contain,
-                    ),
-                  ),
-                ),
+        if (onPan != null)
+          _CommentPinPanRecognizer:
+              GestureRecognizerFactoryWithHandlers<_CommentPinPanRecognizer>(
+                _CommentPinPanRecognizer.new,
+                (recognizer) => recognizer
+                  ..supportedDevices = onMoveStart != null && onMoveUpdate != null
+                      ? PointerDeviceKind.values
+                          .where((kind) => kind != PointerDeviceKind.mouse)
+                          .toSet()
+                      : null
+                  ..onStart = (_) {
+                    onPanStart?.call();
+                  }
+                  ..onUpdate = (details) {
+                    onPan?.call(details.delta);
+                  }
+                  ..onEnd = (_) {
+                    onPanEnd?.call();
+                  }
+                  ..onCancel = onPanEnd,
               ),
-            ),
-            Positioned(
-              left: (width - faceSize) / 2,
-              bottom: faceBottom,
-              child: AnimatedScale(
-                scale: moving ? 1.2 : 1,
-                duration: pickupDuration,
-                curve: Curves.easeOutCubic,
+      },
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        onLongPressStart: onMoveStart == null ? null : (_) => onMoveStart!(),
+        onLongPressMoveUpdate: onMoveStart == null || onMoveUpdate == null
+            ? null
+            : (details) => onMoveUpdate!(details.offsetFromOrigin),
+        onLongPressEnd: onMoveStart == null || onMoveEnd == null
+            ? null
+            : (_) => onMoveEnd!(),
+        onLongPressCancel: onMoveStart == null ? null : onMoveCancel,
+        child: SizedBox(
+          width: width,
+          height: totalHeight,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Positioned(
+                left: (width - 2) / 2,
+                top: 5,
+                width: 2,
+                height: math.max(0, totalHeight - capHeight),
                 child: AnimatedContainer(
                   duration: pickupDuration,
                   decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    boxShadow: moving ? const [
-                      BoxShadow(color: ProjectCommentStyle.blue,
-                        blurRadius: 12, spreadRadius: 4),
-                      BoxShadow(color: ProjectCommentStyle.light,
-                        spreadRadius: 2),
-                    ] : const [],
+                    borderRadius: BorderRadius.circular(2),
+                    boxShadow: moving
+                        ? const [
+                            BoxShadow(
+                              color: Color(0xFF64CFFF),
+                              blurRadius: 12,
+                              spreadRadius: 3,
+                            ),
+                            BoxShadow(
+                              color: ProjectCommentStyle.light,
+                              blurRadius: 4,
+                              spreadRadius: 1,
+                            ),
+                          ]
+                        : const [],
                   ),
-                  child: ProjectCommentAvatar(
-                    author: author,
-                    size: faceSize,
-                    onTap: onTap,
+                  child: const ColoredBox(color: ProjectCommentStyle.light),
+                ),
+              ),
+              // Only the stem varies with lane height. Keep the original Figma
+              // circle/pointer at its native aspect ratio, including short
+              // timeline-wide anchors and expanded rows.
+              Positioned(
+                left: (width - assetSize.width) / 2,
+                bottom: 0,
+                width: assetSize.width,
+                height: capHeight,
+                child: ClipRect(
+                  child: OverflowBox(
+                    alignment: Alignment.bottomCenter,
+                    minWidth: assetSize.width,
+                    maxWidth: assetSize.width,
+                    minHeight: assetSize.height,
+                    maxHeight: assetSize.height,
+                    child: Transform.flip(
+                      flipY: true,
+                      child: SvgPicture.asset(
+                        selected
+                            ? ProjectCommentStyle.selectedPinAsset
+                            : ProjectCommentStyle.pinAsset,
+                        width: assetSize.width,
+                        height: assetSize.height,
+                        fit: BoxFit.contain,
+                      ),
+                    ),
                   ),
                 ),
               ),
-            ),
-          ],
+              Positioned(
+                left: (width - faceSize) / 2,
+                bottom: faceBottom,
+                child: AnimatedScale(
+                  scale: moving ? 1.2 : 1,
+                  duration: pickupDuration,
+                  curve: Curves.easeOutCubic,
+                  child: AnimatedContainer(
+                    duration: pickupDuration,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      boxShadow: moving
+                          ? const [
+                              BoxShadow(
+                                color: ProjectCommentStyle.blue,
+                                blurRadius: 12,
+                                spreadRadius: 4,
+                              ),
+                              BoxShadow(
+                                color: ProjectCommentStyle.light,
+                                spreadRadius: 2,
+                              ),
+                            ]
+                          : const [],
+                    ),
+                    child: ProjectCommentAvatar(
+                      author: author,
+                      size: faceSize,
+                      onTap: onTap,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -936,7 +1020,8 @@ class _ProjectCommentsListState extends State<ProjectCommentsList> {
                               Flexible(child: Text(_t(context, 'All Comments'), maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: ProjectCommentStyle.font.copyWith(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w600),
-                              )),
+                              ),
+                  ),
                               const Icon(Icons.arrow_drop_down, size: 16, color: Colors.white70),
                             ]),
                           ),
@@ -1561,7 +1646,8 @@ class ProjectCommentsTimelineOverlay extends StatelessWidget {
       for (final pin in pins) {
         if (!pin.draft && pin.id == controller.selectedThreadId) selected = pin;
       }
-      final card = controller.isThreadOpen && controller.selectedThread != null;
+      final card = controller.isThreadOpen && controller.selectedThread != null &&
+          movingPinId != controller.selectedThreadId;
       final right = math.max(8.0, rightInset + 8);
       final width = math.min(352.0, math.max(0.0, bounds.maxWidth - right - 8));
       final selectedX = selected?.position.dx ?? bounds.maxWidth / 2;
@@ -1582,8 +1668,7 @@ class ProjectCommentsTimelineOverlay extends StatelessWidget {
         clipBehavior: Clip.hardEdge,
         children: [
           for (final pin in pins)
-            if (!(card && attachedPointer && pin.id == controller.selectedThreadId) &&
-                pin.position.dx >= 0 &&
+            if (pin.position.dx >= 0 &&
                 pin.position.dx <= bounds.maxWidth &&
                 pin.position.dy + pin.laneHeight >= 0 &&
                 pin.position.dy < bounds.maxHeight)
@@ -1594,21 +1679,27 @@ class ProjectCommentsTimelineOverlay extends StatelessWidget {
                 top: pin.position.dy - 5,
                 child: IgnorePointer(
                   ignoring: pin.draft,
-                  child: ProjectCommentPin(
-                    key: ValueKey('comment_pin_${pin.id}'),
-                    author: pin.author,
-                    height: pin.laneHeight,
-                    selected: isSelected(pin),
-                    moving: pin.id == movingPinId,
-                    onTap: pin.draft ? () {} : () => _openPin(context, pin),
-                    onMoveStart: !pin.draft && onMoveStart != null &&
-                        controller.threads.any((t) => t.id == pin.id && controller.canMoveThread(t))
-                        ? () => onMoveStart!(pin) : null,
-                    onMoveUpdate: onMoveUpdate == null ? null :
-                        (delta) => onMoveUpdate!(pin, delta),
-                    onMoveEnd: onMoveEnd,
-                    onMoveCancel: onMoveCancel,
-                    onPan: onPan, onPanStart: onPanStart, onPanEnd: onPanEnd,
+                  // Keep the selected marker interactive beneath the decorative
+                  // card pointer. Opacity preserves hit testing and gesture state.
+                  child: Opacity(
+                    opacity: card && attachedPointer &&
+                        pin.id == controller.selectedThreadId ? 0 : 1,
+                    child: ProjectCommentPin(
+                      key: ValueKey('comment_pin_${pin.id}'),
+                      author: pin.author,
+                      height: pin.laneHeight,
+                      selected: isSelected(pin),
+                      moving: pin.id == movingPinId,
+                      onTap: pin.draft ? () {} : () => _openPin(context, pin),
+                      onMoveStart: !pin.draft && onMoveStart != null &&
+                          controller.threads.any((t) => t.id == pin.id && controller.canMoveThread(t))
+                          ? () => onMoveStart!(pin) : null,
+                      onMoveUpdate: onMoveUpdate == null ? null :
+                          (delta) => onMoveUpdate!(pin, delta),
+                      onMoveEnd: onMoveEnd,
+                      onMoveCancel: onMoveCancel,
+                      onPan: onPan, onPanStart: onPanStart, onPanEnd: onPanEnd,
+                    ),
                   ),
                 ),
               ),

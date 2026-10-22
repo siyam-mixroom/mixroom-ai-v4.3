@@ -103,7 +103,10 @@ class ProjectCommentsCloudOutbox extends ChangeNotifier {
     if (!ready ||
         !reader.canMoveThread ||
         thread.version == 0 ||
-        !canChangeMessage(thread, thread.messages.first) ||
+        thread.isDeleted ||
+        thread.messages.first.isDeleted ||
+        !projectCommentAuthorMatches(
+          thread.messages.first.authorRef, reader.operation.accountId) ||
         hasPendingHistory(thread.id)) {
       return false;
     }

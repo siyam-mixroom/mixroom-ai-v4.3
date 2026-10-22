@@ -386,6 +386,36 @@ void main() {
     expect(taps, 0);
   });
 
+  for (final hold in [false, true]) {
+    testWidgets('mouse can pick up a pin from its avatar with hold=$hold', (tester) async {
+      var taps = 0, moves = 0, ends = 0, pans = 0;
+      Offset? moved;
+      await tester.pumpWidget(MaterialApp(home: Scaffold(body: Center(child:
+        ProjectCommentPin(author: const {'displayName': 'Me'}, height: 94,
+          selected: false, onTap: () { taps++; },
+          onMoveStart: () { moves++; }, onMoveUpdate: (delta) { moved = delta; },
+          onMoveEnd: () { ends++; }, onPan: (_) { pans++; },
+        ),
+      ))));
+      final avatar = find.byType(ProjectCommentAvatar);
+      final gesture = await tester.startGesture(tester.getCenter(avatar),
+        kind: ui.PointerDeviceKind.mouse);
+      await gesture.moveBy(const Offset(4, 2));
+      expect(moves, 0);
+      if (hold) {
+        await tester.pump(const Duration(milliseconds: 600));
+        expect(moves, 1);
+      }
+      await gesture.moveBy(const Offset(60, 20));
+      await gesture.up();
+      expect(moves, 1);
+      expect(ends, 1);
+      expect(moved, const Offset(64, 22));
+      expect(pans, 0);
+      expect(taps, 0);
+    });
+  }
+
   for (final laneHeight in [20.0, 94.0]) {
     testWidgets('posting keeps the avatar at its anchor with stem $laneHeight', (tester) async {
       place();

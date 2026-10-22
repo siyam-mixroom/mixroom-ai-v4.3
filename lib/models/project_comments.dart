@@ -172,6 +172,14 @@ class ProjectCommentCreationContext {
   Map<String, Object?> toJson() => _json;
 }
 
+// Local account comments keep the account: prefix when published to cloud.
+// Display names are never evidence of authorship.
+bool projectCommentAuthorMatches(String authorRef, String currentAuthorRef) {
+  String account(String value) => value.startsWith('account:')
+      ? value.substring('account:'.length) : value;
+  return account(authorRef) == account(currentAuthorRef);
+}
+
 class ProjectCommentMessage {
   ProjectCommentMessage({
     required String id,

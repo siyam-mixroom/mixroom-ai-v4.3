@@ -112,16 +112,39 @@ class ProjectCommentMovesDynamoDBTests(unittest.TestCase):
             self.assertEqual(self.post(move_payload(root["thread_id"]), actor="recipient")[0], 403)
         self.assertEqual(self.head(), before)
 
-    def test_import_preserves_moved_attachment_without_binding_historical_authorship(self):
+    def test_imported_own_comment_can_move_without_rewriting_historical_authorship(self):
+        for author in ("owner", "account:owner"):
+            payload = import_payload()
+            payload["source_document_id"] = payload["thread_id"]
+            payload["historical_message"]["authorRef"] = author
+            payload["historical_thread"]["locationAnchor"] = move_payload(payload["thread_id"])["location_anchor"]
+            code, imported = self.post(payload)
+            self.assertEqual(code, 200, imported)
+            thread = imported["entries"][0]["thread"]
+            original_message = imported["entries"][1]["message"]
+            self.assertEqual(thread["locationAnchor"], payload["historical_thread"]["locationAnchor"])
+            move = move_payload(payload["thread_id"], location_anchor={"type": "timeline", "timeUs": 9000000})
+            code, moved = self.post(move)
+            self.assertEqual(code, 200, moved)
+            self.assertEqual(moved["entries"][0]["thread"]["locationAnchor"], move["location_anchor"])
+            self.assertEqual(moved["entries"][0]["thread"]["anchor"], payload["anchor"])
+            self.assertEqual(self.post(move), (code, moved))
+            read_code, page = self.request()
+            self.assertEqual(read_code, 200, page)
+            message = next(e["message"] for e in page["entries"]
+                           if e.get("kind") == "message" and e.get("thread_id") == payload["thread_id"])
+            self.assertEqual(message, original_message)
+
+    def test_imported_other_author_cannot_be_moved_by_importer_or_moderator(self):
+        self.sharing_fixture.invite(role="viewer")
         payload = import_payload()
-        payload["historical_message"]["authorRef"] = "owner"
-        payload["historical_thread"]["locationAnchor"] = move_payload(payload["thread_id"])["location_anchor"]
+        payload["historical_message"]["authorRef"] = "account:recipient"
         code, imported = self.post(payload)
         self.assertEqual(code, 200, imported)
-        thread = imported["entries"][0]["thread"]
-        self.assertEqual(thread["locationAnchor"], payload["historical_thread"]["locationAnchor"])
-        self.assertEqual(thread["anchor"], payload["anchor"])
+        before = self.head()
         self.assertEqual(self.post(move_payload(payload["thread_id"]))[0], 403)
+        self.assertEqual(self.head(), before)
+        self.assertEqual(self.post(move_payload(payload["thread_id"]), actor="recipient")[0], 200)
 
     def test_capacity_rejection_leaves_history_and_counters_unchanged(self):
         root = self.root()

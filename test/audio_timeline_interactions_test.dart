@@ -16,6 +16,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/control_finders.dart';
+import 'support/cloud_comment_drag_fixture.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:mixroom/ai/ai_gain_units.dart';
 import 'package:mixroom/helpers/platform_capabilities.dart';
@@ -1363,6 +1365,197 @@ void main() {
     await tester.runAsync(() => dir.delete(recursive: true));
   }, variant: TargetPlatformVariant({TargetPlatform.android, TargetPlatform.iOS, TargetPlatform.macOS}));
 
+  for (final platform in [
+    TargetPlatform.macOS,
+    TargetPlatform.iOS,
+    TargetPlatform.android,
+  ]) {
+    for (final blocked in ['none', 'other author', 'missing capability']) {
+      testWidgets('cloud comment hold drag on $platform with $blocked', (
+        tester,
+      ) async {
+        _setTestTargetPlatform(platform);
+        try {
+          SharedPreferences.setMockInitialValues({});
+          final library = (await tester.runAsync(
+            () => Directory.systemTemp.createTemp('cloud_comment_drag_'),
+          ))!;
+          final fixture = CloudCommentDragFixture(
+            library,
+            author: blocked == 'other author' ? 'other' : 'owner',
+            canMove: blocked != 'missing capability',
+          );
+          final comments = (await tester.runAsync(fixture.open))!;
+          final replyFocus = FocusNode();
+          final seeks = <double>[];
+          final clock = ValueNotifier(Duration.zero);
+          await tester.pumpWidget(
+            AnimatedBuilder(
+              animation: comments,
+              builder: (_, __) => _buildHarness(
+                clips: [],
+                rowsOverride: _namedTrackRows(2),
+                comments: comments,
+                commentReplyFocus: replyFocus,
+                transportClockListenable: clock,
+                onScrubRequested: (ms) {
+                  seeks.add(ms);
+                  clock.value = Duration(microseconds: (ms * 1000).round());
+                },
+                onMoveClipCommit: (_, __, ___) async =>
+                    fail('Comment drag moved music'),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          final id = comments.threads.single.id;
+          final pin = find.byKey(ValueKey('comment_pin_$id'));
+          final original = comments.threads.single.anchor.toJson();
+          final originalScroll =
+              ((_timelineForegroundPainter(tester) as dynamic).scrollOffsetMs
+                  as double);
+          expect(
+            comments.canMoveThread(comments.threads.single),
+            blocked == 'none',
+          );
+          for (final opened in [false, true]) {
+            if (opened) {
+              await tester.tap(pin);
+              await tester.pumpAndSettle();
+              expect(comments.isThreadOpen, true);
+            }
+            final before = comments.threads.single.anchor.toJson();
+            final gesture = await tester.startGesture(
+              tester.getCenter(pin),
+              kind: platform == TargetPlatform.macOS
+                  ? PointerDeviceKind.mouse
+                  : PointerDeviceKind.touch,
+            );
+            await gesture.moveBy(const Offset(4, 2));
+            await tester.pump(const Duration(milliseconds: 200));
+            expect(tester.widget<ProjectCommentPin>(pin).moving, false);
+            if (platform != TargetPlatform.macOS) {
+              await tester.pump(const Duration(milliseconds: 400));
+              expect(
+                tester.widget<ProjectCommentPin>(pin).moving,
+                blocked == 'none',
+              );
+            }
+            // Desktop mouse drags pick up the pin without a long-press delay.
+            final direction = blocked == 'none' ? 1.0 : -1.0;
+            await gesture.moveBy(Offset(30 * direction, 0));
+            await tester.pump();
+            expect(tester.widget<ProjectCommentPin>(pin).moving, blocked == 'none');
+            await gesture.moveBy(Offset(20 * direction, 0));
+            await tester.pump();
+            await tester.runAsync(() async {
+              await gesture.up();
+              await comments.flushDrafts();
+              if (blocked == 'none') {
+                for (
+                  var retry = 0;
+                  retry < 100 &&
+                      comments.threads.single.version != (opened ? 3 : 2);
+                  retry++
+                ) {
+                  await Future<void>.delayed(const Duration(milliseconds: 10));
+                }
+              }
+            });
+            await tester.pumpAndSettle();
+            if (blocked == 'none') {
+              expect(
+                ((_timelineForegroundPainter(tester) as dynamic).scrollOffsetMs
+                    as double),
+                originalScroll,
+                reason: 'Moving a comment must not pan the timeline.',
+              );
+              expect(comments.threads.single.anchor.toJson(), isNot(before));
+              expect(comments.threads.single.version, opened ? 3 : 2);
+              expect(fixture.moves, hasLength(opened ? 2 : 1));
+            } else {
+              expect(comments.threads.single.anchor.toJson(), original);
+              expect(fixture.moves, isEmpty);
+            }
+          }
+          if (blocked == 'none') {
+            final persisted = comments.threads.single.anchor.toJson();
+            await tester.pumpWidget(const SizedBox.shrink());
+            comments.dispose();
+            fixture.controllers.remove(comments);
+            final reopened = (await tester.runAsync(fixture.open))!;
+            expect(reopened.threads.single.anchor.toJson(), persisted);
+            expect(reopened.threads.single.version, 3);
+          } else {
+            expect(
+              ((_timelineForegroundPainter(tester) as dynamic).scrollOffsetMs
+                  as double),
+              isNot(originalScroll),
+              reason: 'Blocked pickup must still allow navigation.',
+            );
+            if (platform != TargetPlatform.macOS) expect(seeks, isNotEmpty);
+            await tester.pumpWidget(const SizedBox.shrink());
+          }
+          clock.dispose();
+          replyFocus.dispose();
+          await tester.runAsync(fixture.dispose);
+        } finally {
+          _setTestTargetPlatform(null);
+        }
+      });
+    }
+  }
+
+  for (final platform in [TargetPlatform.macOS, TargetPlatform.iOS, TargetPlatform.android]) {
+    testWidgets('hold drags an imported comment from the current account on $platform', (tester) async {
+      _setTestTargetPlatform(platform);
+      try {
+        SharedPreferences.setMockInitialValues({});
+        final library = (await tester.runAsync(
+          () => Directory.systemTemp.createTemp('imported_comment_drag_')))!;
+        final fixture = CloudCommentDragFixture(library, imported: true);
+        final comments = (await tester.runAsync(fixture.open))!;
+        final reply = FocusNode();
+        await tester.pumpWidget(AnimatedBuilder(animation: comments,
+          builder: (_, __) => _buildHarness(clips: [], rowsOverride: _namedTrackRows(2),
+            comments: comments, commentReplyFocus: reply,
+            onMoveClipCommit: (_, __, ___) async => fail('Comment drag moved music'))));
+        await tester.pumpAndSettle();
+        final before = comments.threads.single;
+        final pin = find.byKey(ValueKey('comment_pin_${before.id}'));
+        final scroll = (_timelineForegroundPainter(tester) as dynamic).scrollOffsetMs;
+        final gesture = await tester.startGesture(tester.getCenter(pin),
+          kind: platform == TargetPlatform.macOS ? PointerDeviceKind.mouse : PointerDeviceKind.touch);
+        await gesture.moveBy(const Offset(4, 2));
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(tester.widget<ProjectCommentPin>(pin).moving, isFalse);
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(tester.widget<ProjectCommentPin>(pin).moving, isTrue);
+        await gesture.moveBy(const Offset(30, 0));
+        await tester.pump();
+        await gesture.moveBy(const Offset(20, 0));
+        await tester.pump();
+        expect((_timelineForegroundPainter(tester) as dynamic).scrollOffsetMs, scroll);
+        await tester.runAsync(() async {
+          await gesture.up();
+          await comments.flushDrafts();
+          for (var i = 0; i < 100 && comments.threads.single.version != 2; i++) {
+            await Future<void>.delayed(const Duration(milliseconds: 10));
+          }
+        });
+        await tester.pumpAndSettle();
+        expect(fixture.moves, hasLength(1));
+        expect(comments.threads.single.anchor.toJson(), isNot(before.anchor.toJson()));
+        expect(comments.threads.single.messages.first.toJson(), before.messages.first.toJson());
+        await tester.pumpWidget(const SizedBox.shrink());
+        reply.dispose();
+        await tester.runAsync(fixture.dispose);
+      } finally {
+        _setTestTargetPlatform(null);
+      }
+    });
+  }
+
   for (final midi in [false, true]) {
     testWidgets('long-press comment reattaches to ${midi ? 'MIDI' : 'audio'} and ruler without moving music', (tester) async {
       _setTestTargetPlatform(defaultTargetPlatform);
@@ -1407,6 +1600,8 @@ void main() {
         expect(pickupScale().scale, 1);
         final gesture = await tester.startGesture(tester.getCenter(pin),
           kind: defaultTargetPlatform == TargetPlatform.macOS ? PointerDeviceKind.mouse : PointerDeviceKind.touch);
+        // Real fingers and mice drift slightly while holding for pickup.
+        await gesture.moveBy(const Offset(4, 2));
         await tester.pump(const Duration(milliseconds: 200));
         expect(tester.widget<ProjectCommentPin>(pin).moving, isFalse);
         expect(haptics, isEmpty);
@@ -1448,15 +1643,20 @@ void main() {
         expect(pickupScale().scale, 1);
         expect(haptics, ['HapticFeedbackType.mediumImpact']);
       }
+      // Opening the comment replaces its visible stem with the card pointer.
+      // That pointer must still expose the same hold-to-move target.
+      await tester.tap(pin);
+      await tester.pumpAndSettle();
+      expect(comments.isThreadOpen, isTrue);
       await move(const Offset(25, 0));
       final attached = comments.threads.single.anchor as ClipCommentAnchor;
       expect(attached.clipRef, clip.clipId);
-      if (midi) { expect(attached.sourceBeat, closeTo(2.5, .01)); }
-      else { expect(attached.sourceTimeUs, closeTo(1250000, 1000)); }
+      if (midi) { expect(attached.sourceBeat, closeTo(2.58, .01)); }
+      else { expect(attached.sourceTimeUs, closeTo(1290000, 1000)); }
       await move(const Offset(20, -100));
       final ruler = comments.threads.single.anchor as TimelineCommentAnchor;
       expect(ruler.laneRef, isNull);
-      expect(ruler.timeUs, closeTo(1450000, 1000));
+      expect(ruler.timeUs, closeTo(1530000, 1000));
       expect(comments.threads.single.creationContext.toJson(), before.creationContext.toJson());
       expect(clip.offset, 0);
       final cancelledPickup = await tester.startGesture(tester.getCenter(pin),
