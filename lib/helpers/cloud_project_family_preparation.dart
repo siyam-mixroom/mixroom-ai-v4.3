@@ -120,8 +120,9 @@ class CloudProjectFamilyPreparation {
       } else {
         final result = await OwnerCloudPublication(service).publish(auth: auth, directory: original,
             cloudProjectId: cloudProjectId, operation: operation, createOriginal: intent['create_original'],
-            // Sharing preserves the canonical plugin source even when this
-            // device cannot render it. Playback remains checked when opening.
+            // Explicit sharing must be playable without the source plugins.
+            // Ordinary personal source synchronization keeps its own policy.
+            requireCompatibility: true,
             flush: () async {
               await flush?.call();
               operation.check();
@@ -165,6 +166,7 @@ class CloudProjectFamilyPreparation {
         onActiveMember?.call(raw['project']);
         final result = await OwnerCloudPublication(service).publish(auth: auth, directory: directory,
             cloudProjectId: raw['project'], operation: operation,
+            requireCompatibility: true,
             flush: () async {
               await prepareAudio?.call(directory, operation, (value) => onProgress?.call(value));
               operation.check();

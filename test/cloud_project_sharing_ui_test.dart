@@ -1466,6 +1466,29 @@ void main() {
     child: Scaffold(backgroundColor: const Color(0xFF0C1A32), body: child),
   );
 
+  testWidgets('an already prepared project refreshes portable audio before uploading updates', (tester) async {
+    final directory = (await tester.runAsync(() => ProjectManager.createNewProjectDir(name: 'Portable update')))!;
+    final document = (await tester.runAsync(() => ProjectManager.readProjectJson(directory)))!;
+    var preparedAudio = false;
+    final client = DownloadTestClient((_) => throw StateError('Failed preparation must not upload'));
+    final service = _Service(client, uploads: true);
+    addTearDown(service.close);
+    await pump(tester, preparationSurface(CloudProjectPreparationPanel(
+      auth: auth, service: service,
+      projectId: personalCloudProjectId('owner', document['projectId']), directory: directory,
+      title: document['name'], createOriginal: true, prepared: true, startImmediately: true,
+      prepareAudio: (_, operation, _) async {
+        operation.check();
+        preparedAudio = true;
+        throw const CloudSharingException('UPLOAD_UNAVAILABLE', 'Cloud save is unavailable. Try again later.');
+      },
+    )));
+    await waitForWidget(tester, find.byKey(const ValueKey('cloud_preparation_error')));
+    expect(preparedAudio, true);
+    expect(client.requests, isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   for (final language in ['en', 'ko', 'ja']) {
     for (final width in [320.0, 768.0, 1280.0]) {
       testWidgets('sharing progress is concise in $language at width $width', (tester) async {

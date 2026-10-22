@@ -8806,7 +8806,11 @@ juce::String renderOfflineSnapshotToFile(
         buffer.clear();
         midi.clear();
 
-        const bool hostIsPlaying = transportSeconds >= 0.0;
+        // Derive transport from integer sample positions. Accumulating block
+        // durations can leave the first post-preroll block a tiny negative
+        // time, suppressing its beat-zero MIDI note while transport is stopped.
+        transportSeconds = (double)(rendered - prerollSamples) / sampleRate;
+        const bool hostIsPlaying = rendered >= prerollSamples;
         const double hostTransportSeconds = hostIsPlaying ? transportSeconds : 0.0;
         context->blockTransportStartSec.store(transportSeconds, std::memory_order_relaxed);
         context->blockIsPlaying.store(hostIsPlaying, std::memory_order_relaxed);
@@ -8844,7 +8848,6 @@ juce::String renderOfflineSnapshotToFile(
             written += (int64)validCount;
         }
 
-        transportSeconds += (double)samplesThisBlock / sampleRate;
         rendered += samplesThisBlock;
 
         if (progressCallback)

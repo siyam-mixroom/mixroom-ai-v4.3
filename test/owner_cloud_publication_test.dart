@@ -42,6 +42,7 @@ void main() {
   var initialized = 0, completed = 0;
   Future<void> Function()? duringPut;
   var loseComplete = false;
+  var completeOnAbort = false;
   String? initializeError, statusError;
   late AuthService auth;
   setUp(() async {
@@ -72,6 +73,7 @@ void main() {
     completed = 0;
     duringPut = null;
     loseComplete = false;
+    completeOnAbort = false;
     initializeError = statusError = null;
     client = DownloadTestClient((request) async {
       expect(request.followRedirects, false);
@@ -98,7 +100,8 @@ void main() {
             ? downloadJson({'code': 'SESSION_NOT_FOUND'}, status: 404)
             : downloadJson(session!);
       }
-      if (request.url.path.endsWith('/complete')) {
+      if (request.url.path.endsWith('/complete') ||
+          request.url.path.endsWith('/abort') && completeOnAbort) {
         if (session!['status'] != 'completed') {
           completed++;
           session!['status'] = 'completed';
@@ -1130,20 +1133,103 @@ void main() {
     expect(result!.metadataRecovered, true);
     expect(initialized, 1); expect(completed, 1);
     expect((await ProjectManager.readProjectJson(project))['rowEffects'], original['rowEffects']);
+    final playableBundle = List<int>.from(uploaded);
+    final edited = await ProjectManager.readProjectJson(project);
+    edited['tempoBpm'] = 126;
+    await ProjectManager.writeProjectJson(project, edited);
+    await expectLater(OwnerCloudPublication(service).publish(auth: auth, directory: project,
+      cloudProjectId: 'cp-1', requireCompatibility: true, onlyIfChanged: true),
+      throwsA(isA<CloudSharingException>().having((error) => error.code, 'code', 'COMPATIBILITY_REQUIRED')));
+    expect(initialized, 1); expect(completed, 1);
+    expect(uploaded, playableBundle);
+    final retained = await ProjectManager.readProjectJson(project);
+    expect(retained['tempoBpm'], 126);
+    expect(retained['cloudDocumentRevision'], result.receipt.revision);
+    expect(retained['rowEffects'], original['rowEffects']);
   });
 
-  test('first sharing keeps plugin source without requiring a separate compatible mix', () async {
+  test('portable retry retires an unfinished source-only upload and can prepare a fresh one', () async {
+    original['rowEffects'] = [{'row': 0, 'effects': [
+      {'effectId': 'vst3:com.acme.delay', 'pluginOrigin': 'third_party'},
+    ]}];
+    await ProjectManager.writeProjectJson(project, original);
+    duringPut = () async => throw StateError('connection interrupted');
+    await expectLater(OwnerCloudPublication(service).publish(auth: auth, directory: project,
+      cloudProjectId: 'cp-1'), throwsA(anything));
+    expect(initialized, 1); expect(completed, 0);
+    final retainedBundle = List<int>.from(uploaded);
+    duringPut = null;
+    statusError = 'UPLOAD_UNAVAILABLE';
+    await expectLater(OwnerCloudPublication(service).publish(auth: auth, directory: project,
+      cloudProjectId: 'cp-1', requireCompatibility: true), throwsA(isA<CloudSharingException>()));
+    expect(await OwnerCloudPublication.hasIntent('owner', 'cp-1'), true);
+    expect(session!['status'], 'pending');
+    expect(initialized, 1); expect(completed, 0);
+    statusError = null;
+    await expectLater(OwnerCloudPublication(service).publish(auth: auth, directory: project,
+      cloudProjectId: 'cp-1', requireCompatibility: true),
+      throwsA(isA<CloudSharingException>().having((error) => error.code, 'code', 'COMPATIBILITY_REQUIRED')));
+    expect(initialized, 1); expect(completed, 0);
+    expect(uploaded, retainedBundle);
+    expect(await OwnerCloudPublication.hasIntent('owner', 'cp-1'), false);
+    expect((await ProjectManager.readProjectJson(project))['rowEffects'], original['rowEffects']);
+    expect(session!['status'], 'aborted');
+    // The fixture stores one operation; a new operation has no remote session.
+    session = null;
+    var preparations = 0;
+    final result = await OwnerCloudPublication(service).publish(auth: auth, directory: project,
+      cloudProjectId: 'cp-1', requireCompatibility: true, flush: () async {
+        preparations++;
+        final source = await ProjectManager.readProjectJson(project);
+        await ProjectCompatibilityService.audioDirectoryFor(project).create(recursive: true);
+        await File('${project.path}/compatibility/audio/render.wav').writeAsBytes(cloudToneWav());
+        await ProjectCompatibilityService.writeCompatibleCopy(projectDir: project, sourceProject: source,
+          artifacts: [for (final dependency in ProjectCompatibilityService.inspect(source).dependencies)
+            ProjectCompatibilityArtifact(dependencyKey: dependency.key, fileName: 'compatibility/audio/render.wav',
+              fingerprint: ProjectCompatibilityService.artifactFingerprint(source, dependency), replacementRows: [0],
+              trackJson: {'fileName': 'compatibility/audio/render.wav', 'rowIndex': 0, 'clipType': 'audio'})]);
+      });
+    expect(preparations, 1);
+    expect(result!.metadataRecovered, true);
+    expect(initialized, 2); expect(completed, 1);
+    expect(await ProjectCompatibilityService.isCurrent(project), true);
+  });
+
+  test('completion winning incompatible-intent abort preserves and recovers its receipt', () async {
+    original['rowEffects'] = [{'row': 0, 'effects': [
+      {'effectId': 'vst3:com.acme.delay', 'pluginOrigin': 'third_party'},
+    ]}];
+    await ProjectManager.writeProjectJson(project, original);
+    duringPut = () async => throw StateError('connection interrupted');
+    await expectLater(OwnerCloudPublication(service).publish(auth: auth, directory: project,
+      cloudProjectId: 'cp-1'), throwsA(anything));
+    final retainedBundle = List<int>.from(uploaded);
+    duringPut = null;
+    completeOnAbort = true;
+    await expectLater(OwnerCloudPublication(service).publish(auth: auth, directory: project,
+      cloudProjectId: 'cp-1', requireCompatibility: true),
+      throwsA(isA<CloudSharingException>().having((error) => error.code, 'code', 'PUBLICATION_ACKNOWLEDGEMENT_PENDING')));
+    expect(await OwnerCloudPublication.hasIntent('owner', 'cp-1'), true);
+    expect(initialized, 1); expect(completed, 1);
+    final recovered = await OwnerCloudPublication(service).publish(auth: auth, directory: project,
+      cloudProjectId: 'cp-1', requireCompatibility: true);
+    expect(recovered!.metadataRecovered, true);
+    expect(initialized, 1); expect(completed, 1);
+    expect(uploaded, retainedBundle);
+    expect((await ProjectManager.readProjectJson(project))['cloudDocumentRevision'], 5);
+  });
+
+  test('first sharing rejects missing portable audio and preserves plugin source', () async {
     original['rowEffects'] = [{'row': 0, 'effects': [
       {'effectId': 'vst3:com.acme.delay', 'pluginOrigin': 'third_party', 'displayName': 'Acme Delay'},
     ]}];
     await ProjectManager.writeProjectJson(project, original);
     final operation = CloudDownloadOperation(auth);
     try {
-      final result = await CloudProjectFamilyPreparation(service).prepare(auth: auth,
-        original: project, cloudProjectId: 'cp-1', operation: operation, createOriginal: false);
-      expect(result.metadataRecovered, true);
-      expect(result.hasPluginPlaybackLimitations, true);
-      expect(initialized, 1); expect(completed, 1);
+      await expectLater(CloudProjectFamilyPreparation(service).prepare(auth: auth,
+        original: project, cloudProjectId: 'cp-1', operation: operation, createOriginal: false),
+        throwsA(isA<CloudSharingException>().having((error) => error.code, 'code', 'COMPATIBILITY_REQUIRED')));
+      expect(initialized, 0); expect(completed, 0);
       expect(await OwnerCloudPublication.hasIntent('owner', 'cp-1'), false);
       expect((await ProjectManager.readProjectJson(project))['rowEffects'], original['rowEffects']);
       expect(await ProjectCompatibilityService.isCurrent(project), false);
@@ -1152,10 +1238,6 @@ void main() {
 
   testWidgets('confirmed preparation continues to Share without closing or republishing', (tester) async {
     var acknowledged = false;
-    original['rowEffects'] = [{'row': 0, 'effects': [
-      {'effectId': 'vst3:missing', 'pluginOrigin': 'third_party', 'pluginState': 'canonical-state'},
-    ]}];
-    await ProjectManager.writeProjectJson(project, original);
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: CloudProjectShareEntry(
       auth: auth, isEnabled: () => true, resolve: (_) async => null,
       prepare: (onPrepared) => CloudProjectPreparationPanel(
@@ -1177,7 +1259,7 @@ void main() {
     }
     expect(find.text('Share accepted revision 5'), findsOneWidget,
       reason: 'initialized=$initialized completed=$completed; visible text: ${tester.widgetList<Text>(find.byType(Text)).map((text) => text.data).join(' | ')}');
-    expect(find.text('Plugin playback notice'), findsOneWidget);
+    expect(find.text('Plugin playback notice'), findsNothing);
     expect(acknowledged, true);
     expect(initialized, 1);
     expect(completed, 1);

@@ -873,10 +873,16 @@ class ProjectCompatibilityService {
                   artifact.replacementRows.isNotEmpty,
             )
             .toList()
-          ..sort(
-            (a, b) =>
-                b.replacementRows.length.compareTo(a.replacementRows.length),
-          );
+          ..sort((a, b) {
+            final coverage = b.replacementRows.length.compareTo(a.replacementRows.length);
+            if (coverage != 0) return coverage;
+            // A one-row group includes its row processing as well as the
+            // group bus. Prefer it over the narrower row/instrument render.
+            final aGroup = dependencies[a.dependencyKey]?.scope == ProjectCompatibilityScope.group;
+            final bGroup = dependencies[b.dependencyKey]?.scope == ProjectCompatibilityScope.group;
+            if (aGroup != bGroup) return aGroup ? -1 : 1;
+            return a.dependencyKey.compareTo(b.dependencyKey);
+          });
     final selectedReplacements = <ProjectCompatibilityArtifact>[];
     final replacedRows = <int>{};
     for (final artifact in replacementArtifacts) {
@@ -939,6 +945,16 @@ class ProjectCompatibilityService {
     // A frozen file already includes the row's automation, gain, pan, and
     // effects. Reset the destination row to neutral audio processing.
     final rowStates = (projection['rowStates'] as List?) ?? <Object?>[];
+    final sourceSoloRows = rowStates.whereType<Map>()
+        .where((state) => state['soloed'] == true)
+        .map((state) => (state['row'] as num?)?.toInt() ?? -1)
+        .toSet();
+    final aggregateSoloDestinations = <int>{};
+    for (final artifact in selectedReplacements) {
+      if (!artifact.replacementRows.any(sourceSoloRows.contains)) continue;
+      aggregateSoloDestinations.add((artifact.trackJson?['rowIndex'] as num?)?.toInt() ??
+          artifact.replacementRows.first);
+    }
     for (final rawState in rowStates.whereType<Map>()) {
       final state = Map<String, dynamic>.from(rawState);
       final rowIndex = (state['row'] as num?)?.toInt() ?? -1;
@@ -946,7 +962,15 @@ class ProjectCompatibilityService {
       state['gain'] = 2.0;
       state['pan'] = 0.5;
       state['muted'] = false;
-      state['soloed'] = false;
+      // Keep solo membership alongside supported rows/groups. Clearing only
+      // frozen rows would mute them when another retained row is also soloed.
+      if (usesReferenceMix) {
+        state['soloed'] = false;
+      } else if (aggregateSoloDestinations.contains(rowIndex)) {
+        // A group WAV is attached to its lead row, which may not be the
+        // member that was soloed in the original project.
+        state['soloed'] = true;
+      }
       state['volumeAutomation'] = <Object?>[
         <String, double>{'x': 0.0, 'volume': 1.0},
         <String, double>{'x': 1.0, 'volume': 1.0},
@@ -967,8 +991,12 @@ class ProjectCompatibilityService {
           .map((value) => rowIndexById[value.toInt()] ?? -1)
           .where((value) => value >= 0)
           .toSet();
-      final groupWasFrozen =
-          groupRows.isNotEmpty && groupRows.every(replacedRows.contains);
+      final groupWasFrozen = usesReferenceMix || selectedReplacements.any((artifact) {
+        final dependency = dependencies[artifact.dependencyKey];
+        return dependency?.scope == ProjectCompatibilityScope.group &&
+            dependency?.groupId == groupId && groupRows.isNotEmpty &&
+            groupRows.every(artifact.replacementRows.contains);
+      });
       group['effects'] = groupWasFrozen
           ? <Object?>[]
           : <Object?>[
@@ -980,7 +1008,7 @@ class ProjectCompatibilityService {
         group['gain'] = 2.0;
         group['pan'] = 0.5;
         group['muted'] = false;
-        group['soloed'] = false;
+        if (usesReferenceMix) group['soloed'] = false;
       }
       _replaceMapInList(groups, rawGroup, group);
     }
@@ -1236,7 +1264,13 @@ class ProjectCompatibilityService {
       );
       if (decoded is Map) {
         return result(
-          projectState: Map<String, dynamic>.from(decoded),
+          // The projection is derived and listen-only. Reconstruct from the
+          // validated source/artifacts so older sidecars also retain group
+          // processing that was deliberately bypassed in row-only renders.
+          projectState: buildCompatibleProjection(
+            sourceProject: sourceProject,
+            manifest: manifest,
+          ),
           usingCompatibleAudio: true,
         );
       }
@@ -1311,9 +1345,23 @@ class ProjectCompatibilityService {
     if (usesReferenceMix) {
       return frozenFileNames.contains(manifest.referenceMixFileName.trim());
     }
-    return manifest.artifacts
-        .where((artifact) => artifact.trackJson != null)
-        .every((artifact) => frozenFileNames.contains(artifact.fileName));
+    // Wider group renders intentionally replace overlapping row renders. The
+    // projection needs complete boundary coverage, not every unused WAV in
+    // the manifest. Every artifact's file/fingerprint is checked by isCurrent.
+    final requiredRows = <int>{};
+    final referencedRows = <int>{};
+    for (final artifact in manifest.artifacts) {
+      if (artifact.trackJson == null) continue;
+      if (artifact.replacementRows.isEmpty) {
+        if (!frozenFileNames.contains(artifact.fileName)) return false;
+        continue;
+      }
+      requiredRows.addAll(artifact.replacementRows);
+      if (frozenFileNames.contains(artifact.fileName)) {
+        referencedRows.addAll(artifact.replacementRows);
+      }
+    }
+    return referencedRows.containsAll(requiredRows);
   }
 
   static Object? _canonicalize(Object? value) {

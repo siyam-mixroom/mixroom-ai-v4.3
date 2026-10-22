@@ -602,6 +602,39 @@ class OwnerCloudPublication {
             'The saved upload bundle is unavailable or changed. Local work is kept.',
           );
         }
+        if (requireCompatibility || isEditor) {
+          // A retry keeps immutable upload bytes. A source-only intent from
+          // an older save must not bypass the portable-sharing requirement.
+          // Completed receipts above still recover without another upload.
+          final snapshot = Directory(p.join(root.path, '${intent['operation_id']}', 'snapshot'));
+          final source = await ProjectManager.readProjectJson(snapshot);
+          if (ProjectCompatibilityService.inspect(source).needsPluginAudio &&
+              !await ProjectCompatibilityService.isCurrent(snapshot)) {
+            if (status != null) {
+              final aborted = parse(await service.ownerUploadRequest(
+                operation: op, projectId: cloudProjectId,
+                operationId: intent['operation_id'], action: 'abort', editor: isEditor));
+              if (aborted.completed) {
+                // Completion may win the conditional abort. Recover that exact
+                // receipt on retry rather than discarding or replacing it.
+                intent['receipt'] = aborted.json;
+                await _save(journal, intent, op);
+                throw const CloudSharingException('PUBLICATION_ACKNOWLEDGEMENT_PENDING',
+                  'The recorded publication needs authoritative recovery. Your receipt, bundle and local work are kept. Retry to check the same operation.');
+              }
+              if (!aborted.closed) {
+                throw const CloudSharingException('INTENT_RECOVERY_REQUIRED',
+                  'The saved upload intent needs recovery. Local files are kept.');
+              }
+            }
+            // Status was authoritatively absent or the conditional abort
+            // closed it. Retire obsolete immutable bytes so the next explicit
+            // Retry runs flush/audio preparation and creates a fresh snapshot.
+            await _cleanup(journal, intent, op);
+            throw const CloudSharingException('COMPATIBILITY_REQUIRED',
+              'Current compatible audio is required. Open this project with its plugins and prepare it first.');
+          }
+        }
         onProgress?.call('Reserving cloud storage…');
         status = parse(
           await service.ownerUploadRequest(

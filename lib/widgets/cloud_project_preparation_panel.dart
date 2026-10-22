@@ -128,8 +128,13 @@ class _PreparationState extends State<CloudProjectPreparationPanel> {
               cloudProjectId: widget.projectId,
               createOriginal: widget.createOriginal,
               operation: operation,
-              requireCompatibility: !widget.prepared,
-              flush: widget.flush,
+              requireCompatibility: true,
+              flush: () async {
+                await widget.flush?.call();
+                operation.check();
+                await widget.prepareAudio?.call(widget.directory, operation, progress);
+                operation.check();
+              },
               onProgress: (value) {
                 if (mounted && operation == _operation) {
                   setState(() => _progress = value);

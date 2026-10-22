@@ -68,12 +68,16 @@ Future<Directory> saveIndependentDawProjectCopy({
     final identity = await ProjectManager.readProjectJson(destination);
     Map<String, dynamic> copy = identity;
     if (useCompatibleAudio) {
-      copy = Map<String, dynamic>.from(
-        jsonDecode(
-          await ProjectCompatibilityService.projectionFileFor(source)
-              .readAsString(),
-        ) as Map,
+      final compatible = await ProjectCompatibilityService.resolveForOpen(
+        projectDir: source,
+        sourceProject: sourceJson,
+        canHostExternalPlugins: false,
+        hasPlugin: (_) => false,
       );
+      if (!compatible.usingCompatibleAudio) {
+        throw StateError('This project needs current compatible audio before it can be copied for editing.');
+      }
+      copy = compatible.projectState;
       final tracks = (copy['tracks'] as List? ?? []).whereType<Map>();
       final promoted =
           await ProjectCompatibilityService.promoteAudioForEditedCopy(

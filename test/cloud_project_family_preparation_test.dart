@@ -335,7 +335,7 @@ void main() {
     expect(source['familyId'], member['familyId']); expect(member['cloudMemberKind'], 'frozen');
     expect(await ProjectManager.listProjects(), hasLength(2));
   });
-  test('Original and Frozen sharing needs no compatibility mix and retains plugin state', () async {
+  test('sharing refuses plugin-dependent source without current compatible audio and retains plugin state', () async {
     for (final directory in [original, frozen]) {
       final source = await ProjectManager.readProjectJson(directory);
       source['rowEffects'] = [{'row': 0, 'effects': [
@@ -343,9 +343,9 @@ void main() {
       ]}];
       await ProjectManager.writeProjectJson(directory, source);
     }
-    final result = await prepare();
-    expect(result.hasPluginPlaybackLimitations, true);
-    expect([initializations.length, puts, completions], [2, 2, 2]);
+    await expectLater(prepare(), throwsA(isA<CloudSharingException>().having(
+      (error) => error.code, 'code', 'COMPATIBILITY_REQUIRED')));
+    expect([initializations.length, puts, completions], [0, 0, 0]);
     for (final directory in [original, frozen]) {
       expect((await ProjectManager.readProjectJson(directory))['rowEffects'][0]['effects'][0]['pluginState'], 'canonical-state');
       expect(await ProjectCompatibilityService.isCurrent(directory), false);
@@ -386,13 +386,33 @@ void main() {
     expect(contents.files.singleWhere((entry) => entry.name == 'compatibility/audio/render.wav').content,
       cloudToneWav());
   });
+  test('audio preparation failure prevents any source-only shared publication', () async {
+    await expectLater(prepare(prepareAudio: (_, _, _) async {
+      throw StateError('render failed');
+    }), throwsStateError);
+    expect([initializations.length, puts, completions], [0, 0, 0]);
+    expect((await ProjectManager.readProjectJson(original))['cloudProjectId'], isNull);
+  });
+  test('a plugin-dependent Frozen member also requires portable audio', () async {
+    final source = await ProjectManager.readProjectJson(frozen);
+    source['rowEffects'] = [{'row': 0, 'effects': [
+      {'effectId': 'vst3:missing', 'pluginOrigin': 'third_party'},
+    ]}];
+    await ProjectManager.writeProjectJson(frozen, source);
+    await expectLater(prepare(), throwsA(isA<CloudSharingException>().having(
+      (error) => error.code, 'code', 'COMPATIBILITY_REQUIRED')));
+    // The independently committed Original remains recoverable. No broken
+    // member is uploaded, and retry retains the publication journal.
+    expect([initializations.length, puts, completions], [1, 1, 1]);
+    expect((await ProjectManager.readProjectJson(frozen))['cloudProjectId'], isNull);
+  });
   test('cancellation during optional audio preparation cannot start publication', () async {
     await expectLater(prepare(prepareAudio: (_, operation, _) async => operation.cancel()),
       throwsA(isA<CloudDownloadException>()));
     expect([initializations.length, puts, completions], [0, 0, 0]);
     expect((await ProjectManager.readProjectJson(original))['cloudProjectId'], isNull);
   });
-  test('sharing stale plugin audio keeps the newer source and omits the stale playback projection', () async {
+  test('sharing stale plugin audio blocks publication and preserves newer source and saved artifacts', () async {
     final source = await ProjectManager.readProjectJson(original);
     source['rowEffects'] = [{'row': 0, 'effects': [
       {'effectId': 'vst3:unavailable', 'pluginOrigin': 'third_party', 'pluginState': 'canonical-state'},
@@ -407,11 +427,10 @@ void main() {
           trackJson: {'fileName': 'compatibility/audio/stale.wav', 'rowIndex': 0, 'clipType': 'audio'})]);
     source['tempoBpm'] = 126;
     await ProjectManager.writeProjectJson(original, source);
-    final result = await prepare();
-    expect(result.hasPluginPlaybackLimitations, true);
-    final contents = ZipDecoder().decodeBytes(bundles[initializations.first['operation_id']]!);
-    expect(contents.files.any((entry) => entry.name.startsWith('compatibility/')), false);
-    final canonical = jsonDecode(utf8.decode(contents.files.singleWhere((entry) => entry.name == 'project.json').content)) as Map<String, dynamic>;
+    await expectLater(prepare(), throwsA(isA<CloudSharingException>().having(
+      (error) => error.code, 'code', 'COMPATIBILITY_REQUIRED')));
+    expect([initializations.length, puts, completions], [0, 0, 0]);
+    final canonical = await ProjectManager.readProjectJson(original);
     expect(canonical['tempoBpm'], 126);
     expect(canonical['rowEffects'], source['rowEffects']);
     expect(ProjectCompatibilityService.isPlayableOnThisDevice(sourceProject: canonical,

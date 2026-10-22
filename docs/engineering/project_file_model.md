@@ -1357,3 +1357,49 @@ Comments schema 1 and bundle version 2 remain unchanged. Export retains safe pub
 avatar references and omits expiring/authenticated snapshot photo URLs. Current
 cloud profile presentation remains outside comment documents/read caches.
 See [verification](evidence/pro11_translation_profiles_ingestion_20261017/README.md).
+
+## Portable shared publication (PRO-203)
+
+Explicit sharing requires current rendered compatibility audio for third-party
+instruments and effects in each published family member. Preparation failures
+stop publication before reserving an upload; existing committed members and
+local source work remain recoverable. Updating an already prepared project runs
+its audio-preparation callback before packaging, with the same currency checks.
+The canonical project still retains the original plugin state.
+
+Grouped Owner autosave keeps the last playable cloud revision when subsequent
+local edits invalidate compatibility. It leaves local edits dirty and asks the
+user to prepare on a device hosting the plugins; explicit preparation resumes
+publication. This does not introduce background rendering on every save or
+change ordinary personal source synchronization. The desktop preparation action
+remains visible when a project needs third-party plugin audio, including after a
+successful render.
+
+Synthetic regressions cover missing and stale compatibility, failed preparation,
+Frozen member requirements, prepared-update callbacks, and retaining local edits
+and the last uploaded playable bundle. Installed third-party plugin rendering and
+physical mobile Viewer/Editor playback still require runtime acceptance.
+
+Offline compatibility rendering derives transport from integer sample positions
+through preroll. Accumulating floating block durations could leave the nominal
+project-zero block slightly negative, suppressing MIDI notes at its start and
+printing a silent instrument. The native PCM regression compiles the renderer
+from the current checkout and checks beat-zero notes across 44.1/48/96 kHz and
+64/257/512/1024-frame blocks, restored presets, MIDI snapshot overrides, mute, and
+row/group/master effects. Optional installed-plugin checks exercise an Audio Unit
+instrument and VST3 effects and decode their generated float WAVs.
+
+Explicit Prepare and active-editor sharing force fresh rendering even if older
+WAVs have current fingerprints. They stage outputs before committing, keeping
+previous playable artifacts if rendering fails. Existing silent artifacts shared
+from a library entry cannot be regenerated without the source plugins and active
+project graph: open the original on a capable desktop, Prepare, then republish.
+No manifest-version change makes older playable mobile bundles unavailable.
+
+Derived projections preserve group processing bypassed by a row-only print and
+prefer a full group print over an equal-size row print. Currency checks accept
+complete row coverage from overlapping artifacts. Plugin-free opens rebuild the
+read-only projection from current canonical source and verified artifacts, fixing
+older group projections without source writes. Independent rendered copies use
+that same resolved projection. Row/group solo membership remains consistent with
+supported tracks; a full master-reference replacement still clears source solos.

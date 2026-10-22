@@ -5193,8 +5193,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if (!_platformCapabilities.externalPluginHosting || _usingCompatibilityAudio || !pluginsReady()) return;
     try {
       final source = await ProjectManager.readProjectJson(directory);
-      if (!ProjectCompatibilityService.inspect(source).needsPluginAudio ||
-          await ProjectCompatibilityService.isCurrent(directory)) {
+      if (!ProjectCompatibilityService.inspect(source).needsPluginAudio) {
         return;
       }
     } on TypeError {
@@ -5211,7 +5210,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       check();
       await _saveProject(showSnackBar: false, propagateFailure: true);
       check();
-      await _ensureCompatibilityAudioForPublish(requireCurrent: () {
+      await _ensureCompatibilityAudioForPublish(forceRender: true, requireCurrent: () {
         check();
         if (!pluginsReady()) throw StateError('plugin_audio_unavailable');
       }, onProgress: (progress) {
@@ -5221,9 +5220,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       check();
       await _refreshCompatibilityAudioStatus();
     } catch (_) {
-      // Rendering is optional for sharing the intact source. Cancellation or
-      // permission loss still stops publication instead of becoming a warning.
+      // Sharing must not report success after portable audio preparation
+      // failed. Keep the original source and let the caller present the error.
       check();
+      rethrow;
     } finally {
       if (mounted) {
         _setStateAndRefreshProjectSettings(() {
@@ -19162,12 +19162,15 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     final service = widget.cloudProjectService ?? CloudProjectService();
     final cloudId = _cloudProjectId;
     final directory = _projectDir;
+    // A shared project's cloud revision must retain portable plugin audio.
+    // Personal source synchronization follows the legacy path separately.
+    final requirePortableAudio = _cloudGroupId.isNotEmpty;
     final prepared=Completer<void>();
     _ownerPublicationPreparing=prepared;
     try {
       final publisher=OwnerCloudPublication(service);
       var result = await publisher.publish(auth:auth,directory:directory,
-        cloudProjectId:cloudId,flush:() async {
+        cloudProjectId:cloudId,requireCompatibility:requirePortableAudio,flush:() async {
           await _projectAutosaveCoordinator.flush();
           if (!_canContinueCloudAutoSync()) throw const CloudSharingException('LOCAL_WORK_CHANGED','Cloud save deferred until playback or recording stops.');
         },onlyIfChanged:true,onPrepared:() {
@@ -19178,7 +19181,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       // base. It can finish after Back without consulting a disposed screen.
       if (result?.metadataRecovered == true && result!.hasLocalChanges &&
           (!mounted || _canContinueCloudAutoSync())) {
-        result=await publisher.publish(auth:auth,directory:directory,cloudProjectId:cloudId,onlyIfChanged:true);
+        result=await publisher.publish(auth:auth,directory:directory,cloudProjectId:cloudId,
+          requireCompatibility:requirePortableAudio,onlyIfChanged:true);
       }
       if (result != null && result.metadataRecovered) {
         final json = await ProjectManager.readProjectJson(directory);
@@ -19206,7 +19210,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       final code = e is CloudSharingException ? e.code : '';
       _cloudAutoSyncConflict = code == 'REVISION_CONFLICT';
       _cloudAutoSyncPausedAfterTerminalFailure = _cloudAutoSyncConflict ||
-        {'OWNER_REQUIRED','PUBLICATION_DISABLED','ACCOUNTING_NOT_READY','UNSUPPORTED_PROJECT','QUOTA_EXCEEDED','STORAGE_QUOTA_EXCEEDED','PROJECT_QUOTA_EXCEEDED','CLOUD_CAPABILITY_REQUIRED','INTENT_RECOVERY_REQUIRED'}.contains(code);
+        {'COMPATIBILITY_REQUIRED','OWNER_REQUIRED','PUBLICATION_DISABLED','ACCOUNTING_NOT_READY','UNSUPPORTED_PROJECT','QUOTA_EXCEEDED','STORAGE_QUOTA_EXCEEDED','PROJECT_QUOTA_EXCEEDED','CLOUD_CAPABILITY_REQUIRED','INTENT_RECOVERY_REQUIRED'}.contains(code);
       _cloudAutoSyncFailureCount=math.min(4,_cloudAutoSyncFailureCount+1);
       _cloudAutoSyncBackoffUntil=DateTime.now().add(_nextCloudAutoSyncBackoff());
       if (mounted) _showSmallNotice(e is CloudSharingException ? e.message : 'Cloud save could not be confirmed. Your work is kept.');
@@ -19431,6 +19435,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   Future<void> _ensureCompatibilityAudioForPublish({
     ValueChanged<double>? onProgress,
     VoidCallback? requireCurrent,
+    bool forceRender = false,
   }) async {
     void check() {
       requireCurrent?.call();
@@ -19443,7 +19448,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if (inFlight != null) {
       await inFlight;
       check();
-      return;
+      if (!forceRender) return;
     }
 
     Directory? stagedAudioRoot;
@@ -19453,7 +19458,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       final source = await ProjectManager.readProjectJson(_projectDir);
       final inspected = ProjectCompatibilityService.inspect(source);
       if (!inspected.needsPluginAudio ||
-          await ProjectCompatibilityService.isCurrent(_projectDir)) {
+          (!forceRender && await ProjectCompatibilityService.isCurrent(_projectDir))) {
         onProgress?.call(1.0);
         return;
       }
@@ -19477,7 +19482,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       onProgress?.call(0.08);
       final clipSnapshotJson = _buildNativeExportClipSnapshotJson();
       check();
-      if (sharedEditor || requireCurrent != null) {
+      if (sharedEditor || requireCurrent != null || forceRender) {
+        // A failed explicit refresh must retain the last playable artifacts.
         stagedAudioRoot = await _projectDir.parent.createTemp('.compatibility_stage_');
       }
       final renderRoot = stagedAudioRoot ?? _projectDir;
@@ -19486,7 +19492,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         _projectDir,
       );
       final reusableArtifacts = <String, ProjectCompatibilityArtifact>{};
-      if (existingManifest != null) {
+      if (!forceRender && existingManifest != null) {
         for (final dependency in inspected.dependencies) {
           for (final artifact in existingManifest.artifacts) {
             if (artifact.dependencyKey != dependency.key ||
@@ -19845,7 +19851,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       _requireProjectSourceWrite();
       _projectAutosaveCoordinator.markDirty();
       await _projectAutosaveCoordinator.flush();
+      // Explicit preparation also repairs older "current" WAVs generated by
+      // an earlier renderer. Fingerprints alone cannot prove audible content.
       await _ensureCompatibilityAudioForPublish(
+        forceRender: true,
         onProgress: (progress) {
           if (!mounted) return;
           final next = progress.clamp(0.0, 1.0).toDouble();
@@ -45436,8 +45445,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                               ],
                               if (show(ProjectSettingsSection.audio)) ...[
                                 if (PlatformCapabilities.current.isDesktop &&
-                                    _compatibilityAudioRequired &&
-                                    !_compatibilityAudioCurrent) ...[
+                                    _compatibilityAudioRequired) ...[
                                   _buildCompatibilityVersionLauncher(),
                                   const SizedBox(height: 10),
                                 ],
