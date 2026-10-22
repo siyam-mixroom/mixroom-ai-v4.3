@@ -334,7 +334,6 @@ class _ProjectCommentAssistanceViewState
       if (location['laneLabel'] case final String label) label,
     }..remove('');
     return [
-      if (unavailable) _t('Location unavailable'),
       ...labels,
       '$minutes:$seconds',
     ].join(' · ');
@@ -494,7 +493,6 @@ class _ProjectCommentAssistanceViewState
     }
     final source = _request?.toJson()['source'] as Map?;
     final target = _request?.toJson()['current_context']['target'] as Map?;
-    final unavailable = target?['kind'] == 'unavailable';
     return CallbackShortcuts(
       bindings: {const SingleActivator(LogicalKeyboardKey.escape): _close},
       child: Focus(
@@ -572,19 +570,6 @@ class _ProjectCommentAssistanceViewState
                             ],
                           ),
                         ),
-                        if (unavailable)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 8),
-                            child: Text(
-                              _t(
-                                'Location unavailable. The suggestion uses the original comment context.',
-                              ),
-                              style: EditorPopupStyle.text.copyWith(
-                                fontSize: 12,
-                                color: Colors.white70,
-                              ),
-                            ),
-                          ),
                         const SizedBox(height: 18),
                         Row(
                           children: [

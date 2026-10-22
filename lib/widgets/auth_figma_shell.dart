@@ -231,6 +231,10 @@ class MixroomLaunchSplash extends StatelessWidget {
         tablet
             ? 'ios/Runner/Assets.xcassets/LaunchBackground.imageset/background-ipad.png'
             : kMixroomLaunchSplashAsset,
+        // AuthGate's AnimatedSwitcher gives its children loose constraints.
+        // Fill the viewport before fitting the artwork, like the native splash.
+        width: double.infinity,
+        height: double.infinity,
         fit: BoxFit.fill,
       );
     }

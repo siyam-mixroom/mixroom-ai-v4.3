@@ -60348,6 +60348,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                   timeMs: pasteMs,
                   trimStart: clip.trimStart,
                   trimEnd: clip.trimEnd,
+                  commentSource: _commentGeometry(clip).copiedSource(),
                 ),
               );
             }
@@ -83396,39 +83397,35 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if (focus) _commentComposerFocus.requestFocus();
   }
 
-  int? _commentCurrentTime(ProjectCommentThread thread) {
-    if (_comments?.canLocateThread(thread) == false) return null;
-    final anchor = thread.anchor;
-    if (anchor is TimelineCommentAnchor) return anchor.timeUs;
-    if (anchor is ClipCommentAnchor) {
-      return resolveCommentClipAnchor(anchor, _audioTracks.map(_commentGeometry))?.timeUs;
-    }
-    return null;
-  }
+  int _commentCurrentTime(ProjectCommentThread thread) => commentNavigationTime(
+    thread, _audioTracks.map(_commentGeometry),
+    canResolve: _comments?.canLocateThread(thread) != false,
+  );
 
   int? _commentCurrentRow(ProjectCommentThread thread) {
-    if (_comments?.canLocateThread(thread) == false) return null;
-    final anchor = thread.anchor;
-    if (anchor is ClipCommentAnchor) {
-      final resolved = resolveCommentClipAnchor(anchor, _audioTracks.map(_commentGeometry));
-      return resolved == null ? null : _audioTracks[resolved.index].rowIndex;
+    if (_comments?.canLocateThread(thread) != false) {
+      final anchor = thread.anchor;
+      if (anchor is ClipCommentAnchor) {
+        final resolved = resolveCommentClipAnchor(anchor, _audioTracks.map(_commentGeometry));
+        if (resolved != null) return _audioTracks[resolved.index].rowIndex;
+      } else if (anchor is TimelineCommentAnchor) {
+        final index = _rows.indexWhere((r) => r.rowId.toString() == anchor.laneRef);
+        if (index >= 0) return index;
+      }
     }
-    if (anchor is TimelineCommentAnchor) {
-      final index = _rows.indexWhere((r) => r.rowId.toString() == anchor.laneRef);
-      return index < 0 ? null : index;
-    }
-    return null;
+    final originalLane = thread.creationContext.toJson()['laneRef'];
+    final index = _rows.indexWhere((r) => r.rowId.toString() == originalLane);
+    return index < 0 ? null : index;
   }
 
   String _commentLocation(ProjectCommentThread thread) {
     final time = _commentCurrentTime(thread);
     final row = _commentCurrentRow(thread);
     final label = row != null && row >= 0 && row < _rows.length ? _rows[row].name : '';
-    final milliseconds = (time ?? thread.creationContext.timeUs) ~/ 1000;
+    final milliseconds = time ~/ 1000;
     final minutes = milliseconds ~/ 60000;
     final seconds = ((milliseconds % 60000) / 1000).toStringAsFixed(3).padLeft(6, '0');
-    return '${time == null ? '${L10n.translate(context, 'Location unavailable')} · ' : ''}'
-        '${label.isEmpty ? '' : '$label · '}$minutes:$seconds';
+    return '${label.isEmpty ? '' : '$label · '}$minutes:$seconds';
   }
 
   void _showAllLocalComments() {
@@ -83467,7 +83464,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     onOpen: (thread) => _comments!.openThread(thread.id),
     onLocate: (thread) {
       final time = _commentCurrentTime(thread);
-      if (time == null) { _showSmallNotice('Location unavailable'); return; }
       _timelineController.revealComment(time / 1000, _commentCurrentRow(thread));
       _comments!.openThread(thread.id);
       if (!dark) _comments!.showList();

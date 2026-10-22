@@ -35,6 +35,22 @@ class CommentClipGeometry {
       ? microseconds.toDouble()
       : microseconds * midiSourceTempo! / 60000000;
 
+  /// A copy can replace its source during an AI edit. Retain source ownership
+  /// so existing comments can follow it if the original is removed.
+  ProjectCommentClipSource copiedSource() => ProjectCommentClipSource(
+    anchorId: const Uuid().v4(),
+    isMidi: midiSourceTempo != null,
+    ancestors: [
+      ...?_source?.ancestors,
+      ProjectCommentSourceSpan(
+        anchorId: anchorId,
+        start: _sourcePosition(sourceStartUs),
+        end: _sourcePosition(sourceEndUs),
+        endInclusive: true,
+      ),
+    ],
+  );
+
   /// Rotate comment identities on both children without changing music clip IDs.
   /// New comments can then distinguish extended/overlapping children; inherited
   /// comments keep their original identity and exact source-span ownership.
@@ -128,16 +144,40 @@ class CommentClipGeometry {
   Iterable<CommentClipGeometry> clips,
 ) {
   ({int index, int timeUs})? result;
+  var direct = false;
+  var matches = 0;
   var index = 0;
   for (final clip in clips) {
     final time = clip.resolve(anchor);
     if (time != null) {
-      if (result != null) return null;
-      result = (index: index, timeUs: time);
+      final matchesDirectly = clip.anchorId == anchor.clipRef;
+      if (matchesDirectly && !direct) {
+        matches = 0;
+        direct = true;
+      }
+      if (!direct || matchesDirectly) {
+        matches++;
+        result = (index: index, timeUs: time);
+      }
     }
     index++;
   }
-  return result;
+  return matches == 1 ? result : null;
+}
+
+/// Navigation always retains the original saved position as a last resort.
+/// This fallback does not authorize edits against an unresolved clip.
+int commentNavigationTime(ProjectCommentThread thread,
+    Iterable<CommentClipGeometry> clips, {required bool canResolve}) {
+  if (canResolve) {
+    final anchor = thread.anchor;
+    if (anchor is TimelineCommentAnchor) return anchor.timeUs;
+    if (anchor is ClipCommentAnchor) {
+      final resolved = resolveCommentClipAnchor(anchor, clips);
+      if (resolved != null) return resolved.timeUs;
+    }
+  }
+  return thread.creationContext.timeUs;
 }
 
 /// Preserve valid logical IDs. Legacy missing/duplicate IDs resolve identically

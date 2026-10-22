@@ -5,7 +5,53 @@ import 'package:mixroom/helpers/project_comment_anchor_resolver.dart';
 import 'package:mixroom/models/project_comments.dart';
 import 'package:mixroom/models/project_comment_clip_source.dart';
 
+import 'support/project_comments_fixture.dart';
+
 void main() {
+  test('navigation keeps saved time for missing, trimmed and foreign anchors', () {
+    final raw = commentThreadJson();
+    raw['anchor'] = ClipCommentAnchor.audio(
+      clipRef: 'bass', sourceTimeUs: 5000000).toJson();
+    (raw['creationContext'] as Map)['clipRef'] = 'bass';
+    final thread = ProjectCommentThread.fromJson(raw);
+    const clip = CommentClipGeometry(clipRef: 'bass', laneRef: 'lane-1',
+      startUs: 10000000, durationUs: 8000000,
+      sourceStartUs: 1500000, sourceEndUs: 9500000);
+    expect(commentNavigationTime(thread, [clip], canResolve: true), 13500000);
+    expect(commentNavigationTime(thread, [], canResolve: true), 4500000);
+    expect(commentNavigationTime(thread, [clip], canResolve: false), 4500000);
+    const trimmed = CommentClipGeometry(clipRef: 'bass', laneRef: 'lane-1',
+      startUs: 10000000, durationUs: 500000,
+      sourceStartUs: 1500000, sourceEndUs: 2000000);
+    expect(commentNavigationTime(thread, [trimmed], canResolve: true), 4500000);
+    expect(commentNavigationTime(commentThread(), [], canResolve: true), 4500000);
+  });
+
+  test('AI copy then delete retains split ancestry through save and reopen', () {
+    const original = CommentClipGeometry(clipRef: 'bass', laneRef: 'lane-1',
+      startUs: 2500000, durationUs: 10000000,
+      sourceStartUs: 0, sourceEndUs: 10000000);
+    final oldAnchor = original.anchorAt(7500000) as ClipCommentAnchor;
+    final split = original.splitSources(2000000);
+    final child = CommentClipGeometry(clipRef: 'child', laneRef: 'lane-1',
+      startUs: 4500000, durationUs: 8000000,
+      sourceStartUs: 2000000, sourceEndUs: 10000000, commentSource: split.right);
+    final recentAnchor = child.anchorAt(7500000) as ClipCommentAnchor;
+    final copy = CommentClipGeometry(clipRef: 'replacement', laneRef: 'lane-2',
+      startUs: 12000000, durationUs: 8000000,
+      sourceStartUs: 2000000, sourceEndUs: 10000000,
+      commentSource: ProjectCommentClipSource.tryParse(
+        jsonDecode(jsonEncode(child.copiedSource().toJson()))));
+    expect(resolveCommentClipAnchor(recentAnchor, [copy, child]),
+      (index: 1, timeUs: 7500000));
+    for (final anchor in [oldAnchor, recentAnchor]) {
+      expect(resolveCommentClipAnchor(anchor, [copy]),
+        (index: 0, timeUs: 15000000));
+    }
+    // Two inherited destinations remain ambiguous, never edit an arbitrary copy.
+    expect(resolveCommentClipAnchor(oldAnchor, [child, copy]), isNull);
+  });
+
   test('cloud legacy identities survive cache UUIDs, ordering and transcoding', () {
     final source = <dynamic>[
       {'fileName': '音源.wav', 'rowId': 1, 'offset': 2, 'facts': {'b': 2, 'a': 1}},

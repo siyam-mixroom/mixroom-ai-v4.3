@@ -457,7 +457,7 @@ void main() {
     await tester.ensureVisible(find.text('Ask again'));
     await tester.tap(find.text('Ask again'));
     await wait(tester, () => accepted.length == 3);
-    expect(find.text('Location unavailable · Drums · 0:04.500'), findsOneWidget);
+    expect(find.text('Drums · 0:04.500'), findsOneWidget);
     expect(requests.last['current_context']['target']['kind'], 'unavailable');
     expect(requests.last['source']['creation_context']['timeUs'], 4500000);
     await tester.pumpWidget(const SizedBox.shrink());

@@ -1988,7 +1988,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   bool _timelineModifierTrackpadNavigationActive = false;
   double? _timelineModifierTrackpadNavigationVerticalOffset;
   _TimelineTrackpadPanAxis? _timelineTrackpadPanAxis;
-  bool _automationGraphTrackpadScaling = false;
+  bool _surfaceTrackpadScaling = false;
   PointerPanZoomUpdateEvent? _lastTimelinePointerPanZoomUpdateEvent;
   Timer? _timelineTrackpadHorizontalInertiaTimer;
   Timer? _waveformDetailViewportTimer;
@@ -13266,9 +13266,18 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     );
   }
 
-  Widget _buildAutomationGraph(Widget lane, {bool showPlayhead = true}) {
+  Widget _buildAutomationGraph(Widget lane, {bool showPlayhead = true}) =>
+      _withTimelineTrackpadNavigation(Stack(children: [
+        lane,
+        if (showPlayhead) _buildAutomationPlayhead(_getPlayheadPx(context)),
+      ]));
+
+  Widget _withTimelineTrackpadNavigation(Widget child, {
+    double timelineInset = 0,
+    HitTestBehavior behavior = HitTestBehavior.opaque,
+  }) {
     return Listener(
-      behavior: HitTestBehavior.opaque,
+      behavior: behavior,
       onPointerSignal: (event) {
         widget.comments?.dismissDraft();
         if (!_handleTimelineNavigationPointerSignal(event)) {
@@ -13278,7 +13287,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
       // Handle trackpad scale directly so a scale recognizer cannot consume
       // the vertical pans intended for the surrounding timeline scroll view.
       onPointerPanZoomStart: (event) {
-        _automationGraphTrackpadScaling = false;
+        _surfaceTrackpadScaling = false;
         _initialPixelsPerMs = _pixelsPerMs;
         _initialScrollMs = _scrollOffsetMs;
         _tutorialPanStartPixelsPerMs = _pixelsPerMs;
@@ -13288,31 +13297,29 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
         _onTimelinePointerPanZoomStart(event);
       },
       onPointerPanZoomUpdate: (event) {
-        if (event.scale != 1.0) _automationGraphTrackpadScaling = true;
-        if (_automationGraphTrackpadScaling) {
+        if (event.scale != 1.0) _surfaceTrackpadScaling = true;
+        if (_surfaceTrackpadScaling) {
           _handlePanZoomUpdate(
             ScaleUpdateDetails(
               scale: event.scale,
-              localFocalPoint: event.localPosition,
+              localFocalPoint: event.localPosition - Offset(timelineInset, 0),
               focalPoint: event.position,
             ),
           );
         } else {
-          _onTimelinePointerPanZoomUpdate(event);
+          if (_handleTimelineNavigationPointerPanZoomUpdate(event,
+              focalPointPx: event.localPosition.dx - timelineInset)) {
+            _restoreTimelineModifierTrackpadNavigationVerticalOffset();
+          }
         }
       },
       onPointerPanZoomEnd: (event) {
-        _automationGraphTrackpadScaling = false;
+        _surfaceTrackpadScaling = false;
         _initialPixelsPerMs = null;
         _initialScrollMs = null;
         _onTimelinePointerPanZoomEnd(event);
       },
-      child: Stack(
-        children: [
-          lane,
-          if (showPlayhead) _buildAutomationPlayhead(_getPlayheadPx(context)),
-        ],
-      ),
+      child: child,
     );
   }
 
@@ -20085,20 +20092,31 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
         author: author, draft: draft));
     }
     for (final thread in comments.threads) {
-      if (!comments.canLocateThread(thread)) continue;
       if (thread.status == ProjectCommentStatus.resolved && thread.id != comments.selectedThreadId) continue;
       final pendingMove = _pendingCommentMoves[thread.id];
       final settledAnchor = identical(pendingMove?.controller, comments)
           ? pendingMove!.anchor : thread.anchor;
-      addPin(thread.id, _movingCommentId == thread.id ?
-          _movingCommentAnchor ?? settledAnchor : settledAnchor,
+      var displayAnchor = _movingCommentId == thread.id
+          ? _movingCommentAnchor ?? settledAnchor : settledAnchor;
+      final geometry = widget.commentGeometry;
+      if (!comments.canLocateThread(thread) ||
+          displayAnchor is ClipCommentAnchor &&
+              (geometry == null || resolveCommentClipAnchor(
+                  displayAnchor, widget.clips.map(geometry)) == null)) {
+        displayAnchor = TimelineCommentAnchor(
+          timeUs: thread.creationContext.timeUs,
+          laneRef: thread.creationContext.toJson()['laneRef'] as String?,
+        );
+      }
+      addPin(thread.id, displayAnchor,
           comments.displayFor(thread.visibleMessages.first));
     }
     if (comments.pendingAnchor != null && comments.draftPinVisible) {
       addPin('draft', comments.pendingAnchor!, {...comments.authorDisplaySnapshot,
         ...?comments.currentAuthorProfile?.call()}, draft: true);
     }
-    return Positioned.fill(child: ProjectCommentsTimelineOverlay(
+    return Positioned.fill(child: _withTimelineTrackpadNavigation(
+      ProjectCommentsTimelineOverlay(
       controller: comments, pins: pins, replyFocus: widget.commentReplyFocus!,
       movingPinId: _movingCommentId,
       onMoveStart: (pin) {
@@ -20136,6 +20154,9 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
       onAskAI: widget.onAskCommentAI,
       location: comments.selectedThread == null ? '' :
           widget.commentLocation?.call(comments.selectedThread!) ?? '',
+      ),
+      timelineInset: _headerWidth,
+      behavior: HitTestBehavior.deferToChild,
     ));
   }
 

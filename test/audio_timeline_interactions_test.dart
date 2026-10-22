@@ -1695,6 +1695,62 @@ void main() {
     }, variant: TargetPlatformVariant({TargetPlatform.android, TargetPlatform.iOS, TargetPlatform.macOS}));
   }
 
+  testWidgets('desktop trackpad pinch over comment hit areas zooms the timeline', (tester) async {
+    _setTestTargetPlatform(TargetPlatform.macOS);
+    addTearDown(() => _setTestTargetPlatform(null));
+    final dir = (await tester.runAsync(() => Directory.systemTemp.createTemp('comment_pinch_')))!;
+    final comments = ProjectCommentsController(directory: dir, authorRef: 'me',
+      authorDisplaySnapshot: const {'displayName': 'Me'}, originalLanguage: 'en', enabled: true);
+    final replyFocus = FocusNode();
+    await tester.runAsync(() async {
+      await comments.load();
+      comments.beginDraft(TimelineCommentAnchor(timeUs: 2000000),
+        ProjectCommentCreationContext(timeUs: 2000000, tempo: 120,
+          meterNumerator: 4, meterDenominator: 4, musicDigest: 'source'));
+      comments.composer.text = 'Pinch over this comment';
+      await comments.post();
+      comments.closeSurface(); comments.selectedThreadId = null;
+    });
+    Widget build() => _buildHarness(clips: [], comments: comments,
+      commentReplyFocus: replyFocus,
+      onMoveClipCommit: (_, __, ___) async => fail('Pinch must not edit music'));
+    await tester.pumpWidget(build());
+    await tester.pumpAndSettle();
+    final pin = find.byKey(ValueKey('comment_pin_${comments.threads.single.id}'));
+    final anchor = comments.threads.single.anchor.toJson();
+    for (final target in ['face', 'edge', 'card']) {
+      if (target == 'card') {
+        comments.openThread(comments.threads.single.id);
+        await tester.pumpWidget(build());
+        await tester.pumpAndSettle();
+      }
+      final rect = tester.getRect(pin);
+      final point = target == 'card'
+          ? tester.getCenter(find.byType(ProjectCommentThreadCard))
+          : target == 'edge' ? rect.topLeft + const Offset(2, 10)
+          : Offset(rect.center.dx, rect.bottom - 15);
+      final dynamic before = _timelineForegroundPainter(tester);
+      final scale = before.pixelsPerMs as double;
+      final gesture = await tester.createGesture(kind: PointerDeviceKind.trackpad);
+      await gesture.panZoomStart(point);
+      await tester.pump();
+      await gesture.panZoomUpdate(point, scale: 1.25);
+      await tester.pump();
+      await gesture.panZoomEnd();
+      await tester.pumpAndSettle();
+      final dynamic after = _timelineForegroundPainter(tester);
+      expect(after.pixelsPerMs, closeTo(scale * 1.25, .000001));
+      expect(comments.threads.single.anchor.toJson(), anchor);
+      expect(comments.isThreadOpen, target == 'card');
+    }
+    expect(tester.takeException(), isNull);
+    await tester.runAsync(comments.flushDrafts);
+    await tester.pumpWidget(const SizedBox.shrink());
+    comments.dispose(); replyFocus.dispose();
+    await tester.runAsync(() => dir.delete(recursive: true));
+    _setTestTargetPlatform(null);
+  });
+
   testWidgets('comment pins follow clip moves while fixed timeline pins stay put', (tester) async {
     _setTestTargetPlatform(defaultTargetPlatform);
     addTearDown(() => _setTestTargetPlatform(null));
@@ -1803,7 +1859,8 @@ void main() {
       comments.composer.text = 'Follow the right source'; await comments.post();
       comments.closeSurface(); comments.selectedThreadId = null;
     });
-    Widget build() => _buildHarness(clips: [left, right], comments: comments,
+    var clips = [left, right];
+    Widget build() => _buildHarness(clips: clips, comments: comments,
       commentReplyFocus: replyFocus, commentGeometry: geometry, canEdit: () => false,
       onMoveClipCommit: (_, __, ___) async => fail('Viewer music mutation'));
     await tester.pumpWidget(build()); await tester.pumpAndSettle();
@@ -1814,6 +1871,11 @@ void main() {
     await tester.pumpWidget(build()); await tester.pumpAndSettle();
     expect(tester.getTopLeft(pin).dx - before.dx, closeTo(100, .1));
     expect(comments.threads.single.creationContext.timeUs, 1500000);
+    clips = [left];
+    await tester.pumpWidget(build()); await tester.pumpAndSettle();
+    expect(pin, findsOneWidget);
+    expect(tester.getTopLeft(pin).dx, closeTo(before.dx, .1),
+      reason: 'A deleted source falls back to the original saved timeline time.');
     expect(tester.takeException(), isNull);
     await tester.runAsync(comments.flushDrafts);
     await tester.pumpWidget(const SizedBox.shrink());

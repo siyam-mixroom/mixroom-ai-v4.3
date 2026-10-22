@@ -456,6 +456,12 @@ class ProjectCommentAvatar extends StatelessWidget {
 // A mouse often drifts a few pixels during pickup. Flutter's normal mouse pan
 // slop is smaller than its long-press slop, so it steals the hold prematurely.
 class _CommentPinPanRecognizer extends PanGestureRecognizer {
+  // Trackpad pan/zoom belongs to the timeline, never to comment dragging.
+  @override
+  void addAllowedPointerPanZoom(PointerPanZoomStartEvent event) {
+    resolvePointer(event.pointer, GestureDisposition.rejected);
+  }
+
   @override
   bool hasSufficientGlobalDistanceToAccept(
     PointerDeviceKind kind,

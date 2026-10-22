@@ -90,6 +90,15 @@ void main() {
         },
       );
     }
+  }
+  for (final size in [
+    const Size(390, 844),
+    const Size(430, 932),
+    const Size(1024, 768),
+    const Size(1194, 834),
+    const Size(1280, 800),
+    const Size(844, 390),
+  ]) {
     testWidgets('iOS launch stays branded during authentication at $size', (
       tester,
     ) async {
@@ -101,7 +110,13 @@ void main() {
         final key = GlobalKey();
         await tester.pumpWidget(
           MaterialApp(
-            home: RepaintBoundary(key: key, child: const MixroomLaunchSplash()),
+            home: RepaintBoundary(
+              key: key,
+              child: const AnimatedSwitcher(
+                duration: Duration(milliseconds: 320),
+                child: MixroomLaunchSplash(),
+              ),
+            ),
           ),
         );
         await tester.pumpAndSettle();
@@ -116,6 +131,8 @@ void main() {
               ? 'ios/Runner/Assets.xcassets/LaunchBackground.imageset/background-ipad.png'
               : kMixroomLaunchSplashAsset,
         );
+        expect(tester.getRect(find.byType(Image)), Offset.zero & size,
+          reason: 'The splash must fill the auth switcher without side borders.');
         if (output != null)
           await _capture(
             tester,
