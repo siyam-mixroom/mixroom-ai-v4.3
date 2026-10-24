@@ -117,14 +117,14 @@ def _matching_decision_response(*, input_tokens: int = 0) -> dict:
             {
                 "answers": [
                     {
-                        "type": "predicate",
+                        "type": "choice",
                         "name": "same_language",
-                        "probability": 0.95,
+                        "choice": True,
                     },
                     {
-                        "type": "predicate",
+                        "type": "choice",
                         "name": "unsupported_has_next_step",
-                        "probability": 0.95,
+                        "choice": True,
                     },
                 ],
                 "usage": {
@@ -2445,8 +2445,8 @@ class ApiResponsesTests(unittest.TestCase):
     def _decision_response(
         self,
         *,
-        same_language: float,
-        unsupported: float | None = None,
+        same_language: bool,
+        unsupported: bool | None = None,
         input_tokens: int = 4,
         status_code: int = 200,
         refuse: bool = False,
@@ -2456,17 +2456,17 @@ class ApiResponsesTests(unittest.TestCase):
         else:
             answers = [
                 {
-                    "type": "predicate",
+                    "type": "choice",
                     "name": "same_language",
-                    "probability": same_language,
+                    "choice": same_language,
                 }
             ]
             if unsupported is not None:
                 answers.append(
                     {
-                        "type": "predicate",
+                        "type": "choice",
                         "name": "unsupported_has_next_step",
-                        "probability": unsupported,
+                        "choice": unsupported,
                     }
                 )
         return {
@@ -2529,7 +2529,7 @@ class ApiResponsesTests(unittest.TestCase):
         result, provider, final_log = self._run_v3_provider_case(
             body,
             [self._v3_provider_plan_payload(draft, response_id="draft")],
-            [self._decision_response(same_language=0.91, input_tokens=9)],
+            [self._decision_response(same_language=True, input_tokens=9)],
         )
         self.assertEqual(result["statusCode"], 200)
         self.assertEqual(json.loads(result["body"])["plan"], draft)
@@ -2575,8 +2575,8 @@ class ApiResponsesTests(unittest.TestCase):
                 ),
             ],
             [
-                self._decision_response(same_language=0.1, input_tokens=4),
-                self._decision_response(same_language=0.93, input_tokens=4),
+                self._decision_response(same_language=False, input_tokens=4),
+                self._decision_response(same_language=True, input_tokens=4),
             ],
         )
         self.assertEqual(result["statusCode"], 200)
@@ -2597,11 +2597,12 @@ class ApiResponsesTests(unittest.TestCase):
         self.assertEqual(final_log["total_tokens"], 47)
         self.assertEqual(self.fake_usage_repo.finalize_calls[-1]["actual_tokens"], 47)
 
-    def test_v3_language_decision_stops_after_two_checks(self) -> None:
+    def test_v3_language_decision_rewrites_twice_then_stops(self) -> None:
         body = self._v3_context_body(original_request="delete the drums")
         draft = self._v3_respond_plan()
         draft["user_message"] = "Deleted the drum track."
-        replacement = "드럼 트랙을 삭제했습니다."
+        first_rewrite = "드럼 트랙을 삭제했습니다."
+        second_rewrite = "드럼 트랙을 지웠습니다."
         result, provider, final_log = self._run_v3_provider_case(
             body,
             [
@@ -2609,22 +2610,65 @@ class ApiResponsesTests(unittest.TestCase):
                 self._v3_reply_check_payload(
                     satisfied=False,
                     outcome="respond",
-                    user_message=replacement,
+                    user_message=first_rewrite,
+                ),
+                self._v3_reply_check_payload(
+                    satisfied=False,
+                    outcome="respond",
+                    user_message=second_rewrite,
                 ),
             ],
             [
-                self._decision_response(same_language=0.05),
-                self._decision_response(same_language=0.1),
+                self._decision_response(same_language=False),
+                self._decision_response(same_language=False),
+                self._decision_response(same_language=False),
             ],
         )
         self.assertEqual(result["statusCode"], 200)
         plan = json.loads(result["body"])["plan"]
-        self.assertEqual(plan["user_message"], replacement)
-        self.assertEqual(len(provider.decision_bodies), 2)
-        self.assertEqual(len(provider.request_bodies), 2)
+        self.assertEqual(plan["user_message"], second_rewrite)
+        self.assertEqual(len(provider.decision_bodies), 3)
+        self.assertEqual(len(provider.request_bodies), 3)
         self.assertFalse(final_log["v3_language_decision_matched"])
         self.assertTrue(final_log["v3_language_translation_attempted"])
-        self.assertEqual(final_log["v3_language_decision_count"], 2)
+        self.assertEqual(final_log["v3_language_translation_count"], 2)
+        self.assertEqual(final_log["v3_language_decision_count"], 3)
+
+    def test_v3_language_decision_accepts_the_second_rewrite(self) -> None:
+        body = self._v3_context_body(original_request="delete the drums")
+        draft = self._v3_respond_plan()
+        draft["user_message"] = "Deleted the drum track."
+        first_rewrite = "드럼 트랙을 삭제했습니다."
+        second_rewrite = "드럼 트랙을 지웠습니다."
+        result, provider, final_log = self._run_v3_provider_case(
+            body,
+            [
+                self._v3_provider_plan_payload(draft, response_id="draft"),
+                self._v3_reply_check_payload(
+                    satisfied=False,
+                    outcome="respond",
+                    user_message=first_rewrite,
+                ),
+                self._v3_reply_check_payload(
+                    satisfied=False,
+                    outcome="respond",
+                    user_message=second_rewrite,
+                ),
+            ],
+            [
+                self._decision_response(same_language=False),
+                self._decision_response(same_language=False),
+                self._decision_response(same_language=True),
+            ],
+        )
+        self.assertEqual(result["statusCode"], 200)
+        plan = json.loads(result["body"])["plan"]
+        self.assertEqual(plan["user_message"], second_rewrite)
+        self.assertEqual(len(provider.decision_bodies), 3)
+        self.assertEqual(len(provider.request_bodies), 3)
+        self.assertTrue(final_log["v3_language_decision_matched"])
+        self.assertEqual(final_log["v3_language_translation_count"], 2)
+        self.assertEqual(final_log["v3_language_decision_count"], 3)
 
     def test_v3_language_decision_failure_keeps_the_planner_reply(self) -> None:
         body = self._v3_context_body(original_request="delete the drums")
@@ -2633,7 +2677,7 @@ class ApiResponsesTests(unittest.TestCase):
         result, provider, final_log = self._run_v3_provider_case(
             body,
             [self._v3_provider_plan_payload(draft, response_id="draft")],
-            [self._decision_response(same_language=0.0, status_code=500)],
+            [self._decision_response(same_language=False, status_code=500)],
         )
         self.assertEqual(result["statusCode"], 200)
         self.assertEqual(json.loads(result["body"])["plan"], draft)
@@ -2659,8 +2703,8 @@ class ApiResponsesTests(unittest.TestCase):
                 ),
             ],
             [
-                self._decision_response(same_language=0.95, unsupported=0.1),
-                self._decision_response(same_language=0.95, unsupported=0.9),
+                self._decision_response(same_language=True, unsupported=False),
+                self._decision_response(same_language=True, unsupported=True),
             ],
         )
         self.assertEqual(result["statusCode"], 200)
@@ -2687,7 +2731,7 @@ class ApiResponsesTests(unittest.TestCase):
                     user_message="See ORIGINAL_REQUEST_VERBATIM for the answer.",
                 ),
             ],
-            [self._decision_response(same_language=0.95, unsupported=0.05)],
+            [self._decision_response(same_language=True, unsupported=False)],
         )
         self.assertEqual(result["statusCode"], 200)
         self.assertEqual(json.loads(result["body"])["plan"], draft)
@@ -2695,6 +2739,141 @@ class ApiResponsesTests(unittest.TestCase):
         self.assertEqual(len(provider.decision_bodies), 1)
         self.assertTrue(final_log["v3_language_translation_attempted"])
         self.assertFalse(final_log["v3_language_decision_matched"])
+        self.assertEqual(
+            final_log["v3_language_translation_failure"],
+            "v3_plan_user_visible_text_unsafe",
+        )
+
+    def test_v3_language_rewrite_keeps_a_normalized_replace_notes_plan(self) -> None:
+        body = self._v3_midi_repair_body()
+        body["original_request"] = "Make the hi-hats louder"
+        body["supported_command_types"] = ["midi.replace_notes"]
+        body["core_context"]["runtime_capabilities"] = [
+            api_responses.v3_server_contract_v2.MIDI_REPLACE_EXPLICIT_LENGTH_CAPABILITY
+        ]
+        draft = {
+            "schema_version": "plan_v3_prototype_2",
+            "outcome": "plan",
+            "user_message": "Die Hi-Hats wurden im Drum-Part angehoben.",
+            "commands": [
+                {
+                    "command_id": "louder-hats",
+                    "type": "midi.replace_notes",
+                    "arguments": {
+                        "clip_id": "drum-clip",
+                        "length_beats": None,
+                        "notes": [
+                            {
+                                "pitch": 42,
+                                "start_beat": 0,
+                                "length_beats": 0.5,
+                                "velocity": 0.9,
+                            }
+                        ],
+                    },
+                }
+            ],
+            "question_options": [],
+        }
+        replacement = "The hi-hats were raised in the drum part."
+        result, provider, final_log = self._run_v3_provider_case(
+            body,
+            [
+                self._v3_provider_plan_payload(draft, response_id="draft"),
+                self._v3_reply_check_payload(
+                    satisfied=False,
+                    outcome="plan",
+                    user_message=replacement,
+                ),
+            ],
+            [
+                self._decision_response(same_language=False),
+                self._decision_response(same_language=True),
+            ],
+        )
+        self.assertEqual(result["statusCode"], 200)
+        plan = json.loads(result["body"])["plan"]
+        self.assertEqual(plan["user_message"], replacement)
+        self.assertEqual(len(plan["commands"]), 1)
+        arguments = plan["commands"][0]["arguments"]
+        self.assertEqual(arguments["clip_id"], "drum-clip")
+        self.assertNotIn("length_beats", arguments)
+        self.assertEqual(arguments["notes"][0]["pitch"], 42)
+        self.assertEqual(len(provider.decision_bodies), 2)
+        self.assertTrue(final_log["v3_language_decision_matched"])
+        self.assertNotIn("v3_language_translation_failure", final_log)
+
+    def test_v3_language_rewrite_failure_logs_the_reply_check_code(self) -> None:
+        body = self._v3_context_body(original_request="Which row should I delete?")
+        draft = self._v3_respond_plan()
+        draft.update(
+            outcome="clarify",
+            user_message="¿Qué fila debo borrar?",
+            question_options=["La batería", "La guitarra"],
+        )
+        result, provider, final_log = self._run_v3_provider_case(
+            body,
+            [
+                self._v3_provider_plan_payload(draft, response_id="draft"),
+                self._v3_reply_check_payload(
+                    satisfied=False,
+                    outcome="clarify",
+                    user_message="Which row should I delete?",
+                    question_options=["The drums", "Other"],
+                ),
+            ],
+            [self._decision_response(same_language=False, input_tokens=4)],
+        )
+        self.assertEqual(result["statusCode"], 200)
+        self.assertEqual(json.loads(result["body"])["plan"], draft)
+        self.assertEqual(len(provider.decision_bodies), 1)
+        self.assertEqual(
+            final_log["v3_language_translation_failure"],
+            "v3_reply_validator_options_invalid",
+        )
+        # Planner 30 + decision 4 + rejected rewrite 9.
+        self.assertEqual(final_log["total_tokens"], 43)
+
+    def test_v3_language_rewrite_with_the_same_words_stops_checking(self) -> None:
+        body = self._v3_context_body(original_request="Make the 하이햇 louder")
+        draft = self._v3_respond_plan()
+        draft["user_message"] = "The hi-hats are louder now."
+        result, provider, final_log = self._run_v3_provider_case(
+            body,
+            [
+                self._v3_provider_plan_payload(draft, response_id="draft"),
+                self._v3_reply_check_payload(
+                    satisfied=True,
+                    outcome="respond",
+                    user_message="The hi-hats are louder now.",
+                ),
+            ],
+            [self._decision_response(same_language=False)],
+        )
+        self.assertEqual(result["statusCode"], 200)
+        self.assertEqual(json.loads(result["body"])["plan"], draft)
+        self.assertEqual(len(provider.request_bodies), 2)
+        self.assertEqual(len(provider.decision_bodies), 1)
+        self.assertTrue(final_log["v3_language_rewrite_unchanged"])
+        self.assertEqual(final_log["v3_language_translation_count"], 1)
+        self.assertNotIn("v3_language_translation_failure", final_log)
+
+    def test_v3_language_rewrite_exception_is_logged(self) -> None:
+        body = self._v3_context_body(original_request="delete the drums")
+        draft = self._v3_respond_plan()
+        draft["user_message"] = "드럼 트랙을 삭제했습니다."
+        result, provider, final_log = self._run_v3_provider_case(
+            body,
+            [
+                self._v3_provider_plan_payload(draft, response_id="draft"),
+                RuntimeError("translator down"),
+            ],
+            [self._decision_response(same_language=False)],
+        )
+        self.assertEqual(result["statusCode"], 200)
+        self.assertEqual(json.loads(result["body"])["plan"], draft)
+        self.assertEqual(final_log["v3_language_translation_failure"], "exception")
+        self.assertEqual(final_log["v3_language_translation_count"], 1)
 
     def test_v3_language_decision_rewrites_clarify_options(self) -> None:
         body = self._v3_context_body(original_request="Which row should I delete?")
@@ -2716,8 +2895,8 @@ class ApiResponsesTests(unittest.TestCase):
                 ),
             ],
             [
-                self._decision_response(same_language=0.1),
-                self._decision_response(same_language=0.92),
+                self._decision_response(same_language=False),
+                self._decision_response(same_language=True),
             ],
         )
         self.assertEqual(result["statusCode"], 200)

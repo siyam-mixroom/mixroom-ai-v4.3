@@ -549,21 +549,26 @@ def _review_timeout_seconds(deadline: float, context: Any) -> int:
 def _translate_v3_reply(
     *,
     plan: Dict[str, Any],
-    contract: Any,
     server_request: Dict[str, Any],
     provider: Any,
     api_key: str,
     request_body: Dict[str, Any],
     timeout_seconds: int,
-) -> tuple[Dict[str, Any] | None, Dict[str, Any] | None]:
-    """Rewrite only the visible words. Return no plan when the rewrite cannot be used."""
+) -> tuple[Dict[str, Any] | None, Dict[str, Any] | None, str | None]:
+    """Rewrite only the visible words of an already validated plan.
+
+    Returns the rewritten plan, the provider payload, and a failure code when
+    the rewrite cannot be used. The validated plan is never parsed again: the
+    first parse normalizes it, so a second strict parse can reject valid commands.
+    """
+    original_request = str(server_request.get("original_request") or "")
     reasoning = request_body.get("reasoning")
     review_request = v3_reply_validator.build_provider_request(
         model=str(request_body.get("model") or _configured_v3_model()),
         reasoning=reasoning if isinstance(reasoning, dict) else {
             "effort": _configured_v3_reasoning_effort()
         },
-        original_request=str(server_request.get("original_request") or ""),
+        original_request=original_request,
         plan=plan,
     )
     review_response = provider.forward_request(
@@ -573,30 +578,41 @@ def _translate_v3_reply(
     )
     review_payload = _decode_provider_payload(review_response.get("body"))
     status_code = int(review_response.get("statusCode") or 500)
-    if not 200 <= status_code < 300 or review_payload is None:
-        return None, review_payload
-    check = v3_reply_validator.parse_provider_payload(review_payload)
+    if not 200 <= status_code < 300:
+        return None, review_payload, f"provider_status_{status_code}"
+    if review_payload is None:
+        return None, None, "provider_payload_missing"
+    try:
+        check = v3_reply_validator.parse_provider_payload(review_payload)
+    except v3_reply_validator.ReplyCheckError as error:
+        return None, review_payload, error.code
     replacement = v3_reply_validator.replacement_plan(plan, check)
-    reviewed = _parse_v3_provider_plan(
-        contract,
-        {
-            "output": [
-                {
-                    "type": "function_call",
-                    "name": "submit_plan_v3",
-                    "arguments": json.dumps(replacement),
-                }
-            ]
-        },
-        server_request,
+    try:
+        v3_server_contract_v2.validate_reply_text(
+            replacement, original_request=original_request
+        )
+    except v3_server_contract_v2.V3ContractError as error:
+        return None, review_payload, error.code
+    return replacement, review_payload, None
+
+
+def _visible_reply(plan: Dict[str, Any]) -> tuple[str, tuple[str, ...]]:
+    options = plan.get("question_options")
+    return (
+        str(plan.get("user_message") or "").strip(),
+        tuple(str(option).strip() for option in options)
+        if isinstance(options, list)
+        else (),
     )
-    return reviewed, review_payload
+
+
+_MAX_LANGUAGE_TRANSLATIONS = 2
+_MAX_LANGUAGE_DECISIONS = _MAX_LANGUAGE_TRANSLATIONS + 1
 
 
 def _review_text_only_v3_reply(
     *,
     plan: Dict[str, Any],
-    contract: Any,
     server_request: Dict[str, Any],
     provider: Any,
     api_key: str,
@@ -605,20 +621,21 @@ def _review_text_only_v3_reply(
     context: Any,
     log_context: Dict[str, Any],
 ) -> tuple[Dict[str, Any], list[Dict[str, Any]]]:
-    """Check the reply language at most twice. Translate once, only after a clear mismatch.
+    """Check the reply, then rewrite and recheck up to two times.
 
     The list contains provider payloads whose tokens still count when the draft is kept.
     """
     usage_payloads: list[Dict[str, Any]] = []
     decision_count = 0
-    translation_attempted = False
+    translation_count = 0
     matched = False
     current = plan
 
     def _finish() -> tuple[Dict[str, Any], list[Dict[str, Any]]]:
         log_context["v3_language_decision_count"] = decision_count
         log_context["v3_language_decision_matched"] = matched
-        log_context["v3_language_translation_attempted"] = translation_attempted
+        log_context["v3_language_translation_attempted"] = translation_count > 0
+        log_context["v3_language_translation_count"] = translation_count
         return current, usage_payloads
 
     if deadline is None or getattr(provider, "forward_decision", None) is None:
@@ -626,7 +643,7 @@ def _review_text_only_v3_reply(
         return _finish()
 
     original_request = str(server_request.get("original_request") or "")
-    for _round in range(2):
+    for _round in range(_MAX_LANGUAGE_DECISIONS):
         try:
             review_timeout_seconds = _review_timeout_seconds(deadline, context)
         except Exception:
@@ -664,15 +681,17 @@ def _review_text_only_v3_reply(
         if verdict["matched"]:
             matched = True
             break
-        if not verdict["needs_translation"] or translation_attempted:
+        if (
+            not verdict["needs_translation"]
+            or translation_count >= _MAX_LANGUAGE_TRANSLATIONS
+        ):
             break
         try:
             review_timeout_seconds = _review_timeout_seconds(deadline, context)
             if review_timeout_seconds <= 0:
                 break
-            translated, translation_payload = _translate_v3_reply(
+            translated, translation_payload, failure_code = _translate_v3_reply(
                 plan=current,
-                contract=contract,
                 server_request=server_request,
                 provider=provider,
                 api_key=api_key,
@@ -680,12 +699,19 @@ def _review_text_only_v3_reply(
                 timeout_seconds=review_timeout_seconds,
             )
         except Exception:
-            translation_attempted = True
+            translation_count += 1
+            log_context["v3_language_translation_failure"] = "exception"
             break
-        translation_attempted = True
+        translation_count += 1
         if isinstance(translation_payload, dict):
             usage_payloads.append(translation_payload)
         if translated is None:
+            log_context["v3_language_translation_failure"] = (
+                failure_code or "rewrite_missing"
+            )
+            break
+        if _visible_reply(translated) == _visible_reply(current):
+            log_context["v3_language_rewrite_unchanged"] = True
             break
         current = translated
     return _finish()
@@ -4697,7 +4723,6 @@ def handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
         try:
             validated_v3_plan, reply_usage_payloads = _review_text_only_v3_reply(
                 plan=validated_v3_plan,
-                contract=v3_server_contract,
                 server_request=v3_server_request,
                 provider=provider,
                 api_key=api_key,

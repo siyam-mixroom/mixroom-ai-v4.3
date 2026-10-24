@@ -64,9 +64,16 @@ class LlmProviderTests(unittest.TestCase):
         def fake_post_json_request(**kwargs):
             self.assertEqual(kwargs["url"], "https://api.openai.com/v1/decisions")
             self.assertEqual(kwargs["body"]["model"], "gpt-6-luna")
+            self.assertEqual(kwargs["body"]["questions"][0]["type"], "choice")
             self.assertEqual(kwargs["body"]["questions"][0]["name"], "same_language")
+            self.assertEqual(
+                kwargs["body"]["questions"][0]["choices"],
+                [{"value": True}, {"value": False}],
+            )
+            self.assertIs(kwargs["body"]["questions"][0]["choices"][0]["value"], True)
+            self.assertIsInstance(kwargs["body"]["input"], list)
             self.assertNotIn("tools", kwargs["body"])
-            return 200, '{"answers":[{"type":"predicate","name":"same_language","probability":0.9}]}'
+            return 200, '{"answers":[{"type":"choice","name":"same_language","choice":true}]}'
 
         with mock.patch.object(
             llm_provider, "_post_json_request", side_effect=fake_post_json_request
@@ -75,12 +82,23 @@ class LlmProviderTests(unittest.TestCase):
                 api_key="sk-test",
                 request_body={
                     "model": "gpt-6-luna",
-                    "input": "USER_PROMPT:\nhi",
+                    "input": [
+                        {
+                            "role": "user",
+                            "content": [
+                                {
+                                    "type": "input_text",
+                                    "text": "USER_PROMPT:\nhi",
+                                }
+                            ],
+                        }
+                    ],
                     "questions": [
                         {
-                            "type": "predicate",
+                            "type": "choice",
                             "name": "same_language",
                             "instructions": "Same language?",
+                            "choices": [{"value": True}, {"value": False}],
                         }
                     ],
                 },
@@ -90,19 +108,54 @@ class LlmProviderTests(unittest.TestCase):
         self.assertEqual(result["statusCode"], 200)
         self.assertIn("same_language", result["body"])
 
+    def test_decision_request_asks_true_or_false(self) -> None:
+        from common.v3_reply_validator import build_decision_request
+
+        request = build_decision_request(
+            model="gpt-6-luna",
+            original_request="borra la bateria",
+            plan={
+                "outcome": "plan",
+                "user_message": "Deleted the drum track.",
+                "question_options": [],
+            },
+        )
+        question = request["questions"][0]
+        self.assertEqual(question["type"], "choice")
+        self.assertEqual(question["choices"], [{"value": True}, {"value": False}])
+        self.assertIs(question["choices"][0]["value"], True)
+        self.assertIs(question["choices"][1]["value"], False)
+        text = request["input"][0]["content"][0]["text"]
+        self.assertIn("borra la bateria", text)
+        self.assertIn("Deleted the drum track.", text)
+        unsupported = build_decision_request(
+            model="gpt-6-luna",
+            original_request="How do I export?",
+            plan={
+                "outcome": "unsupported",
+                "user_message": "That action is not available.",
+                "question_options": [],
+            },
+        )
+        self.assertEqual(
+            [item["name"] for item in unsupported["questions"]],
+            ["same_language", "unsupported_has_next_step"],
+        )
+        self.assertTrue(all(item["type"] == "choice" for item in unsupported["questions"]))
+
     def test_language_decision_boundaries_do_not_conflict(self) -> None:
         from common.v3_reply_validator import interpret_decision
 
-        def verdict(probability, *, unsupported=None, require_next_step=False):
+        def verdict(choice, *, unsupported=None, require_next_step=False):
             answers = [
-                {"type": "predicate", "name": "same_language", "probability": probability}
+                {"type": "choice", "name": "same_language", "choice": choice}
             ]
             if unsupported is not None:
                 answers.append(
                     {
-                        "type": "predicate",
+                        "type": "choice",
                         "name": "unsupported_has_next_step",
-                        "probability": unsupported,
+                        "choice": unsupported,
                     }
                 )
             return interpret_decision(
@@ -111,32 +164,28 @@ class LlmProviderTests(unittest.TestCase):
             )
 
         self.assertEqual(
-            verdict(0.8),
+            verdict(True),
             {"failed": False, "matched": True, "needs_translation": False},
         )
         self.assertEqual(
-            verdict(0.2),
+            verdict(False),
             {"failed": False, "matched": False, "needs_translation": True},
         )
         self.assertEqual(
-            verdict(0.5),
-            {"failed": False, "matched": False, "needs_translation": False},
-        )
-        self.assertEqual(
-            verdict(float("nan")),
+            verdict("true"),
             {"failed": True, "matched": False, "needs_translation": False},
         )
         self.assertEqual(
-            verdict(1.0, unsupported=0.62, require_next_step=True),
-            {"failed": False, "matched": False, "needs_translation": False},
-        )
-        self.assertEqual(
-            verdict(0.1, unsupported=0.95, require_next_step=True),
+            verdict(True, unsupported=False, require_next_step=True),
             {"failed": False, "matched": False, "needs_translation": True},
         )
-        both_high = verdict(0.8, unsupported=0.8, require_next_step=True)
-        self.assertTrue(both_high["matched"])
-        self.assertFalse(both_high["needs_translation"])
+        self.assertEqual(
+            verdict(False, unsupported=True, require_next_step=True),
+            {"failed": False, "matched": False, "needs_translation": True},
+        )
+        both_yes = verdict(True, unsupported=True, require_next_step=True)
+        self.assertTrue(both_yes["matched"])
+        self.assertFalse(both_yes["needs_translation"])
 
     def test_openai_request_builder_passes_conversation_id(self) -> None:
         request = {

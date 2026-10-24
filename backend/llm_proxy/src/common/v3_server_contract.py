@@ -1988,6 +1988,11 @@ def _validate_user_visible_text(
             "Provider completion text repeats the original request.",
         )
 
+
+def validate_reply_text(plan: Mapping[str, Any], *, original_request: str) -> None:
+    """Check only the visible words of a plan that already passed validation."""
+    _validate_user_visible_text(plan, original_request=original_request)
+
 def _validate_json_schema(value: Any, schema: Mapping[str, Any], path: str = "$", *, quiet: bool = False) -> None:
     def fail(message: str) -> None:
         raise _contract_error("v3_plan_schema_invalid", message if not quiet else "schema mismatch")

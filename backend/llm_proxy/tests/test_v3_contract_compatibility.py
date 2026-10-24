@@ -394,9 +394,9 @@ class _Provider:
                 {
                     "answers": [
                         {
-                            "type": "predicate",
+                            "type": "choice",
                             "name": "same_language",
-                            "probability": 0.95,
+                            "choice": True,
                         }
                     ],
                     "usage": {

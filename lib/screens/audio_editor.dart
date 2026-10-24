@@ -1,4 +1,5 @@
 import 'package:mixroom/ai/ai_chat_connection.dart';
+import 'package:mixroom/ai/chat_wait_label.dart';
 import 'package:mixroom/widgets/ai_chat_request_feedback.dart';
 import 'package:mixroom/helpers/editor_text_entry.dart';
 import 'package:mixroom/widgets/project_settings_menu.dart';
@@ -7689,6 +7690,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   bool _chatWaitingForResponse = false;
   bool _chatResponseSlow = false;
   bool _chatKeepWaiting = false;
+  bool _chatWaitWorking = false;
+  Timer? _chatWaitWorkingTimer;
   String? _activeChatPrompt;
   String? _activeChatDisplayText;
   String? _activeChatRetryContext;
@@ -15672,6 +15675,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     _tempoPickerController.dispose();
     _chatTextController.removeListener(_handleChatTextChanged);
     _chatFocusNode.removeListener(_handleChatFocusChanged);
+    _chatWaitWorkingTimer?.cancel();
     _chatTextController.dispose();
     _chatFocusNode.dispose();
     _audioStartupRetryFocusNode.dispose();
@@ -72514,15 +72518,22 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
   int _beginChatFlow() {
     final flowId = ++_chatFlowSequence;
+    _chatWaitWorkingTimer?.cancel();
+    _chatWaitWorking = false;
     if (mounted) {
       setState(() {
         _activeChatFlowId = flowId;
         _isThinking = true;
+        _chatWaitWorking = false;
       });
     } else {
       _activeChatFlowId = flowId;
       _isThinking = true;
     }
+    _chatWaitWorkingTimer = Timer(kChatWaitWorkingAfter, () {
+      if (!mounted || !_isChatFlowActive(flowId)) return;
+      setState(() => _chatWaitWorking = true);
+    });
     if (!_chatScrollHintEnabled) {
       _scrollChatToLatest();
     }
@@ -72574,6 +72585,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   void _endChatFlow(int flowId) {
     if (_activeChatFlowId != flowId) return;
+    _chatWaitWorkingTimer?.cancel();
+    _chatWaitWorkingTimer = null;
     _chatWaitingForResponse = false;
     _chatResponseSlow = false;
     _chatKeepWaiting = false;
@@ -72582,16 +72595,20 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       setState(() {
         _activeChatFlowId = null;
         _isThinking = false;
+        _chatWaitWorking = false;
       });
       _scrollChatToLatest();
     } else {
       _activeChatFlowId = null;
       _isThinking = false;
+      _chatWaitWorking = false;
     }
   }
 
   void _stopActiveChatFlow() {
     if (_activeChatFlowId == null) return;
+    _chatWaitWorkingTimer?.cancel();
+    _chatWaitWorkingTimer = null;
     _chatWaitingForResponse = false;
     _chatResponseSlow = false;
     _chatKeepWaiting = false;
@@ -72605,11 +72622,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       setState(() {
         _activeChatFlowId = null;
         _isThinking = false;
+        _chatWaitWorking = false;
         _chatInputActive = false;
       });
     } else {
       _activeChatFlowId = null;
       _isThinking = false;
+      _chatWaitWorking = false;
       _chatInputActive = false;
     }
   }
@@ -78767,7 +78786,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           }),
           onStop: _stopActiveChatFlow,
         )
-      : const _ChatThinkingBubble();
+      : _ChatThinkingBubble(working: _chatWaitWorking);
 
   void _showCopiedChatMessageFeedback(String messageId) {
     _copiedChatMessageTimer?.cancel();
@@ -83757,6 +83776,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       expanded: chatBarExpanded,
       hasText: _chatHasText,
       isThinking: _isThinking,
+      waitWorking: _chatWaitWorking,
       controller: _chatTextController,
       focusNode: _chatFocusNode,
       readOnly: !_canMutateProject || _dawTutorialChatPromptLocked,
@@ -92162,9 +92182,13 @@ class DotsLoader extends StatefulWidget {
 }
 
 class _InlineThinkingLabel extends StatefulWidget {
-  const _InlineThinkingLabel({required this.textStyle});
+  const _InlineThinkingLabel({
+    required this.textStyle,
+    required this.working,
+  });
 
   final TextStyle textStyle;
+  final bool working;
 
   @override
   State<_InlineThinkingLabel> createState() => _InlineThinkingLabelState();
@@ -92217,7 +92241,12 @@ class _InlineThinkingLabelState extends State<_InlineThinkingLabel>
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(
-              'Thinking',
+              L10n.translate(
+                context,
+                widget.working
+                    ? kChatWaitWorkingLabel
+                    : kChatWaitThinkingLabel,
+              ),
               style: widget.textStyle,
               overflow: TextOverflow.ellipsis,
             ),
@@ -92235,7 +92264,9 @@ class _InlineThinkingLabelState extends State<_InlineThinkingLabel>
 }
 
 class _ChatThinkingBubble extends StatefulWidget {
-  const _ChatThinkingBubble();
+  const _ChatThinkingBubble({required this.working});
+
+  final bool working;
 
   @override
   State<_ChatThinkingBubble> createState() => _ChatThinkingBubbleState();
@@ -92292,7 +92323,12 @@ class _ChatThinkingBubbleState extends State<_ChatThinkingBubble>
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  'Thinking',
+                  L10n.translate(
+                    context,
+                    widget.working
+                        ? kChatWaitWorkingLabel
+                        : kChatWaitThinkingLabel,
+                  ),
                   style: TextStyle(
                     fontFamily: 'Pretendard',
                     fontSize: 15,
@@ -99738,6 +99774,7 @@ class _ChatBar extends StatelessWidget {
   final bool expanded;
   final bool hasText;
   final bool isThinking;
+  final bool waitWorking;
   final TextEditingController controller;
   final FocusNode focusNode;
   final bool readOnly;
@@ -99756,6 +99793,7 @@ class _ChatBar extends StatelessWidget {
     required this.expanded,
     required this.hasText,
     required this.isThinking,
+    required this.waitWorking,
     required this.controller,
     required this.focusNode,
     this.readOnly = false,
@@ -99950,7 +99988,14 @@ class _ChatBar extends StatelessWidget {
                                   style: textStyle,
                                   cursorColor: Colors.white,
                                   decoration: InputDecoration(
-                                    hintText: isThinking ? 'Thinking...' : typeHint,
+                                    hintText: isThinking
+                                        ? L10n.translate(
+                                            context,
+                                            waitWorking
+                                                ? kChatWaitWorkingLabel
+                                                : kChatWaitThinkingLabel,
+                                          )
+                                        : typeHint,
                                     hintStyle: textStyle.copyWith(
                                       color: const Color(0xB8F4F4F4),
                                     ),
@@ -99989,7 +100034,10 @@ class _ChatBar extends StatelessWidget {
                                     child: Align(
                                       alignment: Alignment.centerLeft,
                                       child: isThinking
-                                          ? const _InlineThinkingLabel(textStyle: textStyle)
+                                          ? _InlineThinkingLabel(
+                                              textStyle: textStyle,
+                                              working: waitWorking,
+                                            )
                                           : Text(typeHint, style: textStyle,
                                               overflow: TextOverflow.ellipsis),
                                     ),

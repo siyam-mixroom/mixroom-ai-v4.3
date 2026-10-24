@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import copy
 import json
-import math
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -24,8 +23,7 @@ _CHECK_OUTCOMES = frozenset({"plan", "respond", "clarify", "unsupported"})
 _FORBIDDEN_OPTIONS = frozenset({"cancel", "something else", "other"})
 SAME_LANGUAGE_QUESTION = "same_language"
 UNSUPPORTED_NEXT_STEP_QUESTION = "unsupported_has_next_step"
-LANGUAGE_MATCH_PROBABILITY = 0.8
-LANGUAGE_MISMATCH_PROBABILITY = 0.2
+_TRUE_FALSE_CHOICES = ({"value": True}, {"value": False})
 
 
 class ReplyCheckError(ValueError):
@@ -128,6 +126,15 @@ def parse_provider_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def _choice_question(name: str, instructions: str) -> dict[str, Any]:
+    return {
+        "type": "choice",
+        "name": name,
+        "instructions": instructions,
+        "choices": [dict(choice) for choice in _TRUE_FALSE_CHOICES],
+    }
+
+
 def build_decision_request(
     *,
     model: str,
@@ -137,46 +144,53 @@ def build_decision_request(
     """Ask whether the visible reply matches the user prompt.
 
     The decision model only classifies. It does not receive commands or project context.
+    Each question is a true/false choice, not a probability.
     """
     visible = {
         "user_message": plan.get("user_message") or "",
         "question_options": plan.get("question_options") or [],
     }
+    evidence = (
+        "USER_PROMPT:\n"
+        f"{original_request}\n\n"
+        "CUSTOMER_REPLY_JSON:\n"
+        + json.dumps(
+            visible,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+    )
     questions = [
-        {
-            "type": "predicate",
-            "name": SAME_LANGUAGE_QUESTION,
-            "instructions": (
-                "The customer-facing reply is in the same language as the user prompt. "
+        _choice_question(
+            SAME_LANGUAGE_QUESTION,
+            (
+                "Does the customer-facing reply use the same language as the user prompt? "
                 "If the prompt is too short to show a language, English is the required language. "
-                "Ignore product names and music terms."
+                "Ignore product names and music terms. "
+                "Choose true only when the language matches. Otherwise choose false."
             ),
-        }
+        )
     ]
     if plan.get("outcome") == "unsupported":
         questions.append(
-            {
-                "type": "predicate",
-                "name": UNSUPPORTED_NEXT_STEP_QUESTION,
-                "instructions": (
-                    "The reply says this chat cannot do the action and gives one short "
-                    "practical next step."
+            _choice_question(
+                UNSUPPORTED_NEXT_STEP_QUESTION,
+                (
+                    "Does the reply say this chat cannot do the action and give one short "
+                    "practical next step? Choose true only when both are present. "
+                    "Otherwise choose false."
                 ),
-            }
+            )
         )
     return {
         "model": model.strip(),
-        "input": (
-            "USER_PROMPT:\n"
-            f"{original_request}\n\n"
-            "CUSTOMER_REPLY_JSON:\n"
-            + json.dumps(
-                visible,
-                ensure_ascii=False,
-                sort_keys=True,
-                separators=(",", ":"),
-            )
-        ),
+        "input": [
+            {
+                "role": "user",
+                "content": [{"type": "input_text", "text": evidence}],
+            }
+        ],
         "questions": questions,
     }
 
@@ -186,10 +200,10 @@ def interpret_decision(
     *,
     require_unsupported_next_step: bool,
 ) -> dict[str, bool]:
-    """Classify one Decisions response.
+    """Read each choice answer as true or false.
 
-    A predicate at or above 0.8 is a match. At or below 0.2 means the reply
-    should be rewritten once. The band between those lines is not a mismatch.
+    The selected choice is the result. A probability list on the same answer
+    is ignored. Any false means the visible reply should be rewritten.
     """
     answers = payload.get("answers")
     if not isinstance(answers, list):
@@ -201,28 +215,23 @@ def interpret_decision(
     required = [SAME_LANGUAGE_QUESTION]
     if require_unsupported_next_step:
         required.append(UNSUPPORTED_NEXT_STEP_QUESTION)
-    probabilities: list[float] = []
+    selected: list[bool] = []
     for name in required:
         answer = by_name.get(name)
         if answer is None or answer.get("type") == "refusal":
             return {"failed": True, "matched": False, "needs_translation": False}
-        if answer.get("type") != "predicate":
+        if answer.get("type") != "choice":
             return {"failed": True, "matched": False, "needs_translation": False}
-        probability = answer.get("probability")
-        if isinstance(probability, bool) or not isinstance(probability, (int, float)):
+        choice = answer.get("choice")
+        if not isinstance(choice, bool):
             return {"failed": True, "matched": False, "needs_translation": False}
-        value = float(probability)
-        if not math.isfinite(value) or value < 0 or value > 1:
-            return {"failed": True, "matched": False, "needs_translation": False}
-        probabilities.append(value)
-    if not probabilities:
+        selected.append(choice)
+    if not selected:
         return {"failed": True, "matched": False, "needs_translation": False}
     return {
         "failed": False,
-        "matched": all(value >= LANGUAGE_MATCH_PROBABILITY for value in probabilities),
-        "needs_translation": any(
-            value <= LANGUAGE_MISMATCH_PROBABILITY for value in probabilities
-        ),
+        "matched": all(selected),
+        "needs_translation": not all(selected),
     }
 
 
