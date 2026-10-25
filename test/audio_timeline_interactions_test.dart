@@ -29,6 +29,7 @@ import 'package:mixroom/helpers/tablet_daw_panel_layout.dart';
 import 'package:mixroom/helpers/timeline_grid_policy.dart';
 import 'package:mixroom/helpers/trackpad_touch_count.dart';
 import 'package:mixroom/helpers/waveform_detail.dart';
+import 'package:mixroom/helpers/waveform_drawing_cache.dart';
 import 'package:mixroom/models/models.dart';
 import 'package:mixroom/screens/audio_timeline_pro.dart';
 import 'package:mixroom/widgets/effects_panel.dart';
@@ -342,6 +343,18 @@ class _TimelinePaintSnapshot {
       bytes.buffer.asUint8List(bytes.offsetInBytes, bytes.lengthInBytes);
 }
 
+class _CountingWaveformDetail extends ChangeNotifier
+    implements WaveformDetailLookup {
+  var reads = 0;
+  double peak = 0.25;
+
+  @override
+  double? peakForSourceRange(String path, double startMs, double endMs) {
+    reads++;
+    return peak;
+  }
+}
+
 Future<_TimelinePaintSnapshot> _renderTimelineForeground(
   WidgetTester tester, {
   double rasterScale = 1.0,
@@ -359,6 +372,12 @@ Future<_TimelinePaintSnapshot> _renderTimelineForeground(
   final canvas = ui.Canvas(recorder);
   canvas.scale(rasterScale);
   painter.paint(canvas, ui.Size(width.toDouble(), height.toDouble()));
+  final playhead = tester.widgetList<CustomPaint>(find.byType(CustomPaint))
+      .map((widget) => widget.painter)
+      .whereType<CustomPainter>()
+      .singleWhere((painter) =>
+          painter.runtimeType.toString() == '_TimelinePlayheadPainter');
+  playhead.paint(canvas, ui.Size(width.toDouble(), height.toDouble()));
   final picture = recorder.endRecording();
   final bytes = await tester.runAsync(() async {
     final image = await picture.toImage(
@@ -664,6 +683,11 @@ Widget _buildHarness({
   bool expandRowsOnTrackSelect = true,
   bool suspendOutsideRowDismiss = false,
   int clipTopologyRevision = -1,
+  int clipVisualRevision = -1,
+  VoidCallback? onReadPeaks,
+  List<double> Function(AudioTrack)? getPeaksOverride,
+  double Function(AudioTrack)? getTimelineDurationOverride,
+  WaveformDetailLookup? waveformDetailLookup,
   int selectedClipIndex = -1,
   List<int> selectedClipIndices = const <int>[],
   bool Function(int clipIndex)? canReplaceSamplerSource,
@@ -755,6 +779,7 @@ Widget _buildHarness({
               trackGroups: trackGroupsOverride ?? const <TrackGroup>[],
               clips: clips,
               clipTopologyRevision: clipTopologyRevision,
+              clipVisualRevision: clipVisualRevision,
               clipOverlapMode: 'off',
               rowGain: rowGain,
               rowPan: rowPan,
@@ -789,14 +814,20 @@ Widget _buildHarness({
               getDurationMs: (clip) =>
                   clip.audioDuration.inMilliseconds.toDouble(),
               getTimelineDurationMs: (clip) =>
-                  clip.trimEnd.inMilliseconds.toDouble() -
-                  clip.trimStart.inMilliseconds.toDouble(),
+                  getTimelineDurationOverride?.call(clip) ??
+                  (clip.trimEnd.inMilliseconds.toDouble() -
+                      clip.trimStart.inMilliseconds.toDouble()),
               getTrimStartMs: (clip) =>
                   clip.trimStart.inMilliseconds.toDouble(),
               getTrimEndMs: (clip) => clip.trimEnd.inMilliseconds.toDouble(),
               getFullDurationMs: (clip) =>
                   clip.audioDuration.inMilliseconds.toDouble(),
-              getPeaks: (_) => List<double>.filled(32, 0.35, growable: false),
+              getPeaks: (clip) {
+                onReadPeaks?.call();
+                return getPeaksOverride?.call(clip) ??
+                    List<double>.filled(32, 0.35, growable: false);
+              },
+              waveformDetailLookup: waveformDetailLookup,
               onWaveformDetailViewportSettled: onWaveformDetailViewportSettled,
               getY: (clip) => clip.y,
               onSelectRow: onSelectRow ?? (_) {},
@@ -951,6 +982,228 @@ Widget _buildHarness({
 }
 
 void main() {
+  testWidgets(
+    'cached waveform pixels track gain trim reverse stretch and source edits',
+    (tester) async {
+      _setTestTargetPlatform(TargetPlatform.macOS);
+      final controller = AudioCanvasTimelineController();
+      try {
+        final clip = await _buildClip(durationMs: 30000);
+        var peaks = List<double>.generate(20000, (i) => (i % 97 + 1) / 98);
+        var stretch = 1.0;
+        Widget harness(int revision) => _buildHarness(
+          clips: [clip],
+          controller: controller,
+          onMoveClipCommit: (_, __, ___) async {},
+          clipVisualRevision: revision,
+          getPeaksOverride: (_) => peaks,
+          getTimelineDurationOverride: (clip) =>
+              (clip.trimEnd - clip.trimStart).inMilliseconds * stretch,
+        );
+        await tester.pumpWidget(harness(0));
+        await tester.pumpAndSettle();
+        controller.panByMs(2600);
+        await tester.pumpAndSettle();
+        final edits = <VoidCallback>[
+          () {},
+          () => clip.gain = 0.25,
+          () => clip.trimStart = const Duration(milliseconds: 503),
+          () => clip.isReversed = true,
+          () => stretch = 1.7,
+          () => peaks = List<double>.filled(20000, 0.8),
+        ];
+        for (var index = 0; index < edits.length; index++) {
+          edits[index]();
+          await tester.pumpWidget(harness(index));
+          await tester.pumpAndSettle();
+          final cached = await _renderTimelineForeground(tester);
+          await tester.pumpWidget(harness(-1));
+          await tester.pumpAndSettle();
+          final direct = await _renderTimelineForeground(tester);
+          expect(cached.rgbaBytes, direct.rgbaBytes, reason: 'edit $index');
+        }
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        controller.dispose();
+        _setTestTargetPlatform(null);
+      }
+    },
+  );
+
+  testWidgets('new waveform detail invalidates pixels without a clip edit', (
+    tester,
+  ) async {
+    _setTestTargetPlatform(TargetPlatform.macOS);
+    final lookup = _CountingWaveformDetail();
+    try {
+      final clip = await _buildClip(durationMs: 30000);
+      final peaks = List<double>.filled(20000, 0.35);
+      await tester.pumpWidget(
+        _buildHarness(
+          clips: [clip],
+          onMoveClipCommit: (_, __, ___) async {},
+          clipVisualRevision: 0,
+          getPeaksOverride: (_) => peaks,
+          waveformDetailLookup: lookup,
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      for (var i = 0; i < 2; i++) {
+        await tester.sendEventToBinding(
+          PointerScrollEvent(
+            position: _desktopClipCenter(tester),
+            scrollDelta: const Offset(0, -600),
+          ),
+        );
+        await tester.pump();
+      }
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await tester.pumpAndSettle();
+      expect(lookup.reads, greaterThan(0));
+      final before = await _renderTimelineForeground(tester);
+      final reads = lookup.reads;
+      lookup.peak = 0.9;
+      lookup.notifyListeners();
+      await tester.pump();
+      final after = await _renderTimelineForeground(tester);
+      expect(lookup.reads, greaterThan(reads));
+      expect(after.rgbaBytes, isNot(before.rgbaBytes));
+      expect(tester.takeException(), isNull);
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      lookup.dispose();
+      _setTestTargetPlatform(null);
+    }
+  });
+
+  for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+    testWidgets('mobile scrolling reuses waveform tiles on $platform', (
+      tester,
+    ) async {
+      _setTestTargetPlatform(platform);
+      final clock = ValueNotifier<Duration>(const Duration(seconds: 5));
+      final controller = AudioCanvasTimelineController();
+      try {
+        final clip = await _buildClip(durationMs: 30000);
+        final peaks = List<double>.generate(20000, (i) => (i % 97 + 1) / 98);
+        Widget harness(int revision) => _buildHarness(
+          clips: [clip],
+          controller: controller,
+          onMoveClipCommit: (_, __, ___) async {},
+          transportClockListenable: clock,
+          clipVisualRevision: revision,
+          getPeaksOverride: (_) => peaks,
+          isPlaying: true,
+        );
+        await tester.pumpWidget(harness(0));
+        await tester.pumpAndSettle();
+        dynamic painter = _timelineForegroundPainter(tester);
+        final initialOffset = painter.scrollOffsetMs as double;
+        final initialPlayhead = painter.playheadPx as double;
+        final cache = painter.waveformDrawingCache as WaveformDrawingCache;
+        for (var frame = 0; frame < 120; frame++) {
+          final before = cache.tilesCreated;
+          clock.value += const Duration(milliseconds: 16);
+          await tester.pump(const Duration(milliseconds: 16));
+          expect(cache.tilesCreated - before, lessThanOrEqualTo(2));
+          painter = _timelineForegroundPainter(tester);
+          expect(painter.playheadPx, initialPlayhead);
+        }
+        expect(painter.scrollOffsetMs, greaterThan(initialOffset));
+        expect(cache.cacheHits, greaterThan(100));
+        expect(cache.tilesCreated, lessThan(20));
+        final fallback = cache.fallbackColumns;
+        clock.value += const Duration(milliseconds: 16);
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(cache.fallbackColumns, fallback);
+
+        // A gain edit invalidates the old pixels on the next frame.
+        final created = cache.tilesCreated;
+        clip.gain = 0.25;
+        await tester.pumpWidget(harness(1));
+        await tester.pump();
+        expect(cache.tilesCreated, greaterThan(created));
+
+        // Memory pressure and reopening must not retain disposed GPU handles.
+        tester.binding.handleMemoryPressure();
+        expect(cache.cachedPixels, 0);
+        clock.value += const Duration(milliseconds: 16);
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(cache.cachedPixels, greaterThan(0));
+        await tester.pumpWidget(const SizedBox.shrink());
+        expect(cache.cachedPixels, 0);
+        expect(tester.takeException(), isNull);
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        clock.dispose();
+        controller.dispose();
+        _setTestTargetPlatform(null);
+      }
+    });
+  }
+
+  testWidgets('moving desktop cursor reuses timeline paint until content changes', (
+    tester,
+  ) async {
+    _setTestTargetPlatform(TargetPlatform.macOS);
+    final clock = ValueNotifier<Duration>(const Duration(milliseconds: 100));
+    final controller = AudioCanvasTimelineController();
+    try {
+      var waveformReads = 0;
+      final clips = [await _buildClip()];
+      Widget harness({int revision = 0, bool recording = false}) => _buildHarness(
+        clips: clips,
+        controller: controller,
+        onMoveClipCommit: (_, __, ___) async {},
+        transportClockListenable: clock,
+        clipVisualRevision: revision,
+        onReadPeaks: () => waveformReads++,
+        isPlaying: true,
+        isRecording: recording,
+        recordingRowIndex: 0,
+        recordingPeaks: const [0.8, 0.9],
+        recordingPeakTimesMs: const [0, 100],
+      );
+      await tester.pumpWidget(harness());
+      await tester.pumpAndSettle();
+      expect(waveformReads, greaterThan(0));
+      final painted = waveformReads;
+      final dynamic before = _timelineForegroundPainter(tester);
+      for (int i = 1; i <= 10; i++) {
+        clock.value = Duration(milliseconds: 100 + i * 16);
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      final dynamic after = _timelineForegroundPainter(tester);
+      expect(after.playheadPx, isNot(before.playheadPx));
+      expect(after.scrollOffsetMs, before.scrollOffsetMs);
+      expect(waveformReads, painted,
+          reason: 'Moving the cursor must not redraw clip waveforms.');
+
+      await tester.pumpWidget(harness(revision: 1));
+      await tester.pumpAndSettle();
+      expect(waveformReads, greaterThan(painted));
+      final changed = waveformReads;
+      controller.panByMs(200);
+      await tester.pumpAndSettle();
+      expect(waveformReads, greaterThan(changed));
+
+      await tester.pumpWidget(harness(revision: 1, recording: true));
+      await tester.pumpAndSettle();
+      final recordingReads = waveformReads;
+      clock.value += const Duration(milliseconds: 16);
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(waveformReads, greaterThan(recordingReads),
+          reason: 'Live recording previews must continue growing.');
+      expect(tester.takeException(), isNull);
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      clock.dispose();
+      controller.dispose();
+      _setTestTargetPlatform(null);
+    }
+  });
+
   for (final platform in [
     TargetPlatform.macOS,
     TargetPlatform.iOS,
@@ -11808,10 +12061,13 @@ void main() {
           await _buildClip(row: 1, rowId: 2, engineClipId: 3),
         ];
         final rows = _namedTrackRows(2);
+        final peaks = List<double>.filled(32, 0.35);
 
         Widget harness({required bool recording, int selectedClip = 0}) {
           return _buildHarness(
             clips: clips,
+            clipVisualRevision: 0,
+            getPeaksOverride: (_) => peaks,
             rowsOverride: rows,
             onMoveClipCommit: (_, __, ___) async {},
             transportClockListenable: clock,

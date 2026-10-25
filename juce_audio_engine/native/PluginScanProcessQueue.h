@@ -58,10 +58,15 @@ public:
             // Check completion even if a preceding candidate used the deadline.
             // Once JUCE reaps the child, do not poll isRunning again: some JUCE
             // versions overwrite the saved exit code when waitpid returns ECHILD.
-            while (!(finished = child.waitForProcessToFinish(20)))
+            // JUCE's timed wait polls every 2 ms. Check directly at a lower
+            // cadence to avoid hundreds of coordinator wakeups per second.
+            while (!(finished = !child.isRunning()))
+            {
                 if (cancelled.load(std::memory_order_relaxed) ||
                     std::chrono::steady_clock::now() >= deadline)
                     break;
+                juce::Thread::sleep(20);
+            }
 
             if (cancelled.load(std::memory_order_relaxed))
                 failure = "Plugin scan cancelled";

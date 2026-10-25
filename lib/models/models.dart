@@ -929,22 +929,61 @@ class MeterFrame {
 
 class MeterBus extends ChangeNotifier {
   final int numRows;
+  final bool Function(MeterBus snapshot)? updateVisualState;
 
   MeterFrame master = MeterFrame.zero;
   late final List<MeterFrame> rows =
       List.filled(numRows, MeterFrame.zero, growable: false);
 
-  MeterBus({required this.numRows});
+  MeterBus({required this.numRows, this.updateVisualState});
+
+  void _publish({bool changed = true}) {
+    // Peak holds can still decay when the native snapshot is unchanged.
+    final visualChanged = updateVisualState?.call(this) ?? false;
+    if (changed || visualChanged) notifyListeners();
+  }
+
+  // Publish the native master + row snapshot atomically to UI listeners.
+  void updateFromPacked(List<double> packed, {int stride = 5}) {
+    if (stride < 5 || packed.length < stride) return;
+    bool changed = false;
+    MeterFrame readFrame(int base, MeterFrame previous) {
+      final next = MeterFrame(
+        peakL: packed[base].clamp(0.0, 1.0),
+        peakR: packed[base + 1].clamp(0.0, 1.0),
+        rmsL: packed[base + 2].clamp(0.0, 1.0),
+        rmsR: packed[base + 3].clamp(0.0, 1.0),
+        clip: packed[base + 4] > 0.5,
+      );
+      if (previous.peakL == next.peakL &&
+          previous.peakR == next.peakR &&
+          previous.rmsL == next.rmsL &&
+          previous.rmsR == next.rmsR &&
+          previous.clip == next.clip) {
+        return previous;
+      }
+      changed = true;
+      return next;
+    }
+
+    master = readFrame(0, master);
+    for (int row = 0; row < rows.length; row++) {
+      final base = stride * (row + 1);
+      if (base + 4 >= packed.length) break;
+      rows[row] = readFrame(base, rows[row]);
+    }
+    _publish(changed: changed);
+  }
 
   void setMaster(MeterFrame v) {
     master = v;
-    notifyListeners();
+    _publish();
   }
 
   void setRow(int row, MeterFrame v) {
     if (row < 0 || row >= rows.length) return;
     rows[row] = v;
-    notifyListeners();
+    _publish();
   }
 
   void zeroAll() {
@@ -952,7 +991,7 @@ class MeterBus extends ChangeNotifier {
     for (int i = 0; i < rows.length; i++) {
       rows[i] = MeterFrame.zero;
     }
-    notifyListeners();
+    _publish();
   }
 
   void decayAll({double mul = 0.85}) {
@@ -978,7 +1017,7 @@ class MeterBus extends ChangeNotifier {
     for (int i = 0; i < rows.length; i++) {
       rows[i] = decay(rows[i]);
     }
-    notifyListeners();
+    _publish();
   }
 
   bool get isAllZero {

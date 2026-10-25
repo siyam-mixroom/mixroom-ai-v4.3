@@ -30,6 +30,37 @@ class DbfsMeterVisuals {
 
   static double ampToUnit(double amp01) => dbfsToUnit(ampToDbfs(amp01));
 
+  static ({double db, DateTime freezeUntil}) advancePeakHold({
+    required double currentDb,
+    required double previousDb,
+    required DateTime lastUpdate,
+    required DateTime freezeUntil,
+    required DateTime now,
+  }) {
+    if (!currentDb.isFinite || currentDb <= -120.0) {
+      return (db: double.negativeInfinity, freezeUntil: now);
+    }
+    if (currentDb >= previousDb || !previousDb.isFinite) {
+      return (
+        db: currentDb,
+        freezeUntil: now.add(const Duration(milliseconds: 900)),
+      );
+    }
+    // Only count time after the hold expires. Use elapsed time so a delayed
+    // UI frame cannot leave the displayed peak behind the meter clock.
+    final decayStart = lastUpdate.isAfter(freezeUntil)
+        ? lastUpdate
+        : freezeUntil;
+    final seconds = math.max(
+      0.0,
+      now.difference(decayStart).inMicroseconds / 1000000.0,
+    );
+    return (
+      db: math.max(currentDb, previousDb - 11.0 * seconds),
+      freezeUntil: freezeUntil,
+    );
+  }
+
   static List<double> gradientStops() {
     return <double>[
       0.0,

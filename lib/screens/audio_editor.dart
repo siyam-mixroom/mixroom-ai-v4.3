@@ -10275,7 +10275,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     }
     if (_meters.rows.length != _rowCount) {
       _meters.dispose();
-      _meters = MeterBus(numRows: _rowCount);
+      _meters = MeterBus(
+        numRows: _rowCount,
+        updateVisualState: _updateMeterPeakHolds,
+      );
     }
     _rowPeakHoldDb.removeWhere(
       (row, _) => row != -1 && (row < 0 || row >= _rowCount),
@@ -11566,7 +11569,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       });
     });
 
-    _meters = MeterBus(numRows: 0);
+    _meters = MeterBus(numRows: 0, updateVisualState: _updateMeterPeakHolds);
     // _startMeterPolling();
 
     _projectAccessPolicy.onInvalidated = _handleProjectAccessInvalidated;
@@ -23075,45 +23078,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         final packed = await JuceAudioEngine.getAllMeterValues();
         if (!_meterPolling || packed.isEmpty) return;
 
-        // expected length: 5 * (1 + kNumRows)
-        final stride = _meterStride;
-
-        // ---- MASTER ----
-        if (packed.length >= stride) {
-          final m0 = 0;
-
-          _meters.setMaster(
-            MeterFrame(
-              peakL: packed[m0 + 0].clamp(0.0, 1.0),
-              peakR: packed[m0 + 1].clamp(0.0, 1.0),
-              rmsL: packed[m0 + 2].clamp(0.0, 1.0),
-              rmsR: packed[m0 + 3].clamp(0.0, 1.0),
-              clip: packed[m0 + 4] > 0.5,
-            ),
-          );
-        }
-
-        // ---- ROWS ----
-        // Use whichever source of truth you already have:
-        // - kNumRows (your constant)
-        // - or _meters.rows.length
-        final rowCount = _rowCount; // or: _meters.rows.length
-
-        for (int row = 0; row < rowCount; row++) {
-          final base = stride * (1 + row);
-          if (base + 4 >= packed.length) break;
-
-          _meters.setRow(
-            row,
-            MeterFrame(
-              peakL: packed[base + 0].clamp(0.0, 1.0),
-              peakR: packed[base + 1].clamp(0.0, 1.0),
-              rmsL: packed[base + 2].clamp(0.0, 1.0),
-              rmsR: packed[base + 3].clamp(0.0, 1.0),
-              clip: packed[base + 4] > 0.5,
-            ),
-          );
-        }
+        _meters.updateFromPacked(packed, stride: _meterStride);
       } catch (_) {
         // ignore transient channel errors
       } finally {
@@ -42188,37 +42153,34 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     return DbfsMeterVisuals.statusColor(peakDb);
   }
 
-  double _heldPeakDbForRow(int row, MeterFrame frame) {
+  bool _updateMeterPeakHolds(MeterBus snapshot) {
     final now = DateTime.now();
-    final currentPeakDb = _ampToDbFs(math.max(frame.peakL, frame.peakR));
-
-    final prevDb = _rowPeakHoldDb[row] ?? currentPeakDb;
-    final lastUpdate = _rowPeakHoldLastUpdate[row] ?? now;
-    final freezeUntil = _rowPeakHoldFreezeUntil[row] ?? now;
-    final dt = (now.difference(lastUpdate).inMicroseconds / 1000000.0).clamp(
-      0.0,
-      0.25,
-    );
-
-    double heldDb = prevDb;
-    if (!currentPeakDb.isFinite || currentPeakDb <= -120.0) {
-      heldDb = double.negativeInfinity;
-      _rowPeakHoldFreezeUntil[row] = now;
-    } else if (currentPeakDb >= prevDb || !prevDb.isFinite) {
-      heldDb = currentPeakDb;
-      _rowPeakHoldFreezeUntil[row] = now.add(const Duration(milliseconds: 900));
-    } else if (now.isAfter(freezeUntil)) {
-      const decayDbPerSec = 11.0;
-      heldDb = math.max(currentPeakDb, prevDb - (decayDbPerSec * dt));
-    }
-    if (heldDb <= -120.0) {
-      heldDb = double.negativeInfinity;
+    var changed = false;
+    void update(int row, MeterFrame frame) {
+      final currentDb = _ampToDbFs(math.max(frame.peakL, frame.peakR));
+      final previousDb = _rowPeakHoldDb[row] ?? currentDb;
+      final next = DbfsMeterVisuals.advancePeakHold(
+        currentDb: currentDb,
+        previousDb: previousDb,
+        lastUpdate: _rowPeakHoldLastUpdate[row] ?? now,
+        freezeUntil: _rowPeakHoldFreezeUntil[row] ?? now,
+        now: now,
+      );
+      changed = changed || next.db != previousDb;
+      _rowPeakHoldDb[row] = next.db;
+      _rowPeakHoldLastUpdate[row] = now;
+      _rowPeakHoldFreezeUntil[row] = next.freezeUntil;
     }
 
-    _rowPeakHoldDb[row] = heldDb;
-    _rowPeakHoldLastUpdate[row] = now;
-    return heldDb;
+    update(-1, snapshot.master);
+    for (var row = 0; row < snapshot.rows.length; row++) {
+      update(row, snapshot.rows[row]);
+    }
+    return changed;
   }
+
+  double _heldPeakDbForRow(int row, MeterFrame frame) =>
+      _rowPeakHoldDb[row] ?? _ampToDbFs(math.max(frame.peakL, frame.peakR));
 
   double _ampToDbFs(double amp01) {
     return DbfsMeterVisuals.ampToDbfs(amp01);

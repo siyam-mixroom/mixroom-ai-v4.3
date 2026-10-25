@@ -44,6 +44,7 @@ import 'package:mixroom/helpers/timeline_bar_navigation.dart';
 import 'package:mixroom/helpers/track_group_reconciler.dart';
 import 'package:mixroom/helpers/track_row_icons.dart';
 import 'package:mixroom/helpers/waveform_detail.dart';
+import 'package:mixroom/helpers/waveform_drawing_cache.dart';
 import 'package:mixroom/helpers/mix_change_highlighter.dart';
 import 'package:mixroom/l10n/l10n.dart';
 import 'package:mixroom/widgets/app_shell_figma.dart';
@@ -1620,7 +1621,8 @@ class _TimelineNameInputDialogState extends State<_TimelineNameInputDialog> {
   }
 }
 
-class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
+class _AudioCanvasTimelineState extends State<AudioCanvasTimeline>
+    with WidgetsBindingObserver {
   bool _allowProjectMutation() => widget.canEdit?.call() != false;
   Widget _readOnlyEditingControl(Widget child) => _allowProjectMutation()
       ? child
@@ -1991,6 +1993,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   bool _surfaceTrackpadScaling = false;
   PointerPanZoomUpdateEvent? _lastTimelinePointerPanZoomUpdateEvent;
   Timer? _timelineTrackpadHorizontalInertiaTimer;
+  final _waveformDrawingCache = WaveformDrawingCache();
   Timer? _waveformDetailViewportTimer;
   String? _pendingWaveformDetailViewportSignature;
   String? _lastWaveformDetailViewportSignature;
@@ -6839,6 +6842,8 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    widget.waveformDetailLookup?.addListener(_waveformDrawingCache.clear);
     _timelineFocusNode = FocusNode(debugLabel: 'Audio timeline');
     TrackpadTouchCount.ensureListening();
     _syncLoopStateFromWidget();
@@ -6900,6 +6905,12 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   @override
   void didUpdateWidget(covariant AudioCanvasTimeline oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.waveformDetailLookup, widget.waveformDetailLookup)) {
+      oldWidget.waveformDetailLookup?.removeListener(_waveformDrawingCache.clear);
+      _waveformDrawingCache.clear();
+      widget.waveformDetailLookup?.addListener(_waveformDrawingCache.clear);
+    }
+
     if (!identical(oldWidget.comments, widget.comments) || widget.comments?.enabled != true) {
       _movingCommentId = null;
       _movingCommentAnchor = null;
@@ -7132,7 +7143,13 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
   }
 
   @override
+  void didHaveMemoryPressure() => _waveformDrawingCache.clear();
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    widget.waveformDetailLookup?.removeListener(_waveformDrawingCache.clear);
+    _waveformDrawingCache.dispose();
     _cancelHeaderHoldTimer();
     _selectionBoxScrollTimer?.cancel();
     _stopClipDragScroll();
@@ -12611,6 +12628,10 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
     required Set<int> rowsHiddenByCollapsedGroups,
     required List<_TimelineVisibleRowLayout> visibleRowLayouts,
   }) {
+    _waveformDrawingCache.beginFrame(
+      widget.clipVisualRevision,
+      pixelsPerMs: _pixelsPerMs,
+    );
     final loopPreviewClipIndex = _clipLoopPreviewClipIndex;
     final loopPreviewActive = loopPreviewClipIndex != null;
     final loopPreviewTransportMs = loopPreviewActive ? transportMs : 0.0;
@@ -12646,7 +12667,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
                   child: ColoredBox(
                     color: _timelineCanvasColor(),
                     child: RepaintBoundary(
-                      child: CustomPaint(
+                      child: _TimelineCanvas(
                         painter: _TimelinePainter(
                           rows: widget.rows,
                           clips: widget.clips,
@@ -12663,6 +12684,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
                           getFullDurationMs: widget.getFullDurationMs,
                           getPeaks: widget.getPeaks,
                           waveformDetailLookup: widget.waveformDetailLookup,
+                          waveformDrawingCache: _waveformDrawingCache,
                           pixelsPerMs: _pixelsPerMs,
                           scrollOffsetMs:
                               _scrollOffsetMs -
@@ -12794,7 +12816,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
                         alignment: Alignment.topLeft,
                         child: ClipRect(
                           child: RepaintBoundary(
-                            child: CustomPaint(
+                            child: _TimelineCanvas(
                               painter: _TimelinePainter(
                                 rows: widget.rows,
                                 clips: widget.clips,
@@ -12812,6 +12834,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline> {
                                 getFullDurationMs: widget.getFullDurationMs,
                                 getPeaks: widget.getPeaks,
                                 waveformDetailLookup: widget.waveformDetailLookup,
+                                waveformDrawingCache: _waveformDrawingCache,
                                 pixelsPerMs: _pixelsPerMs,
                                 scrollOffsetMs: _scrollOffsetMs,
                                 viewportWidth: viewportWidth,
@@ -21452,6 +21475,46 @@ class _SampleDropGhostGridPainter extends CustomPainter {
 }
 
 // === Custom painter for the timeline ===
+// Keep the moving cursor in its own layer so playback can reuse the waveform
+// and grid raster. Recording and loop previews still repaint the content.
+class _TimelineCanvas extends StatelessWidget {
+  const _TimelineCanvas({required this.painter, required this.size});
+
+  final _TimelinePainter painter;
+  final Size size;
+
+  @override
+  Widget build(BuildContext context) => SizedBox.fromSize(
+    size: size,
+    child: Stack(
+      fit: StackFit.expand,
+      children: [
+        RepaintBoundary(child: CustomPaint(painter: painter)),
+        if ((painter.leftVisibleExtensionPx ?? 0.0) <= 0.0)
+          IgnorePointer(
+            child: RepaintBoundary(
+              child: CustomPaint(painter: _TimelinePlayheadPainter(painter)),
+            ),
+          ),
+      ],
+    ),
+  );
+}
+
+class _TimelinePlayheadPainter extends CustomPainter {
+  _TimelinePlayheadPainter(this.timeline);
+
+  final _TimelinePainter timeline;
+
+  @override
+  void paint(Canvas canvas, Size size) => timeline._drawPlayhead(canvas, size);
+
+  @override
+  bool shouldRepaint(_TimelinePlayheadPainter old) =>
+      timeline.playheadPx != old.timeline.playheadPx ||
+      timeline.shouldRepaint(old.timeline);
+}
+
 class _TimelinePainter extends CustomPainter {
   final List<TimelineRow> rows;
   final List<AudioTrack> clips;
@@ -21467,6 +21530,7 @@ class _TimelinePainter extends CustomPainter {
   final double Function(AudioTrack) getFullDurationMs;
   final List<double> Function(AudioTrack) getPeaks;
   final WaveformDetailLookup? waveformDetailLookup;
+  final WaveformDrawingCache waveformDrawingCache;
   final double pixelsPerMs;
   final double scrollOffsetMs;
   final double viewportWidth;
@@ -21551,6 +21615,7 @@ class _TimelinePainter extends CustomPainter {
     required this.getFullDurationMs,
     required this.getPeaks,
     required this.waveformDetailLookup,
+    required this.waveformDrawingCache,
     required this.pixelsPerMs,
     required this.scrollOffsetMs,
     required this.viewportWidth,
@@ -22063,11 +22128,6 @@ class _TimelinePainter extends CustomPainter {
     _drawSelectedClipHandlesOverlay(canvas);
     _drawTimelineAutomationClips(canvas, size);
     _drawCutPreviewLine(canvas);
-
-    // Draw playhead (centered)
-    if (!isMsUnderlayPass) {
-      _drawPlayhead(canvas, size);
-    }
 
     canvas.restore(); // Always restore!
   }
@@ -23368,7 +23428,7 @@ class _TimelinePainter extends CustomPainter {
 
     final dpr =
         PlatformDispatcher.instance.implicitView?.devicePixelRatio ?? 1.0;
-    double snapToDevicePixel(double x) => (x * dpr).roundToDouble() / dpr;
+    double snapToDevicePixel(double x) => (x * dpr + 0.5).floorToDouble() / dpr;
 
     final leftExtension = leftVisibleExtensionPx ?? 0.0;
     final visibleLeft = rect.left
@@ -23384,7 +23444,6 @@ class _TimelinePainter extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeWidth = math.max(1.0 / dpr, 0.5)
       ..isAntiAlias = false;
-    final centerY = rect.top + rect.height / 2;
     final maxAmplitude = rect.height / 2 - 1.5;
     if (maxAmplitude <= 0) return;
 
@@ -23396,7 +23455,6 @@ class _TimelinePainter extends CustomPainter {
     final visibleSourceStartMs = isReversed
         ? (safeFullDurationMs - trimEndMs).clamp(0.0, safeFullDurationMs)
         : trimStartMs.clamp(0.0, safeFullDurationMs);
-    final path = Path();
 
     // Anchor bucketing to clip-local pixel columns to avoid temporal shimmer
     // when the clip scrolls by fractional pixels at zoomed-out scales.
@@ -23404,76 +23462,127 @@ class _TimelinePainter extends CustomPainter {
     final endCol = math.max(startCol + 1, (visibleRight - rect.left).ceil());
     final maxCol = rect.width.ceil();
 
-    for (int col = startCol; col < endCol && col <= maxCol; col++) {
-      final x0 = snapToDevicePixel(rect.left + col);
+    void paintColumns(Canvas target, int first, int end, Offset origin) {
+      final centerY = rect.top + rect.height / 2;
+      final snappedTop = snapToDevicePixel(rect.top);
+      final path = Path();
+      for (int col = first; col < end && col < maxCol; col++) {
+        // Use one clip-local device-pixel grid for cached and direct columns.
+        // Fractional scrolling must not shift bars when a tile warms up.
+        final x0 = snapToDevicePixel(col.toDouble());
 
-      final startSourceMs =
-          visibleSourceStartMs + col.toDouble() * sourceMsPerPixel;
-      final endSourceMs = visibleSourceStartMs + (col + 1.0) * sourceMsPerPixel;
+        final startSourceMs =
+            visibleSourceStartMs + col.toDouble() * sourceMsPerPixel;
+        final endSourceMs =
+            visibleSourceStartMs + (col + 1.0) * sourceMsPerPixel;
 
-      final clampedStartMs = startSourceMs
-          .clamp(0.0, safeFullDurationMs)
-          .toDouble();
-      final clampedEndMs = endSourceMs
-          .clamp(clampedStartMs, safeFullDurationMs)
-          .toDouble();
-
-      int i0 = (clampedStartMs * sourceToPeak).floor().clamp(0, lastPeakIndex);
-      int i1 = (clampedEndMs * sourceToPeak).ceil().clamp(i0 + 1, peaks.length);
-      if (i1 <= i0) {
-        i1 = math.min(peaks.length, i0 + 1);
-      }
-
-      double? detailPeak;
-      final detailLookup = waveformDetailLookup;
-      if (detailLookup != null &&
-          pixelsPerMs >= kWaveformDetailMinimumPixelsPerMs) {
-        final detailStartMs = isReversed
-            ? (trimEndMs - (col + 1.0) * sourceMsPerPixel)
-            : (trimStartMs + col.toDouble() * sourceMsPerPixel);
-        final detailEndMs = isReversed
-            ? (trimEndMs - col.toDouble() * sourceMsPerPixel)
-            : (trimStartMs + (col + 1.0) * sourceMsPerPixel);
-        final clampedDetailStart = detailStartMs
+        final clampedStartMs = startSourceMs
             .clamp(0.0, safeFullDurationMs)
             .toDouble();
-        final clampedDetailEnd = detailEndMs
-            .clamp(clampedDetailStart, safeFullDurationMs)
+        final clampedEndMs = endSourceMs
+            .clamp(clampedStartMs, safeFullDurationMs)
             .toDouble();
-        if (clampedDetailEnd > clampedDetailStart) {
-          detailPeak = detailLookup.peakForSourceRange(
-            sourcePath,
-            clampedDetailStart,
-            clampedDetailEnd,
-          );
-        }
-      }
 
-      var maxAmp = (detailPeak ?? 0.0) * safeGainScale;
-      if (detailPeak == null) {
-        for (int i = i0; i < i1; i++) {
-          final amp = peaks[i].abs() * safeGainScale;
-          if (amp > maxAmp) {
-            maxAmp = amp;
+        int i0 = (clampedStartMs * sourceToPeak).floor().clamp(
+          0,
+          lastPeakIndex,
+        );
+        int i1 = (clampedEndMs * sourceToPeak).ceil().clamp(
+          i0 + 1,
+          peaks.length,
+        );
+        if (i1 <= i0) {
+          i1 = math.min(peaks.length, i0 + 1);
+        }
+
+        double? detailPeak;
+        final detailLookup = waveformDetailLookup;
+        if (detailLookup != null &&
+            pixelsPerMs >= kWaveformDetailMinimumPixelsPerMs) {
+          final detailStartMs = isReversed
+              ? (trimEndMs - (col + 1.0) * sourceMsPerPixel)
+              : (trimStartMs + col.toDouble() * sourceMsPerPixel);
+          final detailEndMs = isReversed
+              ? (trimEndMs - col.toDouble() * sourceMsPerPixel)
+              : (trimStartMs + (col + 1.0) * sourceMsPerPixel);
+          final clampedDetailStart = detailStartMs
+              .clamp(0.0, safeFullDurationMs)
+              .toDouble();
+          final clampedDetailEnd = detailEndMs
+              .clamp(clampedDetailStart, safeFullDurationMs)
+              .toDouble();
+          if (clampedDetailEnd > clampedDetailStart) {
+            detailPeak = detailLookup.peakForSourceRange(
+              sourcePath,
+              clampedDetailStart,
+              clampedDetailEnd,
+            );
           }
         }
-      }
-      if (maxAmp <= 0.0001) continue;
 
-      final barHeight = maxAmp.clamp(0.0, 1.0) * maxAmplitude;
-      final topY = snapToDevicePixel(centerY - barHeight);
-      var bottomY = snapToDevicePixel(centerY + barHeight);
-      if (bottomY <= topY) {
-        // Device-pixel snapping collapsed the bar onto one grid line, and a
-        // zero-length butt-capped stroke paints nothing. Give quiet audio a
-        // single-pixel bar so it reads as a faint line instead of vanishing.
-        bottomY = topY + 1.0 / dpr;
+        var maxAmp = (detailPeak ?? 0.0) * safeGainScale;
+        if (detailPeak == null) {
+          for (int i = i0; i < i1; i++) {
+            final amp = peaks[i].abs() * safeGainScale;
+            if (amp > maxAmp) {
+              maxAmp = amp;
+            }
+          }
+        }
+        if (maxAmp <= 0.0001) continue;
+
+        final barHeight = maxAmp.clamp(0.0, 1.0) * maxAmplitude;
+        final topY = snapToDevicePixel(centerY - barHeight) - snappedTop;
+        var bottomY = snapToDevicePixel(centerY + barHeight) - snappedTop;
+        if (bottomY <= topY) {
+          // Device-pixel snapping collapsed the bar onto one grid line, and a
+          // zero-length butt-capped stroke paints nothing. Give quiet audio a
+          // single-pixel bar so it reads as a faint line instead of vanishing.
+          bottomY = topY + 1.0 / dpr;
+        }
+        path.moveTo(x0, topY);
+        path.lineTo(x0, bottomY);
       }
-      path.moveTo(x0, topY);
-      path.lineTo(x0, bottomY);
+
+      target.save();
+      target.translate(origin.dx, origin.dy);
+      target.drawPath(path, waveformPaint);
+      target.restore();
     }
 
-    canvas.drawPath(path, waveformPaint);
+    if (_clipDataHash < 0) {
+      // Legacy callers without a mutation revision cannot safely retain pixels.
+      paintColumns(
+        canvas,
+        startCol,
+        endCol,
+        Offset(snapToDevicePixel(rect.left), snapToDevicePixel(rect.top)),
+      );
+      return;
+    }
+    waveformDrawingCache.draw(
+      canvas: canvas,
+      geometryKey: (
+        peaks,
+        sourcePath,
+        trimStartMs,
+        trimEndMs,
+        safeFullDurationMs,
+        sourceMsPerPixel,
+        pixelsPerMs,
+        safeGainScale,
+        isReversed,
+        rect.width,
+        rect.height,
+        dpr,
+        waveformPaint.color,
+      ),
+      rect: rect.outerRect,
+      devicePixelRatio: dpr,
+      firstColumn: startCol,
+      endColumn: endCol,
+      paintColumns: paintColumns,
+    );
   }
 
   void _drawMidiPreview(
@@ -23888,7 +23997,8 @@ class _TimelinePainter extends CustomPainter {
         (loopPreviewVisible && transportMs != old.transportMs);
 
     // Only repaint when timeline-visible state actually changes.
-    return playheadPx != old.playheadPx || // playheadMs is not a prop
+    return ((isRecording || old.isRecording) &&
+            playheadPx != old.playheadPx) ||
         loopPreviewChanged ||
         bpm != old.bpm ||
         beatsPerBar != old.beatsPerBar ||
@@ -23897,6 +24007,7 @@ class _TimelinePainter extends CustomPainter {
         pixelsPerMs != old.pixelsPerMs ||
         viewportWidth != old.viewportWidth ||
         rulerHeight != old.rulerHeight ||
+        rowHeight != old.rowHeight ||
         masterAutomationLaneHeight != old.masterAutomationLaneHeight ||
         contentTopInset != old.contentTopInset ||
         clipOverlapMode != old.clipOverlapMode ||
