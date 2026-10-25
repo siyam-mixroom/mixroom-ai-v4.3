@@ -58,6 +58,56 @@ void main() {
       expect(decoded['name'], 'Second Save');
     });
 
+    test('temporary write failure preserves the primary and permits retry',
+        () async {
+      final primary = File('${projectDir.path}/project.json');
+      final original = utf8.encode(
+        '{"name":"Existing checkpoint","tempoBpm":137}\n',
+      );
+      await primary.writeAsBytes(original, flush: true);
+      // An actual directory makes the real temporary-file write fail.
+      final blocker = await Directory('${primary.path}.tmp').create();
+      final recovery = JsonAudioProjectPersistence.recoveryDirectoryFor(
+        projectDir,
+      );
+      final replacement = <String, dynamic>{
+        'name': 'Replacement checkpoint',
+        'tempoBpm': 143,
+      };
+
+      await expectLater(
+        persistence.saveProjectState(
+          projectDir: projectDir,
+          projectState: replacement,
+          mode: AudioProjectSaveMode.checkpoint,
+        ),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(await primary.exists(), isTrue,
+          reason: 'PRO-178: failed temporary write must preserve the primary.');
+      expect(await primary.readAsBytes(), orderedEquals(original));
+      expect(await recovery.exists(), isFalse);
+      expect(await blocker.exists(), isTrue);
+
+      await blocker.delete();
+      await persistence.saveProjectState(
+        projectDir: projectDir,
+        projectState: replacement,
+        mode: AudioProjectSaveMode.checkpoint,
+      );
+      expect(jsonDecode(await primary.readAsString()), replacement);
+      expect(
+        await FileSystemEntity.type('${primary.path}.tmp'),
+        FileSystemEntityType.notFound,
+      );
+      final snapshots = await Directory('${recovery.path}/checkpoint')
+          .list()
+          .where((entity) => entity is File)
+          .cast<File>()
+          .toList();
+      expect(snapshots, hasLength(1));
+      expect(jsonDecode(await snapshots.single.readAsString()), replacement);
+    });
     for (final mode in AudioProjectSaveMode.values) {
       test(
         'a failed temporary write keeps the saved project: ${mode.name}',

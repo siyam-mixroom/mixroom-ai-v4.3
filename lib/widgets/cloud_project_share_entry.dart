@@ -17,6 +17,7 @@ class CloudProjectShareEntry extends StatefulWidget {
   const CloudProjectShareEntry({
     super.key,
     required this.auth,
+    this.initialProject,
     required this.resolve,
     required this.prepare,
     required this.share,
@@ -24,10 +25,16 @@ class CloudProjectShareEntry extends StatefulWidget {
   });
 
   final AuthService auth;
+  final CloudProjectAccessItem? initialProject;
   final Future<CloudProjectAccessItem?> Function(CloudDownloadOperation)
   resolve;
   final Widget Function(ValueChanged<OwnerPublicationResult>) prepare;
-  final Widget Function(CloudProjectAccessItem, bool hasPluginPlaybackLimitations) share;
+  final Widget Function(
+    CloudProjectAccessItem,
+    bool hasPluginPlaybackLimitations,
+    Future<void>? accessReady,
+  )
+  share;
   final bool Function() isEnabled;
 
   @override
@@ -37,6 +44,7 @@ class CloudProjectShareEntry extends StatefulWidget {
 class _ShareEntryState extends State<CloudProjectShareEntry> {
   CloudDownloadOperation? _operation;
   Widget? _panel;
+  final _accessReady = Completer<void>();
   Object? _error;
   late final int _generation;
   late final String? _account;
@@ -53,6 +61,12 @@ class _ShareEntryState extends State<CloudProjectShareEntry> {
     _generation = widget.auth.sessionGeneration;
     _account = widget.auth.signedInUser?.userId;
     widget.auth.addListener(_authChanged);
+    // The panel can render and accept text while destination checks run.
+    // Mutations still wait for those checks and fresh server authorization.
+    unawaited(_accessReady.future.then<void>((_) {}, onError: (Object _) {}));
+    final initial = widget.initialProject;
+    if (initial != null)
+      _panel = widget.share(initial, false, _accessReady.future);
     unawaited(_resolve());
   }
 
@@ -92,13 +106,35 @@ class _ShareEntryState extends State<CloudProjectShareEntry> {
           'Project sharing is temporarily unavailable.',
         );
       }
+      if (!_accessReady.isCompleted) {
+        if (project == null) {
+          _accessReady.completeError(
+            const CloudDownloadException(
+              'CANCELLED',
+              'Project preparation is required.',
+            ),
+          );
+        } else {
+          _accessReady.complete();
+        }
+      }
       setState(() {
+        if (project != null &&
+            widget.initialProject?.projectId == project.projectId &&
+            widget.initialProject?.groupId == project.groupId &&
+            _panel != null)
+          return;
         _panel = project == null
             ? widget.prepare(_prepared)
-            : widget.share(project, false);
+            : widget.share(project, false, null);
       });
     } catch (error) {
-      if (_current) setState(() => _error = error);
+      if (!_accessReady.isCompleted) _accessReady.completeError(error);
+      if (_current)
+        setState(() {
+          _panel = null;
+          _error = error;
+        });
     } finally {
       operation?.dispose();
       if (_operation == operation) _operation = null;
@@ -108,7 +144,14 @@ class _ShareEntryState extends State<CloudProjectShareEntry> {
   void _prepared(OwnerPublicationResult result) {
     if (!_current || !widget.isEnabled() || !result.metadataRecovered) return;
     final project = result.receipt.project;
-    if (project != null) setState(() => _panel = widget.share(project, result.hasPluginPlaybackLimitations));
+    if (project != null)
+      setState(
+        () => _panel = widget.share(
+          project,
+          result.hasPluginPlaybackLimitations,
+          null,
+        ),
+      );
   }
 
   @override

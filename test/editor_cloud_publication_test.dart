@@ -14,6 +14,7 @@ import 'package:mixroom/helpers/authenticated_cloud_download.dart';
 import 'package:mixroom/helpers/cloud_project_asset_fingerprint.dart';
 import 'package:mixroom/helpers/cloud_project_service.dart';
 import 'package:mixroom/helpers/owner_cloud_publication.dart';
+import 'package:mixroom/helpers/editor_exit_publication.dart';
 import 'package:mixroom/helpers/project_compatibility_service.dart';
 import 'package:mixroom/helpers/project_manager.dart';
 import 'package:mixroom/helpers/project_comments_cloud_store.dart';
@@ -315,6 +316,28 @@ void main() {
       } finally { reader.dispose(); comments.close(); }
     });
   }
+
+  test('background exit publishes a saved Editor draft without a live editor or native engine', () async {
+    final json = await ProjectManager.readProjectJson(directory);
+    json['tempoBpm'] = 143;
+    await ProjectManager.writeProjectJson(directory, json);
+    await publishSavedEditorProject(auth: auth, directory: directory, service: service,
+      accountId: auth.signedInUser!.userId, sessionGeneration: auth.sessionGeneration, editor: record);
+    expect(publications, 1);
+    final saved = await ProjectManager.readProjectJson(directory);
+    expect(saved['tempoBpm'], 143);
+    expect(saved['cloudDocumentRevision'], 5);
+    final bundle = ZipDecoder().decodeBytes(uploaded);
+    final shipped = jsonDecode(utf8.decode(bundle.findFile('project.json')!.content)) as Map;
+    expect(shipped['tempoBpm'], 143);
+  });
+
+  test('background exit refuses a changed account before reading or publishing', () async {
+    await publishSavedEditorProject(auth: auth, directory: directory, service: service,
+      accountId: 'different-account', sessionGeneration: auth.sessionGeneration, editor: record);
+    expect(client.requests, isEmpty);
+    expect(publications, 0);
+  });
 
   test('verified newer Editor import retires an uninitialized stale intent', () async {
     await edit();

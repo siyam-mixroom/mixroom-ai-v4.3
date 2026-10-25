@@ -329,7 +329,7 @@ class ProjectCompatibilityService {
   }
 
   static String cloudChangeFingerprint(Map<String, dynamic> project) {
-    final copy = _copyMap(project)
+    final retained = Map<String, dynamic>.of(project)
       ..remove('libraryAccountId')
       ..remove('compatibility')
       ..remove('name')
@@ -370,6 +370,7 @@ class ProjectCompatibilityService {
       ..remove('familyId')
       ..remove('mixKind')
       ..remove('forkedFromProjectId');
+    final copy = _copyMap(retained);
     copy['compatibilityRenderSettings'] = _compatibilityRenderSettings(project);
     copy['cloudChangeUi'] = _cloudChangeUi(project);
     return sha256

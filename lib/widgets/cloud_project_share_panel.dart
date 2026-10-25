@@ -24,6 +24,10 @@ class CloudViewerInvitationAttempt {
   final roleChanges = <String, CloudRoleChangeAttempt>{};
   final linkAttempts = <String, CloudProjectLinkAttempt>{};
   final requestDecisions = <String, CloudRequestDecisionAttempt>{};
+  CloudProjectPeoplePage? cachedPeople;
+  String? cachedAccount;
+  int? cachedGeneration;
+  String? cachedGroup;
   String recipient = '';
   String role = 'viewer';
   String operationId = const Uuid().v4();
@@ -72,9 +76,11 @@ class CloudProjectSharePanel extends StatefulWidget {
     required this.attempt,
     required this.isEnabled,
     this.removalAttempts,
+    this.accessReady,
     this.hasPluginPlaybackLimitations = false,
   });
   final AuthService auth;
+  final Future<void>? accessReady;
   final CloudProjectService service;
   final CloudProjectAccessItem project;
   final CloudViewerInvitationAttempt attempt;
@@ -92,6 +98,7 @@ class _CloudProjectSharePanelState extends State<CloudProjectSharePanel> {
   late final int _generation;
   late final String _account;
   bool _ready = false, _busy = false;
+  late bool _destinationReady;
   bool _closing = false;
   String? _error;
   CloudDownloadOperation? _peopleOperation, _removalOperation;
@@ -125,7 +132,7 @@ class _CloudProjectSharePanelState extends State<CloudProjectSharePanel> {
   }
 
   Future<void> _reviewRequests() async {
-    if (!_currentSession || _removing || !_peopleReady) return;
+    if (!_currentSession || !_destinationReady || _removing || !_peopleReady) return;
     await showDialog<void>(
       context: context,
       barrierColor: Colors.black54,
@@ -147,7 +154,7 @@ class _CloudProjectSharePanelState extends State<CloudProjectSharePanel> {
   }
 
   Future<void> _changeRole(CloudRoleChangeAttempt attempt) async {
-    if (!_currentSession || _removing || _busy || !_peopleReady) return;
+    if (!_currentSession || !_destinationReady || _removing || _busy || !_peopleReady) return;
     final op = CloudDownloadOperation(widget.auth);
     _removalOperation = op;
     attempt.submitted = true;
@@ -196,11 +203,21 @@ class _CloudProjectSharePanelState extends State<CloudProjectSharePanel> {
   @override
   void initState() {
     super.initState();
+    _destinationReady = widget.accessReady == null;
     _generation = widget.auth.sessionGeneration;
     _account = widget.auth.signedInUser?.userId ?? '';
     _confirmedRetry = widget.attempt.result != null;
     _recipient = TextEditingController(text: widget.attempt.recipient);
     _removals = widget.removalAttempts ?? {};
+    final attempt = widget.attempt;
+    final cached = attempt.cachedPeople;
+    if (cached != null && attempt.cachedAccount == _account &&
+        attempt.cachedGeneration == _generation && attempt.cachedGroup == widget.project.groupId) {
+      _owner = cached.owner;
+      _grants.addAll(cached.grants);
+      _peopleCursor = cached.nextCursor;
+      // Cached rows are display-only until the access refresh completes.
+    }
     widget.auth.addListener(_onAuthChanged);
     unawaited(_verify());
     unawaited(_loadPeople());
@@ -209,6 +226,7 @@ class _CloudProjectSharePanelState extends State<CloudProjectSharePanel> {
   void _onAuthChanged() {
     if (widget.auth.sessionGeneration != _generation ||
         widget.auth.signedInUser?.userId != _account) {
+      widget.attempt.cachedPeople = null;
       _removals.clear();
       widget.attempt.roleChanges.clear();
       widget.attempt.requestDecisions.clear();
@@ -248,7 +266,9 @@ class _CloudProjectSharePanelState extends State<CloudProjectSharePanel> {
       _error = null;
     });
     try {
+      await widget.accessReady;
       _check(operation);
+      if (!_destinationReady) setState(() => _destinationReady = true);
       final access = await widget.service.authorizeDownload(
         project: widget.project,
         operation: operation,
@@ -296,6 +316,12 @@ class _CloudProjectSharePanelState extends State<CloudProjectSharePanel> {
       );
       _check(operation);
       if (_peopleOperation != operation) return;
+      if (!loadMore) {
+        widget.attempt.cachedPeople = page;
+        widget.attempt.cachedAccount = _account;
+        widget.attempt.cachedGeneration = _generation;
+        widget.attempt.cachedGroup = widget.project.groupId;
+      }
       setState(() {
         _peopleReady = true;
         _owner = page.owner;
@@ -336,6 +362,7 @@ class _CloudProjectSharePanelState extends State<CloudProjectSharePanel> {
 
   Future<void> _remove(CloudProjectGrant grant) async {
     if (!_currentSession ||
+        !_destinationReady ||
         !_peopleReady ||
         _removing ||
         _busy ||
@@ -468,6 +495,7 @@ class _CloudProjectSharePanelState extends State<CloudProjectSharePanel> {
               _removing ||
               _busy ||
               _peopleLoading ||
+              !_destinationReady ||
               !_peopleReady)
             Tooltip(
               message: L10n.translate(context, rowRole),
@@ -619,7 +647,7 @@ class _CloudProjectSharePanelState extends State<CloudProjectSharePanel> {
         ),
         AccountGlassAction(
           key: const Key('cloud_review_requests'),
-          onPressed: _peopleReady && !_removing && !_peopleLoading
+          onPressed: _destinationReady && _peopleReady && !_removing && !_peopleLoading
               ? _reviewRequests
               : null,
           child: Text(L10n.translate(context, "Review Requests")),
@@ -1033,7 +1061,7 @@ class _CloudProjectSharePanelState extends State<CloudProjectSharePanel> {
       child: TextField(
         key: const ValueKey('cloud_share_recipient'),
         controller: _recipient,
-        enabled: !_busy && !_removing,
+        enabled: (!_busy || !_ready) && !_removing,
         textInputAction: TextInputAction.send,
         style: const TextStyle(
           fontFamily: 'Pretendard',
@@ -1058,7 +1086,7 @@ class _CloudProjectSharePanelState extends State<CloudProjectSharePanel> {
       tooltip: widget.attempt.submitted && result == null
           ? L10n.translate(context, "Retry invitation")
           : L10n.translate(context, "Send invitation"),
-      onPressed: _busy || _removing || result != null ? null : _send,
+      onPressed: !_ready || _busy || _removing || result != null ? null : _send,
       icon: _busy
           ? const SizedBox(
               width: 18,
@@ -1179,31 +1207,18 @@ class _CloudProjectSharePanelState extends State<CloudProjectSharePanel> {
               ),
             ),
             const SizedBox(height: 24),
-            if (!_ready) ...[
-              if (_busy)
-                const Center(
-                  child: SizedBox(
-                    width: 24,
-                    height: 24,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: Colors.white,
-                    ),
-                  ),
-                ),
-              if (!_busy)
-                AccountGlassAction(
-                  onPressed: _verify,
-                  child: Text(L10n.translate(context, "Retry")),
-                ),
-            ] else
-              Container(
-                decoration: BoxDecoration(
-                  color: const Color.fromRGBO(9, 9, 9, 0.2),
-                  borderRadius: BorderRadius.circular(24),
-                ),
-                padding: const EdgeInsets.only(left: 16, right: 16),
-                child: _invitationFields(result),
+            Container(
+              decoration: BoxDecoration(
+                color: const Color.fromRGBO(9, 9, 9, 0.2),
+                borderRadius: BorderRadius.circular(24),
+              ),
+              padding: const EdgeInsets.only(left: 16, right: 16),
+              child: _invitationFields(result),
+            ),
+            if (!_ready && !_busy)
+              AccountGlassAction(
+                onPressed: _verify,
+                child: Text(L10n.translate(context, 'Retry')),
               ),
             if (_error != null)
               Padding(
@@ -1271,6 +1286,7 @@ class _CloudProjectSharePanelState extends State<CloudProjectSharePanel> {
                 project: widget.project,
                 attempts: widget.attempt.linkAttempts,
                 isCurrent: () => _currentSession,
+                enabled: _destinationReady,
               ),
             const SizedBox(height: 20),
             _peopleSection(),

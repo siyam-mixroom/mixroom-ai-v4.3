@@ -185,7 +185,7 @@ void main() {
   test('manual save and back never write a listen-only mix', () {
     final save = _methodBody(
       editor,
-      'Future<void> _saveProject({bool showSnackBar = true, bool propagateFailure = false}) async',
+      'Future<void> _saveProject({bool showSnackBar = true, bool propagateFailure = false, bool localOnly = false, bool forExit = false}) async',
     );
     expect(save, isNot(contains('writeCompatibleProjection')));
     // Dirty listen-only -> ask for a Frozen mix; clean -> just tell the user.
@@ -267,6 +267,7 @@ void main() {
       'Future<void> _presentAiV3Handoff(\n'
       '    Map<String, dynamic> handoff, {\n'
       '    int? chatFlowId,\n'
+      '    ValueChanged<String>? onActionApplied,\n'
       '  }) async',
     );
     final gate = handoff.indexOf('if (_usingCompatibilityAudio)');

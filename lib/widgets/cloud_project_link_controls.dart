@@ -40,7 +40,9 @@ class CloudProjectLinkControls extends StatefulWidget {
     required this.project,
     required this.attempts,
     required this.isCurrent,
+    this.enabled = true,
   });
+  final bool enabled;
   final AuthService auth;
   final CloudProjectService service;
   final CloudProjectAccessItem project;
@@ -81,6 +83,7 @@ class _CloudProjectLinkControlsState extends State<CloudProjectLinkControls> {
   );
   bool get current =>
       mounted &&
+      widget.enabled &&
       widget.isCurrent() &&
       widget.auth.sessionGeneration == generation &&
       widget.auth.signedInUser?.userId == account;
@@ -97,6 +100,12 @@ class _CloudProjectLinkControlsState extends State<CloudProjectLinkControls> {
     generation = widget.auth.sessionGeneration;
     account = widget.auth.signedInUser?.userId ?? '';
     unawaited(load());
+  }
+
+  @override
+  void didUpdateWidget(covariant CloudProjectLinkControls oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!oldWidget.enabled && widget.enabled) unawaited(load());
   }
 
   @override

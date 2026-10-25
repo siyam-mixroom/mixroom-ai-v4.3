@@ -64,6 +64,7 @@ import 'package:mixroom/helpers/project_version_store.dart';
 import 'package:mixroom/helpers/subscription_limits.dart';
 import 'package:mixroom/helpers/track_row_icons.dart';
 import 'package:mixroom/screens/audio_editor.dart';
+import 'package:mixroom/helpers/editor_background_exit.dart';
 import 'package:mixroom/widgets/app_responsive_body.dart';
 import 'package:mixroom/widgets/app_shell_figma.dart';
 import 'package:mixroom/widgets/editor_window_drag_exclusion.dart';
@@ -74,7 +75,7 @@ import 'package:mixroom/widgets/cloud_project_access_panels.dart';
 import 'package:path/path.dart' as p;
 import 'package:provider/provider.dart';
 
-class _NoSwipeMaterialPageRoute<T> extends MaterialPageRoute<T> {
+class _NoSwipeMaterialPageRoute<T> extends EditorBackgroundRoute<T> {
   _NoSwipeMaterialPageRoute({required super.builder});
 
   @override
@@ -967,7 +968,8 @@ class ProjectsScreenState extends State<ProjectsScreen> {
     final result = await showDialog<Object>(context: context, barrierDismissible: false,
       barrierColor: Colors.black.withValues(alpha: 0.62),
       builder: (_) => CloudProjectShareEntry(
-        auth: auth, isEnabled: () => current() && _sharingEntryEnabled,
+        auth: auth, initialProject: project.isGrouped ? project : null,
+        isEnabled: () => current() && _sharingEntryEnabled,
         resolve: (operation) async {
           if (!project.isGrouped) return null;
           // Only unfinished first preparation needs a publication flow. Newer
@@ -1037,13 +1039,14 @@ class ProjectsScreenState extends State<ProjectsScreen> {
     if (choice == 'latest') await _openProject(project.dir);
   }
 
-  Widget _ownerSharePanel(CloudProjectAccessItem project, [bool hasPluginPlaybackLimitations = false]) {
+  Widget _ownerSharePanel(CloudProjectAccessItem project, [bool hasPluginPlaybackLimitations = false, Future<void>? accessReady]) {
     final auth = context.read<AuthService>();
     return CloudProjectSharePanel(
       auth: auth,
       service: _cloudProjectService,
       project: project,
       hasPluginPlaybackLimitations: hasPluginPlaybackLimitations,
+      accessReady: accessReady,
       attempt: _invitationAttempts.putIfAbsent(project.groupId, CloudViewerInvitationAttempt.new),
       removalAttempts: _removalAttempts.putIfAbsent(project.groupId, () => {}),
       isEnabled: () => mounted && _sharingEntryEnabled &&
@@ -5834,6 +5837,12 @@ class ProjectsScreenState extends State<ProjectsScreen> {
 
   Future<void> _showCloudProjectDetails(CloudProjectAccessItem project, {CloudProjectGroupDescriptor? group}) async {
     final locationLabel = _cloudProjectLocationLabel(project);
+    // Older group-list APIs omit the aggregate. A one-mix family's published
+    // size is exactly its member bundle size; multiple mixes need the total.
+    final publishedSize = group?.publishedBytes ??
+        (group == null || group.publishedMemberCount == 1
+            ? project.documentSizeBytes
+            : null);
     final owner = _cloudProjectPersonLabel(
       project.ownerProfile,
     );
@@ -5898,9 +5907,8 @@ class ProjectsScreenState extends State<ProjectsScreen> {
       _CloudProjectDetailRow(
         icon: Icons.data_object_rounded,
         label: L10n.translate(context, 'Project size'),
-        value: group == null ? _formatBytes(project.documentSizeBytes)
-            : group.publishedBytes == null ? L10n.translate(context, 'Unavailable')
-            : _formatBytes(group.publishedBytes!),
+        value: publishedSize == null ? L10n.translate(context, 'Unavailable')
+            : _formatBytes(publishedSize),
       ),
       if (group != null) _CloudProjectDetailRow(
         icon: Icons.layers_outlined,

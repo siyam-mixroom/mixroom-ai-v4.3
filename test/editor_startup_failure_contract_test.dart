@@ -88,7 +88,7 @@ void main() {
   test('save and autosave refuse to write before the project loaded', () {
     final save = _methodBody(
       editor,
-      'Future<void> _saveProject({bool showSnackBar = true, bool propagateFailure = false}) async',
+      'Future<void> _saveProject(',
     );
     expect(save, contains('if (!_loadedOnce || !_editorSessionReady)'));
     expect(

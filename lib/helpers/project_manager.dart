@@ -561,6 +561,7 @@ class ProjectManager {
   }
 
   static Future<void> deleteProject(Directory dir) async {
+    await ProjectFileOperations.waitForBackgroundSave(dir);
     if (await dir.exists()) {
       await dir.delete(recursive: true);
     }
@@ -569,8 +570,11 @@ class ProjectManager {
   static Future<Directory> renameProject(Directory dir, String newName, {
     void Function()? requireWrite,
     Future<bool> Function(String proposedName)? onNameConflict,
-  }) => ProjectFileOperations.exclusive(dir, () => _renameProject(dir, newName,
-      requireWrite: requireWrite, onNameConflict: onNameConflict));
+  }) async {
+    await ProjectFileOperations.waitForBackgroundSave(dir);
+    return ProjectFileOperations.exclusive(dir, () => _renameProject(dir, newName,
+        requireWrite: requireWrite, onNameConflict: onNameConflict));
+  }
 
   static Future<Directory> _renameProject(Directory dir, String newName, {
     void Function()? requireWrite,
@@ -653,6 +657,7 @@ class ProjectManager {
   static Future<Directory> duplicateProject(Directory dir, {Directory? destinationRoot, ProjectCommentsPortableSnapshot? commentsSnapshot, String? cloudWorkspaceId, String? cloudOrganizationId}) async {
     final account = libraryAccountId;
     final root = destinationRoot ?? await ownedProjectsDirectory(accountId: account);
+    await ProjectFileOperations.waitForBackgroundSave(dir);
     commentsSnapshot?.validateFor(dir);
     final sourceJson = await readProjectJson(dir);
     commentsSnapshot?.validateProject(sourceJson);
@@ -1389,6 +1394,7 @@ class ProjectBundle {
     bool independent = false,
     Directory? outputDirectory,
     ProjectCommentsPortableSnapshot? commentsSnapshot,
+    bool detachedCloudSource = false,
     Directory? audioEncodingCache,
   }) async {
     commentsSnapshot?.validateFor(projectDir);
@@ -1400,7 +1406,8 @@ class ProjectBundle {
     final jsonMap =
         jsonDecode(await projectJson.readAsString()) as Map<String, dynamic>;
     commentsSnapshot?.validateProject(jsonMap);
-    final commentCloudProjectId = (jsonMap['cloudProjectId'] ?? jsonMap['cloud_project_id'])?.toString();
+    final commentCloudProjectId = detachedCloudSource ? null :
+        (jsonMap['cloudProjectId'] ?? jsonMap['cloud_project_id'])?.toString();
     final projectName = (jsonMap["name"] as String?) ?? "Mixroom Project";
     final compatibility = ProjectCompatibilityService.inspect(jsonMap);
     final hasCurrentCompatibility =
@@ -1775,6 +1782,7 @@ class ProjectBundleImport {
     required ImportAudioStrategy audioStrategy,
     CloudProjectImportContext? cloudContext,
   }) async {
+    await ProjectFileOperations.waitForBackgroundSave(projectDir);
     if (!bundleFile.existsSync()) throw Exception("Bundle file missing");
     if (!await projectDir.exists()) {
       throw Exception("Project folder missing");

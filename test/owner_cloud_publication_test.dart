@@ -1256,7 +1256,7 @@ void main() {
         onPublished: (result) async { acknowledged = result.metadataRecovered; },
         onPrepared: onPrepared,
       ),
-      share: (accepted, playbackNotice) => Column(children: [
+      share: (accepted, playbackNotice, accessReady) => Column(children: [
         Text('Share accepted revision ${accepted.documentRevision}'),
         if (playbackNotice) const Text('Plugin playback notice'),
       ]),

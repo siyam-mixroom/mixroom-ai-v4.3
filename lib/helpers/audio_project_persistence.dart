@@ -148,6 +148,7 @@ class JsonAudioProjectPersistence implements AudioProjectPersistence {
     try {
       await temp.writeAsString(encoded, flush: true);
       requireWrite?.call();
+      // A failed temporary write must never remove the previous primary.
       try {
         await temp.rename(target.path);
       } on FileSystemException {

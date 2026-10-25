@@ -44,6 +44,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'cloud_project_sharing_service_test.dart'
     show receipt, sharedRow, inviteResult;
 import 'support/cloud_download_fixture.dart';
+import 'support/cloud_bundle_fixture.dart' show cloudToneWav;
+import 'support/shared_asset_read_gate.dart';
 import '../integration_test/test_harness.dart'
     show IntegrationTestAppUserService, buildIntegrationTestApp;
 
@@ -100,6 +102,17 @@ class _Service extends CloudProjectService {
          sharingApiBaseUrl: 'https://api.test',
        );
   final List<CloudProjectAccessItem> ownerProjects;
+  Completer<void>? peopleGate;
+  @override
+  Future<CloudProjectPeoplePage> listProjectAccess({
+    required CloudDownloadOperation operation,
+    required CloudProjectAccessItem project,
+    String? cursor,
+  }) async {
+    await peopleGate?.future;
+    operation.check();
+    return super.listProjectAccess(operation: operation, project: project, cursor: cursor);
+  }
   Completer<void>? listingGate;
   bool listingRequested = false;
   @override
@@ -333,6 +346,60 @@ void main() {
     'group_version': List.filled(64, 'e').join(),
     'preparation_complete': true, 'cloud_project': original,
   };
+
+  testWidgets('device library displays shared projects without hashing audio', (tester) async {
+      recipient();
+      late File asset;
+      await tester.runAsync(() async {
+        await ProjectManager.createNewProjectDir(name: 'Available local mix');
+        final dir = Directory('${SharedCloudCachePaths.accountRoot(root, 'recipient').path}/held-editor');
+        await Directory('${dir.path}/audio').create(recursive: true);
+        asset = File('${dir.path}/audio/tone.wav');
+        await asset.writeAsBytes(cloudToneWav());
+        final document = <String, dynamic>{'version': 1, 'projectId': 'held-editor',
+          'name': 'Verified shared mix', 'tracks': [], 'tempoBpm': 120,
+          'cloudAccountId': 'recipient', 'cloudGroupId': 'cp-1',
+          'cloudProjectId': 'cp-1', 'cloudDocumentRevision': 4};
+        await File('${dir.path}/project.json').writeAsString(jsonEncode(document));
+        final record = SharedCloudCacheRecord(VerifiedCloudDownload(accountId: 'recipient',
+          ownerId: 'owner', groupId: 'cp-1', projectId: 'cp-1', role: 'editor', revision: 4,
+          sizeBytes: 4, contentMd5: '1B2M2Y8AsgTpgAmY7PhCfg==', etag: '"verified"'),
+          dir, 'held-editor', ProjectCompatibilityService.cloudChangeFingerprint(document),
+          'Owner', DateTime.now().toUtc().toIso8601String(), accessRole: 'editor',
+          accessVerifiedAt: DateTime.now().toUtc().toIso8601String(),
+          baselineTitle: document['name'] as String,
+          assetsFingerprint: await cloudProjectAssetsFingerprint(dir, includeCompatibility: true));
+        final store = SharedCloudCacheStore(root);
+        await store.prepare(record);
+        await store.complete(record);
+        expect(await (await store.readFor(dir, 'recipient')).hasLocalChanges(), false);
+      });
+      final service = _Service(DownloadTestClient((_) => downloadJson({
+        'cloud_projects': [], 'next_cursor': null,
+      })), sharing: false);
+      addTearDown(service.close);
+      final gate = SharedAssetReadGate(asset);
+      final originalIO = IOOverrides.current;
+      IOOverrides.global = gate;
+      try {
+        await pump(tester, projects(service));
+        await waitForWidget(tester, find.text('Verified shared mix'));
+        expect(find.text('Available local mix'), findsOneWidget);
+        expect(find.text('Can Edit'), findsOneWidget);
+        expect(gate.entered.isCompleted, false,
+          reason: 'Library listing uses main’s metadata check instead of reading every asset.');
+        final search = find.byKey(const ValueKey('project_library_search_field'));
+        await tester.enterText(search, 'Available local mix');
+        await frames(tester);
+        expect(find.text('Verified shared mix'), findsNothing);
+        expect(find.text('Available local mix'), findsWidgets);
+        expect(tester.takeException(), isNull);
+      } finally {
+        gate.release();
+        await tester.pumpWidget(const SizedBox.shrink());
+        IOOverrides.global = originalIO;
+      }
+  });
 
   for (final width in [320.0, 768.0, 1280.0]) {
     for (final editor in ['owner', 'named-editor', 'unavailable-editor']) {
@@ -1382,7 +1449,7 @@ void main() {
       await pump(tester, Scaffold(backgroundColor: Colors.black, body: CloudProjectShareEntry(
         auth: auth, isEnabled: () => true, resolve: (_) => gate.future,
         prepare: (_) { preparations++; return const Text('Preparation'); },
-        share: (_, _) => const Text('Invitation controls'),
+        share: (_, _, _) => const Text('Invitation controls'),
       )), size: Size(width, 800));
       expect(find.text('Share project'), findsOneWidget);
       expect(find.text('Checking access…'), findsOneWidget);
@@ -1396,6 +1463,105 @@ void main() {
     });
   }
 
+  for (final width in [320.0, 768.0, 1280.0]) {
+    testWidgets('published Share controls render and retain input while access waits at $width', (tester) async {
+      final destination = Completer<CloudProjectAccessItem?>();
+      final manifest = Completer<http.StreamedResponse>();
+      var authorizations = 0;
+      final service = _Service(DownloadTestClient((request) {
+        authorizations++;
+        return manifest.future;
+      }));
+      addTearDown(service.close);
+      final attempt = CloudViewerInvitationAttempt();
+      await pump(tester, Scaffold(body: CloudProjectShareEntry(
+        auth: auth, isEnabled: () => true, initialProject: ownerProject,
+        resolve: (_) => destination.future,
+        prepare: (_) => throw StateError('Already published'),
+        share: (project, limitations, accessReady) => CloudProjectSharePanel(
+          auth: auth, service: service, project: project, attempt: attempt,
+          accessReady: accessReady, isEnabled: () => true,
+        ),
+      )), size: Size(width, 900));
+      final input = find.byKey(const ValueKey('cloud_share_recipient'));
+      expect(input, findsOneWidget);
+      expect(find.text('Checking access…'), findsNothing);
+      expect(find.text('People in this Project'), findsOneWidget);
+      await tester.enterText(input, 'friend@example.com');
+      expect(tester.widget<IconButton>(find.byKey(const ValueKey('cloud_share_send'))).onPressed, isNull);
+      expect(authorizations, 0, reason: 'Destination checks must finish before authorization.');
+      destination.complete(ownerProject);
+      await frames(tester);
+      expect(authorizations, 1);
+      expect(tester.widget<IconButton>(find.byKey(const ValueKey('cloud_share_send'))).onPressed, isNull);
+      await tester.runAsync(() async {
+        manifest.complete(downloadJson(downloadManifest([1, 2])));
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      await frames(tester);
+      expect(tester.widget<TextField>(input).controller!.text, 'friend@example.com');
+      expect(tester.widget<IconButton>(find.byKey(const ValueKey('cloud_share_send'))).onPressed, isNotNull);
+      expect(tester.takeException(), isNull);
+      await screenshot(tester, 'share-controls-ready-${width.toInt()}');
+    });
+  }
+
+  testWidgets('Share reopens with cached people and refreshes without trusting another session', (tester) async {
+    final service = _Service(DownloadTestClient((_) => downloadJson(downloadManifest([1, 2]))));
+    addTearDown(service.close);
+    final attempt = CloudViewerInvitationAttempt();
+    Widget panel() => CloudProjectSharePanel(auth: auth, service: service,
+      project: ownerProject, attempt: attempt, isEnabled: () => true);
+    await pump(tester, panel());
+    expect(attempt.cachedPeople, isNotNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    final gate = Completer<void>();
+    service.peopleGate = gate;
+    await pump(tester, panel());
+    expect(find.byKey(const ValueKey('cloud_person_owner')), findsOneWidget);
+    expect(tester.widget<AccountGlassAction>(find.byKey(const Key('cloud_review_requests'))).onPressed, isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    auth.debugPrimeSession(user: downloadUser('owner'), tokens: downloadTokens(session: 'new-login'));
+    await pump(tester, panel());
+    expect(find.byKey(const ValueKey('cloud_person_owner')), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    gate.complete();
+    await frames(tester);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final info in [
+    (mixes: 1, total: null, expected: '2.0 KB'),
+    (mixes: 2, total: null, expected: 'Unavailable'),
+    (mixes: 2, total: 4096, expected: '4.0 KB'),
+  ]) {
+    testWidgets('cloud Project Info size respects ${info.mixes} mixes and aggregate ${info.total}', (tester) async {
+      final original = familyRow({'role': 'owner', 'document_size_bytes': 2048});
+      final service = _Service(DownloadTestClient((_) => downloadJson({
+        'cloud_projects': [original],
+        'cloud_groups': [{
+          ...familyGroup(original), 'name': 'Cloud project',
+          'published_member_count': info.mixes,
+          if (info.total != null) 'published_bytes': info.total,
+        }], 'next_cursor': null,
+      })), ownerProjects: [CloudProjectAccessItem.fromJson(original)]);
+      addTearDown(service.close);
+      await pump(tester, projects(service, navigation: true));
+      await tester.tap(find.text('Browse'));
+      await frames(tester);
+      final menu = find.byKey(const ValueKey('cloud_group_menu_cp-1'));
+      await waitForWidget(tester, menu);
+      await tester.tap(menu);
+      await frames(tester);
+      await tester.tap(find.text('Project Info'));
+      await frames(tester);
+      expect(find.text('Project size'), findsOneWidget);
+      expect(find.text(info.expected), findsOneWidget);
+      if (info.expected != 'Unavailable') expect(find.text('Unavailable'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('Share resolution retries visibly without starting preparation', (tester) async {
     var calls = 0;
     await pump(tester, Scaffold(backgroundColor: Colors.black, body: CloudProjectShareEntry(
@@ -1405,7 +1571,7 @@ void main() {
         return ownerProject;
       },
       prepare: (_) => throw StateError('Published projects must not prepare again'),
-      share: (_, _) => const Text('Invitation controls'),
+      share: (_, _, _) => const Text('Invitation controls'),
     )));
     expect(find.text('Retry'), findsOneWidget);
     await screenshot(tester, 'share-entry-unavailable');
@@ -1425,7 +1591,7 @@ void main() {
           auth: auth, isEnabled: () => enabled,
           resolve: (operation) { pending = operation; return gate.future; },
           prepare: (_) => throw StateError('Unexpected preparation'),
-          share: (_, _) { opened++; return const Text('Invitation controls'); },
+          share: (_, _, _) { opened++; return const Text('Invitation controls'); },
         )), child: const Text('Open Share'),
       )));
       await tester.tap(find.text('Open Share')); await frames(tester);
@@ -2572,7 +2738,8 @@ void main() {
         isEnabled: () => true,
       ),
     );
-    expect(find.byKey(const ValueKey('cloud_share_recipient')), findsNothing);
+    expect(find.byKey(const ValueKey('cloud_share_recipient')), findsOneWidget);
+    expect(tester.widget<IconButton>(find.byKey(const ValueKey('cloud_share_send'))).onPressed, isNull);
     expect(find.text('Retry'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
@@ -2781,6 +2948,7 @@ void main() {
       await pump(tester, projects(service, navigation: true), size: size);
       await tester.ensureVisible(find.text('Recent')); await tester.tap(find.text('Recent')); await frames(tester);
       await waitForWidget(tester, find.byKey(const ValueKey('recent_project_editor-ui')));
+      await waitForWidget(tester, find.text('Saved on this device'));
       expect(find.text('Owned by Owner'), findsOneWidget);
       expect(find.text('Can Edit'), findsOneWidget);
       expect(find.text('Saved on this device'), findsOneWidget);
@@ -2846,6 +3014,7 @@ void main() {
     await pump(tester,projects(service));
     for(var i=0;i<30;i++){await tester.runAsync(()=>Future<void>.delayed(const Duration(milliseconds:20)));await frames(tester,2);}
     expect(find.text('Unaffected local project'),findsWidgets,reason:'An invalid shared asset must not make ordinary Browse projects disappear');
+    expect(find.text('Device copy needs recovery'), findsOneWidget);
   });
   testWidgets('confirmed deleted group is removed from uncached Recent', (tester) async {
     recipient();

@@ -8,6 +8,81 @@ import 'package:path/path.dart' as p;
 import 'package:mixroom/helpers/project_file_operations.dart';
 
 void main() {
+  test('cloud fingerprint skips ignored values without traversing them', () {
+    final project = _fingerprintFilterFixture();
+    final expected = ProjectCompatibilityService.cloudChangeFingerprint(project);
+    final ignored = _FingerprintTraversalProbe();
+    for (final key in <String>[
+      'compatibility',
+      'name',
+      'nameConfirmed',
+      'createdAt',
+      'projectId',
+      'project_id',
+      'ui',
+      'assistantChat',
+      'undoHistory',
+      'cloudProjectId',
+      'cloudWorkspaceId',
+      'cloudOrganizationId',
+      'cloudDocumentRevision',
+      'cloudSyncedAt',
+      'cloudSourceFingerprint',
+      'cloudChangeFingerprint',
+      'cloudAccountId',
+      'cloudGroupId',
+      'cloudMemberKind',
+      'cloudOwnerId',
+      'cloudRole',
+      'cloudAccessVersion',
+      'cloudShareLink',
+      'cloudRequestId',
+      'cloudPublishedAssetsFingerprint',
+      'cloudPublishedName',
+      'cloudPublicationId',
+      'cloud_owner_id',
+      'cloud_role',
+      'cloud_access_version',
+      'cloud_share_link',
+      'cloud_request_id',
+      'cloud_publication_id',
+      'cloud_account_id',
+      'cloud_group_id',
+      'lastOpenedAt',
+      'familyId',
+      'mixKind',
+      'forkedFromProjectId'
+    ]) {
+      if (key != 'ui') project[key] = ignored;
+    }
+    (project['ui'] as Map<String, dynamic>)['timelineView'] = ignored;
+    expect(ProjectCompatibilityService.cloudChangeFingerprint(project), expected);
+    expect(ignored.visits, 0);
+  });
+
+  test('cloud fingerprint retains JSON rejection for meaningful values', () {
+    final project = _fingerprintFilterFixture();
+    final meaningful = _FingerprintTraversalProbe();
+    project['extension'] = meaningful;
+    expect(() => ProjectCompatibilityService.cloudChangeFingerprint(project),
+        throwsA(isA<JsonUnsupportedObjectError>()));
+    expect(meaningful.visits, 1);
+  });
+
+  test('cloud fingerprint keeps the existing canonical hash outputs', () {
+    final project = _fingerprintFilterFixture();
+    expect(ProjectCompatibilityService.cloudChangeFingerprint(project),
+        '2a127306a50ce7f1ddf3def36d59b79ffb00c817013759fc1f23b7cdc39ed236');
+    project['undoHistory'] = <Object?>[{'large': [1, 2, 3]}];
+    project['assistantChat'] = <Object?>[{'message': 'ignored'}];
+    project['cloudProjectId'] = 'cloud-id';
+    expect(ProjectCompatibilityService.cloudChangeFingerprint(project),
+        '2a127306a50ce7f1ddf3def36d59b79ffb00c817013759fc1f23b7cdc39ed236');
+    (project['ui'] as Map<String, dynamic>)['loopEnabled'] = true;
+    expect(ProjectCompatibilityService.cloudChangeFingerprint(project),
+        '6d00a5df95fcb460df7b5d3455807f624212dd7efea8c61ab7c042933302294a');
+  });
+
   for (final mode in ['success', 'revoked', 'locked-revocation']) {
     test(
       'staged compatibility commit $mode preserves the source boundary',
@@ -937,3 +1012,28 @@ Map<String, dynamic> _sourceProject() => <String, dynamic>{
 };
 
 String _json(Map<String, dynamic> value) => const JsonEncoder().convert(value);
+
+class _FingerprintTraversalProbe {
+  int visits = 0;
+
+  Object toJson() {
+    visits++;
+    throw StateError('Fingerprint traversed this value');
+  }
+}
+
+Map<String, dynamic> _fingerprintFilterFixture() => <String, dynamic>{
+  'tempoBpm': 120,
+  'tracks': <Object?>[{'row': 0, 'fileName': 'song.wav', 'trimEnd': 3000}],
+  'master': <String, dynamic>{'gain': 2, 'pan': 1},
+  'ui': <String, dynamic>{
+    'sampleRate': 48000,
+    'crossfadeMode': 'equal_power',
+    'loopEnabled': false,
+    'loopStartMs': 0,
+    'loopEndMs': 4000,
+    'metronomeEnabled': false,
+    'metronomeVolume': 1,
+  },
+  'extension': <String, dynamic>{'nested': <Object?>[1, true, null, 'kept']},
+};

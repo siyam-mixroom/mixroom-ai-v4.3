@@ -6,8 +6,10 @@ import 'package:mixroom/widgets/project_settings_menu.dart';
 import 'package:mixroom/helpers/shared_cloud_cache_store.dart';
 import 'package:mixroom/helpers/shared_cloud_draft_recovery.dart';
 import 'package:mixroom/helpers/editor_cloud_auto_save.dart';
+import 'package:mixroom/helpers/cloud_sync_preferences.dart';
 import 'package:mixroom/helpers/shared_cloud_access_refresh.dart';
 import 'package:mixroom/helpers/cloud_publication_provenance.dart';
+import 'package:mixroom/helpers/cloud_project_operations.dart';
 import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
@@ -115,7 +117,8 @@ import 'package:mixroom/helpers/feedback_service.dart';
 import 'package:mixroom/helpers/midi_recording_generation.dart';
 import 'package:mixroom/helpers/recording_alignment.dart';
 import 'package:mixroom/helpers/mutable_midi_notes.dart';
-import 'package:mixroom/helpers/project_telemetry_service.dart';
+import 'package:mixroom/helpers/editor_background_exit.dart';
+import 'package:mixroom/helpers/editor_exit_publication.dart';
 import 'package:mixroom/helpers/producer_training_upload_service.dart';
 import 'package:mixroom/helpers/project_compatibility_service.dart';
 import 'package:mixroom/helpers/project_chat_history.dart';
@@ -4790,7 +4793,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       // pushReplacement builds the copy before disposing this route. The old
       // route must not issue another shutdown against that new engine.
       _engineHandedOffToCopy = true;
-      await Navigator.of(context).pushReplacement(MaterialPageRoute<void>(
+      await Navigator.of(context).pushReplacement(EditorBackgroundRoute<void>(
         builder: (_) => AudioEditorScreen(mode: widget.mode, projectDir: copy,
           isProEntitled: widget.isProEntitled, onUpgradeRequested: widget.onUpgradeRequested),
       ));
@@ -5053,7 +5056,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       operation.check();
       if (!mounted) return;
       _projectAccessPolicy.dispose(); _engineHandedOffToCopy = true;
-      await Navigator.of(context).pushReplacement(MaterialPageRoute<void>(builder: (_) => AudioEditorScreen(
+      await Navigator.of(context).pushReplacement(EditorBackgroundRoute<void>(builder: (_) => AudioEditorScreen(
           mode: widget.mode, projectDir: destination, isProEntitled: widget.isProEntitled,
           onUpgradeRequested: widget.onUpgradeRequested, projectAccess: destinationAccess, cloudProjectService: service)));
     } catch (error) {
@@ -5250,6 +5253,14 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         barrierColor: Colors.black54,
         builder: (_) => CloudProjectShareEntry(
           auth: auth,
+          initialProject: !creation && _cloudGroupId.isNotEmpty
+              ? CloudProjectAccessItem.fromJson({
+                  'project_id': cloudId, 'group_id': _cloudGroupId,
+                  'user_id': operation.accountId, 'name': _projectName,
+                  'member_kind': _mixKind == ProjectManager.mixKindFrozen ? 'frozen' : 'original',
+                  'storage_mode': 'blob_mixroom', 'status': 'active',
+                  'document_revision': _cloudDocumentRevision ?? 0,
+                }) : null,
           isEnabled: () => mounted && _ownerShareEntryAvailable,
           resolve: (resolving) async {
             check();
@@ -5314,9 +5325,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               _cloudSyncedAt=(json['cloudSyncedAt']??'').toString();_cloudAutoSyncDirty=accepted.hasLocalChanges;
               setState((){});
             }),
-          share: (ready, hasPluginPlaybackLimitations) => CloudProjectSharePanel(
+          share: (ready, hasPluginPlaybackLimitations, accessReady) => CloudProjectSharePanel(
             auth: auth, service: service, project: ready,
             hasPluginPlaybackLimitations: hasPluginPlaybackLimitations,
+            accessReady: accessReady,
             attempt: _ownerShareAttempts.putIfAbsent(ready.groupId, CloudViewerInvitationAttempt.new),
             removalAttempts: _ownerShareRemovals.putIfAbsent(ready.groupId, () => {}),
             isEnabled: () => mounted && _ownerShareEntryAvailable &&
@@ -7413,6 +7425,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   bool _v2PlaybackRequestedRecovery = false;
   Future<void>? _audioEngineShutdownFuture;
   static Future<void>? _processAudioEngineShutdownFuture;
+  static Future<void>? _processEditorExitFuture;
+  Completer<void>? _editorStartupSettled;
+  bool _backgroundExitRequested = false;
+  bool _backgroundExitEngineClosed = false;
   String _v2AudioSessionInvalidationNotice =
       'Audio is temporarily unavailable. Please try again.';
   StreamSubscription<DesktopFileDragEvent>? _desktopFinderDropSub;
@@ -8289,70 +8305,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         ),
       );
     } catch (_) {}
-  }
-
-  Map<String, dynamic> _buildProjectTelemetrySnapshot(
-    Map<String, dynamic> projectJson,
-  ) {
-    final tracks =
-        (projectJson['tracks'] as List?)?.whereType<Map>().toList(
-          growable: false,
-        ) ??
-        const <Map>[];
-    final rowEffects =
-        (projectJson['rowEffects'] as List?)?.whereType<Map>().toList(
-          growable: false,
-        ) ??
-        const <Map>[];
-    final master = projectJson['master'];
-    final masterEffectsRaw = master is Map ? master['effects'] : null;
-    final masterEffects = master is Map
-        ? (masterEffectsRaw is List
-              ? masterEffectsRaw.whereType<Map>().toList(growable: false)
-              : masterEffectsRaw is Map
-              ? (masterEffectsRaw['effects'] as List?)?.whereType<Map>().toList(
-                      growable: false,
-                    ) ??
-                    const <Map>[]
-              : const <Map>[])
-        : const <Map>[];
-    final assistantChat = projectJson['assistantChat'];
-
-    final instrumentIds =
-        tracks
-            .map((track) => (track['instrumentId'] ?? '').toString().trim())
-            .where((value) => value.isNotEmpty)
-            .toSet()
-            .toList(growable: false)
-          ..sort();
-    final trackEffectIds = rowEffects
-        .expand(
-          (row) => ((row['effects'] as List?) ?? const <Object?>[])
-              .whereType<Map>()
-              .map((fx) => (fx['effectId'] ?? '').toString().trim()),
-        )
-        .where((value) => value.isNotEmpty)
-        .toList(growable: false);
-    final masterEffectIds = masterEffects
-        .map((fx) => (fx['effectId'] ?? '').toString().trim())
-        .where((value) => value.isNotEmpty)
-        .toList(growable: false);
-    final chatMessages = assistantChat is List
-        ? assistantChat.whereType<Map>().length
-        : 0;
-
-    return <String, dynamic>{
-      'captured_at': DateTime.now().toUtc().toIso8601String(),
-      'tempo_bpm': projectJson['tempoBpm'],
-      'row_count': (projectJson['rows'] as List?)?.length ?? _rows.length,
-      'track_count': tracks.length,
-      'instrument_ids': instrumentIds,
-      'track_effect_ids': trackEffectIds,
-      'master_effect_ids': masterEffectIds,
-      'has_assistant_chat': assistantChat != null,
-      'assistant_message_count': chatMessages,
-      'producer_capture_enabled': _showProducerCaptureUi,
-    };
   }
 
   Map<String, dynamic> _buildFeedbackProjectSettings() {
@@ -10967,7 +10919,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   bool _handleMacEditorKeyEvent(KeyEvent event) {
-    if (!PlatformCapabilities.current.isDesktop) return false;
+    if (_backgroundExitRequested || !PlatformCapabilities.current.isDesktop) return false;
     final isKeyDown = event is KeyDownEvent;
     final isKeyRepeat = event is KeyRepeatEvent;
     final isKeyUp = event is KeyUpEvent;
@@ -11752,6 +11704,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     var startupAttempt = 0;
     var projectLoadBegan = false;
     AudioRouteSnapshotV2? startupRouteSnapshot;
+    final priorExit = _processEditorExitFuture;
+    final startupSettled = Completer<void>();
+    _editorStartupSettled = startupSettled;
     _editorStartupInFlight = true;
     _editorSessionReady = false;
     if (_audioStartupFailed || !_isLoadingNextScreen) {
@@ -11761,6 +11716,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       });
     }
     try {
+      // Outgoing local writes/native teardown finish before another editor
+      // reads the project or acquires the singleton engine. Cloud is separate.
+      await priorExit;
+      if (!mounted) { return; }
       if (_projectAccessError != null) {
         throw ProjectAccessDenied(_projectAccessError!);
       }
@@ -12016,6 +11975,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       } else {
         _editorStartupInFlight = false;
       }
+      startupSettled.complete();
     }
   }
 
@@ -12077,6 +12037,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     }
     if (!mounted) return false;
     _editorSessionReady = true;
+    if (_backgroundExitRequested) { return true; }
     if (_sharedAccessRefreshDeferred) {
       _sharedAccessRefreshDeferred = false;
       unawaited(_refreshSharedProjectAccess());
@@ -12217,7 +12178,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       routeSnapshot: routeSnapshot,
       projectLoadBegan: projectLoadBegan,
     );
-    if (!mounted) return;
+    if (!mounted || _backgroundExitRequested) return;
     _showSmallNotice(
       'This project could not be opened safely. Reopen it to try again.',
     );
@@ -15646,13 +15607,19 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     _sampleDragPassThrough.dispose();
     if (PlatformCapabilities.current.isDesktop) {
       HardwareKeyboard.instance.removeHandler(_handleMacEditorKeyEvent);
-      unawaited(JuceAudioEngine.setDesktopKeyboardMidiForwardingEnabled(false));
+      if (!_backgroundExitEngineClosed) {
+        unawaited(JuceAudioEngine.setDesktopKeyboardMidiForwardingEnabled(false));
+      }
       _desktopPluginScanCancelRequested = true;
       unawaited(_desktopPluginScanProgressSub?.cancel());
       _desktopPluginScanProgressSub = null;
-      unawaited(JuceAudioEngine.cancelPluginScan());
+      if (!_backgroundExitEngineClosed) {
+        unawaited(JuceAudioEngine.cancelPluginScan());
+      }
     }
-    unawaited(_releaseAllDesktopMidiNotes());
+    if (!_backgroundExitEngineClosed) {
+      unawaited(_releaseAllDesktopMidiNotes());
+    }
     unawaited(_setIOSSystemGestureDeferral(false));
     WidgetsBinding.instance.removeObserver(this);
     _undoManager.removeListener(_handleUndoHistoryChanged);
@@ -15733,10 +15700,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if (_liveMidiEventPlaybackSupported) {
       _liveMidiRowVoiceRowId = null;
       _lastLiveMidiInputTargetClipId = -1;
-      unawaited(JuceAudioEngine.disarmLiveMidiInstrumentRow());
-      unawaited(
-        _setLiveMidiInputTargetClipIfNeeded(-1, clearPendingEvents: false),
-      );
+      if (!_backgroundExitEngineClosed) {
+        unawaited(JuceAudioEngine.disarmLiveMidiInstrumentRow());
+        unawaited(_setLiveMidiInputTargetClipIfNeeded(-1, clearPendingEvents: false));
+      }
     }
     _midiClipEngineRefreshTokens.clear();
     _midiClipEngineRefreshChains.clear();
@@ -15756,7 +15723,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       _handleTimelineToolChanged,
     );
     _timelineController.dispose();
-    final shutdown = _engineHandedOffToCopy
+    final shutdown = (_engineHandedOffToCopy || _backgroundExitEngineClosed)
         ? Future<void>.value() : _shutdownAudioEngineV2Aware();
     unawaited(shutdown.whenComplete(() async {
       final workingDirectory = _viewerWorkingDirectory;
@@ -15865,6 +15832,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Retention is only for checkpoint/teardown, never foreground recovery.
+    if (_backgroundExitRequested) {
+      return;
+    }
     if (state != AppLifecycleState.resumed) unawaited(_comments?.flushDrafts());
     if (state == AppLifecycleState.resumed) {
       _comments?.resumeCloudComments();
@@ -18843,6 +18814,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   bool _canAttemptAutoCloudSync() {
+    if (_backgroundExitRequested) return false;
     if (!_cloudProjectsFeatureEnabled) return false;
     // The compatible projection is a local, plugin-free view of a canonical
     // desktop project. Opening or autosaving that view must never publish it
@@ -18878,6 +18850,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   /// start of [_runCloudAutoSync]; subsequent checks only guard mutable editor
   /// conditions that can make packaging unsafe.
   bool _canContinueCloudAutoSync() {
+    if (_backgroundExitRequested) return false;
     if (_cloudGroupId.isNotEmpty &&
         (!(widget.cloudProjectService?.ownerUploadsEnabled ?? AppApiConfig.cloudProjectUploadSessionsEnabled) ||
           _projectAccessPolicy.context?.role == DawProjectRole.editor || SharedCloudCachePaths.isManaged(_projectDir))) {
@@ -19244,10 +19217,16 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     _cloudAutoSyncDirty = false;
     Duration? retryDelay;
     CloudDownloadOperation? legacyOperation;
+    void Function()? releaseLegacyUpload;
     final directory = _projectDir;
     try {
       final operation = CloudDownloadOperation(auth);
       legacyOperation = operation;
+      releaseLegacyUpload = await CloudProjectOperations.acquire(
+        'legacy-publication',
+        p.normalize(directory.absolute.path),
+      );
+      operation.check();
       await _projectAutosaveCoordinator.flush();
       if (!_canContinueCloudAutoSync()) {
         _cloudAutoSyncDirty = true;
@@ -19331,6 +19310,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       debugPrint('Cloud auto sync skipped after $reason: $error');
     } finally {
       legacyOperation?.dispose();
+      releaseLegacyUpload?.call();
       _cloudAutoSyncInFlight = false;
       if (mounted && retryDelay != null && _canAttemptAutoCloudSync()) {
         _cloudAutoSyncTimer?.cancel();
@@ -22510,43 +22490,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     }());
   }
 
-  Future<void> _uploadProjectTelemetrySnapshot(
-    Map<String, dynamic> json,
-  ) async {
-    if (!_allowProjectMutation() || SharedCloudCachePaths.isManaged(_projectDir)) return;
-    if (!mounted) return;
-    final auth = context.read<AuthService>();
-    try {
-      final telemetrySnapshot = _buildProjectTelemetrySnapshot(json);
-      final redactedJson = Map<String, dynamic>.from(json);
-      final rawTracks = json['tracks'] as List?;
-      if (rawTracks != null) {
-        redactedJson['tracks'] = rawTracks
-            .map((track) {
-              if (track is! Map) return track;
-              final copy = Map<String, dynamic>.from(
-                track.cast<String, dynamic>(),
-              );
-              copy.remove('hostedInstrumentStateB64');
-              copy.remove('hostedInstrumentStateBase64');
-              return copy;
-            })
-            .toList(growable: false);
-      }
-      unawaited(
-        ProjectTelemetryService.instance.uploadProjectSnapshot(
-          auth: auth,
-          projectId: _projectId.trim(),
-          projectName: _projectName,
-          projectJson: redactedJson,
-          projectSnapshot: telemetrySnapshot,
-        ),
-      );
-    } catch (e) {
-      debugPrint("Project telemetry snapshot failed: $e");
-    }
-  }
-
   Future<void> _normalizeProjectAudioAssetsForCheckpoint() async {
     if (!_allowProjectMutation()) return;
     final audioDir = ProjectManager.audioDir(_projectDir);
@@ -22613,8 +22556,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     await _refreshPersistedMasterEffectSnapshot();
   }
 
-  Future<void> _saveProject({bool showSnackBar = true, bool propagateFailure = false}) async {
-    if (_playbackDeferredForCall) {
+  Future<void> _saveProject({bool showSnackBar = true, bool propagateFailure = false, bool localOnly = false, bool forExit = false}) async {
+    if (_playbackDeferredForCall && !forExit) {
       if (mounted && showSnackBar) _showAudioHoldNotice();
       if (propagateFailure) {
         throw StateError('Audio is waiting for another app to release it.');
@@ -22633,9 +22576,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     try {
       // An unchanged device checkpoint (including Back) preserves the verified
       // representation. Hydrated native defaults are not user edits.
-      if (_isSharedEditor && !propagateFailure && !_projectAutosaveCoordinator.isDirty &&
+      if (_isSharedEditor &&
+          (!propagateFailure || forExit) &&
+          !_projectAutosaveCoordinator.isDirty &&
           await _editorCacheRecord!.hasLocalChanges() == false &&
-          !_projectAutosaveCoordinator.isDirty) {
+          !_projectAutosaveCoordinator.isDirty &&
+          !_projectAutosaveCoordinator.isInFlight &&
+          !_deferredProjectEditPending) {
         _requireProjectSourceWrite();
         return;
       }
@@ -22678,11 +22625,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         mode: AudioProjectSaveMode.checkpoint,
       );
       _projectAutosaveCoordinator.clearDirty();
-      await _uploadProjectTelemetrySnapshot(json);
-      await _requestCloudAutoSyncNow('save');
-      // Finish the operation-owned snapshot before native teardown. Network
-      // publication continues independently after this point.
-      await _ownerPublicationPreparing?.future;
+      if (!localOnly) {
+        await _requestCloudAutoSyncNow('save');
+        // Manual saves retain their complete preparation boundary.
+        // Exit publishes saved files through its separate background operation.
+        await _ownerPublicationPreparing?.future;
+      }
       _requestLocalVersionSnapshot(
         reason: ProjectVersionReason.manualSave,
         minInterval: ProjectVersionStore.defaultSaveInterval,
@@ -22861,9 +22809,207 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     return _renameProjectAndSyncState(newName, showSuccessSnackBar: false);
   }
 
+  Future<void> _leaveEditorInBackground(
+    EditorBackgroundRoute<dynamic> route,
+  ) async {
+    if (_isDialogOpen || _backgroundExitRequested) {
+      return;
+    }
+    if (_requiresProjectNaming && !await _ensureProjectNamedOnFirstExit()) {
+      return;
+    }
+    if (!mounted) {
+      return;
+    }
+    _backgroundExitRequested = true;
+    _isDialogOpen = true;
+    _editorAutoLeaving = true;
+    _cancelSharedAccessRefresh();
+    _quiesceEditorAutoPreparation();
+    _cloudAutoSyncTimer?.cancel();
+    _cloudAutoSyncTimer = null;
+    _projectAutosaveCoordinator.dispose();
+    if (!_editorSnapshotPrepared) _editorPublicationOperation?.cancel();
+
+    final startup = _editorStartupSettled?.future;
+    final auth = context.read<AuthService>();
+    final entitlement = context.read<EntitlementService>();
+    final accountId = auth.signedInUser?.userId ?? '';
+    final generation = auth.sessionGeneration;
+    SharedCloudCacheRecord? editor;
+    var publish = false;
+    final directory = _projectDir;
+    final projects = List<CloudProjectAccessItem>.of(
+      entitlement.effectiveCloudProjects,
+    );
+    final workspaces = List<WorkspaceAccessItem>.of(
+      entitlement.effectiveWorkspaces,
+    );
+    final plugins = _platformCapabilities.externalPluginHosting;
+    final service = widget.cloudProjectService;
+    final messenger = ScaffoldMessenger.of(context);
+    final released = Completer<void>();
+    final releaseFuture = released.future;
+    _processEditorExitFuture = releaseFuture;
+    var checkpointSaved = false;
+    final task = EditorExitTask(
+      saveAndClose: () async {
+        await startup;
+        if (_isPlaying) {
+          _isPlaying = false;
+          await _pauseAudio(_audioEditorStateSetter ?? (fn) {});
+        }
+        if (_producerDataMode) {
+          await _setProducerDataMode(false, closeReason: 'project_exit');
+        }
+        await _comments?.flushDrafts();
+        if (_comments?.hasUnsavedDrafts == true) {
+          throw StateError('Comment draft save failed');
+        }
+        if (!_editorSnapshotPrepared) await _editorPublicationPreparing?.future;
+        if (!checkpointSaved &&
+            _loadedOnce &&
+            _editorSessionReady &&
+            _canMutateProject &&
+            !_usingCompatibilityAudio) {
+          await _saveProject(
+            showSnackBar: false,
+            propagateFailure: true,
+            localOnly: true,
+            forExit: true,
+          );
+          checkpointSaved = true;
+        }
+        try {
+          await _sharedAccessReductionFuture;
+        } catch (_) {
+          /* Check retained recovery below. */
+        }
+        await _editorDraftPreservation;
+        if (_editorCacheRecord != null &&
+            (_projectAccessError != null ||
+                _pendingSharedAccessReduction != null)) {
+          // Retry must restart failed recovery, not await the same completed
+          // failed attempt forever while the editor is retained offstage.
+          await _retrySharedDraftRecovery();
+          if (_projectAccessError != null ||
+              _pendingSharedAccessReduction != null) {
+            throw StateError('Device draft recovery needs retry');
+          }
+        }
+        // Startup may still have been loading the shared cache or save mode when
+        // Exit was tapped. Capture publication inputs from the completed save.
+        editor = _editorCacheRecord;
+        publish =
+            _cloudProjectsFeatureEnabled &&
+            auth.isSignedIn &&
+            entitlement.areCloudProjectsEnabled &&
+            !_usingCompatibilityAudio &&
+            !_sourceRequiresUnhostedPlugins &&
+            (_isSharedEditor
+                ? _editorAutoPublicationAvailable &&
+                      _editorAutoSave.canFlushOnExit
+                : !_isViewOnly &&
+                      _cloudAutoSyncTargetIsWritable() &&
+                      !_cloudAutoSyncConflict &&
+                      !_cloudAutoSyncPausedAfterTerminalFailure &&
+                      (_cloudGroupId.isNotEmpty ||
+                          entitlement.canUseCapability(
+                            SubscriptionCapability.cloudProjects,
+                          )));
+        if (!_backgroundExitEngineClosed) {
+          await _releaseAllDesktopMidiNotes();
+          if (PlatformCapabilities.current.isDesktop) {
+            _desktopPluginScanCancelRequested = true;
+            await JuceAudioEngine.setDesktopKeyboardMidiForwardingEnabled(
+              false,
+            );
+            await JuceAudioEngine.cancelPluginScan();
+          }
+          await _shutdownAudioEngineV2Aware();
+          _backgroundExitEngineClosed = true;
+        }
+      },
+      onError: (error, retry) {
+        debugPrint(
+          'Background project save failed; retaining the edited document: $error',
+        );
+        if (messenger.mounted) {
+          messenger.showSnackBar(
+            SnackBar(
+              content: const Text(
+                'Project save failed. Your edits are kept. Retry to finish saving.',
+              ),
+              duration: const Duration(days: 1),
+              action: SnackBarAction(label: 'Retry', onPressed: retry),
+            ),
+          );
+        }
+      },
+    );
+    unawaited(
+      route.completed.then((_) async {
+        if (!released.isCompleted) {
+          released.complete();
+        }
+        if (identical(_processEditorExitFuture, releaseFuture)) {
+          _processEditorExitFuture = null;
+        }
+        ProjectManager.notifyProjectLibraryChanged();
+        if (!publish || !checkpointSaved) {
+          return;
+        }
+        final publisherService = service ?? CloudProjectService();
+        try {
+          await publishSavedEditorProject(
+            auth: auth,
+            directory: directory,
+            service: publisherService,
+            accountId: accountId,
+            sessionGeneration: generation,
+            editor: editor,
+            externalPluginHosting: plugins,
+            fallbackProjects: projects,
+            fallbackWorkspaces: workspaces,
+            defaultWorkspaceId:
+                await CloudSyncPreferences.loadDefaultWorkspaceId(),
+          );
+        } catch (error) {
+          debugPrint(
+            'Background cloud save deferred; device checkpoint is kept: $error',
+          );
+          if (messenger.mounted) {
+            messenger.showSnackBar(
+              const SnackBar(
+                content: Text(
+                  'Saved on this device. Cloud save could not finish; retry from the project.',
+                ),
+              ),
+            );
+          }
+        } finally {
+          if (service == null) {
+            publisherService.close();
+          }
+        }
+      }),
+    );
+    ProjectFileOperations.retainBackgroundSave(directory, task.done);
+    unawaited(route.leave(task, _requestedEditorExitAction));
+  }
+
   Future<void> _handleBackPressed() async {
     if (_commentAssistanceVisible) {
       setState(() { _commentAssistanceSource = null; });
+      return;
+    }
+    final route = ModalRoute.of(context);
+    if (route is EditorBackgroundRoute && !_rowGroupingSelectionMode) {
+      if (route.willHandlePopInternally) {
+        Navigator.of(context).pop();
+        return;
+      }
+      await _leaveEditorInBackground(route);
       return;
     }
     await _comments?.flushDrafts();

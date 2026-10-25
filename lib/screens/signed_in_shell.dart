@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:mixroom/helpers/editor_background_exit.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:mixroom/core/analytics/analytics_events.dart';
@@ -731,7 +732,7 @@ class _SignedInShellState extends State<SignedInShell> {
       );
       if (!mounted) return;
       await Navigator.of(context).push(
-        MaterialPageRoute(
+        EditorBackgroundRoute(
           builder: (_) => AudioEditorScreen(
             projectDir: dir,
             mode: 'Pro',

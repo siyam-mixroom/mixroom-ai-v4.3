@@ -715,7 +715,8 @@ void main() {
       }),
     );
     await pumpPanel(tester, value);
-    expect(find.byKey(const ValueKey('cloud_share_recipient')), findsNothing);
+    expect(find.byKey(const ValueKey('cloud_share_recipient')), findsOneWidget);
+    expect(tester.widget<IconButton>(find.byKey(const ValueKey('cloud_share_send'))).onPressed, isNull);
     await confirm(tester);
     await tester.tap(find.byKey(const ValueKey('cloud_remove_confirm')));
     await frames(tester);
