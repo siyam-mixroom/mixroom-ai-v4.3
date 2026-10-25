@@ -36,7 +36,9 @@ const ADMIN_BILLING_CLOUD_PROJECTS_PATH = "/v1/internal/admin/billing/cloud-proj
 const ADMIN_PRODUCER_CAPTURE_WHITELIST_PATH =
   "/v1/internal/admin/settings/producer-capture-whitelist";
 const DEFAULT_ADMIN_USERS_LIMIT = 8;
-const DEFAULT_FEEDBACK_LIMIT = 8;
+const DEFAULT_FEEDBACK_LIMIT = 50;
+const FEEDBACK_LIMIT_OPTIONS = [50, 100, 200, 500, 1000];
+const FEEDBACK_LIMIT_MAX = 1000;
 const DEFAULT_OVERVIEW_USERS_LIMIT = 5;
 const DEFAULT_OVERVIEW_PROJECTS_LIMIT = 5;
 const DEFAULT_OVERVIEW_TRACE_LIMIT = 5;
@@ -404,6 +406,7 @@ const MESSAGES = {
     "createAccount.button": "Create account",
     "createAccount.creating": "Creating...",
     "createAccount.created": "Created @{username}.",
+    "feedback.listLimit": "Show up to",
     "feedback.none": "No feedback or bug report submissions yet.",
     "feedback.detail.user": "User",
     "feedback.detail.source": "Source",
@@ -884,6 +887,7 @@ const MESSAGES = {
     "createAccount.button": "계정 생성",
     "createAccount.creating": "생성 중...",
     "createAccount.created": "@{username} 계정을 생성했습니다.",
+    "feedback.listLimit": "표시 개수",
     "feedback.none": "아직 제출된 피드백이나 버그 제보가 없습니다.",
     "feedback.detail.user": "사용자",
     "feedback.detail.source": "출처",
@@ -1329,6 +1333,7 @@ const elements = {
   userInspector: document.querySelector("#user-inspector"),
   feedbackTableBody: document.querySelector("#feedback-table-body"),
   feedbackPageMeta: document.querySelector("#feedback-page-meta"),
+  feedbackLimitSelect: document.querySelector("#feedback-limit-select"),
   feedbackShowLessButton: document.querySelector("#feedback-show-less-button"),
   feedbackShowMoreButton: document.querySelector("#feedback-show-more-button"),
   feedbackInspector: document.querySelector("#feedback-inspector"),
@@ -1474,6 +1479,7 @@ function bindEvents() {
   elements.aiObservabilityTracesShowMoreButton.addEventListener("click", handleAiObservabilityTracesShowMore);
   elements.aiObservabilityCounts.addEventListener("click", handleAiToolUsageRangeClick);
   elements.feedbackTableBody.addEventListener("click", handleFeedbackTableClick);
+  elements.feedbackLimitSelect.addEventListener("change", handleFeedbackLimitChange);
   elements.feedbackShowLessButton.addEventListener("click", handleFeedbackShowLess);
   elements.feedbackShowMoreButton.addEventListener("click", handleFeedbackShowMore);
   elements.analyticsRangeControls.addEventListener("click", handleAnalyticsRangeClick);
@@ -5803,16 +5809,18 @@ function renderAdminUsersPagination(shownCount, totalCount, hasMore) {
 }
 
 function renderFeedbackPagination(shownCount, hasMore) {
+  elements.feedbackLimitSelect.value = `${state.feedbackLimit}`;
   const signedIn = !!tokens?.idToken;
   elements.feedbackPageMeta.textContent = shownCount
     ? t("value.showingCount", {
         shown: formatWholeNumber(shownCount),
       })
     : "";
+  elements.feedbackLimitSelect.disabled = !signedIn || state.feedbackBusy;
   elements.feedbackShowLessButton.disabled =
     !signedIn || state.feedbackBusy || state.feedbackLimit <= DEFAULT_FEEDBACK_LIMIT;
   elements.feedbackShowMoreButton.disabled =
-    !signedIn || state.feedbackBusy || !hasMore || state.feedbackLimit >= RESULT_LIMIT_MAX;
+    !signedIn || state.feedbackBusy || !hasMore || state.feedbackLimit >= FEEDBACK_LIMIT_MAX;
 }
 
 function renderTrackedUsersPagination(shownCount) {
@@ -6536,12 +6544,13 @@ function updateBusyState() {
     || state.homeSectionLoading.observability
     || state.overviewTraceLimit >= 24
     || state.overview?.ai_observability?.recent_traces_meta?.has_more !== true;
+  elements.feedbackLimitSelect.disabled = !signedIn || state.feedbackBusy;
   elements.feedbackShowLessButton.disabled =
     !signedIn || state.feedbackBusy || state.feedbackLimit <= DEFAULT_FEEDBACK_LIMIT;
   elements.feedbackShowMoreButton.disabled =
     !signedIn
     || state.feedbackBusy
-    || state.feedbackLimit >= RESULT_LIMIT_MAX
+    || state.feedbackLimit >= FEEDBACK_LIMIT_MAX
     || state.lastFeedbackPayload?.has_more !== true;
   elements.freeDailyPromptLimitInput.disabled =
     state.aiPromptLimitsBusy || !signedIn || !canViewAiRuntimeSettings();
@@ -7102,6 +7111,16 @@ function handleAiObservabilityTracesShowMore() {
   });
 }
 
+function handleFeedbackLimitChange() {
+  const limit = Number(elements.feedbackLimitSelect.value);
+  if (!tokens?.idToken || state.feedbackBusy || !FEEDBACK_LIMIT_OPTIONS.includes(limit)) {
+    elements.feedbackLimitSelect.value = `${state.feedbackLimit}`;
+    return;
+  }
+  state.feedbackLimit = limit;
+  loadFeedback({ silent: true, autoSelect: false });
+}
+
 function handleFeedbackShowLess() {
   if (state.feedbackBusy || state.feedbackLimit <= DEFAULT_FEEDBACK_LIMIT) {
     return;
@@ -7111,10 +7130,11 @@ function handleFeedbackShowLess() {
 }
 
 function handleFeedbackShowMore() {
-  if (state.feedbackBusy || state.feedbackLimit >= RESULT_LIMIT_MAX) {
+  if (state.feedbackBusy || state.feedbackLimit >= FEEDBACK_LIMIT_MAX) {
     return;
   }
-  state.feedbackLimit = Math.min(state.feedbackLimit + RESULT_LIMIT_STEP, RESULT_LIMIT_MAX);
+  state.feedbackLimit = FEEDBACK_LIMIT_OPTIONS.find((limit) => limit > state.feedbackLimit)
+    || FEEDBACK_LIMIT_MAX;
   loadFeedback({ silent: true, autoSelect: false });
 }
 

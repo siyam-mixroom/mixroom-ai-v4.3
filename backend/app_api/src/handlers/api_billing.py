@@ -28,6 +28,7 @@ from common.events import (
     RequestBodyError,
     build_event_record,
     normalize_webhook,
+    paddle_recurring_billing,
     parse_json_body,
     provider_event_key,
 )
@@ -62,9 +63,9 @@ init_sentry("mixroom-app-api-billing")
 
 _TOSS_KRW_AMOUNTS = {
     "starter_monthly": 6600,
-    "starter_yearly": 77000,
+    "starter_yearly": 71000,
     "producer_monthly": 29000,
-    "producer_yearly": 299000,
+    "producer_yearly": 310000,
     "studio_monthly": 149000,
     "studio_yearly": 1490000,
     "studio_seat_addon_monthly": 22000,
@@ -188,6 +189,7 @@ def _toss_selection_for_product(
     product: Dict[str, Any],
     body: Dict[str, Any],
 ) -> Dict[str, Any]:
+    _assert_toss_monthly_product(product)
     product_code = str(product.get("code") or "").strip().lower()
     interval = str(product.get("billing_interval") or "monthly").strip().lower()
     total_amount = _toss_amount_for_product(product)
@@ -296,6 +298,10 @@ def _paddle_price_id_for_product(product_code: str) -> str:
     provider_product_id = str(provider_product.get("provider_product_id") or "").strip()
     if provider_product_id.startswith("pri_"):
         return provider_product_id
+    # Annual prices live in the catalog, so disabling one cannot fall back to
+    # a hardcoded price or an unrelated monthly product.
+    if normalized.endswith("_yearly"):
+        return ""
     return _PADDLE_PRICE_IDS.get(normalized, "")
 
 
@@ -549,6 +555,15 @@ def _is_yearly_product(product: Dict[str, Any]) -> bool:
     return interval in {"year", "yearly", "annual"} or code.endswith("_yearly")
 
 
+def _assert_toss_monthly_product(product: Dict[str, Any]) -> None:
+    if _is_yearly_product(product):
+        raise RequestBodyError(
+            "Yearly subscriptions are not available through Toss. "
+            "Cancel your current subscription and wait for it to expire before subscribing yearly through Paddle or the app store.",
+            status_code=409,
+        )
+
+
 def _handle_checkout(event: Dict[str, Any], user_id: str) -> Dict[str, Any]:
     body = parse_json_body(event)
     region_code = str(body.get("region_code") or "").upper()
@@ -577,6 +592,8 @@ def _handle_checkout(event: Dict[str, Any], user_id: str) -> Dict[str, Any]:
         target_provider=provider,
         target_plan_code=str(product.get("plan_code") or ""),
     )
+
+    paddle_items = _paddle_items_for_product(product, body) if provider == "paddle" and product else []
 
     toss_order: Dict[str, Any] = {}
     if provider == "toss" and product:
@@ -628,7 +645,7 @@ def _handle_checkout(event: Dict[str, Any], user_id: str) -> Dict[str, Any]:
     response = {
         "provider": provider,
         "session_id": session_id,
-        "checkout_url": checkout_url(provider, session_id),
+        "checkout_url": checkout_url(provider, session_id, product_code=product_code),
         "product": product,
         "support": catalog.get("support") or {},
     }
@@ -641,7 +658,7 @@ def _handle_checkout(event: Dict[str, Any], user_id: str) -> Dict[str, Any]:
                     "priceId": item["price_id"],
                     "quantity": item.get("quantity", 1),
                 }
-                for item in _paddle_items_for_product(product, body)
+                for item in paddle_items
             ]
         }
 
@@ -850,6 +867,7 @@ def _handle_toss_confirm(event: Dict[str, Any], user_id: str) -> Dict[str, Any]:
         raise ProviderVerificationError("Toss payment amount mismatch.", status_code=409)
     product_code = str(checkout_payload.get("product_code") or "").strip().lower()
     product = catalog_repo.get_product(product_code) if product_code else {}
+    _assert_toss_monthly_product(product or {"code": product_code})
     if product_code and product:
         selection = {
             "amount": checkout_amount,
@@ -1146,6 +1164,16 @@ def _handle_anonymous_toss_one_time_confirm(event: Dict[str, Any]) -> Dict[str, 
 
 def _handle_toss_billing_key(event: Dict[str, Any], user_id: str) -> Dict[str, Any]:
     body = parse_json_body(event)
+    product_code = str(body.get("product_code") or body.get("productCode") or "").strip().lower()
+    action = str(body.get("action") or "").strip().lower()
+    product = {}
+    if product_code and action != "update_payment_method":
+        product = catalog_repo.get_product(product_code)
+        if not product or not bool(product.get("enabled")):
+            raise RequestBodyError("Unknown or disabled billing product.")
+        if str(product.get("type") or "").strip().lower() != "subscription":
+            raise RequestBodyError("Toss billing keys are only used for subscriptions.", status_code=409)
+        _assert_toss_monthly_product(product)
     auth_key = str(body.get("auth_key") or body.get("authKey") or "").strip()
     customer_key = _toss_customer_key(user_id, body)
     if not auth_key or not customer_key:
@@ -1173,8 +1201,6 @@ def _handle_toss_billing_key(event: Dict[str, Any], user_id: str) -> Dict[str, A
         },
     )
 
-    product_code = str(body.get("product_code") or body.get("productCode") or "").strip().lower()
-    action = str(body.get("action") or "").strip().lower()
     if action == "update_payment_method" or not product_code:
         _replace_toss_payment_method(
             user_id=user_id,
@@ -1192,12 +1218,6 @@ def _handle_toss_billing_key(event: Dict[str, Any], user_id: str) -> Dict[str, A
                 "mode": "payment_method_updated",
             },
         )
-
-    product = catalog_repo.get_product(product_code)
-    if not product or not bool(product.get("enabled")):
-        raise RequestBodyError("Unknown or disabled billing product.")
-    if str(product.get("type") or "").strip().lower() != "subscription":
-        raise RequestBodyError("Toss billing keys are only used for subscriptions.", status_code=409)
 
     selection = _toss_selection_for_product(product, body)
     amount = int(selection["amount"])
@@ -1546,9 +1566,17 @@ def _paddle_change_payload(
 ) -> tuple[Dict[str, Any], str, str, str]:
     target_plan = infer_plan_code(product.get("plan_code") or "")
     current_plan = infer_plan_code(subscription.get("plan_code") or subscription.get("tier") or "")
+    current_interval = _billing_cycle_for_product_code(subscription)
+    target_interval = str(product.get("billing_interval") or "").strip().lower()
+    interval_change = (
+        target_plan in {"starter", "producer"}
+        and current_interval in {"monthly", "yearly"}
+        and target_interval in {"monthly", "yearly"}
+        and current_interval != target_interval
+    )
     proration_mode = (
         str(body.get("proration_billing_mode") or body.get("prorationBillingMode") or "").strip()
-        or ("prorated_immediately" if _is_upgrade(current_plan, target_plan) else "do_not_bill")
+        or ("prorated_immediately" if interval_change or _is_upgrade(current_plan, target_plan) else "do_not_bill")
     )
     return (
         {
@@ -1657,6 +1685,17 @@ def _handle_paddle_subscription_change_preview(
         },
         preferred_currency=preview_currency,
     )
+    if next_tx.get("price_formatted"):
+        preview["target"]["amount"] = next_tx.get("amount")
+        preview["target"]["currency"] = next_tx.get("currency")
+        preview["target"]["price_formatted"] = next_tx.get("price_formatted")
+    recurring = paddle_recurring_billing(data)
+    if recurring:
+        preview["target"].update({
+            "amount": recurring["billing_amount"],
+            "currency": recurring["billing_currency"],
+            "price_formatted": _price_formatted(recurring["billing_amount"], recurring["billing_currency"]),
+        })
     if str(product.get("code") or "").startswith("studio_"):
         preview["target"]["seat_count"] = _TOSS_STUDIO_INCLUDED_SEATS + _positive_int(
             body.get("additional_seats")
@@ -1668,10 +1707,6 @@ def _handle_paddle_subscription_change_preview(
             or body.get("extraStorageTb")
             or body.get("storage_1tb_addon_quantity")
         )
-        if next_tx.get("price_formatted"):
-            preview["target"]["amount"] = next_tx.get("amount")
-            preview["target"]["currency"] = next_tx.get("currency")
-            preview["target"]["price_formatted"] = next_tx.get("price_formatted")
     return json_response(200, preview)
 
 
@@ -1734,6 +1769,10 @@ def _handle_paddle_subscription_change(
     data = provider_response.get("data") if isinstance(provider_response.get("data"), dict) else provider_response
     updated = dict(subscription)
     updated["product_code"] = str(product.get("code") or "")
+    updated["billing_cycle"] = str(product.get("billing_interval") or "")
+    if subscription.get("product_code") != updated["product_code"]:
+        updated.pop("billing_amount", None)
+    updated.update(paddle_recurring_billing(data))
     updated["plan_code"] = target_plan
     updated["tier"] = legacy_tier_for_plan_code(target_plan)
     updated["status"] = str(data.get("status") or updated.get("status") or "active")
@@ -1797,6 +1836,8 @@ def _web_subscription_change_request(
         subscription_id=str(body.get("subscription_id") or body.get("subscriptionId") or "").strip(),
     )
     provider = str(subscription.get("provider") or "").strip().lower()
+    if provider == "toss":
+        _assert_toss_monthly_product(product)
     return body, product, subscription, provider
 
 

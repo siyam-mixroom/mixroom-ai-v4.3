@@ -182,36 +182,56 @@ class FeedbackRepository:
     def list_submissions(self, *, limit: int = 50) -> Dict[str, Any]:
         if self._table is None:
             raise RuntimeError("Feedback submissions table is not configured.")
-        safe_limit = max(1, min(_safe_int(limit) or 50, 100))
+        safe_limit = max(1, min(_safe_int(limit) or 50, 1000))
         items: list[Dict[str, Any]] = []
         warnings: list[str] = []
-        has_more = False
+        query_succeeded = False
 
         if Key is not None:
             try:
-                result = self._table.query(
-                    IndexName="created_at_idx",
-                    KeyConditionExpression=Key("bucket").eq(FEEDBACK_BUCKET),
-                    ScanIndexForward=False,
-                    Limit=safe_limit + 1,
-                )
-                items = [item for item in result.get("Items", []) if isinstance(item, dict)]
-                has_more = len(items) > safe_limit or bool(result.get("LastEvaluatedKey"))
+                query_args = {
+                    "IndexName": "created_at_idx",
+                    "KeyConditionExpression": Key("bucket").eq(FEEDBACK_BUCKET),
+                    "ScanIndexForward": False,
+                }
+                # DynamoDB can stop at 1 MB before reaching the requested limit,
+                # especially when feedback includes screenshots. Follow every
+                # storage page until we have the requested rows plus a lookahead.
+                while len(items) <= safe_limit:
+                    result = self._table.query(
+                        **query_args, Limit=safe_limit + 1 - len(items)
+                    )
+                    items.extend(
+                        item for item in result.get("Items", []) if isinstance(item, dict)
+                    )
+                    next_key = result.get("LastEvaluatedKey")
+                    if not next_key:
+                        break
+                    query_args["ExclusiveStartKey"] = next_key
+                query_succeeded = True
             except (BotoCoreError, ClientError):
                 warnings.append("feedback_created_at_idx_unavailable")
 
-        if not items:
-            scan_limit = max(safe_limit + 1, 100)
-            result = self._table.scan(Limit=scan_limit)
-            items = [
-                item
-                for item in result.get("Items", [])
-                if isinstance(item, dict)
-                and _safe_str(item.get("bucket")) == FEEDBACK_BUCKET
-            ]
+        if not query_succeeded:
+            items = []
+            scan_args = {"Limit": max(safe_limit + 1, 100)}
+            # Scans have no chronological order. Read all pages before sorting
+            # so the fallback includes the newest submissions across the table.
+            while True:
+                result = self._table.scan(**scan_args)
+                items.extend(
+                    item
+                    for item in result.get("Items", [])
+                    if isinstance(item, dict)
+                    and _safe_str(item.get("bucket")) == FEEDBACK_BUCKET
+                )
+                next_key = result.get("LastEvaluatedKey")
+                if not next_key:
+                    break
+                scan_args["ExclusiveStartKey"] = next_key
             items.sort(key=lambda item: _safe_str(item.get("created_at")), reverse=True)
-            has_more = len(items) > safe_limit
 
+        has_more = len(items) > safe_limit
         items = items[:safe_limit]
 
         return {

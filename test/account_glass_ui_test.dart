@@ -55,6 +55,7 @@ class TestAuth extends AuthService {
   Future<void> signOut() async {
     signOutCalls++;
   }
+
   @override
   AuthUserProfile get signedInUser => user;
   @override
@@ -114,17 +115,21 @@ class TestEntitlement extends EntitlementService {
     this.catalogReady = false,
     this.planCode = 'free',
     this.catalog,
+    this.snapshot,
   });
   final bool catalogReady;
   final String planCode;
   final BillingCatalogSnapshot? catalog;
+  final EntitlementSnapshot? snapshot;
   @override
   bool get isAccountPlanBillingEnabled => false;
   @override
-  EntitlementSnapshot get entitlement => EntitlementSnapshot.fromJson({
-    'plan_code': planCode,
-    'status': 'active',
-  }, fallbackUserId: 'test');
+  EntitlementSnapshot get entitlement =>
+      snapshot ??
+      EntitlementSnapshot.fromJson({
+        'plan_code': planCode,
+        'status': 'active',
+      }, fallbackUserId: 'test');
   @override
   BillingCatalogSnapshot? get billingCatalog =>
       catalog ??
@@ -138,8 +143,15 @@ class TestEntitlement extends EntitlementService {
 }
 
 class TestAccountIap extends IapService {
+  TestAccountIap({this.storeProducts = const {}});
+  final Map<String, ProductDetails> storeProducts;
+  int initializeCalls = 0;
   @override
-  Future<void> initialize() async {}
+  ProductDetails? findProductById(String productId) => storeProducts[productId];
+  @override
+  Future<void> initialize() async {
+    initializeCalls++;
+  }
 }
 
 Future<void> host(
@@ -200,7 +212,497 @@ Future<void> host(
   await tester.pump(const Duration(milliseconds: 600));
 }
 
+Finder planCard(String plan) => find
+    .byWidgetPredicate(
+      (widget) => widget.runtimeType.toString() == '_PlanListRow',
+    )
+    .filterByPlan(plan);
+
+extension on Finder {
+  Finder filterByPlan(String plan) => find.ancestor(
+    of: find.text(plan == 'starter' ? 'Starter' : 'Producer'),
+    matching: this,
+  );
+}
+
+Future<void> selectBilling(
+  WidgetTester tester,
+  String plan,
+  bool yearly,
+) async {
+  final toggle = find.byKey(
+    ValueKey('billing_${yearly ? 'yearly' : 'monthly'}'),
+  );
+  // Some cards begin offscreen in the horizontal rail.
+  await Scrollable.ensureVisible(tester.element(toggle), alignment: 0.5);
+  await tester.pumpAndSettle();
+  await tester.tap(toggle);
+  await tester.pumpAndSettle();
+  // Reveal the whole card, rather than centering one half of its billing pill.
+  final card = planCard(plan);
+  final rect = tester.getRect(card);
+  if (rect.left < 0 ||
+      rect.right >
+          tester.view.physicalSize.width / tester.view.devicePixelRatio) {
+    final rail = find.byWidgetPredicate(
+      (w) => w is SingleChildScrollView && w.scrollDirection == Axis.horizontal,
+    );
+    final controller = tester.widget<SingleChildScrollView>(rail).controller!;
+    final index = plan == 'starter' ? 1 : 2;
+    controller.jumpTo(
+      (index * (rect.width + 10)).clamp(
+        0.0,
+        controller.position.maxScrollExtent,
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+}
+
 void main() {
+  for (final platform in ['ios', 'android', 'macos', 'windows']) {
+    testWidgets(
+      'annual plan actions select both individual products on $platform',
+      (tester) async {
+        final provider = platform == 'ios'
+            ? BillingProvider.apple
+            : platform == 'android'
+            ? BillingProvider.google
+            : BillingProvider.paddle;
+        final defaults = BillingCatalogSnapshot.localDefaults(
+          requestedByUserId: 'test',
+        );
+        final catalog = BillingCatalogSnapshot.fromJson({
+          ...defaults.toJson(),
+          'products': [
+            ...defaults.products.map((product) => product.toJson()),
+            {
+              'code': 'studio_yearly',
+              'plan_code': 'studio',
+              'type': 'subscription',
+              'billing_interval': 'yearly',
+              'enabled': true,
+              'platforms': ['web'],
+              'management_channel': 'web',
+            },
+          ],
+        });
+        final entitlement = TestEntitlement(catalog: catalog);
+        final iap = TestAccountIap(
+          storeProducts: {
+            for (final plan in ['starter', 'producer'])
+              'mixroom_${plan}_yearly${platform == 'ios' ? '_apple' : ''}':
+                  buildProductDetails(
+                    id: 'mixroom_${plan}_yearly${platform == 'ios' ? '_apple' : ''}',
+                    rawPrice: plan == 'starter' ? 54 : 214.99,
+                  ),
+          },
+        );
+        addTearDown(entitlement.dispose);
+        addTearDown(iap.dispose);
+        final selected = <String>[];
+        await host(
+          tester,
+          Scaffold(
+            body: SingleChildScrollView(
+              child: AccountSubscriptionSurface(
+                entitlementService: entitlement,
+                iapService: iap,
+                aiUsageStatus: null,
+                isAiUsageLoading: false,
+                platformKey: ['macos', 'windows'].contains(platform)
+                    ? 'web'
+                    : platform,
+                regionCode: 'KR',
+                platformProvider: provider,
+                isActionBusy: false,
+                inlineMessage: null,
+                onRefresh: () {},
+                onManageSubscription: ({provider, managementChannel}) {},
+                onRestorePurchases: () {},
+                onContactSupport: () {},
+                onSelectProduct: (product) => selected.add(product.code),
+              ),
+            ),
+          ),
+        );
+        final cards = find.byWidgetPredicate(
+          (widget) => widget.runtimeType.toString() == '_PlanListRow',
+        );
+        for (final plan in ['starter', 'producer']) {
+          await selectBilling(tester, plan, true);
+          final price = ['macos', 'windows'].contains(platform)
+              ? (plan == 'starter' ? '₩71,000/yr' : '₩310,000/yr')
+              : (plan == 'starter' ? '\$54.00' : '\$214.99');
+          expect(
+            find.descendant(of: planCard(plan), matching: find.text(price)),
+            findsOneWidget,
+          );
+          final action = find.descendant(
+            of: planCard(plan),
+            matching: find.byType(AccountGlassAction),
+          );
+          tester.widget<AccountGlassAction>(action).onPressed!();
+        }
+        expect(selected, ['starter_yearly', 'producer_yearly']);
+        if (platform == 'ios' || platform == 'android') {
+          expect(iap.initializeCalls, greaterThan(0));
+        }
+        expect(
+          find.descendant(
+            of: cards,
+            matching: find.textContaining('1,490,000'),
+          ),
+          findsNothing,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  for (final platform in ['ios', 'android']) {
+    testWidgets('storefront prices override web prices on $platform', (
+      tester,
+    ) async {
+      final entitlement = TestEntitlement(catalogReady: true);
+      final prices = <String, String>{
+        'starter_monthly': '₩6,900',
+        'starter_yearly': '₩72,000',
+        'producer_monthly': '₩29,500',
+        'producer_yearly': '₩315,000',
+      };
+      final iap = TestAccountIap(
+        storeProducts: {
+          for (final entry in prices.entries)
+            'mixroom_${entry.key}${platform == 'ios' && entry.key.endsWith('yearly') ? '_apple' : ''}':
+                ProductDetails(
+                  id: 'mixroom_${entry.key}${platform == 'ios' && entry.key.endsWith('yearly') ? '_apple' : ''}',
+                  title: entry.key,
+                  description: entry.key,
+                  price: entry.value,
+                  rawPrice: 1,
+                  currencyCode: 'KRW',
+                ),
+        },
+      );
+      addTearDown(entitlement.dispose);
+      addTearDown(iap.dispose);
+      await host(
+        tester,
+        Scaffold(
+          body: SingleChildScrollView(
+            child: AccountSubscriptionSurface(
+              entitlementService: entitlement,
+              iapService: iap,
+              aiUsageStatus: null,
+              isAiUsageLoading: false,
+              platformKey: platform,
+              regionCode: 'US', // Store currency wins over the UI's region and language.
+              platformProvider: platform == 'ios'
+                  ? BillingProvider.apple
+                  : BillingProvider.google,
+              isActionBusy: false,
+              inlineMessage: null,
+              onRefresh: () {},
+              onManageSubscription: ({provider, managementChannel}) {},
+              onRestorePurchases: () {},
+              onContactSupport: () {},
+              onSelectProduct: (_) {},
+            ),
+          ),
+        ),
+      );
+      expect(find.text('₩6,900'), findsOneWidget);
+      expect(find.text('₩29,500'), findsOneWidget);
+      expect(find.text('₩72,000'), findsNothing);
+      for (final plan in ['starter', 'producer']) {
+        await selectBilling(tester, plan, true);
+        expect(
+          find.descendant(
+            of: planCard(plan),
+            matching: find.text(prices['${plan}_yearly']!),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: planCard(plan),
+            matching: find.text(prices['${plan}_monthly']!),
+          ),
+          findsNothing,
+        );
+      }
+      expect(find.textContaining('310,000'), findsNothing);
+      expect(find.textContaining('71,000'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+      'missing store prices never display web estimates on $platform',
+      (tester) async {
+        final entitlement = TestEntitlement(catalogReady: true);
+        final iap = TestAccountIap();
+        addTearDown(entitlement.dispose);
+        addTearDown(iap.dispose);
+        await host(
+          tester,
+          Scaffold(
+            body: SingleChildScrollView(
+              child: AccountSubscriptionSurface(
+                entitlementService: entitlement,
+                iapService: iap,
+                aiUsageStatus: null,
+                isAiUsageLoading: false,
+                platformKey: platform,
+                regionCode: 'KR',
+                platformProvider: platform == 'ios'
+                    ? BillingProvider.apple
+                    : BillingProvider.google,
+                isActionBusy: false,
+                inlineMessage: null,
+                onRefresh: () {},
+                onManageSubscription: ({provider, managementChannel}) {},
+                onRestorePurchases: () {},
+                onContactSupport: () {},
+                onSelectProduct: (_) =>
+                    fail('Store purchase must wait for its price'),
+              ),
+            ),
+          ),
+        );
+        expect(find.text('See pricing'), findsNWidgets(2));
+        for (final estimate in ['6,600', '29,000', '71,000', '310,000']) {
+          expect(find.textContaining(estimate), findsNothing);
+        }
+        for (final plan in ['starter', 'producer']) {
+          await selectBilling(tester, plan, true);
+          final action = find.descendant(
+            of: planCard(plan),
+            matching: find.byType(AccountGlassAction),
+          );
+          expect(tester.widget<AccountGlassAction>(action).onPressed, isNull);
+        }
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  testWidgets(
+    'monthly subscriber can select annual billing within the same tier',
+    (tester) async {
+      final entitlement = TestEntitlement(
+        catalogReady: true,
+        snapshot: buildPaidEntitlement(
+          planCode: 'starter',
+          productCode: 'starter_monthly',
+        ),
+      );
+      final iap = TestAccountIap(
+        storeProducts: {
+          'mixroom_starter_yearly_apple': buildProductDetails(
+            id: 'mixroom_starter_yearly_apple',
+            rawPrice: 54,
+          ),
+        },
+      );
+      addTearDown(entitlement.dispose);
+      addTearDown(iap.dispose);
+      String? selected;
+      await host(
+        tester,
+        Scaffold(
+          body: SingleChildScrollView(
+            child: AccountSubscriptionSurface(
+              entitlementService: entitlement,
+              iapService: iap,
+              aiUsageStatus: null,
+              isAiUsageLoading: false,
+              platformKey: 'ios',
+              regionCode: 'US',
+              platformProvider: BillingProvider.apple,
+              isActionBusy: false,
+              inlineMessage: null,
+              onRefresh: () {},
+              onManageSubscription: ({provider, managementChannel}) {},
+              onRestorePurchases: () {},
+              onContactSupport: () {},
+              onSelectProduct: (product) => selected = product.code,
+            ),
+          ),
+        ),
+      );
+      await selectBilling(tester, 'starter', true);
+      final action = find.descendant(
+        of: planCard('starter'),
+        matching: find.byType(AccountGlassAction),
+      );
+      tester.widget<AccountGlassAction>(action).onPressed!();
+      expect(selected, 'starter_yearly');
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  for (final configuration in [
+    (const Size(390, 844), 1.0),
+    (const Size(1194, 834), 1.0),
+    (const Size(390, 844), 2.0),
+    (const Size(1194, 834), 2.0),
+  ]) {
+    final (size, scale) = configuration;
+    testWidgets(
+      'home billing controls preserve selection and fit $size at text scale $scale',
+      (tester) async {
+        final entitlement = TestEntitlement(catalogReady: true);
+        final iap = TestAccountIap();
+        addTearDown(entitlement.dispose);
+        addTearDown(iap.dispose);
+        BillingProductDefinition? selected;
+        final captureKey = GlobalKey();
+        await host(
+          tester,
+          Scaffold(
+            body: SingleChildScrollView(
+              child: AccountPlansCarousel(
+                entitlementService: entitlement,
+                iapService: iap,
+                platformKey: 'web',
+                regionCode: 'US',
+                platformProvider: BillingProvider.paddle,
+                onOpenAccountPlans: () =>
+                    fail('Must preserve the chosen product'),
+                onSelectProduct: (product) => selected = product,
+              ),
+            ),
+          ),
+          size: size,
+          scale: scale,
+          reduced: false,
+          captureKey: captureKey,
+        );
+        expect(find.byKey(const ValueKey('billing_free_yearly')), findsNothing);
+        expect(
+          find.byKey(const ValueKey('billing_studio_yearly')),
+          findsNothing,
+        );
+        expect(find.text('Save 10%'), findsOneWidget);
+        expect(find.byKey(const ValueKey('billing_yearly')), findsOneWidget);
+        expect(find.byKey(const ValueKey('billing_monthly')), findsOneWidget);
+        await Scrollable.ensureVisible(
+          tester.element(find.byKey(const ValueKey('billing_yearly'))),
+          alignment: 0.5,
+        );
+        await tester.pumpAndSettle();
+        final togglePosition = tester.getTopLeft(
+          find.byKey(const ValueKey('billing_yearly')),
+        );
+        await selectBilling(tester, 'starter', true);
+        expect(
+          find.descendant(
+            of: planCard('producer'),
+            matching: find.text(r'$214.99/yr'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          tester.getTopLeft(find.byKey(const ValueKey('billing_yearly'))),
+          togglePosition,
+        );
+        for (final plan in ['starter', 'producer']) {
+          final price = find.descendant(
+            of: planCard(plan),
+            matching: find.byType(AnimatedSwitcher),
+          );
+          final title = find.descendant(
+            of: planCard(plan),
+            matching: find.text(plan == 'starter' ? 'Starter' : 'Producer'),
+          );
+          final priceText = find.descendant(
+            of: price,
+            matching: find.byType(Text),
+          );
+          expect(
+            tester.getTopLeft(priceText).dx,
+            closeTo(tester.getTopLeft(title).dx, 0.1),
+          );
+        }
+        var action = find.descendant(
+          of: planCard('starter'),
+          matching: find.byType(AccountGlassAction),
+        );
+        tester.widget<AccountGlassAction>(action).onPressed!();
+        expect(selected?.code, 'starter_yearly');
+        await selectBilling(tester, 'starter', false);
+        tester.widget<AccountGlassAction>(action).onPressed!();
+        expect(selected?.code, 'starter_monthly');
+        await selectBilling(tester, 'starter', true);
+        expect(tester.takeException(), isNull);
+        final boundary =
+            captureKey.currentContext!.findRenderObject()!
+                as RenderRepaintBoundary;
+        await tester.runAsync(() async {
+          final picture = await boundary.toImage();
+          final bytes = await picture.toByteData(
+            format: ui.ImageByteFormat.png,
+          );
+          await File(
+            '/private/tmp/pro97-plans-${size.width.toInt()}-${scale.toInt()}x.png',
+          ).writeAsBytes(bytes!.buffer.asUint8List());
+          picture.dispose();
+        });
+      },
+    );
+  }
+
+  testWidgets(
+    'home annual product opens with matching interval and storefront focus',
+    (tester) async {
+      final entitlement = TestEntitlement(catalogReady: true);
+      final iap = TestAccountIap();
+      addTearDown(entitlement.dispose);
+      addTearDown(iap.dispose);
+      await host(
+        tester,
+        Scaffold(
+          body: SingleChildScrollView(
+            child: AccountSubscriptionSurface(
+              initialProductCode: 'producer_yearly',
+              entitlementService: entitlement,
+              iapService: iap,
+              aiUsageStatus: null,
+              isAiUsageLoading: false,
+              platformKey: 'web',
+              regionCode: 'US',
+              platformProvider: BillingProvider.paddle,
+              isActionBusy: false,
+              inlineMessage: null,
+              onRefresh: () {},
+              onManageSubscription: ({provider, managementChannel}) {},
+              onRestorePurchases: () {},
+              onContactSupport: () {},
+              onSelectProduct: (_) {},
+            ),
+          ),
+        ),
+      );
+      expect(
+        find.descendant(
+          of: planCard('producer'),
+          matching: find.text(r'$214.99/yr'),
+        ),
+        findsOneWidget,
+      );
+      final scroll = find.byWidgetPredicate(
+        (w) =>
+            w is SingleChildScrollView && w.scrollDirection == Axis.horizontal,
+      );
+      expect(
+        tester.widget<SingleChildScrollView>(scroll).controller!.offset,
+        greaterThan(0),
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets(
     'Account header and language menu preserve native upper-edge clicks',
     (tester) async {
@@ -1077,23 +1579,31 @@ void main() {
     expect(find.text('Passwords do not match.'), findsOneWidget);
   });
 
-  testWidgets('privacy controls include explicit default-off comment training', (tester) async {
-    await host(
-      tester,
-      const LegalPrivacyCenterScreen(),
-      size: const Size(800, 3000),
-    );
-    expect(find.byType(Switch), findsNWidgets(5));
-    final commentTraining = find.ancestor(
-      of: find.text('Share my comments for AI training'),
-      matching: find.byWidgetPredicate((widget) => widget.runtimeType.toString() == '_ToggleItem'),
-    );
-    final commentSwitch = find.descendant(of: commentTraining, matching: find.byType(Switch));
-    expect(tester.widget<Switch>(commentSwitch).value, isFalse);
-    for (final toggle in tester.widgetList<Switch>(find.byType(Switch))) {
-      expect(toggle.onChanged, isNotNull);
-    }
-  });
+  testWidgets(
+    'privacy controls include explicit default-off comment training',
+    (tester) async {
+      await host(
+        tester,
+        const LegalPrivacyCenterScreen(),
+        size: const Size(800, 3000),
+      );
+      expect(find.byType(Switch), findsNWidgets(5));
+      final commentTraining = find.ancestor(
+        of: find.text('Share my comments for AI training'),
+        matching: find.byWidgetPredicate(
+          (widget) => widget.runtimeType.toString() == '_ToggleItem',
+        ),
+      );
+      final commentSwitch = find.descendant(
+        of: commentTraining,
+        matching: find.byType(Switch),
+      );
+      expect(tester.widget<Switch>(commentSwitch).value, isFalse);
+      for (final toggle in tester.widgetList<Switch>(find.byType(Switch))) {
+        expect(toggle.onChanged, isNotNull);
+      }
+    },
+  );
 
   for (final size in [const Size(402, 874), const Size(800, 600)]) {
     testWidgets('visual audit Account sections and auxiliary panels $size', (

@@ -2479,6 +2479,12 @@ class _HomeAccountPlansSection extends StatelessWidget {
                 regionCode: regionCode,
                 platformProvider: _provider(regionCode),
                 onOpenAccountPlans: onOpenAccountPlans,
+                onSelectProduct: (product) => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) =>
+                        AccountPlansScreen(initialProductCode: product.code),
+                  ),
+                ),
                 scrollbarGutter: 14,
                 railEdgeInset: 6,
               ),

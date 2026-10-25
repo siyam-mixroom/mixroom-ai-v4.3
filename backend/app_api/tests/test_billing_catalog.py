@@ -12,6 +12,29 @@ from src.common.plan_catalog import PLAN_CATALOG
 
 
 class BillingCatalogTests(unittest.TestCase):
+    def test_krw_prices_match_confirmed_apple_price_points(self):
+        products = {item["code"]: item for item in default_catalog()["products"]}
+        expected = {
+            "starter_monthly": 6600,
+            "starter_yearly": 71000,
+            "producer_monthly": 29000,
+            "producer_yearly": 310000,
+        }
+        for code, price in expected.items():
+            with self.subTest(product=code):
+                self.assertEqual(products[code]["price_krw"], price)
+        for plan in ("starter", "producer"):
+            monthly = products[f"{plan}_monthly"]["price_krw"]
+            annual = products[f"{plan}_yearly"]["price_krw"]
+            self.assertGreaterEqual(1 - annual / (monthly * 12), 0.10)
+            self.assertLess(1 - annual / (monthly * 12), 0.12)
+
+    def test_yearly_iap_ids_use_new_apple_products_and_existing_google_products(self):
+        offers = {item["code"]: item for item in default_catalog()["provider_products"]}
+        for plan in ("starter", "producer"):
+            self.assertEqual(offers[f"apple_{plan}_yearly"]["provider_product_id"], f"mixroom_{plan}_yearly_apple")
+            self.assertEqual(offers[f"google_{plan}_yearly"]["provider_product_id"], f"mixroom_{plan}_yearly")
+
     def test_infer_plan_code_preserves_known_custom_plan_code(self):
         self.assertEqual(
             infer_plan_code("founder", known_plan_codes={"free", "founder"}),

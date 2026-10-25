@@ -2543,8 +2543,32 @@ bool _accessSourceIsActive(String status) {
   }
 }
 
+/// Reuses account billing and purchase handling for a plan chosen on Home.
+class AccountPlansScreen extends StatelessWidget {
+  const AccountPlansScreen({super.key, required this.initialProductCode});
+  final String initialProductCode;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    backgroundColor: const Color(0xFF070B1C),
+    appBar: const PreferredSize(
+      preferredSize: Size.fromHeight(86),
+      child: _AccountTopBar(),
+    ),
+    body: SafeArea(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(16),
+        child: _SubscriptionEntitlementCard(
+          initialProductCode: initialProductCode,
+        ),
+      ),
+    ),
+  );
+}
+
 class _SubscriptionEntitlementCard extends StatefulWidget {
-  const _SubscriptionEntitlementCard();
+  const _SubscriptionEntitlementCard({this.initialProductCode});
+  final String? initialProductCode;
 
   @override
   State<_SubscriptionEntitlementCard> createState() =>
@@ -3182,6 +3206,13 @@ class _SubscriptionEntitlementCardState
       regionCode: regionCode,
     );
 
+    if (iapService.isMobilePlatformSupported &&
+        product.type == 'subscription' &&
+        (product.planCode == 'starter' || product.planCode == 'producer') &&
+        providerProduct == null) {
+      throw StateError('This subscription is not available in your app store yet.');
+    }
+
     if (iapService.isMobilePlatformSupported && providerProduct != null) {
       if (mounted) {
         setState(() {
@@ -3358,6 +3389,7 @@ class _SubscriptionEntitlementCardState
     final provider = _platformProvider(regionCode);
 
     return AccountSubscriptionSurface(
+      initialProductCode: widget.initialProductCode,
       entitlementService: entitlementService,
       iapService: iapService,
       aiUsageStatus: _aiUsageStatus,

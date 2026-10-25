@@ -167,6 +167,7 @@ def _apply_projection(event_record: Dict[str, Any]) -> str:
         "expires_at": _value_or_existing(normalized, existing_subscription, "expires_at"),
         "product_id": _value_or_existing(normalized, existing_subscription, "product_id"),
         "product_code": _value_or_existing(normalized, existing_subscription, "product_code"),
+        "billing_cycle": _value_or_existing(normalized, existing_subscription, "billing_cycle"),
         "package_name": _value_or_existing(normalized, existing_subscription, "package_name"),
         "base_plan_id": _value_or_existing(normalized, existing_subscription, "base_plan_id"),
         "offer_id": _value_or_existing(normalized, existing_subscription, "offer_id"),

@@ -98,6 +98,13 @@ def _catalog_access_for_product(provider: str, product_id: str) -> Optional[Dict
     if not normalized_provider or not normalized_product_id:
         return None
 
+    # Keep historical Apple purchases restorable after replacing the annual
+    # store products. Only the new IDs are offered for new purchases.
+    legacy_product_code = {
+        "mixroom_starter_yearly": "starter_yearly",
+        "mixroom_producer_yearly": "producer_yearly",
+    }.get(normalized_product_id, "") if normalized_provider == "apple" else ""
+
     try:
         from .billing_catalog_repository import BillingCatalogRepository
 
@@ -112,7 +119,10 @@ def _catalog_access_for_product(provider: str, product_id: str) -> Optional[Dict
             continue
         if str(provider_product.get("provider") or "").strip().lower() != normalized_provider:
             continue
-        if str(provider_product.get("provider_product_id") or "").strip() != normalized_product_id:
+        if (
+            str(provider_product.get("provider_product_id") or "").strip() != normalized_product_id
+            and (not legacy_product_code or provider_product.get("product_code") != legacy_product_code)
+        ):
             continue
         if not bool(provider_product.get("enabled", True)):
             raise ProviderVerificationError(

@@ -56,6 +56,20 @@ prebuilt JUCE archive through sdk/config-specific `OTHER_LDFLAGS`.
 - Profile/Release on a real device: `ios-arm64/libJuceModules.a`
 - Simulator: `ios-arm64_x86_64-simulator/libJuceModules_sim.a`
 
+The xcframework is ignored by Git. After pulling changes to the canonical JUCE
+audio-processors module, rebuild its local iOS archives and exported graph
+header together:
+
+```bash
+zsh tools/ios/rebuild_juce_vendor_libraries.sh
+```
+
+The helper verifies the graph shutdown hook in every rebuilt archive before
+copying its public header into the device and simulator slices. An error such
+as `No member named 'releaseRenderingSequencesAfterStop'` means the local
+xcframework still predates that source change; updating only the header would
+leave the build with a missing symbol at link time.
+
 ## Common App Commands
 
 The optional native owner-cloud verification uses the same Flutter/Dart SDK,

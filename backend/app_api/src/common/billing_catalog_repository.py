@@ -109,6 +109,15 @@ class BillingCatalogRepository:
         }
         provider_products_by_code.update(remote_provider_products)
 
+        # Persisted offers cannot override our monthly-only Toss contract.
+        for item in provider_products_by_code.values():
+            product = products_by_code.get(_safe_str(item.get("product_code")), {})
+            if item.get("provider") == "toss" and (
+                product.get("billing_interval") in {"year", "yearly", "annual"}
+                or _safe_str(item.get("product_code")).endswith("_yearly")
+            ):
+                item["enabled"] = False
+
         return {
             "plans": billing_catalog.sort_plans(plans_by_code.values()),
             "products": billing_catalog.sort_products(products_by_code.values()),

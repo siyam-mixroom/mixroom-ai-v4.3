@@ -25,6 +25,7 @@ class EducationInviteResult {
 class EntitlementService extends ChangeNotifier {
   EntitlementService({
     http.Client? httpClient,
+    this.purchaseProjectionRetryDelay = const Duration(milliseconds: 500),
   }) : _httpClient = httpClient ?? http.Client();
 
   static const String _prefsKeyPrefix = 'mixroom.subscription.entitlement.v1';
@@ -34,6 +35,7 @@ class EntitlementService extends ChangeNotifier {
   static const String _locationsPrefsKeyPrefix = 'mixroom.cloud_locations.v1';
 
   final http.Client _httpClient;
+  final Duration purchaseProjectionRetryDelay;
 
   AuthService? _auth;
   VoidCallback? _authListener;
@@ -514,7 +516,7 @@ class EntitlementService extends ChangeNotifier {
           'billing_cycle': billingCycle,
       },
     );
-    await refresh(force: true);
+    await _refreshVerifiedPurchase(result, provider: BillingProvider.apple);
     await refreshAccountSurface(force: true);
     return result;
   }
@@ -543,9 +545,79 @@ class EntitlementService extends ChangeNotifier {
           'billing_cycle': billingCycle,
       },
     );
-    await refresh(force: true);
+    await _refreshVerifiedPurchase(result, provider: BillingProvider.google);
     await refreshAccountSurface(force: true);
     return result;
+  }
+
+  Future<void> _refreshVerifiedPurchase(
+    Map<String, dynamic> result, {
+    required BillingProvider provider,
+  }) async {
+    final userId = _boundUserId;
+    final normalized = result['normalized'];
+    await refresh(force: true);
+    if (normalized is! Map) return;
+    final status = '${normalized['status'] ?? ''}';
+    final plan = '${normalized['plan_code'] ?? ''}';
+    final product = '${normalized['product_code'] ?? ''}';
+    final subscription = '${normalized['subscription_id'] ?? ''}';
+    if (plan.isEmpty ||
+        !const {'active', 'trialing', 'grace_period'}.contains(status)) {
+      return;
+    }
+
+    bool matches(
+      String planCode,
+      String productCode,
+      String subscriptionId,
+      BillingProvider sourceProvider,
+    ) =>
+        planCode == plan &&
+        sourceProvider == provider &&
+        (product.isEmpty || productCode == product) &&
+        (subscription.isEmpty || subscriptionId == subscription);
+
+    // Verification persists an event; the queue worker applies access later.
+    // Wait for the verified personal source, even when team access ranks higher.
+    for (var attempt = 0; attempt < 20; attempt++) {
+      if (userId != _boundUserId) {
+        throw StateError('Account changed while syncing the purchase.');
+      }
+      final snapshot = _entitlement;
+      if (snapshot != null &&
+          ((snapshot.isAccessActive &&
+                  matches(
+                    snapshot.planCode,
+                    snapshot.productCode,
+                    snapshot.sourceSubscriptionId,
+                    snapshot.sourceProvider,
+                  )) ||
+              snapshot.accessSources.any(
+                (source) =>
+                    source.sourceType == 'personal' &&
+                    const {
+                      'active',
+                      'trialing',
+                      'grace_period',
+                    }.contains(source.status) &&
+                    matches(
+                      source.planCode,
+                      source.productCode,
+                      source.sourceSubscriptionId,
+                      source.sourceProvider,
+                    ),
+              ))) {
+        return;
+      }
+      if (attempt < 19) {
+        await Future<void>.delayed(purchaseProjectionRetryDelay);
+        await refresh(force: true);
+      }
+    }
+    throw StateError(
+      'Your purchase was verified, but access is still syncing. Refresh or restore purchases shortly.',
+    );
   }
 
   Future<void> restorePurchases({

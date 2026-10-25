@@ -99,6 +99,101 @@ class _FakeAccessRepo:
         return email.strip().lower() in self.allowed_emails
 
 
+class FeedbackPaginationTests(unittest.TestCase):
+    def setUp(self):
+        self.repo = feedback_repo_module.FeedbackRepository.__new__(
+            feedback_repo_module.FeedbackRepository
+        )
+        self.repo._table = mock.Mock()
+
+    def _items(self, start, stop):
+        return [
+            {
+                "submission_id": f"feedback_{i}",
+                "bucket": "feedback",
+                "created_at": f"2026-10-14T00:{i:04d}",
+            }
+            for i in range(start, stop)
+        ]
+
+    def test_reads_past_thirteen_row_storage_page(self):
+        next_key = {"submission_id": "feedback_12"}
+        self.repo._table.query.side_effect = [
+            {"Items": self._items(0, 13), "LastEvaluatedKey": next_key},
+            {"Items": self._items(13, 51)},
+        ]
+
+        payload = self.repo.list_submissions(limit=50)
+
+        self.assertEqual(len(payload["submissions"]), 50)
+        self.assertTrue(payload["has_more"])
+        self.assertEqual(payload["submissions"][13]["submission_id"], "feedback_13")
+        calls = self.repo._table.query.call_args_list
+        self.assertEqual(calls[0].kwargs["Limit"], 51)
+        self.assertEqual(calls[1].kwargs["Limit"], 38)
+        self.assertEqual(calls[1].kwargs["ExclusiveStartKey"], next_key)
+        self.repo._table.scan.assert_not_called()
+
+    def test_two_hundred_rows_and_end_of_results(self):
+        self.repo._table.query.side_effect = [
+            {"Items": self._items(0, 100), "LastEvaluatedKey": {"submission_id": "feedback_99"}},
+            {"Items": self._items(100, 200)},
+        ]
+
+        payload = self.repo.list_submissions(limit="200")
+
+        self.assertEqual(payload["limit"], 200)
+        self.assertEqual(len(payload["submissions"]), 200)
+        self.assertFalse(payload["has_more"])
+
+    def test_empty_storage_page_with_cursor_continues_query(self):
+        self.repo._table.query.side_effect = [
+            {"Items": [], "LastEvaluatedKey": {"submission_id": "feedback_0"}},
+            {"Items": self._items(1, 2)},
+        ]
+
+        payload = self.repo.list_submissions(limit=50)
+
+        self.assertEqual(len(payload["submissions"]), 1)
+        self.assertFalse(payload["has_more"])
+        self.repo._table.scan.assert_not_called()
+
+    def test_empty_index_does_not_fall_back_to_scan(self):
+        self.repo._table.query.return_value = {"Items": []}
+
+        payload = self.repo.list_submissions()
+
+        self.assertEqual(payload["submissions"], [])
+        self.assertFalse(payload["has_more"])
+        self.repo._table.scan.assert_not_called()
+
+    def test_scan_fallback_reads_all_pages_before_sorting(self):
+        self.repo._table.query.side_effect = feedback_repo_module.BotoCoreError()
+        next_key = {"submission_id": "feedback_1"}
+        self.repo._table.scan.side_effect = [
+            {"Items": self._items(0, 2), "LastEvaluatedKey": next_key},
+            {"Items": self._items(2, 4) + [{"bucket": "other"}]},
+        ]
+
+        payload = self.repo.list_submissions(limit=2)
+
+        self.assertEqual(
+            [row["submission_id"] for row in payload["submissions"]],
+            ["feedback_3", "feedback_2"],
+        )
+        self.assertTrue(payload["has_more"])
+        self.assertEqual(payload["warnings"], ["feedback_created_at_idx_unavailable"])
+        self.assertEqual(self.repo._table.scan.call_args.kwargs["ExclusiveStartKey"], next_key)
+
+    def test_large_limit_is_bounded(self):
+        self.repo._table.query.return_value = {"Items": []}
+
+        payload = self.repo.list_submissions(limit=2000)
+
+        self.assertEqual(payload["limit"], 1000)
+        self.assertEqual(self.repo._table.query.call_args.kwargs["Limit"], 1001)
+
+
 class AdminFeedbackHandlerTests(unittest.TestCase):
     def setUp(self):
         self._original_repo = admin_module.repo

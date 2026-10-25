@@ -1,0 +1,118 @@
+{
+  "date": "2026-10-25",
+  "issue": "MIXROOM-APP-EY",
+  "issue_url": "https://mixroom.sentry.io/issues/7806757679/",
+  "sentry_issue_state_changed": false,
+  "product_id": "mixroom_producer_monthly",
+  "app_version": "1.4.1+68",
+  "observed_attempts": 3,
+  "sentry_occurrences": 2,
+  "timeline_utc": [
+    "2026-10-22T13:17:11Z",
+    "2026-10-22T13:17:37Z",
+    "2026-10-22T13:17:41Z"
+  ],
+  "admin_grant_hypothesis": {
+    "admin_override_records": 0,
+    "subscriptions": 0,
+    "purchase_token_links": 0,
+    "billing_events": 0,
+    "entitlement_plan": "free",
+    "entitlement_source_subscription": "free-default",
+    "admin_grant_label_is_default_free_provider": true
+  },
+  "recovered_token_source": "HTTP breadcrumb URL; token withheld",
+  "google_replay": [
+    {
+      "http_status": 400,
+      "message": "Invalid Value",
+      "reasons": [
+        "invalid"
+      ]
+    }
+  ],
+  "alternate_lookups": [
+    {
+      "check": "legacy_subscription",
+      "http_status": 400,
+      "message": "Invalid Value",
+      "reasons": [
+        "invalid"
+      ]
+    },
+    {
+      "check": "one_time_product",
+      "http_status": 400,
+      "message": "Invalid Value",
+      "reasons": [
+        "invalid"
+      ]
+    }
+  ],
+  "live_handler_replay": {
+    "original_rejected_token_replayed_through_live_handler": true,
+    "status_code": 422,
+    "restore_guidance": true,
+    "entitlement_unchanged": true,
+    "purchase_link_not_created": true,
+    "payment_or_refund_performed": false
+  },
+  "charge_status": "No October order exists in the observed unfiltered all-time Play Console order list. No evidence of a processed Google order for the incident; bank-side authorization status was not inspected.",
+  "functions": [
+    {
+      "logical_name": "WebhooksFunction",
+      "before_code_sha256": "Kz11pu2UNSuERwgHh9lsyiaOhuZSVrWLGBL1z/kZiR0=",
+      "after_code_sha256": "tyzZHQMYZdujlV/2tGo7jCbFn7t19WfwQE0fwEACTmY=",
+      "rollback_version": "2",
+      "deployed_version": "3",
+      "changed_files": [
+        "common/monitoring.py",
+        "common/google_play.py"
+      ]
+    },
+    {
+      "logical_name": "BillingApiFunction",
+      "before_code_sha256": "Kz11pu2UNSuERwgHh9lsyiaOhuZSVrWLGBL1z/kZiR0=",
+      "after_code_sha256": "tyzZHQMYZdujlV/2tGo7jCbFn7t19WfwQE0fwEACTmY=",
+      "rollback_version": "2",
+      "deployed_version": "3",
+      "changed_files": [
+        "common/monitoring.py",
+        "common/google_play.py"
+      ]
+    },
+    {
+      "logical_name": "ReconcileFunction",
+      "before_code_sha256": "Kz11pu2UNSuERwgHh9lsyiaOhuZSVrWLGBL1z/kZiR0=",
+      "after_code_sha256": "tyzZHQMYZdujlV/2tGo7jCbFn7t19WfwQE0fwEACTmY=",
+      "rollback_version": "2",
+      "deployed_version": "3",
+      "changed_files": [
+        "common/monitoring.py",
+        "common/google_play.py"
+      ]
+    }
+  ],
+  "untouched_other_app_api_functions": 24,
+  "configuration_changes": 0,
+  "tests": {
+    "backend": 939,
+    "flutter_purchase_flows": 42,
+    "production_based_focused": 83
+  },
+  "real_successful_store_checkout_tested": false,
+  "google_play_console_order_check": {
+    "date": "2026-10-25",
+    "surface": "Signed-in Google Play Console Order management",
+    "date_range": "2008-01-01 through 2026-10-25",
+    "search_empty": true,
+    "additional_filters": false,
+    "visible_orders": 10,
+    "next_page_disabled": true,
+    "all_visible_orders_marked_test": true,
+    "all_visible_order_dates": "2026-05-05",
+    "october_2026_orders_found": 0,
+    "incident_date_order_found": false,
+    "mutations_performed": false
+  }
+}

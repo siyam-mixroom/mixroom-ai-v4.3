@@ -7,6 +7,7 @@ import json
 import time
 import urllib.error
 import urllib.request
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from typing import Dict
 
 from . import config
@@ -183,9 +184,14 @@ def _verify_paddle_signature(
     return any(hmac.compare_digest(expected, candidate) for candidate in signatures)
 
 
-def checkout_url(provider: str, session_id: str) -> str:
+def checkout_url(provider: str, session_id: str, *, product_code: str = "") -> str:
     base = config.DEFAULT_CHECKOUT_URL.rstrip("/")
     if "#" in base:
+        if product_code in {"starter_monthly", "starter_yearly", "producer_monthly", "producer_yearly"}:
+            parts = urlsplit(base)
+            query = dict(parse_qsl(parts.query))
+            query["product_code"] = product_code
+            return urlunsplit(parts._replace(query=urlencode(query)))
         return base
     return f"{base}/{provider}/{session_id}"
 

@@ -6,7 +6,7 @@
     <title>Mixroom Admin</title>
     <link rel="icon" type="image/png" href="./mixroom-app-icon.png" />
     <link rel="apple-touch-icon" href="./mixroom-app-icon.png" />
-    <link rel="stylesheet" href="./styles.css?v=paying-user-filter-20260910" />
+    <link rel="stylesheet" href="./styles.css?v=feedback-pagination-20261014" />
     <script src="./config.js"></script>
     <script
       defer
@@ -768,8 +768,18 @@
                 </table>
               </div>
               <div class="table-footer">
-                <p id="feedback-page-meta" class="panel-meta"></p>
+                <p id="feedback-page-meta" class="panel-meta" role="status" aria-live="polite"></p>
                 <div class="search-actions">
+                  <label class="feedback-limit-control" for="feedback-limit-select">
+                    <span data-i18n="feedback.listLimit">Show up to</span>
+                    <select id="feedback-limit-select" class="select-input">
+                      <option value="50">50</option>
+                      <option value="100">100</option>
+                      <option value="200">200</option>
+                      <option value="500">500</option>
+                      <option value="1000">1,000</option>
+                    </select>
+                  </label>
                   <button
                     id="feedback-show-less-button"
                     class="button button-secondary button-small"
@@ -2018,6 +2028,6 @@
       </main>
     </div>
 
-    <script src="./app.js?v=paying-user-filter-20260910" type="module"></script>
+    <script src="./app.js?v=feedback-pagination-20261014" type="module"></script>
   </body>
 </html>

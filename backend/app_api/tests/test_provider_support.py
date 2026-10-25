@@ -8,6 +8,16 @@ module = importlib.import_module("src.common.provider_support")
 
 
 class ProviderSupportTests(unittest.TestCase):
+    def test_apple_yearly_new_ids_and_historical_ids_resolve_same_access(self):
+        repo = FakeBillingRepo()
+        for plan in ("starter", "producer"):
+            for product_id in (f"mixroom_{plan}_yearly_apple", f"mixroom_{plan}_yearly"):
+                with self.subTest(product_id=product_id):
+                    self.assertEqual(
+                        module.resolve_access_for_product(repo, "apple", product_id),
+                        {"plan_code": plan, "product_code": f"{plan}_yearly"},
+                    )
+
     def test_assert_user_link_available_prefers_resolved_user(self):
         user_id = module.assert_user_link_available(
             resolved_user_id="user-1",

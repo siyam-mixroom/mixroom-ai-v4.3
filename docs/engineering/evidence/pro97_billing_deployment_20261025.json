@@ -1,0 +1,184 @@
+{
+  "date": "2026-10-25",
+  "ticket": "PRO-97",
+  "source_commit": "d9484dd357ef1a667b107a049218bd816e96a744",
+  "strategy": "Apply only nine yearly billing source diffs over each current production package; preserve every other ZIP entry",
+  "focused_tests_per_production_baseline": 131,
+  "production_baselines_tested": 2,
+  "untouched_other_app_api_functions": 20,
+  "configuration_changes": 0,
+  "infrastructure_deployment": false,
+  "catalog_record_writes": false,
+  "functions": [
+    {
+      "logical_name": "WebhooksFunction",
+      "function_name": "mixroom-app-api-prod-WebhooksFunction-jNSgg9EMKJTE",
+      "before_code_sha256": "a8UcmxUjH8dHqu9jESRE9udgw5olnZdlFekZxOtNpMo=",
+      "after_code_sha256": "Kz11pu2UNSuERwgHh9lsyiaOhuZSVrWLGBL1z/kZiR0=",
+      "rollback_version": "1",
+      "changed_files": [
+        "common/events.py",
+        "common/google_play.py",
+        "common/providers.py",
+        "common/plan_catalog.py",
+        "common/billing_catalog_repository.py",
+        "common/provider_support.py",
+        "handlers/api_billing.py",
+        "handlers/projector.py",
+        "handlers/reconcile.py"
+      ]
+    },
+    {
+      "logical_name": "BillingApiFunction",
+      "function_name": "mixroom-app-api-prod-BillingApiFunction-UpGtAMDNFG8Q",
+      "before_code_sha256": "a8UcmxUjH8dHqu9jESRE9udgw5olnZdlFekZxOtNpMo=",
+      "after_code_sha256": "Kz11pu2UNSuERwgHh9lsyiaOhuZSVrWLGBL1z/kZiR0=",
+      "rollback_version": "1",
+      "changed_files": [
+        "common/events.py",
+        "common/google_play.py",
+        "common/providers.py",
+        "common/plan_catalog.py",
+        "common/billing_catalog_repository.py",
+        "common/provider_support.py",
+        "handlers/api_billing.py",
+        "handlers/projector.py",
+        "handlers/reconcile.py"
+      ]
+    },
+    {
+      "logical_name": "BillingCatalogApiFunction",
+      "function_name": "mixroom-app-api-prod-BillingCatalogApiFunction-H8Vz16Art9h9",
+      "before_code_sha256": "a8UcmxUjH8dHqu9jESRE9udgw5olnZdlFekZxOtNpMo=",
+      "after_code_sha256": "Kz11pu2UNSuERwgHh9lsyiaOhuZSVrWLGBL1z/kZiR0=",
+      "rollback_version": "1",
+      "changed_files": [
+        "common/events.py",
+        "common/google_play.py",
+        "common/providers.py",
+        "common/plan_catalog.py",
+        "common/billing_catalog_repository.py",
+        "common/provider_support.py",
+        "handlers/api_billing.py",
+        "handlers/projector.py",
+        "handlers/reconcile.py"
+      ]
+    },
+    {
+      "logical_name": "ProjectorFunction",
+      "function_name": "mixroom-app-api-prod-ProjectorFunction-eC9l93zSdpRh",
+      "before_code_sha256": "a8UcmxUjH8dHqu9jESRE9udgw5olnZdlFekZxOtNpMo=",
+      "after_code_sha256": "Kz11pu2UNSuERwgHh9lsyiaOhuZSVrWLGBL1z/kZiR0=",
+      "rollback_version": "1",
+      "changed_files": [
+        "common/events.py",
+        "common/google_play.py",
+        "common/providers.py",
+        "common/plan_catalog.py",
+        "common/billing_catalog_repository.py",
+        "common/provider_support.py",
+        "handlers/api_billing.py",
+        "handlers/projector.py",
+        "handlers/reconcile.py"
+      ]
+    },
+    {
+      "logical_name": "EntitlementApiFunction",
+      "function_name": "mixroom-app-api-prod-EntitlementApiFunction-kgHGsuQRHtDS",
+      "before_code_sha256": "cJrwzeXvpHQjAu4zJ4cj62NMMnsDTr8tnpFP7pFDaGc=",
+      "after_code_sha256": "nun0yC2iwFbraQvZq0mAR+c6N/hnpVLW/tzsGY3BoDY=",
+      "rollback_version": "1",
+      "changed_files": [
+        "common/billing_catalog_repository.py",
+        "common/events.py",
+        "common/google_play.py",
+        "common/plan_catalog.py",
+        "common/provider_support.py",
+        "common/providers.py",
+        "handlers/api_billing.py",
+        "handlers/projector.py",
+        "handlers/reconcile.py"
+      ]
+    },
+    {
+      "logical_name": "AdminBillingApiFunction",
+      "function_name": "mixroom-app-api-prod-AdminBillingApiFunction-RfSd3ZAjUYjx",
+      "before_code_sha256": "cJrwzeXvpHQjAu4zJ4cj62NMMnsDTr8tnpFP7pFDaGc=",
+      "after_code_sha256": "nun0yC2iwFbraQvZq0mAR+c6N/hnpVLW/tzsGY3BoDY=",
+      "rollback_version": "1",
+      "changed_files": [
+        "common/billing_catalog_repository.py",
+        "common/events.py",
+        "common/google_play.py",
+        "common/plan_catalog.py",
+        "common/provider_support.py",
+        "common/providers.py",
+        "handlers/api_billing.py",
+        "handlers/projector.py",
+        "handlers/reconcile.py"
+      ]
+    },
+    {
+      "logical_name": "ReconcileFunction",
+      "function_name": "mixroom-app-api-prod-ReconcileFunction-R72h0Oeg71DL",
+      "before_code_sha256": "a8UcmxUjH8dHqu9jESRE9udgw5olnZdlFekZxOtNpMo=",
+      "after_code_sha256": "Kz11pu2UNSuERwgHh9lsyiaOhuZSVrWLGBL1z/kZiR0=",
+      "rollback_version": "1",
+      "changed_files": [
+        "common/events.py",
+        "common/google_play.py",
+        "common/providers.py",
+        "common/plan_catalog.py",
+        "common/billing_catalog_repository.py",
+        "common/provider_support.py",
+        "handlers/api_billing.py",
+        "handlers/projector.py",
+        "handlers/reconcile.py"
+      ]
+    }
+  ],
+  "smoke": {
+    "unauthenticated_requests": 401,
+    "catalog": 200,
+    "annual_offers_checked": 6,
+    "toss_annual_disabled": true,
+    "projector_empty_batch": {
+      "statusCode": 200
+    }
+  },
+  "provider_readonly_checks": {
+    "paddle": {
+      "starter_yearly": {
+        "active": true,
+        "currency": "USD",
+        "amount_minor": 5400
+      },
+      "producer_yearly": {
+        "active": true,
+        "currency": "USD",
+        "amount_minor": 21499
+      }
+    },
+    "google": {
+      "starter_monthly": "ACTIVE",
+      "starter_yearly": "ACTIVE",
+      "producer_monthly": "ACTIVE",
+      "producer_yearly": "ACTIVE"
+    }
+  },
+  "sentry": {
+    "issue": "MIXROOM-APP-EY",
+    "url": "https://mixroom.sentry.io/issues/7806757679/",
+    "occurrences": 2,
+    "affected_accounts": 1,
+    "app_version": "1.4.1+68",
+    "product_id": "mixroom_producer_monthly",
+    "upstream_status": 400,
+    "upstream_reason": "Invalid Value",
+    "original_purchase_token": "filtered; unavailable for replay",
+    "account_subscription_records": 0,
+    "account_current_plan": "free",
+    "resolved": false
+  },
+  "real_store_checkout_tested": false
+}

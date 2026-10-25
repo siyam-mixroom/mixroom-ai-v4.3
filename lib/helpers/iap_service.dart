@@ -506,6 +506,7 @@ class IapService extends ChangeNotifier {
     List<PurchaseDetails> purchaseDetailsList,
   ) async {
     for (final purchaseDetails in purchaseDetailsList) {
+      var verifiedPurchase = false;
       if (purchaseDetails.status == PurchaseStatus.pending) {
         _purchaseLaunchWatchdog?.cancel();
         _purchaseInProgress = true;
@@ -578,6 +579,7 @@ class IapService extends ChangeNotifier {
         notifyListeners();
         try {
           await _verifyWithBackendIfAvailable(purchaseDetails);
+          verifiedPurchase = true;
           _storeLinkConflictAccountToken = null;
           if (verificationId.isNotEmpty) {
             _verifiedPurchaseIdsThisSession.add(verificationId);
@@ -631,7 +633,13 @@ class IapService extends ChangeNotifier {
         }
       }
 
-      if (purchaseDetails.pendingCompletePurchase) {
+      final awaitingGoogleVerification =
+          defaultTargetPlatform == TargetPlatform.android &&
+          (purchaseDetails.status == PurchaseStatus.purchased ||
+              purchaseDetails.status == PurchaseStatus.restored) &&
+          !verifiedPurchase;
+      if (purchaseDetails.pendingCompletePurchase &&
+          !awaitingGoogleVerification) {
         await _iap.completePurchase(purchaseDetails);
       }
     }
@@ -772,8 +780,10 @@ class IapService extends ChangeNotifier {
     final normalized = productId.trim().toLowerCase();
     return normalized == 'mixroom_starter_monthly' ||
         normalized == 'mixroom_starter_yearly' ||
+        normalized == 'mixroom_starter_yearly_apple' ||
         normalized == 'mixroom_producer_monthly' ||
-        normalized == 'mixroom_producer_yearly';
+        normalized == 'mixroom_producer_yearly' ||
+        normalized == 'mixroom_producer_yearly_apple';
   }
 
   int _subscriptionProductRank(String productId) {

@@ -240,7 +240,7 @@ PRODUCT_CATALOG = [
         "management_channel": "web_or_mobile",
         "platforms": ["ios", "android", "web"],
         "price_display": "$54/yr",
-        "price_krw": 77000,
+        "price_krw": 71000,
         "trial_days": 30,
     },
     {
@@ -267,7 +267,7 @@ PRODUCT_CATALOG = [
         "management_channel": "web_or_mobile",
         "platforms": ["ios", "android", "web"],
         "price_display": "$214.99/yr",
-        "price_krw": 299000,
+        "price_krw": 310000,
     },
     {
         "code": "studio_monthly",
@@ -403,7 +403,7 @@ PROVIDER_PRODUCT_CATALOG = [
         "code": "apple_starter_yearly",
         "provider": "apple",
         "product_code": "starter_yearly",
-        "provider_product_id": "mixroom_starter_yearly",
+        "provider_product_id": "mixroom_starter_yearly_apple",
         "enabled": True,
     },
     {
@@ -424,7 +424,7 @@ PROVIDER_PRODUCT_CATALOG = [
         "code": "apple_producer_yearly",
         "provider": "apple",
         "product_code": "producer_yearly",
-        "provider_product_id": "mixroom_producer_yearly",
+        "provider_product_id": "mixroom_producer_yearly_apple",
         "enabled": True,
     },
     {
@@ -439,6 +439,20 @@ PROVIDER_PRODUCT_CATALOG = [
         "provider": "google",
         "product_code": "producer_yearly",
         "provider_product_id": "mixroom_producer_yearly",
+        "enabled": True,
+    },
+    {
+        "code": "paddle_starter_yearly",
+        "provider": "paddle",
+        "product_code": "starter_yearly",
+        "provider_product_id": "pri_01m4w0a24kz0fw30apm8q72h44",
+        "enabled": True,
+    },
+    {
+        "code": "paddle_producer_yearly",
+        "provider": "paddle",
+        "product_code": "producer_yearly",
+        "provider_product_id": "pri_01m4w08kbxnkc8tyqaw5cv2x9a",
         "enabled": True,
     },
     {
@@ -467,7 +481,7 @@ PROVIDER_PRODUCT_CATALOG = [
         "provider": "toss",
         "product_code": "starter_yearly",
         "provider_product_id": "mixroom_starter_yearly",
-        "enabled": True,
+        "enabled": False,
     },
     {
         "code": "toss_producer_monthly",
@@ -481,7 +495,7 @@ PROVIDER_PRODUCT_CATALOG = [
         "provider": "toss",
         "product_code": "producer_yearly",
         "provider_product_id": "mixroom_producer_yearly",
-        "enabled": True,
+        "enabled": False,
     },
     {
         "code": "toss_studio_monthly",
@@ -495,7 +509,7 @@ PROVIDER_PRODUCT_CATALOG = [
         "provider": "toss",
         "product_code": "studio_yearly",
         "provider_product_id": "mixroom_studio_yearly",
-        "enabled": True,
+        "enabled": False,
     },
 ]
 

@@ -37,9 +37,9 @@ _MOBILE_STORE_EXPIRY_RECONCILE_GRACE = timedelta(minutes=15)
 _TEAM_PLAN_CODES = {"studio", "enterprise", "education"}
 _TOSS_KRW_AMOUNTS = {
     "starter_monthly": 6600,
-    "starter_yearly": 77000,
+    "starter_yearly": 71000,
     "producer_monthly": 29000,
-    "producer_yearly": 299000,
+    "producer_yearly": 310000,
     "studio_monthly": 149000,
     "studio_yearly": 1490000,
 }

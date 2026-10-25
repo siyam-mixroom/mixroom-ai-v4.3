@@ -39,6 +39,11 @@ def verify_google_purchase(
         raise ProviderVerificationError("GOOGLE_PLAY_PACKAGE_NAME is not configured.")
 
     payload = _fetch_subscription_purchase(package, token)
+    if str(payload.get("subscriptionState") or "").strip().upper() == "SUBSCRIPTION_STATE_PENDING":
+        raise ProviderVerificationError(
+            "Google Play payment is still pending. Complete payment before activating this subscription.",
+            status_code=409,
+        )
     line_item = _select_line_item(payload)
     product_id = str(
         first_present(
@@ -322,6 +327,27 @@ def _fetch_subscription_purchase(package_name: str, purchase_token: str) -> Dict
     response = session.get(url, timeout=config.HTTP_TIMEOUT_SECONDS)
     if response.status_code == 404:
         raise ProviderVerificationError("Google purchase token was not found.", status_code=404)
+    if response.status_code == 400:
+        try:
+            error = response.json().get("error") or {}
+            reasons = {
+                str(item.get("reason") or "")
+                for item in error.get("errors", [])
+                if isinstance(item, dict)
+            }
+        except (ValueError, AttributeError, TypeError):
+            error, reasons = {}, set()
+        if error.get("message") == "Invalid Value" or reasons & {
+            "invalid", "invalidValue", "purchaseTokenMismatch", "subscriptionInvalidArgument",
+        }:
+            # A rejected token cannot become valid through repeated app retries.
+            # Do not expose provider response bodies or suggest another charge.
+            raise ProviderVerificationError(
+                "Google Play could not verify this purchase. Restore purchases using "
+                "the Google account that bought the subscription. If access is still "
+                "missing, contact Mixroom support with your Google Play order number.",
+                status_code=422,
+            )
     if response.status_code >= 400:
         raise ProviderVerificationError(
             f"Google Play verification failed ({response.status_code}): {response.text}",

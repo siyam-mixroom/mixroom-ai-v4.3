@@ -9,6 +9,7 @@ WRAPPER_DIR="$ROOT_DIR/tools/ios/juce_vendor"
 POLICY_PATCH="$WRAPPER_DIR/mixroom_ios_audio_session_policy.patch"
 POLICY_INCLUDE_DIR="$IOS_DIR/Classes"
 CANONICAL_MODULES="$ROOT_DIR/juce_audio_engine/android/src/main/cpp/juce/modules"
+GRAPH_HEADER="juce_audio_processors/processors/juce_AudioProcessorGraph.h"
 EXPECTED_IOS_AUDIO_SOURCE_SHA="cb90606887e7c9fc925f8c004a651135edf86880cfd2ddf8590239f0a0abca05"
 TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/juce_vendor_rebuild.XXXXXX")"
 
@@ -61,6 +62,7 @@ compile_module() {
 
   local sdk_path
   sdk_path="$(xcrun --sdk "$sdk" --show-sdk-path)"
+  echo "Compiling $(basename "$wrapper") for $sdk/$arch ($config)"
 
   local -a defs=(
     -DJUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1
@@ -204,6 +206,22 @@ xcrun lipo -create \
   "$SIM_REBUILT_ARM64" \
   "$SIM_REBUILT_X64" \
   -output "$IOS_DIR/JuceModules.xcframework/ios-arm64_x86_64-simulator/libJuceModules_sim.a"
+
+# Publish the matching public declaration only after every archive has the
+# implementation. The xcframework is local/ignored, so updating canonical JUCE
+# source alone does not update the headers consumed by the iOS engine target.
+for archive in \
+  "$IOS_DIR/JuceModules.xcframework/ios-arm64/libJuceModules_debug3.a" \
+  "$IOS_DIR/JuceModules.xcframework/ios-arm64/libJuceModules.a" \
+  "$IOS_DIR/JuceModules.xcframework/ios-arm64_x86_64-simulator/libJuceModules_sim.a"; do
+  xcrun nm -gU "$archive" > "$TMP_DIR/archive-symbols.txt"
+  if ! grep -q 'releaseRenderingSequencesAfterStop' "$TMP_DIR/archive-symbols.txt"; then
+    echo "Rebuilt JUCE archive is missing its graph shutdown hook: $archive" >&2
+    exit 1
+  fi
+done
+cp "$CANONICAL_MODULES/$GRAPH_HEADER" "$DEVICE_HEADERS/$GRAPH_HEADER"
+cp "$CANONICAL_MODULES/$GRAPH_HEADER" "$SIM_HEADERS/$GRAPH_HEADER"
 
 echo "Rebuilt vendored JUCE libraries:"
 echo "  $IOS_DIR/JuceModules.xcframework/ios-arm64/libJuceModules_debug3.a"

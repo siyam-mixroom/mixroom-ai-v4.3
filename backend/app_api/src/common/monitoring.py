@@ -184,6 +184,7 @@ def _before_send(event: Any, _hint: Any) -> Any:
         if isinstance(contexts, dict) and isinstance(contexts.get("mixroom"), dict):
             contexts["mixroom"] = _public_context(contexts["mixroom"])
         _keep_account_id_only(event)
+        _scrub_google_purchase_urls(event)
     except Exception:
         return None
     return event
@@ -260,8 +261,27 @@ def _scrub_tags(event: Dict[str, Any]) -> None:
             tags[key] = _redact_text(value)[:200]
 
 
+_GOOGLE_PURCHASE_TOKEN_PATH = re.compile(
+    r"(/purchases/(?:subscriptionsv2|productsv2|subscriptions/[^/\s]+|products/[^/\s]+)/tokens/)"
+    r"[^/?#\s\"'<>]+"
+)
+
+
+def _scrub_google_purchase_urls(value: Any, _hint: Any = None) -> Any:
+    """Remove bearer-like purchase tokens from URLs anywhere in a Sentry event."""
+    if isinstance(value, str):
+        return _GOOGLE_PURCHASE_TOKEN_PATH.sub(r"\1[redacted]", value)
+    if isinstance(value, dict):
+        for key in list(value):
+            value[key] = _scrub_google_purchase_urls(value[key])
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            value[index] = _scrub_google_purchase_urls(item)
+    return value
+
+
 def _redact_text(value: str) -> str:
-    return _SECRET_TEXT.sub("[redacted]", value)
+    return _SECRET_TEXT.sub("[redacted]", _scrub_google_purchase_urls(value))
 
 
 def _redact_strings(value: Any) -> Any:

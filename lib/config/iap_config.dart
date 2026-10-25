@@ -17,7 +17,7 @@ class IapConfig {
 
   static const String appleStarterYearlyProductId = String.fromEnvironment(
     'IAP_APPLE_STARTER_YEARLY_PRODUCT_ID',
-    defaultValue: 'mixroom_starter_yearly',
+    defaultValue: 'mixroom_starter_yearly_apple',
   );
 
   static const String googleStarterMonthlyProductId = String.fromEnvironment(
@@ -37,7 +37,7 @@ class IapConfig {
 
   static const String appleProducerYearlyProductId = String.fromEnvironment(
     'IAP_APPLE_PRODUCER_YEARLY_PRODUCT_ID',
-    defaultValue: 'mixroom_producer_yearly',
+    defaultValue: 'mixroom_producer_yearly_apple',
   );
 
   static const String googleProducerMonthlyProductId = String.fromEnvironment(

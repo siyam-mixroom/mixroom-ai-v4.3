@@ -1,4 +1,5 @@
-import 'package:flutter/foundation.dart';
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
@@ -48,12 +49,6 @@ String _localizedPlanLabel(
     default:
       return _t(context, fallback);
   }
-}
-
-bool _localeLooksKorean(BuildContext context) {
-  final locale = Localizations.localeOf(context);
-  return locale.languageCode.trim().toLowerCase() == 'ko' ||
-      (locale.countryCode ?? '').trim().toUpperCase() == 'KR';
 }
 
 String _formatKrwPrice(
@@ -119,6 +114,7 @@ class AccountSubscriptionSurface extends StatefulWidget {
     required this.onRestorePurchases,
     required this.onContactSupport,
     required this.onSelectProduct,
+    this.initialProductCode,
   });
 
   final EntitlementService entitlementService;
@@ -135,6 +131,7 @@ class AccountSubscriptionSurface extends StatefulWidget {
   final VoidCallback onRestorePurchases;
   final VoidCallback onContactSupport;
   final ValueChanged<BillingProductDefinition> onSelectProduct;
+  final String? initialProductCode;
 
   @override
   State<AccountSubscriptionSurface> createState() =>
@@ -294,6 +291,7 @@ class _AccountSubscriptionSurfaceState
                 isBusy: busy,
                 onManageSubscription: widget.onManageSubscription,
                 onSelectProduct: widget.onSelectProduct,
+                initialProductCode: widget.initialProductCode,
               ),
               if (accessSummary.hasAnyAccess) ...[
                 const SizedBox(height: 14),
@@ -1063,6 +1061,7 @@ class AccountPlansCarousel extends StatelessWidget {
     required this.onOpenAccountPlans,
     this.scrollbarGutter = 0,
     this.railEdgeInset = 6,
+    this.onSelectProduct,
   });
 
   final EntitlementService entitlementService;
@@ -1071,6 +1070,7 @@ class AccountPlansCarousel extends StatelessWidget {
   final String regionCode;
   final BillingProvider platformProvider;
   final VoidCallback onOpenAccountPlans;
+  final ValueChanged<BillingProductDefinition>? onSelectProduct;
   final double scrollbarGutter;
   final double railEdgeInset;
 
@@ -1093,7 +1093,7 @@ class AccountPlansCarousel extends StatelessWidget {
       isBusy: busy,
       onManageSubscription: ({provider, managementChannel}) =>
           onOpenAccountPlans(),
-      onSelectProduct: (_) => onOpenAccountPlans(),
+      onSelectProduct: onSelectProduct ?? (_) => onOpenAccountPlans(),
       scrollbarGutter: scrollbarGutter,
       railEdgeInset: railEdgeInset,
     );
@@ -1113,6 +1113,7 @@ class _PlansPanel extends StatefulWidget {
     required this.onSelectProduct,
     this.scrollbarGutter = 0,
     this.railEdgeInset = 6,
+    this.initialProductCode,
   });
 
   final EntitlementSnapshot entitlement;
@@ -1126,6 +1127,7 @@ class _PlansPanel extends StatefulWidget {
   final ValueChanged<BillingProductDefinition> onSelectProduct;
   final double scrollbarGutter;
   final double railEdgeInset;
+  final String? initialProductCode;
 
   @override
   State<_PlansPanel> createState() => _PlansPanelState();
@@ -1137,6 +1139,87 @@ class _PlansPanelState extends State<_PlansPanel> {
   double _currentCardStep = 0;
   int _currentCardCount = 0;
   bool _centerCards = false;
+  bool _yearly = false;
+  bool _revealedInitialProduct = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // Home must load storefront products before the user ever opens Account.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _usesMobileStorePricing) {
+        unawaited(widget.iapService.initialize());
+      }
+    });
+    final code = widget.initialProductCode ?? '';
+    if (code.endsWith('_yearly')) {
+      _yearly = true;
+    }
+  }
+
+  bool _hasBillingChoice(_PlanDisplayCardData card) =>
+      (card.plan.code == 'starter' || card.plan.code == 'producer') &&
+      card.products.any(_isAnnualBillingProduct) &&
+      card.products.any((product) => product.billingInterval == 'monthly');
+
+  _PlanDisplayCardData _selectedCard(_PlanDisplayCardData card) {
+    if (!_hasBillingChoice(card)) return card;
+    return _PlanDisplayCardData(
+      plan: card.plan,
+      products: card.products
+          .where((p) => _isAnnualBillingProduct(p) == _yearly)
+          .toList(),
+    );
+  }
+
+  int? _annualSavings(_PlanDisplayCardData card) {
+    if (!_hasBillingChoice(card)) return null;
+    final monthly = card.products.firstWhere(
+      (p) => p.billingInterval == 'monthly',
+    );
+    final annual = card.products.firstWhere(_isAnnualBillingProduct);
+    double monthlyPrice;
+    double annualPrice;
+    if (_usesMobileStorePricing) {
+      final monthlyOffer = widget.catalog?.bestProviderProductForProduct(
+        productCode: monthly.code,
+        provider: widget.platformProvider,
+        regionCode: widget.regionCode,
+      );
+      final annualOffer = widget.catalog?.bestProviderProductForProduct(
+        productCode: annual.code,
+        provider: widget.platformProvider,
+        regionCode: widget.regionCode,
+      );
+      final m = widget.iapService.findProductById(
+        monthlyOffer?.providerProductId ?? '',
+      );
+      final a = widget.iapService.findProductById(
+        annualOffer?.providerProductId ?? '',
+      );
+      if (m == null || a == null || m.currencyCode != a.currencyCode) {
+        return null;
+      }
+      monthlyPrice = m.rawPrice;
+      annualPrice = a.rawPrice;
+    } else if (_shouldUseKrwPricing(context)) {
+      monthlyPrice = monthly.priceKrw.toDouble();
+      annualPrice = annual.priceKrw.toDouble();
+    } else {
+      // Catalog display prices for these products are USD. Never parse store text.
+      double amount(String value) =>
+          double.tryParse(
+            value.replaceAll(',', '').replaceAll(RegExp(r'[^0-9.]'), ''),
+          ) ??
+          0;
+      monthlyPrice = amount(monthly.priceDisplay);
+      annualPrice = amount(annual.priceDisplay);
+    }
+    if (monthlyPrice <= 0 || annualPrice <= 0) return null;
+    final savings = ((1 - annualPrice / (monthlyPrice * 12)) * 100 + 1e-8)
+        .floor();
+    return savings > 0 && savings < 100 ? savings : null;
+  }
 
   @override
   void dispose() {
@@ -1147,7 +1230,8 @@ class _PlansPanelState extends State<_PlansPanel> {
 
   @override
   Widget build(BuildContext context) {
-    final cards = _planDisplayCards(widget.catalog, widget.products);
+    final allCards = _planDisplayCards(widget.catalog, widget.products);
+    final cards = allCards.map(_selectedCard).toList(growable: false);
     if (cards.isEmpty) {
       return _LoadingPlansCard(
         message: widget.catalog == null
@@ -1227,6 +1311,30 @@ class _PlansPanelState extends State<_PlansPanel> {
                 _currentCardStep = cardStep;
                 _currentCardCount = cards.length;
                 _centerCards = centerCards;
+                if (!_revealedInitialProduct &&
+                    widget.initialProductCode != null &&
+                    widget.catalog != null) {
+                  _revealedInitialProduct = true;
+                  final index = allCards.indexWhere(
+                    (card) => card.products.any(
+                      (p) => p.code == widget.initialProductCode,
+                    ),
+                  );
+                  if (index >= 0) {
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      if (!mounted || !_plansScrollController.hasClients) {
+                        return;
+                      }
+                      final position = _plansScrollController.position;
+                      _plansScrollController.jumpTo(
+                        (index * cardStep).clamp(
+                          position.minScrollExtent,
+                          position.maxScrollExtent,
+                        ),
+                      );
+                    });
+                  }
+                }
                 final scrollbarGutter = widget.scrollbarGutter;
                 final plansScrollView = SingleChildScrollView(
                   controller: _plansScrollController,
@@ -1242,7 +1350,7 @@ class _PlansPanelState extends State<_PlansPanel> {
                           SizedBox(
                             width: cardWidth,
                             height:
-                                450 *
+                                420 *
                                 MediaQuery.textScalerOf(context)
                                     .scale(1)
                                     .clamp(1.0, 2.5),
@@ -1302,7 +1410,7 @@ class _PlansPanelState extends State<_PlansPanel> {
                             children: [
                               SizedBox(
                                 height:
-                                    450 *
+                                    420 *
                                     MediaQuery.textScalerOf(context)
                                         .scale(1)
                                         .clamp(1.0, 2.5),
@@ -1320,7 +1428,7 @@ class _PlansPanelState extends State<_PlansPanel> {
                                 notification.metrics.axis == Axis.horizontal,
                             child: SizedBox(
                               height:
-                                  450 *
+                                  420 *
                                   MediaQuery.textScalerOf(context)
                                       .scale(1)
                                       .clamp(1.0, 2.5),
@@ -1333,8 +1441,35 @@ class _PlansPanelState extends State<_PlansPanel> {
             ),
           ),
         ),
+        if (allCards.any(_hasBillingChoice))
+          SizedBox(
+            height:
+                100 * MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 2.5),
+            child: Align(
+              alignment: Alignment.topCenter,
+              child: Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 300),
+                  child: _PlanBillingToggle(
+                    yearly: _yearly,
+                    savings: _sharedAnnualSavings(allCards),
+                    onChanged: widget.isBusy
+                        ? null
+                        : (yearly) => setState(() => _yearly = yearly),
+                  ),
+                ),
+              ),
+            ),
+          ),
       ],
     );
+  }
+
+  int? _sharedAnnualSavings(List<_PlanDisplayCardData> cards) {
+    final savings = cards.where(_hasBillingChoice).map(_annualSavings).toList();
+    if (savings.isEmpty || savings.any((value) => value == null)) return null;
+    return savings.cast<int>().reduce((a, b) => a < b ? a : b);
   }
 
   void _handlePlanKey(KeyEvent event) {
@@ -1513,6 +1648,10 @@ class _PlansPanelState extends State<_PlansPanel> {
       return _t(context, 'Free');
     }
     if (card.products.isEmpty) {
+      if (_usesMobileStorePricing &&
+          (planCode == 'starter' || planCode == 'producer')) {
+        return _t(context, 'See pricing');
+      }
       return _fallbackWebsitePriceLabel(
         context,
         planCode,
@@ -1528,24 +1667,34 @@ class _PlansPanelState extends State<_PlansPanel> {
   }
 
   bool _shouldUseKrwPricing(BuildContext context) {
-    return _localeLooksKorean(context) ||
-        widget.regionCode.trim().toUpperCase() == 'KR';
+    return widget.regionCode.trim().toUpperCase() == 'KR';
   }
+
+  bool get _usesMobileStorePricing =>
+      widget.platformProvider == BillingProvider.apple ||
+      widget.platformProvider == BillingProvider.google;
+
+  bool _requiresStorePrice(BillingProductDefinition product) =>
+      _usesMobileStorePricing &&
+      product.type == 'subscription' &&
+      (product.planCode == 'starter' || product.planCode == 'producer');
 
   String? _displayPriceForProduct(
     BuildContext context,
     BillingProductDefinition product,
   ) {
+    final storePrice = _storePriceForProduct(widget.catalog, product)?.trim();
+    if (storePrice != null && storePrice.isNotEmpty) {
+      return storePrice;
+    }
+    // A web/catalog estimate can differ from the customer's storefront price.
+    if (_requiresStorePrice(product)) return null;
     if (_shouldUseKrwPricing(context) && product.priceKrw > 0) {
       return _formatKrwPrice(
         context,
         amount: product.priceKrw,
         billingInterval: product.billingInterval,
       );
-    }
-    final storePrice = _storePriceForProduct(widget.catalog, product)?.trim();
-    if (storePrice != null && storePrice.isNotEmpty) {
-      return storePrice;
     }
     final fallbackPrice = product.priceDisplay.trim();
     return fallbackPrice.isEmpty ? null : fallbackPrice;
@@ -1600,6 +1749,9 @@ class _PlansPanelState extends State<_PlansPanel> {
             product,
             widget.platformProvider,
           );
+          final displayPrice = _displayPriceForProduct(context, product);
+          final storePriceUnavailable =
+              _requiresStorePrice(product) && displayPrice == null;
           return _PlanProductAction(
             label: _actionLabel(
               context,
@@ -1610,10 +1762,13 @@ class _PlansPanelState extends State<_PlansPanel> {
             detail: _productActionDetail(
               context,
               product,
-              priceOverride: _displayPriceForProduct(context, product),
+              priceOverride: displayPrice ?? '',
             ),
             isPrimary: product.code == _preferredProduct(card.products).code,
-            onPressed: isCurrentPlan || widget.isBusy
+            onPressed:
+                isCurrentPlan ||
+                    widget.isBusy ||
+                    (storePriceUnavailable && !managedChange)
                 ? null
                 : managedChange
                 ? () => widget.onManageSubscription(
@@ -1895,10 +2050,12 @@ List<_PlanDisplayCardData> _planDisplayCards(
   ];
   final productsByPlan = <String, List<BillingProductDefinition>>{};
   for (final product in visibleProducts) {
-    // Keep annual products in the catalog for future use, but do not surface
-    // them in the Explore More Plans cards until annual billing is available.
-    if (_isAnnualBillingProduct(product)) continue;
     final planCode = product.planCode.trim().toLowerCase();
+    if (_isAnnualBillingProduct(product) &&
+        planCode != 'starter' &&
+        planCode != 'producer') {
+      continue;
+    }
     productsByPlan.putIfAbsent(planCode, () => <BillingProductDefinition>[]);
     productsByPlan[planCode]!.add(product);
   }
@@ -2638,15 +2795,27 @@ class _PlanListRow extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: 16),
-                  Text(
-                    priceLabel,
-
-                    style: const TextStyle(
-                      fontFamily: 'Pretendard',
-                      color: Colors.white,
-                      fontSize: 26,
-                      fontWeight: FontWeight.w600,
-                      height: 1.4,
+                  AnimatedSwitcher(
+                    layoutBuilder: (currentChild, previousChildren) => Stack(
+                      alignment: Alignment.centerLeft,
+                      children: [
+                        ...previousChildren,
+                        if (currentChild != null) currentChild,
+                      ],
+                    ),
+                    duration: MediaQuery.disableAnimationsOf(context)
+                        ? Duration.zero
+                        : const Duration(milliseconds: 180),
+                    child: Text(
+                      priceLabel,
+                      key: ValueKey(priceLabel),
+                      style: const TextStyle(
+                        fontFamily: 'Pretendard',
+                        color: Colors.white,
+                        fontSize: 26,
+                        fontWeight: FontWeight.w600,
+                        height: 1.4,
+                      ),
                     ),
                   ),
                   const SizedBox(height: 5),
@@ -2673,6 +2842,115 @@ class _PlanListRow extends StatelessWidget {
           ],
         ],
       ),
+    );
+  }
+}
+
+class _PlanBillingToggle extends StatelessWidget {
+  const _PlanBillingToggle({
+    required this.yearly,
+    required this.savings,
+    required this.onChanged,
+  });
+  final bool yearly;
+  final int? savings;
+  final ValueChanged<bool>? onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final duration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 220);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          padding: const EdgeInsets.all(3),
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.13),
+            borderRadius: BorderRadius.circular(28),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.28)),
+          ),
+          child: IntrinsicHeight(
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: AnimatedAlign(
+                    duration: duration,
+                    curve: Curves.easeOutCubic,
+                    alignment: yearly
+                        ? Alignment.centerRight
+                        : Alignment.centerLeft,
+                    child: FractionallySizedBox(
+                      widthFactor: 0.5,
+                      heightFactor: 1,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.28),
+                          borderRadius: BorderRadius.circular(24),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                Row(
+                  children: [
+                    for (final annual in [false, true])
+                      Expanded(
+                        child: Semantics(
+                          selected: yearly == annual,
+                          child: TextButton(
+                            key: ValueKey(
+                              'billing_${annual ? 'yearly' : 'monthly'}',
+                            ),
+                            onPressed: onChanged == null
+                                ? null
+                                : () => onChanged!(annual),
+                            style: TextButton.styleFrom(
+                              minimumSize: const Size(48, 44),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 4,
+                                vertical: 10,
+                              ),
+                              foregroundColor: kAccountGlassText,
+                              shape: const StadiumBorder(),
+                              textStyle: TextStyle(
+                                fontFamily: 'Pretendard',
+                                fontSize: 14,
+                                fontWeight: yearly == annual
+                                    ? FontWeight.w600
+                                    : FontWeight.w400,
+                              ),
+                            ),
+                            child: Text(
+                              _t(context, annual ? 'Yearly' : 'Monthly'),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+        if (savings != null)
+          Align(
+            alignment: Alignment.centerRight,
+            child: Container(
+              margin: const EdgeInsets.only(top: 3, right: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+              decoration: BoxDecoration(
+                color: const Color(0xFF36678B),
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Text(
+                _tr(context, 'Save {percent}%', {'percent': savings!}),
+                style: const TextStyle(color: Colors.white, fontSize: 12),
+              ),
+            ),
+          ),
+      ],
     );
   }
 }

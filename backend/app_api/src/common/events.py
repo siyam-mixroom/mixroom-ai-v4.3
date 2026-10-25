@@ -309,16 +309,19 @@ def _normalize_paddle_webhook(payload: Dict[str, Any]) -> Dict[str, Any]:
     data = payload.get("data") if isinstance(payload.get("data"), dict) else payload
     metadata = _paddle_metadata(data, payload)
     items = data.get("items") if isinstance(data.get("items"), list) else []
+    product_code = _paddle_product_code(metadata, items, data.get("billing_cycle"))
     plan_key = _paddle_plan_key(metadata, items)
     plan_code = _PADDLE_PLAN_KEYS.get(plan_key)
     if not plan_code:
         plan_code = _infer_plan_code_from_text(
-            _paddle_product_code(metadata, items)
+            product_code
             or _paddle_product_id(metadata, items)
             or plan_key
         )
 
-    product_code = _paddle_product_code(metadata, items)
+    resolved_plan = _infer_plan_code_from_text(product_code)
+    if resolved_plan in _PADDLE_PLAN_KEYS:
+        plan_code = resolved_plan
     product_id = _paddle_product_id(metadata, items)
     event_type = str(payload.get("event_type") or "").strip().lower()
     scheduled_change = data.get("scheduled_change") if isinstance(data.get("scheduled_change"), dict) else {}
@@ -367,7 +370,9 @@ def _normalize_paddle_webhook(payload: Dict[str, Any]) -> Dict[str, Any]:
         "product_code": product_code,
         "product_id": product_id,
         "cancel_at_period_end": cancel_at_period_end,
+        "billing_cycle": "yearly" if product_code.endswith("_yearly") else "monthly" if product_code.endswith("_monthly") else "",
     }
+    normalized.update(paddle_recurring_billing(data))
 
     if plan_code == "studio":
         additional_seats = _paddle_quantity_for_plan_key(items, "studio_seat_addon")
@@ -375,6 +380,21 @@ def _normalize_paddle_webhook(payload: Dict[str, Any]) -> Dict[str, Any]:
         normalized["seat_count"] = 5 + additional_seats
         normalized["extra_storage_tb"] = storage_blocks
     return normalized
+
+
+def paddle_recurring_billing(data: Dict[str, Any]) -> Dict[str, Any]:
+    recurring = data.get("recurring_transaction_details")
+    if not isinstance(recurring, dict):
+        return {}
+    totals = recurring.get("totals")
+    if not isinstance(totals, dict):
+        return {}
+    currency = str(totals.get("currency_code") or data.get("currency_code") or "").strip().upper()
+    try:
+        amount = int(totals["total"])
+    except (KeyError, TypeError, ValueError):
+        return {}
+    return {"billing_amount": amount, "billing_currency": currency} if currency else {}
 
 
 def _paddle_customer_id(data: Dict[str, Any], payload: Dict[str, Any]) -> str:
@@ -433,21 +453,55 @@ def _paddle_plan_key(metadata: Dict[str, Any], items: list[Any]) -> str:
     return direct
 
 
-def _paddle_product_code(metadata: Dict[str, Any], items: list[Any]) -> str:
+def _paddle_product_code(metadata: Dict[str, Any], items: list[Any], billing_cycle: Any = None) -> str:
+    # A shared Paddle product can have monthly and annual prices. Match the
+    # actual base price first, including portal changes with stale custom_data.
+    price_ids = {
+        str(item.get("price", {}).get("id") or "")
+        for item in items if isinstance(item, dict) and isinstance(item.get("price"), dict)
+    }
+    if price_ids:
+        from .billing_catalog_repository import BillingCatalogRepository
+
+        catalog = BillingCatalogRepository().get_catalog()
+        products = {item["code"]: item for item in catalog.get("products") or []}
+        for offer in catalog.get("provider_products") or []:
+            if offer.get("provider") != "paddle" or offer.get("provider_product_id") not in price_ids:
+                continue
+            product = products.get(offer.get("product_code"), {})
+            if product.get("plan_code") in _PADDLE_PLAN_KEYS and product.get("type") == "subscription":
+                return str(product["code"])
+
+    interval = ""
+    cycles = [billing_cycle] + [
+        item["price"].get("billing_cycle")
+        for item in items if isinstance(item, dict) and isinstance(item.get("price"), dict)
+    ]
+    for cycle in cycles:
+        if isinstance(cycle, dict):
+            raw = str(cycle.get("interval") or "").lower()
+            interval = "yearly" if raw == "year" else "monthly" if raw == "month" else ""
+            if interval:
+                break
     direct = str(metadata.get("product_code") or "").strip().lower()
     if direct:
+        plan = _infer_plan_code_from_text(direct)
+        if interval and plan in _PADDLE_PLAN_KEYS:
+            return f"{plan}_{interval}"
         return direct
     plan_key = str(metadata.get("plan_key") or "").strip().lower()
     if plan_key in _PADDLE_PLAN_KEYS:
-        return f"{plan_key}_monthly"
+        return f"{plan_key}_{interval or 'monthly'}"
     for item in items:
         item_metadata = _paddle_item_metadata(item)
         product_code = str(item_metadata.get("product_code") or "").strip().lower()
         if product_code:
+            if interval and _infer_plan_code_from_text(product_code) in _PADDLE_PLAN_KEYS:
+                return f"{_infer_plan_code_from_text(product_code)}_{interval}"
             return product_code
         item_plan_key = _paddle_item_plan_key(item)
         if item_plan_key in _PADDLE_PLAN_KEYS:
-            return f"{item_plan_key}_monthly"
+            return f"{item_plan_key}_{interval or 'monthly'}"
     return ""
 
 

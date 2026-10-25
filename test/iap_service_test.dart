@@ -40,13 +40,27 @@ void main() {
   });
 
   group('IapService', () {
+    for (final plan in ['starter', 'producer']) {
+      test('iOS $plan annual checkout uses the replacement Apple ID', () async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+        final productId = 'mixroom_${plan}_yearly_apple';
+        platform.availableProducts.add(buildProductDetails(id: productId));
+        final service = TestIapService();
+        service.bindEntitlementService(FakeEntitlementService());
+        await service.initialize();
+        await service.buyProduct(service.products.single);
+        expect(platform.lastPurchaseParam!.productDetails.id, productId);
+        expect(platform.lastPurchaseParam!.applicationUserName, 'user-1');
+      });
+    }
+
     test('launch IAP product set includes starter and producer only', () {
       debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
       expect(IapConfig.productIdsForCurrentPlatform(), <String>{
         'mixroom_starter_monthly',
-        'mixroom_starter_yearly',
+        'mixroom_starter_yearly_apple',
         'mixroom_producer_monthly',
-        'mixroom_producer_yearly',
+        'mixroom_producer_yearly_apple',
       });
 
       debugDefaultTargetPlatformOverride = TargetPlatform.android;
@@ -504,6 +518,30 @@ void main() {
       expect(service.lastMessage, 'Purchase synced.');
     });
 
+    test('Google rejected token is terminal and never acknowledges purchase',
+        () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      platform.availableProducts.add(buildProductDetails());
+      final entitlement = FakeEntitlementService()
+        ..googleFailure = StateError(
+          'Request /v1/billing/mobile/google/verify failed (422): Google Play could not verify this purchase. Restore purchases using the Google account that bought the subscription.',
+        );
+      final service = TestIapService();
+      service.bindEntitlementService(entitlement);
+      await service.initialize();
+      await service.buyProduct(service.products.single);
+      platform.purchaseController.add(<PurchaseDetails>[
+        buildAndroidPurchaseDetails(status: PurchaseStatus.purchased),
+      ]);
+      await flushAsync();
+
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString('mixroom.iap.pending_verifications.v1'), isNull);
+      expect(service.lastError, contains('Restore purchases'));
+      expect(service.lastCompletedPurchaseAtUtc, isNull);
+      expect(platform.lastCompletedPurchase, isNull);
+    });
+
     test('cross-account store failure is not queued and uses friendly copy',
         () async {
       debugDefaultTargetPlatformOverride = TargetPlatform.android;
@@ -622,6 +660,51 @@ void main() {
       );
       expect(changeParam.replacementMode, ReplacementMode.chargeProratedPrice);
     });
+
+    for (final plan in ['starter', 'producer']) {
+      for (final oldCycle in ['monthly', 'yearly']) {
+        final newCycle = oldCycle == 'monthly' ? 'yearly' : 'monthly';
+        test(
+          'android $plan $oldCycle to $newCycle preserves paid period',
+          () async {
+            debugDefaultTargetPlatformOverride = TargetPlatform.android;
+            final productId = 'mixroom_${plan}_$newCycle';
+            platform.availableProducts.add(buildProductDetails(id: productId));
+            final service = TestIapService(
+              googlePastPurchasesResponse: QueryPurchaseDetailsResponse(
+                pastPurchases: [
+                  buildAndroidPurchaseDetails(
+                    status: PurchaseStatus.purchased,
+                    productId: 'mixroom_${plan}_$oldCycle',
+                    purchaseToken: 'current-token',
+                    obfuscatedAccountId: 'user-1',
+                  ),
+                ],
+              ),
+            );
+            service.bindEntitlementService(FakeEntitlementService());
+            await service.initialize();
+            await service.buyProduct(
+              service.products.single,
+              requiresAndroidSubscriptionChange: true,
+            );
+            final purchaseParam =
+                platform.lastPurchaseParam! as GooglePlayPurchaseParam;
+            final change = purchaseParam.changeSubscriptionParam!;
+            expect(
+              change.oldPurchaseDetails.productID,
+              'mixroom_${plan}_$oldCycle',
+            );
+            expect(
+              change.oldPurchaseDetails.verificationData.serverVerificationData,
+              'current-token',
+            );
+            expect(change.replacementMode, ReplacementMode.deferred);
+          },
+        );
+      }
+    }
+
 
     test('android downgrade uses old purchase token with deferred replacement',
         () async {

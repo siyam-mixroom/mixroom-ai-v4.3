@@ -1,6 +1,7 @@
 import importlib
 import json
 import unittest
+from datetime import datetime, timedelta, timezone
 from unittest import mock
 
 from support import FakeBillingRepo, decode_json_response
@@ -161,6 +162,12 @@ class ApiBillingTests(unittest.TestCase):
         self.assertEqual(event["raw_payload"]["product_code"], "studio_monthly")
 
     def test_checkout_session_rejects_unconfigured_paddle_yearly_price(self):
+        catalog = default_catalog()
+        catalog["provider_products"] = [
+            item for item in catalog["provider_products"]
+            if item["code"] != "paddle_producer_yearly"
+        ]
+        module.catalog_repo.get_catalog.return_value = catalog
         module.catalog_repo.get_product.return_value = {
             "code": "producer_yearly",
             "plan_code": "producer",
@@ -758,7 +765,7 @@ class ApiBillingTests(unittest.TestCase):
                 "status": "active",
                 "plan_code": "starter",
                 "product_code": "starter_monthly",
-                "expires_at": "2026-06-21T00:00:00+00:00",
+                "expires_at": (datetime.now(timezone.utc) + timedelta(days=30)).isoformat(),
                 "billing_amount": 6600,
                 "billing_currency": "KRW",
             }
