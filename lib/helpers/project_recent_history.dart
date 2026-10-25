@@ -54,8 +54,7 @@ class RecentProjectReference {
         !p.isWithin(library.absolute.path, directory) ||
         p.normalize(directory) != directory ||
         (cloud != null) != {'owner', 'shared', 'link'}.contains(kind) ||
-        (cloud == null &&
-            (data['account_id'] != null || data['group_id'] != null))) {
+        (cloud == null && data['group_id'] != null)) {
       throw const FormatException();
     }
     return RecentProjectReference(
@@ -63,7 +62,7 @@ class RecentProjectReference {
       localProjectId: text('local_project_id'),
       directory: directory,
       openedAt: DateTime.parse(text('opened_at')).toUtc(),
-      accountId: cloud == null ? null : text('account_id'),
+      accountId: cloud != null ? text('account_id') : data['account_id'] == null ? null : text('account_id'),
       cloudProjectId: cloud == null ? null : text('cloud_project_id'),
       groupId: data['group_id'] == null ? null : text('group_id'),
     );
@@ -104,9 +103,39 @@ class ProjectRecentHistory {
   }
 
   Future<List<RecentProjectReference>> list(String? accountId) async {
-    final rows = (await _read()).rows
-        .where((row) => !row.isCloud || row.accountId == accountId)
+    if (ProjectManager.accountLibraryEnabled &&
+        (accountId == null || accountId.isEmpty))
+      return [];
+    final data = await _read();
+    final rows = data.rows
+        .where(
+          (row) =>
+              row.accountId == accountId ||
+              (!row.isCloud &&
+                  row.accountId == null &&
+                  !ProjectManager.accountLibraryEnabled),
+        )
         .toList();
+    if (ProjectManager.accountLibraryEnabled) {
+      // Recover legacy local history only after its project has an owner.
+      for (final row in data.rows.where(
+        (r) => !r.isCloud && r.accountId == null,
+      )) {
+        try {
+          final json = await ProjectManager.readProjectJson(
+            Directory(row.directory),
+          );
+          if ((json['libraryAccountId'] ?? json['cloudAccountId']) ==
+                  accountId &&
+              accountId != null)
+            rows.add(row);
+        } on FileSystemException {
+          /* Deleted files do not reappear. */
+        } catch (_) {
+          /* A damaged history entry cannot expose another library. */
+        }
+      }
+    }
     rows.sort((a, b) => b.openedAt.compareTo(a.openedAt));
     return rows;
   }
@@ -151,7 +180,7 @@ class ProjectRecentHistory {
             deleted.contains(jsonEncode(['group', row.accountId, row.groupId])))) {
           if (row.kind != 'owner' || SharedCloudCachePaths.isManaged(Directory(row.directory))) return;
           row = RecentProjectReference(kind: 'local', localProjectId: row.localProjectId,
-              directory: row.directory, openedAt: row.openedAt);
+              directory: row.directory, openedAt: row.openedAt, accountId: row.accountId);
         }
         List<RecentProjectReference> rows;
         bool bootstrapped;
@@ -179,7 +208,7 @@ class ProjectRecentHistory {
     Map<String, String> ownerAccounts = const {},
   }) => ProjectFileOperations.exclusive(_container, () async {
     final data = await _read();
-    if (data.bootstrapped) return;
+    if (data.bootstrapped && !ProjectManager.accountLibraryEnabled) return;
     final rows = data.rows;
     final deleted = await _deleted();
     var unresolvedOwner = false;
@@ -201,7 +230,7 @@ class ProjectRecentHistory {
         continue;
       }
       final row = RecentProjectReference(
-        kind: account != null
+        kind: cloud != null && cloud.isNotEmpty
             ? 'owner'
             : project.bundledDemoAssetPath != null
             ? 'demo'
@@ -209,7 +238,7 @@ class ProjectRecentHistory {
         localProjectId: project.projectId,
         directory: p.normalize(project.dir.absolute.path),
         openedAt: project.lastOpenedAt.toUtc(),
-        accountId: account,
+        accountId: account ?? project.libraryAccountId,
         cloudProjectId: account == null ? null : cloud,
         groupId: project.cloudGroupId,
       );

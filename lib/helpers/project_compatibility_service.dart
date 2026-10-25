@@ -282,6 +282,7 @@ class ProjectCompatibilityService {
 
   static String sourceFingerprint(Map<String, dynamic> project) {
     final copy = _copyMap(project)
+      ..remove('libraryAccountId')
       ..remove('compatibility')
       ..remove('name')
       ..remove('nameConfirmed')
@@ -329,6 +330,7 @@ class ProjectCompatibilityService {
 
   static String cloudChangeFingerprint(Map<String, dynamic> project) {
     final copy = _copyMap(project)
+      ..remove('libraryAccountId')
       ..remove('compatibility')
       ..remove('name')
       ..remove('nameConfirmed')

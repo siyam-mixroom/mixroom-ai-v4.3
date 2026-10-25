@@ -241,7 +241,7 @@ class SharedCloudCacheRecord {
     publicationId: publicationId,
   );
 
-  Future<bool> hasLocalChanges() async {
+  Future<bool> hasLocalChanges({bool verifyAssetContents = true}) async {
     final json = await ProjectManager.readProjectJson(directory);
     return !matchesDocument(json) ||
         (baselineTitle != null && json['name'] != baselineTitle) ||
@@ -249,6 +249,7 @@ class SharedCloudCacheRecord {
             await cloudProjectAssetsFingerprint(
                   directory,
                   includeCompatibility: true,
+                  useCache: !verifyAssetContents, recordBaseline: true,
                 ) !=
                 assetsFingerprint);
   }

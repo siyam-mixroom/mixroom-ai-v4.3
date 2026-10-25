@@ -51,6 +51,44 @@ void main() {
     expect(SubscriptionLimits.rowCreationLimitFor(paid), isNull);
   });
 
+  for (final plan in ['studio', 'education']) {
+    test(
+      'effective $plan access unlocks the DAW even with a Free personal plan',
+      () {
+        final effective = EntitlementSnapshot.fromJson({
+          'plan_code': plan,
+          'status': 'active',
+          'access_sources': [
+            {
+              'source_type': 'personal',
+              'plan_code': 'free',
+              'status': 'active',
+            },
+            {
+              'source_type': 'organization',
+              'plan_code': plan,
+              'status': 'active',
+            },
+          ],
+        }, fallbackUserId: 'member');
+        expect(
+          SubscriptionLimits.localProjectLimitFor(effective),
+          SubscriptionLimits.paidLocalProjects,
+        );
+        expect(SubscriptionLimits.rowCreationLimitFor(effective), isNull);
+        expect(SubscriptionLimits.canUseAllPlugins(effective), isTrue);
+        expect(
+          SubscriptionLimits.canUseInstrument(effective, 'premium-instrument'),
+          isTrue,
+        );
+        expect(
+          effective.hasCapability(SubscriptionCapability.cloudProjects),
+          isTrue,
+        );
+      },
+    );
+  }
+
   test('Free admits rows one through five and rejects row six', () {
     for (var currentRows = 0; currentRows < 5; currentRows++) {
       expect(

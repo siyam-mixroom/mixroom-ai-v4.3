@@ -138,7 +138,7 @@ void main() {
       );
 
       final nextMethod = projects.indexOf(
-        'List<_CloudProjectDestination> _availableCloudDestinations',
+        'List<CloudProjectLocation> _availableCloudDestinations',
         cloudStart,
       );
       expect(nextMethod, greaterThan(cloudStart));
@@ -160,7 +160,8 @@ void main() {
     expect(persist, isNot(contains('cloudSourceFingerprint')));
     expect(persist, isNot(contains('sourceFingerprint(')));
     expect(persist, contains("json['cloudProjectId'] = cloud.projectId"));
-    expect(projects, contains("'Sync status unknown'"));
+    expect(projects, isNot(contains("'Sync status unknown'")));
+    expect(projects, contains("'Saved on this device'"));
   });
 
   test(

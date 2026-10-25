@@ -1,4 +1,5 @@
-import 'package:mixroom/helpers/cloud_project_asset_fingerprint.dart';
+import 'package:mixroom/helpers/cloud_project_audio_encoding.dart';
+import 'package:mixroom/helpers/cloud_project_asset_index.dart';
 /*
 class ProjectManager = logic for a creating/saving a project
 class ProjectBundle = export; define format for sharing projects
@@ -33,6 +34,7 @@ import 'package:mixroom/helpers/project_undo_history_store.dart';
 import 'package:mixroom/helpers/project_bundle_limits.dart';
 import 'package:mixroom/helpers/cloud_project_import_context.dart';
 import 'package:mixroom/helpers/project_file_operations.dart';
+import 'package:mixroom/helpers/project_library_paths.dart';
 import 'package:mixroom/helpers/cloud_publication_provenance.dart';
 import 'package:mixroom/helpers/shared_cloud_cache_paths.dart';
 import 'package:mixroom/models/models.dart';
@@ -49,6 +51,7 @@ class ProjectMeta {
   final String projectId;
   final String? cloudProjectId;
   final String? cloudAccountId;
+  final String? libraryAccountId;
   final String? cloudGroupId;
   final String? cloudWorkspaceId;
   final String? cloudOrganizationId;
@@ -69,6 +72,7 @@ class ProjectMeta {
     required this.projectId,
     this.cloudProjectId,
     this.cloudAccountId,
+    this.libraryAccountId,
     this.cloudGroupId,
     this.cloudWorkspaceId,
     this.cloudOrganizationId,
@@ -189,10 +193,22 @@ class ProjectManager {
   static final Map<String, Future<BundledDemoProjectPreview?>>
   _bundledDemoPreviewCache = <String, Future<BundledDemoProjectPreview?>>{};
   static Directory? _rootDirectoryOverrideForTesting;
+  static String? Function()? _libraryAccount;
+  static Future<Directory>? _libraryRoot;
+
+  /// Bind once at app startup. Tests and file utilities may use an unscoped root.
+  static void bindLibraryAccount(String? Function() account) {
+    _libraryAccount = account;
+  }
+
+  static String? get libraryAccountId => _libraryAccount?.call();
+  static bool get accountLibraryEnabled => _libraryAccount != null;
 
   @visibleForTesting
   static void setRootDirectoryForTesting(Directory? directory) {
     _rootDirectoryOverrideForTesting = directory;
+    _libraryAccount = null;
+    _libraryRoot = null;
   }
 
   static String _nextProjectId() =>
@@ -232,11 +248,48 @@ class ProjectManager {
       if (!override.existsSync()) override.createSync(recursive: true);
       return override;
     }
-    final docs = await getApplicationDocumentsDirectory();
-    final root = Directory(p.join(docs.path, "mixroom_projects"));
-    if (!await root.exists()) await root.create(recursive: true);
-    return root;
+    if (!accountLibraryEnabled) {
+      final docs = await getApplicationDocumentsDirectory();
+      return Directory(p.join(docs.path, 'mixroom_projects'))
+          .create(recursive: true);
+    }
+    return _libraryRoot ??= _openPrivateLibrary();
   }
+
+  static Future<Directory> _openPrivateLibrary() async {
+    try {
+      final support = await getApplicationSupportDirectory();
+      final docs = await getApplicationDocumentsDirectory();
+      return await openPrivateProjectLibrary(
+        Directory(p.join(docs.path, 'mixroom_projects')),
+        Directory(p.join(support.path, 'mixroom_projects')),
+      );
+    } catch (_) {
+      _libraryRoot = null;
+      rethrow;
+    }
+  }
+
+  static Future<Directory> ownedProjectsDirectory({String? accountId}) async {
+    final account = accountId ?? libraryAccountId;
+    final root = await _rootDir();
+    if (!accountLibraryEnabled) return root;
+    if (account == null || account.isEmpty) {
+      throw StateError('Sign in to access your project library.');
+    }
+    final dir = _accountDirectory(root, account);
+    await dir.create(recursive: true);
+    return dir;
+  }
+
+  static Directory _accountDirectory(Directory root, String account) =>
+      Directory(
+        p.join(
+          root.path,
+          'accounts',
+          p.basename(SharedCloudCachePaths.accountRoot(root, account).path),
+        ),
+      );
 
   static Future<Directory> libraryDirectory() => _rootDir();
 
@@ -258,7 +311,7 @@ class ProjectManager {
     String preferredName,
     {Directory? rootOverride}
   ) async {
-    final root = rootOverride ?? await _rootDir();
+    final root = rootOverride ?? await ownedProjectsDirectory();
     final base = _sanitizeFolderName(preferredName);
 
     Directory candidate = Directory(p.join(root.path, base));
@@ -272,18 +325,67 @@ class ProjectManager {
     }
   }
 
-  static Future<List<ProjectMeta>> listProjects() async {
+  static bool _hasLibraryOwner(Map<String, dynamic> project) => const [
+    'libraryAccountId',
+    'cloudAccountId',
+    'cloud_account_id',
+  ].any((key) => (project[key] ?? '').toString().trim().isNotEmpty);
+
+  static bool _isUnownedLocalProject(Map<String, dynamic> project) =>
+      !_hasLibraryOwner(project) &&
+      const [
+        'cloudProjectId',
+        'cloud_project_id',
+        'cloudGroupId',
+        'cloud_group_id',
+        'cloudOwnerId',
+        'cloud_owner_id',
+      ].every((key) => (project[key] ?? '').toString().trim().isEmpty);
+
+  // Retain the first account even if an interrupted migration resumes after
+  // someone else signs in. This marker and project updates contain metadata only.
+  static Future<String> _legacyLocalOwner(Directory root, String account) =>
+      ProjectFileOperations.exclusive(root, () async {
+        final marker = File(p.join(root.path, '.legacy-local-owner.v1.json'));
+        if (await marker.exists()) {
+          final saved = jsonDecode(await marker.readAsString()) as Map;
+          final owner = saved['accountId'] as String;
+          if (owner.trim().isEmpty) {
+            throw const FormatException('Invalid legacy owner');
+          }
+          return owner;
+        }
+        final temporary = File('${marker.path}.tmp');
+        await temporary.writeAsString(
+          jsonEncode({'accountId': account}),
+          flush: true,
+        );
+        await temporary.rename(marker.path);
+        return account;
+      });
+
+  static Future<List<ProjectMeta>> listProjects({bool includeUnassigned = false}) async {
+    final scoped = accountLibraryEnabled;
+    final account = libraryAccountId;
     final root = await _rootDir();
     final metas = <ProjectMeta>[];
     final useSynchronousTestIo = _rootDirectoryOverrideForTesting != null;
+    String? legacyOwner;
     final entities = <FileSystemEntity>[...(useSynchronousTestIo
         ? root.listSync(followLinks: false)
         : await root.list(followLinks: false).toList()),
+      if (scoped && account != null && account.isNotEmpty)
+        ...(_accountDirectory(root, account).existsSync()
+            ? _accountDirectory(root, account).listSync(followLinks: false) : <FileSystemEntity>[]),
       ...await SharedCloudCachePaths.projectDirectories(root,
           synchronousIo: useSynchronousTestIo)];
     for (final entity in entities) {
       if (entity is! Directory) continue;
       final d = entity;
+      if (scoped && SharedCloudCachePaths.isManaged(d) &&
+          !SharedCloudCachePaths.belongsToAccount(d, account ?? '')) {
+        continue;
+      }
       final f = _projectJsonFile(d);
       final exists = useSynchronousTestIo ? f.existsSync() : await f.exists();
       if (!exists) continue;
@@ -291,7 +393,34 @@ class ProjectManager {
         final contents = useSynchronousTestIo
             ? f.readAsStringSync()
             : await f.readAsString();
-        final json = jsonDecode(contents) as Map<String, dynamic>;
+        var json = jsonDecode(contents) as Map<String, dynamic>;
+        if (scoped && account != null && account.isNotEmpty && !_hasLibraryOwner(json)) {
+          // A private account directory remains authoritative if an older editor
+          // save dropped its owner field. Never infer membership from cloud access.
+          final inAccountDirectory = p.equals(d.parent.path, _accountDirectory(root, account).path);
+          final unownedLegacy = p.equals(d.parent.path, root.path) && _isUnownedLocalProject(json);
+          if (inAccountDirectory || unownedLegacy) {
+            final recoveredOwner = inAccountDirectory
+                ? account : (legacyOwner ??= await _legacyLocalOwner(root, account));
+            json = await ProjectFileOperations.exclusive(d, () async {
+              final current = await readProjectJson(d);
+              if (!_hasLibraryOwner(current) &&
+                  (inAccountDirectory || _isUnownedLocalProject(current))) {
+                current['libraryAccountId'] = recoveredOwner;
+                await _writeProjectJson(d, current);
+              }
+              return current;
+            });
+          }
+        }
+        final owner = (json['libraryAccountId'] ?? json['cloudAccountId'] ?? '').toString();
+        if (scoped) {
+          if (SharedCloudCachePaths.isManaged(d)) {
+            if (!SharedCloudCachePaths.belongsToAccount(d, account ?? '')) continue;
+          } else if (includeUnassigned ? owner.isNotEmpty : owner != account || owner.isEmpty) {
+            continue;
+          }
+        }
         final bundledDemoAssetPath = (json['bundledDemoAssetPath'] as String?)
             ?.trim();
         final cloudProjectId =
@@ -324,6 +453,7 @@ class ProjectManager {
                 ? null
                 : cloudProjectId,
             cloudAccountId: json['cloudAccountId']?.toString(),
+            libraryAccountId: owner.isEmpty ? null : owner,
             cloudGroupId: json['cloudGroupId']?.toString(),
             cloudWorkspaceId:
                 cloudWorkspaceId == null || cloudWorkspaceId.isEmpty
@@ -374,7 +504,10 @@ class ProjectManager {
   static Future<Directory> createNewProjectDir({
     String name = "Untitled Project",
     Directory? managedCacheRoot,
+    String? cloudWorkspaceId,
+    String? cloudOrganizationId,
   }) async {
+    final account = libraryAccountId;
     final dir = await reserveProjectDirectory(name: name, root: managedCacheRoot);
 
     final audio = _audioDir(dir);
@@ -400,6 +533,9 @@ class ProjectManager {
       },
       "masterEffects": {"effects": []},
       "projectId": _nextProjectId(),
+      if (account != null) 'libraryAccountId': account,
+      if (cloudWorkspaceId != null && cloudWorkspaceId.isNotEmpty) 'cloudWorkspaceId': cloudWorkspaceId,
+      if (cloudOrganizationId != null && cloudOrganizationId.isNotEmpty) 'cloudOrganizationId': cloudOrganizationId,
     };
 
     await _projectJsonFile(dir).writeAsString(jsonEncode(json));
@@ -411,7 +547,7 @@ class ProjectManager {
     required String name,
     Directory? root,
   }) async {
-    final parent = root ?? await _rootDir();
+    final parent = root ?? await ownedProjectsDirectory();
     await parent.create(recursive: true);
     final canonical = Directory(await parent.resolveSymbolicLinks());
     // Different cloud identities have different operation queues, but share a
@@ -513,7 +649,9 @@ class ProjectManager {
     return finalDir;
   }
 
-  static Future<Directory> duplicateProject(Directory dir, {Directory? destinationRoot, ProjectCommentsPortableSnapshot? commentsSnapshot}) async {
+  static Future<Directory> duplicateProject(Directory dir, {Directory? destinationRoot, ProjectCommentsPortableSnapshot? commentsSnapshot, String? cloudWorkspaceId, String? cloudOrganizationId}) async {
+    final account = libraryAccountId;
+    final root = destinationRoot ?? await ownedProjectsDirectory(accountId: account);
     commentsSnapshot?.validateFor(dir);
     final sourceJson = await readProjectJson(dir);
     commentsSnapshot?.validateProject(sourceJson);
@@ -521,9 +659,12 @@ class ProjectManager {
     final sourceName = (sourceJson["name"] ?? p.basename(dir.path))
         .toString()
         .trim();
+    if (accountLibraryEnabled && libraryAccountId != account) {
+      throw StateError('The account changed. Please try again.');
+    }
     final duplicateDir = await createNewProjectDir(
       name: sourceName.isEmpty ? "Untitled Project Copy" : "$sourceName Copy",
-      managedCacheRoot: destinationRoot,
+      managedCacheRoot: root,
     );
     try {
       await _copyProjectContentsForDuplicate(
@@ -539,6 +680,10 @@ class ProjectManager {
           cloudProjectId: (sourceJson['cloudProjectId'] ?? sourceJson['cloud_project_id'])?.toString());
       await copyPortableProjectComments(source: dir, destination: duplicateDir, independent: true, snapshot: commentsSnapshot);
       stripCloudSyncMetadata(duplicateJson);
+      if (cloudWorkspaceId?.isNotEmpty == true) duplicateJson['cloudWorkspaceId'] = cloudWorkspaceId;
+      if (cloudOrganizationId?.isNotEmpty == true) duplicateJson['cloudOrganizationId'] = cloudOrganizationId;
+      duplicateJson.remove('libraryAccountId');
+      if (account != null) duplicateJson['libraryAccountId'] = account;
       stripFamilyMetadata(duplicateJson);
       duplicateJson.remove('bundledDemoAssetPath');
       if (sharedSource) duplicateJson.remove('undoHistory');
@@ -757,7 +902,13 @@ class ProjectManager {
     if (synchronousIo ? f.existsSync() : await f.exists()) {
       try {
         final current = jsonDecode(synchronousIo ? f.readAsStringSync() : await f.readAsString());
-        if (current is Map && (current['cloudPublicationId'] ?? '').toString().isNotEmpty) preserveCloudPublication(json, current);
+        if (current is Map) {
+          final owner = current['libraryAccountId'] ?? current['cloudAccountId'];
+          if (owner is String && owner.isNotEmpty) json['libraryAccountId'] = owner;
+          if ((current['cloudPublicationId'] ?? '').toString().isNotEmpty) {
+            preserveCloudPublication(json, current);
+          }
+        }
       } on FormatException { /* recovery may replace a damaged primary */ }
     }
     final temp = File('${f.path}.tmp');
@@ -831,6 +982,7 @@ class ProjectManager {
   });
 
   static void stripCloudSyncMetadata(Map<String, dynamic> json) {
+    json.remove('libraryAccountId');
     json.remove('cloudProjectId');
     json.remove('cloud_project_id');
     json.remove('cloudWorkspaceId');
@@ -1232,64 +1384,50 @@ enum BundleAudioMode {
 // both, plus the output buffer, in the worker rather than blocking the editor.
 String _writeProjectBundleArchive(Map<String, String> paths) {
   final stagingPath = paths['staging']!;
-  final compatibilityDir = Directory(
-    p.join(stagingPath, ProjectCompatibilityService.directoryName),
-  );
-  final archive = Archive();
-
-  // Add project.json
-  final stagedProjJson = File(p.join(stagingPath, "project.json"));
-  final projBytes = stagedProjJson.readAsBytesSync();
-  archive.addFile(ArchiveFile("project.json", projBytes.length, projBytes));
-
-  // Add meta.json
-  final stagedMetaJson = File(p.join(stagingPath, "meta.json"));
-  var metaBytes = stagedMetaJson.readAsBytesSync();
-  final comments = File(p.join(stagingPath, 'comments.json'));
-  if (comments.existsSync()) {
-    // Older bundle readers accept meta.json but reject unknown root files.
-    // Keep annotations outside music JSON and its freshness fingerprints.
-    final meta = jsonDecode(utf8.decode(metaBytes)) as Map<String, dynamic>;
-    meta['projectComments'] = jsonDecode(comments.readAsStringSync());
-    metaBytes = Uint8List.fromList(utf8.encode(jsonEncode(meta)));
-  }
-  archive.addFile(ArchiveFile("meta.json", metaBytes.length, metaBytes));
-
-  // Add audio files
-  final audioDirInStaging = Directory(p.join(stagingPath, "audio"));
-  if (audioDirInStaging.existsSync()) {
-    for (final file in audioDirInStaging.listSync().whereType<File>()) {
-      final bytes = file.readAsBytesSync();
-      archive.addFile(
-        ArchiveFile("audio/${p.basename(file.path)}", bytes.length, bytes),
-      );
+  final output = OutputFileStream(paths['output']!);
+  final encoder = ZipEncoder()..startEncode(output);
+  void addFile(File file, String name) {
+    final input = InputFileStream(file.path);
+    try {
+      // FLAC/MP3/AAC already compress audio. Deflating them again adds CPU
+      // work with little size benefit. WAV and JSON retain ZIP compression.
+      final compressedAudio = {'.flac', '.mp3', '.m4a', '.aac', '.ogg'}
+          .contains(p.extension(file.path).toLowerCase());
+      final entry = ArchiveFile.stream(name, input);
+      if (compressedAudio) entry.compression = CompressionType.none;
+      encoder.add(entry);
+    } finally {
+      input.closeSync();
     }
   }
-
-  if (compatibilityDir.existsSync()) {
-    for (final entity in compatibilityDir.listSync(
-      recursive: true,
-      followLinks: false,
-    )) {
-      if (entity is! File) continue;
-      final relative = p
-          .relative(entity.path, from: stagingPath)
-          .replaceAll('\\', '/');
-      final bytes = entity.readAsBytesSync();
-      archive.addFile(ArchiveFile(relative, bytes.length, bytes));
+  try {
+    addFile(File(p.join(stagingPath, 'project.json')), 'project.json');
+    final metaFile = File(p.join(stagingPath, 'meta.json'));
+    final comments = File(p.join(stagingPath, 'comments.json'));
+    if (comments.existsSync()) {
+      final meta = jsonDecode(metaFile.readAsStringSync()) as Map<String, dynamic>;
+      meta['projectComments'] = jsonDecode(comments.readAsStringSync());
+      final bytes = utf8.encode(jsonEncode(meta));
+      encoder.add(ArchiveFile('meta.json', bytes.length, bytes));
+    } else {
+      addFile(metaFile, 'meta.json');
     }
+    for (final folder in ['audio', ProjectCompatibilityService.directoryName]) {
+      final directory = Directory(p.join(stagingPath, folder));
+      if (!directory.existsSync()) continue;
+      for (final entry in directory.listSync(recursive: true, followLinks: false)) {
+        if (entry is File) {
+          addFile(entry, p.relative(entry.path, from: stagingPath).replaceAll('\\', '/'));
+        }
+      }
+    }
+    encoder.endEncode();
+  } finally {
+    output.closeSync();
   }
-
-  final zipData = ZipEncoder().encode(archive);
-  if (zipData.isEmpty) {
-    throw Exception('ZipEncoder produced empty archive');
-  }
-  final output = File(paths['output']!);
-  output.writeAsBytesSync(zipData, flush: true);
-  if (output.lengthSync() <= 0) {
-    throw Exception('Export resulted in empty file');
-  }
-  return output.path;
+  final bundle = File(paths['output']!);
+  if (bundle.lengthSync() <= 0) throw StateError('Export resulted in empty file');
+  return bundle.path;
 }
 
 class ProjectBundle {
@@ -1300,6 +1438,7 @@ class ProjectBundle {
     bool independent = false,
     Directory? outputDirectory,
     ProjectCommentsPortableSnapshot? commentsSnapshot,
+    Directory? audioEncodingCache,
   }) async {
     commentsSnapshot?.validateFor(projectDir);
     final projectJson = File(p.join(projectDir.path, "project.json"));
@@ -1362,6 +1501,7 @@ class ProjectBundle {
     final dstAudioDir = Directory(p.join(staging.path, "audio"));
     await dstAudioDir.create(recursive: true);
     final fileNameRemap = <String, String>{};
+    final usedEncodings = <String>{};
 
     if (await srcAudioDir.exists()) {
       final audioFiles = await srcAudioDir
@@ -1384,7 +1524,16 @@ class ProjectBundle {
           if (ext == ".flac") {
             await f.copy(outPath);
           } else {
-            await _convertToFlacLossless(inPath: f.path, outPath: outPath);
+            if (audioEncodingCache == null) {
+              await _convertToFlacLossless(inPath: f.path, outPath: outPath);
+            } else {
+              final encoded = await cachedCloudAudioEncoding(
+                source: f, cache: audioEncodingCache,
+                convert: (output) => _convertToFlacLossless(inPath: f.path, outPath: output),
+              );
+              usedEncodings.add(p.basenameWithoutExtension(encoded.path));
+              await encoded.copy(outPath);
+            }
           }
           fileNameRemap[p.basename(f.path)] = outName;
         }
@@ -1459,6 +1608,9 @@ class ProjectBundle {
     } catch (_) {
       await File(bundlePath).delete();
       rethrow;
+    }
+    if (audioEncodingCache != null) {
+      await pruneCloudAudioEncodings(audioEncodingCache, usedEncodings);
     }
     return bundlePath;
   }
@@ -1568,8 +1720,13 @@ class ProjectBundleImport {
     CloudProjectImportContext? cloudContext,
     bool isCloudDownload = false,
     Directory? managedCacheRoot,
+    String? cloudWorkspaceId,
+    String? cloudOrganizationId,
   }) async {
     if (!bundleFile.existsSync()) throw Exception("Bundle file missing");
+    final account = cloudContext?.operation.accountId ?? ProjectManager.libraryAccountId;
+    cloudContext?.operation.check();
+    final destinationRoot = managedCacheRoot ?? await ProjectManager.ownedProjectsDirectory(accountId: account);
 
     final tmpDir = await getTemporaryDirectory();
     final unpackDir = await tmpDir.createTemp('mixroom_unpacked_');
@@ -1588,7 +1745,7 @@ class ProjectBundleImport {
 
       destProjectDir = await ProjectManager.createNewProjectDir(
         name: incomingName,
-        managedCacheRoot: managedCacheRoot,
+        managedCacheRoot: destinationRoot,
       );
 
       if (cloudContext != null) {
@@ -1601,6 +1758,13 @@ class ProjectBundleImport {
       jsonMap["name"] = cloudContext == null ? resolvedName : incomingName;
       jsonMap["lastOpenedAt"] = DateTime.now().millisecondsSinceEpoch;
       ProjectManager.stripCloudSyncMetadata(jsonMap);
+      if (account != null) jsonMap['libraryAccountId'] = account;
+      if (!isCloudDownload && cloudContext == null) {
+        if (cloudWorkspaceId?.isNotEmpty == true) jsonMap['cloudWorkspaceId'] = cloudWorkspaceId;
+        if (cloudOrganizationId?.isNotEmpty == true) jsonMap['cloudOrganizationId'] = cloudOrganizationId;
+        ProjectManager.assignFreshProjectId(jsonMap);
+        ProjectManager.stripFamilyMetadata(jsonMap);
+      }
 
       await _materializeImportedAudio(
         unpackDir: unpackDir,
@@ -1731,14 +1895,24 @@ class ProjectBundleImport {
       ProjectManager.stripCloudSyncMetadata(jsonMap);
 
       cloudContext?.apply(jsonMap);
+      if (localJson['libraryAccountId'] != null) {
+        jsonMap['libraryAccountId'] = localJson['libraryAccountId'];
+      }
       if (cloudContext != null) {
         await ProjectCompatibilityService.rebaseForImportedProject(
           projectDir: stagingDir,
           sourceProject: jsonMap,
           strict: true,
         );
-        await cloudContext.prepareCommit(directory: projectDir, document: jsonMap, assetsFingerprint: await cloudProjectAssetsFingerprint(stagingDir,
-          includeCompatibility: true, audioDirectory: stagedAudioDir));
+        final assets = await CloudProjectAssetIndex.read(stagingDir,
+            audioDirectory: stagedAudioDir);
+        final fingerprint = await assets.fingerprint();
+        await cloudContext.prepareCommit(directory: projectDir,
+            document: jsonMap, assetsFingerprint: fingerprint);
+        cloudContext.operation.check();
+        // The swap preserves these files' stats. A failed swap leaves a
+        // conservative baseline mismatch rather than marking old work synced.
+        await assets.saveBaseline(fingerprint, destination: projectDir);
       }
       await incomingJsonFile.writeAsString(jsonEncode(jsonMap), flush: true);
 

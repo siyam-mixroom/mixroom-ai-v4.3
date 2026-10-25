@@ -58,6 +58,104 @@ void main() {
       expect(decoded['name'], 'Second Save');
     });
 
+    for (final mode in AudioProjectSaveMode.values) {
+      test(
+        'a failed temporary write keeps the saved project: ${mode.name}',
+        () async {
+          final source = <String, dynamic>{
+            'projectId': 'saved-project',
+            'name': 'Saved song',
+            'libraryAccountId': 'account-a',
+            'cloudWorkspaceId': 'education',
+            'cloudOrganizationId': 'school',
+            'tracks': [],
+          };
+          await persistence.saveProjectState(
+            projectDir: projectDir,
+            projectState: source,
+            mode: mode,
+          );
+          final primary = File('${projectDir.path}/project.json');
+          final before = await primary.readAsBytes();
+          final blocked = await Directory('${primary.path}.tmp').create();
+          Object? failure;
+          try {
+            await persistence.saveProjectState(
+              projectDir: projectDir,
+              projectState: {...source, 'tempoBpm': 142},
+              mode: mode,
+            );
+          } catch (error) {
+            failure = error;
+          }
+          expect(
+            await primary.exists(),
+            true,
+            reason: 'A failed temporary write must leave the primary intact.',
+          );
+          expect(await primary.readAsBytes(), before);
+          expect(failure, isA<FileSystemException>());
+          expect(
+            (await persistence.loadProjectState(projectDir)).source,
+            AudioProjectLoadSource.primary,
+          );
+          await blocked.delete();
+          await persistence.saveProjectState(
+            projectDir: projectDir,
+            projectState: {...source, 'tempoBpm': 142},
+            mode: mode,
+          );
+          final saved = (await persistence.loadProjectState(projectDir))
+              .projectState;
+          expect(saved['tempoBpm'], 142);
+          expect(saved['libraryAccountId'], 'account-a');
+          expect(saved['cloudWorkspaceId'], 'education');
+        },
+      );
+    }
+
+    for (final workspace in ['', 'education']) {
+      test(
+        'editor saves retain account ownership and destination before cloud upload: $workspace',
+        () async {
+          final source = <String, dynamic>{
+            'projectId': 'new-project',
+            'name': 'New song',
+            'libraryAccountId': 'account-a',
+            'cloudWorkspaceId': workspace,
+            'cloudOrganizationId': workspace.isEmpty ? '' : 'academy',
+            'tracks': [],
+          };
+          final file = File('${projectDir.path}/project.json');
+          await file.writeAsString(jsonEncode(source));
+          final snapshot = {...source}..remove('libraryAccountId');
+          snapshot['tempoBpm'] = 145;
+          for (final mode in AudioProjectSaveMode.values) {
+            if (mode == AudioProjectSaveMode.checkpoint)
+              snapshot['libraryAccountId'] = 'account-b';
+            await persistence.saveProjectState(
+              projectDir: projectDir,
+              projectState: snapshot,
+              mode: mode,
+            );
+            final saved =
+                jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+            expect(saved['libraryAccountId'], 'account-a');
+            expect(saved['cloudWorkspaceId'], workspace);
+            expect(
+              saved['cloudOrganizationId'],
+              workspace.isEmpty ? '' : 'academy',
+            );
+            expect(saved['tempoBpm'], 145);
+          }
+          await file.writeAsString('{broken');
+          final recovered = await persistence.loadProjectState(projectDir);
+          expect(recovered.usedRecoveryBackup, true);
+          expect(recovered.projectState['libraryAccountId'], 'account-a');
+        },
+      );
+    }
+
     test('falls back to newest recovery snapshot when project.json is corrupt',
         () async {
       await persistence.saveProjectState(

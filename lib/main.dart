@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:mixroom/helpers/project_manager.dart';
 
 // import 'package:ffmpeg_kit_flutter_full_gpl/ffmpeg_kit.dart';
 import 'package:flutter/gestures.dart';
@@ -407,7 +408,11 @@ void main() async {
       child: MultiProvider(
         providers: [
           ChangeNotifierProvider(create: (context) => LocaleProvider()),
-          ChangeNotifierProvider(create: (context) => AuthService()),
+          ChangeNotifierProvider(create: (context) {
+            final auth = AuthService();
+            ProjectManager.bindLibraryAccount(() => auth.signedInUser?.userId);
+            return auth;
+          }),
           ChangeNotifierProxyProvider<AuthService, AppUserService>(
             create: (_) => AppUserService(),
             update: (_, auth, service) {

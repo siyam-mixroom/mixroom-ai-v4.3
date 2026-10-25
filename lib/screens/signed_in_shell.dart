@@ -10,6 +10,8 @@ import 'package:mixroom/helpers/app_update_prompt_service.dart';
 import 'package:mixroom/helpers/app_user_service.dart';
 import 'package:mixroom/helpers/auth_service.dart';
 import 'package:mixroom/helpers/entitlement_service.dart';
+import 'package:mixroom/helpers/cloud_project_locations.dart';
+import 'package:mixroom/widgets/cloud_project_location_picker.dart';
 import 'package:mixroom/helpers/feedback_service.dart';
 import 'package:mixroom/helpers/iap_service.dart';
 import 'package:mixroom/helpers/open_mixroom_service.dart';
@@ -50,6 +52,7 @@ class _SignedInShellState extends State<SignedInShell> {
   MixroomMainTab? _lastTrackedTab;
   int _scrollToTopSignal = 0;
   bool _creatingProject = false;
+  final _projectsKey = GlobalKey<ProjectsScreenState>();
   final AppUpdatePromptService _appUpdatePromptService =
       AppUpdatePromptService();
   late Future<AppVersionStatus?> _desktopVersionStatusFuture;
@@ -645,6 +648,10 @@ class _SignedInShellState extends State<SignedInShell> {
     setState(() => _creatingProject = true);
     var loadingDialogShown = false;
     try {
+      final auth = context.read<AuthService>();
+      final generation = auth.sessionGeneration;
+      final account = auth.signedInUser?.userId;
+      bool current() => mounted && auth.sessionGeneration == generation && auth.signedInUser?.userId == account;
       final entitlementService = context.read<EntitlementService>();
       final projectLimit = entitlementService.isEnforcementEnabled
           ? SubscriptionLimits.localProjectLimitFor(
@@ -677,7 +684,19 @@ class _SignedInShellState extends State<SignedInShell> {
         );
         return;
       }
-      if (!mounted) return;
+      if (!current()) return;
+      final library = _selectedTab == MixroomMainTab.projects ? _projectsKey.currentState : null;
+      final CloudProjectLocation? location;
+      if (!entitlementService.areCloudProjectsEnabled ||
+          !entitlementService.canUseCapability(SubscriptionCapability.cloudProjects)) {
+        location = const CloudProjectLocation.personal();
+      } else if (library != null) {
+        location = await library.chooseCreationLocation();
+      } else {
+        location = await chooseNewProjectLocation(context, entitlementService);
+      }
+      if (!current() || location == null) return;
+      final workspaceId = location.workspaceId;
       loadingDialogShown = true;
       unawaited(
         showLoadingDialog(
@@ -686,9 +705,17 @@ class _SignedInShellState extends State<SignedInShell> {
         ),
       );
       await Future.delayed(const Duration(milliseconds: 300));
-      if (!mounted) return;
+      if (!current()) return;
+      if (!location.isPersonal && (!entitlementService.areCloudProjectsEnabled ||
+          !entitlementService.canUseCapability(SubscriptionCapability.cloudProjects) ||
+          !(library?.canCreateInLocation(location) ?? cloudProjectLocations(entitlementService).any((item) => item.workspaceId == workspaceId && item.canWrite)))) {
+        showAppSnackBar(context, L10n.translate(context, 'This location is no longer available.'));
+        return;
+      }
       final dir = await ProjectManager.createNewProjectDir(
         name: L10n.translate(context, 'Untitled Project'),
+        cloudWorkspaceId: location.workspaceId,
+        cloudOrganizationId: location.organizationId,
       );
       final projectId = await ProjectManager.ensureProjectId(dir);
       unawaited(
@@ -737,21 +764,19 @@ class _SignedInShellState extends State<SignedInShell> {
           onOpenAccountPlans: _openSubscriptionAccountTab,
         );
       case MixroomMainTab.platform:
-        if (mixroomUsesPhoneLayout(context)) {
-          return ProjectsScreen(
-            key: const ValueKey<String>('phone_demo_projects'),
-            scrollToTopSignal: _scrollToTopSignal,
-            onUpgradeRequested: _openSubscriptionAccountTab,
-            demoOnly: true,
-          );
-        }
-        return _PlatformTab(scrollToTopSignal: _scrollToTopSignal);
-      case MixroomMainTab.projects:
         return ProjectsScreen(
-          key: const ValueKey<String>('projects_library'),
+          key: const ValueKey<String>('phone_demo_projects'),
           scrollToTopSignal: _scrollToTopSignal,
           onUpgradeRequested: _openSubscriptionAccountTab,
-          hideDemoProjects: mixroomUsesPhoneLayout(context),
+          demoOnly: true,
+        );
+      case MixroomMainTab.projects:
+        return ProjectsScreen(
+          key: _projectsKey,
+          scrollToTopSignal: _scrollToTopSignal,
+          onUpgradeRequested: _openSubscriptionAccountTab,
+          hideDemoProjects: true,
+          isActive: _selectedTab == MixroomMainTab.projects,
           showBackground: !mixroomUsesSideRailNavigation(context),
         );
       case MixroomMainTab.account:
@@ -761,6 +786,23 @@ class _SignedInShellState extends State<SignedInShell> {
         );
     }
   }
+
+  // Keep library state so tab switches do not restart discovery and sync.
+  Widget _buildPages() => Stack(
+    children: [
+      Positioned.fill(
+        child: Offstage(
+          offstage: _selectedTab != MixroomMainTab.projects,
+          child: TickerMode(
+            enabled: _selectedTab == MixroomMainTab.projects,
+            child: _buildPage(MixroomMainTab.projects),
+          ),
+        ),
+      ),
+      if (_selectedTab != MixroomMainTab.projects)
+        Positioned.fill(child: _buildPage(_selectedTab)),
+    ],
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -818,7 +860,7 @@ class _SignedInShellState extends State<SignedInShell> {
                   Expanded(
                     child: Stack(
                       children: [
-                        Positioned.fill(child: _buildPage(_selectedTab)),
+                        Positioned.fill(child: _buildPages()),
                         if (_activeAnnouncement != null &&
                             _activeAnnouncement!.showsBanner)
                           Positioned(
@@ -863,7 +905,7 @@ class _SignedInShellState extends State<SignedInShell> {
               ),
             ),
           if (!useSideRail) ...[
-            Positioned.fill(child: _buildPage(_selectedTab)),
+            Positioned.fill(child: _buildPages()),
             if (_activeAnnouncement != null && _activeAnnouncement!.showsBanner)
               Positioned(
                 left: 18,

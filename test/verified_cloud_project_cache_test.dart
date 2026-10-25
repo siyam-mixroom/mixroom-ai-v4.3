@@ -11,6 +11,7 @@ import 'package:mixroom/helpers/cloud_project_import_context.dart';
 import 'package:mixroom/helpers/cloud_project_service.dart';
 import 'package:mixroom/helpers/project_compatibility_service.dart';
 import 'package:mixroom/helpers/project_manager.dart';
+import 'package:mixroom/helpers/project_device_storage.dart';
 // Test the platform seam already provided by path_provider.
 // ignore: depend_on_referenced_packages
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
@@ -103,6 +104,8 @@ void main() {
       expect(json['cloudGroupId'], 'cp-1');
       expect(json['cloudProjectId'], 'cp-1');
       expect(json['cloudDocumentRevision'], 5);
+      expect(await hasUnsyncedDeviceChanges((await ProjectManager.listProjects()).single,
+          'owner', verifyAssetContents: false), false);
       expect(
         json['cloudChangeFingerprint'],
         ProjectCompatibilityService.cloudChangeFingerprint(json),
@@ -143,6 +146,8 @@ void main() {
       expect(json['projectId'], old['projectId']);
       expect(json['familyId'], 'local-family');
       expect(json['cloudDocumentRevision'], 6);
+      expect(await hasUnsyncedDeviceChanges((await ProjectManager.listProjects()).single,
+          'owner', verifyAssetContents: false), false);
       expect((json['tracks'] as List).single['label'], 'Second revision');
       expect(await ProjectManager.listProjects(), hasLength(1));
     },

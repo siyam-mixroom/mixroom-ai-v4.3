@@ -8,7 +8,12 @@ import 'package:mixroom/helpers/authenticated_cloud_download.dart';
 import 'package:mixroom/helpers/cloud_project_cache.dart';
 import 'package:mixroom/helpers/cloud_project_import_context.dart';
 import 'package:mixroom/helpers/cloud_project_service.dart';
+import 'package:mixroom/helpers/cloud_project_share_capabilities.dart';
+import 'package:mixroom/models/cloud_project_sharing_models.dart';
 import 'package:mixroom/helpers/project_manager.dart';
+import 'package:mixroom/helpers/project_device_storage.dart';
+import 'package:mixroom/helpers/cloud_project_asset_fingerprint.dart';
+import 'package:mixroom/models/entitlement_models.dart';
 import 'package:mixroom/helpers/shared_cloud_cache_store.dart';
 import 'package:mixroom/helpers/shared_cloud_cache_paths.dart';
 import 'package:mixroom/helpers/shared_cloud_project_open.dart';
@@ -301,6 +306,68 @@ void main() {
       expect(jsonDecode(await store.file.readAsString())['records'], isEmpty);
     },
   );
+  test('read-only Viewer downloads do not warn on logout and can be removed', () async {
+    final dir = await open();
+    final project = (await ProjectManager.listProjects()).single;
+    expect((await store.readFor(dir, 'recipient')).assetsFingerprint, isNull);
+    for (final verify in [false, true]) {
+      expect(await hasUnsyncedDeviceChanges(project, 'recipient',
+          verifyAssetContents: verify, requireVerifiedAssets: true), false);
+    }
+    final cleanup = _CleanupService();
+    addTearDown(cleanup.close);
+    await removeProjectFromDevice(auth: auth, service: cleanup, project: project);
+    expect(dir.existsSync(), false);
+    expect(jsonDecode(await store.file.readAsString())['records'], isEmpty);
+    expect(cleanup.verifications, 1);
+  });
+
+  test('link-only Viewer removal preserves files without a capability and sends the retained token', () async {
+    final dir = await open();
+    final project = (await ProjectManager.listProjects()).single;
+    final cleanup = _CleanupService()..requiredToken = 'sl1.${'a' * 43}.${'b' * 43}';
+    addTearDown(cleanup.close);
+    await expectLater(removeProjectFromDevice(auth: auth, service: cleanup,
+        project: project), throwsA(isA<CloudSharingException>()));
+    expect(dir.existsSync(), true);
+    final operation = CloudDownloadOperation(auth);
+    addTearDown(operation.dispose);
+    await CloudProjectShareCapabilities.instance.retain(operation, CloudShareLinkResolution(
+      target: CloudProjectRequestTarget(project.cloudGroupId!, project.cloudProjectId!,
+        const CloudProjectUserSummary(userId: 'owner', username: 'owner', displayName: 'Owner')),
+      reference: null), cleanup.requiredToken!);
+    await removeProjectFromDevice(auth: auth, service: cleanup, project: project);
+    expect(cleanup.receivedToken, cleanup.requiredToken);
+    expect(dir.existsSync(), false);
+    expect(jsonDecode(await store.file.readAsString())['records'], isEmpty);
+  });
+
+  test('Viewer downgrade keeps former Editor audio drafts protected', () async {
+    final dir = await open();
+    final source = await ProjectManager.readProjectJson(dir);
+    final assets = await cloudProjectAssetsFingerprint(dir,
+        includeCompatibility: true, recordBaseline: true);
+    final registry = jsonDecode(await store.file.readAsString()) as Map;
+    final record = ((registry['records'] as Map).values.single as Map)['current'] as Map;
+    record.addAll(<String, dynamic>{'role': 'editor', 'record_version': 2, 'access_role': 'viewer',
+      'access_verified_at': DateTime.now().toUtc().toIso8601String(),
+      'baseline_title': source['name'], 'assets_fingerprint': assets,
+      'assets_fingerprint_scope': 'all_assets_v1'});
+    await store.file.writeAsString(jsonEncode(registry));
+    await File('${dir.path}/audio/tone.wav').writeAsBytes([9, 8, 7]);
+    final project = (await ProjectManager.listProjects()).single;
+    expect((await store.readFor(dir, 'recipient')).hasEditorProvenance, true);
+    for (final verify in [false, true]) {
+      expect(await hasUnsyncedDeviceChanges(project, 'recipient',
+          verifyAssetContents: verify, requireVerifiedAssets: true), true);
+    }
+    final cleanup = _CleanupService();
+    addTearDown(cleanup.close);
+    await expectLater(removeProjectFromDevice(auth: auth, service: cleanup,
+        project: project), throwsStateError);
+    expect(await File('${dir.path}/audio/tone.wav').readAsBytes(), [9, 8, 7]);
+  });
+
   test('lost removal bookkeeping permits one fresh verified cache', () async {
     final dir = await open();
     final oldId = (await store.readFor(dir, 'recipient')).localProjectId;
@@ -555,4 +622,22 @@ void main() {
       expect(gets, 1);
     },
   );
+}
+
+class _CleanupService extends CloudProjectService {
+  int verifications = 0;
+  String? requiredToken, receivedToken;
+  @override
+  Future<CloudProjectAccessItem> resolveInvitation({
+    required CloudDownloadOperation operation, required String groupId,
+    required String projectId, String? shareToken,
+  }) async {
+    operation.check();
+    verifications++;
+    receivedToken = shareToken;
+    if (requiredToken != null && shareToken != requiredToken) {
+      throw const CloudSharingException('ACCESS_DENIED', 'Link required');
+    }
+    return downloadProject({'group_id': groupId, 'project_id': projectId});
+  }
 }

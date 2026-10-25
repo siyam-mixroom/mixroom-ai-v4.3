@@ -12,6 +12,7 @@ import 'package:mixroom/config/llm_config.dart';
 import 'package:mixroom/config/legal_config.dart';
 import 'package:mixroom/helpers/app_user_service.dart';
 import 'package:mixroom/helpers/auth_service.dart';
+import 'package:mixroom/screens/project_storage.dart';
 import 'package:mixroom/helpers/feedback_service.dart';
 import 'package:mixroom/helpers/entitlement_service.dart';
 import 'package:mixroom/helpers/iap_service.dart';
@@ -112,7 +113,8 @@ class AccountScreen extends StatelessWidget {
                             embeddedMode: true,
                             scrollToTopSignal: scrollToTopSignal,
                             onSignOut: () async {
-                              await context.read<AuthService>().signOut();
+                              final auth = context.read<AuthService>();
+                              await auth.signOut();
                             },
                           ),
                         ),
@@ -3655,6 +3657,17 @@ class _AccountSettingsScreenState extends State<_AccountSettingsScreen> {
                         const SizedBox(width: 48),
                       ],
                     ),
+                  ),
+                  const SizedBox(height: 12),
+                  AccountGlassAction(
+                    onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+                      builder: (_) => const ProjectStorageScreen())),
+                    child: Row(children: [
+                      const Icon(Icons.storage_rounded, color: Colors.white, size: 24),
+                      const SizedBox(width: 12),
+                      Expanded(child: Text(L10n.translate(context, 'Storage'), style: kAccountValueStyle)),
+                      const Icon(Icons.chevron_right_rounded, color: Colors.white70),
+                    ]),
                   ),
                   const SizedBox(height: 12),
                   AccountGlassSurface(

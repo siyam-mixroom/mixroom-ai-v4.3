@@ -1,3 +1,4 @@
+import 'package:mixroom/helpers/cloud_project_asset_index.dart';
 import 'package:mixroom/helpers/cloud_project_asset_fingerprint.dart';
 
 import 'dart:async';
@@ -322,7 +323,12 @@ class OwnerCloudPublication {
       p.normalize(directory.absolute.path),
     );
     int? knownCloudRevision;
-    ProjectManager.beginCloudProjectSync(cloudProjectId);
+    var saving = false;
+    void beginSaving() {
+      if (saving) return;
+      saving = true;
+      ProjectManager.beginCloudProjectSync(cloudProjectId);
+    }
     try {
       op.check();
       final isEditor = editor != null || createMember != null && createMember.source.ownerUserId != op.accountId;
@@ -391,6 +397,7 @@ class OwnerCloudPublication {
       final root = journal.parent;
       Map<String, dynamic>? intent;
       if (await journal.exists()) {
+        beginSaving();
         try {
           intent = Map<String, dynamic>.from(
             decodeProjectLibraryMetadata(await journal.readAsString(), await ProjectManager.libraryDirectory()) as Map,
@@ -478,6 +485,7 @@ class OwnerCloudPublication {
           op,
           root,
           onlyIfChanged: onlyIfChanged,
+          onSaving: beginSaving,
           requireCompatibility: requireCompatibility || isEditor,
           editor: editor,
           creation: createOriginal,
@@ -984,7 +992,7 @@ class OwnerCloudPublication {
       releaseBinding();
       release();
       if (ownsOperation) op.dispose();
-      ProjectManager.endCloudProjectSync(cloudProjectId);
+      if (saving) ProjectManager.endCloudProjectSync(cloudProjectId);
     }
   }
 
@@ -1304,6 +1312,7 @@ class OwnerCloudPublication {
     CloudDownloadOperation op,
     Directory root, {
     required bool onlyIfChanged,
+    required void Function() onSaving,
     required bool requireCompatibility,
     SharedCloudCacheRecord? editor,
     bool creation = false,
@@ -1315,6 +1324,7 @@ class OwnerCloudPublication {
     final output = Directory(p.join(root.path, id));
     final snapshot = Directory(p.join(output.path, 'snapshot'));
     Map<String, dynamic>? source;
+    String? snapshotAssets;
     Future<Map<String, dynamic>> readSource() async {
       op.check();
       if (!await File(p.join(dir.path, 'project.json')).exists()) {
@@ -1360,6 +1370,7 @@ class OwnerCloudPublication {
         final fingerprint = ProjectCompatibilityService.cloudChangeFingerprint(
           source!,
         );
+        final assets = await CloudProjectAssetIndex.read(dir);
         if (onlyIfChanged &&
             (editor?.fingerprint ?? source!['cloudChangeFingerprint']) ==
                 fingerprint &&
@@ -1367,79 +1378,22 @@ class OwnerCloudPublication {
                 source!['name'] &&
             (editor?.assetsFingerprint ??
                     source!['cloudPublishedAssetsFingerprint']) ==
-                await _assetsFingerprint(dir)) {
+                await assets.fingerprint(useCache: true)) {
+          await assets.saveBaseline(
+            editor?.assetsFingerprint ??
+                source!['cloudPublishedAssetsFingerprint'] as String,
+          );
           return;
         }
+        onSaving();
         await snapshot.create(recursive: true);
-        var assetBytes = 0, assetCount = 2;
-        final assetPaths = <String>{};
-        for (final folder in [
-          'audio',
-          ProjectCompatibilityService.directoryName,
-        ]) {
-          final from = Directory(p.join(dir.path, folder));
-          if (!await from.exists()) {
-            continue;
-          }
-          await for (final entry in from.list(
-            recursive: true,
-            followLinks: false,
-          )) {
-            op.check();
-            if (entry is Link) {
-              throw const FormatException('Unsupported linked asset');
-            }
-            if (entry is! File) {
-              continue;
-            }
-            final relative = p.relative(entry.path, from: dir.path);
-            assetPaths.add(relative);
-            assetBytes += await entry.length();
-            assetCount++;
-            if (assetBytes > ProjectBundleLimits.extractedBytes ||
-                assetCount > ProjectBundleLimits.entries) {
-              throw const CloudSharingException(
-                'BUNDLE_TOO_LARGE',
-                'The project has too many or oversized assets.',
-              );
-            }
-            final before = await sha256.bind(entry.openRead()).first;
-            final target = File(p.join(snapshot.path, relative));
-            await target.parent.create(recursive: true);
-            await entry.copy(target.path);
-            if (before != await sha256.bind(target.openRead()).first ||
-                before != await sha256.bind(entry.openRead()).first) {
-              throw const CloudSharingException(
-                'LOCAL_WORK_CHANGED',
-                'An audio asset changed while preparing this save. Retry.',
-              );
-            }
-          }
+        if (assets.totalBytes > ProjectBundleLimits.extractedBytes ||
+            assets.paths.length + 2 > ProjectBundleLimits.entries) {
+          throw const CloudSharingException('BUNDLE_TOO_LARGE',
+              'The project has too many or oversized assets.');
         }
-        final latestPaths = <String>{};
-        for (final folder in [
-          'audio',
-          ProjectCompatibilityService.directoryName,
-        ]) {
-          final from = Directory(p.join(dir.path, folder));
-          if (await from.exists()) {
-            await for (final entry in from.list(
-              recursive: true,
-              followLinks: false,
-            )) {
-              if (entry is File) {
-                latestPaths.add(p.relative(entry.path, from: dir.path));
-              }
-            }
-          }
-        }
-        if (latestPaths.length != assetPaths.length ||
-            !latestPaths.containsAll(assetPaths)) {
-          throw const CloudSharingException(
-            'LOCAL_WORK_CHANGED',
-            'Project assets changed while preparing. Retry.',
-          );
-        }
+        snapshotAssets = await assets.copyTo(snapshot, check: op.check);
+        await assets.saveBaseline(snapshotAssets!);
         op.check();
         final latest = await ProjectManager.readProjectJson(dir);
         if (fingerprint !=
@@ -1564,7 +1518,7 @@ class OwnerCloudPublication {
             source!['cloudPublishedName'] is String &&
             source!['cloudPublishedName'] != canonical['name'])
           'rename_project': true,
-        'assets_fingerprint': await _assetsFingerprint(snapshot),
+        'assets_fingerprint': snapshotAssets!,
         'assets_fingerprint_scope': 'all_assets_v1',
         'size_bytes': size,
         'content_md5': digest,
@@ -1592,7 +1546,8 @@ class OwnerCloudPublication {
   }
 
   static Future<String> _assetsFingerprint(Directory directory) =>
-      cloudProjectAssetsFingerprint(directory, includeCompatibility: true);
+      cloudProjectAssetsFingerprint(directory, includeCompatibility: true,
+        useCache: true, recordBaseline: true);
 
   static Future<void> _save(
     File journal,

@@ -199,6 +199,8 @@ class ApiEntitlementsTests(unittest.TestCase):
         payload = decode_json_response(response)
         self.assertTrue(payload["capabilities"]["cloud_projects"])
         self.assertTrue(payload["capabilities"]["team_workspaces"])
+        self.assertEqual(payload["plan_code"], "studio")
+        self.assertTrue(payload["capabilities"]["all_plugins"])
         self.assertEqual(float(payload["limits"]["storage_gb"]), 0.1)
         self.assertEqual(payload["limits"]["shared_storage_gb"], 1024)
         self.assertEqual(payload["workspace_access_summary"]["workspace_count"], 1)

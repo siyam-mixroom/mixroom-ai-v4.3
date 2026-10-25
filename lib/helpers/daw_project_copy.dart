@@ -16,6 +16,8 @@ Future<Directory> saveIndependentDawProjectCopy({
   required int maxProjects,
   required bool useCompatibleAudio,
   Directory? destinationRoot,
+  String? cloudWorkspaceId,
+  String? cloudOrganizationId,
   ProjectCommentsPortableSnapshot? commentsSnapshot,
 }) => ProjectFileOperations.exclusive(source, () async {
   access.requireCurrentSession();
@@ -75,7 +77,9 @@ Future<Directory> saveIndependentDawProjectCopy({
         hasPlugin: (_) => false,
       );
       if (!compatible.usingCompatibleAudio) {
-        throw StateError('This project needs current compatible audio before it can be copied for editing.');
+        throw StateError(
+          'This project needs current compatible audio before it can be copied for editing.',
+        );
       }
       copy = compatible.projectState;
       final tracks = (copy['tracks'] as List? ?? []).whereType<Map>();
@@ -114,6 +118,12 @@ Future<Directory> saveIndependentDawProjectCopy({
       copy[key] = identity[key];
     }
     ProjectManager.stripCloudSyncMetadata(copy);
+    if (cloudWorkspaceId?.isNotEmpty == true) {
+      copy['cloudWorkspaceId'] = cloudWorkspaceId;
+    }
+    if (cloudOrganizationId?.isNotEmpty == true) {
+      copy['cloudOrganizationId'] = cloudOrganizationId;
+    }
     ProjectManager.stripFamilyMetadata(copy);
     copy.remove('bundledDemoAssetPath');
     copy.remove('project_id');

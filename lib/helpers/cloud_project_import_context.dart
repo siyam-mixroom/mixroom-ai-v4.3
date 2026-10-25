@@ -43,6 +43,7 @@ class CloudProjectImportContext {
     json['cloudMemberKind'] = verified.memberKind;
     json['mixKind'] = verified.memberKind;
     json['cloudAccountId'] = verified.accountId;
+    json['libraryAccountId'] = verified.accountId;
     json['cloudDocumentRevision'] = verified.revision;
     json.remove('cloudPublicationId');
     json.remove('cloudPublishedAssetsFingerprint');
@@ -61,7 +62,7 @@ class CloudProjectImportContext {
     await beforeCommit?.call();
     operation.check();
     final preparedAssets = assetsFingerprint ?? await cloudProjectAssetsFingerprint(
-        directory, includeCompatibility: true);
+        directory, includeCompatibility: true, recordBaseline: true);
     if (verified.role == 'owner') document['cloudPublishedAssetsFingerprint'] = preparedAssets;
     await prepareCacheAssets?.call(
       directory,
@@ -94,7 +95,7 @@ class CloudProjectImportContext {
     operation.check();
     if (source is! Map) throw const FormatException('Invalid local project');
     final json = Map<String, dynamic>.from(source);
-    final account = (json['cloudAccountId'] ?? '').toString();
+    final account = (json['libraryAccountId'] ?? json['cloudAccountId'] ?? '').toString();
     final group = (json['cloudGroupId'] ?? '').toString();
     final project = (json['cloudProjectId'] ?? json['cloud_project_id'] ?? '')
         .toString();

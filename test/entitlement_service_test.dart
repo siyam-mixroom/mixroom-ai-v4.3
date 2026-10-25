@@ -4,6 +4,8 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:mixroom/helpers/entitlement_service.dart';
+import 'package:mixroom/helpers/cognito_auth_client.dart';
+import 'package:mixroom/helpers/cloud_project_locations.dart';
 import 'package:mixroom/models/entitlement_models.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -85,6 +87,206 @@ void main() {
       );
       expect(cached, isNotNull);
       expect(cached, contains('Fast Starter Monthly'));
+    });
+
+    test('locations arrive before slow flags, entitlements, billing and projects, then survive restart', () async {
+      final slow = Completer<void>();
+      final api = FakeSubscriptionApi();
+      final requested = <String>[];
+      final service = EntitlementService(
+        httpClient: FakeHttpClient((request) async {
+          final path = request.url.path;
+          requested.add(path.substring(path.indexOf('/v1/')));
+          if (path.endsWith('/organizations/me')) {
+            return http.Response(
+              jsonEncode({
+                'organizations': [
+                  {
+                    'organization_id': 'school',
+                    'name': 'Northside School',
+                    'plan_code': 'education',
+                    'can_write': true,
+                  },
+                ],
+              }),
+              200,
+            );
+          }
+          if (path.endsWith('/workspaces/me')) {
+            return http.Response(
+              jsonEncode({
+                'workspaces': [
+                  {
+                    'workspace_id': 'classroom',
+                    'organization_id': 'school',
+                    'name': 'Classroom',
+                    'can_write': true,
+                  },
+                ],
+              }),
+              200,
+            );
+          }
+          await slow.future;
+          return api.handle(request);
+        }),
+      );
+      final auth = buildSignedInAuthService();
+      service.bindAuth(auth);
+      await flushAsync();
+      expect(service.isLoadingCloudLocations, false);
+      expect(service.isAccountSurfaceLoading, true);
+      expect(service.effectiveWorkspaces.single.workspaceId, 'classroom');
+      expect(cloudProjectLocations(service).last.label, 'Northside School');
+      expect(
+        requested,
+        containsAll([
+          '/v1/feature-flags',
+          '/v1/entitlements/me',
+          '/v1/billing/me',
+          '/v1/cloud-projects/me',
+        ]),
+      );
+      final prefs = await SharedPreferences.getInstance();
+      expect(
+        prefs.getString('mixroom.cloud_locations.v1.user-1'),
+        contains('Northside School'),
+      );
+      // Restart with every network request held; account-scoped locations still appear.
+      final restarted = EntitlementService(
+        httpClient: FakeHttpClient((request) async {
+          await slow.future;
+          return api.handle(request);
+        }),
+      );
+      restarted.bindAuth(auth);
+      await flushAsync();
+      expect(restarted.isLoadingCloudLocations, false);
+      expect(cloudProjectLocations(restarted).last.label, 'Northside School');
+      // Switching accounts cannot display the previous account's cached spaces.
+      auth.debugPrimeSession(
+        user: auth.signedInUser!.copyWith(userId: 'user-2'),
+        tokens: CognitoTokens(
+          accessToken: 'access-2',
+          idToken: 'id-2',
+          refreshToken: 'refresh-2',
+          expiresAtUtc: DateTime.now().toUtc().add(const Duration(hours: 1)),
+        ),
+      );
+      await flushAsync();
+      expect(restarted.effectiveWorkspaces, isEmpty);
+      expect(restarted.isLoadingCloudLocations, true);
+      slow.complete();
+      await flushAsync();
+      service.dispose();
+      restarted.dispose();
+      auth.dispose();
+    });
+
+    test('location retry does not wait for billing or restore an older discovery error', () async {
+      final slow = Completer<void>();
+      final api = FakeSubscriptionApi();
+      var fail = true;
+      final auth = buildSignedInAuthService();
+      final service = EntitlementService(
+        httpClient: FakeHttpClient((request) async {
+          if (request.url.path.endsWith('/organizations/me')) {
+            return http.Response('{"organizations": []}', 200);
+          }
+          if (request.url.path.endsWith('/workspaces/me')) {
+            return fail
+                ? http.Response('unavailable', 503)
+                : http.Response(
+                    '{"workspaces": [{"workspace_id": "studio", "name": "Studio"}]}',
+                    200,
+                  );
+          }
+          await slow.future;
+          return api.handle(request);
+        }),
+      );
+      service.bindAuth(auth);
+      await flushAsync();
+      expect(service.hasCloudLocationError, true);
+      expect(service.isAccountSurfaceLoading, true);
+      fail = false;
+      await service.refreshCloudLocations();
+      expect(service.effectiveWorkspaces.single.workspaceId, 'studio');
+      expect(service.hasCloudLocationError, false);
+      expect(service.isAccountSurfaceLoading, true);
+      slow.complete();
+      await flushAsync();
+      expect(service.hasCloudLocationError, false);
+      service.dispose();
+      auth.dispose();
+    });
+
+    test('late account responses cannot replace a new account or block its discovery', () async {
+      final old = Completer<void>();
+      final auth = buildSignedInAuthService();
+      final api = FakeSubscriptionApi();
+      var account = 'old';
+      final service = EntitlementService(
+        httpClient: FakeHttpClient((request) async {
+          final captured = account;
+          if (captured == 'old') await old.future;
+          if (request.url.path.endsWith('/organizations/me')) {
+            return http.Response(
+              jsonEncode({
+                'organizations': [
+                  {
+                    'organization_id': captured,
+                    'name': captured,
+                    'can_write': true,
+                  },
+                ],
+              }),
+              200,
+            );
+          }
+          if (request.url.path.endsWith('/workspaces/me')) {
+            return http.Response(
+              jsonEncode({
+                'workspaces': [
+                  {
+                    'workspace_id': captured,
+                    'organization_id': captured,
+                    'name': captured,
+                    'can_write': true,
+                  },
+                ],
+              }),
+              200,
+            );
+          }
+          return api.handle(request);
+        }),
+      );
+      service.bindAuth(auth);
+      await flushAsync();
+      expect(service.isLoadingCloudLocations, true);
+      account = 'new';
+      auth.debugPrimeSession(
+        user: auth.signedInUser!.copyWith(userId: 'user-2'),
+        tokens: CognitoTokens(
+          accessToken: 'access-2',
+          idToken: 'id-2',
+          refreshToken: 'refresh-2',
+          expiresAtUtc: DateTime.now().toUtc().add(const Duration(hours: 1)),
+        ),
+      );
+      await flushAsync();
+      expect(service.effectiveWorkspaces.single.workspaceId, 'new');
+      old.complete();
+      await flushAsync();
+      expect(service.effectiveWorkspaces.single.workspaceId, 'new');
+      final prefs = await SharedPreferences.getInstance();
+      expect(
+        prefs.getString('mixroom.cloud_locations.v1.user-2'),
+        isNot(contains('old')),
+      );
+      service.dispose();
+      auth.dispose();
     });
 
     test('refresh loads entitlement from API and caches it', () async {

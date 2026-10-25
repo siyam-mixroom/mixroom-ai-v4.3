@@ -15,9 +15,14 @@ import 'package:mixroom/helpers/desktop_file_ingress_service.dart';
 import 'package:mixroom/helpers/microphone_settings_return.dart';
 import 'package:mixroom/helpers/cloud_open_resolver.dart';
 import 'package:mixroom/helpers/cloud_project_service.dart';
+import 'package:mixroom/helpers/cloud_project_locations.dart';
 import 'package:mixroom/helpers/owner_cloud_publication.dart';
 import 'package:mixroom/helpers/cloud_project_family_preparation.dart';
 import 'package:mixroom/helpers/project_recent_history.dart';
+import 'package:mixroom/helpers/project_library_sync.dart';
+import 'package:mixroom/helpers/editor_cloud_auto_save.dart';
+import 'package:mixroom/helpers/project_device_storage.dart';
+import 'package:mixroom/helpers/project_library_paths.dart';
 import 'package:mixroom/helpers/project_name_confirmation.dart';
 import 'package:mixroom/models/cloud_owner_upload.dart';
 import 'package:uuid/uuid.dart';
@@ -27,9 +32,10 @@ import 'package:mixroom/helpers/cloud_project_operations.dart';
 import 'package:mixroom/widgets/cloud_project_preparation_panel.dart';
 import 'package:mixroom/widgets/cloud_project_share_entry.dart';
 import 'package:mixroom/widgets/cloud_project_notice_dialog.dart';
+import 'package:mixroom/widgets/cloud_project_location_picker.dart';
+import 'package:mixroom/widgets/cloud_project_location_help.dart';
 import 'package:mixroom/helpers/authenticated_cloud_download.dart';
 import 'package:mixroom/helpers/project_comments_cloud_portability.dart';
-import 'package:mixroom/helpers/project_comments_publication_handoff.dart';
 import 'package:mixroom/helpers/project_comments_portability.dart';
 import 'package:mixroom/helpers/cloud_project_cache.dart';
 import 'package:mixroom/helpers/daw_project_access.dart';
@@ -94,6 +100,7 @@ class ProjectsScreen extends StatefulWidget {
     this.scrollToTopSignal = 0,
     this.onUpgradeRequested,
     this.demoOnly = false,
+    this.isActive = true,
     this.hideDemoProjects = false,
     this.cloudProjectService,
     this.showBackground = true,
@@ -103,13 +110,14 @@ class ProjectsScreen extends StatefulWidget {
   final int scrollToTopSignal;
   final VoidCallback? onUpgradeRequested;
   final bool demoOnly;
+  final bool isActive;
   final bool hideDemoProjects;
   final CloudProjectService? cloudProjectService;
   final bool showBackground;
   final bool libraryNavigationEnabled;
 
   @override
-  State<ProjectsScreen> createState() => _ProjectsScreenState();
+  State<ProjectsScreen> createState() => ProjectsScreenState();
 }
 
 const double kActionCardHeight = 72;
@@ -178,6 +186,13 @@ enum _LocalCloudConflictChoice { keepDevice, takeCloud, keepBoth }
 
 enum _FamilyDeleteScope { mix, song }
 
+typedef _LibrarySyncPause = ({
+  Object error,
+  String condition,
+  int? freeBytes,
+  int? freeProjects,
+});
+
 class _LocalCloudStatusPresentation {
   const _LocalCloudStatusPresentation({
     required this.statusLabel,
@@ -214,39 +229,6 @@ class _ProjectListEntry {
   bool get isCloudProject => cloudProject != null;
 }
 
-class _CloudProjectDestination {
-  const _CloudProjectDestination.personal()
-    : workspaceId = '',
-      organizationId = '',
-      label = 'Personal Cloud',
-      localizeLabel = true,
-      subtitle = 'Only you can access this project',
-      icon = Icons.person_rounded,
-      canWrite = true,
-      status = 'active';
-
-  const _CloudProjectDestination.workspace({
-    required this.workspaceId,
-    required this.organizationId,
-    required this.label,
-    this.localizeLabel = false,
-    required this.subtitle,
-    required this.canWrite,
-    required this.status,
-  }) : icon = canWrite ? Icons.groups_2_rounded : Icons.lock_rounded;
-
-  final String workspaceId;
-  final String organizationId;
-  final String label;
-  final bool localizeLabel;
-  final String subtitle;
-  final IconData icon;
-  final bool canWrite;
-  final String status;
-
-  bool get isPersonal => workspaceId.isEmpty;
-  bool get isReadOnly => !canWrite;
-}
 
 class _CloudProjectDeleteBatchResult {
   const _CloudProjectDeleteBatchResult({
@@ -260,7 +242,7 @@ class _CloudProjectDeleteBatchResult {
   final Set<String> localCleanupFailureIds;
 }
 
-class _ProjectsScreenState extends State<ProjectsScreen> {
+class ProjectsScreenState extends State<ProjectsScreen> {
   CloudDownloadOperation? _destinationOperation;
   ProjectInvitationDestination? _destinationOpening;
   ProjectInvitationDestination? _displayedDestination;
@@ -503,7 +485,16 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
   static const Key _deleteConfirmKey = ValueKey('projects_delete_confirm');
   static const Key _deleteThisMixKey = ValueKey('projects_delete_this_mix');
   static const Key _deleteWholeSongKey = ValueKey('projects_delete_whole_song');
+  static String? _cachedAccount;
   static List<ProjectMeta>? _cachedProjects;
+  List<ProjectMeta> _unassignedProjects = [];
+  Timer? _libraryRetryTimer;
+  bool _librarySyncRunning = false;
+  Timer? _librarySyncCooldown;
+  Timer? _projectChangeRefreshTimer;
+  bool _projectChangeRefreshPending = false;
+  final Map<String, _LibrarySyncPause> _librarySyncPauses = {};
+  final Map<String, String> _librarySyncErrors = {};
   static List<BundledDemoProjectAsset>? _cachedBundledDemoProjects;
   List<ProjectMeta> _projects = [];
   final Map<String,String> _recipientDisplayRoles = {};
@@ -516,8 +507,12 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
   CloudProjectStorageSummary? _cloudStorage;
   bool _loading = true;
   bool _cloudLoading = false;
-  CloudSyncMode _cloudSyncMode = CloudSyncMode.auto;
+  bool _cloudSnapshotLoaded = false;
+  Timer? _cloudRefreshCooldown;
+  static const _cloudRefreshInterval = Duration(minutes: 2);
+  bool _libraryPreferencesLoaded = false;
   String _selectedCloudWorkspaceId = '';
+  String _projectLocationFilter = CloudProjectLocation.allWorkspaceId;
   bool _filePickerInFlight = false;
   final _verifiedCloudOperations = <CloudDownloadOperation>{};
   late final CloudProjectService _cloudProjectService;
@@ -540,9 +535,8 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
   String? _libraryTabsLayout;
   late final Map<_ProjectLibraryTab, ScrollController>
   _libraryScrollControllers;
-  final GlobalKey<TooltipState> _cloudSyncTooltipKey =
-      GlobalKey<TooltipState>();
   _ProjectSortMode _sortMode = _ProjectSortMode.recent;
+  final _projectRowOrder = <String, int>{};
   _ProjectLibraryTab _libraryTab = _ProjectLibraryTab.yourProjects;
   _ProjectLibraryTab _browseSource = _ProjectLibraryTab.yourProjects;
   List<RecentProjectReference> _recentProjects = [];
@@ -567,10 +561,12 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
   String? _selectionAccountUserId;
   AuthService? _sharingAuth;
   int? _sharingGeneration;
+  String? _sharingAccount;
   CloudDownloadOperation? _sharedListOperation;
   List<CloudProjectAccessItem> _sharedProjects = [];
   final _sharedGroups = <String, CloudProjectGroupDescriptor>{};
   final _ownedGroups = <String, CloudProjectGroupDescriptor>{};
+  bool _ownedGroupsLoaded = false;
   final _expandedCloudGroups = <String>{};
   final _cloudGroupMembers = <String, List<CloudProjectAccessItem>>{};
   final _cloudGroupMemberCursors = <String, String?>{};
@@ -624,7 +620,8 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
   void _handleSharingAuthChanged() {
     final auth = _sharingAuth;
     if (auth == null) return;
-    if (auth.sessionGeneration == _sharingGeneration) {
+    if (auth.sessionGeneration == _sharingGeneration &&
+        auth.signedInUser?.userId == _sharingAccount) {
       if (!auth.isBusy && auth.isSignedIn &&
           ProjectInvitationDestinations.instance.pending != null) {
         _handleProjectDestination();
@@ -632,6 +629,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
       return;
     }
     _sharingGeneration = auth.sessionGeneration;
+    _sharingAccount = auth.signedInUser?.userId;
     _clearCloudProjectState();
     // Old requests may still finish, but cannot own the new session's refresh.
     _cloudRefreshInFlight = null;
@@ -660,7 +658,26 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     _sharedLoading = _sharedLoaded = false;
     _invitationAttempts.clear();
     _removalAttempts.clear();
-    _recentProjects = _recentProjects.where((row) => !row.isCloud || row.accountId == auth.signedInUser?.userId).toList();
+    _projects = [];
+    _projectRowOrder.clear();
+    _cachedProjects = null;
+    _cachedBundledDemoProjects = null;
+    _recentProjects = [];
+    _unassignedProjects = [];
+    _librarySyncErrors.clear();
+    _librarySyncCooldown?.cancel();
+    _librarySyncCooldown = null;
+    _librarySyncPauses.clear();
+    _projectChangeRefreshTimer?.cancel();
+    _projectChangeRefreshPending = false;
+    _settlingCloudProjectSyncs.clear();
+    _libraryPreferencesLoaded = false;
+    _selectedCloudWorkspaceId = '';
+    _projectLocationFilter = CloudProjectLocation.allWorkspaceId;
+    unawaited(_loadCloudPreferences());
+    _selectedProjectPaths.clear();
+    _selectedBundledDemoAssetPaths.clear();
+    _selectedCloudProjectIds.clear();
     _recentLoaded = false;
     if (mounted) setState(() {});
     if (_libraryTab == _ProjectLibraryTab.sharedWithMe) {
@@ -688,6 +705,120 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
       if(mounted && auth.sessionGeneration==generation) { setState(() {
         _recentProjects=[];_recentLoaded=true;_recentError='Recent history is unavailable. Your projects are available in Browse.';
       }); }
+    }
+  }
+
+  Future<void> _associateLegacyProjects(
+    AuthService auth,
+    int generation,
+  ) async {
+    if (!ProjectManager.accountLibraryEnabled || _unassignedProjects.isEmpty)
+      return;
+    final account = auth.signedInUser?.userId;
+    void check() {
+      if (!mounted ||
+          auth.sessionGeneration != generation ||
+          auth.signedInUser?.userId != account) {
+        throw const CloudDownloadException('CANCELLED', 'Account changed.');
+      }
+    }
+
+    var changed = false;
+    for (final project in _unassignedProjects) {
+      if (project.cloudProjectId == null) continue;
+      if (!_cloudProjects.any(
+        (cloud) =>
+            cloud.ownerUserId == account &&
+            cloud.projectId == project.cloudProjectId,
+      ))
+        continue;
+      await ProjectManager.mergeCloudPublication(project.dir, (source) {
+        if ((source['libraryAccountId'] ?? source['cloudAccountId'] ?? '')
+            .toString()
+            .isEmpty) {
+          source['libraryAccountId'] = account;
+        }
+      }, requireWrite: check);
+      changed = true;
+    }
+    if (changed) {
+      final projects = await ProjectManager.listProjects();
+      final unassigned = await ProjectManager.listProjects(
+        includeUnassigned: true,
+      );
+      check();
+      _projects = projects;
+      _unassignedProjects = unassigned;
+    }
+  }
+
+  Future<void> _resumePendingLibrarySync({bool retryOnly = false}) async {
+    if (!_finalNavigationEnabled ||
+        (!widget.isActive && !retryOnly) ||
+        !ProjectManager.accountLibraryEnabled ||
+        widget.demoOnly ||
+        _librarySyncRunning ||
+        (_librarySyncCooldown?.isActive ?? false) ||
+        !_libraryPreferencesLoaded ||
+        _cloudError != null ||
+        !mounted ||
+        ModalRoute.of(context)?.isCurrent != true)
+      return;
+    final auth = context.read<AuthService>();
+    final entitlement = context.read<EntitlementService>();
+    if (!auth.isSignedIn ||
+        !entitlement.areCloudProjectsEnabled ||
+        !entitlement.canUseCapability(SubscriptionCapability.cloudProjects))
+      return;
+    final generation = auth.sessionGeneration;
+    if (retryOnly &&
+        !_projects.any((project) =>
+            _librarySyncErrors[project.dir.path] == 'Sync failed · Retry' &&
+            _librarySyncCanResume(project))) {
+      return;
+    }
+    _librarySyncRunning = true;
+    try {
+      for (final project in List<ProjectMeta>.of(_projects)) {
+        if (!mounted ||
+            (!widget.isActive && !retryOnly) ||
+            auth.sessionGeneration != generation ||
+            ModalRoute.of(context)?.isCurrent != true)
+          return;
+        if (retryOnly &&
+            _librarySyncErrors[project.dir.path] != 'Sync failed · Retry') {
+          continue;
+        }
+        if (!_librarySyncCanResume(project) ||
+            SharedCloudCachePaths.isManaged(project.dir) ||
+            (projectIsFrozenMix(project) &&
+                (project.cloudGroupId ?? '').isEmpty) ||
+            _localCloudSyncInFlight(project, _cloudProjectForLocal(project)))
+          continue;
+        try {
+          if (!_librarySyncErrors.containsKey(project.dir.path) &&
+              !await hasUnsyncedDeviceChanges(project, auth.signedInUser!.userId,
+                  verifyAssetContents: false))
+            continue;
+          await _syncSavedProject(project);
+        } catch (_) {
+          if (mounted && auth.sessionGeneration == generation) {
+            setState(() => _librarySyncErrors[project.dir.path] = 'Sync failed · Retry');
+          }
+        }
+      }
+    } finally {
+      _librarySyncRunning = false;
+      if (mounted && auth.sessionGeneration == generation) {
+        _librarySyncCooldown?.cancel();
+        // Retry saved work independently of cloud listing and the visible tab.
+        // Start the delay after the attempt, including slow bundle uploads.
+        _librarySyncCooldown = Timer(const Duration(minutes: 2), () {
+          if (mounted) unawaited(_resumePendingLibrarySync(retryOnly: true));
+        });
+        if (_projectChangeRefreshPending) _scheduleProjectChangeRefresh();
+        setState(() {});
+      }
     }
   }
 
@@ -871,7 +1002,11 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     auth.addListener(checkSession);
     try {
       operation.check();
+      final location = await chooseCreationLocation();
+      if (location == null) return;
+      operation.check();
       final copy = await saveIndependentDawProjectCopy(source: project.dir, access: access,
+        cloudWorkspaceId: location.workspaceId, cloudOrganizationId: location.organizationId,
         maxProjects: _localProjectLimit(), useCompatibleAudio: false,
         commentsSnapshot: await _portableCommentsSnapshot(project.dir, operation, access: access));
       operation.check();
@@ -892,8 +1027,8 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     final generation = auth.sessionGeneration;
     final account = auth.signedInUser?.userId;
     final choice = await showDialog<String>(context: context, builder: (context) => CloudProjectNoticeDialog(
-      title:  Text(L10n.translate(context, "A newer cloud version exists")),
-      content:  Text(L10n.translate(context, "Your local work is kept. Open the latest version to compare, or save an independent copy.")),
+      title:  Text(L10n.translate(context, "Project versions differ")),
+      content:  Text(L10n.translate(context, "This project changed on this device and in the cloud. Your device copy is saved. Open the cloud version, or save your changes as a separate project.")),
       actions: [AccountGlassAction(onPressed: () => Navigator.pop(context), child:  Text(L10n.translate(context, "Cancel"))),
         AccountGlassAction(onPressed: () => Navigator.pop(context, 'copy'), child:  Text(L10n.translate(context, "Save a copy"))),
         AccountGlassAction(primary: true, onPressed: () => Navigator.pop(context, 'latest'), child:  Text(L10n.translate(context, "Open latest")))]));
@@ -987,6 +1122,10 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     _cloudStorage = null;
     _cloudError = null;
     _cloudLoading = false;
+    _cloudSnapshotLoaded = false;
+    _ownedGroupsLoaded = false;
+    _cloudRefreshCooldown?.cancel();
+    _cloudRefreshCooldown = null;
   }
 
   @override
@@ -1027,17 +1166,29 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     );
     final cachedProjects = _cachedProjects;
     final cachedBundledDemoProjects = _cachedBundledDemoProjects;
-    if (cachedProjects != null && cachedBundledDemoProjects != null) {
+    if (_cachedAccount == context.read<AuthService>().signedInUser?.userId &&
+        cachedProjects != null && cachedBundledDemoProjects != null) {
       _projects = List<ProjectMeta>.from(cachedProjects);
       _bundledDemoProjects = List<BundledDemoProjectAsset>.from(
         cachedBundledDemoProjects,
       );
       _loading = false;
-      unawaited(_refresh(showBlockingLoader: false));
+      unawaited(_refresh(includeCloud: _finalNavigationEnabled, showBlockingLoader: false));
     } else {
-      _refresh();
+      _refresh(includeCloud: _finalNavigationEnabled);
     }
     unawaited(_loadCloudPreferences());
+    if (_finalNavigationEnabled && ProjectManager.accountLibraryEnabled) {
+      _libraryRetryTimer = Timer.periodic(_cloudRefreshInterval, (_) {
+        if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+          if (widget.isActive) {
+            unawaited(_refreshCloudProjectsForUi());
+          } else {
+            unawaited(_resumePendingLibrarySync(retryOnly: true));
+          }
+        }
+      });
+    }
 
     // Cold start
     WidgetsBinding.instance.addPostFrameCallback((_) async {
@@ -1081,7 +1232,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
       if (!allowOpening || path == null || !mounted || anotherOpenPending()) {
         return;
       }
-      final directory = Directory(path);
+      final directory = Directory(relocateIosLibraryPath(path, await ProjectManager.libraryDirectory()));
       if (!await directory.exists()) return;
       await _refresh(showBlockingLoader: false);
       if (!mounted || auth.sessionGeneration != generation ||
@@ -1104,6 +1255,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
       _sharingAuth?.removeListener(_handleSharingAuthChanged);
       _sharingAuth = sharingAuth;
       _sharingGeneration = sharingAuth.sessionGeneration;
+      _sharingAccount = sharingAuth.signedInUser?.userId;
       sharingAuth.addListener(_handleSharingAuthChanged);
     }
     final userId =
@@ -1121,25 +1273,34 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
   @override
   void didUpdateWidget(covariant ProjectsScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.scrollToTopSignal != widget.scrollToTopSignal) {
+    if (widget.isActive && oldWidget.scrollToTopSignal != widget.scrollToTopSignal) {
       _scrollCurrentLibraryTabToTop();
+    }
+    if (!widget.isActive) {
+      _projectChangeRefreshTimer?.cancel();
+    } else if (!oldWidget.isActive) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !widget.isActive) return;
+        if (_projectChangeRefreshPending) {
+          _scheduleProjectChangeRefresh();
+        } else {
+          unawaited(_refreshCloudProjectsForUi());
+        }
+      });
     }
   }
 
   Future<void> _loadCloudPreferences() async {
-    final mode = await CloudSyncPreferences.loadMode();
+    final auth = context.read<AuthService>();
+    final account = auth.signedInUser?.userId;
+    final generation = auth.sessionGeneration;
     final workspaceId = await CloudSyncPreferences.loadDefaultWorkspaceId();
-    if (!mounted) return;
+    if (!mounted || auth.sessionGeneration != generation || auth.signedInUser?.userId != account) return;
     setState(() {
-      _cloudSyncMode = mode;
+      _libraryPreferencesLoaded = true;
       _selectedCloudWorkspaceId = workspaceId;
     });
-  }
-
-  Future<void> _setCloudSyncMode(CloudSyncMode mode) async {
-    if (_cloudSyncMode == mode) return;
-    setState(() => _cloudSyncMode = mode);
-    await CloudSyncPreferences.saveMode(mode);
+    if (!_loading) unawaited(_resumePendingLibrarySync());
   }
 
   Future<void> _setSelectedCloudWorkspace(String workspaceId) async {
@@ -1156,6 +1317,10 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
       _handleProjectDestination,
     );
     _destinationOperation?.cancel();
+    _libraryRetryTimer?.cancel();
+    _cloudRefreshCooldown?.cancel();
+    _librarySyncCooldown?.cancel();
+    _projectChangeRefreshTimer?.cancel();
     _sharingAuth?.removeListener(_handleSharingAuthChanged);
     _sharedListOperation?.cancel();
     _ownedGroupOperation?.cancel();
@@ -1204,7 +1369,20 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
 
   void _handleProjectLibraryChanged() {
     if (!mounted) return;
-    unawaited(_refresh());
+    _scheduleProjectChangeRefresh();
+  }
+
+  void _scheduleProjectChangeRefresh() {
+    _projectChangeRefreshPending = true;
+    if (!widget.isActive) return;
+    if (_librarySyncRunning || ProjectManager.cloudProjectSyncInFlight.value.isNotEmpty) return;
+    _projectChangeRefreshTimer?.cancel();
+    _projectChangeRefreshTimer = Timer(const Duration(milliseconds: 200), () {
+      if (!mounted || !widget.isActive) return;
+      if (_librarySyncRunning || ProjectManager.cloudProjectSyncInFlight.value.isNotEmpty) return;
+      _projectChangeRefreshPending = false;
+      unawaited(_finishSettlingCloudProjectSyncs(Set.of(_settlingCloudProjectSyncs)));
+    });
   }
 
   void _handleCloudProjectSyncActivityChanged() {
@@ -1218,7 +1396,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     _settlingCloudProjectSyncs.addAll(completed);
     setState(() => _selectedCloudProjectIds.removeAll(started));
     if (completed.isNotEmpty) {
-      unawaited(_finishSettlingCloudProjectSyncs(completed));
+      _scheduleProjectChangeRefresh();
     }
   }
 
@@ -1311,7 +1489,14 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
           _showLibrarySnackBar(context, 'Shared device recovery needs attention. Its files are kept.', tone: AppPopupTone.warning);
         }
       }
-      _projects = await ProjectManager.listProjects();
+      final projects = await ProjectManager.listProjects();
+      if (!mounted || displayAuth.sessionGeneration != displayGeneration ||
+          (displayAuth.signedInUser?.userId ?? '') != displayAccount) return;
+      _projects = projects;
+      final unassigned = ProjectManager.accountLibraryEnabled
+          ? await ProjectManager.listProjects(includeUnassigned: true) : <ProjectMeta>[];
+      if (!mounted || displayAuth.sessionGeneration != displayGeneration) return;
+      _unassignedProjects = unassigned;
       final displayRoles = <String,String>{};
       final verifiedFamilies = <String,String>{};
       final ownerNames = <String,String>{};
@@ -1325,7 +1510,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
             displayRoles[project.dir.path] = record.currentRole;
             verifiedFamilies[project.dir.path] = 'cloud:${record.verified.accountId}:${record.verified.groupId}';
             ownerNames[project.dir.path] = record.ownerDisplayName;
-            if (record.isEditor) saveStates[project.dir.path] = await record.hasLocalChanges() ? 'Saved on this device' : 'Up to date in cloud';
+            if (record.isEditor) saveStates[project.dir.path] = await record.hasLocalChanges(verifyAssetContents: false) ? 'Saved on this device' : 'Up to date in cloud';
           }
           catch (error) {
             if (error is CloudDownloadException && error.code == 'CANCELLED') rethrow;
@@ -1373,6 +1558,9 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                 !dismissedDemoAssetPaths.contains(demo.assetPath),
           )
           .toList(growable: false);
+      if (!mounted || displayAuth.sessionGeneration != displayGeneration ||
+          (displayAuth.signedInUser?.userId ?? '') != displayAccount) return;
+      _cachedAccount = displayAccount;
       _cachedProjects = List<ProjectMeta>.from(_projects);
       _cachedBundledDemoProjects = List<BundledDemoProjectAsset>.from(
         _bundledDemoProjects,
@@ -1389,7 +1577,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
       // Render device history before an optional network refresh. Cloud
       // availability must not keep already-enumerated local projects hidden.
       await _refreshRecent();
-      if (!_cloudProjectsFeatureEnabled) {
+      if (!_cloudProjectsFeatureEnabled || widget.demoOnly) {
         _clearCloudProjectState();
         if (_activeSourceTab == _ProjectLibraryTab.cloudProjects) {
           if(_finalNavigationEnabled) { _setBrowseSource(_ProjectLibraryTab.yourProjects); }
@@ -1409,18 +1597,23 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
           _activeSourceTab == _ProjectLibraryTab.cloudProjects ||
           hasCloudLinkedLocalProjects ||
           (signedIn && _projects.isNotEmpty && _cloudProjects.isEmpty)) {
-        await _refreshCloudProjectsSilently();
+        await _refreshCloudProjectsSilently(showLoading: !_cloudSnapshotLoaded);
+        if (_finalNavigationEnabled && _sharingEntryEnabled) await _refreshOwnedGroups();
       }
       if (!mounted || displayAuth.sessionGeneration != displayGeneration ||
           (displayAuth.signedInUser?.userId ?? '') != displayAccount) {
         return;
       }
       await _persistCloudLinksForLocalMatches();
+      await _associateLegacyProjects(displayAuth, displayGeneration);
       await _refreshRecent();
+      unawaited(_resumePendingLibrarySync());
       if (mounted) {
         setState(() {});
       }
     } catch (e) {
+      if (!mounted || displayAuth.sessionGeneration != displayGeneration ||
+          (displayAuth.signedInUser?.userId ?? '') != displayAccount) return;
       _projects = <ProjectMeta>[];
       _bundledDemoProjects = <BundledDemoProjectAsset>[];
       _replaceCloudProjects(const <CloudProjectAccessItem>[]);
@@ -1437,10 +1630,13 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
       _clearCloudProjectState();
       return;
     }
+    // Entitlement data bootstraps the list; it must not replace a live snapshot.
+    if (_cloudSnapshotLoaded) return;
     final snapshot = context.read<EntitlementService>().cloudProjectsAccess;
     if (snapshot == null) return;
     _replaceCloudProjects(snapshot.cloudProjects);
     _cloudStorage = snapshot.storage;
+    _cloudSnapshotLoaded = true;
     _cloudError = null;
   }
 
@@ -1476,6 +1672,9 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
       if (!current()) return;
       _replaceCloudProjects(snapshot.cloudProjects);
       _cloudStorage = snapshot.storage;
+      _cloudSnapshotLoaded = true;
+      _cloudRefreshCooldown?.cancel();
+      _cloudRefreshCooldown = Timer(_cloudRefreshInterval, () {});
       _cloudError = null;
     } catch (e) {
       if (current()) _cloudError = _cleanCloudError(e);
@@ -1556,6 +1755,12 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     }
     final recoveryAuth=context.read<AuthService>();
     final recoveryAccount=recoveryAuth.signedInUser?.userId,recoveryGeneration=recoveryAuth.sessionGeneration;
+    if (ProjectManager.accountLibraryEnabled) {
+      final source = await ProjectManager.readProjectJson(dir);
+      if (!mounted || recoveryAuth.sessionGeneration != recoveryGeneration ||
+          recoveryAccount == null || recoveryAccount.isEmpty ||
+          (source['libraryAccountId'] ?? source['cloudAccountId']) != recoveryAccount) return;
+    }
     if(recoveryAuth.isSignedIn && await OwnerCloudPublication.hasCreationIntentFor(dir)) {
       if(!mounted || recoveryAuth.sessionGeneration!=recoveryGeneration || recoveryAuth.signedInUser?.userId!=recoveryAccount) return;
       final json=await ProjectManager.readProjectJson(dir);
@@ -2659,6 +2864,8 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
         }
       }
       operation.check();
+      // The write is complete. Library history must not keep the cloud identity locked.
+      release();
       await _refresh(showBlockingLoader: false);
       operation.check();
       _cloudGroupMemberOperations.remove(cloud.groupId)?.cancel();
@@ -2761,8 +2968,9 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
   List<ProjectFamilyGroup> _visibleProjectGroups() {
     final query = _searchController.text.trim();
     final filtered = groupProjectsByFamily(_projects.where((project) =>
+        (_finalNavigationEnabled ? !SharedCloudCachePaths.isManaged(project.dir) :
         !SharedCloudCachePaths.isManaged(project.dir) ||
-        SharedCloudCachePaths.belongsToAccount(project.dir, _signedInUserId)).toList(), verifiedCloudGroups: _verifiedRecipientFamilies)
+        SharedCloudCachePaths.belongsToAccount(project.dir, _signedInUserId))).toList(), verifiedCloudGroups: _verifiedRecipientFamilies)
         .where((group) => group.matchesQuery(query))
         .toList();
     switch (_sortMode) {
@@ -2908,89 +3116,19 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     return null;
   }
 
-  List<_CloudProjectDestination> _availableCloudDestinations(
-    EntitlementService entitlement,
-  ) {
-    final organizationsById = {
-      for (final org in entitlement.effectiveOrganizations)
-        org.organizationId: org,
-    };
-    final seenWorkspaceIds = <String>{''};
-    final destinations = <_CloudProjectDestination>[
-      const _CloudProjectDestination.personal(),
-    ];
-    for (final workspace in entitlement.effectiveWorkspaces) {
-      final workspaceId = workspace.workspaceId.trim();
-      if (workspaceId.isEmpty || !seenWorkspaceIds.add(workspaceId)) continue;
-      final organization = organizationsById[workspace.organizationId];
-      final orgName = (organization?.name ?? '').trim();
-      final planLabel = (organization?.planLabel ?? '').trim();
-      final canWrite = workspace.canWrite && (organization?.canWrite ?? true);
-      final label = orgName.isNotEmpty ? orgName : workspace.name;
-      final usesFallbackLabel = label.isEmpty;
-      destinations.add(
-        _CloudProjectDestination.workspace(
-          workspaceId: workspaceId,
-          organizationId: workspace.organizationId,
-          label: usesFallbackLabel ? 'Shared Cloud' : label,
-          localizeLabel: usesFallbackLabel,
-          subtitle: canWrite
-              ? (planLabel.isEmpty ? 'Shared cloud project space' : planLabel)
-              : 'Read-only cloud storage',
-          canWrite: canWrite,
-          status: workspace.status.trim().isNotEmpty
-              ? workspace.status.trim().toLowerCase()
-              : (organization?.status ?? 'active').trim().toLowerCase(),
-        ),
-      );
-    }
-    final storage = _cloudStorage;
-    if (storage != null) {
-      for (final location in storage.locations) {
-        final workspaceId = location.workspaceId.trim();
-        if (workspaceId.isEmpty || !seenWorkspaceIds.add(workspaceId)) continue;
-        final planLabel = defaultPlanLabelForCode(location.planCode);
-        final usesFallbackLabel = location.label.trim().isEmpty;
-        destinations.add(
-          _CloudProjectDestination.workspace(
-            workspaceId: workspaceId,
-            organizationId: location.organizationId,
-            label: usesFallbackLabel ? 'Shared Cloud' : location.label.trim(),
-            localizeLabel: usesFallbackLabel,
-            subtitle: location.canWrite
-                ? (planLabel.isEmpty ? 'Shared cloud project space' : planLabel)
-                : 'Read-only cloud storage',
-            canWrite: location.canWrite,
-            status: _cloudStorageLocationStatus(location),
-          ),
-        );
-      }
-    }
-    return destinations;
-  }
+  List<CloudProjectLocation> _availableCloudDestinations(EntitlementService entitlement) =>
+      cloudProjectLocations(entitlement, storage: _cloudStorage);
 
-  String _cloudStorageLocationStatus(CloudProjectStorageLocation location) {
-    for (final status in <String>[
-      location.workspaceStatus,
-      location.organizationStatus,
-      location.status,
-    ]) {
-      final normalized = status.trim().toLowerCase();
-      if (normalized.isNotEmpty) return normalized;
-    }
-    return 'active';
-  }
-
-  _CloudProjectDestination _destinationForCloudProject(
+  CloudProjectLocation _destinationForCloudProject(
     CloudProjectAccessItem cloud,
     EntitlementService entitlement,
   ) {
     final workspaceId = cloud.workspaceId.trim();
-    if (workspaceId.isEmpty) return const _CloudProjectDestination.personal();
+    if (workspaceId.isEmpty) return const CloudProjectLocation.personal();
     for (final destination in _availableCloudDestinations(entitlement)) {
       if (destination.workspaceId == workspaceId) return destination;
     }
-    return _CloudProjectDestination.workspace(
+    return CloudProjectLocation.workspace(
       workspaceId: workspaceId,
       organizationId: cloud.organizationId,
       label: 'Shared Cloud',
@@ -3001,7 +3139,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     );
   }
 
-  _CloudProjectDestination _selectedCloudDestination(
+  CloudProjectLocation _selectedCloudDestination(
     EntitlementService entitlement,
   ) {
     final destinations = _availableCloudDestinations(entitlement);
@@ -3013,7 +3151,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     return destinations.first;
   }
 
-  String _localizedCloudDestinationLabel(_CloudProjectDestination destination) {
+  String _localizedCloudDestinationLabel(CloudProjectLocation destination) {
     if (destination.localizeLabel) {
       return L10n.translate(context, destination.label);
     }
@@ -3022,263 +3160,150 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
 
   bool _cloudProjectIsInDestination(
     CloudProjectAccessItem project,
-    _CloudProjectDestination destination,
+    CloudProjectLocation destination,
   ) {
     return project.workspaceId.trim() == destination.workspaceId;
   }
 
-  Future<_CloudProjectDestination?> _resolveCloudSyncDestination({
-    required ProjectMeta meta,
-    required EntitlementService entitlement,
-    required bool promptForNewProject,
-  }) async {
-    final existing = _cloudProjectForLocal(meta);
-    if (existing != null && !promptForNewProject) {
-      return _destinationForCloudProject(existing, entitlement);
-    }
-    final destinations = _availableCloudDestinations(entitlement);
-    final writableDestinations = destinations
-        .where((destination) => destination.canWrite)
-        .toList(growable: false);
-    if (destinations.length <= 1) {
-      return existing == null
-          ? destinations.first
-          : _destinationForCloudProject(existing, entitlement);
-    }
-    if (!promptForNewProject) {
-      for (final destination in destinations) {
-        if (destination.workspaceId == _selectedCloudWorkspaceId &&
-            destination.canWrite) {
-          return destination;
-        }
-      }
-      return writableDestinations.isNotEmpty
-          ? writableDestinations.first
-          : destinations.first;
-    }
-    if (!mounted) return null;
-    final selected = await showModalBottomSheet<_CloudProjectDestination>(
-      context: context,
-      backgroundColor: Colors.transparent,
-      barrierColor: Colors.black.withValues(alpha: 0.58),
-      isScrollControlled: true,
-      builder: (context) {
-        return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                maxHeight: MediaQuery.sizeOf(context).height * 0.85,
-              ),
-              child: SingleChildScrollView(
-                child: MixroomFeedbackSurface(
-                  radius: 24,
-                  color: kMixroomFeedbackTint,
-                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Text(
-                        L10n.translate(
-                          context,
-                          existing == null
-                              ? 'Save project to'
-                              : 'Sync project to',
-                        ),
-                        style: const TextStyle(
-                          fontFamily: 'Pretendard',
-                          color: Colors.white,
-                          fontSize: 18,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      for (final destination in destinations)
-                        ListTile(
-                          enabled: destination.canWrite,
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 4,
-                          ),
-                          leading: Icon(
-                            destination.icon,
-                            color: destination.canWrite
-                                ? const Color(0xFFA4C2FF)
-                                : Colors.white.withValues(alpha: 0.48),
-                          ),
-                          title: Text(
-                            _localizedCloudDestinationLabel(destination),
-                            style: TextStyle(
-                              fontFamily: 'Pretendard',
-                              fontSize: 14,
-                              color: destination.canWrite
-                                  ? Colors.white
-                                  : Colors.white.withValues(alpha: 0.58),
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          subtitle: Text(
-                            L10n.translate(
-                              context,
-                              _destinationSubtitle(
-                                destination: destination,
-                                existing: existing,
-                                entitlement: entitlement,
-                              ),
-                            ),
-                            style: kMixroomFeedbackBodyStyle,
-                          ),
-                          onTap: destination.canWrite
-                              ? () => Navigator.of(context).pop(destination)
-                              : null,
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-        );
-      },
-    );
-    if (selected != null) {
-      await _setSelectedCloudWorkspace(selected.workspaceId);
-    }
-    return selected;
-  }
-
   Future<void> _showCloudLocationSelector(
-    List<_CloudProjectDestination> destinations, {
+    List<CloudProjectLocation> destinations, {
     required GlobalKey anchorKey,
+    bool forLibrary = false,
   }) async {
     if (!mounted) return;
     final entitlement = context.read<EntitlementService>();
-    final selectedDestination = _selectedCloudDestination(entitlement);
-    final selected = await _showAnchoredShellMenu<_CloudProjectDestination>(
+    final options = [if (forLibrary) const CloudProjectLocation.all(), ...destinations];
+    final selectedDestination = forLibrary
+        ? options.firstWhere((item) => item.workspaceId == _projectLocationFilter,
+            orElse: () => const CloudProjectLocation.all())
+        : _selectedCloudDestination(entitlement);
+    final selected = await _showAnchoredShellMenu<CloudProjectLocation>(
       anchorKey: anchorKey,
       width: 280,
-      estimatedHeight: 58.0 + destinations.length * 58.0,
-      child: Material(
-        color: Colors.transparent,
-        child: MixroomShellSurface(
-          radius: 22,
-          strong: true,
-          liquidGlass: true,
-          color: _kProjectLibraryMenuGlassTint,
-          padding: const EdgeInsets.fromLTRB(12, 12, 12, 10),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(4, 2, 4, 8),
-                child: Text(
-                  L10n.translate(context, 'Cloud Location'),
-                  style: const TextStyle(
-                    fontFamily: 'Pretendard',
-                    color: Colors.white,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ),
-              for (final destination in destinations) ...[
-                Material(
-                  color: Colors.transparent,
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(14),
-                    onTap: () => Navigator.of(context).pop(destination),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 9,
-                      ),
-                      decoration: BoxDecoration(
-                        color:
-                            destination.workspaceId ==
-                                selectedDestination.workspaceId
-                            ? const Color(0xFFA4C2FF).withValues(alpha: 0.16)
-                            : Colors.transparent,
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(
-                            destination.icon,
-                            color: const Color(0xFFA4C2FF),
-                            size: 18,
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  _localizedCloudDestinationLabel(destination),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontFamily: 'Pretendard',
-                                    color: Color(0xFFF4F4F4),
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  L10n.translate(context, destination.subtitle),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontFamily: 'Pretendard',
-                                    color: Colors.white.withValues(alpha: 0.62),
-                                    fontSize: 11,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          if (destination.workspaceId ==
-                              selectedDestination.workspaceId)
-                            const Icon(
-                              Icons.check_rounded,
-                              color: Colors.white,
-                              size: 18,
-                            ),
-                        ],
-                      ),
+      estimatedHeight: 100.0 +
+          math.max(options.length,
+              entitlement.isLoadingCloudLocations ? 5 : options.length) * 58.0,
+      child: Consumer<EntitlementService>(builder: (context, service, _) {
+        final options = [
+          if (forLibrary) const CloudProjectLocation.all(),
+          ..._availableCloudDestinations(service),
+        ];
+        return Material(
+          color: Colors.transparent,
+          child: MixroomShellSurface(
+            radius: 22,
+            strong: true,
+            liquidGlass: true,
+            color: _kProjectLibraryMenuGlassTint,
+            padding: const EdgeInsets.fromLTRB(12, 12, 12, 10),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(4, 2, 4, 8),
+                  child: Text(
+                    L10n.translate(context, forLibrary ? 'Location' : 'Cloud Location'),
+                    style: const TextStyle(
+                      fontFamily: 'Pretendard',
+                      color: Colors.white,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800,
                     ),
                   ),
                 ),
-                if (destination != destinations.last) const SizedBox(height: 4),
+                for (final destination in options) ...[
+                  Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      key: ValueKey('project_location_${destination.workspaceId}'),
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: () => Navigator.of(context).pop(destination),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 9,
+                        ),
+                        decoration: BoxDecoration(
+                          color:
+                              destination.workspaceId ==
+                                  selectedDestination.workspaceId
+                              ? const Color(0xFFA4C2FF).withValues(alpha: 0.16)
+                              : Colors.transparent,
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              destination.icon,
+                              color: const Color(0xFFA4C2FF),
+                              size: 18,
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    _localizedCloudDestinationLabel(destination),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontFamily: 'Pretendard',
+                                      color: Color(0xFFF4F4F4),
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  if (destination.subtitle.isNotEmpty || _cloudStorageDetailLabel(destination) != null) ...[
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    _cloudStorageDetailLabel(destination) ?? L10n.translate(context, destination.subtitle),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontFamily: 'Pretendard',
+                                      color: Colors.white.withValues(alpha: 0.62),
+                                      fontSize: 11,
+                                    ),
+                                  ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                            if (destination.readOnlyExplanation != null)
+                              CloudProjectLocationHelp(location: destination),
+                            if (destination.workspaceId ==
+                                selectedDestination.workspaceId)
+                              const Icon(
+                                Icons.check_rounded,
+                                color: Colors.white,
+                                size: 18,
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (destination != options.last) const SizedBox(height: 4),
+                ],
+                CloudProjectLocationDiscoveryStatus(entitlement: service),
               ],
-            ],
+            ),
           ),
-        ),
-      ),
+        );
+      }),
     );
     if (selected != null) {
-      await _setSelectedCloudWorkspace(selected.workspaceId);
-    }
-  }
-
-  String _destinationSubtitle({
-    required _CloudProjectDestination destination,
-    required CloudProjectAccessItem? existing,
-    required EntitlementService entitlement,
-  }) {
-    if (!destination.canWrite) {
-      return 'Read-only cloud storage';
-    }
-    if (existing != null) {
-      final current = _destinationForCloudProject(existing, entitlement);
-      if (current.workspaceId == destination.workspaceId) {
-        return 'Current cloud location';
+      if (forLibrary) {
+        _clearSelection();
+        setState(() => _projectLocationFilter = selected.workspaceId);
+        _scheduleCloudGroupSearch();
+      } else {
+        await _setSelectedCloudWorkspace(selected.workspaceId);
       }
-      return 'Create a new cloud copy here';
     }
-    return destination.subtitle;
   }
 
   String _cloudProjectLocationLabel(CloudProjectAccessItem cloud) {
@@ -3314,7 +3339,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
   }) {
     final normalized = workspaceId.trim();
     if (normalized.isEmpty) {
-      return L10n.translate(context, 'Personal Cloud');
+      return L10n.translate(context, 'Personal');
     }
     final entitlement = context.read<EntitlementService>();
     for (final destination in _availableCloudDestinations(entitlement)) {
@@ -3337,7 +3362,6 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     if (SharedCloudCachePaths.isManaged(meta.dir)) {
       return L10n.translate(context, 'Shared Cloud');
     }
-    if (!_hasCloudReference(meta)) return null;
     return _cloudLocationLabelForWorkspaceId(
       _workspaceIdForLocalCloudProject(meta, cloud: cloud),
       cloud: cloud,
@@ -3359,12 +3383,21 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
       );
     }
     if (syncInProgress) {
-      final baseLabel = L10n.translate(context, 'Syncing to cloud…');
+      final baseLabel = L10n.translate(context, 'Saving to cloud…');
       return _LocalCloudStatusPresentation(
         statusLabel: baseLabel,
         icon: Icons.sync_rounded,
         color: const Color(0xFFA4C2FF),
       );
+    }
+    if (!_hasCloudReference(meta) && !_librarySyncErrors.containsKey(meta.dir.path)) {
+      return const _LocalCloudStatusPresentation(statusLabel: 'Saved on this device',
+          icon: Icons.phone_android_rounded, color: Colors.white70);
+    }
+    final failure = _librarySyncErrors[meta.dir.path];
+    if (failure != null) {
+      return _LocalCloudStatusPresentation(statusLabel: failure,
+          icon: failure == 'Choose a version' ? Icons.compare_arrows_rounded : Icons.cloud_off_rounded, color: const Color(0xFFFFC56E));
     }
     final freshness = resolveProjectCloudFreshness(
       project: meta,
@@ -3376,23 +3409,23 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     late final Color color;
     switch (freshness) {
       case ProjectCloudFreshness.diverged:
-        baseLabel = L10n.translate(context, 'Not synced');
-        icon = Icons.cloud_off_rounded;
+        baseLabel = L10n.translate(context, 'Choose a version');
+        icon = Icons.compare_arrows_rounded;
         color = const Color(0xFFFFC56E);
       case ProjectCloudFreshness.cloudAhead:
         baseLabel = L10n.translate(context, 'Cloud update available');
         icon = Icons.cloud_download_rounded;
         color = const Color(0xFFFFC56E);
       case ProjectCloudFreshness.localChanges:
-        baseLabel = L10n.translate(context, 'Not synced');
+        baseLabel = L10n.translate(context, 'Saved on this device');
         icon = Icons.cloud_off_rounded;
         color = const Color(0xFFFFC56E);
       case ProjectCloudFreshness.linkedUnknown:
-        baseLabel = L10n.translate(context, 'Sync status unknown');
+        baseLabel = L10n.translate(context, 'Saved on this device');
         icon = Icons.cloud_outlined;
         color = const Color.fromRGBO(244, 244, 244, 0.68);
       case ProjectCloudFreshness.synced:
-        baseLabel = L10n.translate(context, 'Cloud synced');
+        baseLabel = L10n.translate(context, 'Saved to cloud');
         icon = Icons.cloud_done_rounded;
         color = const Color(0xFFA4C2FF);
     }
@@ -3487,58 +3520,6 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                 (waitForListing && _settlingCloudProjectSyncs.contains(cloud.projectId))));
   }
 
-  String? _syncQuotaErrorForBundle(
-    ProjectMeta meta,
-    int bundleSizeBytes, {
-    required _CloudProjectDestination destination,
-  }) {
-    final storage = _cloudStorage;
-    if (storage == null) return null;
-    final storageLocation = _cloudStorageLocationForDestination(destination);
-    final existing = _cloudProjectForLocal(meta);
-    final projectLimit = storageLocation?.projectLimit ?? storage.projectLimit;
-    if (existing == null && projectLimit != null) {
-      final activeCloudProjects = _cloudProjects.where(
-        (project) =>
-            project.isBundleStorage &&
-            _cloudProjectIsInDestination(project, destination),
-      );
-      if (activeCloudProjects.length >= projectLimit) {
-        return 'Cloud project limit reached for your current plan.';
-      }
-    }
-
-    final limitBytes = storageLocation?.limitBytes ?? storage.limitBytes;
-    if (limitBytes == null || limitBytes < 0) return null;
-    final currentUsedBytes = _cloudStorageUsedBytesForDestination(destination);
-    final replacingBytes =
-        existing != null && _cloudProjectIsInDestination(existing, destination)
-        ? existing.documentSizeBytes
-        : 0;
-    final projectedUsedBytes =
-        currentUsedBytes - replacingBytes + bundleSizeBytes;
-    if (projectedUsedBytes > limitBytes) {
-      return 'Cloud storage limit reached for your current plan.';
-    }
-    return null;
-  }
-
-  void _showUpgradeRequired({
-    required String title,
-    required String message,
-    IconData icon = Icons.lock_outline_rounded,
-  }) {
-    unawaited(
-      showAppUpgradeDialog(
-        context: context,
-        title: title,
-        message: message,
-        icon: icon,
-        onUpgrade: widget.onUpgradeRequested,
-      ),
-    );
-  }
-
   List<CloudProjectAccessItem> _visibleCloudProjects() {
     final query = _searchController.text.trim().toLowerCase();
     final entitlement = context.read<EntitlementService>();
@@ -3610,12 +3591,16 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
               a.updatedAt ?? DateTime.fromMillisecondsSinceEpoch(0),
             ),
     );
+    final cachedOnly = _projects.where((project) =>
+        SharedCloudCachePaths.belongsToAccount(project.dir, _signedInUserId) &&
+        !rows.any((cloud) => cloud.projectId == project.cloudProjectId) &&
+        (query.isEmpty || project.name.toLowerCase().contains(query))).toList();
     String? state;
     if (!_sharingEntryEnabled) {
       state = 'Project sharing is temporarily unavailable.';
     } else if (!auth.isSignedIn) {
       state = 'Sign in to see projects shared with you.';
-    } else if (rows.isEmpty &&
+    } else if (rows.isEmpty && cachedOnly.isEmpty &&
         _sharedLoaded &&
         !_sharedLoading &&
         _sharedError == null &&
@@ -3629,6 +3614,9 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
       controller: _libraryScrollControllers[_ProjectLibraryTab.sharedWithMe],
       padding: EdgeInsets.only(bottom: bottomPadding),
       children: [
+        for (final project in cachedOnly)
+          Padding(padding: const EdgeInsets.only(bottom: 10),
+            child: _buildOnDeviceFamilyTile(group: ProjectFamilyGroup(members: [project]), compact: true)),
         if (query.isNotEmpty) _buildCloudGroupSearchStatus(),
         if (state != null)
           Padding(
@@ -3787,9 +3775,9 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
             final name=local?.name ?? cloud?.name ?? 'Cloud project';
             final role=local==null ? cloud?.discoveryRole : _recipientDisplayRoles[local.dir.path];
             final recipient = role == 'viewer' || role == 'editor';
-            final saveStatus=local==null ? 'On cloud' :
+            final saveStatus=local==null ? 'Download to open' :
               SharedCloudCachePaths.isManaged(local.dir) ? (_recipientSaveStates[local.dir.path] ?? '') :
-              row.isCloud ? _localCloudStatus(local,cloud,syncInProgress:_localCloudSyncInFlight(local,cloud)).statusLabel : 'On this device';
+              row.isCloud ? _localCloudStatus(local,cloud,syncInProgress:_localCloudSyncInFlight(local,cloud)).statusLabel : 'Saved on this device';
             return ProjectContextMenuRegion(child: Semantics(button:true,label:L10n.translateWithParams(context, "Open recent project {name}", {"name": (name).toString()}),
               child:Material(color:Colors.transparent,child:InkWell(
                 key:ValueKey('recent_project_${row.localProjectId}'),borderRadius:BorderRadius.circular(24),
@@ -3807,10 +3795,11 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                       const SizedBox(height:8),
                     ],
                     _ProjectTileMetadata(primary: L10n.translateWithParams(context, 'Last opened : {time}', {'time': _formatLastOpened(row.openedAt)}),
-                      trailing:row.kind=='demo' ? 'Demo' : row.isCloud ? 'Cloud' : 'On Device'),
-                    if (row.isCloud && saveStatus.isNotEmpty) ...[
+                      trailing: recipient ? 'Shared' : null),
+                    if (saveStatus.isNotEmpty) ...[
                       const SizedBox(height:4),
-                      Text(L10n.cloudProjectMessage(context, saveStatus),style:const TextStyle(fontFamily:'Pretendard',color:Colors.white70,fontSize:12)),
+                      InkWell(onTap: local == null ? null : _projectCloudRecoveryAction(local),
+                        child: Text(L10n.cloudProjectMessage(context, saveStatus),style:const TextStyle(fontFamily:'Pretendard',color:Colors.white70,fontSize:12))),
                     ],
                   ])),if(local!=null) _buildProjectItemMenu(project:local,key:ValueKey('recent_menu_${row.localProjectId}')),
                 ]))))));
@@ -3836,27 +3825,6 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
       ],
     );
   }
-
-  Widget _buildBrowseSourceMenu() => Align(alignment:Alignment.centerLeft,
-    child:MixroomGlassMenuHost(builder:(context,controller,reduceMotion) => GlassMenu(
-      controller:controller,menuWidth:210,menuBorderRadius:24,menuAlignment:GlassMenuAlignment.topLeft,
-      autoAdjustToScreen:true,settings:_kProjectToolsMenuGlassSettings,
-      triggerBuilder:(context,toggle) => Semantics(button:true,label:L10n.translate(context, "Browse source"),
-        child:InkWell(key:const ValueKey('browse_source_menu'),onTap:toggle,borderRadius:BorderRadius.circular(24),
-          child:MixroomShellSurface(radius:24,liquidGlass:true,color:_kProjectLibraryControlGlassTint,
-            padding:const EdgeInsets.symmetric(horizontal:20,vertical:12),child:Row(mainAxisSize:MainAxisSize.min,
-              children:[Flexible(child: Text(_browseSourceLabel(_browseSource),maxLines:2,style:const TextStyle(fontFamily:'Pretendard',color:Colors.white,fontSize:14))),
-                const SizedBox(width:12),const Icon(Icons.expand_more_rounded,color:Colors.white,size:20)])))),
-      items:[for(final source in _browseSources) GlassMenuItem(key:ValueKey('browse_source_${source.name}'),
-        title:_browseSourceLabel(source),icon:Icon(switch(source){
-          _ProjectLibraryTab.cloudProjects=>Icons.cloud_queue_rounded,
-          _ProjectLibraryTab.demoProjects=>Icons.music_note_rounded,_=>Icons.folder_outlined},color:Colors.white,size:18),
-        height:38,titleStyle:const TextStyle(fontFamily:'Pretendard',color:Colors.white,fontSize:14),
-        onTap:() => _setBrowseSource(source))])));
-
-  String _browseSourceLabel(_ProjectLibraryTab source) => switch(source) {
-    _ProjectLibraryTab.cloudProjects=>L10n.translate(context,'My Cloud'),_ProjectLibraryTab.demoProjects=>L10n.translate(context,'Demos'),_=>L10n.translate(context,'On Device'),
-  };
 
   bool _familyOperationCurrent(CloudDownloadOperation operation) {
     try { operation.check(); return true; } on CloudDownloadException { return false; }
@@ -3884,10 +3852,11 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
       setState(() {
         final previousCount = _ownedGroups.length;
         _rememberCloudGroups(_ownedGroups, page.groups, replace: !loadMore);
+        _ownedGroupsLoaded = true;
         // Searching can hide newly fetched groups. Bound that continuation as
         // well as genuinely empty/duplicate index pages.
         _ownedEmptyPages = loadMore && (_ownedGroups.length == previousCount ||
-            !_libraryScrollControllers[_ProjectLibraryTab.cloudProjects]!.hasClients)
+            !_libraryScrollControllers[_activeSourceTab]!.hasClients)
             ? _ownedEmptyPages + 1 : 0;
         _ownedGroupCursor = page.nextCursor;
         _ownedGroupError = null;
@@ -3922,12 +3891,13 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     _ownedPageCheckScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _ownedPageCheckScheduled = false;
-      if (!mounted || !_sharingEntryEnabled || _activeSourceTab != _ProjectLibraryTab.cloudProjects ||
+      if (!mounted || !widget.isActive || !_sharingEntryEnabled || !(_activeSourceTab == _ProjectLibraryTab.cloudProjects ||
+            (_finalNavigationEnabled && _activeSourceTab == _ProjectLibraryTab.yourProjects)) ||
           _ownedGroupOperation != null || _ownedGroupError != null ||
           _ownedGroupCursor == null || _ownedEmptyPages >= 3) {
         return;
       }
-      final controller = _libraryScrollControllers[_ProjectLibraryTab.cloudProjects]!;
+      final controller = _libraryScrollControllers[_activeSourceTab]!;
       if (!controller.hasClients || controller.position.extentAfter < 300) {
         unawaited(_refreshOwnedGroups(loadMore: true));
       }
@@ -3987,6 +3957,9 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
   Iterable<CloudProjectGroupDescriptor> get _cloudGroupsForSearch {
     if (!_sharingEntryEnabled) return const [];
     if (_activeSourceTab == _ProjectLibraryTab.sharedWithMe) return _sharedGroups.values;
+    if (_finalNavigationEnabled && _activeSourceTab == _ProjectLibraryTab.yourProjects) {
+      return _ownedGroups.values.where((group) => _matchesProjectLocation(group.defaultProject.workspaceId));
+    }
     if (_activeSourceTab != _ProjectLibraryTab.cloudProjects) return const [];
     final destination = _selectedCloudDestination(context.read<EntitlementService>());
     return _ownedGroups.values.where((group) => _cloudProjectIsInDestination(group.defaultProject, destination));
@@ -4120,10 +4093,10 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
             const Icon(Icons.delete_outline_rounded, color: Colors.white, size: 22),
             const SizedBox(width: 12),
             Expanded(child: Text(L10n.translate(dialogContext,
-              member == null ? 'Delete whole song from cloud?' : 'Delete this mix from cloud?'))),
+              member == null ? 'Delete whole song?' : 'Delete this mix?'))),
           ]),
           content: Text(L10n.translate(dialogContext,
-            'Delete ${member?.name ?? group.name}? Device files and private drafts are kept. Future cloud access to the deleted content is blocked.')),
+            'Delete ${member?.name ?? group.name} from your library and cloud across devices?')),
           actions: [
             AccountGlassAction(onPressed: () => Navigator.of(dialogContext).pop(false), child: Text(L10n.translate(dialogContext, 'Cancel'))),
             AccountGlassAction(danger: true,
@@ -4146,6 +4119,17 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
       operation.check();
       if (!mounted) return;
       _cloudDeletionAttempts.remove(key);
+      if (_finalNavigationEnabled && group.defaultProject.ownerUserId == operation.accountId) {
+        for (final local in List<ProjectMeta>.of(_projects)) {
+          if (!SharedCloudCachePaths.isManaged(local.dir) && local.cloudGroupId == group.groupId &&
+              (member == null || local.cloudProjectId == member.projectId)) {
+            operation.check();
+            await ProjectManager.deleteProject(local.dir);
+          }
+        }
+        _projects.removeWhere((local) => !SharedCloudCachePaths.isManaged(local.dir) &&
+            local.cloudGroupId == group.groupId && (member == null || local.cloudProjectId == member.projectId));
+      }
       final recent = ProjectRecentHistory(await ProjectManager.libraryDirectory());
       try {
         if (member == null) {
@@ -4184,6 +4168,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
   Widget _buildCloudGroupCard(CloudProjectGroupDescriptor group) {
     final expanded = _expandedCloudGroups.contains(group.groupId);
     final owner = group.defaultProject.ownerUserId == _signedInUserId;
+    final local = owner ? _localProjectForCloud(group.defaultProject) : null;
     final profile = group.defaultProject.ownerProfile;
     final ownerName = profile.displayName.isNotEmpty ? profile.displayName : profile.hasLabel ? profile.label : L10n.translate(context, 'project owner');
     if (group.publishedMemberCount == 1) {
@@ -4223,6 +4208,8 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                     (Icons.drive_file_rename_outline_rounded, 'Rename', () => _renameProject(null, cloud: group.defaultProject)),
                   (Icons.info_outline_rounded, 'Project Info', () => _showCloudProjectDetails(group.defaultProject, group: group)),
                   (Icons.people_outline, 'Share project', () => _shareOwnerProject(group.defaultProject)),
+                  if (local != null && !SharedCloudCachePaths.isManaged(local.dir))
+                    ..._projectFileActions(local),
                   if (!deletingGroup) (Icons.delete_outline_rounded, 'Delete whole song', () => _deleteSharedCloud(group)),
                 ],
               ),
@@ -4310,7 +4297,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     _ProjectTileHeader(title: title ?? cloud.displayName,
-                      status: busy ? const _ProjectTileStatus(label: 'Syncing to cloud…',
+                      status: busy ? const _ProjectTileStatus(label: 'Saving to cloud…',
                         icon: Icons.sync_rounded, color: Color(0xFFA4C2FF)) : null),
                     if (title != null && title != cloud.displayName) ...[
                       const SizedBox(height: 4),
@@ -4436,6 +4423,8 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                         'Share project',
                         () => _shareOwnerProject(cloud),
                       ),
+                    if (ownerLocal != null && !SharedCloudCachePaths.isManaged(ownerLocal.dir))
+                      ..._projectFileActions(ownerLocal),
                     if (cache != null) ...[
                       (
                         Icons.content_copy_rounded,
@@ -4452,11 +4441,6 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                           cloud,
                           initialAction: AudioEditorInitialAction.exportMp3,
                         ),
-                      ),
-                      (
-                        Icons.delete_outline_rounded,
-                        'Remove from Device',
-                        () => _deleteProject(cache),
                       ),
                     ],
                     if (group != null &&
@@ -4484,10 +4468,68 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     return _visibleEntriesForTab(_activeSourceTab);
   }
 
+  bool _matchesProjectLocation(String? workspaceId) =>
+      _projectLocationFilter == CloudProjectLocation.allWorkspaceId ||
+      !_availableCloudDestinations(context.read<EntitlementService>()).any(
+        (location) => location.workspaceId == _projectLocationFilter) ||
+      (workspaceId ?? '').trim() == _projectLocationFilter;
+
   List<_ProjectListEntry> _visibleEntriesForTab(_ProjectLibraryTab tab) {
     switch (tab) {
       case _ProjectLibraryTab.yourProjects:
-        return _visibleProjectGroups().map(_ProjectListEntry.family).toList();
+        if (!_finalNavigationEnabled)
+          return _visibleProjectGroups().map(_ProjectListEntry.family).toList();
+        final entries = <_ProjectListEntry>[
+          for (final group in _visibleProjectGroups())
+            if (group.members.any(
+              (project) => _cloudProjectForLocal(project) == null && _matchesProjectLocation(project.cloudWorkspaceId),
+            ))
+              _ProjectListEntry.family(
+                ProjectFamilyGroup(
+                  members: group.members
+                      .where(
+                        (project) => _cloudProjectForLocal(project) == null && _matchesProjectLocation(project.cloudWorkspaceId),
+                      )
+                      .toList(),
+                ),
+              ),
+          for (final cloud in _cloudProjects)
+            if (cloud.isBundleStorage &&
+                (cloud.ownerUserId == _signedInUserId || cloud.workspaceId.trim().isNotEmpty) &&
+                _matchesProjectLocation(cloud.workspaceId) &&
+                (_searchController.text.trim().isEmpty ||
+                    _matchesCloudFamilySearch(
+                      cloud,
+                      _ownedGroups[cloud.groupId],
+                      _searchController.text.trim().toLowerCase(),
+                    )))
+              _ProjectListEntry.cloud(cloud),
+        ];
+        String name(_ProjectListEntry entry) =>
+            entry.cloudProject?.displayName ??
+            entry.family!.displayProject.name;
+        DateTime time(_ProjectListEntry entry) {
+          final cloud = entry.cloudProject;
+          return (cloud == null ? null : _localProjectForCloud(cloud)?.lastOpenedAt) ??
+              entry.family?.sortOpenedAt ?? cloud?.updatedAt ?? DateTime(1970);
+        }
+        String identity(_ProjectListEntry entry) =>
+            entry.cloudProject?.projectId ?? entry.family!.displayProject.projectId;
+        for (final entry in entries) {
+          _projectRowOrder.putIfAbsent(identity(entry), () => _projectRowOrder.length);
+        }
+        final times = {
+          if (_sortMode == _ProjectSortMode.recent)
+            for (final entry in entries) entry: time(entry),
+        };
+        entries.sort((a, b) {
+          final order = _sortMode == _ProjectSortMode.alphabetical
+              ? name(a).toLowerCase().compareTo(name(b).toLowerCase())
+              : times[b]!.compareTo(times[a]!);
+          return order != 0 ? order :
+              _projectRowOrder[identity(a)]!.compareTo(_projectRowOrder[identity(b)]!);
+        });
+        return entries;
       case _ProjectLibraryTab.cloudProjects:
         if (!_cloudProjectsFeatureEnabled) return const <_ProjectListEntry>[];
         return _visibleCloudProjects().map(_ProjectListEntry.cloud).toList();
@@ -4542,6 +4584,41 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     _ProjectLibraryTab.browse => 'Browse',
   });
 
+  String? get _creationWorkspaceId =>
+      _finalNavigationEnabled &&
+          _libraryTab == _ProjectLibraryTab.browse &&
+          _projectLocationFilter != CloudProjectLocation.allWorkspaceId
+      ? _projectLocationFilter
+      : null;
+
+  bool canCreateInLocation(CloudProjectLocation location) =>
+      mounted && _availableCloudDestinations(context.read<EntitlementService>()).any(
+        (item) => item.workspaceId == location.workspaceId && item.canWrite);
+
+  Future<CloudProjectLocation?> chooseCreationLocation() async {
+    final entitlement = context.read<EntitlementService>();
+    if (!_cloudProjectsFeatureEnabled ||
+        !entitlement.canUseCapability(SubscriptionCapability.cloudProjects)) {
+      return const CloudProjectLocation.personal();
+    }
+    final auth = context.read<AuthService>();
+    final generation = auth.sessionGeneration;
+    final location = await chooseNewProjectLocation(
+      context,
+      entitlement,
+      preferredWorkspaceId: _creationWorkspaceId,
+      locations: _availableCloudDestinations(entitlement),
+    );
+    if (!mounted || auth.sessionGeneration != generation || location == null) {
+      return null;
+    }
+    if (!canCreateInLocation(location)) {
+      _showLibrarySnackBar(context, 'This location is no longer available.');
+      return null;
+    }
+    return location;
+  }
+
   void _setLibraryTab(_ProjectLibraryTab tab, {bool animatePage = true}) {
     final tabs = _visibleLibraryTabs;
     if (!tabs.contains(tab)) tab = tabs.first;
@@ -4570,7 +4647,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     }
     if (tab == _ProjectLibraryTab.recent) unawaited(_refreshRecent());
     _scheduleCloudGroupSearch();
-    if (tab == _ProjectLibraryTab.cloudProjects || (tab == _ProjectLibraryTab.browse && _browseSource == _ProjectLibraryTab.cloudProjects)) {
+    if (tab == _ProjectLibraryTab.cloudProjects || tab == _ProjectLibraryTab.browse) {
       unawaited(_refreshCloudProjectsForUi());
     }
     if (tab == _ProjectLibraryTab.sharedWithMe) {
@@ -4589,14 +4666,21 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
   }
 
   Future<void> _refreshCloudProjectsForUi() async {
-    if (!mounted) return;
+    if (!mounted || !widget.isActive || widget.demoOnly) return;
     if (!_cloudProjectsFeatureEnabled) {
       setState(() {
         _clearCloudProjectState();
       });
       return;
     }
-    final hasCloudSnapshot = _cloudStorage != null || _cloudProjects.isNotEmpty;
+    if (_cloudError == null && (_cloudRefreshCooldown?.isActive ?? false)) {
+      if (_sharingEntryEnabled && !_ownedGroupsLoaded && _ownedGroupOperation == null) {
+        await _refreshOwnedGroups();
+      }
+      unawaited(_resumePendingLibrarySync());
+      return;
+    }
+    final hasCloudSnapshot = _cloudSnapshotLoaded;
     setState(() {
       _cloudError = null;
       if (!hasCloudSnapshot) {
@@ -4607,6 +4691,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     if (_sharingEntryEnabled) await _refreshOwnedGroups();
     if (!mounted) return;
     setState(() {});
+    unawaited(_resumePendingLibrarySync());
   }
 
   void _selectAllVisible() {
@@ -5042,122 +5127,6 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     );
   }
 
-  Future<bool> _showReplaceCloudVersionDialog() async {
-    final result = await showMixroomFeedbackDialog<bool>(
-      context: context,
-      barrierColor: Colors.black.withValues(alpha: 0.58),
-      builder: (dialogContext) {
-        return Dialog(
-          backgroundColor: Colors.transparent,
-          surfaceTintColor: Colors.transparent,
-          shadowColor: Colors.transparent,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(24),
-          ),
-          clipBehavior: Clip.antiAlias,
-          elevation: 0,
-          insetPadding: const EdgeInsets.symmetric(horizontal: 16),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 430),
-            child: SingleChildScrollView(
-              child: MixroomFeedbackSurface(
-                radius: 24,
-                color: kMixroomFeedbackTint,
-                padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Container(
-                          width: 42,
-                          height: 42,
-                          decoration: BoxDecoration(
-                            color: const Color.fromRGBO(107, 184, 255, 0.16),
-                            borderRadius: BorderRadius.circular(16),
-                          ),
-                          alignment: Alignment.center,
-                          child: const Icon(
-                            Icons.cloud_upload_outlined,
-                            color: Color(0xFF8CC8FF),
-                            size: 20,
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Text(
-                            L10n.translate(
-                              dialogContext,
-                              'Replace cloud version?',
-                            ),
-                            style: const TextStyle(
-                              fontFamily: 'Pretendard',
-                              color: Color(0xFFF4F4F4),
-                              fontSize: 18,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 16),
-                    Text(
-                      L10n.translate(
-                        dialogContext,
-                        'The cloud copy changed on another device or account. Replace it with this device\'s version?',
-                      ),
-                      style: TextStyle(
-                        fontFamily: 'Pretendard',
-                        color: Colors.white.withValues(alpha: 0.84),
-                        fontSize: 14,
-                        fontWeight: FontWeight.w400,
-                        height: 1.4,
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: SizedBox(
-                            width: 160,
-                            child: MixroomFeedbackAction(
-                              onPressed: () =>
-                                  Navigator.of(dialogContext).pop(false),
-                              color: kMixroomFeedbackNeutralTint,
-                              child: Text(
-                                L10n.translate(dialogContext, 'Cancel'),
-                              ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: SizedBox(
-                            width: 160,
-                            child: MixroomFeedbackAction(
-                              onPressed: () =>
-                                  Navigator.of(dialogContext).pop(true),
-                              color: kMixroomFeedbackPrimaryTint,
-                              child: Text(
-                                L10n.translate(dialogContext, 'Replace'),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        );
-      },
-    );
-    return result == true;
-  }
-
   Future<_LocalCloudConflictChoice?> _showLocalCloudConflictDialog() {
     return showMixroomFeedbackDialog<_LocalCloudConflictChoice>(
       context: context,
@@ -5324,6 +5293,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
   }
 
   bool _isCloudRevisionConflict(Object error) {
+    if (error is CloudSharingException && error.code == 'REVISION_CONFLICT') return true;
     if (error is CloudProjectApiException) {
       final detail = '${error.message} ${error.body}'.toLowerCase();
       return detail.contains('revision conflict') ||
@@ -5535,7 +5505,53 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     await _refresh();
   }
 
-  Future<void> _deleteSelectedEntries() {
+  Future<void> _deleteSelectedEntries() async {
+    if (_finalNavigationEnabled) {
+      final selectedLocals = _projects.where((p) => _selectedProjectPaths.contains(p.dir.path)).toList();
+      final locals = <ProjectMeta>[];
+      final clouds = [..._selectedCloudProjectsForDeletion()];
+      for (final project in selectedLocals) {
+        if (!_hasCloudReference(project)) {
+          locals.add(project);
+          continue;
+        }
+        final cloud = _cloudProjectForLocal(project);
+        if (cloud == null || !_canSelectCloudProject(cloud)) {
+          _showLibrarySnackBar(context, 'Connect to the cloud before deleting this project.', tone: AppPopupTone.warning);
+          return;
+        }
+        if (!clouds.any((item) => item.projectId == cloud.projectId)) clouds.add(cloud);
+      }
+      final auth = context.read<AuthService>();
+      final generation = auth.sessionGeneration;
+      if (locals.isEmpty && clouds.isEmpty) return;
+      if (await _blockCreationBindingChange(selectedLocals) || !mounted) return;
+      final confirmed = await _showDeleteProjectsDialog(message:
+          L10n.translateWithParams(context, 'Delete {count} projects from your library and cloud across devices?', {'count': '${locals.length + clouds.length}'}));
+      if (!confirmed || !mounted || auth.sessionGeneration != generation) return;
+      if (clouds.isNotEmpty) await _performCloudProjectDeletes(clouds);
+      for (final project in locals) {
+        if (auth.sessionGeneration != generation) return;
+        if (await _blockCreationBindingChange([project])) continue;
+        final removed = await ProjectFileOperations.exclusive(project.dir, () async {
+          final current = await ProjectManager.readProjectJson(project.dir);
+          if ((current['cloudProjectId'] ?? current['cloud_project_id'] ?? '').toString().isNotEmpty ||
+              auth.sessionGeneration != generation) return false;
+          await ProjectManager.deleteProject(project.dir);
+          return true;
+        });
+        if (!removed) {
+          if (mounted) {
+            _showLibrarySnackBar(context, 'Cloud project access changed. Review your selection and try again.', tone: AppPopupTone.warning);
+          }
+          return;
+        }
+      }
+      if (!mounted) return;
+      _clearSelection();
+      await _refresh(includeCloud: true);
+      return;
+    }
     if (_activeSourceTab == _ProjectLibraryTab.cloudProjects) {
       return _deleteSelectedCloudProjects();
     }
@@ -5655,9 +5671,19 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     } finally { operation.dispose(); }
   }
 
+  List<(IconData, String, Future<void> Function())> _projectFileActions(ProjectMeta project) => [
+    (Icons.content_copy_rounded, 'Duplicate', () => _duplicateProject(project)),
+    (Icons.history_rounded, 'Version History', () => _showProjectVersionHistory(project)),
+    (Icons.download_rounded, 'Save (.mixroom)', () => _saveProjectBundle(project)),
+    (Icons.ios_share_rounded, 'Share (.mixroom)', () => _shareProject(project)),
+    (Icons.audio_file_outlined, 'Export to Audio',
+      () => _startProjectExport(project, AudioEditorInitialAction.exportMp3)),
+  ];
+
   Widget _buildProjectItemMenu({
     required Key key,
     required ProjectMeta project,
+    CloudProjectAccessItem? cloudProject,
   }) {
     if (SharedCloudCachePaths.isManaged(project.dir)) {
       return _buildProjectOptionsMenu(
@@ -5684,19 +5710,18 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
             'Save (.mixroom)',
             () => _saveProjectBundle(project),
           ),
-          (
-            Icons.delete_outline_rounded,
-            'Remove from Device',
-            () => _deleteProject(project),
-          ),
         ],
       );
     }
+    final cloud = cloudProject ?? _cloudProjectForLocal(project);
     return _buildProjectOptionsMenu(
       key: key,
-      destructiveLabels: const {'Delete', 'Delete from Device'},
+      destructiveLabels: const {'Delete Project'},
       actions: [
-        (Icons.info_outline_rounded, 'Project Info', () => _showLocalProjectDetails(project)),
+        (Icons.info_outline_rounded, 'Project Info', () => cloudProject == null
+            ? _showLocalProjectDetails(project) : _showCloudProjectDetails(cloudProject)),
+        if (cloudProject != null)
+          (Icons.folder_open_rounded, 'Open', () => _openCloudProject(cloudProject)),
         if (_canPrepareDeviceOriginal(project))
           (Icons.person_add_alt_1_rounded, 'Share project', () => _shareDeviceOriginal(project)),
         if (_shareableCloudForLocal(project) case final cloud?)
@@ -5705,49 +5730,16 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
             'Share project',
             () => _shareOwnerProject(cloud),
           ),
-        (
-          Icons.drive_file_rename_outline_rounded,
-          'Rename',
-          () => _handleCompactProjectMenuAction('rename', project),
-        ),
-        (
-          Icons.content_copy_rounded,
-          'Duplicate',
-          () => _handleCompactProjectMenuAction('duplicate', project),
-        ),
-        (
-          Icons.history_rounded,
-          'Version History',
-          () => _handleCompactProjectMenuAction('version_history', project),
-        ),
-        if (_cloudProjectsFeatureEnabled && (!projectIsFrozenMix(project) || (project.cloudGroupId ?? '').isNotEmpty))
-          (
-            Icons.cloud_upload_rounded,
-            !_hasCloudReference(project) ? 'Sync to Cloud' : 'Sync Now',
-            () => _handleCompactProjectMenuAction('sync_cloud', project),
-          ),
-        (
-          Icons.download_rounded,
-          'Save (.mixroom)',
-          () => _handleCompactProjectMenuAction('save_mixroom', project),
-        ),
-        (
-          Icons.ios_share_rounded,
-          'Share (.mixroom)',
-          () => _handleCompactProjectMenuAction('share_mixroom', project),
-        ),
-        (
-          Icons.audio_file_outlined,
-          'Export to Audio',
-          () => _handleCompactProjectMenuAction('export_audio', project),
-        ),
-        (
-          Icons.delete_outline_rounded,
-          _cloudProjectForLocal(project) == null
-              ? 'Delete'
-              : 'Delete from Device',
-          () => _handleCompactProjectMenuAction('delete', project),
-        ),
+        if (cloud == null || _cloudProjectService.canRenameProject(cloud, _signedInUserId))
+          (Icons.drive_file_rename_outline_rounded, 'Rename', () => _renameProject(project, cloud: cloud)),
+        if (_cloudProjectsFeatureEnabled && _projectNeedsCloudReview(project))
+          (Icons.compare_arrows_rounded, 'Choose a version', () => _reviewProjectCloudChanges(project))
+        else if (_cloudProjectsFeatureEnabled && _librarySyncErrors[project.dir.path] == 'Sync failed · Retry')
+          (Icons.refresh_rounded, 'Retry', () => _syncSavedProject(project)),
+        ..._projectFileActions(project),
+        if (cloud == null || _canDeleteCloudProject(cloud))
+          (Icons.delete_outline_rounded, 'Delete Project', () => cloudProject == null
+              ? _deleteProject(project) : _deleteCloudProject(cloudProject)),
       ],
     );
   }
@@ -5757,8 +5749,10 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     required CloudProjectAccessItem project,
   }) {
     final local = _localProjectForCloud(project);
+    if (local != null) return _buildProjectItemMenu(key: key, project: local, cloudProject: project);
     return _buildProjectOptionsMenu(
       key: key,
+      destructiveLabels: const {'Delete Project'},
       actions: [
         if (_cloudProjectService.canRenameProject(project, _signedInUserId))
           (Icons.drive_file_rename_outline_rounded, 'Rename', () => _renameProject(null, cloud: project)),
@@ -5775,16 +5769,14 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
           () => _showCloudProjectDetails(project),
         ),
         (
-          local == null
-              ? Icons.cloud_download_rounded
-              : Icons.folder_open_rounded,
-          local == null ? 'Download & Open' : 'Open',
+          Icons.cloud_download_rounded,
+          'Download & Open',
           () => _openCloudProject(project),
         ),
         if (_canDeleteCloudProject(project))
           (
             Icons.delete_outline_rounded,
-            'Delete from Cloud',
+            'Delete Project',
             () => _deleteCloudProject(project),
           ),
       ],
@@ -5937,7 +5929,14 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
             ? cachedOwner
             : L10n.translate(context, SharedCloudCachePaths.isManaged(project.dir)
                 ? 'Unknown member' : 'You');
+    final document = await ProjectManager.readProjectJson(project.dir);
+    if (!mounted) return;
     await _showProjectDetails(rows: [
+      if (document['cloudSyncedAt'] is String)
+        _CloudProjectDetailRow(icon: Icons.cloud_done_outlined,
+          label: L10n.translate(context, 'Last saved to cloud'),
+          value: DateTime.tryParse(document['cloudSyncedAt']) == null ? L10n.translate(context, 'Unavailable')
+            : _formatProjectDetailsTimestamp(DateTime.parse(document['cloudSyncedAt']))),
       _CloudProjectDetailRow(
         icon: Icons.folder_open_rounded,
         label: L10n.translate(context, 'Project Name'),
@@ -6118,6 +6117,17 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
       await _refresh();
       return;
     }
+    if (_finalNavigationEnabled && _hasCloudReference(meta)) {
+      final cloud = _cloudProjectForLocal(meta);
+      if (cloud == null) {
+        _showLibrarySnackBar(context, 'Connect to the cloud before deleting this project.', tone: AppPopupTone.warning);
+        return;
+      }
+      final family = _ownedGroups[cloud.groupId];
+      if (family != null) { await _deleteSharedCloud(family, member: cloud); }
+      else { await _deleteCloudProject(cloud); }
+      return;
+    }
     final group = _familyGroupContaining(meta);
     if(await _blockCreationBindingChange(group.members)) return;
     if(!mounted) return;
@@ -6191,8 +6201,12 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     final auth = context.read<AuthService>();
     final operation = auth.isSignedIn ? CloudDownloadOperation(auth) : null;
     try {
+      final location = await chooseCreationLocation();
+      if (location == null) return;
+      operation?.check();
       final snapshot = operation == null ? null : await _portableCommentsSnapshot(meta.dir, operation);
-      await ProjectManager.duplicateProject(meta.dir, commentsSnapshot: snapshot);
+      await ProjectManager.duplicateProject(meta.dir, commentsSnapshot: snapshot,
+        cloudWorkspaceId: location.workspaceId, cloudOrganizationId: location.organizationId);
       await _refresh();
       if (!mounted) return;
       _showLibrarySnackBar(
@@ -6317,301 +6331,122 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     }
   }
 
-  Future<void> _syncProjectToCloud(ProjectMeta meta) async {
-    if (SharedCloudCachePaths.isManaged(meta.dir)) {
-      _showLibrarySnackBar(context, 'Source Version History is available only to the Owner.', tone: AppPopupTone.warning);
-      return;
-    }
-    if (projectIsFrozenMix(meta) && (meta.cloudGroupId ?? '').isEmpty &&
-        !(_cloudProjectForLocal(meta)?.isGrouped ?? false)) {
-      _showLibrarySnackBar(
-        context,
-        L10n.translate(
-          context,
-          'Frozen mixes stay on this device. Sync the original project instead.',
-        ),
-        tone: AppPopupTone.warning,
+  _LibrarySyncPause _librarySyncEnvironment(ProjectMeta project, Object error) {
+    if (_isCloudRevisionConflict(error)) {
+      // Remote edits and storage changes cannot resolve an existing conflict.
+      return (
+        error: error,
+        condition: '${project.cloudProjectId}|${project.cloudDocumentRevision}',
+        freeBytes: null,
+        freeProjects: null,
       );
-      return;
     }
+    final cloud = _cloudProjectForLocal(project);
+    final storage = _cloudStorage;
+    final workspaceId = _workspaceIdForLocalCloudProject(project, cloud: cloud);
+    CloudProjectStorageLocation? location;
+    for (final item
+        in storage?.locations ?? const <CloudProjectStorageLocation>[]) {
+      if (item.workspaceId == workspaceId) {
+        location = item;
+        break;
+      }
+    }
+    final raw = error.toString().toLowerCase();
+    final quota = raw.contains('quota') || raw.contains('limit');
+    int? remaining(int? limit, int? used) =>
+        limit == null || used == null ? null : math.max(0, limit - used);
+    final personalStorage = workspaceId.isEmpty ? storage : null;
+    return (
+      error: error,
+      condition: [
+        workspaceId,
+        location?.planCode ??
+            context.read<EntitlementService>().currentPlanCode,
+        storage != null,
+        location != null,
+        _availableCloudDestinations(context.read<EntitlementService>())
+            .where((item) => item.workspaceId == workspaceId)
+            .map((item) => item.canWrite)
+            .join(),
+        location?.canWrite,
+        cloud?.canWrite,
+        cloud?.ownerUserId,
+      ].join('|'),
+      freeBytes: !quota
+          ? null
+          : remaining(
+              location == null ? personalStorage?.limitBytes : location.limitBytes,
+              location?.usedBytes ?? personalStorage?.usedBytes,
+            ),
+      freeProjects: !quota
+          ? null
+          : remaining(
+              location == null ? personalStorage?.projectLimit : location.projectLimit,
+              location?.projectCount ?? personalStorage?.projectCount,
+            ),
+    );
+  }
+
+  bool _librarySyncCanResume(ProjectMeta project) {
+    final paused = _librarySyncPauses[project.dir.path];
+    if (paused == null) return true;
+    final current = _librarySyncEnvironment(project, paused.error);
+    bool improved(int? before, int? after) =>
+        before != null && (after == null || after > before);
+    return current.condition != paused.condition ||
+        improved(paused.freeBytes, current.freeBytes) ||
+        improved(paused.freeProjects, current.freeProjects);
+  }
+
+  Future<void> _syncSavedProject(ProjectMeta project) async {
     final auth = context.read<AuthService>();
     final entitlement = context.read<EntitlementService>();
-    if (!entitlement.areCloudProjectsEnabled) {
-      _showLibrarySnackBar(
-        context,
-        L10n.translate(context, 'Cloud projects are not available.'),
-        tone: AppPopupTone.warning,
-      );
-      return;
-    }
-    if (!auth.isSignedIn) {
-      _showLibrarySnackBar(
-        context,
-        L10n.translate(context, 'Sign in to use cloud projects.'),
-        tone: AppPopupTone.warning,
-      );
-      return;
-    }
-    if(await OwnerCloudPublication.hasCreationIntentFor(meta.dir)) {
-      if(_canPrepareDeviceOriginal(meta)) { await _shareDeviceOriginal(meta); }
-      else if(mounted) { _showLibrarySnackBar(context,'Recover the first publication with the account that started it. Legacy upload is unavailable for this pending save.',tone:AppPopupTone.warning); }
-      return;
-    }
-    final pendingPublication = (meta.cloudProjectId ?? '').isNotEmpty &&
-        await OwnerCloudPublication.hasAnyIntent(meta.cloudProjectId!);
-    if (pendingPublication || (meta.cloudGroupId ?? '').isNotEmpty ||
-        (_cloudProjectForLocal(meta)?.isGrouped ?? false)) {
-      final generation = auth.sessionGeneration;
-      final account = auth.signedInUser?.userId;
-      bool current() => mounted && auth.sessionGeneration == generation && auth.signedInUser?.userId == account;
-      try {
-        final result = await OwnerCloudPublication(_cloudProjectService).publish(auth:auth,
-          directory:meta.dir,cloudProjectId:meta.cloudProjectId ?? _cloudProjectForLocal(meta)!.projectId);
-        if (!mounted || !current()) return;
-        ProjectManager.notifyProjectLibraryChanged();
-        _showLibrarySnackBar(context, result?.metadataRecovered == false
-          ? 'Published; local sync metadata needs recovery. Retry to confirm.' :
-          result?.hasLocalChanges == true ? 'Published. Newer local changes remain on this device.' : 'Published to cloud.');
-      } catch (e) {
-        if (!mounted || !current()) return;
-        if (e is CloudSharingException && e.code == 'REVISION_CONFLICT') {
-          await _resolveOwnerPublicationConflict(meta);
-        } else {
-          _showLibrarySnackBar(context,e is CloudSharingException ? e.message : 'Cloud save could not be confirmed. Your work is kept.',tone:AppPopupTone.warning);
-        }
-      }
-      return;
-    }
-    if (!entitlement.canUseCapability(SubscriptionCapability.cloudProjects)) {
-      _showUpgradeRequired(
-        title: 'Upgrade to use cloud projects',
-        message: 'Cloud projects are available on Starter and higher plans. Upgrade to sync this project across devices.',
-        icon: Icons.cloud_upload_outlined,
-      );
-      return;
-    }
-    final projectId = meta.projectId.trim().isNotEmpty
-        ? meta.projectId.trim()
-        : await ProjectManager.ensureProjectId(meta.dir);
-    if (!mounted) return;
-    final syncGeneration = auth.sessionGeneration;
-    final syncAccount = auth.signedInUser?.userId;
-    bool currentSyncSession() => mounted &&
-        auth.sessionGeneration == syncGeneration &&
-        auth.signedInUser?.userId == syncAccount;
-    var destination = await _resolveCloudSyncDestination(
-      meta: meta,
-      entitlement: entitlement,
-      promptForNewProject: true,
-    );
-    if (destination == null || !currentSyncSession()) return;
-    if (!mounted) return;
-    if (_cloudProjectsInFlight.contains(projectId)) return;
-    setState(() => _cloudProjectsInFlight.add(projectId));
-    showLoadingDialog(
-      context,
-      message: L10n.translate(context, 'Syncing to cloud…'),
-    );
-    var loadingOpen = true;
-    CloudDownloadOperation? uploadOperation;
+    if (!auth.isSignedIn || !entitlement.areCloudProjectsEnabled ||
+        !entitlement.canUseCapability(SubscriptionCapability.cloudProjects) ||
+        _localCloudSyncInFlight(project, _cloudProjectForLocal(project))) return;
+    final generation = auth.sessionGeneration;
+    _librarySyncPauses.remove(project.dir.path);
     try {
-      final selectedWorkspace = destination.workspaceId;
-      await entitlement.refreshAccountSurface(force: true);
-      if (!mounted || !currentSyncSession()) return;
-      await _refreshCloudProjectsSilently();
-      if (!mounted || !currentSyncSession()) return;
-      destination = _availableCloudDestinations(entitlement)
-          .where((location) => location.workspaceId == selectedWorkspace)
-          .firstOrNull;
-      if (destination == null) {
-        _showLibrarySnackBar(context, 'This cloud location is no longer available.',
-            tone: AppPopupTone.warning);
-        return;
+      await syncLibraryProject(auth: auth, service: _cloudProjectService,
+          local: project, cloud: _cloudProjectForLocal(project));
+      if (mounted && auth.sessionGeneration == generation) {
+        setState(() => _librarySyncErrors.remove(project.dir.path));
       }
-      if (!destination.canWrite) {
-        _showLibrarySnackBar(
-          context,
-          L10n.translate(
-            context,
-            'This cloud location is read-only. Renew or unlock it to sync changes.',
-          ),
-          tone: AppPopupTone.warning,
-        );
-        return;
-      }
-      if (!mounted || !currentSyncSession()) return;
-      final operation = CloudDownloadOperation(auth);
-      uploadOperation = operation;
-      await ProjectManager.prepareFirstPublicationClipIdentities(meta.dir, requireWrite: operation.check);
-      final uploadSnapshot = await ProjectManager.readProjectJson(meta.dir);
-      operation.check();
-      final bundlePath = await ProjectBundle.exportMixroomBundle(
-        projectDir: meta.dir,
-        audioMode: BundleAudioMode.flacLossless,
-        requireCurrentCompatibility: false,
-        commentsSnapshot: await ProjectCommentsPublicationHandoff.snapshotForPublication(
-          directory: meta.dir, operation: operation, project: uploadSnapshot,
-          onUnavailable: () { if (mounted) { _showLibrarySnackBar(context,
-            'Comments could not be included in this bundle. The original discussion is kept.', tone: AppPopupTone.warning); } }),
-      );
-      final bundleFile = File(bundlePath);
-      final quotaError = _syncQuotaErrorForBundle(
-        meta,
-        await bundleFile.length(),
-        destination: destination,
-      );
-      if (quotaError != null) {
-        if (mounted && Navigator.of(context).canPop()) {
-          Navigator.of(context).pop();
-          loadingOpen = false;
+    } catch (error) {
+      debugPrint('Library cloud save failed: $error');
+      if (mounted && auth.sessionGeneration == generation) {
+        if (cloudAutoSyncFailureIsPermanent(error)) {
+          _librarySyncPauses[project.dir.path] = _librarySyncEnvironment(project, error);
         }
-        if (!mounted) return;
-        _showUpgradeRequired(
-          title: quotaError.contains('storage')
-              ? 'Upgrade for more cloud storage'
-              : 'Upgrade for more cloud projects',
-          message: 'Your current plan has reached its cloud limit. Upgrade to Starter or higher for more cloud capacity.',
-          icon: Icons.cloud_off_outlined,
-        );
-        return;
-      }
-      final existingCloud = _cloudProjectForLocal(meta);
-      if (existingCloud != null &&
-          existingCloud.workspaceId.trim() == destination.workspaceId.trim() &&
-          !existingCloud.canWrite) {
-        if (mounted && Navigator.of(context).canPop()) {
-          Navigator.of(context).pop();
-          loadingOpen = false;
-        }
-        if (!mounted) return;
-        _showLibrarySnackBar(
-          context,
-          L10n.translate(
-            context,
-            'This cloud project is read-only. Renew or unlock it to sync changes.',
-          ),
-          tone: AppPopupTone.warning,
-        );
-        return;
-      }
-      final selectedWorkspaceId = destination.workspaceId.trim();
-      final existingWorkspaceId =
-          (existingCloud?.workspaceId ?? meta.cloudWorkspaceId ?? '').trim();
-      final preservesExistingCloudLocation =
-          existingCloud != null && existingWorkspaceId == selectedWorkspaceId;
-      final fallbackPersonalCloudProjectId = (meta.cloudProjectId ?? '').trim();
-      final hasStaleUnlistedPersonalLink =
-          existingCloud == null &&
-          selectedWorkspaceId.isEmpty &&
-          fallbackPersonalCloudProjectId.isNotEmpty &&
-          existingWorkspaceId.isEmpty;
-      if (hasStaleUnlistedPersonalLink) {
-        operation.check();
-        final json = await ProjectManager.readProjectJson(meta.dir);
-        ProjectManager.stripCloudSyncMetadata(json);
-        await ProjectManager.writeProjectJson(meta.dir, json);
-        uploadSnapshot..clear()..addAll(json);
-        debugPrint(
-          'Manual cloud sync detached stale cloud link '
-          '$fallbackPersonalCloudProjectId before publishing.',
-        );
-      }
-      final uploadCloudProjectId = preservesExistingCloudLocation
-          ? existingCloud.projectId
-          : null;
-      final expectedRevision = uploadCloudProjectId == null
-          ? null
-          : meta.cloudDocumentRevision;
-      CloudProjectUploadResult result;
-      try {
-        result = await _cloudProjectService.uploadBundle(
-          auth: auth,
-          bundleFile: bundleFile,
-          projectId: projectId,
-          name: meta.name,
-          cloudProjectId: uploadCloudProjectId,
-          workspaceId: destination.isPersonal ? null : destination.workspaceId,
-          organizationId: destination.isPersonal
-              ? null
-              : destination.organizationId,
-          expectedRevision: expectedRevision,
-        );
-      } catch (error) {
-        if (uploadCloudProjectId == null || !_isCloudRevisionConflict(error)) {
-          rethrow;
-        }
-        if (mounted && loadingOpen && Navigator.of(context).canPop()) {
-          Navigator.of(context).pop();
-          loadingOpen = false;
-        }
-        if (!mounted) return;
-        final replaceCloudVersion = await _showReplaceCloudVersionDialog();
-        if (!replaceCloudVersion || !mounted) return;
-
-        showLoadingDialog(
-          context,
-          message: L10n.translate(context, 'Syncing to cloud…'),
-        );
-        loadingOpen = true;
-        final latestSnapshot = await _cloudProjectService.listProjects(
-          auth: auth,
-        );
-        CloudProjectAccessItem? latestCloud;
-        for (final cloud in latestSnapshot.cloudProjects) {
-          if (cloud.projectId == uploadCloudProjectId) {
-            latestCloud = cloud;
-            break;
-          }
-        }
-        if (latestCloud == null) {
-          throw StateError(
-            'The cloud project is no longer available. Refresh and try again.',
-          );
-        }
-        if (!latestCloud.canWrite) {
-          throw StateError('This cloud project is now read-only.');
-        }
-        result = await _cloudProjectService.uploadBundle(
-          auth: auth,
-          bundleFile: bundleFile,
-          projectId: projectId,
-          name: meta.name,
-          cloudProjectId: uploadCloudProjectId,
-          workspaceId: destination.isPersonal ? null : destination.workspaceId,
-          organizationId: destination.isPersonal
-              ? null
-              : destination.organizationId,
-          expectedRevision: latestCloud.documentRevision,
-        );
-      }
-      await acknowledgeLegacyCloudUpload(directory: meta.dir,
-          snapshot: uploadSnapshot, publication: result.project, operation: operation);
-      await entitlement.refreshAccountSurface(force: true);
-      await _refresh(includeCloud: true);
-      if (!mounted) return;
-      _showLibrarySnackBar(
-        context,
-        '${L10n.translate(context, 'Project synced to cloud')} • ${_localizedCloudDestinationLabel(destination)}',
-        tone: AppPopupTone.success,
-      );
-    } catch (e) {
-      if (!mounted) return;
-      _showLibrarySnackBar(
-        context,
-        '${L10n.translate(context, 'Cloud sync failed')}: ${_cleanCloudError(e)}',
-        tone: AppPopupTone.error,
-      );
-    } finally {
-      uploadOperation?.dispose();
-      if (loadingOpen && mounted && Navigator.of(context).canPop()) {
-        Navigator.of(context).pop();
-      }
-      if (mounted) {
-        setState(() => _cloudProjectsInFlight.remove(projectId));
-      } else {
-        _cloudProjectsInFlight.remove(projectId);
+        // A failed save has no new cloud revision to wait for before Retry.
+        _settlingCloudProjectSyncs.remove(project.cloudProjectId ?? project.projectId);
+        setState(() => _librarySyncErrors[project.dir.path] =
+            _isCloudRevisionConflict(error) ? 'Choose a version' : 'Sync failed · Retry');
       }
     }
+  }
+
+  bool _projectNeedsCloudReview(ProjectMeta project) {
+    final cloud = _cloudProjectForLocal(project);
+    return _librarySyncErrors[project.dir.path] == 'Choose a version' ||
+        resolveProjectCloudFreshness(project: project,
+            cloudStatusAvailable: cloud != null,
+            latestCloudRevision: cloud?.documentRevision) == ProjectCloudFreshness.diverged;
+  }
+
+  Future<void> _reviewProjectCloudChanges(ProjectMeta project) =>
+      (project.cloudGroupId ?? '').isNotEmpty
+          ? _resolveOwnerPublicationConflict(project) : _openProject(project.dir);
+
+  VoidCallback? _projectCloudRecoveryAction(ProjectMeta project) {
+    if (_projectNeedsCloudReview(project)) {
+      return () => unawaited(_reviewProjectCloudChanges(project));
+    }
+    if (_librarySyncErrors[project.dir.path] == 'Sync failed · Retry') {
+      return () => unawaited(_syncSavedProject(project));
+    }
+    return null;
   }
 
   Future<void> _openCloudProject(CloudProjectAccessItem cloud) async {
@@ -6719,16 +6554,21 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
       return;
     }
 
+    final location = await chooseCreationLocation();
+    if (location == null) return;
+    final auth = context.read<AuthService>();
+    final generation = auth.sessionGeneration;
     showLoadingDialog(
       context,
       message: L10n.translate(context, 'Importing recording…'),
     );
     try {
       await Future.delayed(const Duration(milliseconds: 200));
-      if (!mounted) return;
+      if (!mounted || auth.sessionGeneration != generation) return;
       final projectName = p.basenameWithoutExtension(audioFile.path).trim();
       final newDir = await ProjectManager.createNewProjectDir(
         name: projectName.isEmpty ? 'Imported Recording' : projectName,
+        cloudWorkspaceId: location.workspaceId, cloudOrganizationId: location.organizationId,
       );
       final audioDir = ProjectManager.audioDir(newDir);
       await audioDir.create(recursive: true);
@@ -6775,7 +6615,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
         },
       ];
       await ProjectManager.writeProjectJson(newDir, json);
-      if (!mounted) return;
+      if (!mounted || auth.sessionGeneration != generation) return;
       if (Navigator.of(context).canPop()) Navigator.of(context).pop();
       await Navigator.push(
         context,
@@ -6788,13 +6628,13 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
           ),
         ),
       );
-      if (!mounted) return;
+      if (!mounted || auth.sessionGeneration != generation) return;
       await _refresh();
     } catch (error) {
       if (mounted && Navigator.of(context).canPop()) {
         Navigator.of(context).pop();
       }
-      if (!mounted) return;
+      if (!mounted || auth.sessionGeneration != generation) return;
       _showLibrarySnackBar(
         context,
         '${L10n.translate(context, 'Import failed')}: $error',
@@ -6813,20 +6653,25 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
         );
         return;
       }
+      final location = await chooseCreationLocation();
+      if (location == null) return;
+      final auth = context.read<AuthService>();
+      final generation = auth.sessionGeneration;
       showLoadingDialog(
         context,
         message: L10n.translate(context, 'Importing…'),
       );
       await Future.delayed(const Duration(milliseconds: 200));
-      if (!mounted) return;
+      if (!mounted || auth.sessionGeneration != generation) return;
 
       // If your engine expects WAV only, use convertFlacToWav48k.
       // If you later add FLAC support end-to-end, switch to keepAsBundled.
       final newDir = await ProjectBundleImport.importMixroomBundle(
         bundleFile: File(path),
+        cloudWorkspaceId: location.workspaceId, cloudOrganizationId: location.organizationId,
         audioStrategy: ImportAudioStrategy.convertFlacToWav48k,
       );
-      if (!mounted) return;
+      if (!mounted || auth.sessionGeneration != generation) return;
 
       if (Navigator.of(context).canPop()) Navigator.of(context).pop();
 
@@ -6842,7 +6687,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
           ),
         ),
       );
-      if (!mounted) return;
+      if (!mounted || auth.sessionGeneration != generation) return;
 
       await _refresh();
     } catch (e) {
@@ -6926,8 +6771,12 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
         await OwnerCloudPublication.hasAnyIntent(linkedCloudProjectId)) {
       return;
     }
-    ProjectManager.stripCloudSyncMetadata(json);
-    await ProjectManager.writeProjectJson(local.dir, json);
+    if (_finalNavigationEnabled) {
+      await ProjectManager.deleteProject(local.dir);
+    } else {
+      ProjectManager.stripCloudSyncMetadata(json);
+      await ProjectManager.writeProjectJson(local.dir, json);
+    }
   }
 
   Future<_CloudProjectDeleteBatchResult> _performCloudProjectDeletes(
@@ -6949,19 +6798,42 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     try {
       for (final project in projects) {
         try {
-          await _cloudProjectService.deleteProject(
-            auth: auth,
-            projectId: project.projectId,
-          );
+          if (project.isGrouped) {
+            final operation = CloudDownloadOperation(auth);
+            try {
+              final group = _ownedGroups[project.groupId] ?? await _cloudProjectService.resolveProjectGroup(
+                  operation: operation, groupId: project.groupId);
+              await _cloudProjectService.deleteProjectGroup(operation: operation, group: group,
+                  operationId: const Uuid().v4(), expectedVersion: group.groupVersion);
+            } finally { operation.dispose(); }
+          } else {
+            await _cloudProjectService.deleteProject(auth: auth, projectId: project.projectId);
+          }
           deletedProjectIds.add(project.projectId);
-          try { if(deletionAccountId!=null) await ProjectRecentHistory(await ProjectManager.libraryDirectory()).removeCloud(deletionAccountId,project.projectId); }
-          catch(_) { /* History cannot turn a confirmed deletion into failure. */ }
+          try {
+            if (deletionAccountId != null) {
+              final recent = ProjectRecentHistory(await ProjectManager.libraryDirectory());
+              if (project.isGrouped) {
+                await recent.removeGroup(deletionAccountId, project.groupId);
+              } else {
+                await recent.removeCloud(deletionAccountId, project.projectId);
+              }
+            }
+          } catch (_) { /* History cannot turn a confirmed deletion into failure. */ }
         } catch (error) {
           failures[project.projectId] = error;
           continue;
         }
         try {
-          await _detachLocalProjectFromCloud(project);
+          if (_finalNavigationEnabled && project.isGrouped) {
+            for (final local in List<ProjectMeta>.of(_projects)) {
+              if (!SharedCloudCachePaths.isManaged(local.dir) && local.cloudGroupId == project.groupId) {
+                await ProjectManager.deleteProject(local.dir);
+              }
+            }
+          } else {
+            await _detachLocalProjectFromCloud(project);
+          }
         } catch (error) {
           localCleanupFailureIds.add(project.projectId);
           debugPrint(
@@ -7017,9 +6889,9 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     final selectedProjects = _selectedCloudProjectsForDeletion();
     if (selectedProjects.isEmpty) return;
     final confirmationMessage = _translatedCountMessage(
-      '{count} cloud projects will be deleted from cloud storage. Local copies on this device will remain.',
+      '{count} projects will be deleted from your library and cloud across devices.',
       selectedProjects.length,
-      singularKey: '1 cloud project will be deleted from cloud storage. Local copies on this device will remain.',
+      singularKey: '1 project will be deleted from your library and cloud across devices.',
     );
     final ok = await _showDeleteProjectsDialog(
       message: confirmationMessage,
@@ -7132,7 +7004,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     }
     final ok = await _showDeleteProjectsDialog(
       message:
-          '“${cloud.name}” ${L10n.translate(context, 'will be deleted from cloud storage. Local copies on this device will remain.')}',
+          '“${cloud.name}” ${L10n.translate(context, 'will be deleted from your library and cloud across devices.')}',
     );
     if (!ok || !mounted) return;
     final current = _cloudProjects.where(
@@ -7216,7 +7088,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
   }
 
   CloudProjectStorageLocation? _cloudStorageLocationForDestination(
-    _CloudProjectDestination destination,
+    CloudProjectLocation destination,
   ) {
     final storage = _cloudStorage;
     if (storage == null || storage.locations.isEmpty) return null;
@@ -7235,7 +7107,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     final storageLocation = _cloudStorageLocationForDestination(destination);
     final label = _localizedCloudDestinationLabel(destination);
     if (storage == null) return label;
-    final limit = storageLocation?.limitBytes ?? storage.limitBytes;
+    final limit = storageLocation != null ? storageLocation.limitBytes : destination.isPersonal ? storage.limitBytes : null;
     if (limit == null || limit <= 0) {
       return label;
     }
@@ -7244,33 +7116,33 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     return '$label • $percentage';
   }
 
-  String? _cloudStorageDetailLabel() {
+  String? _cloudStorageDetailLabel([CloudProjectLocation? location]) {
     final entitlement = context.read<EntitlementService>();
-    final destination = _selectedCloudDestination(entitlement);
+    final destination = location ?? _selectedCloudDestination(entitlement);
     final storage = _cloudStorage;
     final storageLocation = _cloudStorageLocationForDestination(destination);
-    if (storage == null) return null;
-    final limit = storageLocation?.limitBytes ?? storage.limitBytes;
+    if (storage == null || destination.workspaceId == CloudProjectLocation.allWorkspaceId) return null;
+    final limit = storageLocation != null ? storageLocation.limitBytes : destination.isPersonal ? storage.limitBytes : null;
     final usedBytes = _cloudStorageUsedBytesForDestination(destination);
     final used = _formatBytes(usedBytes);
     final prefix = destination.canWrite
         ? ''
         : '${L10n.translate(context, 'Read-only')} • ';
     if (limit == null || limit <= 0) return '$prefix$used used';
-    if (usedBytes > limit) {
+    if (usedBytes >= limit) {
       return '$prefix${L10n.translate(context, 'Storage full')} • $used of ${_formatBytes(limit)} used';
     }
     return '$prefix$used of ${_formatBytes(limit)} used';
   }
 
-  String? _cloudProjectCountDetailLabel() {
+  String? _cloudProjectCountDetailLabel([CloudProjectLocation? location]) {
     final entitlement = context.read<EntitlementService>();
-    final destination = _selectedCloudDestination(entitlement);
+    final destination = location ?? _selectedCloudDestination(entitlement);
     if (!destination.isPersonal) return null;
     final storage = _cloudStorage;
     final storageLocation = _cloudStorageLocationForDestination(destination);
     if (storage == null) return null;
-    final projectLimit = storageLocation?.projectLimit ?? storage.projectLimit;
+    final projectLimit = storageLocation != null ? storageLocation.projectLimit : storage.projectLimit;
     final count = _cloudProjectCountForDestination(destination);
     if (projectLimit == null || projectLimit <= 0) return null;
     final planCode =
@@ -7282,29 +7154,38 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     final labelKey = planCode == 'free'
         ? 'Free Cloud Projects: {count} of {limit} used'
         : 'Cloud projects: {count} of {limit} used';
-    return L10n.translate(
+    final cloudCount = L10n.translate(
       context,
       labelKey,
     ).replaceAll('{count}', '$count').replaceAll('{limit}', '$projectLimit');
+    final localLimit = _localProjectLimit();
+    if (planCode != 'free' || localLimit != SubscriptionLimits.freeLocalProjects) {
+      return cloudCount;
+    }
+    final localCount = L10n.translate(
+      context,
+      'Free Local Projects: {count} of {limit} used',
+    ).replaceAll('{count}', '${_projects.length}').replaceAll('{limit}', '$localLimit');
+    return '$cloudCount • $localCount';
   }
 
-  double? _cloudStorageUsageFraction() {
+  double? _cloudStorageUsageFraction([CloudProjectLocation? location]) {
     final entitlement = context.read<EntitlementService>();
-    final destination = _selectedCloudDestination(entitlement);
+    final destination = location ?? _selectedCloudDestination(entitlement);
     final storage = _cloudStorage;
     final storageLocation = _cloudStorageLocationForDestination(destination);
-    final limit = storageLocation?.limitBytes ?? storage?.limitBytes;
+    final limit = storageLocation != null ? storageLocation.limitBytes : destination.isPersonal ? storage?.limitBytes : null;
     if (storage == null || limit == null || limit <= 0) return null;
     final usedBytes = _cloudStorageUsedBytesForDestination(destination);
     return (usedBytes / limit).clamp(0.0, 1.0);
   }
 
-  Color _cloudStorageUsageColor() {
+  Color _cloudStorageUsageColor([CloudProjectLocation? location]) {
     final entitlement = context.read<EntitlementService>();
-    final destination = _selectedCloudDestination(entitlement);
+    final destination = location ?? _selectedCloudDestination(entitlement);
     final storage = _cloudStorage;
     final storageLocation = _cloudStorageLocationForDestination(destination);
-    final limit = storageLocation?.limitBytes ?? storage?.limitBytes;
+    final limit = storageLocation != null ? storageLocation.limitBytes : destination.isPersonal ? storage?.limitBytes : null;
     if (storage == null || limit == null || limit <= 0) {
       return const Color(0xFFA4C2FF);
     }
@@ -7315,7 +7196,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
   }
 
   int _cloudStorageUsedBytesForDestination(
-    _CloudProjectDestination destination,
+    CloudProjectLocation destination,
   ) {
     final storageLocation = _cloudStorageLocationForDestination(destination);
     if (storageLocation != null) return storageLocation.usedBytes;
@@ -7328,7 +7209,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
         .fold<int>(0, (total, project) => total + project.documentSizeBytes);
   }
 
-  int _cloudProjectCountForDestination(_CloudProjectDestination destination) {
+  int _cloudProjectCountForDestination(CloudProjectLocation destination) {
     final storageLocation = _cloudStorageLocationForDestination(destination);
     if (storageLocation != null) return storageLocation.projectCount;
     return _cloudProjects
@@ -7553,38 +7434,6 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     }
   }
 
-  Future<void> _handleCompactProjectMenuAction(
-    String action,
-    ProjectMeta project,
-  ) async {
-    switch (action) {
-      case 'rename':
-        await _renameProject(project);
-        return;
-      case 'duplicate':
-        await _duplicateProject(project);
-        return;
-      case 'delete':
-        await _deleteProject(project);
-        return;
-      case 'save_mixroom':
-        await _saveProjectBundle(project);
-        return;
-      case 'version_history':
-        await _showProjectVersionHistory(project);
-        return;
-      case 'sync_cloud':
-        await _syncProjectToCloud(project);
-        return;
-      case 'share_mixroom':
-        await _shareProject(project);
-        return;
-      case 'export_audio':
-        await _startProjectExport(project, AudioEditorInitialAction.exportMp3);
-        return;
-    }
-  }
-
   Color? _projectTileOverlayColor(Set<WidgetState> states) {
     if (states.contains(WidgetState.pressed)) {
       return Colors.white.withValues(alpha: 0.14);
@@ -7622,21 +7471,21 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     final cloudInFlight = _localCloudSyncInFlight(project, cloud);
     final managed = SharedCloudCachePaths.isManaged(project.dir);
     final recipientRole = _recipientDisplayRoles[project.dir.path];
-    final cloudStatus = cloudLinked
-        ? _localCloudStatus(project, cloud, syncInProgress: cloudInFlight)
-        : null;
-    final cloudLocation = cloudLinked
-        ? _localCloudLocationLabel(project, cloud)
-        : null;
+    final cloudStatus = _localCloudStatus(project, cloud, syncInProgress: cloudInFlight);
+    final showLocation = _availableCloudDestinations(context.read<EntitlementService>()).length > 1;
+    final cloudLocation = (_finalNavigationEnabled
+        ? showLocation || (project.cloudWorkspaceId ?? '').isNotEmpty
+        : cloudLinked) ? _localCloudLocationLabel(project, cloud) : null;
     final lastOpenedSubtitle = managed
         ? ''
         : '${L10n.translate(context, 'Last opened')} : ${_formatLastOpened(project.lastOpenedAt)}';
-    final tileStatus = cloudStatus == null || managed
+    final tileStatus = managed || cloudStatus.statusLabel == ''
         ? null
         : _ProjectTileStatus(
             label: cloudStatus.statusLabel,
             icon: cloudStatus.icon,
             color: cloudStatus.color.withValues(alpha: 0.88),
+            onTap: _projectCloudRecoveryAction(project),
           );
     final accessibilitySubtitle = <String>[
       if (lastOpenedSubtitle.isNotEmpty) lastOpenedSubtitle,
@@ -7717,6 +7566,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                               _ProjectTileMetadata(
                                 primary: lastOpenedSubtitle,
                                 trailing: cloudLocation,
+                                preserveTrailing: _finalNavigationEnabled,
                               ),
                             if (managed && recipientRole == 'editor') ...[
                               const SizedBox(height: 4),
@@ -7930,12 +7780,23 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     );
   }
 
-  Widget _buildCloudStoragePanel({required bool canConfigureCloudSync}) {
+  Widget _buildCloudStoragePanel({bool locationsOnly = false}) {
     final entitlement = context.read<EntitlementService>();
     final destinations = _availableCloudDestinations(entitlement);
-    final selectedDestination = _selectedCloudDestination(entitlement);
+    final personalOnly = !entitlement.isLoadingCloudLocations &&
+        !entitlement.hasCloudLocationError &&
+        destinations.length == 1 &&
+        _projects.every((project) => (project.cloudWorkspaceId ?? '').isEmpty) &&
+        _cloudProjects.every((project) => project.workspaceId.isEmpty);
+    final selectedDestination = locationsOnly && personalOnly
+        ? destinations.single
+        : locationsOnly
+        ? [const CloudProjectLocation.all(), ...destinations].firstWhere(
+            (item) => item.workspaceId == _projectLocationFilter,
+            orElse: () => const CloudProjectLocation.all())
+        : _selectedCloudDestination(entitlement);
     final locationSelectorKey = GlobalObjectKey(
-      'cloud_location_selector_${selectedDestination.workspaceId}',
+      locationsOnly ? 'library_location_selector' : 'cloud_location_selector_${selectedDestination.workspaceId}',
     );
     final storageDetails = <String>[
       if (_cloudStorageDetailLabel() != null) _cloudStorageDetailLabel()!,
@@ -7943,12 +7804,28 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
         _cloudProjectCountDetailLabel()!,
     ].join(' • ');
     Widget buildLocationControl() {
+      if (locationsOnly && personalOnly) {
+        return Row(
+          children: [
+            const Icon(Icons.person_rounded, color: Color(0xFFA4C2FF), size: 16),
+            const SizedBox(width: 8),
+            Text(
+              _localizedCloudDestinationLabel(selectedDestination),
+              style: const TextStyle(
+                fontFamily: 'Pretendard',
+                fontSize: 12,
+                color: Colors.white,
+              ),
+            ),
+          ],
+        );
+      }
       return Row(
         children: [
           const Icon(Icons.storage_rounded, color: Color(0xFFA4C2FF), size: 16),
           const SizedBox(width: 8),
           Text(
-            L10n.translate(context, 'Cloud Location'),
+            L10n.translate(context, locationsOnly ? 'Location' : 'Cloud Location'),
             style: TextStyle(
               fontFamily: 'Pretendard',
               color: Colors.white.withValues(alpha: 0.78),
@@ -7967,6 +7844,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                   _showCloudLocationSelector(
                     destinations,
                     anchorKey: locationSelectorKey,
+                    forLibrary: locationsOnly,
                   ),
                 ),
                 child: Container(
@@ -8006,159 +7884,56 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
               ),
             ),
           ),
+          if (selectedDestination.readOnlyExplanation != null)
+            Padding(
+              padding: const EdgeInsets.only(left: 4),
+              child: CloudProjectLocationHelp(location: selectedDestination),
+            ),
         ],
       );
     }
 
-    Widget buildSyncControl() {
-      Widget buildModeOption(CloudSyncMode mode) {
-        final selected = _cloudSyncMode == mode;
-        return Expanded(
-          child: Material(
-            color: Colors.transparent,
-            child: InkWell(
-              borderRadius: BorderRadius.circular(10),
-              onTap: () => _setCloudSyncMode(mode),
-              child: AnimatedContainer(
-                duration: MediaQuery.disableAnimationsOf(context)
-                    ? Duration.zero
-                    : const Duration(milliseconds: 160),
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: selected
-                      ? Colors.white.withValues(alpha: 0.20)
-                      : Colors.transparent,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Text(
-                  L10n.translate(
-                    context,
-                    mode == CloudSyncMode.auto ? 'Auto' : 'Manual',
-                  ),
-                  style: TextStyle(
-                    fontFamily: 'Pretendard',
-                    color: selected
-                        ? const Color(0xFFF4F4F4)
-                        : Colors.white.withValues(alpha: 0.60),
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-            ),
-          ),
-        );
-      }
-
-      return Row(
+    if (locationsOnly) {
+      final usage =
+          selectedDestination.workspaceId == CloudProjectLocation.allWorkspaceId
+          ? null
+          : _cloudStorageDetailLabel(selectedDestination);
+      final fraction = _cloudStorageUsageFraction(selectedDestination);
+      final count = _cloudProjectCountDetailLabel(selectedDestination);
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Icon(Icons.sync_rounded, color: Color(0xFFA4C2FF), size: 16),
-          const SizedBox(width: 8),
-          Text(
-            L10n.translate(context, 'Cloud Sync'),
-            style: TextStyle(
-              fontFamily: 'Pretendard',
-              color: Colors.white.withValues(alpha: 0.78),
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          const SizedBox(width: 5),
-          Tooltip(
-            key: _cloudSyncTooltipKey,
-            triggerMode: TooltipTriggerMode.manual,
-            showDuration: const Duration(seconds: 5),
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            margin: const EdgeInsets.symmetric(horizontal: 18),
-            decoration: BoxDecoration(
-              color: const Color(0xFF11131A).withValues(alpha: 0.96),
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.28),
-                  blurRadius: 18,
-                  offset: const Offset(0, 8),
-                ),
-              ],
-            ),
-            richMessage: TextSpan(
-              style: TextStyle(
+          buildLocationControl(),
+          CloudProjectLocationDiscoveryStatus(entitlement: entitlement),
+          if (usage != null) ...[
+            const SizedBox(height: 7),
+            Text(
+              [usage, if (count != null) count].join(' • '),
+              key: const ValueKey('library_storage_usage'),
+              style: const TextStyle(
                 fontFamily: 'Pretendard',
-                color: Colors.white.withValues(alpha: 0.72),
-                fontSize: 12,
-                fontWeight: FontWeight.w500,
-                height: 1.42,
-              ),
-              children: [
-                TextSpan(
-                  text: L10n.translate(context, 'Auto'),
-                  style: const TextStyle(
-                    color: Color(0xFFA4C2FF),
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                 TextSpan(text: ': '),
-                TextSpan(
-                  text: L10n.translate(
-                    context,
-                    'Syncs projects to cloud storage automatically.',
-                  ),
-                ),
-                const TextSpan(text: '\n'),
-                TextSpan(
-                  text: L10n.translate(context, 'Manual'),
-                  style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.88),
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                 TextSpan(text: ': '),
-                TextSpan(
-                  text: L10n.translate(
-                    context,
-                    'Uploads only when you choose "Sync to Cloud" in project settings.',
-                  ),
-                ),
-              ],
-            ),
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () =>
-                  _cloudSyncTooltipKey.currentState?.ensureTooltipVisible(),
-              child: SizedBox(
-                width: 20,
-                height: 24,
-                child: Icon(
-                  Icons.info_outline_rounded,
-                  color: Colors.white.withValues(alpha: 0.58),
-                  size: 16,
-                ),
+                fontSize: 11,
+                color: Colors.white70,
               ),
             ),
-          ),
-          const SizedBox(width: 6),
-          Expanded(
-            child: Container(
-              height: 34,
-              padding: const EdgeInsets.all(2),
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.10),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
+            if (fraction != null) ...[
+              const SizedBox(height: 6),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(99),
+                child: LinearProgressIndicator(
+                  value: fraction,
+                  minHeight: 4,
+                  backgroundColor: Colors.white.withValues(alpha: 0.18),
+                  valueColor: AlwaysStoppedAnimation(
+                    _cloudStorageUsageColor(selectedDestination),
+                  ),
+                ),
               ),
-              child: Row(
-                children: [
-                  buildModeOption(CloudSyncMode.auto),
-                  buildModeOption(CloudSyncMode.manual),
-                ],
-              ),
-            ),
-          ),
+            ],
+          ],
         ],
       );
     }
-
     return MixroomShellSurface(
       radius: 20,
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -8267,33 +8042,9 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
               ),
             ],
           ),
-          if (destinations.length > 1 || canConfigureCloudSync) ...[
+          if (destinations.length > 1) ...[
             const SizedBox(height: 10),
-            LayoutBuilder(
-              builder: (context, constraints) {
-                final useSingleRow =
-                    destinations.length > 1 &&
-                    canConfigureCloudSync &&
-                    constraints.maxWidth >= 600;
-                if (useSingleRow) {
-                  return Row(
-                    children: [
-                      Expanded(child: buildLocationControl()),
-                      const SizedBox(width: 16),
-                      Expanded(child: buildSyncControl()),
-                    ],
-                  );
-                }
-                return Column(
-                  children: [
-                    if (destinations.length > 1) buildLocationControl(),
-                    if (destinations.length > 1 && canConfigureCloudSync)
-                      const SizedBox(height: 6),
-                    if (canConfigureCloudSync) buildSyncControl(),
-                  ],
-                );
-              },
-            ),
+            buildLocationControl(),
           ],
         ],
       ),
@@ -8306,7 +8057,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
   );
 
   Widget _buildLibrary(BuildContext context, double availableWidth) {
-    final auth = context.watch<AuthService>();
+    context.watch<AuthService>();
     final entitlement = context.watch<EntitlementService>();
     final cloudProjectsEnabled = entitlement.areCloudProjectsEnabled;
     final visibleLibraryTabs = _visibleLibraryTabs;
@@ -8319,10 +8070,6 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
         if (mounted) _setLibraryTab(selectedLibraryTab);
       });
     }
-    final canConfigureCloudSync =
-        cloudProjectsEnabled &&
-        auth.isSignedIn &&
-        entitlement.canUseCapability(SubscriptionCapability.cloudProjects);
     final canCreate = _projects.length < _localProjectLimit();
     final hasSearchQuery = _searchController.text.trim().isNotEmpty;
     final searchFocused = _searchFocusNode.hasFocus;
@@ -8886,7 +8633,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                                       'projects_list_${tab.name}',
                                     ),
                                     controller: _libraryScrollControllers[tab],
-                                    itemCount: visibleEntries.length + (_sharingEntryEnabled && tab == _ProjectLibraryTab.cloudProjects ? 1 : 0),
+                                    itemCount: visibleEntries.length + (_sharingEntryEnabled && (tab == _ProjectLibraryTab.cloudProjects || (_finalNavigationEnabled && tab == _ProjectLibraryTab.yourProjects)) ? 1 : 0),
                                     separatorBuilder: (_, __) =>
                                         const SizedBox(height: 10),
                                     itemBuilder: (_, i) {
@@ -9123,7 +8870,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                                               )
                                             : L10n.translate(
                                                 context,
-                                                'Available in cloud',
+                                                'Download to open',
                                               );
                                         final locationLabel =
                                             _cloudProjectLocationLabel(cloud);
@@ -9153,6 +8900,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                                                 icon: localCloudStatus.icon,
                                                 color: localCloudStatus.color
                                                     .withValues(alpha: 0.88),
+                                                onTap: _projectCloudRecoveryAction(local!),
                                               )
                                             : _ProjectTileStatus(
                                                 label: availabilityLabel,
@@ -9259,6 +9007,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                                                                       primaryDetailLine,
                                                                   trailing:
                                                                       locationLabel,
+                                                                  preserveTrailing: _finalNavigationEnabled && _availableCloudDestinations(context.read<EntitlementService>()).length > 1,
                                                                 ),
                                                                 if (frozenMix !=
                                                                     null) ...[
@@ -9391,7 +9140,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                                   ));
                                 },
                               );
-                        if (tab == _ProjectLibraryTab.cloudProjects && !_loading && _loadError == null) {
+                        if ((tab == _ProjectLibraryTab.cloudProjects || (_finalNavigationEnabled && tab == _ProjectLibraryTab.yourProjects)) && !_loading && _loadError == null) {
                           if (visibleEntries.isEmpty && (_ownedGroupCursor != null || _ownedGroupError != null || _ownedGroupOperation != null)) {
                             tabBody = Center(child: _ownedGroupPageFooter());
                           }
@@ -9408,15 +9157,17 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              if (pageTab == _ProjectLibraryTab.browse) ...[
-                                const SizedBox(height: 12),
-                                _buildBrowseSourceMenu(),
-                              ],
-                              if (tab == _ProjectLibraryTab.cloudProjects) ...[
+                              if (_finalNavigationEnabled && _cloudError != null)
+                                AccountGlassAction(onPressed: () => _refresh(includeCloud: true),
+                                  child: Text(L10n.translate(context, 'Could not load cloud projects. Retry'))),
+                              if (_finalNavigationEnabled && tab == _ProjectLibraryTab.yourProjects &&
+                                  _cloudProjectsFeatureEnabled) ...[
                                 const SizedBox(height: 6),
-                                _buildCloudStoragePanel(
-                                  canConfigureCloudSync: canConfigureCloudSync,
-                                ),
+                                _buildCloudStoragePanel(locationsOnly: true),
+                                const SizedBox(height: 10),
+                              ] else if (tab == _ProjectLibraryTab.cloudProjects) ...[
+                                const SizedBox(height: 6),
+                                _buildCloudStoragePanel(),
                                 if (hasSearchQuery) _buildCloudGroupSearchStatus(),
                                 const SizedBox(height: 10),
                               ] else
@@ -9601,11 +9352,13 @@ class _ProjectTileStatus {
     required this.label,
     required this.icon,
     required this.color,
+    this.onTap,
   });
 
   final String label;
   final IconData icon;
   final Color color;
+  final VoidCallback? onTap;
 }
 
 class _SharedProjectRoleBadge extends StatelessWidget {
@@ -9695,25 +9448,22 @@ class _ProjectTileHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final reduceMotion =
         MediaQuery.maybeOf(context)?.disableAnimations ?? false;
-    return Row(
-      children: [
-        Expanded(
-          child: Text(
-            title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontFamily: 'Pretendard',
-              color: Color(0xFFF4F4F4),
-              fontSize: 15,
-              fontWeight: FontWeight.w600,
-              height: 22 / 15,
-            ),
-          ),
-        ),
-        if (status case final _ProjectTileStatus value) ...[
-          const SizedBox(width: 10),
-          AnimatedSwitcher(
+    final name = Text(
+      title,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: const TextStyle(
+        fontFamily: 'Pretendard',
+        color: Color(0xFFF4F4F4),
+        fontSize: 15,
+        fontWeight: FontWeight.w600,
+        height: 22 / 15,
+      ),
+    );
+    final value = status;
+    final statusView = value == null || value.label.isEmpty
+        ? null
+        : AnimatedSwitcher(
             duration: reduceMotion
                 ? Duration.zero
                 : const Duration(milliseconds: 160),
@@ -9725,9 +9475,22 @@ class _ProjectTileHeader extends StatelessWidget {
               key: ValueKey('${value.icon.codePoint}:${value.label}'),
               status: value,
             ),
-          ),
-        ],
-      ],
+          );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth < 360 && statusView != null) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [name, const SizedBox(height: 2), statusView],
+          );
+        }
+        return Row(
+          children: [
+            Expanded(child: name),
+            if (statusView != null) ...[const SizedBox(width: 10), statusView],
+          ],
+        );
+      },
     );
   }
 }
@@ -9739,42 +9502,59 @@ class _ProjectTileStatusView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 180),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (status.icon == Icons.sync_rounded)
-            SizedBox.square(dimension: 14,
-              child: CircularProgressIndicator(strokeWidth: 1.6, color: status.color))
-          else
-            Icon(status.icon, size: 14, color: status.color),
-          const SizedBox(width: 4),
-          Flexible(
-            child: Text(
-              L10n.cloudProjectMessage(context, status.label),
-              maxLines: 3,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontFamily: 'Pretendard',
-                color: status.color,
-                fontSize: 12,
-                fontWeight: FontWeight.w500,
-                height: 22 / 12,
+    final view = InkWell(
+      onTap: status.onTap,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 180),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (status.icon == Icons.sync_rounded)
+              SizedBox.square(
+                dimension: 14,
+                child: CircularProgressIndicator(
+                  strokeWidth: 1.6,
+                  color: status.color,
+                ),
+              )
+            else
+              Icon(status.icon, size: 14, color: status.color),
+            const SizedBox(width: 4),
+            Flexible(
+              child: Text(
+                L10n.cloudProjectMessage(context, status.label),
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontFamily: 'Pretendard',
+                  color: status.color,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                  height: 22 / 12,
+                ),
               ),
             ),
-          ),
-        ],
+            if (status.onTap != null)
+              Icon(Icons.chevron_right_rounded, size: 14, color: status.color),
+          ],
+        ),
       ),
     );
+    return status.icon == Icons.compare_arrows_rounded
+        ? Tooltip(
+            message: L10n.translate(context, 'This project changed on this device and in the cloud.'),
+            child: view,
+          )
+        : view;
   }
 }
 
 class _ProjectTileMetadata extends StatelessWidget {
-  const _ProjectTileMetadata({required this.primary, this.trailing});
+  const _ProjectTileMetadata({required this.primary, this.trailing, this.preserveTrailing = false});
 
   final String primary;
   final String? trailing;
+  final bool preserveTrailing;
 
   @override
   Widget build(BuildContext context) {
@@ -9787,6 +9567,15 @@ class _ProjectTileMetadata extends StatelessWidget {
     );
     return LayoutBuilder(
       builder: (context, constraints) {
+        if (preserveTrailing && trailingLabel.isNotEmpty && constraints.maxWidth < 300) {
+          return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(L10n.cloudProjectMessage(context, primary), maxLines: 2,
+              overflow: TextOverflow.ellipsis, style: primaryStyle),
+            Text(L10n.cloudProjectMessage(context, trailingLabel), maxLines: 1,
+              overflow: TextOverflow.ellipsis, style: primaryStyle.copyWith(
+                color: Colors.white.withValues(alpha: 0.62), fontWeight: FontWeight.w500)),
+          ]);
+        }
         final showTrailing =
             trailingLabel.isNotEmpty && constraints.maxWidth >= 300;
         final proportionalWidth = constraints.maxWidth * 0.34;
@@ -10115,14 +9904,16 @@ class _DemoTimelineRowPainter extends CustomPainter {
         ..strokeWidth = 1;
       final centerY = rect.center.dy;
       final peaks = clip.waveformPeaks;
-      final sampleCount = (rect.width / 3).floor().clamp(4, 96);
+      // Keep waveform density consistent as demo cards widen.
+      final sampleCount = math.max(4, (rect.width / 3).floor());
       for (var i = 0; i < sampleCount && peaks.isNotEmpty; i++) {
         final x = rect.left + rect.width * (i + 0.5) / sampleCount;
-        final peakIndex = (i * peaks.length / sampleCount).floor().clamp(
-          0,
-          peaks.length - 1,
-        );
-        final height = 1.5 + peaks[peakIndex] * (rect.height * 0.70);
+        final position = i * (peaks.length - 1) / (sampleCount - 1);
+        final lower = position.floor();
+        final upper = math.min(lower + 1, peaks.length - 1);
+        final peak =
+            peaks[lower] + (peaks[upper] - peaks[lower]) * (position - lower);
+        final height = 1.5 + peak * (rect.height * 0.70);
         canvas.drawLine(
           Offset(x, centerY - height / 2),
           Offset(x, centerY + height / 2),

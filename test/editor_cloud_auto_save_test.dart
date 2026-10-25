@@ -18,6 +18,52 @@ void main() {
     schedule = EditorCloudAutoSave(now: () => now);
   });
 
+  test('legacy editor and library pause quota and permission errors, but retry transient failures', () {
+    for (final status in [400, 401, 403, 409, 413]) {
+      expect(
+        cloudAutoSyncFailureIsPermanent(
+          CloudProjectApiException(
+            path: '/upload',
+            statusCode: status,
+            body: '',
+            message: '',
+          ),
+        ),
+        true,
+      );
+    }
+    for (final status in [408, 429, 500, 503]) {
+      expect(
+        cloudAutoSyncFailureIsPermanent(
+          CloudProjectApiException(
+            path: '/upload',
+            statusCode: status,
+            body: '',
+            message: '',
+          ),
+        ),
+        false,
+      );
+    }
+    expect(
+      cloudAutoSyncFailureIsPermanent(
+        const CloudSharingException('QUOTA_EXCEEDED', 'Full'),
+      ),
+      true,
+    );
+    expect(
+      cloudAutoSyncFailureIsPermanent(
+        const CloudSharingException('ACCESS_DENIED', 'No access'),
+      ),
+      true,
+    );
+    expect(cloudAutoSyncFailureIsPermanent(const CloudDownloadException('LOCAL_WORK_CHANGED', 'New edits')), false);
+    expect(
+      cloudAutoSyncFailureIsPermanent(const SocketException('Offline')),
+      false,
+    );
+  });
+
   test('clean opening schedules nothing; settled draft uses sixty seconds', () {
     expect(schedule.delay, isNull);
     schedule.changed();
@@ -59,7 +105,9 @@ void main() {
       schedule.changed();
       schedule.started();
       expect(schedule.delay, isNull);
-      for (var i = 0; i < 20; i++) { schedule.changed(); }
+      for (var i = 0; i < 20; i++) {
+        schedule.changed();
+      }
       schedule.completed(newerDraft: true);
       expect(schedule.delay, const Duration(seconds: 60));
       schedule.started();

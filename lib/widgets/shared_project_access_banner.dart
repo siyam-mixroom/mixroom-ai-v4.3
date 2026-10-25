@@ -5,7 +5,6 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:mixroom/widgets/mixroom_glass_menu_host.dart';
-import 'package:mixroom/helpers/cloud_sync_preferences.dart';
 
 class SharedProjectAction {
   const SharedProjectAction(
@@ -26,19 +25,6 @@ SharedProjectAction sharedAccessRefreshMenuItem({required bool checking}) =>
       checking ? 'Checking access…' : 'Refresh access',
       enabled: !checking,
     );
-
-List<SharedProjectAction> editorCloudSaveModeItems({
-  required CloudSyncMode mode,
-  required bool enabled,
-}) => [
-  for (final option in CloudSyncMode.values)
-    SharedProjectAction(
-      option.name,
-      option == CloudSyncMode.auto ? 'Auto cloud saves' : 'Manual cloud saves',
-      enabled: enabled,
-      selected: mode == option,
-    ),
-];
 
 /// Uses the same glass menu and keyboard handling as the Projects actions.
 class SharedProjectActionsMenu extends StatelessWidget {

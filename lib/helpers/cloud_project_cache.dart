@@ -36,6 +36,7 @@ Future<void> acknowledgeLegacyCloudUpload({
   required CloudProjectAccessItem publication,
   required CloudDownloadOperation operation,
   ProjectCommentsService? commentsService,
+  String? assetsFingerprint,
 }) async {
  await ProjectManager.mergeCloudPublication(directory, (current) {
   operation.check();
@@ -74,6 +75,7 @@ Future<void> acknowledgeLegacyCloudUpload({
     'cloudSyncedAt': DateTime.now().toUtc().toIso8601String(),
     'cloudChangeFingerprint': ProjectCompatibilityService.cloudChangeFingerprint(snapshot),
     'cloudPublishedName': snapshot['name'],
+    if (assetsFingerprint != null) 'cloudPublishedAssetsFingerprint': assetsFingerprint,
   });
   for (final entry in {
     'cloudWorkspaceId': publication.workspaceId,

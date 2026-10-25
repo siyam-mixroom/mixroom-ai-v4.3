@@ -240,15 +240,6 @@ void main() {
                                         onSelected: chosen.add,
                                         actions: const [
                                           SharedProjectAction(
-                                            'auto',
-                                            'Auto cloud saves',
-                                            selected: true,
-                                          ),
-                                          SharedProjectAction(
-                                            'manual',
-                                            'Manual cloud saves',
-                                          ),
-                                          SharedProjectAction(
                                             'cloud',
                                             'Save to cloud',
                                             enabled: false,

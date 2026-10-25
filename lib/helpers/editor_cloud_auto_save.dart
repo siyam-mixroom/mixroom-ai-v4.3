@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:http/http.dart' as http;
 import 'package:mixroom/helpers/authenticated_cloud_download.dart';
+import 'package:mixroom/helpers/cloud_project_service.dart';
 import 'package:mixroom/models/cloud_project_sharing_models.dart';
 
 /// Scheduling only: the DAW owns its existing timer, eligibility and uploader.
@@ -62,8 +63,10 @@ class EditorCloudAutoSave {
   bool get retryScheduled => _retryAt != null && pausedCode == null;
 
   /// Back flushes the quiet-period draft, but never bypasses a failure pause or
-  /// a provider retry delay. Local checkpoints in Manual mode remain separate.
-  bool get canFlushOnExit => dirty && pausedCode == null &&
+  /// a provider retry delay. Local checkpoints remain independent.
+  bool get canFlushOnExit =>
+      dirty &&
+      pausedCode == null &&
       (_retryAt == null || !_retryAt!.isAfter(_now()));
 
   Duration? get delay {
@@ -119,4 +122,25 @@ Duration? editorCloudAutoRetryDelay(Object error, int failureCount) {
     delay = Duration(seconds: retryAfter);
   }
   return delay;
+}
+
+/// Legacy editor and library uploads share the same passive retry policy.
+bool cloudAutoSyncFailureIsPermanent(Object error) {
+  if ((error is CloudSharingException && error.code == 'LOCAL_WORK_CHANGED') ||
+      (error is CloudDownloadException && error.code == 'LOCAL_WORK_CHANGED')) return false;
+  if (error is CloudProjectApiException) {
+    return error.statusCode >= 400 &&
+        error.statusCode < 500 &&
+        error.statusCode != 408 &&
+        error.statusCode != 429;
+  }
+  if (error is CloudSharingException || error is CloudDownloadException) {
+    return editorCloudAutoRetryDelay(error, 1) == null;
+  }
+  final raw = error.toString().toLowerCase();
+  return raw.contains('revision conflict') ||
+      raw.contains('current plan') ||
+      raw.contains('limit reached') ||
+      raw.contains('storage limit') ||
+      raw.contains('(403)');
 }

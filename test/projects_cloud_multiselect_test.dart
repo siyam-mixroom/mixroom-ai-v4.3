@@ -12,11 +12,22 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:mixroom/helpers/auth_service.dart';
+import 'package:mixroom/helpers/audio_project_persistence.dart';
+import 'package:mixroom/helpers/app_user_service.dart';
+import 'package:mixroom/screens/signed_in_shell.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:mixroom/helpers/cloud_project_service.dart';
+import 'package:mixroom/helpers/cloud_project_locations.dart';
+import 'package:mixroom/helpers/cloud_sync_preferences.dart';
+import 'package:mixroom/widgets/cloud_project_location_picker.dart';
 import 'package:mixroom/helpers/authenticated_cloud_download.dart';
 import 'package:mixroom/helpers/cognito_auth_client.dart';
 import 'package:mixroom/helpers/entitlement_service.dart';
 import 'package:mixroom/helpers/project_manager.dart';
+import 'package:mixroom/helpers/cloud_project_asset_index.dart';
+import 'package:mixroom/helpers/project_compatibility_service.dart';
+import 'package:mixroom/helpers/project_device_storage.dart';
+import 'package:mixroom/screens/project_storage.dart';
 import 'package:mixroom/helpers/shared_cloud_cache_paths.dart';
 import 'package:mixroom/l10n/l10n.dart';
 import 'package:mixroom/models/auth_user_profile.dart';
@@ -49,6 +60,690 @@ void main() {
     if (projectRoot.existsSync()) {
       projectRoot.deleteSync(recursive: true);
     }
+  });
+
+  for (final size in [const Size(390, 844), const Size(1280, 900)]) {
+    testWidgets('main tabs retain Browse and skip redundant checks at $size', (tester) async {
+      const updates = MethodChannel('dev.leanflutter.plugins/auto_updater_event');
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(updates, (_) async => null);
+      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(updates, null));
+      PackageInfo.setMockInitialValues(appName: 'Mixroom', packageName: 'mixroom',
+        version: '', buildNumber: '1', buildSignature: '');
+      final auth = _signedInAuth();
+      ProjectManager.bindLibraryAccount(() => auth.signedInUser?.userId);
+      final service = _FakeCloudProjectService(List.generate(24,
+        (i) => _cloudProject('Song ${i.toString().padLeft(2, '0')}', ownerUserId: 'user-1')));
+      addTearDown(service.close);
+      final appUser = AppUserService();
+      addTearDown(appUser.dispose);
+      await _pumpProjects(tester, service, auth: auth, size: size,
+        home: MultiProvider(providers: [
+          Provider<CloudProjectService>.value(value: service),
+          ChangeNotifierProvider<AppUserService>.value(value: appUser),
+        ], child: const SignedInShell()));
+      for (var i = 0; i < 100 && service.listProjectsCalls == 0; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+        await _pumpFrames(tester, frames: 2);
+      }
+      expect(service.listProjectsCalls, 1);
+      final library = find.byWidgetPredicate((w) => w is ProjectsScreen && !w.demoOnly,
+        skipOffstage: false);
+      final state = tester.state(library);
+      final scroll = Scrollable.of(tester.element(_cloudCard('Song 00'))).position;
+      scroll.jumpTo(200);
+      await _pumpFrames(tester);
+      final offset = scroll.pixels;
+      final calls = service.listProjectsCalls;
+      void select(MixroomMainTab tab) {
+        if (find.byType(MixroomMainBottomDock).evaluate().isNotEmpty) {
+          tester.widget<MixroomMainBottomDock>(find.byType(MixroomMainBottomDock)).onTabSelected(tab);
+        } else {
+          tester.widget<MixroomMainSideRail>(find.byType(MixroomMainSideRail)).onTabSelected(tab);
+        }
+      }
+      select(MixroomMainTab.platform);
+      await _pumpFrames(tester);
+      expect(tester.state(library), same(state));
+      expect(service.listProjectsCalls, calls);
+      select(MixroomMainTab.projects);
+      await _pumpFrames(tester);
+      expect(tester.state(library), same(state));
+      expect(scroll.pixels, offset);
+      expect(service.listProjectsCalls, calls);
+      await tester.tap(find.text('Recent'));
+      await _pumpFrames(tester);
+      await tester.tap(find.text('Browse'));
+      await _pumpFrames(tester);
+      expect(service.listProjectsCalls, calls);
+      // Polling stays paused while the library is hidden, then checks once on return.
+      select(MixroomMainTab.platform);
+      await _pumpFrames(tester);
+      await tester.pump(const Duration(minutes: 3));
+      expect(service.listProjectsCalls, calls);
+      select(MixroomMainTab.projects);
+      await _pumpFrames(tester);
+      expect(service.listProjectsCalls, calls + 1);
+      expect(service.legacyUploads, 0);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  testWidgets('local updates retain live cloud rows and sync timestamps do not reorder downloads', (tester) async {
+    final older = (await tester.runAsync(() => ProjectManager.createNewProjectDir(name: 'Live title')))!;
+    final newer = (await tester.runAsync(() => ProjectManager.createNewProjectDir(name: 'Newer local')))!;
+    final oldSource = await ProjectManager.readProjectJson(older);
+    oldSource['lastOpenedAt'] = DateTime.utc(2020).millisecondsSinceEpoch;
+    oldSource['cloudProjectId'] = 'Live title';
+    await ProjectManager.writeProjectJson(older, oldSource);
+    final newSource = await ProjectManager.readProjectJson(newer);
+    newSource['lastOpenedAt'] = DateTime.utc(2021).millisecondsSinceEpoch;
+    await ProjectManager.writeProjectJson(newer, newSource);
+    final cached = _FakeCloudProjectService([
+      _cloudProject('Cached title', ownerUserId: 'user-1', localProjectId: oldSource['projectId']),
+    ]);
+    addTearDown(cached.close);
+    final service = _FakeCloudProjectService([
+      _cloudProject('Live title', ownerUserId: 'user-1', localProjectId: oldSource['projectId']),
+    ]);
+    addTearDown(service.close);
+    await _pumpProjects(tester, service, navigation: true,
+      entitlement: _FakeEntitlementService(cached.snapshot));
+    for (var i = 0; i < 100 && find.text('Cached title').evaluate().isNotEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await _pumpFrames(tester, frames: 2);
+    }
+    expect(find.text('Cached title'), findsNothing);
+    expect(tester.getTopLeft(find.text('Newer local')).dy,
+      lessThan(tester.getTopLeft(find.text('Live title')).dy));
+    final calls = service.listProjectsCalls;
+    final pending = Completer<CloudProjectAccessSnapshot>();
+    service.listing = (_) => pending.future;
+    await tester.runAsync(() => ProjectManager.createNewProjectDir(name: 'Added locally'));
+    ProjectManager.notifyProjectLibraryChanged();
+    for (var i = 0; i < 100 && service.listProjectsCalls == calls; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await _pumpFrames(tester, frames: 2);
+    }
+    expect(service.listProjectsCalls, calls + 1);
+    expect(find.text('Added locally'), findsOneWidget);
+    expect(find.text('Live title'), findsOneWidget);
+    expect(find.text('Cached title'), findsNothing);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(tester.getTopLeft(find.text('Newer local')).dy,
+      lessThan(tester.getTopLeft(find.text('Live title')).dy));
+    pending.complete(service.snapshot);
+    await _pumpFrames(tester);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('Browse merges storage copies and switches accounts without leaking cached rows', (tester) async {
+    final auth = _signedInAuth();
+    ProjectManager.bindLibraryAccount(() => auth.signedInUser?.userId);
+    final local = (await tester.runAsync(() => ProjectManager.createNewProjectDir(name: 'My Song')))!;
+    final source = await ProjectManager.readProjectJson(local);
+    source['cloudProjectId'] = 'My Song';
+    await ProjectManager.writeProjectJson(local, source);
+    final service = _FakeCloudProjectService([
+      _cloudProject('My Song', ownerUserId: 'user-1', localProjectId: source['projectId']),
+      _cloudProject('Cloud only', ownerUserId: 'user-1'),
+      _cloudProject('Someone else’s project', ownerUserId: 'user-2'),
+    ]);
+    addTearDown(service.close);
+    await _pumpProjects(tester, service, auth: auth, navigation: true, size: const Size(390, 844));
+    await tester.tap(find.text('Browse'));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+    await _pumpFrames(tester, frames: 30);
+    expect(find.text('My Song'), findsOneWidget);
+    expect(find.text('Cloud only'), findsOneWidget);
+    expect(find.text('Someone else’s project'), findsNothing);
+    expect(find.text('Browse'), findsOneWidget);
+    expect(find.byKey(const ValueKey('browse_source_menu')), findsNothing);
+    _primeSignedInAuth(auth, userId: 'user-2');
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+    await _pumpFrames(tester, frames: 30);
+    expect(find.text('My Song'), findsNothing);
+    expect(local.existsSync(), isTrue);
+    _primeSignedInAuth(auth, userId: 'user-1');
+    for (var i = 0; i < 100 && find.text('My Song').evaluate().isEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await _pumpFrames(tester, frames: 2);
+    }
+    expect(find.text('My Song'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  for (final size in [const Size(390, 844), const Size(1280, 900)]) {
+    testWidgets('Browse filters personal, education and read-only studio access at $size', (tester) async {
+      final auth = _signedInAuth();
+      ProjectManager.bindLibraryAccount(() => auth.signedInUser?.userId);
+      final local = (await tester.runAsync(() => ProjectManager.createNewProjectDir(name: 'Local song')))!;
+      ProjectManager.cloudProjectSyncInFlight.value = {await ProjectManager.ensureProjectId(local)};
+      await CloudSyncPreferences.saveDefaultWorkspaceId('studio');
+      final service = _FakeCloudProjectService([
+        _cloudProject('Personal song', ownerUserId: 'user-1'),
+        _cloudProject('Class song', ownerUserId: 'teacher', workspaceId: 'education'),
+        _cloudProject('Studio song', ownerUserId: 'producer', workspaceId: 'studio', canWrite: false),
+        _cloudProject('Private to another user', ownerUserId: 'user-2'),
+      ])..storageLocations = [_workspaceLocation('education', 'Education', usedBytes: 256),
+        _workspaceLocation('studio', 'Studio', canWrite: false, usedBytes: 1024)];
+      addTearDown(service.close);
+      final libraryKey = GlobalKey<ProjectsScreenState>();
+      await _pumpProjects(tester, service, auth: auth, navigation: true, size: size,
+        libraryKey: libraryKey);
+      await tester.tap(find.text('Browse'));
+      await _pumpFrames(tester);
+      expect(find.text('All locations'), findsOneWidget);
+      expect(find.byKey(const ValueKey('library_storage_usage')), findsNothing);
+      expect(find.text('Local song'), findsOneWidget);
+      expect(find.text('Class song'), findsOneWidget);
+      expect(find.text('Studio song'), findsOneWidget);
+      expect(find.text('Private to another user'), findsNothing);
+      expect(find.descendant(of: _cloudCard('Class song'), matching: find.text('Education')), findsOneWidget);
+      expect(find.descendant(of: _cloudCard('Studio song'), matching: find.text('Studio')), findsOneWidget);
+      final selector = find.byWidgetPredicate((widget) => widget.key is GlobalObjectKey &&
+        (widget.key! as GlobalObjectKey).value == 'library_location_selector');
+      await tester.tap(selector);
+      await _pumpFrames(tester);
+      expect(find.text('256 B of 1.0 KB used'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('project_location_education')));
+      await _pumpFrames(tester);
+      expect(find.text('Class song'), findsOneWidget);
+      expect(find.text('Personal song'), findsNothing);
+      expect(find.text('Local song'), findsNothing);
+      expect(find.text('Studio song'), findsNothing);
+      expect(await CloudSyncPreferences.loadDefaultWorkspaceId(), 'studio');
+      expect((await libraryKey.currentState!.chooseCreationLocation())?.workspaceId, 'education');
+      expect(find.text('256 B of 1.0 KB used'), findsOneWidget);
+      expect(tester.widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator)).value, 0.25);
+      await tester.tap(selector);
+      await _pumpFrames(tester);
+      await tester.tap(find.byKey(const ValueKey('project_location_studio')));
+      await _pumpFrames(tester);
+      expect(find.text('Studio song'), findsOneWidget);
+      expect(libraryKey.currentState!.canCreateInLocation(const CloudProjectLocation.workspace(
+        workspaceId: 'studio', organizationId: 'org-studio', label: 'Studio', subtitle: '',
+        canWrite: true, status: 'active')), isFalse);
+      expect(find.text('Read-only • Storage full • 1.0 KB of 1.0 KB used'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('location_access_help_studio')));
+      await _pumpFrames(tester);
+      expect(find.text(CloudProjectLocation.pausedAccessMessage), findsOneWidget);
+      expect(find.byKey(const ValueKey('project_location_studio')), findsNothing);
+      Tooltip.dismissAllToolTips();
+      await _pumpFrames(tester);
+      expect(find.text('Class song'), findsNothing);
+      await tester.tap(selector);
+      await _pumpFrames(tester);
+      await tester.tap(find.byKey(const ValueKey('project_location_')));
+      await _pumpFrames(tester);
+      expect(find.text('Personal song'), findsOneWidget);
+      expect(find.text('Local song'), findsOneWidget);
+      expect(find.text('Studio song'), findsNothing);
+      expect((await libraryKey.currentState!.chooseCreationLocation())?.workspaceId, '');
+      await tester.tap(find.text('Recent'));
+      await _pumpFrames(tester);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  for (final plan in ['free', 'studio', 'education']) {
+    testWidgets('Personal local usage follows the effective $plan entitlement', (tester) async {
+      final auth = _signedInAuth();
+      ProjectManager.bindLibraryAccount(() => auth.signedInUser?.userId);
+      await tester.runAsync(() async {
+        for (final name in ['Cloud copy', 'Local draft']) {
+          final dir = await ProjectManager.createNewProjectDir(name: name);
+          final source = await ProjectManager.readProjectJson(dir);
+          if (name == 'Cloud copy') {
+            source['cloudProjectId'] = name;
+            await ProjectManager.writeProjectJson(dir, source);
+          }
+          ProjectManager.cloudProjectSyncInFlight.value = {
+            ...ProjectManager.cloudProjectSyncInFlight.value,
+            await ProjectManager.ensureProjectId(dir),
+          };
+        }
+      });
+      final service = _FakeCloudProjectService([
+        _cloudProject('Cloud copy', ownerUserId: 'user-1'),
+      ])..storageLocations = [CloudProjectStorageLocation.fromJson({
+        'storage_scope': 'personal', 'workspace_id': '', 'label': 'Personal',
+        'plan_code': 'free', 'project_count': 1, 'project_limit': 1,
+        'limit_bytes': 1024 * 1024, 'can_write': true,
+      })];
+      addTearDown(service.close);
+      final entitlement = _FakeEntitlementService(service.snapshot,
+        localPlan: EntitlementSnapshot.fromJson({'plan_code': plan}, fallbackUserId: 'user-1'));
+      await _pumpProjects(tester, service, auth: auth, entitlement: entitlement,
+        navigation: true, size: const Size(390, 844), textScale: 1.6);
+      expect(find.textContaining('Free Cloud Projects: 1 of 1 used'), findsOneWidget);
+      expect(find.textContaining('Free Local Projects: 2 of 10 used'),
+        plan == 'free' ? findsOneWidget : findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  testWidgets(
+    'an already-open location picker updates when startup discovery completes',
+    (tester) async {
+      final service = _FakeCloudProjectService([]);
+      addTearDown(service.close);
+      final entitlement = _FakeEntitlementService(service.snapshot)
+        ..locationsLoading = true;
+      await _pumpProjects(
+        tester,
+        service,
+        entitlement: entitlement,
+        navigation: true,
+        size: const Size(390, 844),
+      );
+      expect(find.text('Loading locations…'), findsOneWidget);
+      await tester.tap(
+        find.byWidgetPredicate(
+          (w) =>
+              w.key is GlobalObjectKey &&
+              (w.key! as GlobalObjectKey).value == 'library_location_selector',
+        ),
+      );
+      await _pumpFrames(tester);
+      expect(
+        find.byKey(const ValueKey('project_location_school')),
+        findsNothing,
+      );
+      entitlement.finishLocationDiscovery();
+      await _pumpFrames(tester);
+      expect(find.text('Loading locations…'), findsNothing);
+      expect(
+        find.byKey(const ValueKey('project_location_school')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const ValueKey('project_location_school')));
+      await _pumpFrames(tester);
+      expect(find.text('Northside School'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'creation waits for location discovery instead of silently choosing Personal',
+    (tester) async {
+      final service = _FakeCloudProjectService([]);
+      addTearDown(service.close);
+      final entitlement = _FakeEntitlementService(service.snapshot)
+        ..locationsLoading = true;
+      CloudProjectLocation? selected;
+      await _pumpProjects(
+        tester,
+        service,
+        entitlement: entitlement,
+        home: Builder(
+          builder: (context) => Center(
+            child: TextButton(
+              onPressed: () async {
+                selected = await chooseNewProjectLocation(context, entitlement);
+              },
+              child: const Text('New Project'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('New Project'));
+      await _pumpFrames(tester);
+      expect(find.text('Loading locations…'), findsOneWidget);
+      expect(selected, isNull);
+      entitlement.finishLocationDiscovery();
+      await _pumpFrames(tester);
+      expect(
+        find.byKey(const ValueKey('new_project_location_school')),
+        findsOneWidget,
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('new_project_location_school')),
+      );
+      await _pumpFrames(tester);
+      expect(selected?.workspaceId, 'school');
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('unlimited workspace storage never borrows the Personal quota', (tester) async {
+    final service = _FakeCloudProjectService([])..storageLocations = [
+      _workspaceLocation('education', 'Education', usedBytes: 2 * 1024 * 1024, limitBytes: null)];
+    addTearDown(service.close);
+    await _pumpProjects(tester, service, navigation: true);
+    await tester.tap(find.text('Browse'));
+    await _pumpFrames(tester);
+    await tester.tap(find.byWidgetPredicate((widget) => widget.key is GlobalObjectKey &&
+      (widget.key! as GlobalObjectKey).value == 'library_location_selector'));
+    await _pumpFrames(tester);
+    await tester.tap(find.byKey(const ValueKey('project_location_education')));
+    await _pumpFrames(tester);
+    expect(find.text('2.0 MB used'), findsOneWidget);
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+    expect(find.textContaining('Storage full'), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('studio quota changes resume a paused save without changing personal storage', (tester) async {
+    const paths = MethodChannel('plugins.flutter.io/path_provider');
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(paths, (call) async => projectRoot.path);
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(paths, null));
+    final auth = _signedInAuth();
+    _primeSignedInAuth(auth, userId: 'studio-quota-user');
+    ProjectManager.bindLibraryAccount(() => auth.signedInUser?.userId);
+    await tester.runAsync(() => ProjectManager.createNewProjectDir(name: 'Studio draft',
+      cloudWorkspaceId: 'studio', cloudOrganizationId: 'org-studio'));
+    final service = _FakeCloudProjectService([])
+      ..storageLocations = [_workspaceLocation('studio', 'Studio', usedBytes: 1024, limitBytes: 4096)]
+      ..uploadError = const CloudProjectApiException(path: '/upload', statusCode: 403,
+        body: 'quota exceeded', message: 'Full');
+    addTearDown(service.close);
+    await _pumpProjects(tester, service, auth: auth, navigation: true);
+    await tester.tap(find.text('Browse'));
+    for (var attempt = 0; attempt < 1000; attempt++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 2)));
+      await tester.pump(const Duration(milliseconds: 20));
+      if (service.legacyUploads == 1 && ProjectManager.cloudProjectSyncInFlight.value.isEmpty &&
+          find.text('Sync failed · Retry').evaluate().isNotEmpty) break;
+    }
+    expect(service.legacyUploads, 1);
+    // More usage cannot repair a quota failure and must not rebuild the bundle.
+    service.storageLocations = [_workspaceLocation('studio', 'Studio', usedBytes: 2048, limitBytes: 4096)];
+    await tester.pump(const Duration(minutes: 2));
+    ProjectManager.notifyProjectLibraryChanged();
+    for (var attempt = 0; attempt < 40; attempt++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 2)));
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    expect(service.legacyUploads, 1);
+    service.storageLocations = [_workspaceLocation('studio', 'Studio', usedBytes: 0, limitBytes: 4096)];
+    ProjectManager.notifyProjectLibraryChanged();
+    // Finish the asynchronous listing before advancing its next retry timer.
+    for (var attempt = 0; attempt < 40; attempt++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 2)));
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    await tester.pump(const Duration(minutes: 2));
+    for (var attempt = 0; attempt < 1000; attempt++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 2)));
+      await tester.pump(const Duration(milliseconds: 20));
+      if (service.legacyUploads == 2 && ProjectManager.cloudProjectSyncInFlight.value.isEmpty) break;
+    }
+    expect(service.legacyUploads, 2);
+    expect(ProjectManager.cloudProjectSyncInFlight.value, isEmpty);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  for (final conflict in [false, true]) {
+    testWidgets(
+      'storage refresh does not retry a paused ${conflict ? 'conflict' : 'read-only save'}',
+      (tester) async {
+        const paths = MethodChannel('plugins.flutter.io/path_provider');
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          paths,
+          (call) async => projectRoot.path,
+        );
+        addTearDown(
+          () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+            paths,
+            null,
+          ),
+        );
+        final auth = _signedInAuth();
+        _primeSignedInAuth(auth, userId: 'paused-storage-$conflict');
+        ProjectManager.bindLibraryAccount(() => auth.signedInUser?.userId);
+        await tester.runAsync(() async {
+          final directory = await ProjectManager.createNewProjectDir(
+            name: 'Paused song',
+            cloudWorkspaceId: 'studio',
+            cloudOrganizationId: 'org-studio',
+          );
+          final source = await ProjectManager.readProjectJson(directory);
+          source.addAll({
+            'cloudProjectId': 'paused',
+            'cloudAccountId': auth.signedInUser!.userId,
+            'cloudDocumentRevision': conflict ? 6 : 7,
+            'cloudChangeFingerprint': 'older-content',
+          });
+          await ProjectManager.writeProjectJson(directory, source);
+        });
+        final service =
+            _FakeCloudProjectService([
+                _cloudProject(
+                  'paused',
+                  ownerUserId: auth.signedInUser!.userId,
+                  workspaceId: 'studio',
+                  organizationId: 'org-studio',
+                  canWrite: conflict,
+                ),
+              ])
+              ..storageLocations = [
+                _workspaceLocation(
+                  'studio',
+                  'Studio',
+                  usedBytes: 1024,
+                  limitBytes: 4096,
+                ),
+              ];
+        addTearDown(service.close);
+        final failures = <String>[];
+        final previousPrint = debugPrint;
+        debugPrint = (message, {wrapWidth}) {
+          if (message?.startsWith('Library cloud save failed') == true) {
+            failures.add(message!);
+          }
+        };
+        addTearDown(() => debugPrint = previousPrint);
+        await _pumpProjects(tester, service, auth: auth, navigation: true);
+        for (var attempt = 0; attempt < 100 && failures.isEmpty; attempt++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 2)),
+          );
+          await tester.pump(const Duration(milliseconds: 20));
+        }
+        expect(failures, hasLength(1));
+        await tester.pump(const Duration(minutes: 2));
+        service.storageLocations = [
+          _workspaceLocation(
+            'studio',
+            'Studio',
+            usedBytes: 2048,
+            limitBytes: 4096,
+          ),
+        ];
+        final listings = service.listProjectsCalls;
+        ProjectManager.notifyProjectLibraryChanged();
+        for (var attempt = 0; attempt < 80; attempt++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 2)),
+          );
+          await tester.pump(const Duration(milliseconds: 20));
+        }
+        expect(service.listProjectsCalls, greaterThan(listings));
+        expect(failures, hasLength(1));
+        expect(service.legacyUploads, 0);
+        if (!conflict) {
+          service._projects[0] = _cloudProject(
+            'paused',
+            ownerUserId: auth.signedInUser!.userId,
+            workspaceId: 'studio',
+            organizationId: 'org-studio',
+            canWrite: true,
+          );
+          service.uploadsSucceed = true;
+          ProjectManager.notifyProjectLibraryChanged();
+          for (var attempt = 0; attempt < 40; attempt++) {
+            await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 2)),
+            );
+            await tester.pump(const Duration(milliseconds: 20));
+          }
+          await tester.pump(const Duration(minutes: 2));
+          for (var attempt = 0; attempt < 200; attempt++) {
+            await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 2)),
+            );
+            await tester.pump(const Duration(milliseconds: 20));
+            if (service.legacyUploads == 1 &&
+                ProjectManager.cloudProjectSyncInFlight.value.isEmpty) {
+              break;
+            }
+          }
+          expect(service.legacyUploads, 1);
+          expect(failures, hasLength(1));
+        }
+        debugPrint = previousPrint;
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
+
+  for (final preferred in ['', 'education', 'studio', 'removed', null]) {
+    testWidgets('creation uses selected writable location or asks: $preferred', (tester) async {
+      final service = _FakeCloudProjectService([])..storageLocations = [
+        _workspaceLocation('education', 'Education'),
+        _workspaceLocation('studio', 'Studio', canWrite: false)];
+      addTearDown(service.close);
+      final entitlement = _FakeEntitlementService(service.snapshot);
+      CloudProjectLocation? selected;
+      await _pumpProjects(tester, service, entitlement: entitlement,
+        home: Builder(builder: (context) => TextButton(
+          onPressed: () async { selected = await chooseNewProjectLocation(context, entitlement,
+            preferredWorkspaceId: preferred); }, child: const Text('New'))));
+      await tester.tap(find.text('New'));
+      await _pumpFrames(tester);
+      if (preferred == '' || preferred == 'education') {
+        expect(find.text('Create project in'), findsNothing);
+        expect(selected?.workspaceId, preferred);
+      } else {
+        expect(find.text('Create project in'), findsOneWidget);
+        expect(selected, isNull);
+        await tester.tap(find.byKey(const ValueKey('new_project_location_education')));
+        await _pumpFrames(tester);
+        expect(selected?.workspaceId, 'education');
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  testWidgets('new project location choice includes writable workspaces and disables read-only locations', (tester) async {
+    final service = _FakeCloudProjectService([])..storageLocations = [
+      _workspaceLocation('education', 'Education'),
+      _workspaceLocation('studio', 'Studio', canWrite: false)];
+    addTearDown(service.close);
+    final entitlement = _FakeEntitlementService(service.snapshot);
+    CloudProjectLocation? selected;
+    await _pumpProjects(tester, service, entitlement: entitlement, size: const Size(390, 700),
+      textScale: 1.6, home: Builder(builder: (context) => Center(child: TextButton(
+        onPressed: () async { selected = await chooseNewProjectLocation(context, entitlement); },
+        child: const Text('New Project')))));
+    await tester.tap(find.text('New Project'));
+    await _pumpFrames(tester);
+    expect(find.text('Create project in'), findsOneWidget);
+    expect(tester.widget<ListTile>(find.byKey(const ValueKey('new_project_location_studio'))).enabled, false);
+    await tester.tap(find.byKey(const ValueKey('location_access_help_studio')));
+    await _pumpFrames(tester);
+    expect(find.text(CloudProjectLocation.pausedAccessMessage), findsOneWidget);
+    expect(find.text('Create project in'), findsOneWidget);
+    expect(selected, isNull);
+    Tooltip.dismissAllToolTips();
+    await _pumpFrames(tester);
+    await tester.tap(find.byKey(const ValueKey('new_project_location_education')));
+    await _pumpFrames(tester);
+    expect(selected?.workspaceId, 'education');
+    expect(selected?.organizationId, 'org-education');
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  for (final link in ['before selection', 'during confirmation', 'none']) {
+    testWidgets('bulk device deletion respects cloud binding: $link', (tester) async {
+      final directory = (await tester.runAsync(() async {
+        final dir = await ProjectManager.createNewProjectDir(name: 'Device song');
+        if (link == 'before selection') {
+          final source = await ProjectManager.readProjectJson(dir);
+          source['cloudProjectId'] = 'unavailable-cloud';
+          await ProjectManager.writeProjectJson(dir, source);
+        }
+        return dir;
+      }))!;
+      final service = _FakeCloudProjectService([]);
+      addTearDown(service.close);
+      await _pumpProjects(tester, service, navigation: true);
+      await tester.tap(find.text('Browse'));
+      await _pumpFrames(tester);
+      await tester.longPress(find.text('Device song'));
+      await _pumpFrames(tester);
+      await tester.tap(find.byKey(const ValueKey('projects_selection_delete')));
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+      await _pumpFrames(tester);
+      if (link == 'before selection') {
+        expect(find.text('Connect to the cloud before deleting this project.'), findsOneWidget);
+        expect(find.byType(Dialog), findsNothing);
+      } else {
+        expect(find.byType(Dialog), findsOneWidget);
+        if (link == 'during confirmation') {
+          await tester.runAsync(() async {
+            final source = await ProjectManager.readProjectJson(directory);
+            source['cloudProjectId'] = 'just-synced';
+            await ProjectManager.writeProjectJson(directory, source);
+          });
+        }
+        await tester.tap(find.descendant(of: find.byType(Dialog), matching: find.text('Delete')).last);
+        for (var attempt = 0; attempt < 30; attempt++) {
+          await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+          await _pumpFrames(tester, frames: 2);
+          if (link == 'none' && !directory.existsSync()) break;
+          if (find.text('Cloud project access changed. Review your selection and try again.').evaluate().isNotEmpty) break;
+        }
+      }
+      expect(directory.existsSync(), link != 'none');
+      expect(service.deletedProjectIds, isEmpty);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  testWidgets('Storage lists from metadata, but removal still verifies content', (tester) async {
+    final directory = (await tester.runAsync(() async {
+      final dir = await ProjectManager.createNewProjectDir(name: 'Device copy');
+      await File('${dir.path}/audio/take.flac').writeAsBytes([1, 2, 3]);
+      final source = await ProjectManager.readProjectJson(dir);
+      final expected = sha256.convert([9, 8, 7]).toString();
+      source.addAll({'libraryAccountId': 'user-1', 'cloudAccountId': 'user-1',
+        'cloudProjectId': 'cloud', 'cloudPublishedName': source['name'],
+        'cloudPublishedAssetsFingerprint': expected});
+      source['cloudChangeFingerprint'] = ProjectCompatibilityService.cloudChangeFingerprint(source);
+      await ProjectManager.writeProjectJson(dir, source);
+      // A matching metadata receipt enables the list action. It cannot
+      // authorize deletion when actual bytes differ from the cloud baseline.
+      await (await CloudProjectAssetIndex.read(dir)).saveBaseline(expected);
+      return dir;
+    }))!;
+    final service = _FakeCloudProjectService([_cloudProject('cloud', ownerUserId: 'user-1')]);
+    final auth = _signedInAuth();
+    addTearDown(service.close);
+    await _pumpProjects(tester, service, auth: auth, home: const ProjectStorageScreen());
+    expect(find.text('Remove from Device'), findsOneWidget);
+    expect(find.text('Sync before removing from this device.'), findsNothing);
+    await tester.runAsync(() async {
+      final project = (await ProjectManager.listProjects()).single;
+      await expectLater(removeProjectFromDevice(auth: auth, service: service,
+          project: project), throwsStateError);
+    });
+    expect(directory.existsSync(), true);
+    expect(service.deletedProjectIds, isEmpty);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('project menus remain available during device and cloud sync', (
@@ -98,49 +793,180 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets(
-    'manual sync shows locations before waiting for account refresh',
-    (tester) async {
-      await tester.runAsync(
-        () => ProjectManager.createNewProjectDir(name: 'Ready to sync'),
-      );
-      final service = _FakeCloudProjectService([])
-        ..storageLocations = [
-          const CloudProjectStorageLocation(
-            storageScope: 'workspace',
-            workspaceId: 'studio',
-            organizationId: 'org',
-            label: 'My Studio',
-            usedBytes: 0,
-            limitBytes: 1024,
-            projectCount: 0,
-            projectLimit: 10,
-            planCode: 'studio',
-            status: 'active',
-            workspaceStatus: 'active',
-            organizationStatus: 'active',
-            canWrite: true,
+  testWidgets('healthy project menus have no manual sync action', (tester) async {
+    await tester.runAsync(() => ProjectManager.createNewProjectDir(name: 'Ready to sync'));
+    final service = _FakeCloudProjectService([]);
+    addTearDown(service.close);
+    await _pumpProjects(tester, service);
+    final menu = find.byWidgetPredicate((widget) => widget is GlassMenu &&
+        widget.key is GlobalObjectKey &&
+        (widget.key! as GlobalObjectKey).value.toString().startsWith('project_actions_'));
+    await tester.tap(menu);
+    await _pumpFrames(tester);
+    expect(find.text('Rename'), findsOneWidget);
+    expect(find.text('Version History'), findsOneWidget);
+    expect(find.text('Sync Now'), findsNothing);
+    expect(find.text('Sync to Cloud'), findsNothing);
+    expect(find.text('Retry'), findsNothing);
+    expect(find.text('Save project to'), findsNothing);
+    expect(service.legacyUploads, 0);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  for (final cloudAhead in [false, true]) {
+    testWidgets(
+      'login leaves unchanged projects quiet; cloud ahead=$cloudAhead',
+      (tester) async {
+        const paths = MethodChannel('plugins.flutter.io/path_provider');
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          paths,
+          (call) async => projectRoot.path,
+        );
+        addTearDown(
+          () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+            paths,
+            null,
           ),
-        ];
-      addTearDown(service.close);
-      final entitlement = _FakeEntitlementService(service.snapshot);
-      await _pumpProjects(tester, service, entitlement: entitlement);
-      entitlement.pendingRefresh = Completer<void>();
-      final before = entitlement.refreshCalls;
-      final menu = find.byWidgetPredicate(
-        (widget) =>
-            widget is GlassMenu &&
-            widget.key is GlobalObjectKey &&
-            (widget.key! as GlobalObjectKey).value.toString().startsWith(
-              'project_actions_',
-            ),
+        );
+        final auth = _signedInAuth();
+        _primeSignedInAuth(auth, userId: 'quiet-startup-$cloudAhead');
+        ProjectManager.bindLibraryAccount(() => auth.signedInUser?.userId);
+        final directory = (await tester.runAsync(() async {
+          final directory = await ProjectManager.createNewProjectDir(
+            name: 'Quiet song',
+          );
+          final source = await ProjectManager.readProjectJson(directory);
+          final assets = await CloudProjectAssetIndex.read(directory);
+          final digest = await assets.fingerprint();
+          source.addAll({
+            'cloudProjectId': 'Quiet song',
+            'cloudAccountId': auth.signedInUser!.userId,
+            'cloudDocumentRevision': cloudAhead ? 6 : 7,
+            'cloudPublishedName': 'Quiet song',
+            'cloudPublishedAssetsFingerprint': digest,
+          });
+          source['cloudChangeFingerprint'] =
+              ProjectCompatibilityService.cloudChangeFingerprint(source);
+          await ProjectManager.writeProjectJson(directory, source);
+          // Exercise quiet repair as well as a newer cloud version with no device edits.
+          if (cloudAhead) await assets.saveBaseline(digest);
+          return directory;
+        }))!;
+        final service = _FakeCloudProjectService([
+          _cloudProject('Quiet song', ownerUserId: auth.signedInUser!.userId),
+        ]);
+        addTearDown(service.close);
+        final activity = <Set<String>>[];
+        void observe() =>
+            activity.add(Set.of(ProjectManager.cloudProjectSyncInFlight.value));
+        ProjectManager.cloudProjectSyncInFlight.addListener(observe);
+        addTearDown(
+          () => ProjectManager.cloudProjectSyncInFlight.removeListener(observe),
+        );
+        await _pumpProjects(tester, service, auth: auth, navigation: true);
+        for (
+          var i = 0;
+          i < 100 && !File('${directory.path}/.cloud-assets.json').existsSync();
+          i++
+        ) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 5)),
+          );
+          await _pumpFrames(tester, frames: 2);
+        }
+        expect(File('${directory.path}/.cloud-assets.json').existsSync(), true);
+        expect(service.legacyUploads, 0);
+        expect(activity, isEmpty);
+        expect(find.text('Saving to cloud…'), findsNothing);
+        expect(find.text('Choose a version'), findsNothing);
+        expect(
+          find.text(cloudAhead ? 'Cloud update available' : 'Saved to cloud'),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
+
+  testWidgets(
+    'new Personal and Education projects stay visible after editor saves with Personal cloud full',
+    (tester) async {
+      const paths = MethodChannel('plugins.flutter.io/path_provider');
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        paths,
+        (call) async => projectRoot.path,
       );
-      await tester.tap(menu);
-      await _pumpFrames(tester, frames: 12);
-      await tester.tap(find.text('Sync to Cloud'));
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          paths,
+          null,
+        ),
+      );
+      final auth = _signedInAuth();
+      _primeSignedInAuth(auth, userId: 'free-personal-and-school');
+      ProjectManager.bindLibraryAccount(() => auth.signedInUser?.userId);
+      await tester.runAsync(() async {
+        for (final workspace in ['', 'education']) {
+          final directory = await ProjectManager.createNewProjectDir(
+            name: workspace.isEmpty ? 'Personal draft' : 'Academy draft',
+            cloudWorkspaceId: workspace,
+            cloudOrganizationId: workspace.isEmpty ? '' : 'org-education',
+          );
+          final snapshot = await ProjectManager.readProjectJson(directory);
+          snapshot.remove('libraryAccountId');
+          await JsonAudioProjectPersistence().saveProjectState(
+            projectDir: directory,
+            projectState: snapshot,
+            mode: AudioProjectSaveMode.checkpoint,
+          );
+        }
+      });
+      final service =
+          _FakeCloudProjectService([
+              _cloudProject(
+                'Existing Personal song',
+                ownerUserId: auth.signedInUser!.userId,
+              ),
+            ])
+            ..uploadsSucceed = true
+            ..personalCloudFull = true
+            ..storageLocations = [
+              CloudProjectStorageLocation.fromJson({
+                'storage_scope': 'personal',
+                'workspace_id': '',
+                'label': 'Personal',
+                'plan_code': 'free',
+                'project_count': 1,
+                'project_limit': 1,
+                'used_bytes': 0,
+                'can_write': true,
+              }),
+              _workspaceLocation(
+                'education',
+                'Andrew Test Academy',
+                limitBytes: null,
+              ),
+            ];
+      addTearDown(service.close);
+      final entitlement = _FakeEntitlementService(
+        service.snapshot,
+        localPlan: EntitlementSnapshot.fromJson({
+          'plan_code': 'education',
+        }, fallbackUserId: auth.signedInUser!.userId),
+      );
+      await _pumpProjects(
+        tester,
+        service,
+        auth: auth,
+        entitlement: entitlement,
+        navigation: true,
+      );
       for (
         var i = 0;
-        i < 20 && find.text('Save project to').evaluate().isEmpty;
+        i < 300 &&
+            (service.legacyUploads < 2 ||
+                ProjectManager.cloudProjectSyncInFlight.value.isNotEmpty);
         i++
       ) {
         await tester.runAsync(
@@ -148,17 +974,352 @@ void main() {
         );
         await _pumpFrames(tester, frames: 2);
       }
-      expect(find.text('Save project to'), findsOneWidget);
-      expect(find.text('My Studio'), findsOneWidget);
-      expect(entitlement.refreshCalls, before);
-      await tester.tapAt(const Offset(10, 10));
-      await _pumpFrames(tester, frames: 12);
-      expect(entitlement.refreshCalls, before);
-      entitlement.pendingRefresh!.complete();
-      await tester.pumpWidget(const SizedBox.shrink());
+      await _pumpFrames(tester, frames: 20);
+      expect(service.uploadWorkspaceAttempts, containsAll(['', 'education']));
+      expect(
+        service.snapshot.cloudProjects
+            .where((project) => project.workspaceId == 'education')
+            .single
+            .name,
+        'Academy draft',
+      );
+      expect(find.text('Personal draft'), findsOneWidget);
+      expect(find.text('Academy draft'), findsOneWidget);
+      Future<void> selectLocation(String workspace) async {
+        await tester.tap(
+          find.byWidgetPredicate(
+            (widget) =>
+                widget.key is GlobalObjectKey &&
+                (widget.key! as GlobalObjectKey).value ==
+                    'library_location_selector',
+          ),
+        );
+        await _pumpFrames(tester);
+        await tester.tap(find.byKey(ValueKey('project_location_$workspace')));
+        await _pumpFrames(tester);
+      }
+
+      await selectLocation('');
+      expect(find.text('Personal draft'), findsOneWidget);
+      expect(find.text('Academy draft'), findsNothing);
+      await selectLocation('education');
+      expect(find.text('Academy draft'), findsOneWidget);
+      expect(find.text('Personal draft'), findsNothing);
+      expect(
+        (await tester.runAsync(() => ProjectManager.listProjects()))!,
+        hasLength(2),
+      );
       expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+
+  testWidgets('failed automatic saves expose Retry without a destination prompt', (tester) async {
+    const paths = MethodChannel('plugins.flutter.io/path_provider');
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(paths, (call) async => projectRoot.path);
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(paths, null));
+    final auth = _signedInAuth();
+    _primeSignedInAuth(auth, userId: 'retry-user');
+    ProjectManager.bindLibraryAccount(() => auth.signedInUser?.userId);
+    await tester.runAsync(() => ProjectManager.createNewProjectDir(name: 'Retry song'));
+    final service = _FakeCloudProjectService([]);
+    addTearDown(service.close);
+    await _pumpProjects(tester, service, auth: auth, navigation: true);
+    await tester.tap(find.text('Browse'));
+    for (var attempt = 0; attempt < 100 && find.text('Sync failed · Retry').evaluate().isEmpty; attempt++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await _pumpFrames(tester, frames: 2);
+    }
+    expect(service.legacyUploads, 1);
+    for (var attempt = 0; attempt < 50; attempt++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+      await _pumpFrames(tester, frames: 2);
+    }
+    final menu = find.byWidgetPredicate((widget) => widget is GlassMenu &&
+        widget.key is GlobalObjectKey &&
+        (widget.key! as GlobalObjectKey).value.toString().startsWith('project_actions_'));
+    await tester.tap(menu);
+    await _pumpFrames(tester);
+    expect(find.text('Sync Now'), findsNothing);
+    await tester.tap(find.text('Retry'));
+    for (var attempt = 0; attempt < 100 && service.legacyUploads < 2; attempt++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await _pumpFrames(tester, frames: 2);
+    }
+    expect(service.legacyUploads, 2);
+    for (var attempt = 0; attempt < 1000 && ProjectManager.cloudProjectSyncInFlight.value.isNotEmpty; attempt++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 2)));
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    expect(ProjectManager.cloudProjectSyncInFlight.value, isEmpty);
+    expect(find.text('Save project to'), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  for (final permanent in [false, true]) {
+    testWidgets(
+      'pending saves retry offscreen without listing; permanent=$permanent',
+      (tester) async {
+        const paths = MethodChannel('plugins.flutter.io/path_provider');
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          paths,
+          (call) async => projectRoot.path,
+        );
+        addTearDown(
+          () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+            paths,
+            null,
+          ),
+        );
+        final auth = _signedInAuth();
+        _primeSignedInAuth(auth, userId: 'background-retry-$permanent');
+        ProjectManager.bindLibraryAccount(() => auth.signedInUser?.userId);
+        await tester.runAsync(
+          () => ProjectManager.createNewProjectDir(name: 'Pending song'),
+        );
+        final service = _FakeCloudProjectService([])
+          ..uploadError = CloudProjectApiException(
+            path: '/upload',
+            statusCode: permanent ? 403 : 503,
+            body: permanent ? 'quota exceeded' : 'temporarily unavailable',
+            message: 'Save failed',
+          );
+        addTearDown(service.close);
+        final active = ValueNotifier(true);
+        addTearDown(active.dispose);
+        await _pumpProjects(
+          tester,
+          service,
+          auth: auth,
+          home: ValueListenableBuilder<bool>(
+            valueListenable: active,
+            builder: (context, isActive, _) => ProjectsScreen(
+              isActive: isActive,
+              libraryNavigationEnabled: true,
+              hideDemoProjects: true,
+              cloudProjectService: service,
+            ),
+          ),
+        );
+        for (
+          var i = 0;
+          i < 1000 &&
+              (service.legacyUploads == 0 ||
+                  ProjectManager.cloudProjectSyncInFlight.value.isNotEmpty);
+          i++
+        ) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 2)),
+          );
+          await _pumpFrames(tester, frames: 2);
+        }
+        expect(service.legacyUploads, 1);
+        expect(find.text('Sync failed · Retry'), findsOneWidget);
+        active.value = false;
+        await _pumpFrames(tester);
+        final listings = service.listProjectsCalls;
+        service.uploadsSucceed = true;
+        await tester.pump(const Duration(minutes: 2));
+        for (var i = 0; i < 100; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 5)),
+          );
+          await _pumpFrames(tester, frames: 2);
+          if (service.legacyUploads == 2 &&
+              ProjectManager.cloudProjectSyncInFlight.value.isEmpty) {
+            break;
+          }
+        }
+        expect(service.legacyUploads, permanent ? 1 : 2);
+        expect(service.listProjectsCalls, listings);
+        if (!permanent) {
+          final synced = (await tester.runAsync(
+            () => ProjectManager.listProjects(),
+          ))!.single;
+          expect(
+            await tester.runAsync(
+              () => hasUnsyncedDeviceChanges(
+                synced,
+                'background-retry-$permanent',
+                verifyAssetContents: false,
+              ),
+            ),
+            false,
+          );
+          await tester.pump(const Duration(minutes: 4));
+          await _pumpFrames(tester);
+          expect(service.legacyUploads, 2);
+          expect(service.listProjectsCalls, listings);
+        }
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
+
+  testWidgets('permanent failures pause passive retries and batch five saves into one listing', (tester) async {
+    const paths = MethodChannel('plugins.flutter.io/path_provider');
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(paths, (call) async => projectRoot.path);
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(paths, null));
+    final auth = _signedInAuth();
+    _primeSignedInAuth(auth, userId: 'quota-user');
+    ProjectManager.bindLibraryAccount(() => auth.signedInUser?.userId);
+    await tester.runAsync(() async {
+      for (var i = 0; i < 5; i++) {
+        await ProjectManager.createNewProjectDir(name: 'Quota song $i');
+      }
+    });
+    final service = _FakeCloudProjectService([])..uploadError = const CloudProjectApiException(
+      path: '/upload', statusCode: 403, body: 'quota exceeded', message: 'Full');
+    addTearDown(service.close);
+    await _pumpProjects(tester, service, auth: auth, navigation: true);
+    await tester.tap(find.text('Browse'));
+    for (var attempt = 0; attempt < 1500; attempt++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 2)));
+      await tester.pump(const Duration(milliseconds: 20));
+      if (service.legacyUploads == 5 && service.listProjectsCalls > (service.listingsAtFirstUpload ?? 0) &&
+          ProjectManager.cloudProjectSyncInFlight.value.isEmpty) break;
+    }
+    expect(service.legacyUploads, 5);
+    expect(service.listProjectsCalls - service.listingsAtFirstUpload!, 1);
+    // Advance the periodic retry and its cooldown without waiting in real time.
+    await tester.pump(const Duration(minutes: 2));
+    for (var attempt = 0; attempt < 30; attempt++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 2)));
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    expect(service.legacyUploads, 5);
+    // A deliberate Retry still gets one attempt after the user addresses it.
+    final menu = find.byWidgetPredicate((widget) => widget is GlassMenu &&
+        widget.key is GlobalObjectKey &&
+        (widget.key! as GlobalObjectKey).value.toString().startsWith('project_actions_'));
+    await tester.tap(menu.first);
+    await _pumpFrames(tester);
+    await tester.tap(find.text('Retry'));
+    for (var attempt = 0; attempt < 1000 && service.legacyUploads < 6; attempt++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 2)));
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    expect(service.legacyUploads, 6);
+    for (var attempt = 0; attempt < 1000 && ProjectManager.cloudProjectSyncInFlight.value.isNotEmpty; attempt++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 2)));
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    expect(ProjectManager.cloudProjectSyncInFlight.value, isEmpty);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  for (final (code, onDevice, inCloud, saving) in [
+    ('en', 'Saved on this device', 'Saved to cloud', 'Saving to cloud…'),
+    ('ko', '이 기기에 저장됨', '클라우드에 저장됨', '클라우드에 저장 중…'),
+    ('ja', 'このデバイスに保存済み', 'クラウドに保存済み', 'クラウドに保存中…'),
+  ]) {
+    testWidgets('save status is explicit and localized in $code', (tester) async {
+      await tester.runAsync(() async {
+        await ProjectManager.createNewProjectDir(name: 'Device draft');
+        final dir = await ProjectManager.createNewProjectDir(name: 'Cloud song');
+        final source = await ProjectManager.readProjectJson(dir);
+        source.addAll({'cloudProjectId': 'cloud', 'cloudAccountId': 'user-1',
+          'cloudDocumentRevision': 7, 'cloudPublishedName': source['name']});
+        source['cloudChangeFingerprint'] = ProjectCompatibilityService.cloudChangeFingerprint(source);
+        await ProjectManager.writeProjectJson(dir, source);
+      });
+      final service = _FakeCloudProjectService([_cloudProject('cloud', ownerUserId: 'user-1')]);
+      addTearDown(service.close);
+      await _pumpProjects(tester, service, navigation: true, appLocale: Locale(code),
+        size: const Size(390, 844), textScale: 1.6);
+      for (var i = 0; i < 100 && find.text(inCloud).evaluate().isEmpty; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+        await _pumpFrames(tester, frames: 2);
+      }
+      await _pumpFrames(tester);
+      expect(find.text(onDevice), findsOneWidget);
+      expect(find.text(inCloud), findsOneWidget);
+      ProjectManager.cloudProjectSyncInFlight.value = {'cloud'};
+      await _pumpFrames(tester);
+      expect(find.text(saving), findsOneWidget);
+      expect(find.text(inCloud), findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  testWidgets('diverged projects expose Choose a version instead of manual sync', (tester) async {
+    final directory = (await tester.runAsync(() async {
+      final dir = await ProjectManager.createNewProjectDir(name: 'Review song');
+      final source = await ProjectManager.readProjectJson(dir);
+      source.addAll({'cloudProjectId': 'cloud', 'cloudAccountId': 'user-1',
+        'cloudDocumentRevision': 6, 'cloudChangeFingerprint': 'older-content'});
+      await ProjectManager.writeProjectJson(dir, source);
+      return dir;
+    }))!;
+    final service = _FakeCloudProjectService([_cloudProject('cloud', ownerUserId: 'user-1')]);
+    addTearDown(service.close);
+    await _pumpProjects(tester, service, navigation: true);
+    await tester.tap(find.text('Browse'));
+    await _pumpFrames(tester);
+    await tester.tap(_cloudMenuButton('cloud'));
+    await _pumpFrames(tester);
+    expect(find.widgetWithText(GlassMenuItem, 'Choose a version'), findsOneWidget);
+    expect(find.text('Sync Now'), findsNothing);
+    expect(find.text('Retry'), findsNothing);
+    expect(directory.existsSync(), true);
+    expect(service.legacyUploads, 0);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await _pumpFrames(tester);
+    await tester.tap(find.text('Choose a version'));
+    for (var i = 0; i < 100 && find.text('Project versions differ').evaluate().isEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await _pumpFrames(tester, frames: 2);
+    }
+    expect(find.text('Project versions differ'), findsOneWidget);
+    expect(find.text('This project changed on this device and in the cloud.'), findsOneWidget);
+    expect(find.text('Keep both'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('conflict Save a copy starts opening before the delayed library refresh', (tester) async {
+    final auth = _signedInAuth();
+    _primeSignedInAuth(auth, userId: 'copy-user');
+    ProjectManager.bindLibraryAccount(() => auth.signedInUser?.userId);
+    final original = (await tester.runAsync(() async {
+      final dir = await ProjectManager.createNewProjectDir(name: 'Conflict song');
+      final source = await ProjectManager.readProjectJson(dir);
+      source.addAll({'cloudProjectId': 'cloud', 'cloudAccountId': 'copy-user',
+        'cloudGroupId': 'group', 'cloudDocumentRevision': 6,
+        'cloudChangeFingerprint': 'older-content'});
+      await ProjectManager.writeProjectJson(dir, source);
+      return dir;
+    }))!;
+    final service = _FakeCloudProjectService([_cloudProject('cloud', ownerUserId: 'copy-user', groupId: 'group')]);
+    addTearDown(service.close);
+    await _pumpProjects(tester, service, auth: auth, navigation: true);
+    await tester.tap(find.text('Browse'));
+    await _pumpFrames(tester);
+    await tester.tap(_cloudMenuButton('cloud'));
+    await _pumpFrames(tester);
+    await tester.tap(find.widgetWithText(GlassMenuItem, 'Choose a version'));
+    await _pumpFrames(tester);
+    await tester.tap(find.text('Save a copy'));
+    for (var attempt = 0; attempt < 1000 && find.text('Opening project…').evaluate().isEmpty; attempt++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 2)));
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    expect(find.text('Opening project…'), findsOneWidget);
+    final projects = (await tester.runAsync(ProjectManager.listProjects))!;
+    expect(projects, hasLength(2));
+    final copy = projects.singleWhere((project) => project.dir.path != original.path);
+    expect(copy.libraryAccountId, 'copy-user');
+    expect(copy.cloudProjectId, isNull);
+    expect(original.existsSync(), true);
+    // Stop at navigation preparation before starting the native audio engine.
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 1));
+    expect(tester.takeException(), isNull);
+  });
 
   for (final action in ['Rename', 'Delete']) {
     for (final duringDialog in [false, true]) {
@@ -187,7 +1348,7 @@ void main() {
           );
           await tester.tap(menu);
           await _pumpFrames(tester, frames: 12);
-          await tester.tap(find.text(action));
+          await tester.tap(find.text(action == 'Delete' ? 'Delete Project' : action));
           if (duringDialog) {
             final dialog = find.byKey(
               ValueKey(
@@ -539,17 +1700,30 @@ void main() {
     variant: TargetPlatformVariant.only(TargetPlatform.macOS),
   );
 
-  testWidgets('desktop project card right-click opens its existing options', (
+  for (final (navigation, downloaded) in [(true, false), (true, true), (false, true)]) {
+  testWidgets('desktop right-click preserves project options; Browse $navigation downloaded $downloaded', (
     tester,
   ) async {
     PlatformCapabilities.debugResetForCurrentPlatform();
     addTearDown(PlatformCapabilities.debugResetForCurrentPlatform);
+    if (downloaded) {
+      await tester.runAsync(() async {
+        final dir = await ProjectManager.createNewProjectDir(name: 'owner-a');
+        final source = await ProjectManager.readProjectJson(dir);
+        source['cloudProjectId'] = 'owner-a';
+        await ProjectManager.writeProjectJson(dir, source);
+      });
+    }
     final service = _FakeCloudProjectService([
       _cloudProject('owner-a', ownerUserId: 'user-1'),
     ]);
     addTearDown(service.close);
-    await _pumpProjects(tester, service);
-    await _openCloudTab(tester);
+    await _pumpProjects(tester, service, navigation: navigation, size: const Size(1280, 900));
+    if (!navigation) await _openCloudTab(tester);
+    for (var i = 0; i < 100 && service.listProjectsCalls == 0; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await _pumpFrames(tester, frames: 2);
+    }
     final card = _cloudCard('owner-a');
     await tester.ensureVisible(card);
     final menu = tester.widget<GlassMenu>(
@@ -561,13 +1735,38 @@ void main() {
     await _pumpFrames(tester, frames: 20);
     expect(menu.controller!.isOpen, isTrue);
     expect(find.text('Project Info'), findsOneWidget);
+    final actions = menu.items.whereType<GlassMenuItem>().toList();
+    expect(actions.last.title, 'Delete Project');
+    expect(actions.last.isDestructive, isTrue);
+    expect(actions.last.titleStyle?.color, const Color(0xFFFF9B9B));
+    expect(actions.last.iconColor, const Color(0xFFFF9B9B));
+    if (downloaded) {
+      for (final label in ['Rename', 'Duplicate', 'Version History',
+          'Save (.mixroom)', 'Share (.mixroom)', 'Export to Audio']) {
+        expect(find.text(label), findsOneWidget);
+      }
+      expect(tester.getTopLeft(find.text('Delete Project')).dy,
+        greaterThan(tester.getTopLeft(find.text('Export to Audio')).dy));
+    }
     expect(tester.getTopLeft(find.text('Project Info')).dx,
       allOf(greaterThanOrEqualTo(position.dx), lessThan(position.dx + 100)));
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
     expect(menu.controller!.isOpen, isFalse);
+    if (downloaded) {
+      await tester.tapAt(position, kind: PointerDeviceKind.mouse, buttons: kSecondaryMouseButton);
+      await _pumpFrames(tester);
+      await tester.tap(find.text('Delete Project'));
+      await _pumpFrames(tester);
+      expect(find.textContaining('will be deleted from your library and cloud across devices.'), findsOneWidget);
+      expect(service.deletedProjectIds, isEmpty);
+      await tester.tap(find.text('Cancel'));
+      await _pumpFrames(tester);
+    }
     expect(tester.takeException(), isNull);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  }
 
   for (final reduced in [false, true]) {
     testWidgets(
@@ -725,14 +1924,14 @@ void main() {
       await tester.tap(_cloudMenuButton('other-owner'));
       await _pumpFrames(tester);
       expect(find.text('Project Info'), findsOneWidget);
-      expect(find.text('Delete from Cloud'), findsNothing);
+      expect(find.text('Delete Project'), findsNothing);
       await tester.tapAt(const Offset(8, 8));
       await _pumpFrames(tester);
 
       await tester.ensureVisible(_cloudCard('owner-a'));
       await tester.tap(_cloudMenuButton('owner-a'));
       await _pumpFrames(tester);
-      expect(find.text('Delete from Cloud'), findsOneWidget);
+      expect(find.text('Delete Project'), findsOneWidget);
       await tester.tapAt(const Offset(8, 8));
       await _pumpFrames(tester);
 
@@ -985,7 +2184,7 @@ void main() {
       await _pumpFrames(tester);
       expect(
         find.text(
-          '2 cloud projects will be deleted from cloud storage. Local copies on this device will remain.',
+          '2 projects will be deleted from your library and cloud across devices.',
         ),
         findsOneWidget,
       );
@@ -1073,7 +2272,7 @@ void main() {
       );
       await _pumpFrames(tester);
       expect(find.text('Save a copy'), findsOneWidget);
-      expect(find.text('Remove from Device'), findsOneWidget);
+      expect(find.text('Remove from Device'), findsNothing);
       expect(find.text('Rename'), findsNothing);
       expect(find.text('Version History'), findsNothing);
       expect(find.text('Sync Now'), findsNothing);
@@ -1199,20 +2398,8 @@ void main() {
         find.descendant(of: tile, matching: find.byType(IconButton)).first,
       );
       await _pumpFrames(tester);
-      await tester.tap(find.text('Sync Now'));
-      var recoveryNoticeShown = false;
-      for (var i = 0; i < 100; i++) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 20)),
-        );
-        await _pumpFrames(tester, frames: 2);
-        recoveryNoticeShown |= find
-            .textContaining('account that started this cloud save')
-            .evaluate()
-            .isNotEmpty;
-        if (recoveryNoticeShown) break;
-      }
-      expect(recoveryNoticeShown, true);
+      expect(find.text('Sync Now'), findsNothing);
+      expect(find.text('Retry'), findsNothing);
       expect(File('${directory.path}/project.json').readAsStringSync(), before);
       expect(service.legacyUploads, 0);
       expect(journal.existsSync(), true);
@@ -1257,7 +2444,11 @@ Future<void> _pumpProjects(
   _FakeEntitlementService? entitlement,
   Size size = const Size(430, 1400),
   bool reducedMotion = false,
+  bool navigation = false,
+  Locale appLocale = const Locale('en'),
   double textScale = 1,
+  Widget? home,
+  GlobalKey<ProjectsScreenState>? libraryKey,
 }) async {
   await tester.binding.setSurfaceSize(size);
   addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -1287,18 +2478,19 @@ Future<void> _pumpProjects(
           ),
           child: child!,
         ),
-        locale: const Locale('en'),
+        locale: appLocale,
         supportedLocales: L10n.supportedLocales,
         localizationsDelegates: const <LocalizationsDelegate<dynamic>>[
           GlobalMaterialLocalizations.delegate,
           GlobalWidgetsLocalizations.delegate,
           GlobalCupertinoLocalizations.delegate,
         ],
-        home: ProjectsScreen(
+        home: home ?? ProjectsScreen(
           // These cases preserve the legacy source-specific selection contract.
-          libraryNavigationEnabled: false,
+          libraryNavigationEnabled: navigation,
           hideDemoProjects: true,
           cloudProjectService: service,
+          key: libraryKey,
         ),
       ),
     ),
@@ -1342,16 +2534,19 @@ CloudProjectAccessItem _cloudProject(
   String projectId, {
   required String ownerUserId,
   bool canWrite = true,
+  String? name,
   String localProjectId = '',
   String groupId = '',
+  String workspaceId = '',
+  String organizationId = '',
 }) {
   return CloudProjectAccessItem(
     projectId: projectId,
-    workspaceId: '',
-    organizationId: '',
+    workspaceId: workspaceId,
+    organizationId: organizationId,
     ownerUserId: ownerUserId,
     updatedByUserId: ownerUserId,
-    name: projectId,
+    name: name ?? projectId,
     status: 'active',
     visibility: 'personal',
     storageMode: 'blob_mixroom',
@@ -1393,6 +2588,11 @@ class _FakeCloudProjectService extends CloudProjectService {
   List<CloudProjectStorageLocation> storageLocations = [];
   bool authenticated = false;
   int legacyUploads = 0;
+  int? listingsAtFirstUpload;
+  Object? uploadError;
+  bool uploadsSucceed = false;
+  bool personalCloudFull = false;
+  final uploadWorkspaceAttempts = <String>[];
 
   @override
   Future<CloudProjectUploadResult> uploadBundle({
@@ -1405,8 +2605,22 @@ class _FakeCloudProjectService extends CloudProjectService {
     String? organizationId,
     int? expectedRevision,
   }) async {
+    listingsAtFirstUpload ??= listProjectsCalls;
     legacyUploads++;
-    throw StateError('Legacy upload stopped by test.');
+    uploadWorkspaceAttempts.add(workspaceId ?? '');
+    if (personalCloudFull && (workspaceId ?? '').isEmpty) {
+      throw const CloudProjectApiException(path: '/upload', statusCode: 403,
+        body: 'Personal project limit reached', message: 'Personal project limit reached');
+    }
+    if (uploadsSucceed) {
+      final project = _cloudProject(cloudProjectId ?? 'saved-$projectId',
+        ownerUserId: auth.signedInUser!.userId, localProjectId: projectId, name: name,
+        workspaceId: workspaceId ?? '', organizationId: organizationId ?? '');
+      _projects.removeWhere((item) => item.projectId == project.projectId);
+      _projects.add(project);
+      return CloudProjectUploadResult(project: project, storage: snapshot.storage);
+    }
+    throw uploadError ?? StateError('Legacy upload stopped by test.');
   }
 
   @override
@@ -1478,18 +2692,50 @@ class _FakeCloudProjectService extends CloudProjectService {
 }
 
 class _FakeEntitlementService extends EntitlementService {
-  _FakeEntitlementService(this._snapshot, {this.cloudProjectsEnabled = true});
+  _FakeEntitlementService(this._snapshot, {this.cloudProjectsEnabled = true, this.localPlan});
 
   final CloudProjectAccessSnapshot _snapshot;
   final bool cloudProjectsEnabled;
+  final EntitlementSnapshot? localPlan;
   int refreshCalls = 0;
   Completer<void>? pendingRefresh;
+  bool locationsLoading = false;
+  List<WorkspaceAccessItem> workspaces = [];
+  List<OrganizationAccessItem> organizations = [];
+
+  @override
+  bool get isLoadingCloudLocations => locationsLoading;
+  @override
+  List<WorkspaceAccessItem> get effectiveWorkspaces => workspaces;
+  @override
+  List<OrganizationAccessItem> get effectiveOrganizations => organizations;
+
+  void finishLocationDiscovery() {
+    workspaces = [
+      WorkspaceAccessItem.fromJson({
+        'workspace_id': 'school',
+        'organization_id': 'school',
+        'name': 'School',
+      }),
+    ];
+    organizations = [
+      OrganizationAccessItem.fromJson({
+        'organization_id': 'school',
+        'name': 'Northside School',
+      }),
+    ];
+    locationsLoading = false;
+    notifyListeners();
+  }
 
   @override
   bool get areCloudProjectsEnabled => cloudProjectsEnabled;
 
   @override
-  bool get isEnforcementEnabled => false;
+  bool get isEnforcementEnabled => localPlan != null;
+
+  @override
+  EntitlementSnapshot? get entitlement => localPlan;
 
   @override
   CloudProjectAccessSnapshot get cloudProjectsAccess => _snapshot;
@@ -1503,3 +2749,9 @@ class _FakeEntitlementService extends EntitlementService {
     await pendingRefresh?.future;
   }
 }
+
+CloudProjectStorageLocation _workspaceLocation(String id, String label, {bool canWrite = true, int usedBytes = 0, int? limitBytes = 1024}) =>
+    CloudProjectStorageLocation(storageScope: 'workspace', workspaceId: id,
+      organizationId: 'org-$id', label: label, usedBytes: usedBytes, limitBytes: limitBytes,
+      projectCount: 0, projectLimit: 10, planCode: 'studio', status: canWrite ? 'active' : 'locked',
+      workspaceStatus: canWrite ? 'active' : 'locked', organizationStatus: 'active', canWrite: canWrite);

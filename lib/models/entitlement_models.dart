@@ -582,6 +582,7 @@ class OrganizationAccessItem {
     required this.accessStatus,
     required this.lockedAt,
     required this.retentionExpiresAt,
+    this.accessExpired = false,
   });
 
   final String organizationId;
@@ -603,6 +604,7 @@ class OrganizationAccessItem {
   final String accessStatus;
   final DateTime? lockedAt;
   final DateTime? retentionExpiresAt;
+  final bool accessExpired;
 
   factory OrganizationAccessItem.fromJson(Object? raw) {
     final json = _asStringDynamicMap(raw);
@@ -641,6 +643,7 @@ class OrganizationAccessItem {
           _asNonEmptyString(json['access_status'], fallback: 'active'),
       lockedAt: _parseDate(json['locked_at']),
       retentionExpiresAt: _parseDate(json['retention_expires_at']),
+      accessExpired: _asBool(json['access_expired']),
     );
   }
 
@@ -665,6 +668,7 @@ class OrganizationAccessItem {
       'access_status': accessStatus,
       'locked_at': lockedAt?.toUtc().toIso8601String(),
       'retention_expires_at': retentionExpiresAt?.toUtc().toIso8601String(),
+      'access_expired': accessExpired,
     };
   }
 }

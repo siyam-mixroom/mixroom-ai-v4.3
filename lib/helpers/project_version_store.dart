@@ -151,6 +151,7 @@ class ProjectVersionStore {
     required String versionId,
     ProjectCommentsPortableSnapshot? commentsSnapshot,
   }) => ProjectFileOperations.exclusive(projectDir, () async {
+    final account = ProjectManager.libraryAccountId;
     commentsSnapshot?.validateFor(projectDir);
     final currentFile = File(p.join(projectDir.path, 'project.json'));
     final currentBytes = await currentFile.exists()
@@ -231,6 +232,12 @@ class ProjectVersionStore {
     Directory? restored;
     var completed = false;
     try {
+      final owner = current['libraryAccountId'] ?? current['cloudAccountId'];
+      if (ProjectManager.accountLibraryEnabled &&
+          (account != ProjectManager.libraryAccountId ||
+              owner != null && owner != account)) {
+        throw StateError('The account changed. Please try again.');
+      }
       restored = await ProjectManager.createNewProjectDir(
         name: '$baseName Restored $timestamp',
       );

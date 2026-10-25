@@ -598,10 +598,20 @@ void main() {
       false,
     );
   });
-  test('unchanged Auto snapshot does not initialize another session', () async {
+  test('unchanged Auto snapshot stays quiet and repairs its asset baseline', () async {
+    duringPut = () async {
+      expect(ProjectManager.cloudProjectSyncInFlight.value, contains('cp-1'));
+    };
     await publish();
+    await File('${project.path}/.cloud-assets.json').delete();
+    final activity = <Set<String>>[];
+    void observe() => activity.add(Set.of(ProjectManager.cloudProjectSyncInFlight.value));
+    ProjectManager.cloudProjectSyncInFlight.addListener(observe);
+    addTearDown(() => ProjectManager.cloudProjectSyncInFlight.removeListener(observe));
     expect(await publish(changedOnly: true), null);
     expect(initialized, 1);
+    expect(activity, isEmpty);
+    expect(await File('${project.path}/.cloud-assets.json').exists(), true);
   });
   test('Share ignores a pending local checkpoint when live content is unchanged', () async {
     await ProjectManager.writeProjectJson(project, {...original, 'ui': {'sampleRate': 48000}});

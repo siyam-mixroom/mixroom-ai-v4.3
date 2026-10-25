@@ -386,8 +386,6 @@ void main() {
       addTearDown(service.close);
       await pump(tester, projects(service, navigation: true), size: Size(width, 800));
       await tester.tap(find.text('Browse')); await frames(tester);
-      await tester.tap(find.byKey(const ValueKey('browse_source_menu'))); await frames(tester);
-      await tester.tap(find.byKey(const ValueKey('browse_source_cloudProjects'))); await frames(tester);
       await waitForWidget(tester, find.text('Older cloud project'));
       final menu = find.byWidgetPredicate((widget) => widget is GlassMenu && widget.key is GlobalObjectKey);
       await tester.tap(menu); await frames(tester);
@@ -455,8 +453,6 @@ void main() {
       addTearDown(service.close);
       await pump(tester, projects(service, navigation: true), size: Size(width, 800));
       await tester.tap(find.text('Browse')); await frames(tester);
-      await tester.tap(find.byKey(const ValueKey('browse_source_menu'))); await frames(tester);
-      await tester.tap(find.byKey(const ValueKey('browse_source_cloudProjects'))); await frames(tester);
       final menu = find.byKey(const ValueKey('cloud_group_menu_cp-1'));
       await waitForWidget(tester, menu);
       await tester.tap(menu); await frames(tester);
@@ -504,8 +500,6 @@ void main() {
         await pump(tester, projects(service, navigation: true), size: Size(width, 800));
         if (role == 'owner') {
           await tester.tap(find.text('Browse')); await frames(tester);
-          await tester.tap(find.byKey(const ValueKey('browse_source_menu'))); await frames(tester);
-          await tester.tap(find.byKey(const ValueKey('browse_source_cloudProjects'))); await frames(tester);
         }
         else { await showTab(tester); }
         final card = find.byKey(const ValueKey('cloud_group_cp-1'));
@@ -552,8 +546,19 @@ void main() {
     await screenshot(tester, 'owner-local-member');
     expect(find.text('Not on device'), findsNothing);
     expect(find.text('Available in cloud'), findsNothing);
-    expect(find.text('Sync status unknown'), findsOneWidget,
-      reason: 'A missing accepted baseline is unknown, not synced or absent.');
+    expect(find.text('Saved on this device'), findsOneWidget,
+      reason: 'An unverified cloud baseline must not claim that local work is synced.');
+    final menuFinder = find.byKey(const ValueKey('cloud_group_menu_cp-1'));
+    await tester.tap(menuFinder); await frames(tester);
+    for (final label in ['Duplicate', 'Version History', 'Save (.mixroom)',
+        'Share (.mixroom)', 'Export to Audio']) {
+      expect(find.text(label), findsOneWidget);
+    }
+    final delete = tester.widget<GlassMenu>(menuFinder).items.whereType<GlassMenuItem>().last;
+    expect(delete.title, 'Delete whole song');
+    expect(delete.isDestructive, true);
+    expect(delete.titleStyle?.color, const Color(0xFFFF9B9B));
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape); await frames(tester);
     expect(tester.takeException(), isNull);
   });
 
@@ -574,8 +579,6 @@ void main() {
         textScaler: const TextScaler.linear(1.6));
       if (owned) {
         await tester.tap(find.text('Browse')); await frames(tester);
-        await tester.tap(find.byKey(const ValueKey('browse_source_menu'))); await frames(tester);
-        await tester.tap(find.byKey(const ValueKey('browse_source_cloudProjects'))); await frames(tester);
       } else { await showTab(tester); }
       await waitForWidget(tester, find.byKey(const ValueKey('cloud_group_cp-1')));
       expect(find.text('Shared family'), findsOneWidget);
@@ -589,7 +592,7 @@ void main() {
         expect(find.text('Open'), findsOneWidget);
         expect(find.text('Delete this mix'), findsNothing);
         await tester.tap(find.byKey(const ValueKey('cloud_delete_group_cp-1'))); await frames(tester);
-        expect(find.text('Delete whole song from cloud?'), findsOneWidget);
+        expect(find.text('Delete whole song?'), findsOneWidget);
         expect(tester.widget<AccountGlassAction>(find.ancestor(of: find.text('Delete'),
           matching: find.byType(AccountGlassAction))).danger, isTrue);
         await screenshot(tester, 'single-frozen-delete-confirmation');
@@ -660,13 +663,11 @@ void main() {
     addTearDown(() { if (!next.isCompleted) next.complete(downloadJson({'cloud_groups': [], 'next_cursor': null})); });
     await pump(tester, projects(service, navigation: true), size: Size(width, 800));
     await tester.tap(find.text('Browse')); await frames(tester);
-    await tester.tap(find.byKey(const ValueKey('browse_source_menu'))); await frames(tester);
-    await tester.tap(find.text('My Cloud')); await frames(tester);
     await waitForWidget(tester, find.byKey(const ValueKey('cloud_group_group-0')));
     expect(cursors.whereType<String>(), isEmpty);
     expect(find.text('Load more songs'), findsNothing);
     expect(find.text('Load more'), findsNothing);
-    final list = find.byKey(const ValueKey('projects_list_cloudProjects'));
+    final list = find.byKey(const ValueKey('projects_list_yourProjects'));
     await tester.drag(list, const Offset(0, -4000)); await frames(tester);
     for (var i = 0; i < 30 && !cursors.contains('next'); i++) {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
@@ -1022,7 +1023,7 @@ void main() {
   });
 
   for (final language in ['ko', 'ja']) {
-    testWidgets('library navigation and source menu use $language', (tester) async {
+    testWidgets('unified library navigation uses $language', (tester) async {
       await locale.setLocale(Locale(language));
       final service = _Service(DownloadTestClient((r) async =>
         downloadJson({'cloud_projects': [], 'next_cursor': null})));
@@ -1032,11 +1033,9 @@ void main() {
       expect(find.text(L10n.translate(context, 'Recent')), findsOneWidget);
       await tester.tap(find.text(L10n.translate(context, 'Browse')));
       await frames(tester);
-      await tester.tap(find.byKey(const ValueKey('browse_source_menu')));
       await frames(tester);
-      expect(find.text(L10n.translate(context, 'My Cloud')), findsWidgets);
-      expect(find.text(L10n.translate(context, 'Demos')), findsWidgets);
-      expect(find.text('My Cloud'), findsNothing);
+      expect(find.text(L10n.translate(context, 'Browse')), findsOneWidget);
+      expect(find.byKey(const ValueKey('browse_source_menu')), findsNothing);
       expect(tester.takeException(), isNull);
     });
   }
@@ -1131,7 +1130,7 @@ void main() {
 
   for (final cloudEnabled in [true, false]) {
     for (final width in [320.0, 768.0, 1280.0]) {
-      testWidgets('Browse defaults to On Device at $width with cloud $cloudEnabled', (tester) async {
+      testWidgets('Browse opens first and needs no source choice at $width with cloud $cloudEnabled', (tester) async {
         entitlement.dispose(); entitlement = _FreeEntitlement(cloudEnabled: cloudEnabled);
         final requests = <Uri>[];
         final service = _Service(DownloadTestClient((request) {
@@ -1143,15 +1142,17 @@ void main() {
         final controller = tester.widget<PageView>(find.byType(PageView)).controller!;
         expect(controller.initialPage, 1);
         expect(controller.page, 1);
-        expect(find.byKey(const ValueKey('browse_source_menu')).hitTestable(), findsOneWidget);
-        expect(find.text('On Device').hitTestable(), findsOneWidget);
-        expect(requests, isEmpty);
+        expect(find.byKey(const ValueKey('browse_source_menu')), findsNothing);
+        expect(find.text('Browse').hitTestable(), findsOneWidget);
+        if (cloudEnabled) await waitForWidget(tester, find.byKey(const ValueKey('library_storage_usage')));
+        expect(service.listingRequested, cloudEnabled);
+        if (!cloudEnabled) expect(requests, isEmpty);
         await screenshot(tester, 'browse-default-${cloudEnabled ? 'cloud' : 'local'}-${width.toInt()}');
         await tester.ensureVisible(find.text('Recent')); await tester.tap(find.text('Recent')); await frames(tester);
         expect(controller.page, 0);
         await tester.drag(find.byType(PageView), Offset(-width * .8, 0)); await frames(tester);
         expect(controller.page, 1);
-        expect(find.text('On Device').hitTestable(), findsOneWidget);
+        expect(find.text('Browse').hitTestable(), findsOneWidget);
         if (cloudEnabled) {
           await showTab(tester);
           expect(controller.page, 2);
@@ -1166,27 +1167,20 @@ void main() {
     }
   }
 
-  testWidgets('final navigation uses Recent Browse Shared and separate source choices', (tester) async {
-    final requests=<String>[];
-    final service=_Service(DownloadTestClient((r) async {
-      requests.add(r.url.path);return downloadJson({'cloud_projects':[],'next_cursor':null});
-    }));addTearDown(service.close);
-    await pump(tester,projects(service,demos:true,navigation:true));
-    expect(find.text('Recent'),findsOneWidget);expect(find.text('Browse'),findsOneWidget);
+  testWidgets('unified navigation keeps storage choices out of the library', (tester) async {
+    final service = _Service(DownloadTestClient((_) async =>
+      downloadJson({'cloud_projects': [], 'cloud_groups': [], 'next_cursor': null})));
+    addTearDown(service.close);
+    await pump(tester, projects(service, demos: true, navigation: true));
     expect(tester.widget<PageView>(find.byType(PageView)).controller!.page, 1);
-    await tester.ensureVisible(find.text('Recent')); await tester.tap(find.text('Recent')); await frames(tester);
-    await waitForWidget(tester, find.byKey(const ValueKey('projects_list_recent')));
-    expect(find.byKey(const ValueKey('projects_list_recent')),findsOneWidget);
-    expect(requests, isEmpty);
-    await screenshot(tester,'device-final-recent-empty-desktop');
-    await tester.tap(find.text('Browse'));await frames(tester);
-    expect(find.byKey(const ValueKey('browse_source_menu')),findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('browse_source_menu')));await frames(tester);
-    expect(find.text('My Cloud'),findsWidgets);expect(find.text('Demos'),findsWidgets);
-    await screenshot(tester,'device-final-browse-source-menu-desktop');
-    await tester.tap(find.byKey(const ValueKey('browse_source_cloudProjects')));await frames(tester);
-    expect(find.text('My Cloud'),findsWidgets);
-    expect(find.text('Recent'),findsOneWidget);expect(find.text('Browse'),findsOneWidget);
+    expect(find.text('Recent'), findsOneWidget);
+    await tester.tap(find.text('Browse')); await frames(tester);
+    expect(find.byKey(const ValueKey('browse_source_menu')), findsNothing);
+    expect(find.text('On Device'), findsNothing);
+    expect(find.text('My Cloud'), findsNothing);
+    expect(find.text('Demo Projects'), findsNothing);
+    await screenshot(tester, 'unified-my-projects-desktop');
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('flag-off navigation and demo-only constraints retain their existing routes',(tester) async {
@@ -1293,14 +1287,12 @@ void main() {
       await pump(tester, projects(service, navigation: true), size: Size(width, 800));
       await tester.ensureVisible(find.text('Browse'));
       await tester.tap(find.text('Browse')); await frames(tester);
-      await tester.tap(find.byKey(const ValueKey('browse_source_menu'))); await frames(tester);
-      await tester.tap(find.byKey(const ValueKey('browse_source_cloudProjects'))); await frames(tester);
       await waitForWidget(tester, find.byKey(const ValueKey('cloud_group_cp-1')));
       expect(find.text('Delete whole song'), findsNothing);
       await tester.tap(find.byKey(const ValueKey('cloud_group_menu_cp-1'))); await frames(tester);
       await screenshot(tester, 'owner-family-menu-${width.toInt()}');
       await tester.tap(find.byKey(const ValueKey('cloud_delete_group_cp-1'))); await frames(tester);
-      expect(find.text('Delete whole song from cloud?'), findsOneWidget);
+      expect(find.text('Delete whole song?'), findsOneWidget);
       expect(tester.widget<AccountGlassAction>(find.ancestor(of: find.text('Delete'), matching: find.byType(AccountGlassAction))).danger, isTrue);
       await screenshot(tester, 'owner-delete-group-confirmation-${width.toInt()}');
       await tester.tap(find.text('Cancel')); await frames(tester);
@@ -1310,7 +1302,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('shared_project_menu_frozen'))); await frames(tester);
       await screenshot(tester, 'owner-member-menu-${width.toInt()}');
       await tester.tap(find.byKey(const ValueKey('cloud_delete_member_frozen'))); await frames(tester);
-      expect(find.text('Delete this mix from cloud?'), findsOneWidget);
+      expect(find.text('Delete this mix?'), findsOneWidget);
       expect(tester.widget<AccountGlassAction>(find.ancestor(of: find.text('Delete'), matching: find.byType(AccountGlassAction))).danger, isTrue);
       await screenshot(tester, 'owner-delete-member-confirmation-${width.toInt()}');
       await tester.tap(find.text('Cancel')); await frames(tester);
@@ -1328,7 +1320,6 @@ void main() {
     await pump(tester,projects(service,navigation:true));
     expect(find.text('Shared with Me'),findsNothing);
     await tester.tap(find.text('Browse'));await frames(tester);
-    await tester.tap(find.byKey(const ValueKey('browse_source_menu')));await frames(tester);
     expect(find.text('My Cloud'),findsNothing);expect(find.text('Demos'),findsNothing);
     expect(requests,0);
   });
@@ -1341,7 +1332,7 @@ void main() {
         directory:directory.absolute.path,openedAt:DateTime.utc(2026,10,13)));
       return json;
     }))!;
-    final service=_Service(DownloadTestClient((r) async => downloadJson({'cloud_projects':[],'next_cursor':null})));
+    final service=_Service(DownloadTestClient((r) async => downloadJson({'cloud_projects':[],'cloud_groups':[],'next_cursor':null})));
     addTearDown(service.close);
     for(final width in [320.0,768.0,1280.0]) {
       await pump(tester,projects(service,navigation:true),size:Size(width,900));
@@ -1355,10 +1346,8 @@ void main() {
       await screenshot(tester,'device-final-recent-${width.toInt()}');
       await tester.ensureVisible(find.text('Browse'));await frames(tester);
       await tester.tap(find.text('Browse'));await frames(tester);
-      await tester.tap(find.byKey(const ValueKey('browse_source_menu')));await frames(tester);
-      expect(find.text('My Cloud').hitTestable(),findsWidgets);
+      expect(find.text('Browse').hitTestable(),findsOneWidget);
       await screenshot(tester,'device-final-browse-${width.toInt()}');
-      await tester.tap(find.byKey(const ValueKey('browse_source_yourProjects')));await frames(tester);
       await tester.ensureVisible(sharedTabLabel());await frames(tester);
       await tester.tap(sharedTabLabel());await frames(tester);
       expect(find.byKey(const ValueKey('projects_list_sharedWithMe')),findsOneWidget);
@@ -1610,12 +1599,13 @@ void main() {
     addTearDown(service.close);
     await pump(tester,projects(service,navigation:true));
     await tester.tap(find.text('Browse'));await frames(tester);
+    await waitForWidget(tester, find.byKey(const ValueKey('library_storage_usage')));
     final card=find.byWidgetPredicate((widget)=>widget is Semantics &&
       widget.properties.identifier=='device_project_${json['projectId']}');
     expect(card,findsOneWidget);
     final menu=find.descendant(of:card,matching:find.byType(IconButton)).first;
     await tester.tap(menu);await frames(tester);
-    expect(requests, 0);
+    expect(requests, 1, reason: 'Browse discovers owned cloud projects before opening Share.');
     await tester.tap(find.text('Share project'));await frames(tester);
     await waitForWidget(tester, find.byKey(const ValueKey('cloud_preparation_progress')));
     expect(find.text('Cancel upload'), findsOneWidget);
@@ -2711,7 +2701,7 @@ void main() {
       addTearDown(service.close);
       await pump(tester, projects(service, navigation: true), size: size);
       await tester.ensureVisible(find.text('Recent')); await tester.tap(find.text('Recent')); await frames(tester);
-      await waitForWidget(tester, find.byKey(const ValueKey('recent_project_reference-viewer')));
+      await waitForWidget(tester, find.text('Owned by Samuel'));
       expect(find.text('Owned by Samuel'), findsOneWidget);
       expect(find.text('Owned by 50dash Records'), findsOneWidget);
       expect(find.text('Can Edit'), findsOneWidget);
@@ -2878,7 +2868,7 @@ void main() {
     final rows=await tester.runAsync(()=>ProjectRecentHistory(root).list('recipient'));
     expect(rows,isEmpty,reason:'A confirmed group tombstone must remove its cloud Recent reference');
   });
-  testWidgets('published Owner Frozen Sync Now reaches publication', (tester) async {
+  testWidgets('published Owner Frozen menus hide routine manual sync', (tester) async {
     final directory = (await tester.runAsync(() => ProjectManager.createNewProjectDir(name: 'Published Frozen')))!;
     final json = (await tester.runAsync(() => ProjectManager.readProjectJson(directory)))!;
     json.addAll({'mixKind':'frozen','cloudMemberKind':'frozen', 'cloudProjectId':'frozen-one',
@@ -2894,14 +2884,9 @@ void main() {
     await waitForWidget(tester,find.text('Published Frozen'));
     final key='project_actions_${Uri.encodeComponent('Published Frozen_${json['projectId']}')}';
     await tester.tap(find.byWidgetPredicate((w) => w.key is GlobalObjectKey && (w.key as GlobalObjectKey).value == key)); await frames(tester);
-    await waitForWidget(tester,find.text('Sync Now'));
-    await tester.tap(find.text('Sync Now'));
-    for (var i = 0; i < 500 && uploadRequests == 0; i++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
-      await frames(tester, 2);
-    }
-    expect(find.text('Frozen mixes stay on this device. Sync the original project instead.'),findsNothing,
-      reason:'Published grouped Frozen members must use the existing publication path');
-    expect(uploadRequests,greaterThan(0));
+    expect(find.text('Sync Now'), findsNothing);
+    expect(find.text('Retry'), findsNothing);
+    expect(uploadRequests,0);
+
   });
 }

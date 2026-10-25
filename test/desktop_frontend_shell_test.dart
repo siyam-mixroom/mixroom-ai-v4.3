@@ -2,7 +2,10 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_svg/flutter_svg.dart';
+
 import 'support/control_finders.dart';
+
 import 'package:mixroom/helpers/auth_service.dart';
 import 'package:mixroom/l10n/l10n.dart';
 import 'package:mixroom/providers/locale_provider.dart';
@@ -110,9 +113,40 @@ void main() {
       expect(find.byType(MixroomDesktopTitleBar), findsOneWidget);
       expect(controlWithLabel('Home'), findsOneWidget);
       expect(controlWithLabel('Platform'), findsNothing);
+      expect(controlWithLabel('Demos'), findsOneWidget);
       expect(controlWithLabel('Projects'), findsOneWidget);
       expect(controlWithLabel('Account'), findsOneWidget);
       expect(controlWithLabel('New Project'), findsOneWidget);
+
+      final orderedControls = [
+        'Home',
+        'Demos',
+        'Projects',
+        'Account',
+      ].map((label) => tester.getRect(controlWithLabel(label))).toList();
+      for (var i = 1; i < orderedControls.length; i++) {
+        expect(
+          orderedControls[i].top,
+          greaterThan(orderedControls[i - 1].bottom),
+        );
+        expect(
+          orderedControls[i].center.dx,
+          closeTo(orderedControls.first.center.dx, 0.1),
+        );
+      }
+      final demoIcon = find.descendant(
+        of: controlWithLabel('Demos'),
+        matching: find.byType(SvgPicture),
+      );
+      expect(
+        (tester.widget<SvgPicture>(demoIcon).bytesLoader as SvgAssetLoader)
+            .assetName,
+        kMixroomShellPlatformAsset,
+      );
+      expect(
+        tester.getCenter(demoIcon),
+        tester.getCenter(controlWithLabel('Demos')),
+      );
 
       expect(
         tester.getSize(find.byType(MixroomDesktopTitleBar)).height,
@@ -127,6 +161,13 @@ void main() {
       final railRect = tester.getRect(find.byType(MixroomMainSideRail));
       expect(railRect.top, greaterThanOrEqualTo(kMixroomDesktopTitleBarHeight));
       expect(railRect.bottom, lessThanOrEqualTo(788));
+      final createRect = tester.getRect(controlWithLabel('New Project'));
+      expect(createRect.bottom, closeTo(railRect.bottom - 26, 0.1));
+      expect(createRect.top, greaterThan(orderedControls.last.bottom));
+      expect(
+        createRect.center.dx,
+        closeTo(orderedControls.first.center.dx, 0.1),
+      );
 
       expect(tester.takeException(), isNull);
     } finally {

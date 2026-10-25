@@ -21,6 +21,7 @@ import 'package:mixroom/helpers/auth_service.dart';
 import 'package:mixroom/helpers/entitlement_service.dart';
 import 'package:mixroom/helpers/iap_service.dart';
 import 'package:mixroom/helpers/project_version_preferences.dart';
+import 'package:mixroom/helpers/project_manager.dart';
 import 'package:mixroom/models/app_user_models.dart';
 import 'package:mixroom/models/auth_user_profile.dart';
 import 'package:mixroom/models/entitlement_models.dart';
@@ -49,6 +50,11 @@ class TestAuth extends AuthService {
   }
   late AuthUserProfile user;
   int passwordUpdates = 0;
+  int signOutCalls = 0;
+  @override
+  Future<void> signOut() async {
+    signOutCalls++;
+  }
   @override
   AuthUserProfile get signedInUser => user;
   @override
@@ -1249,6 +1255,46 @@ void main() {
         expect(position.pixels, closeTo(position.maxScrollExtent, 0.01));
         expect(logout.hitTestable(), findsOneWidget);
         expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  for (final showTopBar in [false, true]) {
+    testWidgets(
+      'logout is immediate with device-only work; top bar=$showTopBar',
+      (tester) async {
+        final root = (await tester.runAsync(
+          () => Directory.systemTemp.createTemp('account-logout-'),
+        ))!;
+        ProjectManager.setRootDirectoryForTesting(root);
+        final auth = TestAuth();
+        ProjectManager.bindLibraryAccount(() => auth.signedInUser.userId);
+        addTearDown(() async {
+          ProjectManager.cloudProjectSyncInFlight.value = {};
+          ProjectManager.setRootDirectoryForTesting(null);
+          await root.delete(recursive: true);
+        });
+        final project = (await tester.runAsync(
+          () => ProjectManager.createNewProjectDir(name: 'Device song'),
+        ))!;
+        ProjectManager.cloudProjectSyncInFlight.value = {'pending-cloud-save'};
+        await host(tester, AccountScreen(showTopBar: showTopBar), auth: auth);
+        if (!showTopBar) {
+          await tester.scrollUntilVisible(
+            find.text('Log Out'),
+            250,
+            scrollable: find.byType(Scrollable).first,
+          );
+        }
+        await tester.tap(find.text('Log Out'));
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(auth.signOutCalls, 1);
+        expect(find.text('Some changes are only on this device'), findsNothing);
+        expect(find.text('Changes haven’t synced yet'), findsNothing);
+        expect(find.text('Stay signed in'), findsNothing);
+        expect(File('${project.path}/project.json').existsSync(), true);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
       },
     );
   }

@@ -8,6 +8,59 @@ import 'package:mixroom/helpers/shared_cloud_cache_store.dart';
 import 'package:mixroom/helpers/shared_cloud_cache_paths.dart';
 
 void main() {
+  for (final failCopy in [false, true]) {
+    test(
+      'cross-volume migration preserves the library, copy failure=$failCopy',
+      () async {
+        final root = await Directory.systemTemp.createTemp(
+          'library-migration-',
+        );
+        addTearDown(() => root.delete(recursive: true));
+        final legacy = await Directory('${root.path}/Documents/projects')
+            .create(recursive: true);
+        final target = Directory('${root.path}/Support/projects');
+        final audio = File('${legacy.path}/Song/audio/take.wav');
+        await audio.parent.create(recursive: true);
+        await audio.writeAsBytes([0, 255, 7, 10]);
+        await File('${legacy.path}/Song/.history')
+            .writeAsString('undo history');
+        await File('${legacy.path}/export.mixroom')
+            .writeAsString('user export');
+        final source = _CrossVolumeDirectory(legacy, failCopy: failCopy);
+        if (failCopy) {
+          await expectLater(
+            openPrivateProjectLibrary(source, target),
+            throwsA(isA<FileSystemException>()),
+          );
+          expect(await audio.readAsBytes(), [0, 255, 7, 10]);
+          expect(await target.exists(), false);
+          expect(await target.parent.list().toList(), isEmpty);
+        }
+        await openPrivateProjectLibrary(_CrossVolumeDirectory(legacy), target);
+        expect(await File('${target.path}/Song/audio/take.wav').readAsBytes(), [
+          0,
+          255,
+          7,
+          10,
+        ]);
+        expect(
+          await File('${target.path}/Song/.history').readAsString(),
+          'undo history',
+        );
+        expect(
+          await File('${legacy.path}/export.mixroom').readAsString(),
+          'user export',
+        );
+        expect(await Directory('${legacy.path}/Song').exists(), false);
+        expect(
+          relocateIosLibraryPath('${legacy.path}/Song', target),
+          '${target.path}/Song',
+        );
+        await openPrivateProjectLibrary(legacy, target);
+      },
+    );
+  }
+
   const old =
       '/var/mobile/Containers/Data/Application/11111111-1111-1111-1111-111111111111/Documents/mixroom_projects';
   const current =
@@ -193,4 +246,51 @@ void main() {
       );
     }
   });
+}
+
+class _CrossVolumeDirectory implements Directory {
+  _CrossVolumeDirectory(this.directory, {this.failCopy = false});
+  final Directory directory;
+  final bool failCopy;
+  @override
+  String get path => directory.path;
+  @override
+  Directory get absolute => directory.absolute;
+  @override
+  Future<bool> exists() => directory.exists();
+  @override
+  Future<Directory> create({bool recursive = false}) => directory.create(recursive: recursive);
+  @override
+  Future<Directory> rename(String newPath) async => throw FileSystemException(
+    'Cross-device move',
+    path,
+    OSError('EXDEV', Platform.isWindows ? 17 : 18),
+  );
+  @override
+  Stream<FileSystemEntity> list({
+    bool recursive = false,
+    bool followLinks = true,
+  }) => directory
+      .list(recursive: recursive, followLinks: followLinks)
+      .map(
+        (entry) => failCopy && entry is File && entry.path.endsWith('take.wav')
+            ? _UnreadableFile(entry.path)
+            : entry,
+      );
+  @override
+  Future<FileSystemEntity> delete({bool recursive = false}) =>
+      directory.delete(recursive: recursive);
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _UnreadableFile implements File {
+  _UnreadableFile(this.path);
+  @override
+  final String path;
+  @override
+  Future<File> copy(String newPath) async =>
+      throw FileSystemException('Cannot copy', path);
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

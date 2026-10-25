@@ -1,43 +1,31 @@
 import 'package:shared_preferences/shared_preferences.dart';
-
-enum CloudSyncMode {
-  auto,
-  manual,
-}
+import 'package:mixroom/helpers/project_manager.dart';
 
 class CloudSyncPreferences {
   CloudSyncPreferences._();
 
-  static const String _modeKey = 'mixroom.cloud_sync.mode.v1';
   static const String _defaultWorkspaceKey =
       'mixroom.cloud_sync.default_workspace_id.v1';
 
-  static Future<CloudSyncMode> loadMode() async {
-    final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(_modeKey);
-    return switch (raw) {
-      'manual' => CloudSyncMode.manual,
-      _ => CloudSyncMode.auto,
-    };
-  }
-
-  static Future<void> saveMode(CloudSyncMode mode) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_modeKey, mode.name);
+  static String _accountKey(String key) {
+    final account = ProjectManager.libraryAccountId;
+    return account == null ? key : '$key.$account';
   }
 
   static Future<String> loadDefaultWorkspaceId() async {
+    final key = _accountKey(_defaultWorkspaceKey);
     final prefs = await SharedPreferences.getInstance();
-    return (prefs.getString(_defaultWorkspaceKey) ?? '').trim();
+    return (prefs.getString(key) ?? '').trim();
   }
 
   static Future<void> saveDefaultWorkspaceId(String workspaceId) async {
+    final key = _accountKey(_defaultWorkspaceKey);
     final prefs = await SharedPreferences.getInstance();
     final trimmed = workspaceId.trim();
     if (trimmed.isEmpty) {
-      await prefs.remove(_defaultWorkspaceKey);
+      await prefs.remove(key);
     } else {
-      await prefs.setString(_defaultWorkspaceKey, trimmed);
+      await prefs.setString(key, trimmed);
     }
   }
 }

@@ -795,8 +795,11 @@ void main() {
           accountId: 'recipient',
           maxProjects: 10,
           requireCurrent: op.check,
+          cloudWorkspaceId: 'education', cloudOrganizationId: 'school',
         );
         final json = await ProjectManager.readProjectJson(copy);
+        expect(json['cloudWorkspaceId'], 'education');
+        expect(json['cloudOrganizationId'], 'school');
         expect(json['tempoBpm'], 126);
         expect(json.containsKey('cloudGroupId'), false);
         expect(await File('${copy.path}/.draft.json').exists(), false);

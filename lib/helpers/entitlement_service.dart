@@ -31,6 +31,7 @@ class EntitlementService extends ChangeNotifier {
   static const String _catalogPrefsKeyPrefix =
       'mixroom.subscription.billing_catalog.v1';
   static const String _featureFlagsPrefsKeyPrefix = 'mixroom.feature_flags.v1';
+  static const String _locationsPrefsKeyPrefix = 'mixroom.cloud_locations.v1';
 
   final http.Client _httpClient;
 
@@ -49,6 +50,8 @@ class EntitlementService extends ChangeNotifier {
   bool _isInitialized = false;
   bool _isAccountSurfaceLoading = false;
   bool _isAccountSurfaceInitialized = false;
+  bool _cloudLocationsInitialized = false;
+  int _accountGeneration = 0;
 
   String? _lastError;
   String? _accountSurfaceError;
@@ -60,6 +63,7 @@ class EntitlementService extends ChangeNotifier {
   String? _boundUserId;
   Future<void>? _refreshInFlight;
   Future<void>? _accountSurfaceRefreshInFlight;
+  Future<List<_AccountEndpointResult<dynamic>>>? _locationsRefreshInFlight;
 
   Map<String, String> _accountSurfaceWarnings = <String, String>{};
 
@@ -79,6 +83,11 @@ class EntitlementService extends ChangeNotifier {
   bool get isInitialized => _isInitialized;
   bool get isAccountSurfaceLoading => _isAccountSurfaceLoading;
   bool get isAccountSurfaceInitialized => _isAccountSurfaceInitialized;
+  bool get isLoadingCloudLocations =>
+      _boundUserId != null && !_cloudLocationsInitialized;
+  bool get hasCloudLocationError =>
+      _accountSurfaceWarnings.containsKey('organizations') ||
+      _accountSurfaceWarnings.containsKey('workspaces');
 
   String? get lastError => _lastError;
   String? get accountSurfaceError => _accountSurfaceError;
@@ -167,6 +176,9 @@ class EntitlementService extends ChangeNotifier {
     final auth = _auth;
     final user = auth?.signedInUser;
     if (auth == null || user == null) return;
+    final generation = _accountGeneration;
+    bool current() =>
+        generation == _accountGeneration && _boundUserId == user.userId;
     if (_isLoading) {
       await (_refreshInFlight ?? Future<void>.value());
       return;
@@ -195,6 +207,7 @@ class EntitlementService extends ChangeNotifier {
         ).timeout(Duration(seconds: AppApiConfig.requestTimeoutSeconds)),
       );
 
+      if (!current()) return;
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw StateError(
           'Entitlement request failed (${response.statusCode}).',
@@ -217,18 +230,21 @@ class EntitlementService extends ChangeNotifier {
       _isInitialized = true;
       await _writeCachedEntitlement(user.userId, _entitlement!);
     } catch (e) {
+      if (!current()) return;
       _lastError = _cleanErrorMessage(e);
       _isInitialized = true;
       if (_entitlement == null) {
         _setFallbackFreeEntitlement(user.userId);
       }
     } finally {
-      _isLoading = false;
-      _refreshInFlight = null;
+      if (current()) {
+        _isLoading = false;
+        _refreshInFlight = null;
+      }
       if (!refreshCompleter.isCompleted) {
         refreshCompleter.complete();
       }
-      notifyListeners();
+      if (current()) notifyListeners();
     }
   }
 
@@ -238,6 +254,9 @@ class EntitlementService extends ChangeNotifier {
     final auth = _auth;
     final user = auth?.signedInUser;
     if (auth == null || user == null) return;
+    final generation = _accountGeneration;
+    bool current() =>
+        generation == _accountGeneration && _boundUserId == user.userId;
 
     if (_isAccountSurfaceLoading) {
       await (_accountSurfaceRefreshInFlight ?? Future<void>.value());
@@ -255,7 +274,8 @@ class EntitlementService extends ChangeNotifier {
     try {
       if (!AppApiConfig.hasApiBaseUrl) {
         _accountSurfaceError = 'App API base URL is not configured.';
-        _accountSurfaceWarnings = const <String, String>{};
+        _cloudLocationsInitialized = true;
+        _accountSurfaceWarnings = {'workspaces': _accountSurfaceError!};
         _isAccountSurfaceInitialized = true;
         return;
       }
@@ -270,16 +290,7 @@ class EntitlementService extends ChangeNotifier {
         path: '/v1/billing/me',
         parser: (json) => BillingAccountSnapshot.fromJson(json),
       );
-      final organizationsFuture = _fetchAccountEndpoint(
-        endpointKey: 'organizations',
-        path: '/v1/organizations/me',
-        parser: (json) => OrganizationAccessSnapshot.fromJson(json),
-      );
-      final workspacesFuture = _fetchAccountEndpoint(
-        endpointKey: 'workspaces',
-        path: '/v1/workspaces/me',
-        parser: (json) => WorkspaceAccessSnapshot.fromJson(json),
-      );
+      final locationsReady = _refreshCloudLocationEndpoints();
       final cloudProjectsFuture = _fetchAccountEndpoint(
         endpointKey: 'cloud_projects',
         path: '/v1/cloud-projects/me',
@@ -287,6 +298,7 @@ class EntitlementService extends ChangeNotifier {
       );
 
       final catalogResult = await catalogFuture;
+      if (!current()) return;
       final catalogWarnings = <String, String>{};
       if (catalogResult.error != null && catalogResult.error!.isNotEmpty) {
         catalogWarnings[catalogResult.endpointKey] = catalogResult.error!;
@@ -296,23 +308,23 @@ class EntitlementService extends ChangeNotifier {
         _billingCatalog = catalog;
         await _writeCachedBillingCatalog(user.userId, catalog);
       }
-      _accountSurfaceWarnings = catalogWarnings;
+      if (!current()) return;
+      _accountSurfaceWarnings.addAll(catalogWarnings);
       _accountSurfaceError = catalogWarnings.isEmpty
           ? null
           : 'Some account details are temporarily unavailable.';
       notifyListeners();
 
+      final locationResults = await locationsReady;
       final remainingResults =
-          await Future.wait<_AccountEndpointResult<dynamic>>(
-        <Future<_AccountEndpointResult<dynamic>>>[
-          organizationsFuture,
-          workspacesFuture,
-          cloudProjectsFuture,
-          billingFuture,
-        ],
-      );
+          await Future.wait<_AccountEndpointResult<dynamic>>([
+            cloudProjectsFuture,
+            billingFuture,
+          ]);
+      if (!current()) return;
       final results = <_AccountEndpointResult<dynamic>>[
         catalogResult,
+        ...locationResults,
         ...remainingResults,
       ];
 
@@ -323,17 +335,15 @@ class EntitlementService extends ChangeNotifier {
         }
       }
 
-      final organizationsResult = results[1].data;
-      final workspacesResult = results[2].data;
+      for (final endpoint in ['organizations', 'workspaces']) {
+        warnings.remove(endpoint);
+        if (_accountSurfaceWarnings[endpoint] case final warning?) {
+          warnings[endpoint] = warning;
+        }
+      }
       final cloudProjectsResult = results[3].data;
       final billingResult = results[4].data;
 
-      if (organizationsResult is OrganizationAccessSnapshot) {
-        _organizationsAccess = organizationsResult;
-      }
-      if (workspacesResult is WorkspaceAccessSnapshot) {
-        _workspacesAccess = workspacesResult;
-      }
       if (cloudProjectsResult is CloudProjectAccessSnapshot) {
         _cloudProjectsAccess = cloudProjectsResult;
       }
@@ -350,16 +360,94 @@ class EntitlementService extends ChangeNotifier {
       _accountSurfaceLastSyncedAtUtc = DateTime.now().toUtc();
       _isAccountSurfaceInitialized = true;
     } catch (e) {
+      if (!current()) return;
       _accountSurfaceError = _cleanErrorMessage(e);
       _isAccountSurfaceInitialized = true;
     } finally {
-      _isAccountSurfaceLoading = false;
-      _accountSurfaceRefreshInFlight = null;
+      if (current()) {
+        _isAccountSurfaceLoading = false;
+        _accountSurfaceRefreshInFlight = null;
+      }
       if (!refreshCompleter.isCompleted) {
         refreshCompleter.complete();
       }
+      if (current()) notifyListeners();
+    }
+  }
+
+  Future<void> refreshCloudLocations() async {
+    if (_boundUserId == null) return;
+    if (_locationsRefreshInFlight == null) {
+      _cloudLocationsInitialized = false;
+      _accountSurfaceWarnings.remove('organizations');
+      _accountSurfaceWarnings.remove('workspaces');
       notifyListeners();
     }
+    await _refreshCloudLocationEndpoints();
+  }
+
+  Future<List<_AccountEndpointResult<dynamic>>> _refreshCloudLocationEndpoints() {
+    final active = _locationsRefreshInFlight;
+    if (active != null) return active;
+    final userId = _boundUserId!;
+    final generation = _accountGeneration;
+    bool current() => generation == _accountGeneration && _boundUserId == userId;
+    final task = () async {
+      final results = await Future.wait<_AccountEndpointResult<dynamic>>([
+        _fetchAccountEndpoint(
+          endpointKey: 'organizations',
+          path: '/v1/organizations/me',
+          parser: OrganizationAccessSnapshot.fromJson,
+        ),
+        _fetchAccountEndpoint(
+          endpointKey: 'workspaces',
+          path: '/v1/workspaces/me',
+          parser: WorkspaceAccessSnapshot.fromJson,
+        ),
+      ]);
+      if (!current()) return results;
+      if (results[0].data case final OrganizationAccessSnapshot organizations) {
+        _organizationsAccess = organizations;
+      }
+      if (results[1].data case final WorkspaceAccessSnapshot workspaces) {
+        _workspacesAccess = workspaces;
+      }
+      for (final result in results) {
+        _accountSurfaceWarnings.remove(result.endpointKey);
+        if (result.error != null) {
+          _accountSurfaceWarnings[result.endpointKey] = result.error!;
+        }
+      }
+      _cloudLocationsInitialized = true;
+      notifyListeners();
+      if (results.every((result) => result.json != null)) {
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          if (current()) {
+            await prefs.setString(
+              '$_locationsPrefsKeyPrefix.$userId',
+              jsonEncode({
+                'organizations': {
+                  'organizations': results[0].json!['organizations'] ?? [],
+                },
+                'workspaces': {
+                  'workspaces': results[1].json!['workspaces'] ?? [],
+                },
+              }),
+            );
+          }
+        } catch (_) {
+          // Live discovery does not depend on caching.
+        }
+      }
+      return results;
+    }();
+    _locationsRefreshInFlight = task;
+    return task.whenComplete(() {
+      if (identical(_locationsRefreshInFlight, task)) {
+        _locationsRefreshInFlight = null;
+      }
+    });
   }
 
   Future<void> refreshFeatureFlags({
@@ -368,18 +456,22 @@ class EntitlementService extends ChangeNotifier {
     final auth = _auth;
     final user = auth?.signedInUser;
     if (auth == null || user == null) return;
+    final generation = _accountGeneration;
+    bool current() =>
+        generation == _accountGeneration && _boundUserId == user.userId;
     if (!force && !_areFeatureFlagsStale) return;
 
     try {
       if (!AppApiConfig.hasApiBaseUrl) return;
       final json = await _getAuthed('/v1/feature-flags');
+      if (!current()) return;
       _appFeatureFlags = AppFeatureFlags.fromJson(
         json,
         fallback: AppFeatureFlags.defaults(),
       );
       _featureFlagsLastSyncedAtUtc = DateTime.now().toUtc();
       await _writeCachedFeatureFlags(user.userId, _appFeatureFlags);
-      notifyListeners();
+      if (current()) notifyListeners();
     } catch (_) {
       // Keep cached/local defaults if remote flags are temporarily unavailable.
     }
@@ -590,6 +682,8 @@ class EntitlementService extends ChangeNotifier {
   @override
   void dispose() {
     _detachAuthListener();
+    _accountGeneration++;
+    _boundUserId = null;
     _httpClient.close();
     super.dispose();
   }
@@ -625,6 +719,9 @@ class EntitlementService extends ChangeNotifier {
       return _AccountEndpointResult<T>(
         endpointKey: endpointKey,
         data: parser(json),
+        json: endpointKey == 'organizations' || endpointKey == 'workspaces'
+            ? json
+            : null,
       );
     } catch (e) {
       return _AccountEndpointResult<T>(
@@ -736,6 +833,9 @@ class EntitlementService extends ChangeNotifier {
     }
 
     _boundUserId = userId;
+    _resetAccountRequests();
+    final generation = _accountGeneration;
+    _billingAccount = null;
     _entitlement = EntitlementSnapshot.free(userId: userId);
     _billingCatalog = null;
     _appFeatureFlags = AppFeatureFlags.defaults();
@@ -754,19 +854,48 @@ class EntitlementService extends ChangeNotifier {
     notifyListeners();
 
     unawaited(
-      _loadCachedEntitlement(userId).then((_) async {
-        await _loadCachedFeatureFlags(userId);
-        await _loadCachedBillingCatalog(userId);
-        await refreshFeatureFlags(force: true);
-        await refresh(force: true);
-        await refreshAccountSurface(force: true);
+      Future.wait([
+        _loadCachedEntitlement(userId),
+        _loadCachedFeatureFlags(userId),
+        _loadCachedBillingCatalog(userId),
+        _loadCachedCloudLocations(userId),
+      ]).then((_) async {
+        if (generation != _accountGeneration) return;
+        await Future.wait([
+          refreshFeatureFlags(force: true),
+          refresh(force: true),
+          refreshAccountSurface(force: true),
+        ]);
       }),
     );
+  }
+
+  Future<void> _loadCachedCloudLocations(String userId) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (_boundUserId != userId || _cloudLocationsInitialized) return;
+      final raw = prefs.getString('$_locationsPrefsKeyPrefix.$userId');
+      if (raw == null) return;
+      final json = jsonDecode(raw) as Map<String, dynamic>;
+      final organizations = OrganizationAccessSnapshot.fromJson(
+        json['organizations'] as Map<String, dynamic>,
+      );
+      final workspaces = WorkspaceAccessSnapshot.fromJson(
+        json['workspaces'] as Map<String, dynamic>,
+      );
+      _organizationsAccess = organizations;
+      _workspacesAccess = workspaces;
+      _cloudLocationsInitialized = true;
+      notifyListeners();
+    } catch (_) {
+      // Fall back to live discovery for missing or invalid cache data.
+    }
   }
 
   Future<void> _loadCachedEntitlement(String userId) async {
     try {
       final prefs = await SharedPreferences.getInstance();
+      if (_boundUserId != userId || _lastSyncedAtUtc != null) return;
       final raw = prefs.getString(_cacheKey(userId));
       if (raw == null || raw.trim().isEmpty) return;
       final decoded = jsonDecode(raw);
@@ -799,6 +928,7 @@ class EntitlementService extends ChangeNotifier {
   Future<void> _loadCachedBillingCatalog(String userId) async {
     try {
       final prefs = await SharedPreferences.getInstance();
+      if (_boundUserId != userId || _billingCatalog != null) return;
       final raw = prefs.getString(_catalogCacheKey(userId));
       if (raw == null || raw.trim().isEmpty) return;
       final decoded = jsonDecode(raw);
@@ -814,6 +944,9 @@ class EntitlementService extends ChangeNotifier {
   Future<void> _loadCachedFeatureFlags(String userId) async {
     try {
       final prefs = await SharedPreferences.getInstance();
+      if (_boundUserId != userId || _featureFlagsLastSyncedAtUtc != null) {
+        return;
+      }
       final raw = prefs.getString(_featureFlagsCacheKey(userId));
       if (raw == null || raw.trim().isEmpty) return;
       final decoded = jsonDecode(raw);
@@ -871,7 +1004,19 @@ class EntitlementService extends ChangeNotifier {
     _isInitialized = true;
   }
 
+  void _resetAccountRequests() {
+    _accountGeneration++;
+    _isLoading = false;
+    _isAccountSurfaceLoading = false;
+    _refreshInFlight = null;
+    _accountSurfaceRefreshInFlight = null;
+    _locationsRefreshInFlight = null;
+    _cloudLocationsInitialized = false;
+  }
+
   void _resetStateForSignedOutUser() {
+    _resetAccountRequests();
+    _billingAccount = null;
     _entitlement = null;
     _billingCatalog = null;
     _appFeatureFlags = AppFeatureFlags.defaults();
@@ -945,9 +1090,11 @@ class _AccountEndpointResult<T> {
     required this.endpointKey,
     this.data,
     this.error,
+    this.json,
   });
 
   final String endpointKey;
   final T? data;
   final String? error;
+  final Map<String, dynamic>? json;
 }

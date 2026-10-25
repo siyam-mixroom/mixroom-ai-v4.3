@@ -206,6 +206,8 @@ class SharedCloudDraftRecovery {
     required void Function() requireCurrent,
     ProjectCommentsPortableSnapshot? commentsSnapshot,
     CloudDownloadOperation? commentsOperation,
+    String? cloudWorkspaceId,
+    String? cloudOrganizationId,
   }) async {
     requireCurrent();
     final descriptor = decodeProjectLibraryMetadata(
@@ -235,7 +237,8 @@ class SharedCloudDraftRecovery {
         operation: commentsOperation, context: record.context(commentsOperation.auth));
     }
     // Duplication strips managed-source metadata and history without touching it.
-    final copy = await ProjectManager.duplicateProject(snapshot, commentsSnapshot: commentsSnapshot);
+    final copy = await ProjectManager.duplicateProject(snapshot, commentsSnapshot: commentsSnapshot,
+      cloudWorkspaceId: cloudWorkspaceId, cloudOrganizationId: cloudOrganizationId);
     try {
       requireCurrent();
       final descriptorCopy = File(p.join(copy.path, '.draft.json'));

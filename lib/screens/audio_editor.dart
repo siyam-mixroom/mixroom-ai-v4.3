@@ -8,7 +8,6 @@ import 'package:mixroom/helpers/shared_cloud_draft_recovery.dart';
 import 'package:mixroom/helpers/editor_cloud_auto_save.dart';
 import 'package:mixroom/helpers/shared_cloud_access_refresh.dart';
 import 'package:mixroom/helpers/cloud_publication_provenance.dart';
-import 'package:mixroom/helpers/cloud_project_cache.dart' show acknowledgeLegacyCloudUpload;
 import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
@@ -199,13 +198,15 @@ import 'package:mixroom/widgets/cloud_project_preparation_panel.dart';
 import 'package:mixroom/widgets/cloud_project_share_entry.dart';
 import 'package:mixroom/widgets/cloud_project_share_export_panel.dart';
 import 'package:mixroom/models/cloud_project_sharing_models.dart';
-import 'package:mixroom/helpers/cloud_sync_preferences.dart';
 import 'package:mixroom/helpers/desktop_file_ingress_service.dart';
 import 'package:mixroom/helpers/effect_parameter_exposure.dart';
 import 'package:mixroom/ai/effect_parameter_refinement.dart';
 import 'package:mixroom/helpers/entitlement_service.dart';
+import 'package:mixroom/widgets/cloud_project_location_picker.dart';
+import 'package:mixroom/helpers/cloud_project_locations.dart';
 import 'package:mixroom/helpers/project_name_confirmation.dart';
 import 'package:mixroom/helpers/project_manager.dart';
+import 'package:mixroom/helpers/legacy_cloud_project_publication.dart';
 import 'package:mixroom/helpers/project_undo_history_store.dart';
 import 'package:mixroom/helpers/project_version_preferences.dart';
 import 'package:mixroom/helpers/project_version_store.dart';
@@ -4162,6 +4163,24 @@ bool audioEditorPlayheadAtOrPastTransportEnd({
   return playhead >= transportEnd - const Duration(milliseconds: 8);
 }
 
+@visibleForTesting
+bool audioEditorUsesCloudComments({
+  required Map<String, dynamic> project,
+  required Directory directory,
+  required bool cloudReadsEnabled,
+  DawProjectAccessContext? access,
+  bool requiresSharedAccess = false,
+}) =>
+    access != null ||
+    requiresSharedAccess ||
+    SharedCloudCachePaths.isManaged(directory) ||
+    (project['cloudGroupId'] ?? '').toString().isNotEmpty ||
+    // A workspace destination does not identify a published discussion.
+    cloudReadsEnabled &&
+        (project['cloudProjectId'] ?? project['cloud_project_id'] ?? '')
+            .toString()
+            .isNotEmpty;
+
 class AudioEditorScreen extends StatefulWidget {
   final ProjectCommentsService? projectCommentsService;
   final ProjectCommentAssistanceService? commentAssistanceService;
@@ -4735,6 +4754,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     void checkCopy() { _projectAccessPolicy.requireCurrentSession(); ownerOperation.check(); }
     _viewerCopyInFlight = true;
     try {
+      final entitlement = context.read<EntitlementService>();
+      final location = entitlement.areCloudProjectsEnabled && entitlement.canUseCapability(SubscriptionCapability.cloudProjects)
+          ? await chooseNewProjectLocation(context, entitlement) : const CloudProjectLocation.personal();
+      if (!mounted || location == null) return;
+      checkCopy();
       if ((_isSharedEditor || ownerConflict) && !_usingCompatibilityAudio) { await _saveProject(showSnackBar: false, propagateFailure: true); }
       checkCopy();
       if (_pendingSharedAccessReduction != null || _projectAccessError != null) throw const ProjectAccessDenied('Finish draft recovery before saving a copy.');
@@ -4747,10 +4771,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         operation: ownerOperation, access: _projectAccessPolicy);
       final copy = recovery != null ? await SharedCloudDraftRecovery.recoverCopy(recovery,
         accountId: _projectAccessPolicy.context!.accountId, maxProjects: _localProjectLimit(),
-        requireCurrent: _projectAccessPolicy.requireCurrentSession, commentsSnapshot: commentsSnapshot) : await saveIndependentDawProjectCopy(
+        requireCurrent: _projectAccessPolicy.requireCurrentSession, commentsSnapshot: commentsSnapshot,
+        cloudWorkspaceId: location.workspaceId, cloudOrganizationId: location.organizationId) : await saveIndependentDawProjectCopy(
         source: _projectDir, access: _projectAccessPolicy,
         maxProjects: _localProjectLimit(), useCompatibleAudio: _usingCompatibilityAudio,
         commentsSnapshot: commentsSnapshot,
+        cloudWorkspaceId: location.workspaceId, cloudOrganizationId: location.organizationId,
       );
       if (!mounted) { return; }
       checkCopy();
@@ -4828,8 +4854,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   ].join('\n');
   String? _pendingSharedAccessReduction;
   final _editorAutoSave = EditorCloudAutoSave();
-  bool _cloudSyncModeLoaded = false;
-  bool _cloudSyncModeSaving = false;
   bool _editorAutoForeground = true;
   Completer<void>? _foregroundChatWaiter;
   int _chatSuspensionEpoch = 0;
@@ -4849,8 +4873,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           : '';
     // Keep recovery failures visible without overlaying the access banner or
     // describing a publication bookkeeping failure as a session change.
-    final modeStatus = _isSharedEditor && _editorAutoPublicationAvailable &&
-        _cloudSyncModeLoaded && _cloudSyncMode == CloudSyncMode.auto
+    final modeStatus = _isSharedEditor && _editorAutoPublicationAvailable
         ? '${_editorAutoSave.pausedCode != null ? 'Auto paused' :
             !_editorPublicationInFlight && _editorAutoSave.retryScheduled ? 'Auto retrying' :
             _editorAutoSave.dirty && !_canAttemptEditorAutoSave ? 'Auto deferred' : 'Auto cloud saves'} · $status'
@@ -4863,7 +4886,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   Future<void> _refreshEditorDeviceDraftStatus() async {
     final record = _editorCacheRecord;
     if (!mounted || !_isSharedEditor || record == null || _editorPublicationInFlight) return;
-    final changed = await record.hasLocalChanges();
+    final changed = await record.hasLocalChanges(verifyAssetContents: false);
     if (mounted && identical(_editorCacheRecord, record) && !_editorPublicationInFlight) {
       setState(() { _editorHasUnpublishedChanges = changed || _projectAutosaveCoordinator.isDirty; });
       if (changed && !_compatibilityPreparationActive &&
@@ -4887,8 +4910,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   bool get _canAttemptEditorAutoSave => _canPrepareEditorAutoSave();
 
   bool _canPrepareEditorAutoSave({bool exiting = false}) => mounted && _isSharedEditor && _canMutateProject &&
-      _editorCacheRecord != null && _editorAutoPublicationAvailable && _cloudSyncModeLoaded &&
-      _cloudSyncMode == CloudSyncMode.auto && _editorAutoForeground && (exiting || !_editorAutoLeaving) &&
+      _editorCacheRecord != null && _editorAutoPublicationAvailable && _editorAutoForeground && (exiting || !_editorAutoLeaving) &&
       _loadedOnce && _editorSessionReady && !_isProjectLoading && !_viewerCopyInFlight &&
       (_mixKind != ProjectManager.mixKindFrozen || _editorCacheRecord?.verified.memberKind == 'frozen') && !_sourceRequiresUnhostedPlugins &&
       _cloudProjectsFeatureEnabled && !_isPlaying && !_transportDesiredPlaying &&
@@ -4919,27 +4941,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if (_editorPublicationAutomatic && !_editorSnapshotPrepared) _editorPublicationOperation?.cancel();
   }
 
-  Future<void> _setEditorCloudSyncMode(CloudSyncMode mode) async {
-    if (!_isSharedEditor || !_editorAutoPublicationAvailable || _cloudSyncModeSaving) return;
-    _projectAccessPolicy.requireCurrentSession();
-    final previous = _cloudSyncMode;
-    if (mode == CloudSyncMode.manual) _quiesceEditorAutoPreparation();
-    setState(() { _cloudSyncMode = mode; _cloudSyncModeLoaded = false; _cloudSyncModeSaving = true; });
-    try {
-      await CloudSyncPreferences.saveMode(mode);
-      if (!mounted) return;
-      _projectAccessPolicy.requireCurrentSession();
-      setState(() { _cloudSyncModeLoaded = true; });
-    } catch (_) {
-      if (mounted) { setState(() {
-        _cloudSyncMode = previous;
-        _editorPublicationStatus = 'Cloud save mode unavailable · Device draft kept';
-      }); }
-    } finally {
-      _cloudSyncModeSaving = false;
-      if (mounted) { _scheduleEditorAutoSave(); setState(() {}); }
-    }
-  }
 
   String? get _editorCloudSaveBlockedReason => _isPlaying || _isRecording || _isMidiClipRecording
       ? 'Stop playback or recording first'
@@ -5106,8 +5107,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       if (action == 'request-edit') unawaited(_requestViewerEditAccess());
       if (action == 'cloud' || action == 'recover-cloud') unawaited(_saveEditorToCloud());
       if (action == 'cancel-cloud') unawaited(_cancelEditorCloudSave());
-      if (action == 'auto') unawaited(_setEditorCloudSyncMode(CloudSyncMode.auto));
-      if (action == 'manual') unawaited(_setEditorCloudSyncMode(CloudSyncMode.manual));
       if (action == 'resolve-cloud') unawaited(_showEditorCloudConflict());
       if (action == 'copy') unawaited(_saveViewerCopy());
       if (action == 'audio') unawaited(_exportAndNavigate());
@@ -5120,12 +5119,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         const SharedProjectAction('request-edit', 'Request Edit Access'),
       if (_sharedAccessRefreshEnabled)
         sharedAccessRefreshMenuItem(checking: _sharedAccessChecking),
-      if (_isSharedEditor && _editorAutoPublicationAvailable)
-        ...editorCloudSaveModeItems(mode: _cloudSyncMode, enabled: _cloudSyncModeLoaded && !_cloudSyncModeSaving),
       if (_editorAutoSave.pausedCode == 'REVISION_CONFLICT')
-        const SharedProjectAction('resolve-cloud', 'Resolve cloud conflict'),
-      if (_isSharedEditor && _editorPublicationAvailable)
-        SharedProjectAction('cloud', 'Save to cloud',
+        const SharedProjectAction('resolve-cloud', 'Review changes'),
+      if (_isSharedEditor && _editorPublicationAvailable && !_editorPublicationNeedsRecovery &&
+          (!_editorAutoPublicationAvailable || _editorAutoSave.retryScheduled ||
+              (_editorAutoSave.pausedCode != null && _editorAutoSave.pausedCode != 'REVISION_CONFLICT')))
+        SharedProjectAction('cloud', _editorAutoPublicationAvailable ? 'Retry' : 'Save to cloud',
           enabled: !_editorPublicationInFlight && _editorCloudSaveBlockedReason == null,
           detail: _editorCloudSaveBlockedReason),
       if (_sharedFrozenEntryAvailable)
@@ -5611,7 +5610,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     } catch (error) {
       if (mounted) {
         if (automatic && !_editorSnapshotPrepared &&
-            (!_editorAutoForeground || _editorAutoLeaving || _cloudSyncMode == CloudSyncMode.manual)) {
+            (!_editorAutoForeground || _editorAutoLeaving)) {
           _editorAutoSave.failed(const CloudSharingException('LOCAL_WORK_CHANGED', 'Auto save deferred.'));
         } else {
           _editorAutoSave.failed(error);
@@ -6016,6 +6015,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   String _projectId = '';
   String _projectName = "Untitled Project";
   int _generatedClipIdCounter = 0;
+  String _libraryAccountId = '';
   String _cloudAccountId = '';
   String _cloudGroupId = '';
   String _cloudPublicationId = '', _cloudPublishedName = '';
@@ -6032,7 +6032,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   bool _compatibilityPreparationActive = false;
   double _compatibilityPreparationProgress = 0.0;
   String _compatibilityAudioError = '';
-  CloudSyncMode _cloudSyncMode = CloudSyncMode.auto;
   Timer? _cloudAutoSyncTimer;
   bool _cloudAutoSyncDirty = false;
   bool _cloudAutoSyncInFlight = false;
@@ -11337,7 +11336,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         debugPrint('Project autosave failed: $error');
       },
     );
-    unawaited(_loadCloudSyncMode());
     _undoManager.mutationGate = _listenOnlyMutationGate;
     _undoManager.canMutate = () => _canMutateProject;
     _undoManager.addListener(_handleUndoHistoryChanged);
@@ -11769,7 +11767,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       if (_isSharedEditor || (_isViewOnly && SharedCloudCachePaths.isManaged(_projectDir))) {
         _editorCacheRecord = await SharedCloudCacheStore(await ProjectManager.libraryDirectory())
           .readFor(_projectDir, widget.projectAccess!.accountId);
-        _editorHasUnpublishedChanges = await _editorCacheRecord!.hasLocalChanges();
+        _editorHasUnpublishedChanges = await _editorCacheRecord!.hasLocalChanges(verifyAssetContents: false);
         _editorPublicationNeedsRecovery = await OwnerCloudPublication.hasIntent(widget.projectAccess!.accountId, _editorCacheRecord!.verified.projectId);
         if (_editorPublicationNeedsRecovery) _editorPublicationStatus = 'Cloud save needs confirmation · Recover save';
       }
@@ -12290,7 +12288,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       if(!mounted || auth.sessionGeneration!=generation || auth.signedInUser?.userId!=account) return;
       await ProjectRecentHistory(library).recordOpened(RecentProjectReference(kind:kind,
         localProjectId:localId,directory:p.normalize(directory.absolute.path),openedAt:opened,
-        accountId:cloud.isEmpty ? null : cloudAccount,cloudProjectId:cloud.isEmpty ? null : cloud,
+        accountId:cloud.isEmpty ? source['libraryAccountId'] as String? : cloudAccount,cloudProjectId:cloud.isEmpty ? null : cloud,
         groupId:cloud.isEmpty ? null : (source['cloudGroupId'] as String?)));
     } catch (_) { /* Recent failures must not turn DAW startup into failure. */ }
   }
@@ -17041,6 +17039,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         clearAutomation: true,
       );
       _projectName = (json["name"] ?? "Untitled Project") as String;
+      _libraryAccountId = (loadResult.projectState['libraryAccountId'] ?? '')
+          .toString().trim();
       _cloudAccountId = (json['cloudAccountId'] ?? '').toString().trim();
       _cloudGroupId = (json['cloudGroupId'] ?? '').toString().trim();
       _cloudPublicationId = (json['cloudPublicationId'] ?? '').toString();
@@ -18202,6 +18202,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       _mixKind = ProjectManager.mixKindFrozen;
       _forkedFromProjectId = originalProjectId;
       _sourceRequiresUnhostedPlugins = false;
+      _libraryAccountId = (forkJson['libraryAccountId'] ?? '').toString().trim();
       _cloudAccountId = '';
       _cloudGroupId = '';
       _cloudProjectId = '';
@@ -18799,21 +18800,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if (mounted) setState(() {});
   }
 
-  Future<void> _loadCloudSyncMode() async {
-    try {
-      final mode = await CloudSyncPreferences.loadMode();
-      if (!mounted || _cloudSyncModeSaving) return;
-      _cloudSyncMode = mode;
-      _cloudSyncModeLoaded = true;
-      _scheduleEditorAutoSave();
-      if (_isSharedEditor) setState(() {});
-    } catch (_) {
-      if (mounted && _isSharedEditor) { setState(() {
-        _editorPublicationStatus = 'Cloud save mode unavailable · Device draft kept';
-      }); }
-    }
-  }
-
   bool get _cloudProjectsFeatureEnabled {
     try {
       return context.read<EntitlementService>().areCloudProjectsEnabled;
@@ -18855,7 +18841,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   bool _canAttemptAutoCloudSync() {
     if (!_cloudProjectsFeatureEnabled) return false;
-    if (_cloudSyncMode != CloudSyncMode.auto) return false;
     // The compatible projection is a local, plugin-free view of a canonical
     // desktop project. Opening or autosaving that view must never publish it
     // as a competing cloud revision and overwrite the source plugin state.
@@ -18932,6 +18917,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         storage?.limitBytes,
         storage?.projectCount,
         storage?.projectLimit,
+        entitlement.effectiveWorkspaces.map((workspace) => '${workspace.workspaceId}:${workspace.canWrite}:${workspace.status}').join(','),
+        storage?.locations.map((location) => [location.workspaceId, location.usedBytes,
+          location.limitBytes, location.projectCount, location.projectLimit, location.canWrite].join(':')).join(','),
         projects.join(','),
       ].join('|');
     } catch (_) {
@@ -19014,14 +19002,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     await prepared.future;
   }
 
-  bool _isCloudAutoSyncNonRetryable(Object error) {
-    final raw = error.toString().toLowerCase();
-    return raw.contains('revision conflict') ||
-        raw.contains('current plan') ||
-        raw.contains('limit reached') ||
-        raw.contains('storage limit') ||
-        raw.contains('(403)');
-  }
 
   /// Optimistic cloud writes must use the exact revision that was opened.
   /// A revision-only difference is rebased when the canonical source inside
@@ -19050,25 +19030,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         }
       }
       if (remote?.isGrouped ?? false) return false;
-      // A locally remembered cloud ID that is absent from a successful cloud
-      // listing is stale. Clear it before upload so the service can create or
-      // reactivate the deterministic personal project for this local project
-      // ID without sending an obsolete expected_revision token.
+      // A deleted or inaccessible project must never be recreated by autosave.
       if (remote == null) {
-        _cloudProjectId = '';
-        _cloudWorkspaceId = '';
-        _cloudOrganizationId = '';
-        _cloudDocumentRevision = null;
-        _cloudSourceFingerprint = '';
-        _cloudAutoSyncConflict = false;
-        final localProject = await ProjectManager.readProjectJson(_projectDir);
-        ProjectManager.stripCloudSyncMetadata(localProject);
-        await ProjectManager.writeProjectJson(_projectDir, localProject, requireWrite: _requireProjectSourceWrite);
-        debugPrint(
-          'Cloud auto sync detached a stale local cloud link and will '
-          'publish a fresh personal project.',
-        );
-        return true;
+        _cloudAutoSyncConflict = true;
+        _cloudAutoSyncDirty = true;
+        return false;
       }
 
       // Repair incomplete local links from older downloads before upload.
@@ -19243,6 +19209,17 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     final auth = context.read<AuthService>();
     final entitlement = context.read<EntitlementService>();
     if (!auth.isSignedIn || !entitlement.areCloudProjectsEnabled) return;
+    final syncAccount = auth.signedInUser?.userId;
+    final syncGeneration = auth.sessionGeneration;
+    Map<String, dynamic> librarySource;
+    try {
+      librarySource = await ProjectManager.readProjectJson(_projectDir);
+    } catch (_) {
+      return; // A removed device copy cannot start a new upload.
+    }
+    if (auth.sessionGeneration != syncGeneration || auth.signedInUser?.userId != syncAccount ||
+        (ProjectManager.accountLibraryEnabled &&
+          (librarySource['libraryAccountId'] ?? librarySource['cloudAccountId']) != syncAccount)) return;
     if (_cloudProjectId.isEmpty && await OwnerCloudPublication.hasCreationIntentFor(_projectDir)) {
       // Only an explicit Prepare/Retry may initiate the first publication.
       _cloudAutoSyncDirty=true;
@@ -19274,55 +19251,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         return;
       }
       await ProjectManager.prepareFirstPublicationClipIdentities(directory, requireWrite: operation.check);
-      final sourceBeforePublish = await ProjectManager.readProjectJson(
-        _projectDir,
-      );
-      final sourceFingerprintBeforePreparation =
-          ProjectCompatibilityService.cloudChangeFingerprint(
-            sourceBeforePublish,
-          );
-      if (_cloudSourceFingerprint == sourceFingerprintBeforePreparation &&
-          (_cloudPublishedName.isEmpty || _cloudPublishedName == sourceBeforePublish['name'])) {
-        return;
-      }
       if (!await _hasCurrentCloudRevisionForAutoSync(auth)) return;
       if (!_canContinueCloudAutoSync()) {
         _cloudAutoSyncDirty = true;
         return;
       }
-
-      // An autosave can complete while a previous compatibility render is
-      // running. Only package a revision after the source we are about to
-      // upload and its frozen audio have been verified as the same revision.
-      final sourceForPublish = await ProjectManager.readProjectJson(
-        _projectDir,
-      );
-      final sourceFingerprint =
-          ProjectCompatibilityService.cloudChangeFingerprint(sourceForPublish);
-      final projectId = _projectId.trim().isNotEmpty
-          ? _projectId.trim()
-          : await ProjectManager.ensureProjectId(_projectDir);
-      _projectId = projectId;
-
-      final bundlePath = await ProjectBundle.exportMixroomBundle(
-        projectDir: directory,
-        audioMode: BundleAudioMode.flacLossless,
-        requireCurrentCompatibility: false,
-        commentsSnapshot: await ProjectCommentsPublicationHandoff.snapshotForPublication(
-          directory: directory, operation: operation, project: sourceForPublish,
-          onUnavailable: () { if (mounted) { _showSmallNotice('Comments could not be included in this bundle. The original discussion is kept.'); } }),
-      );
-      final bundleFile = File(bundlePath);
-      if (!await bundleFile.exists() || await bundleFile.length() <= 0) {
-        return;
-      }
-      if (sourceFingerprint != ProjectCompatibilityService.cloudChangeFingerprint(
-          await ProjectManager.readProjectJson(directory))) {
-        throw const CloudSharingException('LOCAL_WORK_CHANGED',
-            'The source changed while preparing the copy. Please retry.');
-      }
-      operation.check();
-      onPrepared?.call();
 
       final service = CloudProjectService();
       try {
@@ -19340,37 +19273,16 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             break;
           }
         }
-        if (cloudProjectId == null && uploadWorkspaceId.isEmpty) {
-          final defaultWorkspaceId =
-              await CloudSyncPreferences.loadDefaultWorkspaceId();
-          if (defaultWorkspaceId.isNotEmpty) {
-            for (final workspace in entitlement.effectiveWorkspaces) {
-              if (workspace.workspaceId != defaultWorkspaceId) continue;
-              if (workspace.status.trim().toLowerCase() != 'active') continue;
-              uploadWorkspaceId = workspace.workspaceId;
-              uploadOrganizationId = workspace.organizationId;
-              break;
-            }
-          }
-        }
         operation.check();
-        final result = await service.uploadBundle(
-          auth: auth,
-          bundleFile: bundleFile,
-          projectId: projectId,
-          name: sourceForPublish['name'] as String,
-          cloudProjectId: cloudProjectId,
+        final hasLocalChanges = await publishLegacyCloudProject(
+          operation: operation, service: service, directory: directory,
           workspaceId: uploadWorkspaceId.isEmpty ? null : uploadWorkspaceId,
-          organizationId: uploadOrganizationId.isEmpty
-              ? null
-              : uploadOrganizationId,
+          organizationId: uploadOrganizationId.isEmpty ? null : uploadOrganizationId,
+          onPrepared: onPrepared,
           expectedRevision: _cloudDocumentRevision,
         );
         operation.check();
-        await acknowledgeLegacyCloudUpload(directory: directory,
-            snapshot: sourceForPublish, publication: result.project,
-            operation: operation);
-        operation.check();
+        _cloudAutoSyncDirty = _cloudAutoSyncDirty || hasLocalChanges;
         final acknowledged = await ProjectManager.readProjectJson(directory);
         operation.check();
         _cloudProjectId = (acknowledged['cloudProjectId'] ?? '').toString();
@@ -19393,7 +19305,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       }
     } catch (error) {
       _cloudAutoSyncDirty = true;
-      final nonRetryable = _isCloudAutoSyncNonRetryable(error);
+      final nonRetryable = cloudAutoSyncFailureIsPermanent(error);
       if (error.toString().toLowerCase().contains('revision conflict')) {
         _cloudAutoSyncConflict = true;
       }
@@ -20722,6 +20634,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         "loopEndMs": _loopEndMs,
       },
     };
+    if (_libraryAccountId.isNotEmpty) {
+      json['libraryAccountId'] = _libraryAccountId;
+    }
     if (_cloudPublicationId.isNotEmpty) json['cloudPublicationId'] = _cloudPublicationId;
     if (_cloudPublishedName.isNotEmpty) json['cloudPublishedName'] = _cloudPublishedName;
     if (_cloudAccountId.isNotEmpty) json['cloudAccountId'] = _cloudAccountId;
@@ -83079,11 +82994,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     AuthService? openingAuth;
     try { openingAuth = context.read<AuthService>(); } catch (_) {}
     final cloudReadsEnabled = widget.projectCommentsService?.enabled ?? AppApiConfig.cloudProjectCommentsEnabled;
-    final cloud = widget.projectAccess != null || widget.requiresSharedAccess ||
-        SharedCloudCachePaths.isManaged(directory) ||
-        (project['cloudGroupId'] ?? '').toString().isNotEmpty ||
-        cloudReadsEnabled && ((project['cloudProjectId'] ?? project['cloud_project_id'] ?? '').toString().isNotEmpty ||
-          (project['cloudWorkspaceId'] ?? project['cloud_workspace_id'] ?? '').toString().isNotEmpty);
+    final cloud = audioEditorUsesCloudComments(
+      project: project,
+      directory: directory,
+      cloudReadsEnabled: cloudReadsEnabled,
+      access: widget.projectAccess,
+      requiresSharedAccess: widget.requiresSharedAccess,
+    );
     var pendingLocalHandoff = false;
     if (cloud && openingAuth != null && widget.projectAccess == null && !widget.requiresSharedAccess &&
         !SharedCloudCachePaths.isManaged(directory)) {

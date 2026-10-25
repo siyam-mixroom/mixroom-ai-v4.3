@@ -321,6 +321,50 @@ void main() {
     );
   }
 
+  test(
+    'new Education project comments survive the first cloud upload',
+    () async {
+      scope = 'workspace';
+      final unpublished = {...project()}..remove('cloudProjectId');
+      await File('${source.path}/project.json')
+          .writeAsString(jsonEncode(unpublished));
+      final c = await localController();
+      final anchor = commentThread();
+      c.beginDraft(anchor.anchor, anchor.creationContext);
+      c.composer.text = 'Feedback before the first upload';
+      expect(await c.post(), true);
+      expect(c.isCloud, false);
+      expect(gets, 0);
+      expect(posts, isEmpty);
+      final operation = CloudDownloadOperation(auth);
+      try {
+        final snapshot =
+            await ProjectCommentsPublicationHandoff.snapshotForPublication(
+              directory: source,
+              operation: operation,
+              project: unpublished,
+            );
+        expect(
+          snapshot.document!.threads.single.messages.single.originalText,
+          'Feedback before the first upload',
+        );
+      } finally {
+        operation.dispose();
+      }
+      await File('${source.path}/project.json')
+          .writeAsString(jsonEncode(project()));
+      await handoff();
+      await settle(() => receipts.length == 1 && !c.canRetryCloud);
+      expect(c.isCloud, true, reason: '${c.lastError}');
+      expect(c.cloudReader!.binding!.scope, 'workspace');
+      expect(c.cloudReader!.binding!.workspaceId, 'ws-1');
+      expect(
+        c.threads.single.messages.single.originalText,
+        'Feedback before the first upload',
+      );
+    },
+  );
+
   test('an empty open editor does not invent a portable discussion or annotation files', () async {
     await File('${source.path}/project.json')
         .writeAsString(jsonEncode(project()));

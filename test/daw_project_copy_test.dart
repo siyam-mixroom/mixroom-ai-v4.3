@@ -158,9 +158,12 @@ void main() {
       access: access,
       maxProjects: 10,
       useCompatibleAudio: true,
+      cloudWorkspaceId: 'education', cloudOrganizationId: 'school',
     );
     final json = await ProjectManager.readProjectJson(copy);
-    expect(json.keys.any((key) => key.startsWith('cloud')), false);
+    expect(json['cloudWorkspaceId'], 'education');
+    expect(json['cloudOrganizationId'], 'school');
+    expect(json['cloudProjectId'], isNull);
     for (final track in json['tracks'] as List) {
       expect(
         await File('${copy.path}/audio/${track['fileName']}').exists(),

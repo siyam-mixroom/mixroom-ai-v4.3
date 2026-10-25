@@ -6,7 +6,6 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mixroom/widgets/shared_project_access_banner.dart';
-import 'package:mixroom/helpers/cloud_sync_preferences.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -200,11 +199,6 @@ void main() {
                         actions: [
                           if (i >= 18)
                             sharedAccessRefreshMenuItem(checking: i == 18),
-                          if (!downgraded && i >= 10)
-                            ...editorCloudSaveModeItems(
-                              mode: CloudSyncMode.auto,
-                              enabled: true,
-                            ),
                           if (i == 15)
                             const SharedProjectAction(
                               'resolve-cloud',

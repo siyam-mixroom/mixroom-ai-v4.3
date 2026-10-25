@@ -1675,7 +1675,7 @@ class MixroomMainBottomDock extends StatelessWidget {
                                   ),
                                 ),
                                 Semantics(
-                                  label: L10n.translate(context, 'Platform'),
+                                  label: L10n.translate(context, 'Demos'),
                                   button: true,
                                   selected:
                                       selectedTab == MixroomMainTab.platform,
@@ -1926,8 +1926,6 @@ class MixroomMainSideRail extends StatelessWidget {
             ),
           ),
           Padding(
-            // The 52px Add hit target shares the Projects control centerline:
-            // 28px page inset + 24px half-height = 52px from the bottom.
             padding: EdgeInsets.fromLTRB(10, topContentInset, 10, 26),
             child: Column(
               children: [
@@ -1952,6 +1950,16 @@ class MixroomMainSideRail extends StatelessWidget {
                     selectedTab == MixroomMainTab.home,
                   ),
                   onTap: () => onTabSelected(MixroomMainTab.home),
+                ),
+                const SizedBox(height: 14),
+                _MixroomDesktopRailIconButton(
+                  label: L10n.translate(context, 'Demos'),
+                  active: selectedTab == MixroomMainTab.platform,
+                  assetPath: _iconForTab(
+                    MixroomMainTab.platform,
+                    selectedTab == MixroomMainTab.platform,
+                  ),
+                  onTap: () => onTabSelected(MixroomMainTab.platform),
                 ),
                 const SizedBox(height: 14),
                 _MixroomDesktopRailIconButton(

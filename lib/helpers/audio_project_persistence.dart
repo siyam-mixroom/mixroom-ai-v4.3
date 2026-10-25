@@ -123,7 +123,15 @@ class JsonAudioProjectPersistence implements AudioProjectPersistence {
       } on FormatException {
         // Existing recovery can replace a damaged primary from a valid backup.
       }
-      if (current is Map) preserveCloudPublication(state, current);
+      if (current is Map) {
+        // Editor snapshots must not discard the directory's library membership,
+        // including local-only work that has never reached the cloud.
+        final owner = current['libraryAccountId'] ?? current['cloudAccountId'];
+        if (owner is String && owner.isNotEmpty) {
+          state['libraryAccountId'] = owner;
+        }
+        preserveCloudPublication(state, current);
+      }
     }
     final target = File(p.join(projectDir.path, 'project.json'));
     final temp = File('${target.path}.tmp');
@@ -140,15 +148,17 @@ class JsonAudioProjectPersistence implements AudioProjectPersistence {
     try {
       await temp.writeAsString(encoded, flush: true);
       requireWrite?.call();
-      await temp.rename(target.path);
-    } on FileSystemException {
-      requireWrite?.call();
-      if (await target.exists()) {
+      try {
+        await temp.rename(target.path);
+      } on FileSystemException {
         requireWrite?.call();
-        await target.delete();
+        if (await target.exists()) {
+          requireWrite?.call();
+          await target.delete();
+        }
+        requireWrite?.call();
+        await temp.rename(target.path);
       }
-      requireWrite?.call();
-      await temp.rename(target.path);
     } finally {
       if (await temp.exists()) await temp.delete();
     }
