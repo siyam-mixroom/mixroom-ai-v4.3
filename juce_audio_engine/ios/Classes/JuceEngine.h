@@ -6186,7 +6186,8 @@ private:
 // ---------------------------
 class JuceEngine : public juce::MidiInputCallback,
                    public juce::ChangeListener,
-                   public RoutedClipSource
+                   public RoutedClipSource,
+                   private juce::Timer
 {
 public:
     enum class MutationResult
@@ -7647,6 +7648,8 @@ private:
     void releaseLiveClipProcessor(juce::AudioProcessor &processor);
     void retireLiveClipProcessorLocked(std::shared_ptr<juce::AudioProcessor> processor);
     void drainRetiredLiveClipProcessorsLocked();
+    void scheduleRetiredResourceCleanupLocked();
+    void timerCallback() override;
     std::shared_ptr<juce::AudioProcessor> clearClipGraphNodes(
         int clipId,
         juce::AudioProcessorGraph::UpdateKind updateKind);

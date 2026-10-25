@@ -422,6 +422,11 @@ public:
     const String getName() const override;
     void prepareToPlay (double, int) override;
     void releaseResources() override;
+
+    /** Mixroom shutdown hook. Call on the message thread after releaseResources()
+        and clear(), with audio callbacks stopped. Releases cached render graphs
+        without waiting for another callback. */
+    void releaseRenderingSequencesAfterStop();
     void processBlock (AudioBuffer<float>&,  MidiBuffer&) override;
     void processBlock (AudioBuffer<double>&, MidiBuffer&) override;
     bool supportsDoublePrecisionProcessing() const override;

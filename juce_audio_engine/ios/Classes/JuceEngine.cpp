@@ -2005,7 +2005,7 @@ JuceEngine::JuceEngine()
 
 JuceEngine::~JuceEngine()
 {
-    // shutdownEngine();
+    stopTimer();
 }
 
 struct JuceEngine::PreparedMidiClipLoad
@@ -3675,6 +3675,7 @@ void JuceEngine::shutdownEngine()
 
     GraphMutationScope renderLock(deviceManager.getAudioCallbackLock(), graphRenderMutex);
     graph.clear();
+    graph.releaseRenderingSequencesAfterStop();
 
     // *** IMPORTANT: clear Node::Ptr handles to old graph nodes ***
     inputNode = nullptr;
@@ -3730,6 +3731,7 @@ void JuceEngine::shutdownEngine()
         std::memory_order_release);
     retiredLiveRowVoiceSnapshots.clear();
     rowHostedInstrumentProcessors.clear();
+    trackGroups.clear();
     rows.clear();
     rowIdToIndex.clear();
     rowIdToClipIds.clear();
@@ -3737,6 +3739,16 @@ void JuceEngine::shutdownEngine()
     clearRoutedClipSchedules();
     nextRowId.store(1);
     clips.clear();
+    // The device is closed and callbacks have finished. No render generation
+    // will advance while the Projects screen is idle, so release old snapshots
+    // and processors now rather than waiting for the next project to render.
+    retiredRoutedClipScheduleSnapshots.clear();
+    retiredRoutedClipItemSnapshots.clear();
+    retiredLiveClipProcessors.clear();
+    // Automation targets also own graph nodes, including row/effect processors.
+    automationSnapshotRaw.store(nullptr, std::memory_order_release);
+    automationSnapshot.reset();
+    retiredAutomationSnapshots.clear();
     {
         const std::lock_guard<std::mutex> lock(decodedClipAssetCacheMutex);
         decodedClipAssetCache.clear();
@@ -3778,6 +3790,7 @@ void JuceEngine::shutdownEngine()
     v2PlaybackCallbackDetached = false;
     iosBluetoothDuplexProbeCallbackAttached = false;
     audioRouteImplementation = AudioRouteImplementation::none;
+    stopTimer();
 }
 
 // ============================================================
@@ -5531,6 +5544,7 @@ void JuceEngine::publishLiveRowVoiceSnapshotLocked(
         retiredLiveRowVoiceSnapshots.push_back({
             std::move(previous),
             routedAudioRenderGeneration.load(std::memory_order_acquire)});
+        scheduleRetiredResourceCleanupLocked();
     }
 }
 
@@ -5564,6 +5578,7 @@ void JuceEngine::releaseLiveRowInstrumentVoiceLocked()
     retiredLiveRowVoiceSnapshots.push_back({
         std::move(previous),
         routedAudioRenderGeneration.load(std::memory_order_acquire)});
+    scheduleRetiredResourceCleanupLocked();
 }
 
 void JuceEngine::drainRetiredLiveRowVoiceSnapshotsLocked()
@@ -13199,6 +13214,7 @@ void JuceEngine::publishAutomationSnapshotLocked()
     automationSnapshot = std::shared_ptr<const AutomationSnapshot>(std::move(next));
     automationSnapshotRaw.store(automationSnapshot.get(), std::memory_order_release);
     drainRetiredAutomationSnapshotsLocked();
+    scheduleRetiredResourceCleanupLocked();
 }
 
 void JuceEngine::drainRetiredAutomationSnapshotsLocked()
@@ -13702,6 +13718,7 @@ bool JuceEngine::publishRoutedClipSchedulesLocked()
     }
     refreshRowRoutedSchedulePointersLocked();
     drainRetiredRoutedClipScheduleSnapshotsLocked();
+    scheduleRetiredResourceCleanupLocked();
     recordSnapshotBuild(false);
     return true;
     }
@@ -13968,6 +13985,33 @@ void JuceEngine::retireLiveClipProcessorLocked(std::shared_ptr<juce::AudioProces
     retiredLiveClipProcessors.push_back({
         std::move(processor),
         routedAudioRenderGeneration.load(std::memory_order_acquire)});
+    scheduleRetiredResourceCleanupLocked();
+}
+
+void JuceEngine::scheduleRetiredResourceCleanupLocked()
+{
+    if (!isTimerRunning())
+        startTimer(250);
+}
+
+void JuceEngine::timerCallback()
+{
+    // Timer callbacks run on the message thread. Keep deallocation away from
+    // realtime audio and preserve every snapshot/processor render grace.
+    // Cleanup can wait for the next tick. Route setup and worker operations
+    // may hold this mutex, so never make the message thread wait for them.
+    const std::unique_lock<std::recursive_mutex> renderLock(
+        graphRenderMutex, std::try_to_lock);
+    if (!renderLock.owns_lock())
+        return;
+    drainRetiredAutomationSnapshotsLocked();
+    drainRetiredLiveClipProcessorsLocked();
+    if (retiredAutomationSnapshots.empty() &&
+        retiredRoutedClipScheduleSnapshots.empty() &&
+        retiredRoutedClipItemSnapshots.empty() &&
+        retiredLiveRowVoiceSnapshots.empty() &&
+        retiredLiveClipProcessors.empty())
+        stopTimer();
 }
 
 void JuceEngine::drainRetiredLiveClipProcessorsLocked()

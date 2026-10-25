@@ -1795,6 +1795,15 @@ public:
     /*  Call from the audio thread only. */
     RenderSequence* getAudioThreadState() const { return audioThreadState.get(); }
 
+    // Mixroom: no audio callbacks may be running when this is called.
+    void releaseAfterStop()
+    {
+        const SpinLock::ScopedLockType lock (mutex);
+        mainThreadState.reset();
+        audioThreadState.reset();
+        isNew = false;
+    }
+
 private:
     void timerCallback() override
     {
@@ -1987,6 +1996,16 @@ public:
         topologyChanged (UpdateKind::sync);
     }
 
+    void releaseRenderingSequencesAfterStop()
+    {
+        jassert (MessageManager::getInstance()->isThisTheMessageThread());
+        jassert (getNodes().isEmpty());
+        jassert (! nodeStates.getLastRequestedSettings().has_value());
+        updater.cancelPendingUpdate();
+        lastBuiltSequence.reset();
+        renderSequenceExchange.releaseAfterStop();
+    }
+
     void rebuild (UpdateKind updateKind)
     {
         if (updateKind == UpdateKind::none)
@@ -2113,6 +2132,7 @@ const ReferenceCountedArray<AudioProcessorGraph::Node>& AudioProcessorGraph::get
 AudioProcessorGraph::Node* AudioProcessorGraph::getNodeForId (NodeID x) const                               { return pimpl->getNodeForId (x).get(); }
 bool AudioProcessorGraph::disconnectNode (NodeID nodeID, UpdateKind updateKind)                             { return pimpl->disconnectNode (nodeID, updateKind); }
 void AudioProcessorGraph::releaseResources()                                                                { return pimpl->releaseResources(); }
+void AudioProcessorGraph::releaseRenderingSequencesAfterStop()                                               { return pimpl->releaseRenderingSequencesAfterStop(); }
 bool AudioProcessorGraph::removeIllegalConnections (UpdateKind updateKind)                                  { return pimpl->removeIllegalConnections (updateKind); }
 void AudioProcessorGraph::rebuild()                                                                         { return pimpl->rebuild (UpdateKind::sync); }
 void AudioProcessorGraph::reset()                                                                           { return pimpl->reset(); }

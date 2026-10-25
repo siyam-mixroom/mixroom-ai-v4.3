@@ -32,6 +32,7 @@ import 'package:mixroom/helpers/audio_project_persistence.dart';
 import 'package:mixroom/helpers/project_compatibility_service.dart';
 import 'package:mixroom/helpers/project_undo_history_store.dart';
 import 'package:mixroom/helpers/project_bundle_limits.dart';
+import 'package:mixroom/helpers/project_bundle_archive.dart';
 import 'package:mixroom/helpers/cloud_project_import_context.dart';
 import 'package:mixroom/helpers/project_file_operations.dart';
 import 'package:mixroom/helpers/project_library_paths.dart';
@@ -1380,56 +1381,6 @@ enum BundleAudioMode {
   flacLossless, // convert everything to .flac (lossless)
 }
 
-// File reads and ZIP compression can take seconds for a music project. Keep
-// both, plus the output buffer, in the worker rather than blocking the editor.
-String _writeProjectBundleArchive(Map<String, String> paths) {
-  final stagingPath = paths['staging']!;
-  final output = OutputFileStream(paths['output']!);
-  final encoder = ZipEncoder()..startEncode(output);
-  void addFile(File file, String name) {
-    final input = InputFileStream(file.path);
-    try {
-      // FLAC/MP3/AAC already compress audio. Deflating them again adds CPU
-      // work with little size benefit. WAV and JSON retain ZIP compression.
-      final compressedAudio = {'.flac', '.mp3', '.m4a', '.aac', '.ogg'}
-          .contains(p.extension(file.path).toLowerCase());
-      final entry = ArchiveFile.stream(name, input);
-      if (compressedAudio) entry.compression = CompressionType.none;
-      encoder.add(entry);
-    } finally {
-      input.closeSync();
-    }
-  }
-  try {
-    addFile(File(p.join(stagingPath, 'project.json')), 'project.json');
-    final metaFile = File(p.join(stagingPath, 'meta.json'));
-    final comments = File(p.join(stagingPath, 'comments.json'));
-    if (comments.existsSync()) {
-      final meta = jsonDecode(metaFile.readAsStringSync()) as Map<String, dynamic>;
-      meta['projectComments'] = jsonDecode(comments.readAsStringSync());
-      final bytes = utf8.encode(jsonEncode(meta));
-      encoder.add(ArchiveFile('meta.json', bytes.length, bytes));
-    } else {
-      addFile(metaFile, 'meta.json');
-    }
-    for (final folder in ['audio', ProjectCompatibilityService.directoryName]) {
-      final directory = Directory(p.join(stagingPath, folder));
-      if (!directory.existsSync()) continue;
-      for (final entry in directory.listSync(recursive: true, followLinks: false)) {
-        if (entry is File) {
-          addFile(entry, p.relative(entry.path, from: stagingPath).replaceAll('\\', '/'));
-        }
-      }
-    }
-    encoder.endEncode();
-  } finally {
-    output.closeSync();
-  }
-  final bundle = File(paths['output']!);
-  if (bundle.lengthSync() <= 0) throw StateError('Export resulted in empty file');
-  return bundle.path;
-}
-
 class ProjectBundle {
   static Future<String> exportMixroomBundle({
     required Directory projectDir,
@@ -1590,8 +1541,12 @@ class ProjectBundle {
     ).writeAsString(jsonEncode(meta));
 
     await compute<Map<String, String>, String>(
-      _writeProjectBundleArchive,
-      <String, String>{'staging': staging.path, 'output': bundlePath},
+      writeProjectBundleArchive,
+      <String, String>{
+        'staging': staging.path,
+        'output': bundlePath,
+        'compatibility': ProjectCompatibilityService.directoryName,
+      },
       debugLabel: 'project-bundle-zip',
     );
 

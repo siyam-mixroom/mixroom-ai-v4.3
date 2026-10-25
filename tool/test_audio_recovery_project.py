@@ -58,10 +58,15 @@ with tempfile.TemporaryDirectory(prefix="pro167-project-recovery-") as temporary
                               ROOT / "juce_audio_engine/ios/Classes/JuceEngine.cpp",
                               ROOT / "juce_audio_engine/ios/Classes/JuceEngine.h",
                               ROOT / "juce_audio_engine/native/tests/audio_recovery_project_test.cpp",
+                              ROOT / "juce_audio_engine/android/src/main/cpp/juce/modules/juce_audio_processors/processors/juce_AudioProcessorGraph.cpp",
+                              ROOT / "juce_audio_engine/android/src/main/cpp/juce/modules/juce_audio_processors/processors/juce_AudioProcessorGraph.h",
                           )},
         "native_library_sha256": hashlib.sha256(library.read_bytes()).hexdigest(),
     }
     assert report["outcomes"]["cycles"] == 20 and report["outcomes"]["injectedFailedOpens"] == 5
+    assert report["outcomes"]["shutdownMemoryCycles"] == 20
+    assert report["outcomes"]["idleDeleteUndoCycles"] == 20
+    assert report["outcomes"]["cleanupYieldsWhileBusy"] is True
     assert report["outcomes"]["minimumAudioOnlyEnergy"] > 0 and report["outcomes"]["minimumMidiOnlyEnergy"] > 0
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)

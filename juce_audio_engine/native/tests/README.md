@@ -49,3 +49,42 @@ actual device names, rates and buffer size used.
 
 Bluetooth output + separate mic, Bluetooth headset duplex, and differing input
 and output channels need the subsequent implementation before acceptance.
+
+## Project shutdown memory regression (PRO-198)
+
+After `flutter build macos --debug --no-pub`, run:
+
+```sh
+python3 tool/test_audio_recovery_project.py
+```
+
+This links the production engine to a simulated output device. In addition to
+route recovery and nonzero playback/export checks, it runs 20 project shutdown
+and reopen cycles. Weak-reference checks verify that active and deleted audio
+buffers, MIDI, row automation, and group processors release at shutdown without
+another audio callback, including when the output device is already closed.
+It also runs 20 idle cleanup/delete/undo cycles. Timer-driven cleanup must
+respect the render grace, keep shared active audio alive, stop when drained,
+and allow undo to reload the deleted source with nonzero playback and its saved
+placement/trim. These lifetime checks rely on scheduled callbacks rather than
+explicit retirement drains. A separate contention check verifies that cleanup
+yields when a worker holds the engine mutex, keeping the message thread free.
+The JUCE render-cache release hook runs only after the device stops and the
+graph is detached and cleared; ordinary graph rebuilds keep their existing path.
+It does not measure an installed app's total memory or open physical devices.
+
+## Bundle packaging memory regression (PRO-198)
+
+```sh
+dart compile exe tool/test_project_bundle_memory.dart -o /tmp/mixroom-bundle-memory
+/tmp/mixroom-bundle-memory 128
+/tmp/mixroom-bundle-memory 512
+flutter test --no-pub test/project_bundle_archive_test.dart
+```
+
+The isolated probe packages incompressible synthetic media through the production
+writer and checks a 96 MiB additional peak-RSS budget. Compile it first to keep
+JIT compiler allocations out of the measurement. The archive tests verify exact
+contents/CRCs, comments, compatibility audio, unused sources needed for undo, and
+cleanup/retry after a packaging failure. Compression uses temporary disk space
+instead of holding media and the ZIP in memory.
