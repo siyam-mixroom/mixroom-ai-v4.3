@@ -137,15 +137,12 @@ void main() {
   });
 
   test('iOS monitoring uses one verified non-Bluetooth duplex lifecycle', () {
-    final plugin = File(
-      'juce_audio_engine/ios/Classes/JuceAudioEnginePlugin.m',
-    ).readAsStringSync();
-    final engine = File(
-      'juce_audio_engine/ios/Classes/JuceEngine.cpp',
-    ).readAsStringSync();
-    final bridge = File(
-      'juce_audio_engine/ios/Classes/JuceBridge.mm',
-    ).readAsStringSync();
+    final plugin = File('juce_audio_engine/ios/Classes/JuceAudioEnginePlugin.m')
+        .readAsStringSync();
+    final engine = File('juce_audio_engine/ios/Classes/JuceEngine.cpp')
+        .readAsStringSync();
+    final bridge = File('juce_audio_engine/ios/Classes/JuceBridge.mm')
+        .readAsStringSync();
 
     expect(plugin, contains('systemSelectedMonitoring'));
     expect(plugin, contains('MixroomIOSMonitoringEndpointIsAllowed'));
@@ -160,15 +157,16 @@ void main() {
     expect(engine, contains('bool JuceEngine::setLiveInputMonitorTargetV2'));
     expect(
       engine,
-      contains('if (!v2Recording || !liveInputMonitoringEnabled)'),
+      contains(
+        'if (!prepareOnly && (!v2Recording || !liveInputMonitoringEnabled))',
+      ),
     );
     expect(bridge, contains('finalizeRecordingCaptureV2'));
   });
 
   test('iOS legacy monitoring cannot bypass V2 ownership', () {
-    final engine = File(
-      'juce_audio_engine/ios/Classes/JuceEngine.cpp',
-    ).readAsStringSync();
+    final engine = File('juce_audio_engine/ios/Classes/JuceEngine.cpp')
+        .readAsStringSync();
     final legacyStart = engine.indexOf(
       'void JuceEngine::setLiveInputMonitoringEnabled(bool enabled)',
     );
@@ -184,15 +182,12 @@ void main() {
   });
 
   test('macOS independent monitoring bridge is coordinator activated', () {
-    final header = File(
-      'juce_audio_engine/ios/Classes/JuceEngine.h',
-    ).readAsStringSync();
-    final plugin = File(
-      'juce_audio_engine/ios/Classes/JuceAudioEnginePlugin.m',
-    ).readAsStringSync();
-    final bridge = File(
-      'juce_audio_engine/ios/Classes/JuceBridge.mm',
-    ).readAsStringSync();
+    final header = File('juce_audio_engine/ios/Classes/JuceEngine.h')
+        .readAsStringSync();
+    final plugin = File('juce_audio_engine/ios/Classes/JuceAudioEnginePlugin.m')
+        .readAsStringSync();
+    final bridge = File('juce_audio_engine/ios/Classes/JuceBridge.mm')
+        .readAsStringSync();
 
     expect(header, contains('#if JUCE_MAC && !JUCE_IOS'));
     expect(header, contains('MacIndependentMonitorBuffer.h'));
@@ -209,9 +204,8 @@ void main() {
   });
 
   test('macOS monitoring commits only after exact route and bridge proof', () {
-    final plugin = File(
-      'juce_audio_engine/ios/Classes/JuceAudioEnginePlugin.m',
-    ).readAsStringSync();
+    final plugin = File('juce_audio_engine/ios/Classes/JuceAudioEnginePlugin.m')
+        .readAsStringSync();
     final intent = _between(
       plugin,
       '- (NSDictionary<NSString *, id> *)setAudioRouteIntentV2:(NSDictionary *)args {',
@@ -274,9 +268,8 @@ void main() {
   });
 
   test('macOS monitoring cleanup gates the bridge before route teardown', () {
-    final plugin = File(
-      'juce_audio_engine/ios/Classes/JuceAudioEnginePlugin.m',
-    ).readAsStringSync();
+    final plugin = File('juce_audio_engine/ios/Classes/JuceAudioEnginePlugin.m')
+        .readAsStringSync();
     final intent = _between(
       plugin,
       '- (NSDictionary<NSString *, id> *)setAudioRouteIntentV2:(NSDictionary *)args {',
@@ -321,32 +314,29 @@ void main() {
     expect(editor, isNot(contains('_macV2MonitoringSuspendedForRecording')));
   });
 
-  test(
-    'macOS returns to monitoring before publication, including failed takes',
-    () {
-      final editor = File(editorPath).readAsStringSync();
-      final restore = _between(
-        editor,
-        'Future<bool> _restoreV2RouteAfterAudioRecording() async {',
-        'Future<bool> _ensureMicrophonePermissionForRecording() async {',
-      );
-      expect(restore, contains('Platform.isMacOS'));
-      expect(restore, contains('AudioRouteIntentV2.monitoring'));
-      final stop = _between(
-        editor,
-        'Future<void> _stopAudioRecordingJuce({bool keepPlaying = true}) async {',
-        'Future<void> _addAudioTrackFromFile(',
-      );
-      expect(
-        stop.indexOf('_restoreV2RouteAfterAudioRecording()'),
-        lessThan(stop.indexOf('if (!captureResult.success)')),
-      );
-      expect(
-        stop,
-        isNot(contains('_resumeMacV2MonitoringAfterPublishedRecording')),
-      );
-    },
-  );
+  test('macOS returns to monitoring before publication, including failed takes', () {
+    final editor = File(editorPath).readAsStringSync();
+    final restore = _between(
+      editor,
+      'Future<bool> _restoreV2RouteAfterAudioRecording() async {',
+      'Future<bool> _ensureMicrophonePermissionForRecording() {',
+    );
+    expect(restore, contains('Platform.isMacOS'));
+    expect(restore, contains('AudioRouteIntentV2.monitoring'));
+    final stop = _between(
+      editor,
+      'Future<void> _stopAudioRecordingJuce({bool keepPlaying = true}) async {',
+      'Future<void> _addAudioTrackFromFile(',
+    );
+    expect(
+      stop.indexOf('_restoreV2RouteAfterAudioRecording()'),
+      lessThan(stop.indexOf('if (!captureResult.success)')),
+    );
+    expect(
+      stop,
+      isNot(contains('_resumeMacV2MonitoringAfterPublishedRecording')),
+    );
+  });
 
   test(
     'native macOS validates retained monitoring for capture and route changes',
@@ -367,7 +357,7 @@ void main() {
       final route = _between(
         plugin,
         'const BOOL monitoringWasActive =\n',
-        'const BOOL invalidated = expectedInput',
+        'const BOOL invalidated = ![inputCallbackFacts',
       );
       expect(route, contains('systemSelectedMonitoring'));
     },
@@ -377,19 +367,12 @@ void main() {
     final editor = File(editorPath).readAsStringSync();
     final handler = _between(
       editor,
-      'Future<void> _handleRecordPressed({required bool keepPlayingOnStop}) async {',
-      'String _normalizeEffectText(',
+      'Future<void> _cancelPendingRecordingStart() async {',
+      'Future<void> _handleRecordPressed(',
     );
-    expect(
-      handler,
-      contains(
-        '!((Platform.isMacOS || Platform.isAndroid || Platform.isIOS) &&',
-      ),
-    );
-    expect(handler, contains('_v2LiveMonitoringActive)'));
-    final plugin = File(
-      'juce_audio_engine/ios/Classes/JuceAudioEnginePlugin.m',
-    ).readAsStringSync();
+    expect(handler, contains('!_v2LiveMonitoringActive'));
+    final plugin = File('juce_audio_engine/ios/Classes/JuceAudioEnginePlugin.m')
+        .readAsStringSync();
     final abort = _between(
       plugin,
       'else if ([call.method isEqualToString:@"abortRecordingV2"]) {',
@@ -428,9 +411,8 @@ void main() {
   });
 
   test('macOS monitoring disables before disconnecting its graph source', () {
-    final engine = File(
-      'juce_audio_engine/ios/Classes/JuceEngine.cpp',
-    ).readAsStringSync();
+    final engine = File('juce_audio_engine/ios/Classes/JuceEngine.cpp')
+        .readAsStringSync();
     final disable = _between(
       engine,
       'void JuceEngine::disableMacIndependentInputMonitoringV2()',
@@ -448,9 +430,8 @@ void main() {
   });
 
   test('macOS monitoring publication stays separate from WAV capture', () {
-    final bridge = File(
-      'juce_audio_engine/ios/Classes/JuceBridge.mm',
-    ).readAsStringSync();
+    final bridge = File('juce_audio_engine/ios/Classes/JuceBridge.mm')
+        .readAsStringSync();
     final render = _between(
       bridge,
       'OSStatus render(AudioUnitRenderActionFlags *flags,',
@@ -472,16 +453,15 @@ void main() {
     final plugin = File(
       'juce_audio_engine/android/src/main/kotlin/com/mixroom/juce_audio_engine/JuceAudioEnginePlugin.kt',
     ).readAsStringSync();
-    final engine = File(
-      'juce_audio_engine/android/src/main/cpp/JuceEngine.cpp',
-    ).readAsStringSync();
+    final engine = File('juce_audio_engine/android/src/main/cpp/JuceEngine.cpp')
+        .readAsStringSync();
 
     expect(plugin, contains('activateVerifiedMonitorGraphV2('));
     expect(plugin, contains('activateLiveInputMonitoringV2JNI('));
     expect(
-      RegExp(
-        r'if \(!activateVerifiedMonitorGraphV2\(',
-      ).allMatches(plugin).length,
+      RegExp(r'if \(!activateVerifiedMonitorGraphV2\(')
+          .allMatches(plugin)
+          .length,
       1,
     );
     final preparation = _between(
@@ -542,54 +522,47 @@ void main() {
     );
   });
 
-  test(
-    'Android recording retains the monitor owner and restores before publication',
-    () {
-      final editor = File(editorPath).readAsStringSync();
-      expect(
-        editor,
-        isNot(contains('_androidV2MonitoringSuspendedForRecording')),
-      );
-      expect(
-        editor,
-        isNot(contains('_suspendAndroidV2MonitoringForRecording')),
-      );
-      expect(
-        editor,
-        isNot(contains('_resumeAndroidV2MonitoringAfterPublishedRecording')),
-      );
-      final stop = _between(
-        editor,
-        'Future<void> _stopAudioRecordingJuce({bool keepPlaying = true}) async {',
-        'Future<void> _addAudioTrackFromFile(',
-      );
-      expect(
-        stop.indexOf('_restoreV2RouteAfterAudioRecording()'),
-        lessThan(stop.indexOf('if (!captureResult.success)')),
-      );
-      final plugin = File(
-        'juce_audio_engine/android/src/main/kotlin/com/mixroom/juce_audio_engine/JuceAudioEnginePlugin.kt',
-      ).readAsStringSync();
-      expect(plugin, contains('captureLifecycleV2.start('));
-      expect(plugin, contains('captureLifecycleV2.stop(preserveMonitoring)'));
-      expect(plugin, contains('AndroidNativeStreamEpochV2.matches('));
-      final abort = _between(
-        plugin,
-        'private fun abortRecordingV2(',
-        'private fun prepareV2TeardownV2()',
-      );
-      expect(
-        abort.indexOf('operation.captureCancelRequested.set(true)'),
-        lessThan(abort.indexOf('operation?.cancelled?.set(true)')),
-      );
-      expect(abort, contains('args.boolValue("cancelOnly")'));
-    },
-  );
+  test('Android recording retains the monitor owner and restores before publication', () {
+    final editor = File(editorPath).readAsStringSync();
+    expect(
+      editor,
+      isNot(contains('_androidV2MonitoringSuspendedForRecording')),
+    );
+    expect(editor, isNot(contains('_suspendAndroidV2MonitoringForRecording')));
+    expect(
+      editor,
+      isNot(contains('_resumeAndroidV2MonitoringAfterPublishedRecording')),
+    );
+    final stop = _between(
+      editor,
+      'Future<void> _stopAudioRecordingJuce({bool keepPlaying = true}) async {',
+      'Future<void> _addAudioTrackFromFile(',
+    );
+    expect(
+      stop.indexOf('_restoreV2RouteAfterAudioRecording()'),
+      lessThan(stop.indexOf('if (!captureResult.success)')),
+    );
+    final plugin = File(
+      'juce_audio_engine/android/src/main/kotlin/com/mixroom/juce_audio_engine/JuceAudioEnginePlugin.kt',
+    ).readAsStringSync();
+    expect(plugin, contains('captureLifecycleV2.start('));
+    expect(plugin, contains('captureLifecycleV2.stop(preserveMonitoring)'));
+    expect(plugin, contains('AndroidNativeStreamEpochV2.matches('));
+    final abort = _between(
+      plugin,
+      'private fun abortRecordingV2(',
+      'private fun prepareV2TeardownV2()',
+    );
+    expect(
+      abort.indexOf('operation.captureCancelRequested.set(true)'),
+      lessThan(abort.indexOf('operation?.cancelled?.set(true)')),
+    );
+    expect(abort, contains('args.boolValue("cancelOnly")'));
+  });
 
   test('Android capture-only JNI operations do not perform route cleanup', () {
-    final bridge = File(
-      'juce_audio_engine/android/src/main/cpp/JuceBridge.cpp',
-    ).readAsStringSync();
+    final bridge = File('juce_audio_engine/android/src/main/cpp/JuceBridge.cpp')
+        .readAsStringSync();
     final captureOnly = _between(
       bridge,
       'Java_com_mixroom_juce_1audio_1engine_JuceBridge_finalizeRecordingForMonitoringV2JNI',
@@ -598,9 +571,8 @@ void main() {
     expect(captureOnly, contains('finalizeRecordingCapture()'));
     expect(captureOnly, contains('discardRecordingForMonitoringV2Android()'));
     expect(captureOnly, isNot(contains('completeRecordingStop')));
-    final engine = File(
-      'juce_audio_engine/android/src/main/cpp/JuceEngine.cpp',
-    ).readAsStringSync();
+    final engine = File('juce_audio_engine/android/src/main/cpp/JuceEngine.cpp')
+        .readAsStringSync();
     final discard = _between(
       engine,
       'void JuceEngine::discardRecordingForMonitoringV2Android()',
@@ -617,9 +589,8 @@ void main() {
     expect(facts, isNot(contains('syncLiveInputMonitorRoutingLocked')));
   });
   test('iOS captures retain ownership independently of recording intent', () {
-    final plugin = File(
-      'juce_audio_engine/ios/Classes/JuceAudioEnginePlugin.m',
-    ).readAsStringSync();
+    final plugin = File('juce_audio_engine/ios/Classes/JuceAudioEnginePlugin.m')
+        .readAsStringSync();
     final helper = File(
       'juce_audio_engine/ios/Classes/MixroomIOSCaptureLifecycleV2.m',
     ).readAsStringSync();
@@ -651,9 +622,8 @@ void main() {
       contains('[self.native finalizePreservingMonitor:self.preserve]'),
     );
     expect(helper, contains('self.streamGeneration != 0'));
-    final engine = File(
-      'juce_audio_engine/ios/Classes/JuceEngine.cpp',
-    ).readAsStringSync();
+    final engine = File('juce_audio_engine/ios/Classes/JuceEngine.cpp')
+        .readAsStringSync();
     final facts = _between(
       engine,
       'juce::NamedValueSet JuceEngine::getLiveInputMonitoringFactsV2()',

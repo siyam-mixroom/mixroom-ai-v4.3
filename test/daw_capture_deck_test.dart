@@ -7,6 +7,7 @@ void main() {
     WidgetTester tester, {
     bool desktop = true,
     bool recording = false,
+    bool starting = false,
     bool busy = false,
     bool canBounceSelection = true,
     bool canFreezeRow = true,
@@ -40,6 +41,7 @@ void main() {
                 fullscreen: false,
                 busy: busy,
                 recording: recording,
+                starting: starting,
                 playing: false,
                 recordingPeaks: recordingPeaks,
                 selectedRowName: 'Vocals',
@@ -172,4 +174,31 @@ void main() {
 
     expect(find.text('No live input yet'), findsOneWidget);
   });
+  for (final desktop in [true, false]) {
+    testWidgets(
+      'pending capture is cancellable without claiming recording ($desktop)',
+      (tester) async {
+        var canceled = 0;
+        await pumpDeck(
+          tester,
+          desktop: desktop,
+          starting: true,
+          recording: false,
+          recordingPeaks: const [],
+          onStopRecording: () async {
+            canceled++;
+          },
+        );
+        expect(find.text('Preparing recording…'), findsOneWidget);
+        expect(find.text('Recording input'), findsNothing);
+        expect(find.text('Cancel recording start'), findsOneWidget);
+        await tester.tap(
+          find.byKey(const ValueKey('capture_deck_record_button')),
+        );
+        await tester.pump();
+        expect(canceled, 1);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 }

@@ -6,6 +6,27 @@ import 'package:mixroom/helpers/authenticated_cloud_download.dart';
 import 'package:mixroom/helpers/cloud_project_service.dart';
 import 'package:mixroom/models/cloud_project_sharing_models.dart';
 
+const cloudSavePendingLabel = 'Saved on this device · Cloud save pending';
+
+bool cloudSaveInterruptedByLocalChanges(Object error) =>
+    (error is CloudSharingException && error.code == 'LOCAL_WORK_CHANGED') ||
+    (error is CloudDownloadException && error.code == 'LOCAL_WORK_CHANGED');
+
+String cloudLibrarySaveFailureLabel(Object error) {
+  final raw = error.toString().toLowerCase();
+  if (raw.contains('project_quota_exceeded') ||
+      raw.contains('cloud project limit') || raw.contains('personal project limit')) {
+    return 'Saved on this device · Cloud project limit reached';
+  }
+  if (raw.contains('storage_quota_exceeded') || raw.contains('storage limit') ||
+      raw.contains('quota')) {
+    return 'Saved on this device · Cloud storage full';
+  }
+  return cloudAutoSyncFailureIsPermanent(error)
+      ? 'Saved on this device · Cloud save paused'
+      : cloudSavePendingLabel;
+}
+
 /// Scheduling only: the DAW owns its existing timer, eligibility and uploader.
 /// No permissions, network work or persisted state live here.
 class EditorCloudAutoSave {

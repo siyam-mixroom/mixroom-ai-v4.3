@@ -80,6 +80,8 @@ target_link_libraries(${PLUGIN_NAME} PRIVATE
   flutter
   flutter_wrapper_plugin
   avrt
+  cfgmgr32
+  advapi32
   comdlg32
   crypt32
   dwmapi

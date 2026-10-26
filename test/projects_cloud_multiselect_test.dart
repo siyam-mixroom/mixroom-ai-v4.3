@@ -17,6 +17,8 @@ import 'package:mixroom/helpers/app_user_service.dart';
 import 'package:mixroom/screens/signed_in_shell.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:mixroom/helpers/cloud_project_service.dart';
+import 'package:mixroom/helpers/cloud_project_operations.dart';
+import 'package:mixroom/screens/audio_editor.dart';
 import 'package:mixroom/helpers/cloud_project_locations.dart';
 import 'package:mixroom/helpers/cloud_sync_preferences.dart';
 import 'package:mixroom/widgets/cloud_project_location_picker.dart';
@@ -451,7 +453,7 @@ void main() {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 2)));
       await tester.pump(const Duration(milliseconds: 20));
       if (service.legacyUploads == 1 && ProjectManager.cloudProjectSyncInFlight.value.isEmpty &&
-          find.text('Sync failed · Retry').evaluate().isNotEmpty) break;
+          find.text('Saved on this device · Cloud storage full').evaluate().isNotEmpty) break;
     }
     expect(service.legacyUploads, 1);
     // More usage cannot repair a quota failure and must not rebuild the bundle.
@@ -793,6 +795,62 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  for (final source in ['Recent', 'Browse', 'Cloud']) {
+    testWidgets('$source opens a local project while its cloud save holds the publication lock', (tester) async {
+      final auth = _signedInAuth();
+      ProjectManager.bindLibraryAccount(() => auth.signedInUser?.userId);
+      final directory = (await tester.runAsync(() async {
+        final directory = await ProjectManager.createNewProjectDir(name: 'Uploading song');
+        final json = await ProjectManager.readProjectJson(directory);
+        json.addAll({
+          'cloudProjectId': 'uploading-cloud',
+          'cloudGroupId': 'song-group',
+          'cloudAccountId': 'user-1',
+          'cloudDocumentRevision': 7,
+        });
+        await ProjectManager.writeProjectJson(directory, json);
+        return directory;
+      }))!;
+      final json = await ProjectManager.readProjectJson(directory);
+      final service = _FakeCloudProjectService([
+        _cloudProject('uploading-cloud', ownerUserId: 'user-1',
+          localProjectId: json['projectId'] as String,
+          name: 'Uploading song', groupId: 'song-group'),
+      ])..authenticated = true;
+      addTearDown(service.close);
+      final observer = _ProjectOpeningObserver();
+      await _pumpProjects(tester, service, auth: auth, navigation: source != 'Cloud',
+        navigatorObservers: [observer]);
+      final release = await CloudProjectOperations.acquire('user-1', 'uploading-cloud');
+      addTearDown(release);
+      ProjectManager.cloudProjectSyncInFlight.value = {'uploading-cloud'};
+      await _pumpFrames(tester, frames: 2);
+      if (source == 'Cloud') await _openCloudTab(tester);
+      if (source == 'Browse') {
+        await tester.tap(find.text('Browse'));
+        await _pumpFrames(tester);
+      }
+      // Opening must also avoid a network update check during the upload.
+      final listing = Completer<CloudProjectAccessSnapshot>();
+      service.listing = (_) => listing.future;
+      addTearDown(() => listing.complete(service.snapshot));
+      if (source == 'Cloud') {
+        await tester.tap(_cloudCard('uploading-cloud'));
+      } else {
+        await tester.tap(find.text('Uploading song').first);
+      }
+      for (var attempt = 0; attempt < 50 && observer.openedProject == null; attempt++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      expect(observer.openedProject?.path, directory.path);
+      expect(ProjectManager.cloudProjectSyncInFlight.value, contains('uploading-cloud'));
+      expect(find.textContaining('Try again when it completes'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('healthy project menus have no manual sync action', (tester) async {
     await tester.runAsync(() => ProjectManager.createNewProjectDir(name: 'Ready to sync'));
     final service = _FakeCloudProjectService([]);
@@ -866,11 +924,11 @@ void main() {
         await _pumpProjects(tester, service, auth: auth, navigation: true);
         for (
           var i = 0;
-          i < 100 && !File('${directory.path}/.cloud-assets.json').existsSync();
+          i < 500 && !File('${directory.path}/.cloud-assets.json').existsSync();
           i++
         ) {
           await tester.runAsync(
-            () => Future<void>.delayed(const Duration(milliseconds: 5)),
+            () => Future<void>.delayed(const Duration(milliseconds: 10)),
           );
           await _pumpFrames(tester, frames: 2);
         }
@@ -1014,6 +1072,91 @@ void main() {
     },
   );
 
+  testWidgets('a local save race stays pending and recovers automatically without a failure message', (tester) async {
+    const paths = MethodChannel('plugins.flutter.io/path_provider');
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(paths, (_) async => projectRoot.path);
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(paths, null));
+    final auth = _signedInAuth();
+    ProjectManager.bindLibraryAccount(() => auth.signedInUser?.userId);
+    await tester.runAsync(() => ProjectManager.createNewProjectDir(name: 'Settling song',
+      cloudWorkspaceId: 'academy', cloudOrganizationId: 'org-academy'));
+    final service = _FakeCloudProjectService([])..uploadError = const CloudDownloadException(
+      'LOCAL_WORK_CHANGED', 'The project changed. Reopen it before syncing.');
+    addTearDown(service.close);
+    final failures = <String>[];
+    final previousPrint = debugPrint;
+    debugPrint = (message, {wrapWidth}) {
+      if (message?.startsWith('Library cloud save failed') == true) failures.add(message!);
+    };
+    addTearDown(() => debugPrint = previousPrint);
+    await _pumpProjects(tester, service, auth: auth, navigation: true);
+    await tester.tap(find.text('Browse'));
+    for (var i = 0; i < 100 && find.text('Saved on this device · Cloud save pending').evaluate().isEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
+      await _pumpFrames(tester, frames: 2);
+    }
+    expect(find.text('Saved on this device · Cloud save pending'), findsOneWidget);
+    expect(find.text('Sync failed · Retry'), findsNothing);
+    expect(failures, isEmpty);
+    service.uploadsSucceed = true;
+    await tester.pump(const Duration(minutes: 2));
+    for (var i = 0; i < 200 && find.text('Saved to cloud').evaluate().isEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
+      await _pumpFrames(tester, frames: 2);
+    }
+    expect(service.legacyUploads, 2);
+    expect(find.text('Saved to cloud'), findsOneWidget);
+    expect(find.text('Saved on this device · Cloud save pending'), findsNothing);
+    expect(failures, isEmpty);
+    debugPrint = previousPrint;
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a successful editor save clears a stale library pending status', (tester) async {
+    const paths = MethodChannel('plugins.flutter.io/path_provider');
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(paths, (_) async => projectRoot.path);
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(paths, null));
+    final auth = _signedInAuth();
+    ProjectManager.bindLibraryAccount(() => auth.signedInUser?.userId);
+    final directory = (await tester.runAsync(() => ProjectManager.createNewProjectDir(name: 'Recovered song')))!;
+    final service = _FakeCloudProjectService([]);
+    addTearDown(service.close);
+    await _pumpProjects(tester, service, auth: auth, navigation: true);
+    await tester.tap(find.text('Browse'));
+    for (var i = 0; i < 500 && find.text('Saved on this device · Cloud save pending').evaluate().isEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+      await _pumpFrames(tester, frames: 2);
+    }
+    expect(find.text('Saved on this device · Cloud save pending'), findsOneWidget,
+      reason: 'uploads=${service.legacyUploads}, listings=${service.listProjectsCalls}, '
+        'syncs=${ProjectManager.cloudProjectSyncInFlight.value}, '
+        'texts=${tester.widgetList<Text>(find.byType(Text)).map((w) => w.data).toList()}');
+    await tester.runAsync(() async {
+      final json = await ProjectManager.readProjectJson(directory);
+      final assets = await CloudProjectAssetIndex.read(directory);
+      final digest = await assets.fingerprint();
+      await assets.saveBaseline(digest);
+      json.addAll({'cloudProjectId': 'recovered-cloud', 'cloudAccountId': 'user-1',
+        'cloudDocumentRevision': 7, 'cloudPublishedName': json['name'],
+        'cloudPublishedAssetsFingerprint': digest});
+      json['cloudChangeFingerprint'] = ProjectCompatibilityService.cloudChangeFingerprint(json);
+      await ProjectManager.writeProjectJson(directory, json);
+      service._projects.add(_cloudProject('recovered-cloud', ownerUserId: 'user-1',
+        localProjectId: json['projectId'] as String, name: 'Recovered song'));
+      ProjectManager.notifyProjectLibraryChanged();
+    });
+    for (var i = 0; i < 100 && find.text('Saved to cloud').evaluate().isEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
+      await _pumpFrames(tester, frames: 2);
+    }
+    expect(find.text('Saved to cloud'), findsOneWidget);
+    expect(find.text('Saved on this device · Cloud save pending'), findsNothing);
+    expect(service.legacyUploads, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('failed automatic saves expose Retry without a destination prompt', (tester) async {
     const paths = MethodChannel('plugins.flutter.io/path_provider');
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(paths, (call) async => projectRoot.path);
@@ -1026,7 +1169,7 @@ void main() {
     addTearDown(service.close);
     await _pumpProjects(tester, service, auth: auth, navigation: true);
     await tester.tap(find.text('Browse'));
-    for (var attempt = 0; attempt < 100 && find.text('Sync failed · Retry').evaluate().isEmpty; attempt++) {
+    for (var attempt = 0; attempt < 100 && find.text('Saved on this device · Cloud save pending').evaluate().isEmpty; attempt++) {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
       await _pumpFrames(tester, frames: 2);
     }
@@ -1115,7 +1258,7 @@ void main() {
           await _pumpFrames(tester, frames: 2);
         }
         expect(service.legacyUploads, 1);
-        expect(find.text('Sync failed · Retry'), findsOneWidget);
+        expect(find.text(permanent ? 'Saved on this device · Cloud storage full' : 'Saved on this device · Cloud save pending'), findsOneWidget);
         active.value = false;
         await _pumpFrames(tester);
         final listings = service.listProjectsCalls;
@@ -1190,23 +1333,15 @@ void main() {
       await tester.pump(const Duration(milliseconds: 20));
     }
     expect(service.legacyUploads, 5);
-    // A deliberate Retry still gets one attempt after the user addresses it.
+    // A quota failure needs more capacity, so the menu must not suggest Retry.
     final menu = find.byWidgetPredicate((widget) => widget is GlassMenu &&
         widget.key is GlobalObjectKey &&
         (widget.key! as GlobalObjectKey).value.toString().startsWith('project_actions_'));
     await tester.tap(menu.first);
     await _pumpFrames(tester);
-    await tester.tap(find.text('Retry'));
-    for (var attempt = 0; attempt < 1000 && service.legacyUploads < 6; attempt++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 2)));
-      await tester.pump(const Duration(milliseconds: 20));
-    }
-    expect(service.legacyUploads, 6);
-    for (var attempt = 0; attempt < 1000 && ProjectManager.cloudProjectSyncInFlight.value.isNotEmpty; attempt++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 2)));
-      await tester.pump(const Duration(milliseconds: 20));
-    }
-    expect(ProjectManager.cloudProjectSyncInFlight.value, isEmpty);
+    expect(find.text('Retry'), findsNothing);
+    expect(service.legacyUploads, 5);
+    expect(find.text('Sync failed · Retry'), findsNothing);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
@@ -2437,6 +2572,20 @@ Future<void> _finishCloudDelete(WidgetTester tester, _FakeCloudProjectService se
   fail('The cloud deletion and device bookkeeping did not settle.');
 }
 
+class _ProjectOpeningObserver extends NavigatorObserver {
+  Directory? openedProject;
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    if (route is! MaterialPageRoute || route.settings.name == '/') return;
+    final screen = route.builder(navigator!.context);
+    if (screen is! AudioEditorScreen) return;
+    openedProject = screen.projectDir;
+    // Inspect navigation without starting the native audio engine in this test.
+    scheduleMicrotask(() => navigator?.removeRoute(route));
+  }
+}
+
 Future<void> _pumpProjects(
   WidgetTester tester,
   _FakeCloudProjectService service, {
@@ -2449,6 +2598,7 @@ Future<void> _pumpProjects(
   double textScale = 1,
   Widget? home,
   GlobalKey<ProjectsScreenState>? libraryKey,
+  List<NavigatorObserver> navigatorObservers = const [],
 }) async {
   await tester.binding.setSurfaceSize(size);
   addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -2471,6 +2621,7 @@ Future<void> _pumpProjects(
         ),
       ],
       child: MaterialApp(
+        navigatorObservers: navigatorObservers,
         builder: (context, child) => MediaQuery(
           data: MediaQuery.of(context).copyWith(
             disableAnimations: reducedMotion,

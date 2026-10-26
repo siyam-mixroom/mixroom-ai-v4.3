@@ -87,6 +87,17 @@
 + (void)panicLiveMidiNotesForApplicationDeactivationObjC;
 + (void)setFlutterAssetRootObjC:(NSString *)rootPath;
 
++ (BOOL)prepareRecordingSessionObjC:(NSString *)path channelStart:(NSInteger)start channelCount:(NSInteger)count;
++ (NSDictionary *)sealPreparedRecordingObjC:(int64_t)generation;
++ (BOOL)activatePreparedRecordingObjC:(NSString *)token generation:(int64_t)generation takeId:(NSString *)takeId transportMode:(NSInteger)mode positionSeconds:(double)seconds;
++ (BOOL)releasePreparedRecordingObjC:(NSString *)token;
++ (NSDictionary *)getPreparedRecordingTimingObjC;
++ (BOOL)hasRetainedRecordingInputObjC;
++ (void)retainPreparedInputObjC:(int64_t)generation;
+#if TARGET_OS_OSX
++ (BOOL)prepareMacInputRecordingV2ObjC:(NSString *)path channelStart:(NSInteger)start channelCount:(NSInteger)count outputDeviceID:(uint32_t)output;
+#endif
+
 // DEPRECATED: use loadClipObjC:rowId:path:startSec:lengthSec:inFileOffsetSec: instead
 + (void)loadTrackObjC:(NSInteger)idx path:(NSString *)path;
 

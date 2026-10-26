@@ -8,6 +8,7 @@ import 'audio_route_coordinator_v2.dart';
 import 'audio_route_snapshot_provider_v2.dart';
 import 'audio_route_v2.dart';
 import 'ios_recording_input_v2.dart';
+import 'prepared_recording_session.dart';
 
 enum JuceMutationResult {
   success,
@@ -3731,6 +3732,88 @@ class JuceAudioEngine {
       return false;
     }
   }
+
+  static Future<bool> hasRetainedRecordingInput() async =>
+      await _ch.invokeMethod<bool>('hasRetainedRecordingInput') == true;
+
+  static Future<bool> isWindowsMicrophoneAccessAllowed() async =>
+      await _ch.invokeMethod<bool>('isWindowsMicrophoneAccessAllowed') == true;
+
+  static Future<bool> isNonBluetoothRecordingRoute() async {
+    try {
+      return await _ch.invokeMethod<bool>('isNonBluetoothRecordingRoute') ==
+          true;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  static Future<PreparedRecordingSession?> prepareRecordingSession({
+    required String path,
+    required int generation,
+    required int channelStart,
+    required int channelCount,
+  }) async {
+    final raw = await _ch.invokeMethod<Object?>('prepareRecordingSession', {
+      'path': path,
+      'generation': generation,
+      'channelStart': channelStart,
+      'channelCount': channelCount,
+    });
+    final session = raw is Map
+        ? PreparedRecordingSession.fromMap(
+            raw,
+            path: path,
+            channelStart: channelStart,
+            channelCount: channelCount,
+          )
+        : null;
+    if (session == null && raw is Map && raw['token'] is String) {
+      await _ch.invokeMethod<void>('releasePreparedRecording', {
+        'token': raw['token'],
+      });
+    }
+    if (session == null &&
+        raw is Map &&
+        raw['diagnosticCode'] == 'writer_prepare_failed') {
+      throw PlatformException(
+        code: 'writer_prepare_failed',
+        message: 'Could not prepare temporary recording storage.',
+      );
+    }
+    return session;
+  }
+
+  static Future<PreparedRecordingStartResult> activatePreparedRecording(
+    PreparedRecordingSession session, {
+    required String takeId,
+    required PreparedRecordingTransport transport,
+    required double positionSeconds,
+  }) async {
+    final raw = await _ch.invokeMethod<Object?>('activatePreparedRecording', {
+      'token': session.token,
+      'generation': session.generation,
+      'takeId': takeId,
+      'transportMode': transport.index,
+      'positionSeconds': positionSeconds,
+    });
+    return raw is Map
+        ? PreparedRecordingStartResult.fromMap(raw)
+        : PreparedRecordingStartResult.failed;
+  }
+
+  static Future<void> releasePreparedRecording(
+    PreparedRecordingSession session,
+  ) => _ch.invokeMethod<void>('releasePreparedRecording', {
+    'token': session.token,
+  });
+
+  static Future<Map<String, dynamic>> getPreparedRecordingTiming() async =>
+      Map<String, dynamic>.from(
+        await _ch.invokeMethod<Map>('getPreparedRecordingTiming') ?? const {},
+      );
 
   static Future<RecordingCaptureResult> stopRecording() async {
     try {

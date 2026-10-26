@@ -3915,3 +3915,37 @@ Java_com_mixroom_juce_1audio_1engine_JuceBridge_renderPitchLabAudioJNI(JNIEnv *e
                                                             renderSegments);
     return env->NewStringUTF(rendered.toRawUTF8());
 }
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_mixroom_juce_1audio_1engine_JuceBridge_prepareRecordingSessionJNI(JNIEnv *env, jclass, jstring path, jint start, jint count)
+{
+    return JuceEngine::get().startRecordingToWav(juce::File(juceStringFromJString(env, path)), start, count, true);
+}
+extern "C" JNIEXPORT jobject JNICALL
+Java_com_mixroom_juce_1audio_1engine_JuceBridge_sealPreparedRecordingJNI(JNIEnv *env, jclass, jlong generation)
+{
+    return namedValueStatsToJavaMap(env, JuceEngine::get().sealPreparedRecording(generation));
+}
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_mixroom_juce_1audio_1engine_JuceBridge_activatePreparedRecordingJNI(JNIEnv *env, jclass, jstring token, jlong generation, jstring takeId, jint mode, jdouble seconds)
+{
+    return JuceEngine::get().activatePreparedRecording(juceStringFromJString(env, token), generation, juceStringFromJString(env, takeId), mode, seconds);
+}
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_mixroom_juce_1audio_1engine_JuceBridge_releasePreparedRecordingJNI(JNIEnv *env, jclass, jstring token)
+{
+    return JuceEngine::get().releasePreparedRecording(juceStringFromJString(env, token));
+}
+extern "C" JNIEXPORT jobject JNICALL
+Java_com_mixroom_juce_1audio_1engine_JuceBridge_getPreparedRecordingTimingJNI(JNIEnv *env, jclass)
+{
+    return namedValueStatsToJavaMap(env, JuceEngine::get().getPreparedRecordingTiming());
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_mixroom_juce_1audio_1engine_JuceBridge_retainPreparedInputJNI(JNIEnv *, jclass, jlong generation, jint inputId, jint outputId)
+{ JuceEngine::get().retainPreparedInput(generation, juce::String(inputId), juce::String(outputId)); }
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_mixroom_juce_1audio_1engine_JuceBridge_hasRetainedRecordingInputJNI(JNIEnv *, jclass)
+{ return JuceEngine::get().hasRetainedRecordingInputProof(); }

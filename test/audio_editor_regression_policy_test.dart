@@ -260,7 +260,8 @@ void main() {
       source.indexOf('  int get _activePluginRestoreNoticeCount'),
     );
     expect(settings, contains('child: StatefulBuilder('));
-    expect(settings, contains('_projectSettingsStateSetter = setPanelState;'));
+    expect(settings, contains('_projectSettingsStateSetter = (updater)'));
+    expect(settings, contains('if (context.mounted) setPanelState(updater)'));
     expect(settings, contains('key: _projectSettingsCloseButtonKey'));
   });
   test(

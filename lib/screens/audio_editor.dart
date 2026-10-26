@@ -253,6 +253,9 @@ import 'package:mixroom/widgets/app_shell_figma.dart';
 import 'package:mixroom/widgets/mixroom_glass_dropdown.dart';
 import 'package:mixroom/widgets/desktop_panel_shell.dart';
 import 'package:mixroom/widgets/daw_capture_deck.dart';
+import 'package:juce_audio_engine/prepared_recording_session.dart';
+import 'package:mixroom/helpers/recording_readiness_controller.dart';
+import 'package:mixroom/helpers/recording_staging_area.dart';
 import 'package:mixroom/widgets/daw_mobile_row_grouping_actions.dart';
 import 'package:mixroom/widgets/piano_roll_editor.dart';
 import 'package:mixroom/widgets/pitch_blob_editor.dart';
@@ -4257,6 +4260,7 @@ class AudioEditorEvaluationController {
   Future<void> Function()? _undo;
   Future<void> Function()? _redo;
   Future<void> Function(Map<String, dynamic> handoff)? _executeV3Handoff;
+  Future<void> Function(String operation)? _transportControl;
   Future<List<Map<String, dynamic>>> Function(int row)? _effectChain;
   Map<String, dynamic> Function()? _snapshot;
   String Function()? _stateDigest;
@@ -4314,6 +4318,12 @@ class AudioEditorEvaluationController {
     await callback(handoff);
   }
 
+  Future<void> transportControl(String operation) async {
+    final callback = _transportControl;
+    if (callback == null) throw StateError('audio_editor_eval_not_attached');
+    await callback(operation);
+  }
+
   Future<List<Map<String, dynamic>>> effectChain(int row) async {
     final callback = _effectChain;
     if (callback == null) throw StateError('audio_editor_eval_not_attached');
@@ -4352,6 +4362,7 @@ class AudioEditorEvaluationController {
     required Future<void> Function() undo,
     required Future<void> Function() redo,
     required Future<void> Function(Map<String, dynamic>) executeV3Handoff,
+    required Future<void> Function(String) transportControl,
     required Future<List<Map<String, dynamic>>> Function(int row) effectChain,
     required Map<String, dynamic> Function() snapshot,
     required String Function() stateDigest,
@@ -4371,6 +4382,7 @@ class AudioEditorEvaluationController {
     _undo = undo;
     _redo = redo;
     _executeV3Handoff = executeV3Handoff;
+    _transportControl = transportControl;
     _effectChain = effectChain;
     _snapshot = snapshot;
     _stateDigest = stateDigest;
@@ -4390,6 +4402,7 @@ class AudioEditorEvaluationController {
     _undo = null;
     _redo = null;
     _executeV3Handoff = null;
+    _transportControl = null;
     _effectChain = null;
     _snapshot = null;
     _performanceAction = null;
@@ -4625,6 +4638,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   Future<void> _performInvalidatedEditorCaptureQuiescence() async {
     try {
+      await _invalidateRecordingReadiness();
+      final preparedTake = _activePreparedRecordingSession;
       // Retain the detached take until native shutdown succeeds, including Retry.
       _accessLossPendingTake ??= _detachPendingUnpublishedRecordingPath();
       if (_isMidiClipRecording) {
@@ -4632,12 +4647,17 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       } else if (_accessLossPendingTake != null || _isRecording) {
         await JuceAudioEngine.stopRecording();
       }
+      if (preparedTake != null && _accessLossPendingTake == preparedTake.path) {
+        await _deleteUncommittedRecordingFile(preparedTake.path);
+        _activePreparedRecordingSession = null;
+      }
       await _releaseAllDesktopMidiNotes();
       await JuceAudioEngine.disarmLiveMidiInstrumentRow();
       _stopRecordingPeakPolling(clearSamples: true);
       _stopRecordingRoutePolicyPolling();
       _isRecording = false;
       _isMidiClipRecording = false;
+      unawaited(_releaseIdleRecordingInput());
       if (_platformCapabilities.nativePluginEditor) await JuceAudioEngine.closeHostedPluginEditors();
       if (PlatformCapabilities.current.isDesktop) await JuceAudioEngine.setDesktopKeyboardMidiForwardingEnabled(false);
       _accessLossPendingTake = null;
@@ -4736,6 +4756,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   void _handleProjectAccessInvalidated() {
     _editorAutoSave.pause('ACCESS_DENIED');
     _recordStartCancelRequested = true;
+    unawaited(_invalidateRecordingReadiness());
+    if (_activePreparedRecordingSession != null) {
+      unawaited(_quiesceInvalidatedEditorCapture().catchError((Object error) {
+        debugPrint('Access-loss capture cleanup failed: $error');
+      }));
+    }
     if (_isSharedEditor || (_editorPermissionLost && !_projectAccessPolicy.isValid)) _editorDraftPreservation ??= _preserveInvalidatedEditorDraft();
     _cloudAutoSyncTimer?.cancel();
     _tempoUndoCommitTimer?.cancel();
@@ -11445,6 +11471,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       undo: _performEditorUndo,
       redo: _performEditorRedo,
       executeV3Handoff: _presentAiV3Handoff,
+      transportControl: (operation) => _applyTransportControlAction({'operation': operation}),
       effectChain: _aiV3NativeRowEffectChain,
       snapshot: _aiEvaluationSnapshot,
       stateDigest: _freshAiV3StateFingerprint,
@@ -11652,6 +11679,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       onTransition: _handleAudioRouteTransitionV2,
       onIntentInvalidated: _handleAudioRouteIntentInvalidatedV2,
       onRecoveryAttempt: _logAudioRecoveryAttempt,
+      onRecordingReadyReleased: _invalidateRecordingReadiness,
     );
     _audioRouteCoordinatorV2 = coordinator;
     try {
@@ -11842,6 +11870,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           onTransition: _handleAudioRouteTransitionV2,
           onIntentInvalidated: _handleAudioRouteIntentInvalidatedV2,
           onRecoveryAttempt: _logAudioRecoveryAttempt,
+          onRecordingReadyReleased: _invalidateRecordingReadiness,
         );
         _audioRouteCoordinatorV2 = coordinator;
         final initialRoute = await coordinator.start();
@@ -12000,6 +12029,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         onTransition: _handleAudioRouteTransitionV2,
         onIntentInvalidated: _handleAudioRouteIntentInvalidatedV2,
         onRecoveryAttempt: _logAudioRecoveryAttempt,
+        onRecordingReadyReleased: _invalidateRecordingReadiness,
       );
       _audioRouteCoordinatorV2 = coordinator;
       final initialRoute = await coordinator.start();
@@ -12035,6 +12065,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if (!_isBluetoothV2Session && _canMutateProject) {
       _scheduleRecordingInputPrewarm(reason: 'projectLoaded');
     }
+    if (!mounted) return false;
+    await _refreshMicrophonePermissionState();
+    try { await _ensureRecordingReady(duringStartup: true); }
+    catch (error) { debugPrint('Recording input startup preparation unavailable: $error'); }
     if (!mounted) return false;
     _editorSessionReady = true;
     if (_backgroundExitRequested) { return true; }
@@ -15562,6 +15596,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   @override
   void dispose() {
+    _transportStartVerificationTimer?.cancel();
+    unawaited(_recordingReadiness.dispose().catchError((Object error) {
+      debugPrint('Recording preparation cleanup failed: $error');
+    }));
     _aiChatConnection.removeListener(_handleAiChatConnection);
     _aiChatConnection.dispose();
     if (_microphoneSettingsReturnToken != null) {
@@ -15800,6 +15838,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           // Shutdown must still close the coordinator and engine if recovery fails.
         }
       }
+      await _invalidateRecordingReadiness();
+      _transportStartVerificationTimer?.cancel();
       final coordinator = _audioRouteCoordinatorV2;
       _audioRouteCoordinatorV2 = null;
       if (_isBluetoothV2Session &&
@@ -15809,6 +15849,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       }
       await coordinator?.dispose();
       await JuceAudioEngine.shutdown();
+      if (_recordingStagingArea != null) await (await _recordingStagingArea!).dispose();
+      _recordingStagingArea = null;
     } finally {
       if (unpublishedRecordingPath != null) {
         await _deleteUncommittedRecordingFile(unpublishedRecordingPath);
@@ -15838,6 +15880,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     }
     if (state != AppLifecycleState.resumed) unawaited(_comments?.flushDrafts());
     if (state == AppLifecycleState.resumed) {
+      unawaited(_refreshMicrophonePermissionState());
       _comments?.resumeCloudComments();
       unawaited(_aiChatConnection.refresh());
     }
@@ -15853,6 +15896,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if (wasForeground && !_editorAutoForeground) ++_chatSuspensionEpoch;
     if (!_editorAutoForeground) {
       _quiesceEditorAutoPreparation();
+      if ((Platform.isAndroid || Platform.isIOS) && _isEditorBackgroundState(state)) {
+        unawaited(_invalidateRecordingReadiness());
+      }
     } else {
       if (!wasForeground) unawaited(_refreshSharedProjectAccess());
       _scheduleEditorAutoSave();
@@ -16183,6 +16229,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   void _handleAudioRouteIntentInvalidatedV2(AudioRouteChangeEventV2 event) {
+    unawaited(_invalidateRecordingReadiness());
     if (Platform.isAndroid && mounted) {
       ++_androidInputRefreshRevision;
       _setStateAndRefreshProjectSettings(_clearAndroidVerifiedInputName);
@@ -16192,6 +16239,14 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       unawaited(_refreshIOSRecordingInput());
     }
     if (!mounted || !_supportsV2AudioRecording || !_isBluetoothV2Session) {
+      return;
+    }
+    if (event.cause == 'recordingReadinessInvalidated' &&
+        !_isRecording && !_recordStartVisualPending &&
+        _audioRouteCoordinatorV2?.intent == AudioRouteIntentV2.playbackOnly) {
+      _retainedRecordingStart = null;
+      _retainedRecordingCount = null;
+      setState(() {});
       return;
     }
     final interruptionBegan = event.cause == 'audioInterruptionBegan' ||
@@ -23542,22 +23597,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
     _syncMeterPollingForVisibility();
 
-    // Android can occasionally miss the first transport start edge.
-    await Future<void>.delayed(const Duration(milliseconds: 90));
-    if (!_isPlaying || !commandIsCurrent()) return;
-    await _pollTransportFromJuceIfNeeded(
-      force: true,
-      commandSerial: commandSerial,
-    );
-    if (!commandIsCurrent()) return;
-    if (_transportRateSecPerSec <= 0.0) {
-      final retryReady = await _ensurePlaybackRouteReady(
-        reason: 'transportResumeRetry',
-      );
-      if (retryReady && commandIsCurrent() && mounted) {
-        await JuceAudioEngine.play();
-      }
-    }
+    _scheduleTransportStartVerification(_transportCommandSerial);
   }
 
   Future<void> _pauseAudio(
@@ -27517,9 +27557,560 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     return true;
   }
 
+  final String _recordingReadyOwner = const Uuid().v4();
+  late final RecordingReadinessController _recordingReadiness =
+      RecordingReadinessController(release: _releasePreparedRecordingWriter);
+  Future<RecordingStagingArea>? _recordingStagingArea;
+  PreparedRecordingSession? _activePreparedRecordingSession;
+  String? _lastRecordingReadyAttemptKey;
+  int? _retainedRecordingStart, _retainedRecordingCount;
+  bool _recordingReadyReconcileScheduled = false;
+  bool _recordingIdleInputReleaseInFlight = false;
+  bool _recordingReadyDeferredUntilStopped = false;
+  Timer? _transportStartVerificationTimer;
+  int get _recordingTakeEpoch => _recordingReadiness.takeGeneration;
+  Stopwatch? _recordingStartTiming;
+  int? _recordingActivationReplyUs;
+  static const bool _recordingTimingEnabled = bool.fromEnvironment(
+    'PRO39_RECORDING_TIMING',
+  );
+
+  String? _recordingReadyContextKey({bool duringStartup = false}) {
+    if (!Platform.isWindows && !_isBluetoothV2Session) return null;
+    if (!(Platform.isMacOS ||
+            Platform.isIOS ||
+            Platform.isAndroid ||
+            Platform.isWindows) ||
+        !_canMutateProject ||
+        (!duringStartup && !_editorSessionReady) ||
+        !_editorAutoForeground ||
+        _audioEngineShutdownFuture != null ||
+        _audioHoldActive ||
+        _playbackDeferredForCall ||
+        _v2AudioSessionInvalidated ||
+        _v2AudioSessionRecoveryInProgress ||
+        !(_microphonePermissionStatus.isGranted ||
+            _microphonePermissionStatus.isLimited) ||
+        !_isValidRowIndex(_selectedRow) ||
+        _rows[_selectedRow].kind != TimelineRowKind.audio) {
+      return null;
+    }
+    final row = _rows[_selectedRow];
+    if (_v2LiveMonitoringActive &&
+        (row.inputChannelStart != _v2LiveMonitoringChannelStart ||
+            row.inputChannelCount != _v2LiveMonitoringChannelCount)) {
+      return null;
+    }
+    return '${_audioRouteCoordinatorV2?.generation ?? 0}|${_macInputDeviceUID ?? _selectedDevice ?? "system"}|'
+        '${row.inputChannelStart}|${row.inputChannelCount}';
+  }
+
+  void _reconcileRecordingReadiness() {
+    if (_recordingReadyDeferredUntilStopped && !_isPlaying) {
+      _recordingReadyDeferredUntilStopped = false;
+      _lastRecordingReadyAttemptKey = null;
+    }
+    if ((!_canMutateProject || _microphoneAccessBlocked) &&
+        !_isRecording &&
+        !_recordTransitionInFlight &&
+        !_recordingIdleInputReleaseInFlight &&
+        (_retainedRecordingStart != null ||
+            _audioRouteCoordinatorV2?.intent ==
+                AudioRouteIntentV2.recordingReady)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_releaseIdleRecordingInput());
+      });
+      return;
+    }
+    if (_recordingReadyReconcileScheduled ||
+        _recordTransitionInFlight ||
+        _isRecording ||
+        _isMidiClipRecording ||
+        _v2LiveMonitoringTransitionInFlight ||
+        _audioEngineSettingsApplying) {
+      return;
+    }
+    final key = _recordingReadyContextKey();
+    if (key == null || key == _lastRecordingReadyAttemptKey) {
+      return;
+    }
+    _recordingReadyReconcileScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _recordingReadyReconcileScheduled = false;
+      if (!mounted ||
+          _recordTransitionInFlight ||
+          _isRecording ||
+          _isMidiClipRecording ||
+          _v2LiveMonitoringTransitionInFlight) {
+        return;
+      }
+      unawaited(
+        _ensureRecordingReady().catchError((Object error, StackTrace stack) {
+          debugPrint('Recording preparation unavailable: $error');
+          return null;
+        }),
+      );
+    });
+  }
+
+  Future<void> _releasePreparedRecordingWriter(
+    PreparedRecordingSession session,
+  ) async {
+    try {
+      await JuceAudioEngine.releasePreparedRecording(session);
+    } finally {
+      await _deleteUncommittedRecordingFile(session.path);
+    }
+  }
+
+  Future<void> _invalidateRecordingReadiness() async {
+    _lastRecordingReadyAttemptKey = null;
+    try {
+      await _recordingReadiness.invalidate();
+    } catch (error) {
+      debugPrint('Prepared writer cleanup failed: $error');
+    }
+  }
+
+  Future<void> _releaseIdleRecordingInput() async {
+    if (_recordingIdleInputReleaseInFlight ||
+        _isRecording ||
+        _recordTransitionInFlight) {
+      return;
+    }
+    _recordingIdleInputReleaseInFlight = true;
+    try {
+      await _invalidateRecordingReadiness();
+      final coordinator = _audioRouteCoordinatorV2;
+      if (coordinator != null && coordinator.intent != AudioRouteIntentV2.playbackOnly) {
+        _clearV2LiveMonitoringState();
+        final result = await coordinator.transitionIntent(
+          AudioRouteIntentV2.playbackOnly,
+        );
+        if (result.succeeded) {
+          JuceAudioEngine.acceptVerifiedAudioRouteTransitionV2(result);
+        }
+      } else if (Platform.isWindows && _audioEngineShutdownFuture == null) {
+        await JuceAudioEngine.prepareRecordingInputs(
+          0,
+          reason: 'recording-access-lost',
+        );
+      }
+      _retainedRecordingStart = null;
+      _retainedRecordingCount = null;
+    } catch (error) {
+      debugPrint('Idle recording input release failed: $error');
+    } finally {
+      _recordingIdleInputReleaseInFlight = false;
+    }
+  }
+
+  Future<PreparedRecordingSession?> _ensureRecordingReady({
+    bool forRecord = false,
+    bool duringStartup = false,
+  }) async {
+    if (forRecord) _recordingReadyDeferredUntilStopped = false;
+    final key = _recordingReadyContextKey(duringStartup: duringStartup);
+    if (key == null) {
+      return null;
+    }
+    final existing = _recordingReadiness.readyFor(key);
+    if (existing != null) return existing;
+    if (!forRecord && key == _lastRecordingReadyAttemptKey) {
+      return null;
+    }
+    _lastRecordingReadyAttemptKey = key;
+    final row = _rows[_selectedRow];
+    final start = row.inputChannelStart, count = row.inputChannelCount;
+    return _recordingReadiness.prepare(key, () async {
+      if (!mounted ||
+          _recordingReadyContextKey(duringStartup: duringStartup) != key ||
+          !await JuceAudioEngine.isNonBluetoothRecordingRoute()) {
+        return null;
+      }
+      if (_isPlaying &&
+          !forRecord &&
+          !_v2LiveMonitoringActive &&
+          !await JuceAudioEngine.hasRetainedRecordingInput()) {
+        _recordingReadyDeferredUntilStopped = true;
+        return null;
+      }
+      if (_isBluetoothV2Session) {
+        final coordinator = _audioRouteCoordinatorV2;
+        if (coordinator == null ||
+            coordinator.state != AudioRouteCoordinatorStateV2.stable) {
+          return null;
+        }
+        final compatible =
+            coordinator.intent == AudioRouteIntentV2.recordingReady &&
+            start == _retainedRecordingStart &&
+            count == _retainedRecordingCount;
+        if (!_v2LiveMonitoringActive && !compatible) {
+          // Opening the mobile duplex device may reopen output. Background
+          // preparation must never interrupt transport just for row selection.
+          if (_isPlaying && !forRecord) {
+            _recordingReadyDeferredUntilStopped = true;
+            return null;
+          }
+          if (_isPlaying) {
+            _transportDesiredPlaying = false;
+            ++_transportCommandSerial;
+            await _pausePlayback();
+            if (!mounted) {
+              return null;
+            }
+            setState(() {
+              _isPlaying = false;
+              _syncTransportClock(_globalAudioClock, playing: false);
+            });
+          }
+          if (coordinator.intent == AudioRouteIntentV2.recordingReady) {
+            if (!(await coordinator.transitionIntent(
+              AudioRouteIntentV2.playbackOnly,
+            )).succeeded) {
+              return null;
+            }
+          }
+          if (coordinator.intent != AudioRouteIntentV2.playbackOnly) {
+            return null;
+          }
+        }
+        if (!_v2LiveMonitoringActive) {
+          final transition = await coordinator.transitionIntent(
+            AudioRouteIntentV2.recordingReady,
+            operation: AudioRouteIntentOperationV2.systemSelectedRecording,
+            recordingChannelStart: start,
+            recordingChannelCount: count,
+          );
+          if (!transition.succeeded) {
+            return null;
+          }
+          JuceAudioEngine.acceptVerifiedAudioRouteTransitionV2(transition);
+          _syncDawSampleRateFromRoute(transition.snapshot);
+        }
+      } else if (_isPlaying &&
+          (_retainedRecordingStart != start ||
+              _retainedRecordingCount != count)) {
+        if (!forRecord) {
+          _recordingReadyDeferredUntilStopped = true;
+          return null;
+        }
+        ++_transportCommandSerial;
+        _transportDesiredPlaying = false;
+        await _pausePlayback();
+        if (!mounted) {
+          return null;
+        }
+        setState(() {
+          _isPlaying = false;
+          _syncTransportClock(_globalAudioClock, playing: false);
+        });
+      }
+      if (!mounted ||
+          _recordingReadyContextKey(duringStartup: duringStartup) != key ||
+          (forRecord && _recordStartCancelRequested)) {
+        return null;
+      }
+      final area = await (_recordingStagingArea ??= RecordingStagingArea.create(
+        _recordingReadyOwner,
+      ));
+      if (!mounted ||
+          _recordingReadyContextKey(duringStartup: duringStartup) != key ||
+          (forRecord && _recordStartCancelRequested)) {
+        return null;
+      }
+      final path = p.join(area.directory.path, '${const Uuid().v4()}.wav');
+      PreparedRecordingSession? session;
+      try {
+        session = await JuceAudioEngine.prepareRecordingSession(
+          path: path,
+          generation: _audioRouteCoordinatorV2?.generation ?? 0,
+          channelStart: start,
+          channelCount: count,
+        );
+        if (session != null &&
+            (!mounted ||
+                _recordingReadyContextKey(duringStartup: duringStartup) !=
+                    key ||
+                (forRecord && _recordStartCancelRequested))) {
+          await _releasePreparedRecordingWriter(session);
+          return null;
+        }
+        if (session == null) {
+          await _deleteUncommittedRecordingFile(path);
+        } else {
+          _retainedRecordingStart = start;
+          _retainedRecordingCount = count;
+        }
+        return session;
+      } catch (_) {
+        await _deleteUncommittedRecordingFile(path);
+        rethrow;
+      }
+    });
+  }
+
+  Future<bool> _tryStartPreparedAudioRecording() async {
+    if (!Platform.isWindows && !_isBluetoothV2Session) return false;
+    if (!(Platform.isMacOS ||
+            Platform.isIOS ||
+            Platform.isAndroid ||
+            Platform.isWindows) ||
+        !_isValidRowIndex(_selectedRow) ||
+        _rows[_selectedRow].kind != TimelineRowKind.audio) {
+      return false;
+    }
+    final targetRowId = _rowIdAt(_selectedRow);
+    final initialKey = _recordingReadyContextKey();
+    final warm = initialKey == null
+        ? null
+        : _recordingReadiness.readyFor(initialKey);
+    if (warm == null && !await JuceAudioEngine.isNonBluetoothRecordingRoute()) {
+      return false;
+    }
+    if (!mounted || _recordTransitionInFlight) {
+      return true;
+    }
+    _quiesceEditorAutoPreparation();
+    _recordTransitionInFlight = true;
+    _recordStartCancelRequested = false;
+    final request = _recordingReadiness.requestTake(
+      takeId: const Uuid().v4(),
+      rowId: targetRowId,
+    );
+    final epoch = request.generation;
+    final coordinator = _audioRouteCoordinatorV2;
+    _recordingStartTiming = Stopwatch()..start();
+    _recordingActivationReplyUs = null;
+    PreparedRecordingSession? session;
+    var committed = false;
+    var consumedWriter = false;
+    var claimedPath = false;
+    final transportWasPlaying = _isPlaying;
+    try {
+      setState(() {
+        _recordStartVisualPending = true;
+      });
+      if (warm == null && !await _ensureMicrophonePermissionForRecording()) {
+        return true;
+      }
+      if (!_editorAutoForeground) await _awaitEditorForeground();
+      if (!mounted ||
+          _recordStartCancelRequested ||
+          !_allowProjectMutation() ||
+          !_isValidRowIndex(_selectedRow) ||
+          _rowIdAt(_selectedRow) != targetRowId) {
+        return true;
+      }
+      final key = _recordingReadyContextKey();
+      if (key == null) {
+        if (_v2LiveMonitoringActive &&
+            (_rows[_selectedRow].inputChannelStart !=
+                    _v2LiveMonitoringChannelStart ||
+                _rows[_selectedRow].inputChannelCount !=
+                    _v2LiveMonitoringChannelCount)) {
+          _showSmallNotice(
+            'Choose the monitored input channels to record while monitoring is on.',
+          );
+        }
+        return true;
+      }
+      session = warm ?? await _ensureRecordingReady(forRecord: true);
+      if (session == null) {
+        if (mounted && !_recordStartCancelRequested) {
+          _showSmallNotice(
+            'Could not prepare the recording input. Check Audio Routing and try again.',
+          );
+        }
+        return true;
+      }
+      if (!mounted ||
+          _recordStartCancelRequested ||
+          !_allowProjectMutation() ||
+          _recordingReadyContextKey() != key ||
+          _rowIdAt(_selectedRow) != targetRowId) {
+        return true;
+      }
+      session = _recordingReadiness.consume(key);
+      if (session == null) {
+        return true;
+      }
+      consumedWriter = true;
+      _audioRecordingTargetRowId = targetRowId;
+      _activePreparedRecordingSession = session;
+      _claimPendingUnpublishedRecordingPath(session.path);
+      claimedPath = true;
+      _requireProjectSourceWrite();
+      final takeId = request.takeId;
+      final mode = _isPlaying
+          ? PreparedRecordingTransport.punchIn
+          : _loopEnabled
+          ? PreparedRecordingTransport.startAtLoopStart
+          : PreparedRecordingTransport.startAtPlayhead;
+      final position = mode == PreparedRecordingTransport.startAtLoopStart
+          ? _loopStartMs / 1000.0
+          : _globalAudioClock.inMicroseconds / 1e6;
+      _recordingStartMs = position * 1000.0;
+      _transportDesiredPlaying = true;
+      ++_transportCommandSerial;
+      await _syncNativeLoopRegion();
+      if (!mounted ||
+          _recordStartCancelRequested ||
+          !_allowProjectMutation() ||
+          _audioEngineShutdownFuture != null ||
+          !_recordingReadiness.isCurrentTake(request) ||
+          _rowIdAt(_selectedRow) != targetRowId)
+        return true;
+      final boundSession = session;
+      Future<PreparedRecordingStartResult> activate() =>
+          JuceAudioEngine.activatePreparedRecording(
+            boundSession,
+            takeId: takeId,
+            transport: mode,
+            positionSeconds: position,
+          );
+      final result = coordinator == null
+          ? await activate()
+          : await coordinator.activatePreparedRecording(session, activate);
+      _recordingActivationReplyUs = _recordingStartTiming!.elapsedMicroseconds;
+      if (!result.success &&
+          result.diagnosticCode == 'microphone_permission_denied') {
+        await _refreshMicrophonePermissionState();
+        if (mounted && !_recordStartCancelRequested)
+          await _ensureMicrophonePermissionForRecording();
+      } else if (!result.success &&
+          mounted &&
+          !_recordStartCancelRequested &&
+          !_v2AudioSessionInvalidated) {
+        _showSmallNotice(
+          'The input changed. Choose an available input before recording.',
+        );
+      }
+      if (!result.success ||
+          !mounted ||
+          _recordStartCancelRequested ||
+          epoch != _recordingTakeEpoch ||
+          !_allowProjectMutation() ||
+          _rowIdAt(_selectedRow) != targetRowId) {
+        return true;
+      }
+      _activePreparedRecordingSession = session;
+      setState(() {
+        _isRecording = true;
+        _recordStartVisualPending = false;
+        _isMidiClipRecording = false;
+        _isPlaying = true;
+        _syncTransportClock(
+          mode == PreparedRecordingTransport.punchIn
+              ? _globalAudioClock
+              : Duration(microseconds: (position * 1e6).round()),
+          playing: true,
+        );
+      });
+      committed = true;
+      if (!(_transportTicker?.isActive ?? false)) {
+        _transportTicker?.start();
+      }
+      _startRecordingPeakPolling();
+      _syncMeterPollingForVisibility();
+      _scheduleTransportStartVerification(_transportCommandSerial);
+      if (_recordingTimingEnabled) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && epoch == _recordingTakeEpoch) {
+            debugPrint(
+              '[PRO39] take=$takeId ready=${warm != null} activationReplyUs=$_recordingActivationReplyUs uiUs=${_recordingStartTiming?.elapsedMicroseconds}',
+            );
+          }
+        });
+      }
+      return true;
+    } catch (error, stack) {
+      debugPrint('Prepared recording failed: $error\n$stack');
+      if (mounted) {
+        _showSmallNotice(
+          error is PlatformException && error.code == 'writer_prepare_failed'
+              ? 'Could not prepare recording storage. Check available space and try again.'
+              : 'Failed to start recording',
+        );
+      }
+      return true;
+    } finally {
+      if (!committed) {
+        try {
+          if (session != null && consumedWriter && !claimedPath) {
+            await _releasePreparedRecordingWriter(session);
+          }
+          if (session != null &&
+              _ownsPendingUnpublishedRecordingPath(session.path)) {
+            await JuceAudioEngine.stopRecording();
+            if (!transportWasPlaying &&
+                !_v2AudioSessionInvalidated &&
+                _audioEngineShutdownFuture == null) {
+              await _pausePlayback();
+            }
+            await _discardPendingUnpublishedRecordingFile(
+              expectedPath: session.path,
+            );
+            if (_isBluetoothV2Session &&
+                !_v2AudioSessionInvalidated &&
+                identical(coordinator, _audioRouteCoordinatorV2)) {
+              await _restoreV2RouteAfterAudioRecording();
+            }
+          }
+        } catch (error) {
+          debugPrint('Canceled recording cleanup failed: $error');
+        }
+        _recordingReadiness.finishRequestedTake(request);
+        _audioRecordingTargetRowId = null;
+        _activePreparedRecordingSession = null;
+        if (mounted) {
+          setState(() {
+            _recordStartVisualPending = false;
+          });
+        }
+      }
+      _recordTransitionInFlight = false;
+      _recordStartCancelRequested = false;
+      _lastRecordingReadyAttemptKey = null;
+      _scheduleEditorAutoSave();
+    }
+  }
+
+  void _scheduleTransportStartVerification(int serial) {
+    _transportStartVerificationTimer?.cancel();
+    final epoch = _recordingTakeEpoch;
+    _transportStartVerificationTimer = Timer(
+      const Duration(milliseconds: 90),
+      () async {
+        bool current() =>
+            mounted &&
+            _isPlaying &&
+            serial == _transportCommandSerial &&
+            epoch == _recordingTakeEpoch &&
+            _audioEngineShutdownFuture == null;
+        if (!current()) {
+          return;
+        }
+        await _pollTransportFromJuceIfNeeded(
+          force: true,
+          commandSerial: serial,
+        );
+        if (!current() || _transportRateSecPerSec > 0.0) {
+          return;
+        }
+        if (await _ensurePlaybackRouteReady(reason: 'transportResumeRetry') &&
+            current()) {
+          await JuceAudioEngine.play();
+        }
+      },
+    );
+  }
+
   Future<void> _startAudioRecordingJuce() async {
     if (!_allowProjectMutation()) return;
     if (_recordTransitionInFlight) return;
+    if (await _tryStartPreparedAudioRecording()) return;
+    if (!mounted) return;
     _quiesceEditorAutoPreparation();
     _recordTransitionInFlight = true;
     _recordStartCancelRequested = false;
@@ -27831,6 +28422,17 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       }
       _clearV2LiveMonitoringState();
     }
+    final prepared = _activePreparedRecordingSession;
+    if (prepared != null) {
+      final result = await coordinator.transitionIntent(AudioRouteIntentV2.recordingReady,
+        operation: AudioRouteIntentOperationV2.systemSelectedRecording,
+        recordingChannelStart: prepared.channelStart, recordingChannelCount: prepared.channelCount);
+      if (result.succeeded) {
+        JuceAudioEngine.acceptVerifiedAudioRouteTransitionV2(result);
+        _syncDawSampleRateFromRoute(result.snapshot);
+        return true;
+      }
+    }
     return _restoreV2PlaybackOnlyAfterRecording();
   }
 
@@ -27842,7 +28444,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<bool> _checkMicrophonePermissionForRecording() async {
-    if (!(Platform.isAndroid || Platform.isIOS || Platform.isMacOS)) {
+    if (!(Platform.isAndroid || Platform.isIOS || Platform.isMacOS || Platform.isWindows)) {
       return true;
     }
 
@@ -27914,6 +28516,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _stopRecordingJuce({bool keepPlaying = true}) async {
+    if (_recordStartVisualPending && !_isRecording) {
+      await _cancelPendingRecordingStart();
+      return;
+    }
     if (!_isRecording) return;
     if (_isMidiClipRecording) {
       await _stopMidiClipRecording(keepPlaying: keepPlaying);
@@ -27978,6 +28584,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if (!_isRecording || _recordTransitionInFlight) return;
     _quiesceEditorAutoPreparation();
     _recordTransitionInFlight = true;
+    final preparedSession = _activePreparedRecordingSession;
+    _recordingReadiness.cancelRequestedTake();
     try {
       _midiHeldNotesByKey.clear();
       _midiRecordNoteWallStartById.clear();
@@ -28011,7 +28619,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       // Stop transport before native record-stop and clip insertion. This keeps
       // the record-stop transition and subsequent graph rebuild out of the live
       // playback path on both Android and iOS.
-      if (_isPlaying) {
+      if (_isPlaying && (preparedSession == null || !keepPlaying)) {
         await _pausePlayback();
         if (mounted) {
           setState(() {
@@ -28074,6 +28682,40 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         return;
       }
 
+      if (preparedSession != null && _ownsPendingUnpublishedRecordingPath(preparedSession.path)) {
+        _requireProjectSourceWrite();
+        final audioDir = ProjectManager.audioDir(_projectDir);
+        await audioDir.create(recursive: true);
+        _requireProjectSourceWrite();
+        final destination = p.join(audioDir.path, 'mixroom_rec_${const Uuid().v4()}.wav');
+        try {
+          try { await File(preparedSession.path).rename(destination); }
+          on FileSystemException {
+            await File(preparedSession.path).copy(destination);
+            await File(preparedSession.path).delete();
+          }
+          // Recovery may have detached the take while the filesystem yielded.
+          if (!_ownsPendingUnpublishedRecordingPath(preparedSession.path) || !_canMutateProject) {
+            await _deleteUncommittedRecordingFile(destination);
+            return;
+          }
+          _detachPendingUnpublishedRecordingPath(expectedPath: preparedSession.path);
+          _claimPendingUnpublishedRecordingPath(destination);
+        } on FileSystemException {
+          await _deleteUncommittedRecordingFile(destination);
+          await _discardPendingUnpublishedRecordingFile(expectedPath: preparedSession.path);
+          if (mounted) _showSmallNotice('Recording could not be saved reliably. Please try again.');
+          return;
+        }
+      }
+      if (_recordingTimingEnabled && preparedSession != null) {
+        final timing = await JuceAudioEngine.getPreparedRecordingTiming();
+        final activation = (timing['activationMs'] as num?)?.toDouble() ?? 0;
+        final first = (timing['firstAcceptedMs'] as num?)?.toDouble() ?? 0;
+        final upperBoundMs = (_recordingActivationReplyUs ?? 0) / 1000 + math.max(0.0, first - activation);
+        debugPrint('[PRO39] take=${timing["takeId"]} nativeRequestMs=${timing["nativeRequestMs"]} activationMs=$activation firstAcceptedMs=$first firstSampleUpperBoundMs=$upperBoundMs nativeDelayMs=${first - activation} '
+          'rate=${preparedSession.sampleRate} frames=${preparedSession.bufferFrames} samples=${captureResult.acceptedSamples}');
+      }
       final recordingPath = _recordingFilePath;
       if (recordingPath == null || !File(recordingPath).existsSync()) {
         _detachPendingUnpublishedRecordingPath(expectedPath: recordingPath);
@@ -28174,7 +28816,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                   row,
                   timeMs,
                   transcodeTo48k: false,
+                  pausePlaybackBeforeInsert: preparedSession == null || !keepPlaying,
                   showLoadingOverlay: false,
+                  uploadMethod: 'recording',
                   trimStartRequested: trimStartRequested,
                   trimEndRequested: trimEndRequested,
                   recordingLatencyMs: recordingLatencyMs,
@@ -28227,7 +28871,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         await _togglePlayPauseAudio(_safeAudioEditorStateSetter);
       }
     } finally {
+      _activePreparedRecordingSession = null;
+      _lastRecordingReadyAttemptKey = null;
       _recordTransitionInFlight = false;
+      if (mounted) setState(() {});
       _scheduleEditorAutoSave();
       _audioRecordingTargetRowId = null;
       final pendingArmRowId = _pendingLiveMidiArmRowId;
@@ -28429,6 +29076,19 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         ),
       );
 
+      var clipLabel = baseNameNoExt;
+      if (uploadMethod == 'recording') {
+        final existingLabels = _audioTracks.map((track) => track.label).toSet();
+        var number = 1;
+        do {
+          clipLabel = L10n.translateWithParams(
+            context,
+            'Recording {number}',
+            {'number': '${number++}'},
+          );
+        } while (existingLabels.contains(clipLabel));
+      }
+
       // Create a new AudioTrack instance with a fixed audioDuration.
       final newTrack = await AudioTrack.create(
         file: clipSourceFile,
@@ -28442,7 +29102,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         rowId: rowId,
         engineClipId: engineClipId,
         clipId: clipId,
-        label: baseNameNoExt,
+        label: clipLabel,
         isReversed: false,
         recordingLatencyMs: recordingLatencyMs,
         alignmentOffsetMs: alignmentOffsetMs,
@@ -35850,6 +36510,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<PermissionStatus> _getMicrophonePermissionStatus() async {
+    if (Platform.isWindows) {
+      return await JuceAudioEngine.isWindowsMicrophoneAccessAllowed()
+          ? PermissionStatus.granted : PermissionStatus.permanentlyDenied;
+    }
+
     try {
       if (Platform.isAndroid || Platform.isIOS) {
         return await Permission.microphone.status;
@@ -35879,6 +36544,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<PermissionStatus> _requestMicrophonePermission() async {
+    if (Platform.isWindows) {
+      return await JuceAudioEngine.isWindowsMicrophoneAccessAllowed()
+          ? PermissionStatus.granted : PermissionStatus.permanentlyDenied;
+    }
+
     try {
       if (Platform.isAndroid || Platform.isIOS) {
         return await Permission.microphone.request();
@@ -35955,6 +36625,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   Future<void> _refreshMicrophonePermissionState() async {
     final status = await _getMicrophonePermissionStatus();
+    if (!(status.isGranted || status.isLimited)) await _invalidateRecordingReadiness();
     if (!mounted) return;
     _setStateAndRefreshProjectSettings(() {
       _microphonePermissionStatus = status;
@@ -35973,6 +36644,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _openAppPermissionsSettings() async {
+    if (Platform.isWindows) {
+      await launchUrl(Uri.parse('ms-settings:privacy-microphone'));
+      return;
+    }
     if (Platform.isMacOS) {
       final uri = Uri.parse(
         'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone',
@@ -45428,7 +46103,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                       builder: (context, setPanelState) {
                         // Device discovery and control edits update only this
                         // panel, not the timeline and its glass toolbar.
-                        _projectSettingsStateSetter = setPanelState;
+                        _projectSettingsStateSetter = (updater) {
+                          if (context.mounted) setPanelState(updater);
+                        };
                         Widget buildContents(ProjectSettingsSection section) {
                           bool show(ProjectSettingsSection group) =>
                               !isDesktop || section == group;
@@ -49192,7 +49869,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         !_isRecording &&
         !_recordStartVisualPending &&
         coordinator != null &&
-        coordinator.intent == AudioRouteIntentV2.playbackOnly &&
+        coordinator.isIdlePlaybackCompatible &&
         coordinator.state == AudioRouteCoordinatorStateV2.stable;
   }
 
@@ -49207,7 +49884,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         !_isRecording &&
         !_recordStartVisualPending &&
         coordinator != null &&
-        coordinator.intent == AudioRouteIntentV2.playbackOnly &&
+        coordinator.isIdlePlaybackCompatible &&
         coordinator.state == AudioRouteCoordinatorStateV2.stable;
   }
 
@@ -50603,7 +51280,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         !_v2LiveMonitoringTransitionInFlight &&
         coordinator != null &&
         coordinator.state == AudioRouteCoordinatorStateV2.stable &&
-        (coordinator.intent == AudioRouteIntentV2.playbackOnly ||
+        (coordinator.isIdlePlaybackCompatible ||
             coordinator.intent == AudioRouteIntentV2.monitoring);
   }
 
@@ -50759,7 +51436,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         !_v2LiveMonitoringTransitionInFlight &&
         !_v2AudioSessionInvalidated &&
         coordinator?.state == AudioRouteCoordinatorStateV2.stable &&
-        coordinator?.intent == AudioRouteIntentV2.playbackOnly;
+        (coordinator?.isIdlePlaybackCompatible ?? false);
   }
 
   Future<void> _setV2LiveMonitoring(bool enabled) async {
@@ -50793,7 +51470,18 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     _v2LiveMonitoringTransitionInFlight = true;
     if (mounted) setState(() {});
     try {
+      if (enabled && coordinator.intent == AudioRouteIntentV2.recordingReady) {
+        await _invalidateRecordingReadiness();
+        final released = await coordinator.transitionIntent(AudioRouteIntentV2.playbackOnly);
+        if (!released.succeeded) return;
+        JuceAudioEngine.acceptVerifiedAudioRouteTransitionV2(released);
+        _retainedRecordingStart = null; _retainedRecordingCount = null;
+      }
+
       if (!enabled) {
+        await _invalidateRecordingReadiness();
+        _retainedRecordingStart = null;
+        _retainedRecordingCount = null;
         if (!_v2LiveMonitoringActive) {
           _clearV2LiveMonitoringState();
           return;
@@ -50892,7 +51580,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       builder: (sheetContext) {
         return StatefulBuilder(
           builder: (sheetContext, setSheetState) {
-            _audioRoutingSheetStateSetter = setSheetState;
+            _audioRoutingSheetStateSetter = (updater) {
+              if (sheetContext.mounted) setSheetState(updater);
+            };
             final monitoringAvailable =
                 !_isBluetoothV2Session || _v2LiveMonitoringAvailable;
             final monitoringEnabled = _isBluetoothV2Session
@@ -51824,6 +52514,22 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     await _handleRecordPressed(keepPlayingOnStop: true);
   }
 
+  Future<void> _cancelPendingRecordingStart() async {
+    if (!_recordStartVisualPending || _isRecording) return;
+    _recordStartCancelRequested = true;
+    unawaited(_invalidateRecordingReadiness());
+    _midiRecordingGeneration.invalidate();
+    if (mounted) {
+      setState(() => _recordStartVisualPending = false);
+    }
+    if (_isBluetoothV2Session &&
+        (Platform.isIOS || Platform.isAndroid || Platform.isMacOS) &&
+        !_v2LiveMonitoringActive &&
+        _audioRouteCoordinatorV2?.state == AudioRouteCoordinatorStateV2.preparingInput) {
+      await JuceAudioEngine.abortRecordingV2(cancelOnly: true);
+    }
+  }
+
   Future<void> _handleRecordPressed({required bool keepPlayingOnStop}) async {
     if (!_allowProjectMutation()) return;
     if (!_isRecording &&
@@ -51831,25 +52537,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         _rejectTransportStartWhileProjectLoading()) {
       return;
     }
-    if (_recordStartVisualPending && !_isRecording) {
-      _recordStartCancelRequested = true;
-      _midiRecordingGeneration.invalidate();
-      if (mounted) {
-        setState(() {
-          _recordStartVisualPending = false;
-        });
-      }
-      if (_isBluetoothV2Session &&
-          (Platform.isIOS || Platform.isAndroid || Platform.isMacOS) &&
-          !((Platform.isMacOS || Platform.isAndroid || Platform.isIOS) &&
-              _v2LiveMonitoringActive) &&
-          _audioRouteCoordinatorV2?.state ==
-              AudioRouteCoordinatorStateV2.preparingInput) {
-        await JuceAudioEngine.abortRecordingV2(cancelOnly: true);
-      }
-      return;
-    }
-    if (_isRecording) {
+    if (_isRecording || _recordStartVisualPending) {
       await _stopRecordingJuce(keepPlaying: keepPlayingOnStop);
     } else {
       await _startRecordingJuce();
@@ -56354,7 +57042,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         return;
       case 'pause':
       case 'stop':
-        if (_isRecording) {
+        if (_recordButtonVisuallyActive) {
           await _stopRecordingJuce(keepPlaying: false);
           _insertSystemChatText('• Recording stopped •');
           return;
@@ -56377,7 +57065,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         _insertSystemChatText('• Playback returned to the start •');
         return;
       case 'toggle_play_pause':
-        if (_isRecording) {
+        if (_recordButtonVisuallyActive) {
           await _stopRecordingJuce(keepPlaying: false);
           _insertSystemChatText('• Recording stopped •');
           return;
@@ -65201,6 +65889,26 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   void _handleJuceEngineEvent(Map<String, dynamic> event) {
+    if (Platform.isWindows && event['event'] == 'recordingReadinessChanged') {
+      final generation = event['generation'];
+      if (generation is! int || generation < 0) return;
+      unawaited(_recordingReadiness.observeNativeGeneration(generation).then((changed) {
+        if (changed) {
+          _lastRecordingReadyAttemptKey = null;
+          _retainedRecordingStart = null;
+          _retainedRecordingCount = null;
+          if (mounted) setState(() {});
+        }
+      }).catchError((Object error) {
+        debugPrint('Recording device cleanup failed: $error');
+      }));
+      if (_activePreparedRecordingSession != null && _activePreparedRecordingSession!.generation < generation) {
+        _recordStartCancelRequested = true;
+        if (_isRecording && !_recordTransitionInFlight) unawaited(_stopAudioRecordingJuce(keepPlaying: false));
+      }
+      return;
+    }
+
     final eventType = (event['event'] ?? '').toString().trim();
     switch (eventType) {
       case 'androidV2InputStatusChanged':
@@ -73220,7 +73928,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     'redo_depth': _undoManager.redoSnapshotRecords.length,
     'transport': <String, dynamic>{
       'playing': _isPlaying,
-      'recording': _recordButtonVisuallyActive,
+      'recording': _isRecording,
+      'preparing_recording': _recordStartVisualPending,
+      'recording_ready': _recordingReadiness.readyFor(
+            _recordingReadyContextKey() ?? '',
+          ) != null,
       'playhead_ms': _globalAudioClock.inMilliseconds,
       'metronome_enabled': _metronomeEnabled,
       'loop_enabled': _loopEnabled,
@@ -84252,11 +84964,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         ),
         _verticalDivider(48),
         _transportSegment(
-          icon: _recordButtonVisuallyActive
+          icon: _recordStartVisualPending ? Icons.hourglass_top : _isRecording
               ? Icons.stop_circle
               : Icons.fiber_manual_record,
           semanticIdentifier: 'daw.transport.record',
-          semanticLabel: _recordButtonVisuallyActive
+          semanticLabel: _recordStartVisualPending ? 'Cancel recording start' : _isRecording
               ? 'Stop recording'
               : 'Record',
           onTap: _canMutateProject ? _onRecordPressed : null,
@@ -89531,6 +90243,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   @override
   Widget build(BuildContext context) {
+    _reconcileRecordingReadiness();
     return Consumer<LocaleProvider>(
       builder: (context, localeProvider, child) {
         final editorLayoutSpec = _EditorLayoutSpec.fromSize(
@@ -91244,8 +91957,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                                   fullscreen:
                                                       _captureDeckFullscreen,
                                                   busy: _captureDeckBusy,
-                                                  recording:
-                                                      _recordButtonVisuallyActive,
+                                                  recording: _isRecording,
+                                                  starting: _recordStartVisualPending,
                                                   playing: _isPlaying,
                                                   recordingPeaks:
                                                       _recordingPeaks,
@@ -91292,8 +92005,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                                   desktop: false,
                                                   fullscreen: false,
                                                   busy: _captureDeckBusy,
-                                                  recording:
-                                                      _recordButtonVisuallyActive,
+                                                  recording: _isRecording,
+                                                  starting: _recordStartVisualPending,
                                                   playing: _isPlaying,
                                                   recordingPeaks:
                                                       _recordingPeaks,

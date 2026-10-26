@@ -1,6 +1,15 @@
 /// Keep confirmed sync metadata when a queued editor snapshot predates upload.
 /// Grouped downloads retain their existing stale-editor rejection.
 void preserveCloudPublication(Map<String, dynamic> state, Map current) {
+  // A queued local save can predate destination selection, even before the
+  // first upload has produced cloud publication metadata.
+  if (state['projectId'] == current['projectId']) {
+    for (final key in ['cloudWorkspaceId', 'cloudOrganizationId']) {
+      if (!state.containsKey(key) && current.containsKey(key)) {
+        state[key] = current[key];
+      }
+    }
+  }
   final grouped = (current['cloudGroupId'] ?? '').toString().isNotEmpty;
   final legacy =
       !grouped &&

@@ -5,9 +5,9 @@
 #include <cstdint>
 #include <limits>
 
-inline bool canCaptureRecordingBlock(bool playing, std::int64_t capturedSamples) noexcept
+inline bool canCaptureRecordingBlock(bool playing, std::int64_t capturedSamples, bool preparedTake = false) noexcept
 {
-    return playing || capturedSamples > 0;
+    return preparedTake || playing || capturedSamples > 0;
 }
 
 inline double recordingRoundTripLatencyMs(int inputSamples, int outputSamples,

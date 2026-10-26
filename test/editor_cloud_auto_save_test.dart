@@ -64,6 +64,22 @@ void main() {
     );
   });
 
+  test('library failures describe saved local work and distinguish plan limits', () {
+    const race = CloudDownloadException('LOCAL_WORK_CHANGED',
+      'The project changed. Reopen it before syncing.');
+    expect(cloudSaveInterruptedByLocalChanges(race), true);
+    expect(cloudLibrarySaveFailureLabel(race), cloudSavePendingLabel);
+    expect(cloudLibrarySaveFailureLabel(const CloudProjectApiException(
+      path: '/v1/cloud-projects/me', statusCode: 403,
+      body: '{"error":"Cloud project limit reached for your current plan."}',
+      message: 'Cloud project limit reached for your current plan.')),
+      'Saved on this device · Cloud project limit reached');
+    expect(cloudLibrarySaveFailureLabel(const CloudProjectApiException(
+      path: '/upload', statusCode: 403, body: 'Cloud storage limit reached', message: 'Full')),
+      'Saved on this device · Cloud storage full');
+    expect(cloudLibrarySaveFailureLabel(const SocketException('Offline')), cloudSavePendingLabel);
+  });
+
   test('clean opening schedules nothing; settled draft uses sixty seconds', () {
     expect(schedule.delay, isNull);
     schedule.changed();

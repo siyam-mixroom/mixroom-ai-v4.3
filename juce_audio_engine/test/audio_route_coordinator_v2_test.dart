@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:juce_audio_engine/audio_route_coordinator_v2.dart';
 import 'package:juce_audio_engine/audio_route_v2.dart';
+import 'package:juce_audio_engine/prepared_recording_session.dart';
 
 AudioRouteSnapshotV2 _snapshot({
   int? generation,
@@ -176,6 +177,159 @@ class _FakeAdapter implements AudioRouteAdapterV2 {
 Future<void> _flush() => Future<void>.delayed(Duration.zero);
 
 void main() {
+  PreparedRecordingSession readySession() => const PreparedRecordingSession(
+      token: 'verified-native-token',
+      generation: 0,
+      path: '/tmp/ready.wav',
+      sampleRate: 48000,
+      bufferFrames: 256,
+      channelStart: 0,
+      channelCount: 1);
+
+  test('idle input loss with native output proof preserves playback ownership',
+      () async {
+    final adapter = _FakeAdapter();
+    var notices = 0;
+    final coordinator = AudioRouteCoordinatorV2(
+        adapter: adapter,
+        onIntentInvalidated: (_) {
+          notices++;
+        });
+    await coordinator.start();
+    await coordinator.transitionIntent(AudioRouteIntentV2.recordingReady);
+    adapter.controller.add(
+        _event(1, 'unchanged-output', cause: 'recordingReadinessInvalidated'));
+    await _flush();
+    expect(coordinator.intent, AudioRouteIntentV2.playbackOnly);
+    expect(coordinator.state, AudioRouteCoordinatorStateV2.stable);
+    expect(adapter.appliedGenerations, isEmpty);
+    expect(notices, 1);
+    await coordinator.dispose();
+    await adapter.controller.close();
+  });
+
+  test('idle input loss without output proof retains the safety boundary',
+      () async {
+    final adapter = _FakeAdapter();
+    final coordinator = AudioRouteCoordinatorV2(adapter: adapter);
+    await coordinator.start();
+    await coordinator.transitionIntent(AudioRouteIntentV2.recordingReady);
+    adapter.controller.add(AudioRouteChangeEventV2(
+        generation: 1,
+        cause: 'recordingReadinessInvalidated',
+        fingerprint: 'lost-output',
+        transportWasPlaying: false,
+        snapshot: _snapshot(generation: 1, deviceOpen: false)));
+    await _flush();
+    expect(coordinator.state, AudioRouteCoordinatorStateV2.failed);
+    expect(coordinator.intent, AudioRouteIntentV2.recordingReady);
+    await coordinator.dispose();
+    await adapter.controller.close();
+  });
+
+  test('prepared capture activates once through the existing input owner',
+      () async {
+    final adapter = _FakeAdapter();
+    final coordinator = AudioRouteCoordinatorV2(adapter: adapter);
+    await coordinator.start();
+    await coordinator.transitionIntent(AudioRouteIntentV2.recordingReady);
+    var nativeCalls = 0;
+    final result =
+        await coordinator.activatePreparedRecording(readySession(), () async {
+      nativeCalls++;
+      return const PreparedRecordingStartResult(
+          success: true, diagnosticCode: 'ok');
+    });
+    expect(result.success, isTrue);
+    expect(nativeCalls, 1);
+    expect(coordinator.intent, AudioRouteIntentV2.recording);
+    expect(adapter.appliedIntents, [AudioRouteIntentV2.recordingReady],
+        reason:
+            'activation must not launch another hardware verification transition');
+    expect(adapter.appliedGenerations, isEmpty);
+    await coordinator.transitionIntent(AudioRouteIntentV2.recordingReady);
+    expect(coordinator.isIdlePlaybackCompatible, isTrue);
+    await coordinator.dispose();
+    await adapter.controller.close();
+  });
+
+  test('native completion after device invalidation cannot commit recording',
+      () async {
+    final adapter = _FakeAdapter();
+    var invalidations = 0;
+    final coordinator = AudioRouteCoordinatorV2(
+        adapter: adapter,
+        onIntentInvalidated: (_) {
+          invalidations++;
+        });
+    await coordinator.start();
+    await coordinator.transitionIntent(AudioRouteIntentV2.recordingReady);
+    final gate = Completer<PreparedRecordingStartResult>();
+    final started = coordinator.activatePreparedRecording(
+        readySession(), () => gate.future);
+    adapter.controller.add(
+        _event(1, 'changed-input', cause: 'recordingPreparationInvalidated'));
+    await _flush();
+    gate.complete(const PreparedRecordingStartResult(
+        success: true, diagnosticCode: 'ok'));
+    expect((await started).success, isFalse);
+    expect(invalidations, 1);
+    expect(coordinator.intent, AudioRouteIntentV2.recordingReady);
+    expect(adapter.appliedGenerations, isEmpty,
+        reason: 'cleanup/recovery must not race activation');
+    await coordinator.dispose();
+    await adapter.controller.close();
+  });
+
+  test(
+      'explicit output edits release the prepared writer before changing input ownership',
+      () async {
+    final adapter = _FakeAdapter();
+    final releaseGate = Completer<void>();
+    var releases = 0;
+    final coordinator = AudioRouteCoordinatorV2(
+        adapter: adapter,
+        onRecordingReadyReleased: () {
+          releases++;
+          return releaseGate.future;
+        });
+    await coordinator.start();
+    await coordinator.transitionIntent(AudioRouteIntentV2.recordingReady);
+    final edit = coordinator.selectPlaybackOutput('Wired');
+    await _flush();
+    expect(releases, 1);
+    expect(adapter.appliedOutputNames, isEmpty);
+    releaseGate.complete();
+    expect((await edit).succeeded, isTrue);
+    expect(adapter.appliedIntents,
+        [AudioRouteIntentV2.recordingReady, AudioRouteIntentV2.playbackOnly]);
+    expect(adapter.appliedOutputNames, ['Wired']);
+    await coordinator.dispose();
+    await adapter.controller.close();
+  });
+
+  test(
+      'backgrounding refuses prepared activation without invoking native capture',
+      () async {
+    final adapter = _FakeAdapter();
+    final coordinator = AudioRouteCoordinatorV2(adapter: adapter);
+    await coordinator.start();
+    await coordinator.transitionIntent(AudioRouteIntentV2.recordingReady);
+    coordinator.setForeground(false);
+    var nativeCalls = 0;
+    expect(
+        (await coordinator.activatePreparedRecording(readySession(), () async {
+          nativeCalls++;
+          return const PreparedRecordingStartResult(
+              success: true, diagnosticCode: 'ok');
+        }))
+            .success,
+        isFalse);
+    expect(nativeCalls, 0);
+    await coordinator.dispose();
+    await adapter.controller.close();
+  });
+
   for (final missingEnd in [false, true]) {
     test(
         'PRO-167 twenty suspension cycles with ${missingEnd ? 'missing' : 'delivered'} interruption ends',

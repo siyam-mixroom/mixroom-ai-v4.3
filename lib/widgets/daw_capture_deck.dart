@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:mixroom/l10n/l10n.dart';
 
 class DawCaptureDeck extends StatelessWidget {
   const DawCaptureDeck({
@@ -9,6 +10,7 @@ class DawCaptureDeck extends StatelessWidget {
     required this.fullscreen,
     required this.busy,
     required this.recording,
+    this.starting = false,
     required this.playing,
     required this.recordingPeaks,
     required this.selectedRowName,
@@ -32,6 +34,7 @@ class DawCaptureDeck extends StatelessWidget {
   final bool fullscreen;
   final bool busy;
   final bool recording;
+  final bool starting;
   final bool playing;
   final List<double> recordingPeaks;
   final String selectedRowName;
@@ -75,6 +78,7 @@ class DawCaptureDeck extends StatelessWidget {
             children: <Widget>[
               _CaptureDeckHeader(
                 recording: recording,
+                starting: starting,
                 busy: busy,
                 fullscreen: fullscreen,
                 desktop: desktop,
@@ -102,6 +106,7 @@ class DawCaptureDeck extends StatelessWidget {
             flex: 7,
             child: _WaveformPane(
               recording: recording,
+              starting: starting,
               playing: playing,
               busy: busy,
               peaks: recordingPeaks,
@@ -118,6 +123,7 @@ class DawCaptureDeck extends StatelessWidget {
               child: _ActionColumn(
                 busy: busy,
                 recording: recording,
+                starting: starting,
                 canBounceSelection: canBounceSelection,
                 canFreezeRow: canFreezeRow,
                 canCleanUpRecording: canCleanUpRecording,
@@ -144,6 +150,7 @@ class DawCaptureDeck extends StatelessWidget {
           Expanded(
             child: _WaveformPane(
               recording: recording,
+              starting: starting,
               playing: playing,
               busy: busy,
               peaks: recordingPeaks,
@@ -156,6 +163,7 @@ class DawCaptureDeck extends StatelessWidget {
           _CompactActionGrid(
             busy: busy,
             recording: recording,
+            starting: starting,
             canBounceSelection: canBounceSelection,
             canFreezeRow: canFreezeRow,
             canCleanUpRecording: canCleanUpRecording,
@@ -176,6 +184,7 @@ class DawCaptureDeck extends StatelessWidget {
 class _CaptureDeckHeader extends StatelessWidget {
   const _CaptureDeckHeader({
     required this.recording,
+    this.starting = false,
     required this.busy,
     required this.fullscreen,
     required this.desktop,
@@ -184,6 +193,7 @@ class _CaptureDeckHeader extends StatelessWidget {
   });
 
   final bool recording;
+  final bool starting;
   final bool busy;
   final bool fullscreen;
   final bool desktop;
@@ -230,7 +240,7 @@ class _CaptureDeckHeader extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 10),
-          if (busy)
+          if (busy || starting)
             const SizedBox(
               width: 14,
               height: 14,
@@ -286,6 +296,7 @@ class _HeaderIconButton extends StatelessWidget {
 class _WaveformPane extends StatelessWidget {
   const _WaveformPane({
     required this.recording,
+    this.starting = false,
     required this.playing,
     required this.busy,
     required this.peaks,
@@ -295,6 +306,7 @@ class _WaveformPane extends StatelessWidget {
   });
 
   final bool recording;
+  final bool starting;
   final bool playing;
   final bool busy;
   final List<double> peaks;
@@ -332,7 +344,9 @@ class _WaveformPane extends StatelessWidget {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    recording
+                    starting
+                        ? L10n.translate(context, 'Preparing recording…')
+                        : recording
                         ? 'Recording input'
                         : busy
                         ? 'Rendering audio'
@@ -423,6 +437,7 @@ class _ActionColumn extends StatelessWidget {
   const _ActionColumn({
     required this.busy,
     required this.recording,
+    this.starting = false,
     required this.canBounceSelection,
     required this.canFreezeRow,
     required this.canCleanUpRecording,
@@ -437,6 +452,7 @@ class _ActionColumn extends StatelessWidget {
 
   final bool busy;
   final bool recording;
+  final bool starting;
   final bool canBounceSelection;
   final bool canFreezeRow;
   final bool canCleanUpRecording;
@@ -455,18 +471,26 @@ class _ActionColumn extends StatelessWidget {
       children: <Widget>[
         _DeckActionButton(
           key: const ValueKey('capture_deck_record_button'),
-          icon: recording ? Icons.stop : Icons.fiber_manual_record,
-          label: recording ? 'Stop Recording' : 'Record Input',
+          icon: starting
+              ? Icons.hourglass_top
+              : recording
+              ? Icons.stop
+              : Icons.fiber_manual_record,
+          label: starting
+              ? L10n.translate(context, 'Cancel recording start')
+              : recording
+              ? 'Stop Recording'
+              : 'Record Input',
           accent: recording ? const Color(0xFFFF6B5F) : const Color(0xFFFF4D4D),
           enabled: !busy,
-          onPressed: recording ? onStopRecording : onStartRecording,
+          onPressed: recording || starting ? onStopRecording : onStartRecording,
         ),
         const SizedBox(height: 10),
         _DeckActionButton(
           key: const ValueKey('capture_deck_capture_mix_button'),
           icon: Icons.waves,
           label: 'Capture DAW Output',
-          enabled: !busy && !recording,
+          enabled: !busy && !recording && !starting,
           onPressed: onCaptureMix,
         ),
         const SizedBox(height: 10),
@@ -474,7 +498,7 @@ class _ActionColumn extends StatelessWidget {
           key: const ValueKey('capture_deck_export_button'),
           icon: Icons.ios_share_rounded,
           label: 'Export Mix',
-          enabled: !busy && !recording,
+          enabled: !busy && !recording && !starting,
           onPressed: onOpenExport,
         ),
         const SizedBox(height: 10),
@@ -483,7 +507,7 @@ class _ActionColumn extends StatelessWidget {
           icon: Icons.auto_fix_high,
           label: 'Clean Up Recording',
           accent: const Color(0xFF6ED3A6),
-          enabled: !busy && !recording && canCleanUpRecording,
+          enabled: !busy && !recording && !starting && canCleanUpRecording,
           onPressed: onCleanUpRecording,
         ),
         const SizedBox(height: 10),
@@ -491,7 +515,7 @@ class _ActionColumn extends StatelessWidget {
           key: const ValueKey('capture_deck_bounce_button'),
           icon: Icons.call_merge,
           label: 'Bounce Selected Clips',
-          enabled: !busy && !recording && canBounceSelection,
+          enabled: !busy && !recording && !starting && canBounceSelection,
           onPressed: onBounceSelection,
         ),
         const SizedBox(height: 10),
@@ -499,7 +523,7 @@ class _ActionColumn extends StatelessWidget {
           key: const ValueKey('capture_deck_freeze_button'),
           icon: Icons.ac_unit,
           label: 'Freeze Selected Track',
-          enabled: !busy && !recording && canFreezeRow,
+          enabled: !busy && !recording && !starting && canFreezeRow,
           onPressed: onFreezeRow,
         ),
       ],
@@ -511,6 +535,7 @@ class _CompactActionGrid extends StatelessWidget {
   const _CompactActionGrid({
     required this.busy,
     required this.recording,
+    this.starting = false,
     required this.canBounceSelection,
     required this.canFreezeRow,
     required this.canCleanUpRecording,
@@ -525,6 +550,7 @@ class _CompactActionGrid extends StatelessWidget {
 
   final bool busy;
   final bool recording;
+  final bool starting;
   final bool canBounceSelection;
   final bool canFreezeRow;
   final bool canCleanUpRecording;
@@ -544,24 +570,32 @@ class _CompactActionGrid extends StatelessWidget {
       children: <Widget>[
         _DeckMiniButton(
           key: const ValueKey('capture_deck_record_button'),
-          icon: recording ? Icons.stop : Icons.fiber_manual_record,
-          label: recording ? 'Stop' : 'Record',
+          icon: starting
+              ? Icons.hourglass_top
+              : recording
+              ? Icons.stop
+              : Icons.fiber_manual_record,
+          label: starting
+              ? L10n.translate(context, 'Cancel recording start')
+              : recording
+              ? 'Stop'
+              : 'Record',
           accent: const Color(0xFFFF4D4D),
           enabled: !busy,
-          onPressed: recording ? onStopRecording : onStartRecording,
+          onPressed: recording || starting ? onStopRecording : onStartRecording,
         ),
         _DeckMiniButton(
           key: const ValueKey('capture_deck_capture_mix_button'),
           icon: Icons.waves,
           label: 'Output',
-          enabled: !busy && !recording,
+          enabled: !busy && !recording && !starting,
           onPressed: onCaptureMix,
         ),
         _DeckMiniButton(
           key: const ValueKey('capture_deck_export_button'),
           icon: Icons.ios_share_rounded,
           label: 'Export',
-          enabled: !busy && !recording,
+          enabled: !busy && !recording && !starting,
           onPressed: onOpenExport,
         ),
         _DeckMiniButton(
@@ -569,21 +603,21 @@ class _CompactActionGrid extends StatelessWidget {
           icon: Icons.auto_fix_high,
           label: 'Clean',
           accent: const Color(0xFF6ED3A6),
-          enabled: !busy && !recording && canCleanUpRecording,
+          enabled: !busy && !recording && !starting && canCleanUpRecording,
           onPressed: onCleanUpRecording,
         ),
         _DeckMiniButton(
           key: const ValueKey('capture_deck_bounce_button'),
           icon: Icons.call_merge,
           label: 'Bounce',
-          enabled: !busy && !recording && canBounceSelection,
+          enabled: !busy && !recording && !starting && canBounceSelection,
           onPressed: onBounceSelection,
         ),
         _DeckMiniButton(
           key: const ValueKey('capture_deck_freeze_button'),
           icon: Icons.ac_unit,
           label: 'Freeze Track',
-          enabled: !busy && !recording && canFreezeRow,
+          enabled: !busy && !recording && !starting && canFreezeRow,
           onPressed: onFreezeRow,
         ),
       ],

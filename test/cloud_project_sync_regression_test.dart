@@ -13,6 +13,7 @@ import 'package:mixroom/helpers/cloud_project_asset_fingerprint.dart';
 import 'package:mixroom/helpers/cloud_project_asset_index.dart';
 import 'package:mixroom/helpers/cloud_project_audio_encoding.dart';
 import 'package:mixroom/helpers/cloud_project_service.dart';
+import 'package:mixroom/helpers/cloud_project_operations.dart';
 import 'package:mixroom/helpers/cloud_sync_preferences.dart';
 import 'package:mixroom/helpers/cognito_auth_client.dart';
 import 'package:mixroom/helpers/project_compatibility_service.dart';
@@ -24,6 +25,7 @@ import 'package:mixroom/models/entitlement_models.dart';
 import 'package:mixroom/models/auth_user_profile.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
+import 'package:path/path.dart' as p;
 
 import 'support/cloud_bundle_fixture.dart';
 
@@ -113,6 +115,58 @@ void main() {
       (await ProjectManager.readProjectJson(project))['cloudWorkspaceId'],
       'studio',
     );
+  });
+
+  test('library uploads recover a missing Academy destination from the cloud record', () async {
+    service.workspace = 'academy';
+    await File('${project.path}/audio/take.flac').writeAsBytes([5, 6, 7, 8]);
+    await sync();
+    expect(service.uploadWorkspace, 'academy');
+    expect(service.uploadOrganization, 'org-studio');
+    expect((await ProjectManager.readProjectJson(project))['cloudWorkspaceId'], 'academy');
+  });
+
+  test('an incomplete cloud listing preserves the saved Academy destination', () async {
+    final listing = service.cloud;
+    final source = await ProjectManager.readProjectJson(project);
+    source['cloudWorkspaceId'] = 'academy';
+    source['cloudOrganizationId'] = 'org-academy';
+    await ProjectManager.writeProjectJson(project, source);
+    await File('${project.path}/audio/take.flac').writeAsBytes([5, 6, 7, 8]);
+    service.workspace = 'academy';
+    await syncLibraryProject(auth: auth, service: service, local: await local(), cloud: listing);
+    expect(service.uploadWorkspace, 'academy');
+    expect(service.uploadOrganization, 'org-academy');
+  });
+
+  test('library save reads the revision after a queued editor publication completes', () async {
+    final stale = await local();
+    final release = await CloudProjectOperations.acquire('legacy-publication', p.normalize(project.absolute.path));
+    addTearDown(release);
+    final pending = syncLibraryProject(auth: auth, service: service, local: stale, cloud: service.cloud);
+    final source = await ProjectManager.readProjectJson(project);
+    source['cloudDocumentRevision'] = 2;
+    await ProjectManager.writeProjectJson(project, source);
+    service.revision = 2;
+    release();
+    await pending;
+    expect(service.uploads, 0);
+    expect((await ProjectManager.readProjectJson(project))['cloudDocumentRevision'], 2);
+  });
+
+  test('a queued unlinked editor snapshot preserves its Academy destination', () async {
+    final directory = await ProjectManager.createNewProjectDir(name: 'Academy draft',
+      cloudWorkspaceId: 'academy', cloudOrganizationId: 'org-academy');
+    final snapshot = await ProjectManager.readProjectJson(directory);
+    snapshot.remove('cloudWorkspaceId');
+    snapshot.remove('cloudOrganizationId');
+    snapshot['tempoBpm'] = 135;
+    await JsonAudioProjectPersistence().saveProjectState(projectDir: directory,
+      projectState: snapshot, mode: AudioProjectSaveMode.autosave);
+    final saved = await ProjectManager.readProjectJson(directory);
+    expect(saved['cloudWorkspaceId'], 'academy');
+    expect(saved['cloudOrganizationId'], 'org-academy');
+    expect(saved['tempoBpm'], 135);
   });
 
   test('new workspace destination is persisted before the project can be published', () async {
@@ -207,6 +261,39 @@ void main() {
       ),
       false,
     );
+  });
+
+  test('a completed cloud save stays quiet after local opening metadata changes', () async {
+    final initial = await ProjectManager.readProjectJson(project);
+    initial['ui'] = {'horizontalScrollOffset': 0, 'selectedRow': 0};
+    await ProjectManager.writeProjectJson(project, initial);
+    await File('${project.path}/audio/take.flac').writeAsBytes([5, 6, 7, 8]);
+    await sync();
+    expect(service.uploads, 1);
+    final saved = await ProjectManager.readProjectJson(project);
+    final revision = saved['cloudDocumentRevision'];
+    saved['lastOpenedAt'] = DateTime.now().millisecondsSinceEpoch;
+    saved['ui'] = {'horizontalScrollOffset': 240, 'selectedRow': 1};
+    saved['assistantChat'] = [];
+    saved['undoHistory'] = [];
+    await JsonAudioProjectPersistence().saveProjectState(
+      projectDir: project,
+      projectState: saved,
+      mode: AudioProjectSaveMode.autosave,
+    );
+    final activity = <Set<String>>[];
+    void observe() => activity.add(Set.of(ProjectManager.cloudProjectSyncInFlight.value));
+    ProjectManager.cloudProjectSyncInFlight.addListener(observe);
+    addTearDown(() => ProjectManager.cloudProjectSyncInFlight.removeListener(observe));
+    // Re-read the persisted library, as startup does, rather than reusing metadata.
+    for (var launch = 0; launch < 2; launch++) {
+      expect(await hasUnsyncedDeviceChanges(await local(), 'account',
+        verifyAssetContents: false), false);
+      await sync();
+    }
+    expect(service.uploads, 1);
+    expect(activity, isEmpty);
+    expect((await ProjectManager.readProjectJson(project))['cloudDocumentRevision'], revision);
   });
 
   test('audio-only same-name changes upload once; unchanged library does no upload', () async {
@@ -729,6 +816,11 @@ class _Service extends CloudProjectService {
   bool writable = true;
   List<int>? shippedAudio;
   Future<void> Function()? duringUpload;
+  @override
+  Future<CloudProjectAccessSnapshot> listProjects({required AuthService auth}) async =>
+      CloudProjectAccessSnapshot(cloudProjects: [cloud],
+        summary: CollaborationAccessSummary.fromJson({}), configurable: true,
+        storage: CloudProjectStorageSummary.fromJson({}));
   CloudProjectAccessItem get cloud => CloudProjectAccessItem.fromJson({
     'project_id': 'cloud',
     'user_id': owner,

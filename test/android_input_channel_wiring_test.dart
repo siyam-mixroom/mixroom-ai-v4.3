@@ -57,7 +57,8 @@ void main() {
       '  void _refreshAudioEditorView(',
     );
     expect(refresh, contains('_audioRoutingSheetStateSetter'));
-    expect(editor, contains('_audioRoutingSheetStateSetter = setSheetState;'));
+    expect(editor, contains('_audioRoutingSheetStateSetter = (updater)'));
+    expect(editor, contains('if (sheetContext.mounted) setSheetState(updater)'));
     expect(editor, contains('_audioRoutingSheetStateSetter = null;'));
   });
   test(

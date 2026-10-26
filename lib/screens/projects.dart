@@ -491,6 +491,7 @@ class ProjectsScreenState extends State<ProjectsScreen> {
   List<ProjectMeta> _unassignedProjects = [];
   Timer? _libraryRetryTimer;
   bool _librarySyncRunning = false;
+  bool _localLibraryLoaded = false;
   Timer? _librarySyncCooldown;
   Timer? _projectChangeRefreshTimer;
   bool _projectChangeRefreshPending = false;
@@ -660,6 +661,7 @@ class ProjectsScreenState extends State<ProjectsScreen> {
     _invitationAttempts.clear();
     _removalAttempts.clear();
     _projects = [];
+    _localLibraryLoaded = false;
     _projectRowOrder.clear();
     _cachedProjects = null;
     _cachedBundledDemoProjects = null;
@@ -758,6 +760,8 @@ class ProjectsScreenState extends State<ProjectsScreen> {
         (!widget.isActive && !retryOnly) ||
         !ProjectManager.accountLibraryEnabled ||
         widget.demoOnly ||
+        !_localLibraryLoaded ||
+        _projects.isEmpty ||
         _librarySyncRunning ||
         (_librarySyncCooldown?.isActive ?? false) ||
         !_libraryPreferencesLoaded ||
@@ -774,7 +778,8 @@ class ProjectsScreenState extends State<ProjectsScreen> {
     final generation = auth.sessionGeneration;
     if (retryOnly &&
         !_projects.any((project) =>
-            _librarySyncErrors[project.dir.path] == 'Sync failed · Retry' &&
+            _librarySyncErrors.containsKey(project.dir.path) &&
+            _librarySyncErrors[project.dir.path] != 'Choose a version' &&
             _librarySyncCanResume(project))) {
       return;
     }
@@ -787,7 +792,8 @@ class ProjectsScreenState extends State<ProjectsScreen> {
             ModalRoute.of(context)?.isCurrent != true)
           return;
         if (retryOnly &&
-            _librarySyncErrors[project.dir.path] != 'Sync failed · Retry') {
+            (!_librarySyncErrors.containsKey(project.dir.path) ||
+                _librarySyncErrors[project.dir.path] == 'Choose a version')) {
           continue;
         }
         if (!_librarySyncCanResume(project) ||
@@ -797,14 +803,16 @@ class ProjectsScreenState extends State<ProjectsScreen> {
             _localCloudSyncInFlight(project, _cloudProjectForLocal(project)))
           continue;
         try {
-          if (!_librarySyncErrors.containsKey(project.dir.path) &&
-              !await hasUnsyncedDeviceChanges(project, auth.signedInUser!.userId,
-                  verifyAssetContents: false))
+          if (!await hasUnsyncedDeviceChanges(project, auth.signedInUser!.userId,
+                  verifyAssetContents: false)) {
+            _librarySyncErrors.remove(project.dir.path);
+            _librarySyncPauses.remove(project.dir.path);
             continue;
+          }
           await _syncSavedProject(project);
         } catch (_) {
           if (mounted && auth.sessionGeneration == generation) {
-            setState(() => _librarySyncErrors[project.dir.path] = 'Sync failed · Retry');
+            setState(() => _librarySyncErrors[project.dir.path] = cloudSavePendingLabel);
           }
         }
       }
@@ -1496,6 +1504,22 @@ class ProjectsScreenState extends State<ProjectsScreen> {
       if (!mounted || displayAuth.sessionGeneration != displayGeneration ||
           (displayAuth.signedInUser?.userId ?? '') != displayAccount) return;
       _projects = projects;
+      _localLibraryLoaded = true;
+      // A save can succeed in the editor after a library attempt was deferred.
+      // Persisted clean baselines retire the old card message immediately.
+      for (final project in projects) {
+        if (!_librarySyncErrors.containsKey(project.dir.path) ||
+            _librarySyncErrors[project.dir.path] == 'Choose a version') continue;
+        try {
+          final dirty = await hasUnsyncedDeviceChanges(project, displayAccount,
+              verifyAssetContents: false);
+          if (!mounted || displayAuth.sessionGeneration != displayGeneration) return;
+          if (!dirty) {
+            _librarySyncErrors.remove(project.dir.path);
+            _librarySyncPauses.remove(project.dir.path);
+          }
+        } catch (_) { /* A failed check cannot clear a pending save. */ }
+      }
       final unassigned = ProjectManager.accountLibraryEnabled
           ? await ProjectManager.listProjects(includeUnassigned: true) : <ProjectMeta>[];
       if (!mounted || displayAuth.sessionGeneration != displayGeneration) return;
@@ -1764,7 +1788,11 @@ class ProjectsScreenState extends State<ProjectsScreen> {
           recoveryAccount == null || recoveryAccount.isEmpty ||
           (source['libraryAccountId'] ?? source['cloudAccountId']) != recoveryAccount) return;
     }
-    if(recoveryAuth.isSignedIn && await OwnerCloudPublication.hasCreationIntentFor(dir)) {
+    final meta = _projectMetaForDirectory(dir);
+    final savingLocal = meta != null && _localCloudSaveInFlight(meta);
+    // Uploads publish a snapshot. Opening the local working copy must not wait
+    // for their network work or try to recover their active publication intent.
+    if(!savingLocal && recoveryAuth.isSignedIn && await OwnerCloudPublication.hasCreationIntentFor(dir)) {
       if(!mounted || recoveryAuth.sessionGeneration!=recoveryGeneration || recoveryAuth.signedInUser?.userId!=recoveryAccount) return;
       final json=await ProjectManager.readProjectJson(dir);
       final projectId=personalCloudProjectId(recoveryAccount!,'${json['projectId']}');
@@ -1793,12 +1821,11 @@ class ProjectsScreenState extends State<ProjectsScreen> {
       debugPrint('Interrupted update recovery failed: $error');
     }
     if(!mounted || recoveryAuth.sessionGeneration!=recoveryGeneration || recoveryAuth.signedInUser?.userId!=recoveryAccount) return;
-    if (!checkCloud || initialAction != null) {
+    if (!checkCloud || initialAction != null || savingLocal) {
       await _pushEditor(dir, initialAction: initialAction);
       return;
     }
 
-    final meta = _projectMetaForDirectory(dir);
     final linkedCloudProjectId = (meta?.cloudProjectId ?? '').trim();
     var signedIn = false;
     try {
@@ -2063,6 +2090,10 @@ class ProjectsScreenState extends State<ProjectsScreen> {
   }) async {
     if (SharedCloudCachePaths.isManaged(meta.dir)) {
       await _openCachedRecipient(meta.dir);
+      return;
+    }
+    if (_localCloudSaveInFlight(meta, cloud)) {
+      await _openProject(meta.dir, checkCloud: false);
       return;
     }
     if ((meta.cloudGroupId ?? '').isNotEmpty &&
@@ -2376,6 +2407,15 @@ class ProjectsScreenState extends State<ProjectsScreen> {
     Future<void> Function()? beforeNavigation,
   }) async {
     if (ProjectManager.cloudProjectSyncInFlight.value.contains(cloud.projectId)) {
+      final ownerLocal = local ?? _localProjectForCloud(cloud);
+      if (allowLocalFallback && !replaceDraft &&
+          cloud.ownerUserId == _signedInUserId && ownerLocal != null &&
+          !SharedCloudCachePaths.isManaged(ownerLocal.dir)) {
+        if (beforeNavigation != null) await beforeNavigation();
+        if (!mounted) return;
+        await _openProject(ownerLocal.dir, initialAction: initialAction, checkCloud: false);
+        return;
+      }
       const message = 'A cloud save is finishing. Your device draft is kept. Try again when it completes.';
       if (rethrowErrors) throw const CloudDownloadException('OPENING_BUSY', message);
       _showLibrarySnackBar(context, message, tone: AppPopupTone.warning);
@@ -3400,7 +3440,9 @@ class ProjectsScreenState extends State<ProjectsScreen> {
     final failure = _librarySyncErrors[meta.dir.path];
     if (failure != null) {
       return _LocalCloudStatusPresentation(statusLabel: failure,
-          icon: failure == 'Choose a version' ? Icons.compare_arrows_rounded : Icons.cloud_off_rounded, color: const Color(0xFFFFC56E));
+          icon: failure == 'Choose a version' ? Icons.compare_arrows_rounded
+              : failure == cloudSavePendingLabel ? Icons.cloud_queue_rounded : Icons.cloud_off_rounded,
+          color: failure == cloudSavePendingLabel ? Colors.white70 : const Color(0xFFFFC56E));
     }
     final freshness = resolveProjectCloudFreshness(
       project: meta,
@@ -3499,6 +3541,16 @@ class ProjectsScreenState extends State<ProjectsScreen> {
       if (projectWorkspaceId == cloudWorkspaceId) return resolvedName;
     }
     return desiredName;
+  }
+
+  bool _localCloudSaveInFlight(ProjectMeta local, [CloudProjectAccessItem? cloud]) {
+    if (SharedCloudCachePaths.isManaged(local.dir)) return false;
+    final saving = ProjectManager.cloudProjectSyncInFlight.value;
+    return saving.contains(local.projectId) ||
+        saving.contains(local.cloudProjectId) ||
+        (_signedInUserId.isNotEmpty &&
+            saving.contains(personalCloudProjectId(_signedInUserId, local.projectId))) ||
+        (cloud != null && saving.contains(cloud.projectId));
   }
 
   bool _localCloudSyncInFlight(
@@ -5737,7 +5789,7 @@ class ProjectsScreenState extends State<ProjectsScreen> {
           (Icons.drive_file_rename_outline_rounded, 'Rename', () => _renameProject(project, cloud: cloud)),
         if (_cloudProjectsFeatureEnabled && _projectNeedsCloudReview(project))
           (Icons.compare_arrows_rounded, 'Choose a version', () => _reviewProjectCloudChanges(project))
-        else if (_cloudProjectsFeatureEnabled && _librarySyncErrors[project.dir.path] == 'Sync failed · Retry')
+        else if (_cloudProjectsFeatureEnabled && _librarySyncErrors[project.dir.path] == cloudSavePendingLabel)
           (Icons.refresh_rounded, 'Retry', () => _syncSavedProject(project)),
         ..._projectFileActions(project),
         if (cloud == null || _canDeleteCloudProject(cloud))
@@ -6422,7 +6474,14 @@ class ProjectsScreenState extends State<ProjectsScreen> {
         setState(() => _librarySyncErrors.remove(project.dir.path));
       }
     } catch (error) {
-      debugPrint('Library cloud save failed: $error');
+      if (!mounted || auth.sessionGeneration != generation) return;
+      if (!cloudSaveInterruptedByLocalChanges(error)) {
+        final workspaceId = _workspaceIdForLocalCloudProject(project,
+            cloud: _cloudProjectForLocal(project));
+        debugPrint('Library cloud save failed: $error '
+            '[project: ${project.name}; cloud: ${project.cloudProjectId ?? 'new'}; '
+            'workspace: ${workspaceId.isEmpty ? 'Personal' : workspaceId}]');
+      }
       if (mounted && auth.sessionGeneration == generation) {
         if (cloudAutoSyncFailureIsPermanent(error)) {
           _librarySyncPauses[project.dir.path] = _librarySyncEnvironment(project, error);
@@ -6430,7 +6489,7 @@ class ProjectsScreenState extends State<ProjectsScreen> {
         // A failed save has no new cloud revision to wait for before Retry.
         _settlingCloudProjectSyncs.remove(project.cloudProjectId ?? project.projectId);
         setState(() => _librarySyncErrors[project.dir.path] =
-            _isCloudRevisionConflict(error) ? 'Choose a version' : 'Sync failed · Retry');
+            _isCloudRevisionConflict(error) ? 'Choose a version' : cloudLibrarySaveFailureLabel(error));
       }
     }
   }
@@ -6451,13 +6510,19 @@ class ProjectsScreenState extends State<ProjectsScreen> {
     if (_projectNeedsCloudReview(project)) {
       return () => unawaited(_reviewProjectCloudChanges(project));
     }
-    if (_librarySyncErrors[project.dir.path] == 'Sync failed · Retry') {
+    if (_librarySyncErrors[project.dir.path] == cloudSavePendingLabel) {
       return () => unawaited(_syncSavedProject(project));
     }
     return null;
   }
 
   Future<void> _openCloudProject(CloudProjectAccessItem cloud) async {
+    final local = _localProjectForCloud(cloud);
+    if (cloud.ownerUserId == _signedInUserId && local != null &&
+        _localCloudSaveInFlight(local, cloud)) {
+      await _openProject(local.dir, checkCloud: false);
+      return;
+    }
     if (cloud.isGrouped && cloud.ownerUserId != _signedInUserId) {
       if (!_cloudProjectService.authenticatedDownloadsEnabled || !_cloudProjectService.viewerDownloadsEnabled) {
         _showLibrarySnackBar(context, 'Viewer downloads are disabled.', tone: AppPopupTone.warning);
@@ -6490,7 +6555,6 @@ class ProjectsScreenState extends State<ProjectsScreen> {
       );
       return;
     }
-    final local = _localProjectForCloud(cloud);
     if (local != null) {
       await _applyLocalOpenAction(meta: local, cloud: cloud);
       return;
@@ -8856,6 +8920,11 @@ class ProjectsScreenState extends State<ProjectsScreen> {
                                         final inFlight = _cloudProjectIsBusy(
                                           cloud,
                                         );
+                                        final canOpen = !inFlight ||
+                                            (cloud.ownerUserId == _signedInUserId &&
+                                                local != null &&
+                                                _localCloudSaveInFlight(local, cloud) &&
+                                                !_cloudProjectsInFlight.contains(cloud.projectId));
                                         final localCloudStatus = local == null
                                             ? null
                                             : _localCloudStatus(
@@ -8934,7 +9003,7 @@ class ProjectsScreenState extends State<ProjectsScreen> {
                                           selected: _selectionMode
                                               ? selected
                                               : null,
-                                          enabled: _selectionMode || !inFlight,
+                                          enabled: _selectionMode || canOpen,
                                           label:
                                               L10n.translateWithParams(context, "Open cloud project {name}, {metadataSummary}", {"name": (cloud.name).toString(), "metadataSummary": (metadataSummary).toString()}),
                                           child: ExcludeSemantics(
@@ -8951,7 +9020,7 @@ class ProjectsScreenState extends State<ProjectsScreen> {
                                                       cloud,
                                                     ),
                                                 onTap:
-                                                    inFlight && !_selectionMode
+                                                    !canOpen && !_selectionMode
                                                     ? null
                                                     : () {
                                                         if (_selectionMode) {

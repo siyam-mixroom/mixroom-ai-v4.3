@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'audio_route_v2.dart';
+import 'prepared_recording_session.dart';
 
 abstract interface class AudioRouteAdapterV2 {
   Stream<AudioRouteChangeEventV2> get events;
@@ -40,9 +41,11 @@ class AudioRouteCoordinatorV2 {
     this.onTransition,
     this.onIntentInvalidated,
     this.onRecoveryAttempt,
+    this.onRecordingReadyReleased,
   }) : _adapter = adapter;
 
   final AudioRouteAdapterV2 _adapter;
+  final Future<void> Function()? onRecordingReadyReleased;
   final Duration settlingDelay;
   final Duration inputSelectionRecoveryDeadline;
   final bool allowRecoveryGenerationSupersession;
@@ -84,6 +87,61 @@ class AudioRouteCoordinatorV2 {
   _PlaybackRecoveryWaiter? _inputSelectionRecoveryWaiter;
 
   AudioRouteIntentV2 get intent => _intent;
+
+  bool get isIdlePlaybackCompatible =>
+      _intent == AudioRouteIntentV2.playbackOnly ||
+      _intent == AudioRouteIntentV2.recordingReady;
+
+  Future<bool> _leaveRecordingReady() async {
+    if (_intent != AudioRouteIntentV2.recordingReady) return true;
+    await onRecordingReadyReleased?.call();
+    return (await transitionIntent(AudioRouteIntentV2.playbackOnly)).succeeded;
+  }
+
+  /// Activation uses this same serialized owner, but native validates the
+  /// prepared token and commits capture/transport without another route scan.
+  Future<PreparedRecordingStartResult> activatePreparedRecording(
+      PreparedRecordingSession session,
+      Future<PreparedRecordingStartResult> Function() activate) async {
+    if (_disposed ||
+        !_started ||
+        _shutdownCancellation ||
+        !_foreground ||
+        !_mediaServicesAvailable ||
+        _interruptionActive ||
+        _pending != null ||
+        _applyInFlight ||
+        _intentTransitionInFlight ||
+        session.generation != _latestGeneration ||
+        (_intent != AudioRouteIntentV2.recordingReady &&
+            _intent != AudioRouteIntentV2.monitoring)) {
+      return PreparedRecordingStartResult.failed;
+    }
+    final episode = _invalidationEpisode;
+    final completion = Completer<void>();
+    _intentTransitionCompletion = completion;
+    _intentTransitionInFlight = true;
+    _transitioningIntent = AudioRouteIntentV2.recording;
+    try {
+      final result = await activate();
+      if (_disposed ||
+          _shutdownCancellation ||
+          !_foreground ||
+          session.generation != _latestGeneration ||
+          episode != _invalidationEpisode) {
+        return PreparedRecordingStartResult.failed;
+      }
+      if (result.success) _intent = AudioRouteIntentV2.recording;
+      return result;
+    } finally {
+      _transitioningIntent = null;
+      _intentTransitionInFlight = false;
+      completion.complete();
+      if (identical(_intentTransitionCompletion, completion))
+        _intentTransitionCompletion = null;
+      _schedulePendingDrain();
+    }
+  }
 
   bool get recoveryInProgress => _invalidationRecovery != null;
 
@@ -227,6 +285,32 @@ class AudioRouteCoordinatorV2 {
       // Retain the newest generation and route identity for the eventual
       // recovery, but never apply a route while the session is interrupted.
       _lastFingerprint = event.fingerprint;
+      return;
+    }
+
+    // macOS can revoke its independent idle input while the verified output
+    // continues. Accept that native cleanup only with output-only proof and
+    // no activation or route transition in flight.
+    if (event.cause == 'recordingReadinessInvalidated' &&
+        _intent == AudioRouteIntentV2.recordingReady &&
+        !_intentTransitionInFlight &&
+        !_applyInFlight &&
+        !event.requiresReconfiguration &&
+        event.snapshot.captureConsistency ==
+            AudioRouteCaptureConsistencyV2.stable &&
+        event.snapshot.intent == AudioRouteIntentV2.playbackOnly &&
+        event.snapshot.juce.deviceOpen == true &&
+        event.snapshot.juce.audioCallbackAttached == true &&
+        event.snapshot.juce.activeInputChannels == 0 &&
+        (event.snapshot.juce.activeOutputChannels ?? 0) > 0) {
+      _beginInvalidationEpisode();
+      _lastFingerprint = event.fingerprint;
+      _pending = null;
+      _settlingTimer?.cancel();
+      _settlingTimer = null;
+      _intent = AudioRouteIntentV2.playbackOnly;
+      _setState(AudioRouteCoordinatorStateV2.stable);
+      onIntentInvalidated?.call(event);
       return;
     }
 
@@ -375,7 +459,8 @@ class AudioRouteCoordinatorV2 {
         return _localFailure(intent, 'coordinator_disposed');
       }
       final restoredPlaybackAfterRecordingPreparation =
-          intent == AudioRouteIntentV2.preparingRecording &&
+          (intent == AudioRouteIntentV2.preparingRecording ||
+                  intent == AudioRouteIntentV2.recordingReady) &&
               result.snapshot.intent == AudioRouteIntentV2.playbackOnly &&
               result.snapshot.juce.deviceOpen == true &&
               result.snapshot.juce.activeInputChannels == 0 &&
@@ -429,6 +514,8 @@ class AudioRouteCoordinatorV2 {
   Future<AudioRouteTransitionResultV2> selectPlaybackOutput(
     String outputDeviceName,
   ) async {
+    if (!await _leaveRecordingReady())
+      return _localFailure(AudioRouteIntentV2.playbackOnly, 'route_unstable');
     final selection = outputDeviceName.trim();
     if (_disposed || !_started || _shutdownCancellation) {
       return _localFailure(
@@ -503,6 +590,8 @@ class AudioRouteCoordinatorV2 {
     String? inputDeviceUID,
     bool retryAfterPlaybackRecovery = false,
   }) async {
+    if (!await _leaveRecordingReady())
+      return _localFailure(AudioRouteIntentV2.playbackOnly, 'route_unstable');
     if (_disposed || !_started || _shutdownCancellation) {
       return _localFailure(
         AudioRouteIntentV2.playbackOnly,
@@ -639,6 +728,8 @@ class AudioRouteCoordinatorV2 {
     required int preferredSampleRateHz,
     required int preferredBufferFrames,
   }) async {
+    if (!await _leaveRecordingReady())
+      return _localFailure(AudioRouteIntentV2.playbackOnly, 'route_unstable');
     if (_disposed || !_started || _shutdownCancellation) {
       return _localFailure(
         AudioRouteIntentV2.playbackOnly,
@@ -707,7 +798,8 @@ class AudioRouteCoordinatorV2 {
     String trigger = 'nativeEvent',
   }) async {
     if (_disposed || !_started || _shutdownCancellation) {
-      return _localFailure(AudioRouteIntentV2.playbackOnly, 'coordinator_disposed');
+      return _localFailure(
+          AudioRouteIntentV2.playbackOnly, 'coordinator_disposed');
     }
     final existing = _invalidationRecovery;
     if (existing != null) return existing;

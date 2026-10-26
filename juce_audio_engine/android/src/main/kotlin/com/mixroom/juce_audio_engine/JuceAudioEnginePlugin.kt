@@ -36,6 +36,7 @@ class JuceAudioEnginePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
   private enum class AudioRouteIntentV2 {
     PLAYBACK_ONLY,
     MONITORING,
+    RECORDING_READY,
     PREPARING_RECORDING,
     RECORDING,
   }
@@ -2741,6 +2742,98 @@ class JuceAudioEnginePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
     return IntentOutcomeV2(if (code == "ok") "success" else "failure", code)
   }
 
+  private fun isNonBluetoothRecordingRoute(): Boolean {
+    val allowed = setOf(AndroidRouteKindV2.BUILT_IN, AndroidRouteKindV2.WIRED, AndroidRouteKindV2.EXTERNAL)
+    val output = resolveActualOutputV2() ?: return false
+    val input = recordingOperationV2?.verifiedInput
+    return output.kind in allowed && (input == null || input.kind in allowed)
+  }
+
+  private fun prepareRecordingReadyV2(generation: Long, start: Int, count: Int): IntentOutcomeV2 {
+    if (!isNonBluetoothRecordingRoute()) return IntentOutcomeV2("failure", "recording_route_unsupported")
+    val operation = recordingOperationV2
+    if (operation != null && audioRouteIntentV2 in setOf(AudioRouteIntentV2.RECORDING_READY, AudioRouteIntentV2.RECORDING)) {
+      if (!isCaptureOperationCurrentV2(operation) || JuceBridge.isRecordingJNI() ||
+        start != operation.recordingChannelStart || count != operation.recordingChannelCount ||
+        generation != operation.generation) return IntentOutcomeV2("failure", "stale_generation")
+      val code = validatePreparedRecordingV2(operation)
+      if (code != "ok") return IntentOutcomeV2("failure", code)
+      audioRouteIntentV2 = AudioRouteIntentV2.RECORDING_READY
+      JuceBridge.retainPreparedInputJNI(generation, recordingOperationV2?.verifiedInput?.id ?: 0, recordingOperationV2?.verifiedOutput?.id ?: 0)
+      return IntentOutcomeV2("success", "ok")
+    }
+    val outcome = prepareSystemSelectedRecordingV2(generation, IntentOperationModeV2.SYSTEM_SELECTED_RECORDING, start, count)
+    if (outcome.status == "success" && isNonBluetoothRecordingRoute()) {
+      audioRouteIntentV2 = AudioRouteIntentV2.RECORDING_READY
+      JuceBridge.retainPreparedInputJNI(generation, recordingOperationV2?.verifiedInput?.id ?: 0, recordingOperationV2?.verifiedOutput?.id ?: 0)
+      return outcome
+    }
+    if (outcome.status == "success") {
+      recordingOperationV2?.let { cleanupRecordingOperationV2(it, AndroidRecordingCleanupDispositionV2.RESTORE_EXACT) }
+      return IntentOutcomeV2("failure", "recording_route_unsupported")
+    }
+    return outcome
+  }
+
+  private fun handlePreparedRecordingCall(method: String, args: Map<String, Any?>, result: MethodChannel.Result) {
+    val busy = lifecycleTransitionInProgressV2
+    if (lifecycleDisposedV2 || (busy &&
+        (method == "prepareRecordingSession" || method == "activatePreparedRecording"))) {
+      result.success(mapOf("success" to false, "diagnosticCode" to "route_unstable"))
+      return
+    }
+    // A matching-token release must still reach the serialized owner while a
+    // route mutation is running. Dropping it can strand an unused WAV writer.
+    if (!busy) lifecycleTransitionInProgressV2 = true
+    audioLifecycleExecutorV2.execute {
+      val operation = recordingOperationV2
+      val response: Any? = try {
+        when (method) {
+          "prepareRecordingSession" -> {
+            if (operation == null || !isCaptureOperationCurrentV2(operation) || !isNonBluetoothRecordingRoute() ||
+              args.longValue("generation") != operation.generation ||
+              args.intValue("channelStart") != operation.recordingChannelStart ||
+              args.intValue("channelCount") != operation.recordingChannelCount ||
+              validatePreparedRecordingV2(operation) != "ok") emptyMap<String, Any>()
+            else {
+              if (operation.purpose == InputLifecyclePurposeV2.MONITORING) JuceBridge.retainPreparedInputJNI(operation.generation, operation.verifiedInput?.id ?: 0, operation.verifiedOutput?.id ?: 0)
+              if (JuceBridge.prepareRecordingSessionJNI(args.stringValue("path"), operation.recordingChannelStart, operation.recordingChannelCount)) {
+                val sealed = JuceBridge.sealPreparedRecordingJNI(operation.generation)
+                if (!sealed.boolValue("success") || !isCaptureOperationCurrentV2(operation)) {
+                  JuceBridge.discardRecordingForMonitoringV2JNI()
+                  emptyMap<String, Any>()
+                } else sealed
+              } else mapOf("success" to false, "diagnosticCode" to "writer_prepare_failed")
+            }
+          }
+          "activatePreparedRecording" -> {
+            val permitted = applicationContext.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            val success = permitted && operation != null && isCaptureOperationCurrentV2(operation) &&
+              !operation.captureCancelRequested.get() && args.longValue("generation") == operation.generation &&
+              JuceBridge.activatePreparedRecordingJNI(args.stringValue("token"), operation.generation,
+                args.stringValue("takeId"), args.intValue("transportMode"), args.doubleValue("positionSeconds"))
+            if (success) audioRouteIntentV2 = AudioRouteIntentV2.RECORDING
+            mapOf("success" to success, "diagnosticCode" to if (success) "ok" else if (!permitted) "microphone_permission_denied" else "stale_generation")
+          }
+          "releasePreparedRecording" -> { JuceBridge.releasePreparedRecordingJNI(args.stringValue("token")); null }
+          "getPreparedRecordingTiming" -> JuceBridge.getPreparedRecordingTimingJNI()
+          else -> null
+        }
+      } catch (error: Exception) {
+        Log.e("JuceAudioEngine", "Prepared recording operation failed", error)
+        mapOf("success" to false, "diagnosticCode" to "actual_state_unavailable")
+      }
+      mainHandler.post {
+        if (!busy) lifecycleTransitionInProgressV2 = false
+        val current = operation != null && isCaptureOperationCurrentV2(operation) &&
+          !operation.captureCancelRequested.get()
+        if (method == "activatePreparedRecording" && !current)
+          result.success(mapOf("success" to false, "diagnosticCode" to "stale_generation"))
+        else result.success(response)
+      }
+    }
+  }
+
   private fun setAudioRouteIntentV2(
     args: Map<String, Any?>,
     result: MethodChannel.Result,
@@ -2770,6 +2863,7 @@ class JuceAudioEnginePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
     val requestedIntent = when (args.stringValue("intent")) {
       "playbackOnly" -> AudioRouteIntentV2.PLAYBACK_ONLY
       "monitoring" -> AudioRouteIntentV2.MONITORING
+      "recordingReady" -> AudioRouteIntentV2.RECORDING_READY
       "preparingRecording" -> AudioRouteIntentV2.PREPARING_RECORDING
       "recording" -> AudioRouteIntentV2.RECORDING
       else -> null
@@ -2797,6 +2891,7 @@ class JuceAudioEnginePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
     if (requestedIntent == null ||
       ((requestedIntent == AudioRouteIntentV2.PREPARING_RECORDING ||
           requestedIntent == AudioRouteIntentV2.MONITORING ||
+          requestedIntent == AudioRouteIntentV2.RECORDING_READY ||
           requestedIntent == AudioRouteIntentV2.RECORDING) &&
         !validRecordingSelection)
     ) {
@@ -2808,7 +2903,8 @@ class JuceAudioEnginePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
       )
       return
     }
-    if (requestedIntent == AudioRouteIntentV2.PREPARING_RECORDING ||
+    if (requestedIntent == AudioRouteIntentV2.RECORDING_READY ||
+      requestedIntent == AudioRouteIntentV2.PREPARING_RECORDING ||
       requestedIntent == AudioRouteIntentV2.MONITORING
     ) {
       recordingCancellationRequestedV2.set(false)
@@ -2832,6 +2928,7 @@ class JuceAudioEnginePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
               requestedMonitoringTargetRow,
             )
           }
+          AudioRouteIntentV2.RECORDING_READY -> prepareRecordingReadyV2(generation, requestedChannelStart, requestedChannelCount)
           AudioRouteIntentV2.PREPARING_RECORDING -> when (operationMode) {
             IntentOperationModeV2.SYSTEM_SELECTED_RECORDING ->
               prepareSystemSelectedRecordingV2(
@@ -3323,7 +3420,7 @@ class JuceAudioEnginePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
   private fun validatePlaybackV2Now(): String {
     if (audioRouteIntentV2 != AudioRouteIntentV2.PLAYBACK_ONLY) {
       val operation = recordingOperationV2 ?: return "actual_state_unavailable"
-      if (audioRouteIntentV2 == AudioRouteIntentV2.MONITORING) {
+      if (audioRouteIntentV2 == AudioRouteIntentV2.MONITORING || audioRouteIntentV2 == AudioRouteIntentV2.RECORDING_READY) {
         if (JuceBridge.isRecordingJNI()) return "actual_state_unavailable"
         return validatePreparedRecordingV2(operation)
       }
@@ -3479,6 +3576,7 @@ class JuceAudioEnginePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
   private fun intentWireValueV2(): String = when (audioRouteIntentV2) {
     AudioRouteIntentV2.PLAYBACK_ONLY -> "playbackOnly"
     AudioRouteIntentV2.MONITORING -> "monitoring"
+    AudioRouteIntentV2.RECORDING_READY -> "recordingReady"
     AudioRouteIntentV2.PREPARING_RECORDING -> "preparingRecording"
     AudioRouteIntentV2.RECORDING -> "recording"
   }
@@ -3945,8 +4043,8 @@ class JuceAudioEnginePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
             val resumed = try {
               val audioManager =
                 applicationContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-              !AndroidPlaybackReadinessV2.heldByAnotherApp(audioManager.mode) &&
-                JuceBridge.resumeDeferredPlaybackV2JNI()
+              val held = AndroidPlaybackReadinessV2.heldByAnotherApp(audioManager.mode)
+              if (held) false else JuceBridge.resumeDeferredPlaybackV2JNI()
             } catch (error: Exception) {
               Log.e("JuceAudioEngine", "Deferred playback resume failed", error)
               false
@@ -5039,6 +5137,10 @@ class JuceAudioEnginePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
         "getNumInputChannels" -> {
           result.success(JuceBridge.getNumInputChannelsJNI())
         }
+        "hasRetainedRecordingInput" -> result.success(JuceBridge.hasRetainedRecordingInputJNI())
+        "isNonBluetoothRecordingRoute" -> result.success(isNonBluetoothRecordingRoute())
+        "prepareRecordingSession", "activatePreparedRecording", "releasePreparedRecording", "getPreparedRecordingTiming" ->
+          handlePreparedRecordingCall(call.method, args, result)
         "prepareRecordingInputs" -> {
           result.success(
             JuceBridge.prepareRecordingInputsJNI(

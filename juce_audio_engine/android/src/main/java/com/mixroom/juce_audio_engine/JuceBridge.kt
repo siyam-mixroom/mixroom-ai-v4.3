@@ -10,6 +10,14 @@ object JuceBridge {
     @JvmStatic external fun setAndroidContextJNI(context: Context)
     @JvmStatic external fun setFlutterAssetRootJNI(rootPath: String)
 
+    @JvmStatic external fun hasRetainedRecordingInputJNI(): Boolean
+    @JvmStatic external fun retainPreparedInputJNI(generation: Long, inputId: Int, outputId: Int)
+    @JvmStatic external fun prepareRecordingSessionJNI(path: String, start: Int, count: Int): Boolean
+    @JvmStatic external fun sealPreparedRecordingJNI(generation: Long): HashMap<String, Any>
+    @JvmStatic external fun activatePreparedRecordingJNI(token: String, generation: Long, takeId: String, mode: Int, positionSeconds: Double): Boolean
+    @JvmStatic external fun releasePreparedRecordingJNI(token: String): Boolean
+    @JvmStatic external fun getPreparedRecordingTimingJNI(): HashMap<String, Any>
+
     // Engine lifecycle
     @JvmStatic external fun initialiseEngineJNI()
     @JvmStatic external fun initialisePlaybackV2JNI(): Boolean

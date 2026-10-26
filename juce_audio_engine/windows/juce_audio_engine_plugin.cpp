@@ -23,9 +23,13 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
+#include <mutex>
+#include <optional>
+#include <cwctype>
 
 #include "../ios/Classes/InstrumentRenderers.h"
 #include "../ios/Classes/JuceEngine.h"
+#include "WindowsRecordingRoute.h"
 
 namespace {
 
@@ -864,6 +868,86 @@ flutter::EncodableList PluginDescriptionsToEncodableList(
 
 namespace juce_audio_engine {
 
+namespace { constexpr UINT kRecordingTaskMessage = WM_APP + 0x393; }
+struct JuceAudioEnginePlugin::RecordingTasks {
+  juce::ThreadPool worker{1};
+  std::atomic<bool> prepared_take{false};
+  std::mutex mutex;
+  std::vector<std::function<void()>> completions;
+  ~RecordingTasks() { worker.removeAllJobs(true, -1); }
+};
+
+void JuceAudioEnginePlugin::SetRecordingEventSink(std::unique_ptr<flutter::EventSink<flutter::EncodableValue>> sink) {
+  recording_events_ = std::move(sink);
+}
+
+void JuceAudioEnginePlugin::CheckRecordingReadiness() {
+  const auto epoch = JuceEngine::get().recordingDeviceEpoch();
+  if (epoch == last_recording_device_epoch_) return;
+  last_recording_device_epoch_ = epoch;
+  if (recording_events_) recording_events_->Success(flutter::EncodableValue(flutter::EncodableMap{
+    {flutter::EncodableValue("event"), flutter::EncodableValue("recordingReadinessChanged")},
+    {flutter::EncodableValue("generation"), flutter::EncodableValue((int64_t)epoch)}}));
+}
+
+JuceAudioEnginePlugin::JuceAudioEnginePlugin(flutter::PluginRegistrarWindows* registrar)
+    : recording_tasks_(std::make_unique<RecordingTasks>()), registrar_(registrar) {
+  const HWND window = registrar_->GetView()->GetNativeWindow();
+  last_recording_device_epoch_ = JuceEngine::get().recordingDeviceEpoch();
+  window_delegate_ = registrar_->RegisterTopLevelWindowProcDelegate(
+    [this](HWND, UINT message, WPARAM cause, LPARAM) -> std::optional<LRESULT> {
+      // Audio callback failures/stops revoke the epoch without necessarily
+      // broadcasting a JUCE device-list change. Observe that atomic epoch on
+      // the platform thread; callbacks never call a Flutter sink or take locks.
+      if (message == WM_TIMER && recording_health_timer_ != 0 && cause == recording_health_timer_) {
+        CheckRecordingReadiness();
+        return 0;
+      }
+      if (message != kRecordingTaskMessage) return std::nullopt;
+      std::vector<std::function<void()>> completions;
+      { std::lock_guard<std::mutex> lock(recording_tasks_->mutex); completions.swap(recording_tasks_->completions); }
+      for (auto &completion : completions) completion();
+      if (cause == 1) CheckRecordingReadiness();
+      return 0;
+    });
+  // With an HWND, WM_TIMER/KillTimer use the requested nonzero ID; the
+  // SetTimer return value is only a success indicator.
+  const UINT_PTR health_timer_id = reinterpret_cast<UINT_PTR>(this);
+  if (SetTimer(window, health_timer_id, 100, nullptr) != 0)
+    recording_health_timer_ = health_timer_id;
+  JuceEngine::get().onRecordingDeviceChange = [window] { PostMessageW(window, kRecordingTaskMessage, 1, 0); };
+}
+JuceAudioEnginePlugin::~JuceAudioEnginePlugin() {
+  JuceEngine::get().onRecordingDeviceChange = {};
+  if (recording_health_timer_ != 0)
+    KillTimer(registrar_->GetView()->GetNativeWindow(), recording_health_timer_);
+  // Jobs reference recording_tasks_; join them before reset makes that pointer
+  // null. Waiting in RecordingTasks' destructor alone is too late.
+  recording_tasks_->worker.removeAllJobs(true, -1);
+  recording_tasks_.reset();
+  registrar_->UnregisterTopLevelWindowProcDelegate(window_delegate_);
+}
+void JuceAudioEnginePlugin::RunRecordingTask(
+    std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result,
+    std::function<flutter::EncodableValue()> operation,
+    std::function<void(flutter::EncodableValue&)> after) {
+  auto completion = std::shared_ptr<flutter::MethodResult<flutter::EncodableValue>>(std::move(result));
+  const HWND window = registrar_->GetView()->GetNativeWindow();
+  recording_tasks_->worker.addJob([this, completion, operation, after, window] {
+    flutter::EncodableValue value;
+    try { value = operation(); }
+    catch (...) { value = flutter::EncodableValue(flutter::EncodableMap{
+      {flutter::EncodableValue("success"), flutter::EncodableValue(false)},
+      {flutter::EncodableValue("diagnosticCode"), flutter::EncodableValue("actual_state_unavailable")}}); }
+    { std::lock_guard<std::mutex> lock(recording_tasks_->mutex);
+      recording_tasks_->completions.push_back([completion, value, after]() mutable {
+        if (after) after(value);
+        completion->Success(value);
+      }); }
+    PostMessageW(window, kRecordingTaskMessage, 0, 0);
+  });
+}
+
 // static
 void JuceAudioEnginePlugin::RegisterWithRegistrar(
     flutter::PluginRegistrarWindows* registrar) {
@@ -872,16 +956,22 @@ void JuceAudioEnginePlugin::RegisterWithRegistrar(
           registrar->messenger(), "juce_audio_engine",
           &flutter::StandardMethodCodec::GetInstance());
 
+  auto plugin = std::make_unique<JuceAudioEnginePlugin>(registrar);
+  auto* recording_plugin = plugin.get();
+
   auto events_channel =
       std::make_unique<flutter::EventChannel<flutter::EncodableValue>>(
           registrar->messenger(), "juce_audio_engine/events",
           &flutter::StandardMethodCodec::GetInstance());
   events_channel->SetStreamHandler(
       std::make_unique<flutter::StreamHandlerFunctions<flutter::EncodableValue>>(
-          [](const flutter::EncodableValue* /*arguments*/,
-             std::unique_ptr<flutter::EventSink<flutter::EncodableValue>>&&
-             /*events*/) { return nullptr; },
-          [](const flutter::EncodableValue* /*arguments*/) { return nullptr; }));
+          [recording_plugin](const flutter::EncodableValue*,
+             std::unique_ptr<flutter::EventSink<flutter::EncodableValue>>&& events) {
+            recording_plugin->SetRecordingEventSink(std::move(events)); return nullptr;
+          },
+          [recording_plugin](const flutter::EncodableValue*) {
+            recording_plugin->SetRecordingEventSink(nullptr); return nullptr;
+          }));
 
   auto logs_channel =
       std::make_unique<flutter::EventChannel<flutter::EncodableValue>>(
@@ -894,7 +984,6 @@ void JuceAudioEnginePlugin::RegisterWithRegistrar(
              /*events*/) { return nullptr; },
           [](const flutter::EncodableValue* /*arguments*/) { return nullptr; }));
 
-  auto plugin = std::make_unique<JuceAudioEnginePlugin>();
 
   channel->SetMethodCallHandler(
       [plugin_pointer = plugin.get()](const auto& call, auto result) {
@@ -904,9 +993,6 @@ void JuceAudioEnginePlugin::RegisterWithRegistrar(
   registrar->AddPlugin(std::move(plugin));
 }
 
-JuceAudioEnginePlugin::JuceAudioEnginePlugin() = default;
-
-JuceAudioEnginePlugin::~JuceAudioEnginePlugin() = default;
 
 void JuceAudioEnginePlugin::HandleMethodCall(
     const flutter::MethodCall<flutter::EncodableValue>& method_call,
@@ -2436,14 +2522,102 @@ void JuceAudioEnginePlugin::HandleMethodCall(
       return;
     }
 
+    if (method_call.method_name() == "isWindowsMicrophoneAccessAllowed") {
+      result->Success(flutter::EncodableValue(mixroom_windows_recording::microphonePrivacyAllowed())); return;
+    }
+    if (method_call.method_name() == "hasRetainedRecordingInput") {
+      const bool retained = CallOnMessageThreadSync([] { return JuceEngine::get().hasRetainedRecordingInput(); });
+      result->Success(flutter::EncodableValue(retained)); return;
+    }
+    if (method_call.method_name() == "isNonBluetoothRecordingRoute") {
+      const bool allowed = CallOnMessageThreadSync([] { return mixroom_windows_recording::current(JuceEngine::get()).knownNonBluetooth; });
+      result->Success(flutter::EncodableValue(allowed)); return;
+    }
+    if (method_call.method_name() == "prepareRecordingSession") {
+      const std::string path = FindString(args, "path");
+      const int start = FindInt(args, "channelStart", 0), count = FindInt(args, "channelCount", 1);
+      const auto configuration = CallOnMessageThreadSync([=] {
+        auto &engine = JuceEngine::get();
+        if (start < 0 || (count != 1 && count != 2) || start > 32 - count ||
+            !mixroom_windows_recording::microphonePrivacyAllowed() ||
+            !mixroom_windows_recording::current(engine).knownNonBluetooth ||
+            !engine.prepareRecordingInputs(start + count, "recording-ready"))
+          return PreparedRecordingFileConfiguration{};
+        const auto identities = mixroom_windows_recording::current(engine);
+        if (!identities.knownNonBluetooth) return PreparedRecordingFileConfiguration{};
+        engine.retainPreparedInput((int64_t)engine.recordingDeviceEpoch(),
+          juce::String(identities.inputId.c_str()), juce::String(identities.outputId.c_str()));
+        return engine.snapshotPreparedRecordingFile(start, count);
+      });
+      RunRecordingTask(std::move(result), [=] {
+        auto &engine = JuceEngine::get();
+        if (configuration.token.isEmpty() || !engine.waitForPreparedRecordingCallback(2000) ||
+            configuration.deviceEpoch != engine.recordingDeviceEpoch()) return flutter::EncodableValue();
+        if (!engine.prepareRecordingFile(juce::File(ToJuceString(path)), configuration)) return flutter::EncodableValue(flutter::EncodableMap{
+          {flutter::EncodableValue("success"), flutter::EncodableValue(false)},
+          {flutter::EncodableValue("diagnosticCode"), flutter::EncodableValue(
+            configuration.deviceEpoch == engine.recordingDeviceEpoch() ? "writer_prepare_failed" : "stale_generation")}});
+        return flutter::EncodableValue(true); // File prepared; seal on the device owner.
+      }, [this, configuration](flutter::EncodableValue &value) {
+        if (std::get_if<bool>(&value) == nullptr || !std::get<bool>(value)) return;
+        auto facts = CallOnMessageThreadSync([&] {
+          juce::NamedValueSet result;
+          auto &engine = JuceEngine::get();
+          if (configuration.deviceEpoch == engine.recordingDeviceEpoch())
+            result = engine.sealPreparedRecording(configuration);
+          if (configuration.deviceEpoch != engine.recordingDeviceEpoch()) result.set("success", false);
+          return result;
+        });
+        if (!(bool)facts["success"]) {
+          // This is a cleanup handle, never activation authority. Dart rejects
+          // success=false and awaits its matching-token worker release. An
+          // unavailable message owner also returns an empty result here.
+          facts.set("success", false);
+          if (!facts.contains("token")) facts.set("token", configuration.token);
+          facts.set("diagnosticCode", "stale_generation");
+        } else {
+          recording_tasks_->prepared_take.store(true);
+        }
+        auto object = std::make_unique<juce::DynamicObject>();
+        object->getProperties() = facts;
+        value = JuceVarToEncodable(juce::var(object.release()));
+      }); return;
+    }
+    if (method_call.method_name() == "activatePreparedRecording") {
+      const auto token = ToJuceString(FindString(args, "token")), take = ToJuceString(FindString(args, "takeId"));
+      const auto generation = (int64_t)FindDouble(args, "generation", -1);
+      const int mode = FindInt(args, "transportMode", 0);
+      const double seconds = FindDouble(args, "positionSeconds", 0.0);
+      const bool permitted = mixroom_windows_recording::microphonePrivacyAllowed();
+      const bool ok = permitted && CallOnMessageThreadSync([=] {
+        return JuceEngine::get().activatePreparedRecording(token, generation, take, mode, seconds);
+      });
+      result->Success(flutter::EncodableValue(flutter::EncodableMap{
+          {flutter::EncodableValue("success"), flutter::EncodableValue(ok)},
+          {flutter::EncodableValue("diagnosticCode"), flutter::EncodableValue(ok ? "ok" : permitted ? "stale_generation" : "microphone_permission_denied")}}));
+      return;
+    }
+    if (method_call.method_name() == "releasePreparedRecording") {
+      const auto token = ToJuceString(FindString(args, "token"));
+      RunRecordingTask(std::move(result), [this, token] {
+        if (JuceEngine::get().releasePreparedRecording(token)) recording_tasks_->prepared_take.store(false);
+        return flutter::EncodableValue();
+      }); return;
+    }
+    if (method_call.method_name() == "getPreparedRecordingTiming") {
+      auto object = std::make_unique<juce::DynamicObject>();
+      object->getProperties() = JuceEngine::get().getPreparedRecordingTiming();
+      result->Success(JuceVarToEncodable(juce::var(object.release()))); return;
+    }
+
     if (method_call.method_name() == "prepareRecordingInputs") {
       const int desired_channels = FindInt(args, "desiredInputChannels", 1);
       const std::string reason = FindString(args, "reason");
-      CallOnMessageThreadSync([desired_channels, reason] {
-        JuceEngine::get().prepareRecordingInputsAsync(
+      const bool ready = CallOnMessageThreadSync([desired_channels, reason] {
+        return JuceEngine::get().prepareRecordingInputs(
             desired_channels, ToJuceString(reason.empty() ? "dart" : reason));
       });
-      result->Success();
+      result->Success(flutter::EncodableValue(ready));
       return;
     }
 
@@ -2469,15 +2643,31 @@ void JuceAudioEnginePlugin::HandleMethodCall(
         return JuceEngine::get().startRecordingToWav(
             juce::File(ToJuceString(path)), channel_start, channel_count);
       });
+      if (ok) recording_tasks_->prepared_take.store(false);
       result->Success(flutter::EncodableValue(ok));
       return;
     }
 
     if (method_call.method_name() == "stopRecording") {
-      const auto capture = CallOnMessageThreadSync([] { return JuceEngine::get().stopRecording(); });
-      auto object = std::make_unique<juce::DynamicObject>();
-      object->getProperties() = capture.toNamedValueSet();
-      result->Success(JuceVarToEncodable(juce::var(object.release())));
+      const bool prepared = recording_tasks_->prepared_take.exchange(false);
+      RunRecordingTask(std::move(result), [] {
+        auto &engine = JuceEngine::get();
+        auto capture = engine.finalizeRecordingCaptureV2();
+        auto object = std::make_unique<juce::DynamicObject>();
+        object->getProperties() = capture.toNamedValueSet();
+        return JuceVarToEncodable(juce::var(object.release()));
+      }, [prepared](flutter::EncodableValue &value) {
+        CallOnMessageThreadSync([&] {
+          if (prepared) {
+            if (!JuceEngine::get().hasRetainedRecordingInput()) {
+              if (auto *capture = std::get_if<flutter::EncodableMap>(&value)) {
+                (*capture)[flutter::EncodableValue("success")] = flutter::EncodableValue(false);
+                (*capture)[flutter::EncodableValue("diagnosticCode")] = flutter::EncodableValue("stale_generation");
+              }
+            }
+          } else JuceEngine::get().completeRecordingStop();
+        });
+      });
       return;
     }
 

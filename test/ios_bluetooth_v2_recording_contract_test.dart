@@ -12,9 +12,8 @@ String _between(String source, String start, String end) {
 
 void main() {
   test('iOS advertises passive input capacity without route activation', () {
-    final plugin = File(
-      'juce_audio_engine/ios/Classes/JuceAudioEnginePlugin.m',
-    ).readAsStringSync();
+    final plugin = File('juce_audio_engine/ios/Classes/JuceAudioEnginePlugin.m')
+        .readAsStringSync();
     final metadata = _between(
       plugin,
       'else if ([call.method isEqualToString:@"getInputDeviceInfos"])',
@@ -33,12 +32,10 @@ void main() {
   late String editor;
 
   setUpAll(() {
-    plugin = File(
-      'juce_audio_engine/ios/Classes/JuceAudioEnginePlugin.m',
-    ).readAsStringSync();
-    engine = File(
-      'juce_audio_engine/ios/Classes/JuceEngine.cpp',
-    ).readAsStringSync();
+    plugin = File('juce_audio_engine/ios/Classes/JuceAudioEnginePlugin.m')
+        .readAsStringSync();
+    engine = File('juce_audio_engine/ios/Classes/JuceEngine.cpp')
+        .readAsStringSync();
     editor = File('lib/screens/audio_editor.dart').readAsStringSync();
   });
 
@@ -252,9 +249,8 @@ void main() {
         .indexOf(
           'class MetronomeAudioCallback : public juce::AudioIODeviceCallback',
         );
-    final header = File(
-      'juce_audio_engine/ios/Classes/JuceEngine.h',
-    ).readAsStringSync();
+    final header = File('juce_audio_engine/ios/Classes/JuceEngine.h')
+        .readAsStringSync();
     final callback = header.substring(callbackStart);
     expect(callback, contains('engine.captureInput(inputChannelData'));
     expect(callback, contains('engine.shouldRouteLiveInputToGraphV2()'));
@@ -274,7 +270,9 @@ void main() {
     expect(play, contains('verifiedPreparedInputShape'));
     expect(
       play,
-      contains('wavCapture.isActive() || shouldRouteLiveInputToGraphV2()'),
+      contains(
+        'wavCapture.isActive() || hasRetainedRecordingInput() || shouldRouteLiveInputToGraphV2()',
+      ),
     );
     expect(
       play,
@@ -299,10 +297,10 @@ void main() {
     'preparation cancellation uses the abort contract without cleanup racing',
     () {
       final handlerStart = editor.indexOf(
-        'Future<void> _handleRecordPressed({required bool keepPlayingOnStop})',
+        'Future<void> _cancelPendingRecordingStart()',
       );
       final handlerEnd = editor.indexOf(
-        'String _normalizeEffectText',
+        'Future<void> _handleRecordPressed(',
         handlerStart,
       );
       final handler = editor.substring(handlerStart, handlerEnd);
@@ -384,8 +382,7 @@ void main() {
           contains('const BOOL activeProbe = self.iosIntentOperationActiveV2;'),
           contains('if (activeProbe && ![self claimIOSIntentCleanupV2])'),
         ),
-        reason:
-            'an active cancelled preparation must retain the single native cleanup owner',
+        reason: 'an active cancelled preparation must retain the single native cleanup owner',
       );
       expect(plugin, contains('recordingRouteMutationStarted'));
       expect(plugin, contains('if (self.iosIntentOperationCancelledV2) {'));
@@ -394,12 +391,21 @@ void main() {
 
   test('playback retries invalidation before preparing its graph', () {
     final start = editor.indexOf('Future<bool> _ensurePlaybackRouteReady(');
-    final end = editor.indexOf('void _handleAudioRouteIntentInvalidatedV2(', start);
+    final end = editor.indexOf(
+      'void _handleAudioRouteIntentInvalidatedV2(',
+      start,
+    );
     final readiness = editor.substring(start, end);
-    expect(readiness, contains('await _recoverV2PlaybackAfterAudioSessionInvalidation('));
+    expect(
+      readiness,
+      contains('await _recoverV2PlaybackAfterAudioSessionInvalidation('),
+    );
     expect(readiness, contains('reconcileInterruption: Platform.isIOS'));
     expect(readiness, contains('await JuceAudioEngine.validatePlaybackV2()'));
-    expect(readiness, contains('await JuceAudioEngine.preparePlaybackGraph(reason: reason)'));
+    expect(
+      readiness,
+      contains('await JuceAudioEngine.preparePlaybackGraph(reason: reason)'),
+    );
     expect(readiness, isNot(contains('Reopen the audio editor')));
   });
 
@@ -430,7 +436,10 @@ void main() {
     );
     final invalidation = editor.substring(invalidationStart, invalidationEnd);
     expect(invalidation, contains('recoverPlaybackAfterIntentInvalidation('));
-    expect(invalidation, contains('JuceAudioEngine.acceptVerifiedAudioRouteTransitionV2'));
+    expect(
+      invalidation,
+      contains('JuceAudioEngine.acceptVerifiedAudioRouteTransitionV2'),
+    );
     expect(invalidation, contains('await _cleanupV2InterruptedAudio('));
     expect(invalidation, isNot(contains('coordinator?.dispose()')));
     expect(invalidation, isNot(contains('JuceAudioEngine.shutdown()')));
@@ -491,10 +500,10 @@ void main() {
     expect(startup, contains('identical(latestShutdown, priorShutdown)'));
 
     final iosCoordinatorStart = editor.indexOf(
-      'if (_isBluetoothV2Session && Platform.isIOS)',
+      'if (_isBluetoothV2Session && Platform.isIOS && !_playbackDeferredForCall)',
     );
     final iosCoordinatorEnd = editor.indexOf(
-      'if (!_isBluetoothV2Session)',
+      'if (!_isBluetoothV2Session && _canMutateProject)',
       iosCoordinatorStart,
     );
     final iosCoordinator = editor.substring(
@@ -574,32 +583,29 @@ void main() {
     );
   });
 
-  test(
-    'cancelled built-in preparation cannot turn a duplicate session notification into a route change',
-    () {
-      final observerStart = plugin.indexOf(
-        '- (void)handleIOSAudioRouteChangeV2:(NSNotification *)notification {',
-      );
-      final observerEnd = plugin.indexOf('\n}\n#endif', observerStart);
-      final observer = plugin.substring(observerStart, observerEnd);
+  test('cancelled built-in preparation cannot turn a duplicate session notification into a route change', () {
+    final observerStart = plugin.indexOf(
+      '- (void)handleIOSAudioRouteChangeV2:(NSNotification *)notification {',
+    );
+    final observerEnd = plugin.indexOf('\n}\n#endif', observerStart);
+    final observer = plugin.substring(observerStart, observerEnd);
 
-      expect(observer, contains('!terminalRouteNotification'));
-      expect(observer, contains('!self.iosIntentOperationActiveV2'));
-      expect(
-        observer,
-        contains('[fingerprint isEqualToString:self.audioRouteFingerprintV2]'),
-      );
-      expect(
-        observer,
-        isNot(
-          contains(
-            '!self.iosIntentOperationCancelledV2 &&\n'
-            '            [fingerprint isEqualToString:',
-          ),
+    expect(observer, contains('!terminalRouteNotification'));
+    expect(observer, contains('!self.iosIntentOperationActiveV2'));
+    expect(
+      observer,
+      contains('[fingerprint isEqualToString:self.audioRouteFingerprintV2]'),
+    );
+    expect(
+      observer,
+      isNot(
+        contains(
+          '!self.iosIntentOperationCancelledV2 &&\n'
+          '            [fingerprint isEqualToString:',
         ),
-      );
-    },
-  );
+      ),
+    );
+  });
 
   test('async recording UI work is guarded after native awaits', () {
     final startBegin = editor.indexOf(
@@ -650,9 +656,7 @@ void main() {
     final stop = editor.substring(stopBegin, stopEnd);
     expect(
       stop,
-      contains(
-        'final recordingLatencyMs = captureResult.recordingLatencyMs;',
-      ),
+      contains('final recordingLatencyMs = captureResult.recordingLatencyMs;'),
     );
     expect(
       stop,

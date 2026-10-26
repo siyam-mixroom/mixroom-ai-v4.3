@@ -10,6 +10,7 @@
 #if TARGET_OS_OSX
 #import <CoreAudio/CoreAudio.h>
 #import <mach/mach_time.h>
+#import "MixroomPreparedInputPolicy.h"
 #else
 #import <UIKit/UIKit.h>
 #endif
@@ -72,6 +73,7 @@ extern void mixroomScheduleOttPluginEditorAutotest(void);
 @property (atomic, assign) double preferredPlaybackSampleRateV2;
 @property (atomic, assign) NSInteger preferredPlaybackBufferFramesV2;
 #if TARGET_OS_OSX
+@property (atomic, retain) NSTimer *macPreparedInputHealthTimerV2;
 @property (atomic, assign) BOOL macIntentOperationActiveV2;
 @property (atomic, assign) BOOL macIntentOperationCancelledV2;
 @property (atomic, assign) BOOL macIntentCleanupClaimedV2;
@@ -1085,6 +1087,12 @@ static NSString *MixroomTransportLabel(UInt32 transport) {
             return @"firewire";
         case kAudioDeviceTransportTypePCI:
             return @"pci";
+        case kAudioDeviceTransportTypeThunderbolt:
+            return @"thunderbolt";
+        case kAudioDeviceTransportTypeHDMI:
+            return @"hdmi";
+        case kAudioDeviceTransportTypeDisplayPort:
+            return @"displayPort";
         case kAudioDeviceTransportTypeAggregate:
             return @"aggregate";
         case kAudioDeviceTransportTypeVirtual:
@@ -3200,6 +3208,11 @@ static NSString *MixroomFlutterAssetRootPath(void) {
         kAudioDevicePropertyScopeInput,
         kMixroomCoreAudioElement,
     };
+    AudioObjectPropertyAddress bufferAddress = {
+        kAudioDevicePropertyBufferFrameSize,
+        kAudioObjectPropertyScopeGlobal,
+        kMixroomCoreAudioElement,
+    };
     if (input != kAudioObjectUnknown) {
         // The permanent route observer already owns output alive/rate/stream
         // evidence. When a Bluetooth headset is both input and output,
@@ -3210,6 +3223,8 @@ static NSString *MixroomFlutterAssetRootPath(void) {
             installed = AudioObjectAddPropertyListener(input, &aliveAddress,
                 MixroomAudioRoutePropertyListenerV2, self) == noErr && installed;
             installed = AudioObjectAddPropertyListener(input, &rateAddress,
+                MixroomAudioRoutePropertyListenerV2, self) == noErr && installed;
+            installed = AudioObjectAddPropertyListener(input, &bufferAddress,
                 MixroomAudioRoutePropertyListenerV2, self) == noErr && installed;
         }
         installed = AudioObjectAddPropertyListener(input, &inputStreamsAddress,
@@ -3256,11 +3271,18 @@ static NSString *MixroomFlutterAssetRootPath(void) {
         kAudioDevicePropertyScopeInput,
         kMixroomCoreAudioElement,
     };
+    AudioObjectPropertyAddress bufferAddress = {
+        kAudioDevicePropertyBufferFrameSize,
+        kAudioObjectPropertyScopeGlobal,
+        kMixroomCoreAudioElement,
+    };
     if (input != kAudioObjectUnknown) {
         if (input != output) {
             AudioObjectRemovePropertyListener(input, &aliveAddress,
                 MixroomAudioRoutePropertyListenerV2, self);
             AudioObjectRemovePropertyListener(input, &rateAddress,
+                MixroomAudioRoutePropertyListenerV2, self);
+            AudioObjectRemovePropertyListener(input, &bufferAddress,
                 MixroomAudioRoutePropertyListenerV2, self);
         }
         AudioObjectRemovePropertyListener(input, &inputStreamsAddress,
@@ -3469,7 +3491,229 @@ static NSString *MixroomFlutterAssetRootPath(void) {
 }
 #endif
 
+// Prepared recording shares the existing platform lifecycle queue and input owner.
+- (BOOL)isNonBluetoothRecordingRoute {
+#if TARGET_OS_OSX
+    NSArray *inventory = MixroomCoreAudioDeviceInventory() ?: @[];
+    NSDictionary *input = [self currentMacRecordingInputV2:inventory];
+    NSDictionary *output = [self currentMacPlaybackOutputV2:inventory];
+    NSSet *known = [NSSet setWithArray:@[@"builtIn", @"usb", @"firewire", @"pci",
+        @"thunderbolt", @"hdmi", @"displayPort"]];
+    return input != nil && output != nil &&
+        [known containsObject:MixroomTransportLabel([input[@"transport"] unsignedIntValue])] &&
+        [known containsObject:MixroomTransportLabel([output[@"transport"] unsignedIntValue])];
+#else
+    AVAudioSession *session = [AVAudioSession sharedInstance];
+    NSDictionary *output = MixroomIOSSingleOutputEndpoint(session.currentRoute);
+    if (!MixroomIOSMonitoringEndpointIsAllowed(output)) return NO;
+    NSArray *inputs = session.currentRoute.inputs;
+    // Playback-only AVAudioSession may not advertise inputs. A known wired,
+    // USB or built-in output permits safe initial preparation; the opened input
+    // is checked again before readiness is committed. An available but inactive
+    // Bluetooth microphone is not evidence that the actual input uses Bluetooth.
+    if (inputs.count == 0) return YES;
+    for (AVAudioSessionPortDescription *input in inputs) {
+        NSString *type = input.portType;
+        if (![type isEqual:AVAudioSessionPortBuiltInMic] && ![type isEqual:AVAudioSessionPortHeadsetMic] &&
+            ![type isEqual:AVAudioSessionPortUSBAudio] && ![type isEqual:AVAudioSessionPortLineIn]) return NO;
+    }
+    return YES;
+#endif
+}
+
+#if TARGET_OS_OSX
+- (void)checkMacPreparedInputHealthV2:(NSTimer *)timer {
+    if (!self.audioRouteMonitoringV2 || !self.macIntentOperationActiveV2 ||
+        self.macLifecycleTransitionActiveV2) return;
+    NSDictionary *facts = [JuceBridge getMacInputProbeFactsV2ObjC];
+    const BOOL readyProofLost = [self.currentAudioRouteIntentV2 isEqual:@"recordingReady"] &&
+        ![JuceBridge hasRetainedRecordingInputObjC];
+    if (readyProofLost || [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio] != AVAuthorizationStatusAuthorized ||
+        ![facts[@"running"] boolValue] || [facts[@"invalidCallbackCount"] unsignedLongLongValue] > 0)
+        [self handleAudioRoutePropertyChangeV2:@"inputCallbackFailed"];
+}
+#endif
+
+- (BOOL)ownedRecordingInputIsCurrent:(uint64_t)generation {
+    if (generation != self.audioRouteGenerationV2 || self.applicationTerminationStarted) return NO;
+#if TARGET_OS_OSX
+    NSDictionary *facts = [JuceBridge getMacInputProbeFactsV2ObjC];
+    return self.macIntentOperationActiveV2 && !self.macIntentOperationCancelledV2 &&
+        generation == self.macIntentOperationGenerationV2 &&
+        [facts[@"running"] boolValue] && [facts[@"callbackCount"] unsignedLongLongValue] > 0 &&
+        [facts[@"invalidCallbackCount"] unsignedLongLongValue] == 0 &&
+        [JuceBridge getMacOutputCallbackProofFramesV2ObjC].integerValue > 0 &&
+        [JuceBridge getMacOutputCallbackProofCountV2ObjC].unsignedLongLongValue > 0;
+#else
+    return self.iosIntentOperationActiveV2 && !self.iosIntentOperationCancelledV2 &&
+        generation == self.iosIntentOperationGenerationV2 &&
+        ![JuceBridge isIOSIntentRouteInvalidatedV2ObjC] &&
+        [JuceBridge validateRecordingRouteV2ObjC] &&
+        [JuceBridge isBluetoothDuplexProjectCallbackReadyV2ObjC];
+#endif
+}
+
+- (NSDictionary *)recordingReadyTransition:(NSDictionary *)args {
+    const uint64_t generation = [args[@"generation"] unsignedLongLongValue];
+    BOOL success = NO;
+    NSString *code = @"recording_route_unsupported";
+    if (generation != self.audioRouteGenerationV2) code = @"stale_generation";
+    else if ([AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio] != AVAuthorizationStatusAuthorized)
+        code = @"microphone_permission_denied";
+    else if ([self isNonBluetoothRecordingRoute]) {
+        const BOOL retained = [self.currentAudioRouteIntentV2 isEqual:@"recordingReady"] ||
+            [self.currentAudioRouteIntentV2 isEqual:@"recording"];
+        if (retained && [self ownedRecordingInputIsCurrent:generation]) {
+#if TARGET_OS_OSX
+            success = [args[@"recordingChannelStart"] integerValue] == self.macIntentRecordingChannelStartV2 &&
+                [args[@"recordingChannelCount"] integerValue] == self.macIntentRecordingChannelCountV2;
+#else
+            success = [args[@"recordingChannelStart"] integerValue] == self.iosIntentRecordingChannelStartV2 &&
+                [args[@"recordingChannelCount"] integerValue] == self.iosIntentRecordingChannelCountV2;
+#endif
+            code = success ? @"ok" : @"route_unstable";
+        } else if ([self.currentAudioRouteIntentV2 isEqual:@"playbackOnly"]) {
+            NSMutableDictionary *prepare = [NSMutableDictionary dictionaryWithDictionary:args];
+            prepare[@"intent"] = @"preparingRecording";
+            NSDictionary *response = [self setAudioRouteIntentV2:prepare];
+            const BOOL prepared = [response[@"status"] isEqual:@"success"];
+            success = prepared && [self isNonBluetoothRecordingRoute];
+            code = response[@"diagnosticCode"] ?: @"actual_state_unavailable";
+            if (prepared && !success) {
+                NSMutableDictionary *restore = [NSMutableDictionary dictionaryWithDictionary:args];
+                restore[@"intent"] = @"playbackOnly";
+                [self setAudioRouteIntentV2:restore];
+                code = @"recording_route_unsupported";
+            }
+        }
+    }
+    if (success) {
+        self.currentAudioRouteIntentV2 = @"recordingReady";
+        [JuceBridge retainPreparedInputObjC:generation];
+#if TARGET_OS_OSX
+        self.macIntentLifecyclePhaseV2 = @"recordingReady";
+#else
+        self.iosIntentLifecyclePhaseV2 = @"recordingReady";
+#endif
+    }
+    return @{ @"status": success ? @"success" : @"failure", @"generation": @(generation),
+        @"transitionId": @(++self.audioRouteTransitionIdV2), @"diagnosticCode": code,
+        @"elapsedMs": @0, @"transportWasPlaying": @NO, @"snapshot": [self buildAudioRouteSnapshotV2] };
+}
+
+- (void)handlePreparedRecordingCall:(NSString *)method args:(NSDictionary *)args result:(FlutterResult)result {
+#if TARGET_OS_OSX
+    const BOOL busy = self.macLifecycleTransitionActiveV2;
+#else
+    const BOOL busy = self.iosLifecycleTransitionActiveV2;
+#endif
+    if (busy && ([method isEqual:@"prepareRecordingSession"] || [method isEqual:@"activatePreparedRecording"])) {
+        result(@{@"success": @NO, @"diagnosticCode": @"route_unstable"}); return;
+    }
+#if TARGET_OS_OSX
+    if (!busy) self.macLifecycleTransitionActiveV2 = YES;
+#else
+    if (!busy) self.iosLifecycleTransitionActiveV2 = YES;
+#endif
+    NSDictionary *request = [args copy];
+    NSString *name = [method copy];
+    FlutterResult completion = [result copy];
+#if TARGET_OS_OSX
+    dispatch_queue_t queue = MixroomMacPlaybackStartupQueue();
+#else
+    dispatch_queue_t queue = MixroomIOSLifecycleQueue();
+#endif
+    dispatch_async(queue, ^{
+        @autoreleasepool {
+            id response = nil;
+            if ([name isEqual:@"prepareRecordingSession"]) {
+                uint64_t generation = [request[@"generation"] unsignedLongLongValue];
+                BOOL prepared = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio] == AVAuthorizationStatusAuthorized &&
+                    [self ownedRecordingInputIsCurrent:generation] && [self isNonBluetoothRecordingRoute];
+#if TARGET_OS_OSX
+                if (prepared && [self isMacMonitoringSessionReusableV2]) [JuceBridge retainPreparedInputObjC:generation];
+#else
+                if (prepared && [self isIOSMonitorOwnedV2] && [self iosCaptureRouteReadyV2]) [JuceBridge retainPreparedInputObjC:generation];
+#endif
+#if TARGET_OS_OSX
+                prepared = prepared && [request[@"channelStart"] integerValue] == self.macIntentRecordingChannelStartV2 &&
+                    [request[@"channelCount"] integerValue] == self.macIntentRecordingChannelCountV2 &&
+                    [JuceBridge prepareMacInputRecordingV2ObjC:request[@"path"]
+                        channelStart:[request[@"channelStart"] integerValue] channelCount:[request[@"channelCount"] integerValue]
+                        outputDeviceID:[self.macIntentVerifiedOutputV2[@"deviceID"] unsignedIntValue]];
+#else
+                prepared = prepared && [request[@"channelStart"] integerValue] == 0 &&
+                    [request[@"channelCount"] integerValue] == 1 &&
+                    [JuceBridge prepareRecordingSessionObjC:request[@"path"] channelStart:0 channelCount:1];
+#endif
+                response = prepared ? [JuceBridge sealPreparedRecordingObjC:generation] :
+                    @{ @"success": @NO, @"diagnosticCode": [self ownedRecordingInputIsCurrent:generation]
+                        ? @"writer_prepare_failed" : @"stale_generation" };
+                if (prepared && (![response[@"success"] boolValue] || ![self ownedRecordingInputIsCurrent:generation])) {
+#if TARGET_OS_OSX
+                    [JuceBridge discardMacInputRecordingV2ObjC];
+#else
+                    [JuceBridge discardRecordingForMonitoringV2ObjC];
+#endif
+                    response = @{};
+                }
+            } else if ([name isEqual:@"activatePreparedRecording"]) {
+                const uint64_t generation = [request[@"generation"] unsignedLongLongValue];
+                const BOOL permitted = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio] == AVAuthorizationStatusAuthorized;
+                const BOOL success = permitted && [self ownedRecordingInputIsCurrent:generation] &&
+                    [JuceBridge activatePreparedRecordingObjC:request[@"token"] generation:generation
+                        takeId:request[@"takeId"] transportMode:[request[@"transportMode"] integerValue]
+                        positionSeconds:[request[@"positionSeconds"] doubleValue]];
+                if (success) {
+                    self.currentAudioRouteIntentV2 = @"recording";
+#if TARGET_OS_OSX
+                    self.macIntentLifecyclePhaseV2 = @"recording";
+#else
+                    self.iosIntentLifecyclePhaseV2 = @"recording";
+                    self.iosCaptureV2 = [[self newIOSCaptureV2] autorelease];
+#endif
+                }
+                response = @{ @"success": success ? @YES : @NO,
+                    @"diagnosticCode": success ? @"ok" : (permitted ? @"stale_generation" : @"microphone_permission_denied") };
+            } else if ([name isEqual:@"releasePreparedRecording"]) {
+                if ([JuceBridge releasePreparedRecordingObjC:request[@"token"]]) {
+#if TARGET_OS_OSX
+                    [JuceBridge discardMacInputRecordingV2ObjC];
+#endif
+                }
+                response = [NSNull null];
+            } else if ([name isEqual:@"getPreparedRecordingTiming"]) {
+                NSMutableDictionary *timing = [NSMutableDictionary dictionaryWithDictionary:[JuceBridge getPreparedRecordingTimingObjC]];
+#if TARGET_OS_OSX
+                timing[@"inputCallbackCount"] = [JuceBridge getMacInputProbeFactsV2ObjC][@"callbackCount"] ?: @0;
+#endif
+                response = timing;
+            }
+            id retainedResponse = [response retain];
+            dispatch_async(dispatch_get_main_queue(), ^{
+#if TARGET_OS_OSX
+                if (!busy) self.macLifecycleTransitionActiveV2 = NO;
+#else
+                if (!busy) self.iosLifecycleTransitionActiveV2 = NO;
+#endif
+                if ([name isEqual:@"activatePreparedRecording"] &&
+                    ![self ownedRecordingInputIsCurrent:[request[@"generation"] unsignedLongLongValue]])
+                    completion(@{@"success": @NO, @"diagnosticCode": @"stale_generation"});
+                else completion(retainedResponse == [NSNull null] ? nil : retainedResponse);
+#if TARGET_OS_OSX
+                if (!busy && (self.macLifecycleReconcilePendingV2 || self.macIntentOperationCancelledV2)) {
+                    self.macLifecycleReconcilePendingV2 = NO;
+                    [self handleAudioRoutePropertyChangeV2:@"preparedRecordingReconcile"];
+                }
+#endif
+                [retainedResponse release]; [request release]; [name release]; [completion release];
+            });
+        }
+    });
+}
+
 - (NSDictionary<NSString *, id> *)setAudioRouteIntentV2:(NSDictionary *)args {
+    if ([args[@"intent"] isEqual:@"recordingReady"]) return [self recordingReadyTransition:args];
 #if TARGET_OS_OSX
     const double startedAtMs = MixroomMonotonicMilliseconds();
     const BOOL routeTimingDiagnostics =
@@ -6311,6 +6555,8 @@ static NSString *MixroomFlutterAssetRootPath(void) {
         self.audioRouteFingerprintV2 =
             [self currentMacPlaybackOutputFingerprintV2];
         self.audioRouteMonitoringV2 = YES;
+        self.macPreparedInputHealthTimerV2 = [NSTimer scheduledTimerWithTimeInterval:0.25
+            target:self selector:@selector(checkMacPreparedInputHealthV2:) userInfo:nil repeats:YES];
         AudioObjectPropertyAddress defaultInputAddress = {
             kAudioHardwarePropertyDefaultInputDevice,
             kAudioObjectPropertyScopeGlobal, kMixroomCoreAudioElement,
@@ -6440,7 +6686,15 @@ static NSString *MixroomFlutterAssetRootPath(void) {
                 [self.macIntentInputFactsV2[@"bufferFrames"] integerValue] &&
              [MixroomOutputFingerprint(ownedOutput)
                 isEqualToString:self.macIntentSourceFingerprintV2]);
-        const BOOL invalidated = expectedInput == nil || expectedOutput == nil ||
+        NSDictionary *inputCallbackFacts = [JuceBridge getMacInputProbeFactsV2ObjC];
+        const BOOL inputConfigurationStable = self.macIntentVerifiedOutputV2 == nil ||
+            MixroomMacPreparedInputConfigurationMatches(
+                ownedInput, expectedInput, inputCallbackFacts);
+        const BOOL invalidated = ![inputCallbackFacts[@"running"] boolValue] ||
+            ([self.currentAudioRouteIntentV2 isEqual:@"recordingReady"] && ![JuceBridge hasRetainedRecordingInputObjC]) ||
+            [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio] != AVAuthorizationStatusAuthorized ||
+            [inputCallbackFacts[@"invalidCallbackCount"] unsignedLongLongValue] > 0 ||
+            expectedInput == nil || expectedOutput == nil ||
             ownedInput == nil || ownedOutput == nil ||
             !MixroomCoreAudioDeviceIsAlive(
                 [ownedInput[@"deviceID"] unsignedIntValue]) ||
@@ -6449,7 +6703,7 @@ static NSString *MixroomFlutterAssetRootPath(void) {
             currentInput == nil || currentOutput == nil ||
             ![currentInput[@"uid"] isEqualToString:expectedInput[@"uid"]] ||
             ![currentOutput[@"uid"] isEqualToString:expectedOutput[@"uid"]] ||
-            !monitoringProfileStable;
+            !monitoringProfileStable || !inputConfigurationStable;
         if (invalidated) {
             if (self.macSelectedOutputUIDV2.length > 0 &&
                 !MixroomMacOutputIdentityIsUsable(inventory, ownedOutput)) {
@@ -6459,6 +6713,12 @@ static NSString *MixroomFlutterAssetRootPath(void) {
             const BOOL recordingWasActive =
                 [self.currentAudioRouteIntentV2 isEqualToString:@"recording"] ||
                 [JuceBridge isMacInputRecordingV2ObjC];
+            const BOOL preserveReadyOutput = !recordingWasActive && !monitoringWasActive &&
+                [self.currentAudioRouteIntentV2 isEqual:@"recordingReady"] &&
+                ownedOutput != nil && currentOutput != nil &&
+                [MixroomOutputFingerprint(currentOutput) isEqualToString:MixroomOutputFingerprint(expectedOutput)] &&
+                MixroomCoreAudioDeviceIsAlive([ownedOutput[@"deviceID"] unsignedIntValue]) &&
+                [JuceBridge getMacOutputCallbackProofFramesV2ObjC].integerValue > 0;
             NSDictionary *sourceOutput = self.macIntentSourceOutputV2;
             NSDictionary *duplexInput = self.macIntentTargetInputV2;
             NSDictionary *duplexOutput = self.macIntentVerifiedOutputV2;
@@ -6468,7 +6728,7 @@ static NSString *MixroomFlutterAssetRootPath(void) {
             self.macIntentLifecyclePhaseV2 = @"physicalRouteInvalidation";
             self.macIntentRecoveryPendingV2 = YES;
             [JuceBridge cancelMacInputProbeWaitV2ObjC];
-            [JuceBridge cancelMacOutputCallbackProofV2ObjC];
+            if (!preserveReadyOutput) [JuceBridge cancelMacOutputCallbackProofV2ObjC];
             // CoreAudio may deliver concurrent property callbacks for one
             // physical change. Claim the terminal cleanup before enqueueing
             // it so only one callback can finish the operation and emit the
@@ -6480,7 +6740,7 @@ static NSString *MixroomFlutterAssetRootPath(void) {
                     NSDictionary *captureFacts =
                         [JuceBridge getMacInputCaptureFactsV2ObjC] ?: @{};
                     [JuceBridge disableMacIndependentInputMonitoringV2ObjC];
-                    [JuceBridge quiescePlaybackRouteV2ObjC:YES];
+                    if (!preserveReadyOutput) [JuceBridge quiescePlaybackRouteV2ObjC:YES];
                     [JuceBridge discardMacInputRecordingV2ObjC];
                     [JuceBridge stopMacInputProbeV2ObjC];
                     self.iosLastDuplexProbeV2 = @{
@@ -6527,7 +6787,18 @@ static NSString *MixroomFlutterAssetRootPath(void) {
                     self.currentAudioRouteIntentV2 = @"playbackOnly";
                     [self signalMacIntentRouteConditionV2];
                     [self finishMacIntentOperationV2];
-                    [self emitMacIntentRouteInvalidationEventV2:recordingWasActive
+                    if (preserveReadyOutput) {
+                        dispatch_async(dispatch_get_main_queue(), ^{
+                            self.macIntentRecoveryPendingV2 = NO;
+                            self.audioRouteGenerationV2 += 1;
+                            self.audioRouteFingerprintV2 = [self currentMacPlaybackOutputFingerprintV2];
+                            if (self.eventSink != nil) self.eventSink(@{
+                                @"event": @"audioRouteChangedV2", @"generation": @(self.audioRouteGenerationV2),
+                                @"cause": @"recordingReadinessInvalidated", @"requiresReconfiguration": @NO,
+                                @"fingerprint": self.audioRouteFingerprintV2 ?: @"", @"transportWasPlaying": @NO,
+                                @"snapshot": [self buildAudioRouteSnapshotV2] });
+                        });
+                    } else [self emitMacIntentRouteInvalidationEventV2:recordingWasActive
                                            monitoringWasActive:monitoringWasActive];
                 });
             }
@@ -7496,6 +7767,8 @@ static NSString *MixroomFlutterAssetRootPath(void) {
         [JuceBridge cancelMacOutputCallbackProofV2ObjC];
         [self signalMacIntentRouteConditionV2];
     }
+    [self.macPreparedInputHealthTimerV2 invalidate];
+    self.macPreparedInputHealthTimerV2 = nil;
     self.audioRouteMonitoringV2 = NO;
     AudioObjectPropertyAddress defaultInputAddress = {
         kAudioHardwarePropertyDefaultInputDevice,
@@ -9086,6 +9359,18 @@ static JuceAudioEnginePlugin* _sharedInstance = nil;
     else if ([call.method isEqualToString:@"getNumInputChannels"]) {
         result([JuceBridge getNumInputChannelsObjC]);
     }
+    else if ([call.method isEqualToString:@"hasRetainedRecordingInput"]) {
+        result([JuceBridge hasRetainedRecordingInputObjC] ? @YES : @NO);
+    }
+    else if ([call.method isEqualToString:@"isNonBluetoothRecordingRoute"]) {
+        result([self isNonBluetoothRecordingRoute] ? @YES : @NO);
+    }
+    else if ([call.method isEqualToString:@"prepareRecordingSession"] ||
+             [call.method isEqualToString:@"activatePreparedRecording"] ||
+             [call.method isEqualToString:@"releasePreparedRecording"] ||
+             [call.method isEqualToString:@"getPreparedRecordingTiming"]) {
+        [self handlePreparedRecordingCall:call.method args:args ?: @{} result:result];
+    }
     else if ([call.method isEqualToString:@"prepareRecordingInputs"]) {
         NSInteger desiredInputChannels = [args[@"desiredInputChannels"] integerValue];
         NSString *reason = args[@"reason"] ?: @"dart";
@@ -9217,6 +9502,12 @@ static JuceAudioEnginePlugin* _sharedInstance = nil;
     }
 #if !TARGET_OS_OSX
     else if ([call.method isEqualToString:@"validatePlaybackV2"]) {
+        if ([self.currentAudioRouteIntentV2 isEqual:@"recordingReady"] ||
+            [self.currentAudioRouteIntentV2 isEqual:@"recording"] ||
+            [self.currentAudioRouteIntentV2 isEqual:@"monitoring"]) {
+            result([self ownedRecordingInputIsCurrent:self.audioRouteGenerationV2] ? @"ok" : @"actual_state_unavailable");
+            return;
+        }
         // Readiness proofs share the native queue with mutations. Do not take
         // mutation ownership here: a concurrent recovery must queue behind
         // this proof rather than exhaust retries while it is still running.

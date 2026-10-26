@@ -53,11 +53,23 @@ public:
                int channelOffset,
                double latencyMs = 0.0)
     {
+        return prepare(targetFile, sampleRate, channelCount, channelOffset, latencyMs) &&
+               activate(false);
+    }
+
+    // The control thread prepares the file, writer thread and FIFO while the
+    // input is warming. Audio callbacks cannot admit samples until activate().
+    bool prepare(const juce::File &targetFile,
+                 double sampleRate,
+                 int channelCount,
+                 int channelOffset,
+                 double latencyMs = 0.0)
+    {
         const std::lock_guard<std::mutex> lock(controlMutex);
         if (admissionOpen.load(std::memory_order_acquire) || threadedWriter != nullptr)
             return false;
 
-        if (sampleRate <= 0.0 || channelCount < 1 || channelCount > 2 || channelOffset < 0)
+        if (!std::isfinite(sampleRate) || sampleRate <= 0.0 || channelCount < 1 || channelCount > 2 || channelOffset < 0)
             return false;
 
         auto stream = targetFile.createOutputStream();
@@ -114,9 +126,50 @@ public:
         writerThread = std::move(nextThread);
         threadedWriter = std::move(nextWriter);
         captureSessionPresent = true;
+        prepared.store(true, std::memory_order_release);
+        return true;
+    }
+
+    bool activate(bool preparedTake = true)
+    {
+        const std::lock_guard<std::mutex> lock(controlMutex);
+        if (!prepared.load(std::memory_order_acquire) || threadedWriter == nullptr ||
+            admissionOpen.load(std::memory_order_acquire))
+            return false;
+        activationTimeMs.store(juce::Time::getMillisecondCounterHiRes(), std::memory_order_relaxed);
+        firstAcceptedTimeMs.store(0.0, std::memory_order_relaxed);
+        preparedTakeAdmission.store(preparedTake, std::memory_order_relaxed);
         activeWriter.store(threadedWriter.get(), std::memory_order_release);
+        prepared.store(false, std::memory_order_release);
         admissionOpen.store(true, std::memory_order_release);
         return true;
+    }
+
+    // Device callbacks revoke the take without file work or callback locks.
+    void invalidate() noexcept {
+        if (admissionOpen.load(std::memory_order_acquire))
+            invalidBlockCount.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    // Activation can be rejected by the control owner after arming. Close
+    // admission immediately; the serialized file worker finalizes/discards it.
+    void rejectActiveTake() noexcept {
+        invalidBlockCount.fetch_add(1, std::memory_order_relaxed);
+        admissionOpen.store(false, std::memory_order_release);
+    }
+
+    bool isPreparedTake() const noexcept { return preparedTakeAdmission.load(std::memory_order_relaxed); }
+    bool isPrepared() const noexcept { return prepared.load(std::memory_order_acquire); }
+    double getActivationTimeMs() const noexcept { return activationTimeMs.load(std::memory_order_relaxed); }
+    double getFirstAcceptedTimeMs() const noexcept { return firstAcceptedTimeMs.load(std::memory_order_relaxed); }
+
+    // An independent input can precede the first playing output callback. Its
+    // samples are admitted immediately; that output timestamp later anchors
+    // the first input block without dropping the opening attack.
+    void setFirstSampleTimelineMs(double position) noexcept
+    {
+        if (std::isfinite(position) && !std::isfinite(timelineStartMs.load(std::memory_order_relaxed)))
+            timelineStartMs.store(position, std::memory_order_relaxed);
     }
 
     StopResult stop(bool discardFile = false)
@@ -127,6 +180,7 @@ public:
             return lastStopResult;
 
         admissionOpen.store(false, std::memory_order_release);
+        prepared.store(false, std::memory_order_release);
         drainRequested.store(true, std::memory_order_release);
         if (inFlightCallbacks.load(std::memory_order_acquire) > 0)
             callbacksDrained.wait();
@@ -286,7 +340,11 @@ public:
         if (writer->write(selected.data(), numSamples))
         {
             if (acceptedSamples.load(std::memory_order_relaxed) == 0)
-                timelineStartMs = alignedTimelineStartMs;
+            {
+                if (std::isfinite(alignedTimelineStartMs))
+                    timelineStartMs.store(alignedTimelineStartMs, std::memory_order_relaxed);
+                firstAcceptedTimeMs.store(juce::Time::getMillisecondCounterHiRes(), std::memory_order_relaxed);
+            }
             acceptedSamples.fetch_add((std::int64_t)numSamples, std::memory_order_relaxed);
         }
         else
@@ -332,6 +390,10 @@ private:
     std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter> threadedWriter;
     std::atomic<juce::AudioFormatWriter::ThreadedWriter *> activeWriter{nullptr};
     std::atomic<bool> admissionOpen{false};
+    std::atomic<bool> prepared{false};
+    std::atomic<bool> preparedTakeAdmission{false};
+    std::atomic<double> activationTimeMs{0.0};
+    std::atomic<double> firstAcceptedTimeMs{0.0};
     std::atomic<int> inFlightCallbacks{0};
     std::atomic<bool> drainRequested{false};
     juce::WaitableEvent callbacksDrained;
@@ -343,7 +405,7 @@ private:
     double actualSampleRate = 0.0;
     int captureChannelCount = 0;
     int captureChannelOffset = 0;
-    double timelineStartMs = std::numeric_limits<double>::quiet_NaN();
+    std::atomic<double> timelineStartMs{std::numeric_limits<double>::quiet_NaN()};
     double recordingLatencyMs = 0.0;
     bool captureSessionPresent = false;
     StopResult lastStopResult;

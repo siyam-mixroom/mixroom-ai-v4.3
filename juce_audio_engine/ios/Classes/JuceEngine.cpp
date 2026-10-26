@@ -2413,7 +2413,7 @@ bool JuceEngine::prepareRecordingInputs(int desiredInputChannels,
     if (isV2PlaybackSession())
         return false;
     desiredInputChannels = juce::jmax(0, desiredInputChannels);
-    return applyPreferredAudioDeviceSetup(desiredInputChannels, true, reason);
+    return applyPreferredAudioDeviceSetup(desiredInputChannels, !hasRetainedRecordingInput(), reason);
 }
 
 bool JuceEngine::preparePlaybackRoute(const juce::String &reason)
@@ -2504,6 +2504,13 @@ void JuceEngine::changeListenerCallback(juce::ChangeBroadcaster *source)
                 std::memory_order_acq_rel,
                 std::memory_order_relaxed))
             return;
+    }
+
+    if (preparedRecordingState.everPrepared.load(std::memory_order_acquire) &&
+        !hasRetainedRecordingInput())
+    {
+        invalidatePreparedRecording();
+        if (onRecordingDeviceChange) onRecordingDeviceChange();
     }
 
     const double sr =
@@ -9575,7 +9582,7 @@ bool JuceEngine::play()
             activeInputChannels == desiredInputChannels;
         const bool verifiedOwnedInputActive =
             verifiedPreparedInputShape &&
-            (wavCapture.isActive() || shouldRouteLiveInputToGraphV2());
+            (wavCapture.isActive() || hasRetainedRecordingInput() || shouldRouteLiveInputToGraphV2());
         const bool invalidV2Route = v2PlaybackCallbackDetached ||
             missingOutputRoute ||
             (activeInputChannels != 0 && !verifiedOwnedInputActive);
@@ -16777,12 +16784,20 @@ void JuceEngine::routeLiveInputToRow(int row, int channelCount, int channelStart
 
 bool JuceEngine::startRecordingToWav(const juce::File &file,
                                      int channelStart,
-                                     int channelCount)
+                                     int channelCount,
+                                     bool prepareOnly)
 {
-    if (wavCapture.isActive())
+    if (wavCapture.isActive() || wavCapture.isPrepared())
         return false;
 
     const bool v2Recording = isV2PlaybackSession();
+    if (prepareOnly)
+    {
+        if (channelStart < 0 || (channelCount != 1 && channelCount != 2) ||
+            channelStart + channelCount != desiredInputOpenChannels.load(std::memory_order_relaxed))
+            return false;
+    }
+    else
 #if (JUCE_MAC && !JUCE_IOS) || JUCE_IOS
     if (v2Recording)
     {
@@ -16799,7 +16814,7 @@ bool JuceEngine::startRecordingToWav(const juce::File &file,
     else
 #endif
     {
-        if (v2Recording)
+        if (v2Recording || prepareOnly)
             return false;
 
         const int requiredInputs = juce::jlimit(
@@ -16824,7 +16839,7 @@ bool JuceEngine::startRecordingToWav(const juce::File &file,
     int numInputs = dev->getActiveInputChannels().countNumberOfSetBits();
     if (numInputs <= 0)
     {
-        if (v2Recording)
+        if (v2Recording || prepareOnly)
             return false;
         const int desiredInputs =
             juce::jlimit(1, 32, juce::jmax(channelStart + channelCount, 1));
@@ -16840,7 +16855,7 @@ bool JuceEngine::startRecordingToWav(const juce::File &file,
     if (numInputs <= 0)
         return false;
 
-    if (v2Recording)
+    if (v2Recording || prepareOnly)
     {
         if (channelStart < 0 || channelCount <= 0 ||
             channelStart + channelCount > numInputs)
@@ -16860,14 +16875,13 @@ bool JuceEngine::startRecordingToWav(const juce::File &file,
     const double latencyMs = recordingRoundTripLatencyMs(
         dev->getInputLatencyInSamples(), dev->getOutputLatencyInSamples(), acceptedSampleRate);
     recordingLatencyMs.store(latencyMs, std::memory_order_relaxed);
-    if (!wavCapture.start(file,
-                          acceptedSampleRate,
-                          channelCount,
-                          channelStart,
-                          latencyMs))
+    const bool capturePrepared = prepareOnly
+        ? wavCapture.prepare(file, acceptedSampleRate, channelCount, channelStart, latencyMs)
+        : wavCapture.start(file, acceptedSampleRate, channelCount, channelStart, latencyMs);
+    if (!capturePrepared)
         return false;
 
-    if (!v2Recording || !liveInputMonitoringEnabled)
+    if (!prepareOnly && (!v2Recording || !liveInputMonitoringEnabled))
         routeLiveInputToRow(/*row=*/0, channelCount, channelStart);
     logCurrentAudioDeviceState("recording-started");
     return true;
@@ -16880,13 +16894,16 @@ bool JuceEngine::startIndependentInputRecordingToWav(
     int channelCount,
     int inputChannelStart,
     unsigned int inputDeviceID,
-    unsigned int outputDeviceID)
+    unsigned int outputDeviceID,
+    bool prepareOnly,
+    int inputBufferFrames)
 {
-    if (wavCapture.isActive() || !engineInitialized ||
+    if (wavCapture.isActive() || wavCapture.isPrepared() || !engineInitialized ||
         !isV2PlaybackSession() || inputSampleRate <= 1000.0 || inputChannelStart < 0 ||
         (channelCount != 1 && channelCount != 2))
         return false;
 
+    independentPreparedCapture.store(false, std::memory_order_release);
     auto *device = deviceManager.getCurrentAudioDevice();
     if (device == nullptr || v2PlaybackCallbackDetached ||
         metronomeCallback == nullptr ||
@@ -16896,6 +16913,8 @@ bool JuceEngine::startIndependentInputRecordingToWav(
         device->getCurrentBufferSizeSamples() <= 0)
         return false;
 
+    preparedRecordingState.bindEndpoints(juce::String(inputDeviceID), juce::String(outputDeviceID));
+    independentCaptureBufferFrames.store(inputBufferFrames > 0 ? inputBufferFrames : device->getCurrentBufferSizeSamples(), std::memory_order_relaxed);
     const double outputSampleRate = device->getCurrentSampleRate();
     juce::BigInteger inputChannels;
     inputChannels.setRange(inputChannelStart, channelCount, true);
@@ -16908,7 +16927,10 @@ bool JuceEngine::startIndependentInputRecordingToWav(
     independentHardwareLatencyMs.store(inputHardwareMs + outputHardwareMs, std::memory_order_relaxed);
     recordingLatencyMs.store(latencyMs, std::memory_order_relaxed);
     independentInputCaptureMode.store(true, std::memory_order_release);
-    if (!wavCapture.start(file, inputSampleRate, channelCount, 0, latencyMs))
+    const bool capturePrepared = prepareOnly
+        ? wavCapture.prepare(file, inputSampleRate, channelCount, 0, latencyMs)
+        : wavCapture.start(file, inputSampleRate, channelCount, 0, latencyMs);
+    if (!capturePrepared)
     {
         independentInputCaptureMode.store(false, std::memory_order_release);
         return false;
@@ -16926,18 +16948,28 @@ void JuceEngine::captureIndependentInput(const float *const *inputs,
     if (!independentInputCaptureMode.load(std::memory_order_acquire))
         return;
     if (!wavCapture.isActive() ||
-        !canCaptureRecordingBlock(isTransportPlaying(), wavCapture.getAcceptedSamples()))
+        !canCaptureRecordingBlock(isTransportPlaying(), wavCapture.getAcceptedSamples(), wavCapture.isPreparedTake()))
         return;
     double timelineMs = std::numeric_limits<double>::quiet_NaN();
     if (wavCapture.getAcceptedSamples() == 0)
     {
         const double timestampPosition = recordingTimelineClock.positionAt(
             hostTimeNs, independentCaptureClockGeneration.load(std::memory_order_relaxed));
-        // Wait for this take's first playing output block. Once writing begins,
-        // a transient clock publication must never drop recorded samples.
-        if (!std::isfinite(timestampPosition))
+        // The legacy cold route waits for its playing output clock. Prepared
+        // capture retains its first block and fills in the timestamp below.
+        if (!std::isfinite(timestampPosition) && !independentPreparedCapture.load(std::memory_order_acquire))
             return;
         timelineMs = timestampPosition - independentHardwareLatencyMs.load(std::memory_order_relaxed);
+    }
+    if (independentPreparedCapture.load(std::memory_order_acquire))
+    {
+        if (wavCapture.getAcceptedSamples() == 0)
+            independentFirstInputHostTimeNs.store(hostTimeNs, std::memory_order_relaxed);
+        const auto firstHostTime = independentFirstInputHostTimeNs.load(std::memory_order_relaxed);
+        const double firstPosition = recordingTimelineClock.positionAt(firstHostTime,
+            independentCaptureClockGeneration.load(std::memory_order_relaxed));
+        if (std::isfinite(firstPosition))
+            wavCapture.setFirstSampleTimelineMs(firstPosition - independentHardwareLatencyMs.load(std::memory_order_relaxed));
     }
     wavCapture.capture(inputs, inputs != nullptr ? numChannels : 0, numSamples, 0, timelineMs);
 }
@@ -17080,6 +17112,20 @@ JuceEngine::getMacIndependentInputMonitoringFactsV2() const
 RealtimeWavCapture::StopResult JuceEngine::stopRecording()
 {
     auto captureResult = wavCapture.stop();
+#if JUCE_MAC && !JUCE_IOS
+    if (independentPreparedCapture.exchange(false, std::memory_order_acq_rel) &&
+        captureResult.success && !std::isfinite(captureResult.timelineStartMs))
+    {
+        captureResult.success = false;
+        captureResult.diagnosticCode = "actual_state_unavailable";
+    }
+#endif
+    completeRecordingStop();
+    return captureResult;
+}
+
+void JuceEngine::completeRecordingStop()
+{
     independentInputCaptureMode.store(false, std::memory_order_release);
 
 #if JUCE_MAC && !JUCE_IOS
@@ -17089,13 +17135,12 @@ RealtimeWavCapture::StopResult JuceEngine::stopRecording()
 #if JUCE_IOS
     logCurrentAudioDeviceState("recording-stopped");
 #else
-    if (!isV2PlaybackSession())
+    if (!isV2PlaybackSession() && !hasRetainedRecordingInput())
         applyPreferredAudioDeviceSetup(/*desiredInputChannels=*/0,
                                        /*forceReopen=*/true,
                                        "stopRecording-restorePlayback");
     logCurrentAudioDeviceState("recording-stopped");
 #endif
-    return captureResult;
 }
 
 RealtimeWavCapture::StopResult JuceEngine::finalizeRecordingCaptureV2()
@@ -17107,6 +17152,9 @@ void JuceEngine::discardRecordingCapture()
 {
     wavCapture.stop(true);
     independentInputCaptureMode.store(false, std::memory_order_release);
+#if JUCE_MAC && !JUCE_IOS
+    independentPreparedCapture.store(false, std::memory_order_release);
+#endif
 #if JUCE_MAC && !JUCE_IOS
     if (!isV2PlaybackSession())
 #endif
@@ -17123,7 +17171,7 @@ void JuceEngine::captureInput(const float *const *input, int numInputChannels, i
     if (independentInputCaptureMode.load(std::memory_order_acquire))
         return;
     if (!wavCapture.isActive() ||
-        !canCaptureRecordingBlock(isTransportPlaying(), wavCapture.getAcceptedSamples()))
+        !canCaptureRecordingBlock(isTransportPlaying(), wavCapture.getAcceptedSamples(), wavCapture.isPreparedTake()))
         return;
     wavCapture.capture(input, numInputChannels, numSamples, -1,
                        getTransportSeconds() * 1000.0 -
@@ -18345,3 +18393,12 @@ const juce::StringArray JuceEngine::mixroomPlugins{
     "Volume Shaper",
     "Time Shaper",
 };
+
+#include "../../native/PreparedRecordingEngine.inc"
+
+bool JuceEngine::waitForPreparedRecordingCallback(int timeoutMs)
+{
+    if (metronomeCallback == nullptr) return false;
+    metronomeCallback->beginFirstValidCallbackProof();
+    return metronomeCallback->waitForFirstValidCallback(timeoutMs);
+}

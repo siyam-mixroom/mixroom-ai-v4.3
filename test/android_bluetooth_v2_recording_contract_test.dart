@@ -388,6 +388,7 @@ void main() {
       );
       final claim = resume.indexOf(
         '_androidV2ForegroundRecoveryPending = false',
+        resume.indexOf('await cleanup'),
       );
       final recovery = resume.indexOf(
         '_recoverV2PlaybackAfterAudioSessionInvalidation',

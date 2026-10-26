@@ -762,8 +762,8 @@ void main() {
       RegExp(
         r'_v2UserVisibleOutputIdentity = _userVisibleOutputIdentityV2\(\s*initialRoute',
       ).allMatches(editor).length,
-      2,
-      reason: 'both desktop/mobile coordinator startup paths seed identity',
+      3,
+      reason: 'desktop, mobile, and call-deferred startup paths seed identity',
     );
   });
 

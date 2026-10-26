@@ -5,6 +5,7 @@
 #include "NativeEffects.h"
 #include "JuceLogBridge.h"
 #include "../../../../native/RealtimeWavCapture.h"
+#include "../../../../native/PreparedRecordingState.h"
 #include "../../../../native/RecordingTimelineClock.h"
 #include "../../../../native/SampledPitchSemantics.h"
 #include "../../../../native/TimelineMidiBoundary.h"
@@ -5196,7 +5197,22 @@ public:
     // Recording
     bool startRecordingToWav(const juce::File &file,
                              int channelStart,
-                             int channelCount);
+                             int channelCount,
+                             bool prepareOnly = false);
+    juce::NamedValueSet sealPreparedRecording(std::int64_t generation);
+    PreparedRecordingFileConfiguration snapshotPreparedRecordingFile(int channelStart, int channelCount);
+    juce::NamedValueSet sealPreparedRecording(const PreparedRecordingFileConfiguration &configuration);
+    bool prepareRecordingFile(const juce::File &file, const PreparedRecordingFileConfiguration &configuration);
+    void retainPreparedInput(std::int64_t generation, const juce::String &inputId = {}, const juce::String &outputId = {});
+    bool activatePreparedRecording(const juce::String &token, std::int64_t generation,
+                                    const juce::String &takeId, int transportMode,
+                                    double positionSeconds);
+    bool releasePreparedRecording(const juce::String &token);
+    juce::NamedValueSet getPreparedRecordingTiming() const;
+    void invalidatePreparedRecording() noexcept { preparedRecordingState.invalidate(); wavCapture.invalidate(); }
+    bool hasRetainedRecordingInput() const { return preparedRecordingState.deviceMatches(deviceManager.getCurrentAudioDevice()); }
+    bool hasRetainedRecordingInputProof() const { return preparedRecordingState.hasRetainedProof(); }
+
     RealtimeWavCapture::StopResult finalizeRecordingCapture();
     void completeRecordingStop(bool restorePlaybackRoute);
     RealtimeWavCapture::StopResult stopRecording(bool restorePlaybackRoute = true);
@@ -5897,6 +5913,7 @@ private:
 
     // Recording state
     RealtimeWavCapture wavCapture;
+    PreparedRecordingState preparedRecordingState;
     std::atomic<double> recordingLatencyMs{0.0};
     std::atomic<int> recordingRestoreDesiredInputs{0};
     juce::AudioDeviceManager::AudioDeviceSetup recordingRestorePlaybackSetup;
@@ -6073,6 +6090,7 @@ public:
     // ===== AudioIODeviceCallback =====
     void audioDeviceAboutToStart(juce::AudioIODevice *device) override
     {
+        engine.invalidatePreparedRecording();
         callbackReady.store(false, std::memory_order_release);
         sampleRate = device->getCurrentSampleRate();
         const int preparedBlockCapacity = device->getCurrentBufferSizeSamples();
@@ -6096,8 +6114,15 @@ public:
             std::memory_order_release);
     }
 
+    void audioDeviceError(const juce::String &message) override
+    {
+        engine.invalidatePreparedRecording();
+        player.audioDeviceError(message);
+    }
+
     void audioDeviceStopped() override
     {
+        engine.invalidatePreparedRecording();
         callbackReady.store(false, std::memory_order_release);
         expectedBlockCapacity.store(0, std::memory_order_relaxed);
         expectedInputChannels.store(0, std::memory_order_relaxed);

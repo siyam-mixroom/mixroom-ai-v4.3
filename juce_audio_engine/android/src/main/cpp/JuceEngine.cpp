@@ -6514,7 +6514,7 @@ bool JuceEngine::playPlaybackV2Android()
         activeInputChannels == desiredInputChannels;
     const bool verifiedOwnedInputActive =
         verifiedPreparedInputShape &&
-        (wavCapture.isActive() || shouldRouteLiveInputToGraphV2());
+        (wavCapture.isActive() || hasRetainedRecordingInput() || shouldRouteLiveInputToGraphV2());
     if (!engineInitialized || !audioCallbackAttached ||
         metronomeCallback == nullptr || device == nullptr || !device->isOpen() ||
         device->getActiveOutputChannels().countNumberOfSetBits() <= 0 ||
@@ -11684,9 +11684,10 @@ void JuceEngine::routeLiveInputToRow(int row, int channelCount, int channelStart
 
 bool JuceEngine::startRecordingToWav(const juce::File &file,
                                      int channelStart,
-                                     int channelCount)
+                                     int channelCount,
+                                     bool prepareOnly)
 {
-    if (wavCapture.isActive())
+    if (wavCapture.isActive() || wavCapture.isPrepared())
         return false;
 
     const bool v2Recording = androidV2RecordingPrepared;
@@ -11757,14 +11758,13 @@ bool JuceEngine::startRecordingToWav(const juce::File &file,
     const double latencyMs = recordingRoundTripLatencyMs(
         dev->getInputLatencyInSamples(), dev->getOutputLatencyInSamples(), acceptedSampleRate);
     recordingLatencyMs.store(latencyMs, std::memory_order_relaxed);
-    if (!wavCapture.start(file,
-                          acceptedSampleRate,
-                          channelCount,
-                          channelStart,
-                          latencyMs))
+    const bool capturePrepared = prepareOnly
+        ? wavCapture.prepare(file, acceptedSampleRate, channelCount, channelStart, latencyMs)
+        : wavCapture.start(file, acceptedSampleRate, channelCount, channelStart, latencyMs);
+    if (!capturePrepared)
         return failAndRestorePlaybackMode();
 
-    if (!v2Recording || !liveInputMonitoringEnabled)
+    if (!prepareOnly && (!v2Recording || !liveInputMonitoringEnabled))
         routeLiveInputToRow(/*row=*/0, channelCount, channelStart);
     logCurrentAudioDeviceState("recording-started");
     return true;
@@ -11795,6 +11795,7 @@ RealtimeWavCapture::StopResult JuceEngine::finalizeRecordingCapture()
 
 void JuceEngine::completeRecordingStop(bool restorePlaybackRoute)
 {
+    if (hasRetainedRecordingInput()) return;
     routeLiveInputToRow(/*row=*/0, /*channelCount=*/0, /*channelStart=*/0);
     const int restoreInputs = juce::jmax(
         0,
@@ -11827,7 +11828,7 @@ bool JuceEngine::isRecording() const
 void JuceEngine::captureInput(const float *const *input, int numInputChannels, int numSamples)
 {
     if (!wavCapture.isActive() ||
-        !canCaptureRecordingBlock(isTransportPlaying(), wavCapture.getAcceptedSamples()))
+        !canCaptureRecordingBlock(isTransportPlaying(), wavCapture.getAcceptedSamples(), wavCapture.isPreparedTake()))
         return;
     wavCapture.capture(input, numInputChannels, numSamples, -1,
                        getTransportSeconds() * 1000.0 -
@@ -13019,3 +13020,5 @@ const juce::StringArray JuceEngine::mixroomPlugins{
     "Volume Shaper",
     "Time Shaper",
 };
+
+#include "../../../../native/PreparedRecordingEngine.inc"

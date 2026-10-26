@@ -57,6 +57,10 @@ class L10n {
   /// Simple translation map (replace with your ARB-generated translations)
   static Map<String, Map<String, String>> get _translations => const {
     'en': {
+      'Recording {number}': 'Recording {number}',
+      'Preparing recording…': 'Preparing recording…',
+      'Cancel recording start': 'Cancel recording start',
+      'Could not prepare the recording input. Check Audio Routing and try again.': 'Could not prepare the recording input. Check Audio Routing and try again.',
       'Account changed. Sign in again.': 'Account changed. Sign in again.',
       'Project name already exists': 'Project name already exists',
       'Save as “{name}” instead?': 'Save as “{name}” instead?',
@@ -2480,6 +2484,10 @@ class L10n {
       'Finish': 'Finish',
     },
     'ko': {
+      'Recording {number}': '녹음 {number}',
+      'Preparing recording…': '녹음 준비 중…',
+      'Cancel recording start': '녹음 시작 취소',
+      'Could not prepare the recording input. Check Audio Routing and try again.': '녹음 입력을 준비할 수 없습니다. 오디오 라우팅을 확인한 후 다시 시도해 주세요.',
       'Account changed. Sign in again.': '계정이 변경되었습니다. 다시 로그인해 주세요.',
       'Project name already exists': '같은 프로젝트 이름이 있습니다',
       'Save as “{name}” instead?': '“{name}”(으)로 저장할까요?',
@@ -4777,6 +4785,7 @@ class L10n {
       'Finish': '완료',
     },
     'zh': {
+      'Recording {number}': '录音 {number}',
       'AI-assisted music production': 'AI 辅助音乐制作',
       'Checking for updates…': '正在检查更新…',
       'Version {version} is available': '版本 {version} 已可用',
@@ -5855,6 +5864,10 @@ class L10n {
       'Retune Speed: how fast notes move.': 'Retune Speed: 音符移动速度。',
     },
     'ja': {
+      'Recording {number}': '録音 {number}',
+      'Preparing recording…': '録音を準備中…',
+      'Cancel recording start': '録音開始をキャンセル',
+      'Could not prepare the recording input. Check Audio Routing and try again.': '録音入力を準備できませんでした。オーディオルーティングを確認して、もう一度お試しください。',
       'Account changed. Sign in again.': 'アカウントが変更されました。再度サインインしてください。',
       'Project name already exists': '同じプロジェクト名が存在します',
       'Save as “{name}” instead?': '「{name}」として保存しますか？',

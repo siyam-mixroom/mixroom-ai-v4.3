@@ -60,7 +60,8 @@ Future<AndroidRecordingInputRefreshV2> readAndroidRecordingInputRefreshV2({
 /// current, running capture snapshot may supply its user-visible name.
 String verifiedAndroidInputNameV2(AndroidRecordingInputV2? configuration,
     AudioRouteSnapshotV2 snapshot, int? currentGeneration) {
-  final capturing = snapshot.intent == AudioRouteIntentV2.preparingRecording ||
+  final capturing = snapshot.intent == AudioRouteIntentV2.recordingReady ||
+      snapshot.intent == AudioRouteIntentV2.preparingRecording ||
       snapshot.intent == AudioRouteIntentV2.recording ||
       snapshot.intent == AudioRouteIntentV2.monitoring;
   if (configuration == null ||

@@ -4,6 +4,8 @@ import 'package:mixroom/helpers/authenticated_cloud_download.dart';
 import 'package:mixroom/helpers/cloud_project_service.dart';
 import 'package:mixroom/helpers/owner_cloud_publication.dart';
 import 'package:mixroom/helpers/project_manager.dart';
+import 'package:mixroom/helpers/cloud_project_operations.dart';
+import 'package:path/path.dart' as p;
 import 'package:mixroom/models/entitlement_models.dart';
 import 'package:mixroom/models/cloud_project_sharing_models.dart';
 
@@ -16,26 +18,48 @@ Future<void> syncLibraryProject({
   CloudProjectAccessItem? cloud,
 }) async {
   final operation = CloudDownloadOperation(auth);
-  final activity = local.cloudProjectId ?? local.projectId;
+  var activity = local.cloudProjectId ?? local.projectId;
   var saving = false;
+  // Editor autosave and background Exit publication use this directory lease.
+  // Read the binding after they finish, rather than capturing a stale revision.
+  final release = await CloudProjectOperations.acquire(
+    'legacy-publication', p.normalize(local.dir.absolute.path));
   try {
-    if (local.libraryAccountId != operation.accountId) return;
+    operation.check();
+    final source = await ProjectManager.readProjectJson(local.dir);
+    if ((source['libraryAccountId'] ?? source['cloudAccountId']) != operation.accountId ||
+        (source['projectId'] ?? source['project_id']) != local.projectId) {
+      return;
+    }
+    final cloudId = (source['cloudProjectId'] ?? source['cloud_project_id']) as String?;
+    activity = cloudId ?? local.projectId;
+    final revision = source['cloudDocumentRevision'] ?? source['cloud_document_revision'];
     if (await OwnerCloudPublication.hasCreationIntentFor(local.dir)) return;
     operation.check();
-    if ((local.cloudGroupId ?? '').isNotEmpty ||
-        (local.cloudProjectId != null &&
-            await OwnerCloudPublication.hasAnyIntent(local.cloudProjectId!))) {
+    if ((source['cloudGroupId'] ?? '').toString().isNotEmpty ||
+        (cloudId != null && await OwnerCloudPublication.hasAnyIntent(cloudId))) {
       await OwnerCloudPublication(service).publish(
         auth: auth,
         directory: local.dir,
-        cloudProjectId: local.cloudProjectId!,
+        cloudProjectId: cloudId!,
         onlyIfChanged: true,
       );
       return;
     }
     // A missing remote or a newer revision requires the existing open/resolve
     // flow. Never recreate or overwrite it in the background.
-    if (local.cloudProjectId != null) {
+    if (cloudId != null) {
+      if ((cloudId != local.cloudProjectId || revision != local.cloudDocumentRevision) &&
+          (cloud?.projectId != cloudId || cloud?.documentRevision != revision)) {
+        // An earlier queued save may have established or advanced this link.
+        // Resolve its current destination instead of recreating it in Personal.
+        final snapshot = await service.listProjects(auth: auth);
+        operation.check();
+        cloud = null;
+        for (final item in snapshot.cloudProjects) {
+          if (item.projectId == cloudId) cloud = item;
+        }
+      }
       if (cloud == null) {
         throw const CloudDownloadException(
           'PROJECT_NOT_FOUND',
@@ -49,7 +73,7 @@ Future<void> syncLibraryProject({
           'This cloud project is read-only. Your work is saved on this device.',
         );
       }
-      if (cloud.documentRevision != local.cloudDocumentRevision) {
+      if (cloud.documentRevision != revision) {
         throw const CloudSharingException(
           'REVISION_CONFLICT',
           'This project has a different cloud version. Choose a version before saving.',
@@ -60,12 +84,15 @@ Future<void> syncLibraryProject({
       operation: operation,
       service: service,
       directory: local.dir,
+      workspaceId: (cloud?.workspaceId ?? '').isEmpty ? null : cloud!.workspaceId,
+      organizationId: (cloud?.organizationId ?? '').isEmpty ? null : cloud!.organizationId,
       onSaving: () {
         saving = true;
         ProjectManager.beginCloudProjectSync(activity);
       },
     );
   } finally {
+    release();
     operation.dispose();
     if (saving) ProjectManager.endCloudProjectSync(activity);
   }

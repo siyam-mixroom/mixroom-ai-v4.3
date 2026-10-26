@@ -55,17 +55,26 @@ void main() {
     final projectLoad = source.indexOf(
       'final projectLoaded = await _loadProjectIfAny();',
     );
-    final iosCoordinator = source.indexOf(
-      'if (_isBluetoothV2Session && Platform.isIOS)',
+    expect(projectLoad, isNonNegative);
+    final completeSession = source.indexOf(
+      '_completeEditorSessionAfterProjectLoad(',
       projectLoad,
     );
+    expect(completeSession, greaterThan(projectLoad));
+    final completionHelper = source.indexOf(
+      'Future<bool> _completeEditorSessionAfterProjectLoad(',
+    );
+    expect(completionHelper, greaterThan(completeSession));
+    final iosCoordinator = source.indexOf(
+      'if (_isBluetoothV2Session && Platform.isIOS && !_playbackDeferredForCall)',
+      completionHelper,
+    );
+    expect(iosCoordinator, greaterThan(completionHelper));
     final coordinatorStart = source.indexOf(
       'final initialRoute = await coordinator.start();',
       iosCoordinator,
     );
 
-    expect(projectLoad, isNonNegative);
-    expect(iosCoordinator, greaterThan(projectLoad));
     expect(coordinatorStart, greaterThan(iosCoordinator));
     expect(source, isNot(contains('_iosAudioRouteReopenRequiredV2')));
     expect(source, isNot(contains('audioRouteObservationEventsV2')));
@@ -113,9 +122,8 @@ void main() {
   });
 
   test('explicit output-only reconfigure helper remains available for iOS', () {
-    final source = File(
-      'juce_audio_engine/ios/Classes/JuceEngine.cpp',
-    ).readAsStringSync();
+    final source = File('juce_audio_engine/ios/Classes/JuceEngine.cpp')
+        .readAsStringSync();
     final start = source.indexOf(
       'bool JuceEngine::reconfigurePlaybackRouteV2(',
     );
@@ -142,9 +150,8 @@ void main() {
   });
 
   test('iOS coordinator applies and verifies the route-aware JUCE clock', () {
-    final source = File(
-      'juce_audio_engine/ios/Classes/JuceAudioEnginePlugin.m',
-    ).readAsStringSync();
+    final source = File('juce_audio_engine/ios/Classes/JuceAudioEnginePlugin.m')
+        .readAsStringSync();
     final apply = objectiveCMethod(
       source,
       '- (NSDictionary<NSString *, id> *)applyAudioRouteConfigurationV2:(NSDictionary *)args {',
@@ -180,9 +187,8 @@ void main() {
   });
 
   test('failed callback workaround and effect stack logging are absent', () {
-    final header = File(
-      'juce_audio_engine/ios/Classes/JuceEngine.h',
-    ).readAsStringSync();
+    final header = File('juce_audio_engine/ios/Classes/JuceEngine.h')
+        .readAsStringSync();
     final effects = File(
       'juce_audio_engine/android/src/main/cpp/NativeEffects.h',
     ).readAsStringSync();

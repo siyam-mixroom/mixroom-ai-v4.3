@@ -3566,7 +3566,7 @@ public:
         return running.load(std::memory_order_acquire);
     }
 
-    bool startCapture(const juce::File &file, AudioDeviceID outputDeviceID)
+    bool startCapture(const juce::File &file, AudioDeviceID outputDeviceID, bool prepareOnly = false)
     {
         const std::lock_guard<std::mutex> lock(controlMutex);
         if (!running.load(std::memory_order_acquire) ||
@@ -3581,7 +3581,7 @@ public:
                 channelCount.load(std::memory_order_acquire),
                 channelStart.load(std::memory_order_acquire),
                 deviceID.load(std::memory_order_acquire),
-                outputDeviceID))
+                outputDeviceID, prepareOnly, bufferFrames.load(std::memory_order_acquire)))
             return false;
 
         captureEnabled.store(true, std::memory_order_release);
@@ -3703,6 +3703,7 @@ private:
 
     void recordRenderError(OSStatus status) noexcept
     {
+        JuceEngine::get().invalidatePreparedRecording();
         OSStatus expected = noErr;
         firstRenderErrorStatus.compare_exchange_strong(
             expected,
@@ -4021,6 +4022,7 @@ MixroomMacInputProbe &mixroomMacInputProbeV2()
 
 + (void)stopMacInputProbeV2ObjC
 {
+    JuceEngine::get().invalidatePreparedRecording();
     mixroomMacInputProbeV2().stop();
 }
 
@@ -7026,6 +7028,63 @@ MixroomMacInputProbe &mixroomMacInputProbeV2()
 {
     return @(JuceEngine::get().getMidiInputChannelFilter());
 }
+
++ (BOOL)prepareRecordingSessionObjC:(NSString *)path channelStart:(NSInteger)start channelCount:(NSInteger)count
+{
+    return JuceEngine::get().startRecordingToWav(juceFileFromNSString(path), (int)start, (int)count, true);
+}
++ (NSDictionary *)sealPreparedRecordingObjC:(int64_t)generation
+{
+    const auto values = JuceEngine::get().sealPreparedRecording(generation);
+    NSMutableDictionary *result = [NSMutableDictionary dictionary];
+    for (int i = 0; i < values.size(); ++i) {
+        NSString *key = [NSString stringWithUTF8String:values.getName(i).toString().toRawUTF8()];
+        const auto value = values.getValueAt(i);
+        if (value.isString()) result[key] = [NSString stringWithUTF8String:value.toString().toRawUTF8()];
+        else if (value.isBool()) result[key] = (bool)value ? @YES : @NO;
+        else if (value.isInt() || value.isInt64()) result[key] = @((juce::int64)value);
+        else result[key] = @((double)value);
+    }
+    return result;
+}
++ (BOOL)activatePreparedRecordingObjC:(NSString *)token generation:(int64_t)generation takeId:(NSString *)takeId transportMode:(NSInteger)mode positionSeconds:(double)seconds
+{
+    return JuceEngine::get().activatePreparedRecording(juceStringFromNSString(token), generation,
+        juceStringFromNSString(takeId), (int)mode, seconds);
+}
++ (BOOL)releasePreparedRecordingObjC:(NSString *)token
+{
+    return JuceEngine::get().releasePreparedRecording(juceStringFromNSString(token));
+}
++ (NSDictionary *)getPreparedRecordingTimingObjC
+{
+    const auto facts = JuceEngine::get().getPreparedRecordingTiming();
+    return @{ @"takeId": [NSString stringWithUTF8String:facts["takeId"].toString().toRawUTF8()],
+              @"nativeRequestMs": @((double)facts["nativeRequestMs"]),
+              @"deviceEpoch": @((juce::int64)facts["deviceEpoch"]),
+              @"activationMs": @((double)facts["activationMs"]),
+              @"firstAcceptedMs": @((double)facts["firstAcceptedMs"]),
+              @"acceptedSamples": @((juce::int64)facts["acceptedSamples"]) };
+}
++ (void)retainPreparedInputObjC:(int64_t)generation {
+#if TARGET_OS_OSX
+    JuceEngine::get().retainPreparedInput(generation);
+#else
+    AVAudioSessionRouteDescription *route = [AVAudioSession sharedInstance].currentRoute;
+    JuceEngine::get().retainPreparedInput(generation,
+        juceStringFromNSString(route.inputs.firstObject.UID ?: @""),
+        juceStringFromNSString(route.outputs.firstObject.UID ?: @""));
+#endif
+}
++ (BOOL)hasRetainedRecordingInputObjC { return JuceEngine::get().hasRetainedRecordingInputProof(); }
+#if TARGET_OS_OSX
++ (BOOL)prepareMacInputRecordingV2ObjC:(NSString *)path channelStart:(NSInteger)start channelCount:(NSInteger)count outputDeviceID:(uint32_t)output
+{
+    auto &probe = mixroomMacInputProbeV2();
+    if (probe.getChannelStart() != start || probe.getChannelCount() != count) return NO;
+    return probe.startCapture(juceFileFromNSString(path), output, true);
+}
+#endif
 
 + (BOOL)startRecordingObjC:(NSString *)path
               channelStart:(NSInteger)start
