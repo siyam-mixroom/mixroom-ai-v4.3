@@ -123,6 +123,45 @@ void main() {
     },
   );
 
+  testWidgets('custom response reports focus, including when it goes away', (
+    tester,
+  ) async {
+    final focusChanges = <bool>[];
+    var showOptions = true;
+    late StateSetter setOuterState;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (context, setState) {
+              setOuterState = setState;
+              if (!showOptions) return const SizedBox.shrink();
+              return AiV3ClarificationOptions(
+                options: const <String>['Continue'],
+                busy: false,
+                onSubmit: (_) async => true,
+                onCancel: () {},
+                onFocusChanged: focusChanges.add,
+              );
+            },
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('ai_v3_clarification_custom')),
+    );
+    await tester.pump();
+    await tester.pump();
+    expect(focusChanges, <bool>[true]);
+
+    // A resolved clarification unmounts while its field is still focused.
+    setOuterState(() => showOptions = false);
+    await tester.pump();
+    expect(focusChanges, <bool>[true, false]);
+  });
+
   testWidgets('cancel dismisses controls without submitting', (tester) async {
     final submitted = <String>[];
     var canceled = false;

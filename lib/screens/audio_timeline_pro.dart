@@ -3415,8 +3415,16 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline>
 
   void _requestTimelineFocus() {
     if (!_timelineFocusNode.canRequestFocus) return;
+    // Timeline focus only serves hardware-key shortcuts. On touch devices,
+    // taking it from a text field would close the on-screen keyboard while
+    // the user is still typing.
+    if (!PlatformCapabilities.current.isDesktop && _textFieldHasFocus()) {
+      return;
+    }
     _timelineFocusNode.requestFocus();
   }
+
+  bool _textFieldHasFocus() => isEditorTextEntryFocused();
 
   bool _showPastePopupForEmptyTimelinePointerDown(Offset localPos) {
     if (!_hasPasteClipboard ||

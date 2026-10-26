@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'editor_control_density.dart';
 import 'editor_panel_ui.dart';
@@ -23,6 +24,101 @@ class EditorChatSurface extends StatelessWidget {
   @override
   Widget build(BuildContext context) =>
       EditorPopupSurface(radius: 29, child: child);
+}
+
+/// The AI prompt input. It wraps and grows up to [maxLines] lines, then
+/// scrolls. Return inserts a new line on touch devices, where the send button
+/// submits; on desktop Enter submits and Shift+Enter inserts a new line.
+class EditorChatPromptField extends StatelessWidget {
+  const EditorChatPromptField({
+    super.key,
+    required this.controller,
+    required this.focusNode,
+    required this.isDesktop,
+    required this.canSubmit,
+    required this.onSubmit,
+    required this.style,
+    this.hintText,
+    this.hintStyle,
+    this.readOnly = false,
+    this.onTap,
+  });
+
+  static const int maxLines = 5;
+  static const double minHeight = 44;
+
+  final TextEditingController controller;
+  final FocusNode focusNode;
+  final bool isDesktop;
+  final bool canSubmit;
+  final VoidCallback onSubmit;
+  final TextStyle style;
+  final String? hintText;
+  final TextStyle? hintStyle;
+  final bool readOnly;
+  final VoidCallback? onTap;
+
+  KeyEventResult _handleDesktopKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    if (key != LogicalKeyboardKey.enter &&
+        key != LogicalKeyboardKey.numpadEnter) {
+      return KeyEventResult.ignored;
+    }
+    // Shift+Enter falls through to the text input as a new line, and Enter
+    // must still confirm an in-progress IME composition (Korean, Japanese).
+    if (HardwareKeyboard.instance.isShiftPressed) return KeyEventResult.ignored;
+    final composing = controller.value.composing;
+    if (composing.isValid && !composing.isCollapsed) {
+      return KeyEventResult.ignored;
+    }
+    if (canSubmit) onSubmit();
+    return KeyEventResult.handled;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    Widget field = TextField(
+      controller: controller,
+      focusNode: focusNode,
+      readOnly: readOnly,
+      onTap: onTap,
+      style: style,
+      cursorColor: Colors.white,
+      minLines: 1,
+      maxLines: maxLines,
+      keyboardType: TextInputType.multiline,
+      textInputAction: TextInputAction.newline,
+      // The default handler closes the keyboard for any non-touch pointer.
+      // iOS can report a finger that way, so a tap on the chat history or
+      // timeline was dismissing the keyboard while the user was still typing.
+      onTapOutside: (_) {},
+      decoration: InputDecoration(
+        hintText: hintText,
+        hintStyle: hintStyle,
+        border: InputBorder.none,
+        isDense: true,
+        contentPadding: const EdgeInsets.symmetric(vertical: 7),
+      ),
+      textAlignVertical: TextAlignVertical.center,
+    );
+    if (isDesktop) {
+      field = Focus(
+        canRequestFocus: false,
+        skipTraversal: true,
+        onKeyEvent: _handleDesktopKey,
+        child: field,
+      );
+    }
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: minHeight),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        heightFactor: 1,
+        child: field,
+      ),
+    );
+  }
 }
 
 /// Match compact editor actions while retaining touch targets, labels,

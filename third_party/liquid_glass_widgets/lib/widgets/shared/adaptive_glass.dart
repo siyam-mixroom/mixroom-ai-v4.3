@@ -35,7 +35,7 @@ import 'shared_backdrop_key.dart';
 ///   child: Text('Hello glass'),
 /// )
 /// ```
-class AdaptiveGlass extends StatelessWidget {
+class AdaptiveGlass extends StatefulWidget {
   /// Creates a new [AdaptiveGlass].
   const AdaptiveGlass({
     required this.shape,
@@ -171,7 +171,9 @@ class AdaptiveGlass extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
+  State<AdaptiveGlass> createState() => _AdaptiveGlassState();
+
+  Widget _buildSurface(BuildContext context, Widget child) {
     // 1. Resolve Settings
     // In grouped mode, the explicit `settings` field is a const placeholder;
     // we must inherit the real settings from the ancestor layer.
@@ -693,6 +695,20 @@ class AdaptiveGlass extends StatelessWidget {
     }
     return null;
   }
+}
+
+class _AdaptiveGlassState extends State<AdaptiveGlass> {
+  // Each quality tier wraps the child in different widgets, and the adaptive
+  // scope can switch tiers at any frame. The key moves the child into the new
+  // wrapper instead of rebuilding it, so focus, the keyboard connection, scroll
+  // position and other state inside the glass survive a tier change.
+  final GlobalKey _childKey = GlobalKey();
+
+  @override
+  Widget build(BuildContext context) => widget._buildSurface(
+    context,
+    KeyedSubtree(key: _childKey, child: widget.child),
+  );
 }
 
 /// Clips out the interior of a shape, leaving only the exterior.

@@ -30,12 +30,17 @@ class AiV3ClarificationOptions extends StatefulWidget {
     required this.busy,
     required this.onSubmit,
     required this.onCancel,
+    this.onFocusChanged,
   });
 
   final List<String> options;
   final bool busy;
   final AiV3ClarificationSubmit onSubmit;
   final VoidCallback onCancel;
+
+  /// Reports whether the custom response field holds keyboard focus, so the
+  /// host can keep the field above the on-screen keyboard.
+  final ValueChanged<bool>? onFocusChanged;
 
   @override
   State<AiV3ClarificationOptions> createState() =>
@@ -49,9 +54,29 @@ class _AiV3ClarificationOptionsState extends State<AiV3ClarificationOptions> {
   bool _submitting = false;
 
   bool get _disabled => widget.busy || _submitting;
+  bool _reportedFocus = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _customFocusNode.addListener(_handleCustomFocusChanged);
+  }
+
+  void _handleCustomFocusChanged() {
+    final focused = _customFocusNode.hasFocus;
+    if (focused == _reportedFocus) return;
+    _reportedFocus = focused;
+    widget.onFocusChanged?.call(focused);
+  }
 
   @override
   void dispose() {
+    _customFocusNode.removeListener(_handleCustomFocusChanged);
+    final onFocusChanged = widget.onFocusChanged;
+    if (_reportedFocus && onFocusChanged != null) {
+      // The host rebuilds in response, which is not allowed during unmount.
+      WidgetsBinding.instance.addPostFrameCallback((_) => onFocusChanged(false));
+    }
     _customController.dispose();
     _customFocusNode.dispose();
     super.dispose();
@@ -157,6 +182,7 @@ class _AiV3ClarificationOptionsState extends State<AiV3ClarificationOptions> {
             minLines: 1,
             maxLines: 4,
             textInputAction: TextInputAction.send,
+            onTapOutside: (_) {},
             onSubmitted: (_) => _submit(_customController.text),
             style: const TextStyle(
               fontFamily: 'Pretendard',

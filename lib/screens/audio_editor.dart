@@ -7670,6 +7670,15 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   bool _chatExpanded = false;
   bool _chatInputActive = false;
+  bool _chatClarificationInputFocused = false;
+  final GlobalKey _chatHistoryPanelKey = GlobalKey(
+    debugLabel: 'chat_history_panel',
+  );
+  final GlobalKey _chatBarKey = GlobalKey(debugLabel: 'chat_bar');
+  // Extra height of the multi-line chat bar above its one-line size.
+  double _chatBarMeasuredGrowth = 0.0;
+  double get _chatBarGrowth =>
+      _commentToolActive || _isViewOnly ? 0.0 : _chatBarMeasuredGrowth;
   bool _chatHasText = false;
   final Map<String, DateTime> _dawPanelOpenedAt = <String, DateTime>{};
   bool _feedbackSubmissionInFlight = false;
@@ -7677,6 +7686,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   late final InstrumentClassifier _classifier;
   late final SpleeterStemSeparator _spleeterStemSeparator;
   final FocusNode _chatFocusNode = FocusNode();
+  // On touch screens the selection area takes focus on tap, which would close
+  // the keyboard. Text fields inside the chat history stay focusable.
+  final FocusNode _chatHistorySelectionFocusNode = FocusNode(
+    debugLabel: 'chat_history_selection',
+    canRequestFocus: PlatformCapabilities.current.isDesktop,
+  );
   late final ChatPipeline _chatPipeline;
   late final LocalMixingModel _mixModel;
   late final MixingMagnitudePredictor _magnitudePredictor;
@@ -8072,6 +8087,21 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       _chatInputActive = hasFocus;
     });
     _setDawPanelVisible('chat_input', hasFocus);
+  }
+
+  void _handleChatBarHeightChanged(double height) {
+    final growth = math.max(0.0, height - _kChatBarFixedHeight);
+    if (!mounted || (growth - _chatBarMeasuredGrowth).abs() < 0.5) return;
+    setState(() {
+      _chatBarMeasuredGrowth = growth;
+    });
+  }
+
+  void _handleChatClarificationFocusChanged(bool focused) {
+    if (!mounted || _chatClarificationInputFocused == focused) return;
+    setState(() {
+      _chatClarificationInputFocused = focused;
+    });
   }
 
   String? _topPopupPanelId(_TopPopupType popupType) {
@@ -14625,6 +14655,18 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     _chatFocusNode.unfocus();
   }
 
+  void _collapseChatWindowFromTapAway(Offset globalPosition) {
+    // The tap-away layer is sized from the default history height, but the
+    // history panel can be resized taller on tablet and desktop.
+    final historyBox = _chatHistoryPanelKey.currentContext?.findRenderObject();
+    if (historyBox is RenderBox && historyBox.hasSize && historyBox.attached) {
+      final historyRect =
+          historyBox.localToGlobal(Offset.zero) & historyBox.size;
+      if (historyRect.contains(globalPosition)) return;
+    }
+    _collapseChatWindow();
+  }
+
   void _collapseChatWindow({bool dismissKeyboard = true}) {
     if (!mounted) return;
     if (dismissKeyboard) {
@@ -15684,6 +15726,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     _chatWaitWorkingTimer?.cancel();
     _chatTextController.dispose();
     _chatFocusNode.dispose();
+    _chatHistorySelectionFocusNode.dispose();
     _audioStartupRetryFocusNode.dispose();
     _audioStartupBackFocusNode.dispose();
     _tabletAudioClipNameFocusNode.dispose();
@@ -43298,6 +43341,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     final useChatBarAnchor = anchoredChatBarRect != null && stackSize != null;
     final chatHistoryBaseBottom =
         _kChatBarStackHeight +
+        _chatBarGrowth +
         (tabletDaw ? 0.0 : _kTransportBarHeight) +
         transportVisualBottomInset +
         _chatHistoryBottomGap +
@@ -43385,6 +43429,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       child: _wrapDesktopChatSurfaceKeyboardHandler(
         child: _dawTutorialTarget('tutorial:chat_history', RepaintBoundary(
           child: SizedBox(
+            key: _chatHistoryPanelKey,
             height: chatHistoryHeight,
             child: AnimatedContainer(
               duration: MediaQuery.disableAnimationsOf(context)
@@ -43533,6 +43578,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                         context: overlayContext,
                                         removeBottom: true,
                                         child: SelectionArea(
+                                          focusNode:
+                                              _chatHistorySelectionFocusNode,
                                           child: Chat(
                                             chatController: _chatController,
                                             currentUserId: 'user',
@@ -43569,6 +43616,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                                         scrollController:
                                                             _chatListScrollController,
                                                         handleSafeArea: false,
+                                                        // The package default (onDrag) closes the keyboard on every chat scroll.
+                                                        keyboardDismissBehavior:
+                                                            ScrollViewKeyboardDismissBehavior
+                                                                .manual,
                                                         bottomPadding: 8,
                                                         bottomSliver:
                                                             _isThinking
@@ -43911,6 +43962,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                                                             onCancel: () => _resolveAiV3Clarification(
                                                                               clarificationId,
                                                                             ),
+                                                                            onFocusChanged:
+                                                                                _handleChatClarificationFocusChanged,
                                                                           ),
                                                                         ],
                                                                       ),
@@ -44037,6 +44090,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     }
     final keyboardVisible = MediaQuery.viewInsetsOf(overlayContext).bottom > 0;
     if (!keyboardVisible) return false;
+    if (_chatExpanded && _chatClarificationInputFocused) return true;
     if (_usesTabletDesktopDawShell(overlayContext)) {
       return _chatExpanded &&
           (_chatInputActive || _chatFocusNode.hasFocus || _isThinking);
@@ -84510,6 +84564,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     }
     final chatBarExpanded = _chatExpanded && (_chatInputActive || _isThinking);
     Widget chatBar = _ChatBar(
+      // Wrappers below (banner, halo, read-only, floating overlay) come and
+      // go while typing; the key keeps the same text field and its keyboard.
+      key: _chatBarKey,
+      onHeightChanged: _handleChatBarHeightChanged,
       expanded: chatBarExpanded,
       hasText: _chatHasText,
       isThinking: _isThinking,
@@ -84534,7 +84592,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if (_aiChatConnection.offline || _aiChatConnection.restored) {
       chatBar = Stack(clipBehavior: Clip.none, children: [
         chatBar,
-        Positioned(left: 8, right: 8, bottom: _kChatBarFixedHeight + 6,
+        Positioned(left: 8, right: 8, bottom: _kChatBarFixedHeight + _chatBarGrowth + 6,
           child: IgnorePointer(child: FittedBox(
             fit: BoxFit.scaleDown,
             alignment: Alignment.centerLeft,
@@ -84601,7 +84659,28 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     );
   }
 
+  /// The displayed chat bar, grown upward from its one-line slot when the
+  /// prompt wraps onto several lines.
   Rect _displayedBottomChatBarRectForOverlay({
+    required Rect baseRect,
+    required Size stackSize,
+    required BuildContext overlayContext,
+  }) {
+    final slot = _displayedBottomChatBarSlotForOverlay(
+      baseRect: baseRect,
+      stackSize: stackSize,
+      overlayContext: overlayContext,
+    );
+    if (_chatBarGrowth <= 0.0) return slot;
+    return Rect.fromLTRB(
+      slot.left,
+      math.max(0.0, slot.top - _chatBarGrowth),
+      slot.right,
+      slot.bottom,
+    );
+  }
+
+  Rect _displayedBottomChatBarSlotForOverlay({
     required Rect baseRect,
     required Size stackSize,
     required BuildContext overlayContext,
@@ -84656,9 +84735,14 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                 ),
                 curve: Curves.easeOutCubic,
                 left: rect.left,
-                top: rect.top,
                 width: rect.width,
-                height: rect.height,
+                top: _commentToolActive ? rect.top : null,
+                height: _commentToolActive ? rect.height : null,
+                // The AI bar is anchored by its bottom edge so extra lines
+                // grow upward; it sizes itself to its text.
+                bottom: _commentToolActive
+                    ? null
+                    : math.max(0.0, stackSize.height - rect.bottom),
                 child: RepaintBoundary(
                   child: _buildBottomChatBarSurface(),
                 ),
@@ -90287,10 +90371,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         // above the combined control row on tablet/desktop.
         final snackBottomInset = usesBottomControlRow
             ? _kChatBarStackHeight +
+                  _chatBarGrowth +
                   tabletDawBottomInset +
                   keyboardLift +
                   _kSnackBarDockGap
             : _kChatBarStackHeight +
+                  _chatBarGrowth +
                   _kTransportBarHeight +
                   _androidTransportBottomInset(context) +
                   (Platform.isAndroid ? _kAndroidOverlayPanelLift : 0.0) +
@@ -90318,6 +90404,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         final chatTapAwayBottomInset =
             _kChatHistoryHeight +
             _kChatBarStackHeight +
+            _chatBarGrowth +
             _kTransportBarHeight +
             _chatHistoryBottomGap +
             (Platform.isAndroid ? _kAndroidOverlayPanelLift : 0.0) +
@@ -92699,7 +92786,18 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                     bottom: chatTapAwayBottomInset,
                     child: GestureDetector(
                       behavior: HitTestBehavior.translucent,
-                      onTapDown: (_) => _collapseChatWindow(),
+                      // Touch waits for tap-up so starting a scroll or drag
+                      // does not close the keyboard mid-sentence.
+                      onTapDown: PlatformCapabilities.current.isDesktop
+                          ? (details) => _collapseChatWindowFromTapAway(
+                              details.globalPosition,
+                            )
+                          : null,
+                      onTapUp: PlatformCapabilities.current.isDesktop
+                          ? null
+                          : (details) => _collapseChatWindowFromTapAway(
+                              details.globalPosition,
+                            ),
                     ),
                   ),
                 if (_showDawOnboarding) _buildDawOnboardingOverlay(),
@@ -100507,7 +100605,6 @@ AudioTrack? _resolveClip(
   return tracks[index];
 }
 
-
 class _ChatBar extends StatelessWidget {
   final bool expanded;
   final bool hasText;
@@ -100525,9 +100622,11 @@ class _ChatBar extends StatelessWidget {
   final VoidCallback onTapBar;
   final VoidCallback onSubmit;
   final VoidCallback onStop;
+  final ValueChanged<double>? onHeightChanged;
 
   const _ChatBar({
     super.key,
+    this.onHeightChanged,
     required this.expanded,
     required this.hasText,
     required this.isThinking,
@@ -100702,63 +100801,70 @@ class _ChatBar extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final compact = !expanded && constraints.maxWidth < 190;
+        final expandedBar = TextFieldTapRegion(
+          child: Material(
+            color: Colors.transparent,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 2),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: EditorChatPromptField(
+                      controller: controller,
+                      focusNode: focusNode,
+                      readOnly: readOnly,
+                      onTap: onTapBar,
+                      isDesktop: PlatformCapabilities.current.isDesktop,
+                      canSubmit: !isThinking && !readOnly && hasText,
+                      onSubmit: onSubmit,
+                      style: textStyle,
+                      hintText: isThinking
+                          ? L10n.translate(
+                              context,
+                              waitWorking
+                                  ? kChatWaitWorkingLabel
+                                  : kChatWaitThinkingLabel,
+                            )
+                          : typeHint,
+                      hintStyle: textStyle.copyWith(
+                        color: const Color(0xB8F4F4F4),
+                      ),
+                    ),
+                  ),
+                  if (showPromptRateLimitBadge) ...[
+                    const SizedBox(width: 6),
+                    _buildPromptLimitBadge(context),
+                  ],
+                  const SizedBox(width: 4),
+                  _sendButton(context),
+                ],
+              ),
+            ),
+          ),
+        );
         return Semantics(
           label: L10n.translate(context, expanded ? 'AI prompt' : 'AI help'),
-          child: EditorBottomGlassSurface(
+          child: _ChatBarHeightReporter(
+            onHeightChanged: onHeightChanged,
+            child: EditorBottomGlassSurface(
             color: EditorBottomStyle.utilityColor,
-            child: SizedBox(
+            child: expanded
+                ? ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      minHeight: _AudioEditorScreenState2._kChatBarFixedHeight,
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      child: expandedBar,
+                    ),
+                  )
+                : SizedBox(
               height: _AudioEditorScreenState2._kChatBarFixedHeight,
               child: Padding(
                 padding: EdgeInsets.symmetric(horizontal: compact ? 10 : 6),
-                child: expanded
-                    ? TextFieldTapRegion(
-                        child: Material(
-                          color: Colors.transparent,
-                          child: Row(
-                            children: [
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: TextField(
-                                  controller: controller,
-                                  focusNode: focusNode,
-                                  readOnly: readOnly,
-                                  onTap: onTapBar,
-                                  style: textStyle,
-                                  cursorColor: Colors.white,
-                                  decoration: InputDecoration(
-                                    hintText: isThinking
-                                        ? L10n.translate(
-                                            context,
-                                            waitWorking
-                                                ? kChatWaitWorkingLabel
-                                                : kChatWaitThinkingLabel,
-                                          )
-                                        : typeHint,
-                                    hintStyle: textStyle.copyWith(
-                                      color: const Color(0xB8F4F4F4),
-                                    ),
-                                    border: InputBorder.none,
-                                    isDense: true,
-                                    contentPadding: const EdgeInsets.symmetric(vertical: 7),
-                                  ),
-                                  textAlignVertical: TextAlignVertical.center,
-                                  textInputAction: isThinking
-                                      ? TextInputAction.none
-                                      : TextInputAction.send,
-                                  onSubmitted: isThinking ? null : (_) => onSubmit(),
-                                ),
-                              ),
-                              if (showPromptRateLimitBadge) ...[
-                                const SizedBox(width: 6),
-                                _buildPromptLimitBadge(context),
-                              ],
-                              const SizedBox(width: 4),
-                              _sendButton(context),
-                            ],
-                          ),
-                        ),
-                      )
-                    : Row(
+                child: Row(
                         children: [
                           if (!compact) _helpButton(context),
                           Expanded(
@@ -100790,10 +100896,48 @@ class _ChatBar extends StatelessWidget {
                       ),
               ),
             ),
+            ),
           ),
         );
       },
     );
+  }
+}
+
+class _ChatBarHeightReporter extends SingleChildRenderObjectWidget {
+  const _ChatBarHeightReporter({required this.onHeightChanged, super.child});
+
+  final ValueChanged<double>? onHeightChanged;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderChatBarHeightReporter(onHeightChanged);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderChatBarHeightReporter renderObject,
+  ) {
+    renderObject.onHeightChanged = onHeightChanged;
+  }
+}
+
+class _RenderChatBarHeightReporter extends RenderProxyBox {
+  _RenderChatBarHeightReporter(this.onHeightChanged);
+
+  ValueChanged<double>? onHeightChanged;
+  double? _reportedHeight;
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    final height = size.height;
+    if (_reportedHeight == height || onHeightChanged == null) return;
+    _reportedHeight = height;
+    // Layout cannot trigger a rebuild; report once this frame is done.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (attached && _reportedHeight == height) onHeightChanged?.call(height);
+    });
   }
 }
 

@@ -55,18 +55,8 @@ void main() {
   });
 
   test('thinking still blocks a second submission and exposes Stop', () {
-    expect(
-      RegExp(
-        r'textInputAction:\s+isThinking\s+'
-        r'\? TextInputAction\.none\s+: TextInputAction\.send',
-      ).hasMatch(editor),
-      isTrue,
-    );
-    expect(
-      RegExp(r'onSubmitted: isThinking\s+\? null\s+: \(_\) => onSubmit\(\)')
-          .hasMatch(editor),
-      isTrue,
-    );
+    // Return adds a line on touch devices; desktop Enter is gated by this.
+    expect(editor, contains('canSubmit: !isThinking && !readOnly && hasText,'));
     expect(
       RegExp(r'onTap: enabled\s+\? \(isThinking\s+\? onStop\s+: onSubmit\)')
           .hasMatch(editor),
