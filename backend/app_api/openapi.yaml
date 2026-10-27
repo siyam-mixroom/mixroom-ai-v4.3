@@ -303,6 +303,11 @@ paths:
       summary: Get cloud projects available to the signed-in user
       security:
         - bearerAuth: []
+      parameters:
+        - in: query
+          name: include_workspace
+          schema: {type: boolean, default: false}
+          description: Opt in to grouped workspace projects. Older clients retain the ungrouped workspace contract.
       responses:
         '200':
           description: Cloud project access snapshot
@@ -517,10 +522,40 @@ paths:
       responses:
         '200':
           description: Cloud project download URL
+  /v1/cloud-projects/{project_id}/prepare-sharing:
+    post:
+      summary: Prepare an existing workspace snapshot for member sharing
+      description: Authorized workspace administrators copy the unchanged published snapshot through the existing conditional publication protocol. No upload credential is returned and access management does not grant music editing. Existing owner, workspace, family and comments identities remain authoritative. Retry uncertain outcomes with the same operation ID.
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: project_id
+          required: true
+          schema: {type: string, minLength: 1, maxLength: 256}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [operation_id]
+              properties:
+                operation_id: {type: string, minLength: 1, maxLength: 128}
+      responses:
+        '200':
+          description: Authoritative cloud_project and cloud_group descriptors, with actual owner, matching workspace/organization scope, current role and independent can_manage_access capability.
+        '403':
+          description: Current workspace access-management authority is required.
+        '409':
+          description: Publication or access changed. Existing local work and uncertain receipts remain retained.
+        '503':
+          description: Preparation unavailable. Retry with the same operation ID.
   /v1/cloud-projects/{project_id}/upload-sessions:
     post:
       summary: Owner or gated Editor upload initialization
-      description: Personal Original publication. Editors require both upload switches, an active direct grant and an already-published active group; only Owners can prepare. Caller-owned status and conditional abort remain available while publication is disabled or access is revoked. Completed responses describe the recorded outcome, not current permission or the latest listing.
+      description: Personal and workspace family publication. Editors require the upload switches and current content-write authority. Workspace access additionally requires active membership and organization/workspace lifecycle permission. Management-only preparation uses the separate server-copy endpoint. Caller-owned status and conditional abort remain available while publication is disabled or access is revoked. Completed responses describe the recorded outcome, not current permission or the latest listing.
       security:
         - bearerAuth: []
       parameters:
@@ -1692,6 +1727,10 @@ paths:
           name: include_members
           schema: {type: boolean, default: false}
           description: Member-aware group summaries. Send one literal true or false. Shared defaults remain Original-only; signed cursors bind this opt-in.
+        - in: query
+          name: include_workspace
+          schema: {type: boolean, default: false}
+          description: Include authorized workspace families. Literal true or false; cursors bind this opt-in. False preserves older Personal-only response parsers.
       responses:
         '200':
           description: Safe current project descriptors, private/no-store; no storage locations or credentials.
@@ -3357,6 +3396,17 @@ components:
             account_user_id:
               type: string
               description: Authenticated requester. Additive; older manifests may omit it.
+            workspace_id:
+              type: string
+              description: Present with organization_id for workspace publications.
+            organization_id:
+              type: string
+            workspace_can_write:
+              type: boolean
+              description: Required for workspace publications. Current lifecycle write ceiling, including for the actual owner; role alone does not permit music edits.
+            can_manage_access:
+              type: boolean
+              description: Current sharing-management authority, independent of content role and owner-only operations.
             expires_at_epoch:
               type: integer
               format: int64

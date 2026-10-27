@@ -82,6 +82,8 @@ class SharedCloudProjectOpen {
     final cloud = CloudProjectAccessItem.fromJson({
       'project_id': record.verified.projectId,
       'group_id': record.verified.groupId,
+      'workspace_id': record.verified.workspaceId,
+      'organization_id': record.verified.organizationId,
       'user_id': record.verified.effectiveOwnerId,
       'name': directory.path.split(Platform.pathSeparator).last,
       'member_kind': record.verified.memberKind,

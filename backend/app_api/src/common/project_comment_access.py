@@ -8,7 +8,11 @@ from . import config
 from .access_period import access_period_active, parse_access_expiry
 from .cloud_project_links import locator_id, matches
 from .cloud_project_downloads import DownloadError
-from .cloud_project_permissions import resolve_cloud_project_group_access, valid_direct_grant, GRANT_FIELDS
+from .cloud_project_permissions import (
+    resolve_cloud_project_group_access, valid_direct_grant, GRANT_FIELDS,
+    workspace_project_access, same_project_scope,
+)
+from .cloud_upload_errors import UploadDenied
 from .cloud_project_upload_sessions import snapshot_condition
 from .collaboration_repository import _org_allows_read, _workspace_allows_read
 from .project_comments_contract import CommentError, digest, identifier
@@ -21,7 +25,7 @@ GROUP_FIELDS = ("entity_id", "entity_type", "group_id", "owner_user_id", "user_i
 WORKSPACE_FIELDS = ("entity_id", "entity_type", "workspace_id", "organization_id", "user_id", "status",
                     "visibility", "default_project_privacy")
 ORGANIZATION_FIELDS = ("entity_id", "entity_type", "organization_id", "status", "plan_code",
-                       "shared_workspace_enabled", "access_expires_at")
+                       "shared_workspace_enabled", "access_expires_at", "owner_user_id")
 MEMBERSHIP_FIELDS = ("entity_id", "entity_type", "organization_id", "user_id", "role", "status", "access_expires_at")
 ACCOUNT_FIELDS = ("user_id", "status", "deleted_at")
 
@@ -121,7 +125,7 @@ class ProjectCommentAccess:
             if group_id:
                 group, grant = records["group"], records["grant"]
                 original = group.get("original_project_id")
-                if (workspace_id or organization_id or group.get("workspace_id") or group.get("organization_id")
+                if (not same_project_scope(project, group)
                         or group.get("entity_id") != "cloud_project_group#" + group_id
                         or group.get("entity_type") != "cloud_project_group" or group.get("group_id") != group_id
                         or group.get("owner_user_id") != project["user_id"] or group.get("user_id") != project["user_id"]
@@ -135,9 +139,22 @@ class ProjectCommentAccess:
                     denied()
                 if grant and not valid_direct_grant(grant, group_id, caller):
                     denied()
-                access = resolve_cloud_project_group_access(caller, group, grant)
+                if workspace_id:
+                    try:
+                        access = workspace_project_access(self.repository, caller, project, group, grant,
+                            records={name: records[name] for name in ("workspace", "organization", "membership")})
+                    except UploadDenied:
+                        denied()
+                    fields.update(workspace=WORKSPACE_FIELDS, organization=ORGANIZATION_FIELDS,
+                        membership=MEMBERSHIP_FIELDS)
+                    expiries = [parse_access_expiry(records[name].get("access_expires_at"))
+                        for name in ("organization", "membership")]
+                elif organization_id:
+                    unavailable()
+                else:
+                    access = resolve_cloud_project_group_access(caller, group, grant)
                 fields.update(group=GROUP_FIELDS, grant=GRANT_FIELDS)
-                if not access["can_read"] and "link" in records:
+                if not workspace_id and not access["can_read"] and "link" in records:
                     link = records["link"]
                     reference = {"locator_id": link.get("entity_id"), "generation": link.get("generation")}
                     if (config.CLOUD_PROJECT_INVITATION_LINKS_ENABLED and config.CLOUD_PROJECT_SHARING_ENABLED
@@ -149,6 +166,13 @@ class ProjectCommentAccess:
                         raise link_error
                     denied()
                 canonical, scope, moderate = original, "shared", caller == project["user_id"]
+                if workspace_id:
+                    # Sharing keeps the existing Original discussion and its
+                    # workspace binding. Family members use that same history.
+                    scope = "workspace"
+                    binding = {"workspace_id": workspace_id, "organization_id": organization_id}
+                    moderate = caller in (project["user_id"], records["workspace"].get("user_id")) or (
+                        records["membership"].get("role") in {"owner", "admin", "manager"})
             elif workspace_id:
                 workspace, organization, membership = (records[name] for name in ("workspace", "organization", "membership"))
                 if (workspace.get("entity_id") != "workspace#" + workspace_id or workspace.get("entity_type") != "workspace"

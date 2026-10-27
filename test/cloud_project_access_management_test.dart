@@ -14,6 +14,7 @@ import 'package:mixroom/helpers/cloud_project_service.dart';
 import 'package:mixroom/models/cloud_project_sharing_models.dart';
 import 'package:mixroom/models/entitlement_models.dart';
 import 'package:mixroom/widgets/cloud_project_share_panel.dart';
+import 'package:mixroom/widgets/cloud_project_link_controls.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'cloud_project_sharing_service_test.dart' show receipt;
@@ -366,6 +367,7 @@ void main() {
     WidgetTester tester,
     CloudProjectService value, {
     Map<String, CloudViewerRemovalAttempt>? attempts,
+    CloudProjectAccessItem? scopedProject,
     Size size = const Size(1180, 800),
   }) async {
     await tester.binding.setSurfaceSize(size);
@@ -381,7 +383,7 @@ void main() {
           child: CloudProjectSharePanel(
             auth: auth,
             service: value,
-            project: project,
+            project: scopedProject ?? project,
             attempt: CloudViewerInvitationAttempt(),
             removalAttempts: attempts,
             isEnabled: () => true,
@@ -403,6 +405,33 @@ void main() {
       find.byKey(const ValueKey('cloud_remove_confirm')),
     );
   }
+
+  testWidgets('workspace admin keeps familiar Share while verification runs and never sees public links', (tester) async {
+    final pending = Completer<http.StreamedResponse>();
+    final scope = {'workspace_id': 'class-1', 'organization_id': 'school-1'};
+    final scoped = downloadProject({...scope, 'user_id': 'student',
+      'owner_user_id': 'student', 'can_manage_access': true,
+      'document_upload_session_id': receipt});
+    final people = peoplePage();
+    people['owner_user_id'] = 'student';
+    people['owner_profile'] = {'user_id': 'student', 'username': 'student', 'display_name': 'Student'};
+    final client = DownloadTestClient((request) => request.url.host == 'gateway.test'
+      ? pending.future : downloadJson(people));
+    final value = CloudProjectService(httpClient: client, downloadGatewayUrl: 'https://gateway.test',
+      sharingApiBaseUrl: 'https://api.test', authenticatedDownloadsEnabled: true,
+      sharingEnabled: true, viewerDownloadsEnabled: true, editorOpeningEnabled: true,
+      invitationLinksEnabled: true);
+    addTearDown(value.close);
+    await pumpPanel(tester, value, scopedProject: scoped);
+    expect(find.byKey(const ValueKey('cloud_share_recipient')), findsOneWidget);
+    expect(find.byType(CloudProjectLinkControls), findsNothing);
+    expect(find.byKey(const Key('cloud_review_requests')), findsNothing);
+    pending.complete(downloadJson(downloadManifest([1, 2], {...scope,
+      'owner_user_id': 'student', 'role': 'editor', 'can_manage_access': true, 'workspace_can_write': true})));
+    await frames(tester);
+    expect(tester.widget<IconButton>(find.byKey(const ValueKey('cloud_share_send'))).onPressed, isNotNull);
+    expect(tester.takeException(), isNull);
+  });
 
   for (final withPhotos in [false, true]) {
     testWidgets('People icons use profile photos=$withPhotos and preserve existing initials fallback', (tester) async {

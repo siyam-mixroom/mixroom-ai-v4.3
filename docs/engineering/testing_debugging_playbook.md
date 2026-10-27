@@ -3387,3 +3387,8 @@ consent. A deliberately telemetry-disabled UI run cannot establish fresh S3
 delivery. Verify a fresh event window and matching Apply/Undo/Redo identifiers
 without copying source bodies into evidence. Preserve synthetic QA data, stop
 owned local fixtures and restore the ordinary debug build after native testing.
+
+
+## Workspace sharing (PRO-214)
+
+PRO-214 validation extends cloud permission/sharing/publication/download/family suites and adds workspace quota and discussion continuity cases. Run `test_workspace_project_sharing.py`, `test_cloud_workspace_quota.py`, and `test_workspace_project_comments.py` with the backend unit harness; run their DynamoDB integration counterparts against an isolated loopback endpoint with dummy credentials. Retain Personal sharing, account-switch/revocation, explicit View enforcement, audio-only Exit and publication-lock regressions. No live user data is required.

@@ -40,6 +40,8 @@ void preserveCloudPublication(Map<String, dynamic> state, Map current) {
     'cloudProjectId',
     'cloudAccountId',
     'cloudGroupId',
+    'cloudWorkspaceId',
+    'cloudOrganizationId',
     'cloudMemberKind',
     'cloudDocumentRevision',
     'cloudSyncedAt',
@@ -48,7 +50,6 @@ void preserveCloudPublication(Map<String, dynamic> state, Map current) {
     'cloudPublicationId',
     'cloudPublishedName',
     'cloudPublishedAssetsFingerprint',
-    if (legacy) ...['cloudWorkspaceId', 'cloudOrganizationId'],
   ]) {
     if (current.containsKey(key)) {
       state[key] = current[key];

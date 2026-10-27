@@ -56,6 +56,9 @@ Future<void> publishSavedEditorProject({
         cloudProjectId: editor?.verified.projectId ?? cloudId,
         operation: operation,
         editor: editor,
+        workspaceProject: editor == null ? fallbackProjects.where((project) =>
+          project.projectId == cloudId && project.isWorkspaceProject &&
+          project.ownerUserId != operation.accountId && project.canManageAccess).firstOrNull : null,
         automatic: editor != null,
         requireCompatibility:
             editor != null ||

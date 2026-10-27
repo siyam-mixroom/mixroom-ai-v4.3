@@ -1541,3 +1541,8 @@ Queues retain immutable deletion payloads and private drafts through denied or
 uncertain delivery. Preserve the canonical journal on rollback; older released
 clients do not read it. Comments remain default-off, with no deployment.
 [Evidence](evidence/pro11_moderation_20261017/README.md).
+
+
+## Workspace sharing (PRO-214)
+
+PRO-214 adds workspace quota fences and counters in CollaborationTable, separate from personal accounting. Deploy all workspace writers together before first scoped publication; ready counters depend on every subsequent legacy and shared mutation updating the fence. Disable new sharing/publication entry points before rollback, retain journals/receipts and grouped legacy-write protections, and never restore accounting-unaware writers without explicit accounting reconciliation. Workspace comment bindings and family history must survive rollback.

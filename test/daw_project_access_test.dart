@@ -72,6 +72,56 @@ void main() {
     expect(local.canManageAccess, isFalse);
     expect(cloudProjectViewModeEnabled, isTrue);
   });
+  test('workspace lifecycle caps the actual owner without changing ownership', () async {
+    source.addAll({'cloudWorkspaceId': 'class', 'cloudOrganizationId': 'school'});
+    await File('${directory.path}/project.json').writeAsString(jsonEncode(source));
+    final access = DawProjectAccessPolicy.shared(
+      DawProjectAccessContext.fromAuthorization(auth: auth, authorization: {
+        'owner_user_id': 'owner', 'role': 'owner', 'group_id': 'group', 'project_id': 'project',
+        'revision': 1, 'workspace_id': 'class', 'organization_id': 'school', 'workspace_can_write': false,
+      }, ownerDisplayName: 'Owner'), auth);
+    addTearDown(access.dispose);
+    await access.validateProject(directory);
+    expect(access.context!.role, DawProjectRole.owner);
+    expect(access.isViewer, isTrue);
+    expect(access.canEdit, isFalse);
+    expect(access.canManageAccess, isFalse);
+    expect(access.requireSourceWrite, throwsA(isA<ProjectAccessDenied>()));
+    expect(await File('${directory.path}/project.json').readAsString(), jsonEncode(source));
+  });
+  test('confirmed workspace reduction freezes a retained owner working base', () async {
+    source.addAll({'cloudWorkspaceId': 'class', 'cloudOrganizationId': 'school'});
+    await File('${directory.path}/project.json').writeAsString(jsonEncode(source));
+    final access = DawProjectAccessPolicy.shared(
+      DawProjectAccessContext.fromAuthorization(auth: auth, authorization: {
+        'owner_user_id': 'owner', 'role': 'owner', 'group_id': 'group', 'project_id': 'project',
+        'revision': 1, 'workspace_id': 'class', 'organization_id': 'school', 'workspace_can_write': true,
+      }, ownerDisplayName: 'Owner'), auth);
+    addTearDown(access.dispose);
+    await access.validateProject(directory);
+    expect(access.canEdit, isTrue);
+    access.restrictWorkspaceWrites();
+    expect(access.isViewer, isTrue);
+    expect(access.canEdit, isFalse);
+    expect(access.context!.revision, 1);
+    expect(access.requireSourceWrite, throwsA(isA<ProjectAccessDenied>()));
+  });
+  test('first sharing binds an open owner editor to workspace lifecycle and session', () async {
+    source.addAll({'cloudWorkspaceId': 'class', 'cloudOrganizationId': 'school'});
+    await File('${directory.path}/project.json').writeAsString(jsonEncode(source));
+    final access = DawProjectAccessPolicy.local();
+    addTearDown(access.dispose);
+    await access.bindWorkspaceOwner(DawProjectAccessContext.fromAuthorization(auth: auth, authorization: {
+      'owner_user_id': 'owner', 'role': 'owner', 'group_id': 'group', 'project_id': 'project',
+      'revision': 1, 'workspace_id': 'class', 'organization_id': 'school', 'workspace_can_write': false,
+    }, ownerDisplayName: 'Owner'), auth, directory);
+    expect(access.context!.revision, 1);
+    expect(access.isViewer, isTrue);
+    expect(access.canEdit, isFalse);
+    auth.debugPrimeSession(user: downloadUser('other'), tokens: downloadTokens(session: 'other'));
+    expect(access.isValid, isFalse);
+    expect(access.requireSourceWrite, throwsA(isA<ProjectAccessDenied>()));
+  });
   for (final role in ['owner', 'editor', 'viewer']) {
     test(
       '$role requires association validation and has the correct capabilities',
@@ -446,6 +496,9 @@ void main() {
         mode: AudioProjectSaveMode.checkpoint,
       );
       final primary = File('${directory.path}/project.json');
+      // Persistence stamps account provenance before creating its recovery
+      // snapshot. Compare recovery with those saved bytes, not the input map.
+      final saved = jsonDecode(await primary.readAsString());
       await primary.writeAsString('damaged');
       final before = await primary.stat();
       final access = policy('viewer');
@@ -454,7 +507,7 @@ void main() {
         requireWrite: access.requireSourceWrite,
       ).loadProjectState(directory);
       expect(recovered.usedRecoveryBackup, true);
-      expect(recovered.projectState, source);
+      expect(recovered.projectState, saved);
       expect(await primary.readAsString(), 'damaged');
       expect((await primary.stat()).modified, before.modified);
     },

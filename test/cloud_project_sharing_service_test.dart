@@ -89,6 +89,67 @@ void main() {
   Matcher failure(String code) =>
       throwsA(isA<CloudSharingException>().having((e) => e.code, 'code', code));
 
+  test('workspace manager can invite without gaining unrelated owner operations', () async {
+    final scoped = downloadProject({'user_id': 'student', 'owner_user_id': 'student',
+      'workspace_id': 'class-1', 'organization_id': 'school-1', 'can_manage_access': true,
+      'document_upload_session_id': receipt});
+    final client = DownloadTestClient((_) => downloadJson(inviteResult({'owner_user_id': 'student'})));
+    final value = service(client, editor: true);
+    expect(value.canManageProjectAccess(scoped, 'owner'), true);
+    expect(value.canRenameProject(scoped, 'owner'), false);
+    final invited = await value.inviteProjectUser(operation: operation, project: scoped,
+      operationId: 'workspace-invite', recipient: '@recipient', role: 'viewer');
+    expect(invited.role, 'viewer');
+    await expectLater(value.projectLinkSettings(operation: operation, project: scoped), failure('OWNER_REQUIRED'));
+    await expectLater(value.deleteProjectMember(operation: operation, project: scoped,
+      operationId: 'delete', expectedVersion: 'a' * 64), failure('OWNER_REQUIRED'));
+    await expectLater(value.requestEditAccess(operation: operation, project: scoped,
+      operationId: 'workspace-request'), failure('UNSUPPORTED_ROLE'));
+    await expectLater(value.myEditRequest(operation: operation, project: scoped), failure('UNSUPPORTED_ROLE'));
+    expect(client.requests.length, 1);
+    final member = downloadProject({'workspace_id': 'class-1', 'organization_id': 'school-1'});
+    expect(value.canManageProjectAccess(member, 'owner'), false);
+  });
+
+  test('workspace discovery opts in and accepts only a valid scoped descriptor', () async {
+    final client = DownloadTestClient((request) {
+      expect(request.url.queryParameters['include_workspace'], 'true');
+      return downloadJson({'cloud_projects': [sharedRow({
+        'workspace_id': 'class-1', 'organization_id': 'school-1', 'can_manage_access': false,
+        'user_id': 'student', 'owner_user_id': 'student',
+        'owner_profile': {'user_id': 'student', 'username': 'student', 'display_name': 'Student'}})]});
+    });
+    final page = await service(client).listSharedProjects(operation: operation);
+    expect(page.projects.single.workspaceId, 'class-1');
+    expect(page.projects.single.ownerUserId, 'student');
+  });
+
+  test('read-only workspace manager prepares accepted cloud music with no upload request', () async {
+    final scoped = downloadProject({'user_id': 'student', 'owner_user_id': 'student',
+      'workspace_id': 'class-1', 'organization_id': 'school-1', 'can_manage_access': true,
+      'group_id': '', 'can_write': false});
+    final row = sharedRow({'user_id': 'student', 'owner_user_id': 'student',
+      'owner_profile': {'user_id': 'student', 'username': 'student', 'display_name': 'Student'},
+      'workspace_id': 'class-1', 'organization_id': 'school-1', 'can_manage_access': true});
+    final client = DownloadTestClient((request) {
+      expect(request.method, 'POST');
+      expect(request.url.path, '/prod/v1/cloud-projects/cp-1/prepare-sharing');
+      expect(jsonDecode((request as http.Request).body), {'operation_id': 'prepare-intent'});
+      return downloadJson({'cloud_project': row, 'cloud_group': {
+        'group_id': 'cp-1', 'original_project_id': 'cp-1', 'default_project_id': 'cp-1',
+        'owner_user_id': 'student', 'role': 'viewer', 'name': 'Original',
+        'group_version': 'a' * 64, 'published_member_count': 1,
+        'preparation_complete': true, 'status': 'preparing', 'cloud_project': row,
+      }});
+    });
+    final ready = await service(client).prepareWorkspaceSharing(operation: operation,
+      project: scoped, operationId: 'prepare-intent');
+    expect(ready.ownerUserId, 'student');
+    expect(ready.discoveryRole, 'viewer');
+    expect(ready.canManageAccess, true);
+    expect(client.requests.length, 1);
+  });
+
   test('normal builds include sharing without extra defines', () {
     expect(AppApiConfig.cloudProjectSharingEnabled, true);
     final value = CloudProjectService();
@@ -192,6 +253,7 @@ void main() {
         expect(request.method, 'GET');
         expect(request.url.queryParameters, {
           'view': 'shared',
+          'include_workspace': 'true',
           'limit': '25',
           'cursor': 'opaque+a/b=',
         });

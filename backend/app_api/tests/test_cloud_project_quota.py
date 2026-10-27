@@ -326,6 +326,7 @@ class CloudProjectQuotaTests(UploadFixture):
         self.assertEqual(self.ledger()["published_bytes"], 0)
         self.assertEqual(self.ledger()["project_count"], 0)
         self.repository._write_legacy_cloud_project(current, self.project())
+        self.table.items["workspace#ws"] = {"entity_id": "workspace#ws", "entity_type": "workspace", "workspace_id": "ws", "organization_id": "org"}
         self.repository._write_legacy_cloud_project({**current, "workspace_id": "ws", "organization_id": "org"}, self.project())
         self.assertEqual(self.ledger()["published_bytes"], 0)
 

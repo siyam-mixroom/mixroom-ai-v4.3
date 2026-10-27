@@ -461,9 +461,9 @@ def _cloud_storage_payload(
         can_write = _workspace_status_allows_write(workspace.get("status")) and _org_status_allows_write(
             organization.get("status")
         )
-        usage = _storage_usage_for_projects(
-            _workspace_cloud_projects(snapshot, workspace_id),
-        )
+        usage = repo.workspace_cloud_project_usage(workspace_id)
+        if not isinstance(usage, dict):
+            usage = _storage_usage_for_projects(_workspace_cloud_projects(snapshot, workspace_id))
         label = (
             str(organization.get("name") or "").strip()
             or str(workspace.get("name") or "").strip()
@@ -514,6 +514,21 @@ def _enforce_cloud_project_quota(
     limits = entitlement.get("limits") if isinstance(entitlement.get("limits"), dict) else {}
     if not bool(capabilities.get("cloud_projects")):
         raise PermissionError("Your current plan does not include cloud projects.")
+    if str(workspace_id or "").strip():
+        usage = repo.workspace_cloud_project_usage(workspace_id)
+        if isinstance(usage, dict):
+            from common.cloud_project_workspace_quota import workspace_contribution
+            current = repo.get_cloud_project(project_id) if project_id else {}
+            if current and current.get("workspace_id") != workspace_id:
+                raise PermissionError("Cloud project belongs to another workspace.")
+            before = workspace_contribution(current)
+            slots = _int_limit(limits.get("cloud_projects"))
+            capacity = _storage_limit_bytes(limits)
+            if slots is not None and usage["project_count"] - before[0] + 1 > slots:
+                raise PermissionError("Cloud project limit reached for your current plan.")
+            if capacity is not None and usage["used_bytes"] - before[1] - before[2] + size_bytes > capacity:
+                raise PermissionError("Cloud storage limit reached for your current plan.")
+            return entitlement
     snapshot = _snapshot_for_user(user_id)
     if str(workspace_id or "").strip():
         projects = _workspace_cloud_projects(snapshot, workspace_id)
@@ -771,7 +786,9 @@ def handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
                 )
             return _finalize(json_response(404, {"error": "Not found"}), error="not_found")
 
-        snapshot = repo.build_user_access_snapshot(user_id)
+        query = event.get("queryStringParameters") or {}
+        include_workspace = query.get("include_workspace") == "true" and path.endswith("/v1/cloud-projects/me")
+        snapshot = repo.build_user_access_snapshot(user_id, **({"include_workspace": True} if include_workspace else {}))
         if path.endswith("/v1/organizations/me/admin") and method == "GET":
             organizations = _admin_organizations(snapshot)
             memberships: list[Dict[str, Any]] = []

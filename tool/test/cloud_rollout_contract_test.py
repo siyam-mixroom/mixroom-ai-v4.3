@@ -108,7 +108,7 @@ class CloudRolloutContractTests(unittest.TestCase):
 
     def test_sharing_profile_photos_reuse_read_only_storage_configuration(self):
         download = self.template["Resources"]["CloudProjectDownloadAuthorizationFunction"]["Properties"]
-        for name in ("CloudProjectSharingFunction", "CloudProjectInvitationDestinationFunction"):
+        for name in ("CloudProjectInvitationDestinationFunction",):
             with self.subTest(function=name):
                 function = self.template["Resources"][name]["Properties"]
                 for key in ("CLOUD_PROJECT_R2_SECRET_ACCESS_KEY_PARAMETER_NAME",
@@ -128,6 +128,25 @@ class CloudRolloutContractTests(unittest.TestCase):
                 ):
                     self.assertIn({"Fn::If": [condition, {"Statement": [{"Effect": "Allow",
                         "Action": action, "Resource": resource}]}, {"Ref": "AWS::NoValue"}]}, function["Policies"])
+
+    def test_workspace_preparation_uses_writer_credentials_and_scoped_object_permissions(self):
+        resources = self.template["Resources"]
+        function = resources["CloudProjectSharingFunction"]["Properties"]
+        writer = self.template["Globals"]["Function"]
+        for key in ("CLOUD_PROJECT_R2_SECRET_ACCESS_KEY_PARAMETER_NAME",
+                    "CLOUD_PROJECT_R2_SECRET_ACCESS_KEY_SECRET_ARN"):
+            self.assertEqual(function["Environment"]["Variables"][key],
+                             writer["Environment"]["Variables"][key])
+        statements = [statement for policy in function["Policies"]
+                      if isinstance(policy, dict) for statement in policy.get("Statement", [])]
+        self.assertIn({"Effect": "Allow", "Action": "ssm:GetParameter", "Resource": {"Fn::Sub":
+            "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${CloudProjectR2SecretAccessKeyParameterName}"}}, statements)
+        writes = [statement for statement in statements
+                  if "s3:PutObject" in statement.get("Action", [])]
+        self.assertEqual(len(writes), 1)
+        self.assertEqual(writes[0]["Resource"], [
+            {"Fn::Sub": "${CloudProjectDocumentsBucket.Arn}/pending-uploads/sessions/*"},
+            {"Fn::Sub": "${CloudProjectDocumentsBucket.Arn}/cloud-project-groups/*"}])
 
     def test_deployed_resources_keep_their_identity_and_type(self):
         current = self.template["Resources"]

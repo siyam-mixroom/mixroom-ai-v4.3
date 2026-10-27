@@ -118,6 +118,7 @@ Future<Directory> createSharedFrozenMix({
         // the independent-copy helper's sidecar fallback and identity remap.
         candidate = await saveIndependentDawProjectCopy(source: sourceDirectory, access: access,
             maxProjects: maxProjects, useCompatibleAudio: needsRenderedAudio, destinationRoot: owned,
+            cloudWorkspaceId: sourceProject.workspaceId, cloudOrganizationId: sourceProject.organizationId,
             commentsSnapshot: ProjectCommentsPortableSnapshot(source: sourceDirectory, document: null,
               requireCurrent: comments.requireCurrent, sourceBinding: comments.sourceBinding));
         operation.check();

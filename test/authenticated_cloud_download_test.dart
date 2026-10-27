@@ -203,6 +203,39 @@ void main() {
       expect(await root.list().toList(), isEmpty);
     });
   }
+  test('workspace authenticated download binds manifest scope and admin authority', () async {
+    final scope = {'workspace_id': 'class-1', 'organization_id': 'school-1'};
+    final manifest = downloadManifest(bytes, {...scope, 'can_manage_access': true, 'workspace_can_write': true});
+    final client = DownloadTestClient((request) => request.method == 'POST'
+        ? downloadJson(manifest) : downloadContent(bytes, manifest));
+    final result = await run(client, project: scope);
+    expect(result.verified!.workspaceId, 'class-1');
+    expect(result.verified!.organizationId, 'school-1');
+    expect(result.verified!.canManageAccess, true);
+    await result.cleanup();
+    final wrong = DownloadTestClient((_) => downloadJson(downloadManifest(bytes,
+      {...scope, 'workspace_id': 'other-class', 'workspace_can_write': true})));
+    await expectLater(run(wrong, project: scope), throwsA(isA<CloudDownloadException>()));
+    expect(wrong.requests.length, 1);
+    final readonlyManifest = downloadManifest(bytes, {...scope, 'workspace_can_write': false});
+    final readonly = DownloadTestClient((request) => request.method == 'POST'
+        ? downloadJson(readonlyManifest) : downloadContent(bytes, readonlyManifest));
+    final readonlyResult = await run(readonly, project: scope);
+    expect(readonlyResult.verified!.workspaceCanWrite, false);
+    await readonlyResult.cleanup();
+    final capped = VerifiedCloudDownload.parse(downloadManifest(bytes, {...scope,
+      'owner_user_id': 'student', 'role': 'editor', 'workspace_can_write': false}),
+      downloadProject({...scope, 'user_id': 'student'}), 'owner', allowViewer: true, allowEditor: true);
+    expect(capped.role, 'viewer');
+    expect(capped.workspaceCanWrite, false);
+    for (final cap in [null, 'true', 1]) {
+      final malformed = DownloadTestClient((_) => downloadJson(downloadManifest(bytes,
+        {...scope, 'workspace_can_write': cap})));
+      await expectLater(run(malformed, project: scope), throwsA(isA<CloudDownloadException>()));
+      expect(malformed.requests.length, 1);
+    }
+  });
+
   test('Frozen bytes require matching authenticated member kind', () async {
     final manifest = downloadManifest(bytes, {'member_kind': 'frozen'});
     final client = DownloadTestClient((request) => request.method == 'POST'

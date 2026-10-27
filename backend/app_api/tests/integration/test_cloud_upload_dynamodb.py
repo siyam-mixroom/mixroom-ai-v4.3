@@ -425,6 +425,8 @@ class CloudUploadDynamoDBTests(unittest.TestCase):
                     target_document_key="legacy/latest.mixroom")
                 if scope == "workspace":
                     record.update(workspace_id="ws-1", organization_id="org-1")
+                    self.table.put_item(Item={"entity_id": "workspace#ws-1", "entity_type": "workspace",
+                        "workspace_id": "ws-1", "organization_id": "org-1", "status": "active"})
                 self.table.put_item(Item=record)
                 # Access was checked by the existing workspace policy, unchanged
                 # in this increment. This test targets transport and CAS writes.

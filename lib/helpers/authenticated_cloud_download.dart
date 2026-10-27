@@ -101,8 +101,15 @@ class VerifiedCloudDownload {
     this.memberKind = 'original',
     this.accessSource = 'direct',
     this.linkReference,
+    this.workspaceId = '',
+    this.organizationId = '',
+    this.canManageAccess = false,
+    this.workspaceCanWrite = true,
   });
   final String accountId, groupId, projectId, contentMd5, etag;
+  final String workspaceId, organizationId;
+  final bool canManageAccess;
+  final bool workspaceCanWrite;
   final String displayName;
   final String ownerId, role, accessSource, memberKind;
   final Map<String,dynamic>? linkReference;
@@ -131,10 +138,14 @@ class VerifiedCloudDownload {
       } catch (_) {}
     }
     final owner = data['owner_user_id'];
-    final role = data['role'];
+    // A workspace lifecycle restriction caps Edit even if a server retains
+    // the historical role. Route it through the existing Viewer reduction path.
+    final role = project.isWorkspaceProject && data['workspace_can_write'] == false &&
+        data['role'] == 'editor' ? 'viewer' : data['role'];
     final accessSource = data['access_source'] ?? 'direct';
     final reference = data['link_reference'];
-    if (!{'direct','link'}.contains(accessSource) ||
+    if (project.isWorkspaceProject && accessSource != 'direct' ||
+        !{'direct','link'}.contains(accessSource) ||
         (accessSource=='link' && (role!='viewer' || !validCloudLinkReference(reference))) ||
         (reference!=null && !validCloudLinkReference(reference))) {
       throw const CloudDownloadException('INVALID_MANIFEST','Invalid shared access provenance.');
@@ -145,7 +156,11 @@ class VerifiedCloudDownload {
         'Shared editing is not available in this build. Your local work is kept.',
       );
     }
-    if (owner is! String ||
+    if (!validCloudProjectScope(data) ||
+        (project.isWorkspaceProject && data['workspace_can_write'] is! bool) ||
+        (data['workspace_id'] ?? '') != project.workspaceId ||
+        (data['organization_id'] ?? '') != project.organizationId ||
+        owner is! String ||
         (data.containsKey('account_user_id') && data['account_user_id'] != accountId) ||
         owner.trim().isEmpty ||
         !((role == 'owner' && owner == accountId) ||
@@ -181,6 +196,10 @@ class VerifiedCloudDownload {
     }
     return VerifiedCloudDownload(
       accountId: accountId,
+      workspaceId: project.workspaceId,
+      organizationId: project.organizationId,
+      canManageAccess: data['can_manage_access'] == true,
+      workspaceCanWrite: data['workspace_can_write'] != false,
       groupId: project.groupId,
       projectId: project.projectId,
       revision: revision,
@@ -356,12 +375,11 @@ class AuthenticatedCloudDownloader {
         !project.isBundleStorage ||
         project.status != 'active' ||
         !{'original', 'frozen'}.contains(project.memberKind) ||
-        project.workspaceId.isNotEmpty ||
-        project.organizationId.isNotEmpty ||
+        !validCloudProjectScope({'workspace_id': project.workspaceId, 'organization_id': project.organizationId}) ||
         (!viewerEnabled && project.ownerUserId != operation.accountId)) {
       throw const CloudDownloadException(
         'UNSUPPORTED_PROJECT',
-        'This download path supports personal cloud Originals only.',
+        'This project is not available for authenticated download.',
       );
     }
     final gateway = _gateway();

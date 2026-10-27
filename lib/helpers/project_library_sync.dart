@@ -16,6 +16,7 @@ Future<void> syncLibraryProject({
   required CloudProjectService service,
   required ProjectMeta local,
   CloudProjectAccessItem? cloud,
+  void Function()? beforePersonalCreation,
 }) async {
   final operation = CloudDownloadOperation(auth);
   var activity = local.cloudProjectId ?? local.projectId;
@@ -79,6 +80,12 @@ Future<void> syncLibraryProject({
           'This project has a different cloud version. Choose a version before saving.',
         );
       }
+    }
+    if (cloudId == null && cloud == null &&
+        (source['cloudWorkspaceId'] ?? source['cloud_workspace_id'] ?? '').toString().isEmpty) {
+      // Check only a genuinely new Personal destination, using the binding
+      // read under the lease. Existing saves and recovery keep their path.
+      beforePersonalCreation?.call();
     }
     await publishLegacyCloudProject(
       operation: operation,

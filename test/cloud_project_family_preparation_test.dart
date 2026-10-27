@@ -121,6 +121,9 @@ void main() {
         currentManifest = downloadManifest(downloadBytes, {
           'group_id': originalId, 'project_id': project['project_id'], 'member_kind': project['member_kind'],
           'revision': project['document_revision'], 'role': callerRole,
+          if (project['workspace_id'] != null) 'workspace_id': project['workspace_id'],
+          if (project['workspace_id'] != null) 'workspace_can_write': true,
+          if (project['organization_id'] != null) 'organization_id': project['organization_id'],
         });
         return downloadJson(currentManifest);
       }
@@ -142,6 +145,8 @@ void main() {
         final kind = session['source_mode'] == 'create_member' ? 'frozen' : 'original';
         final row = {'project_id': projectId, 'group_id': originalId, 'user_id': 'owner',
           'owner_user_id': 'owner', 'role': callerRole, 'member_kind': kind, 'status': 'active',
+          if (session['workspace_id'] != null) 'workspace_id': session['workspace_id'],
+          if (session['organization_id'] != null) 'organization_id': session['organization_id'],
           'storage_mode': 'blob_mixroom', 'name': session['name'], 'local_project_id': session['local_project_id'],
           'document_revision': session['base_revision'] + 1, 'document_size_bytes': session['size_bytes'],
           'document_upload_session_id': publication,
@@ -163,7 +168,7 @@ void main() {
         'group_id': originalId, 'owner_user_id': 'owner', 'uploader_user_id': callerAccount, 'uploader_role': callerRole,
         'base_revision': body['expected_revision'], 'name': body['name'], 'size_bytes': body['size_bytes'],
         'content_md5': body['content_md5'], 'expires_at_epoch': 2000000000,
-        for (final field in ['source_mode', 'local_project_id', 'source_project_id', 'member_kind'])
+        for (final field in ['source_mode', 'local_project_id', 'source_project_id', 'member_kind', 'workspace_id', 'organization_id'])
           if (body.containsKey(field)) field: body[field],
       });
       return downloadJson({...session, 'upload_url': 'https://objects.test/staging/${body['operation_id']}',
@@ -190,6 +195,35 @@ void main() {
       return result;
     } finally { operation.dispose(); auth.dispose(); }
   }
+
+  test('new workspace family retains its scope across Original, Frozen and recipient reopen', () async {
+    await ProjectManager.mergeCloudPublication(original, (json) {
+      json['cloudWorkspaceId'] = 'class-1'; json['cloudOrganizationId'] = 'school-1';
+    }, requireWrite: () {});
+    await prepare();
+    expect(published.length, 2);
+    for (final row in published.values) {
+      expect(row['workspace_id'], 'class-1');
+      expect(row['organization_id'], 'school-1');
+      expect(row['user_id'], 'owner');
+    }
+    for (final directory in [original, frozen]) {
+      final json = await ProjectManager.readProjectJson(directory);
+      expect(json['cloudWorkspaceId'], 'class-1');
+      expect(json['cloudOrganizationId'], 'school-1');
+    }
+    callerRole = 'editor'; callerAccount = 'editor';
+    final auth = downloadAuth()..debugPrimeSession(user: downloadUser('editor'), tokens: downloadTokens());
+    final operation = CloudDownloadOperation(auth);
+    addTearDown(auth.dispose); addTearDown(operation.dispose);
+    final directory = await VerifiedCloudProjectCache(service).downloadAndCommit(auth: auth,
+      cloud: CloudProjectAccessItem.fromJson(published[originalId]!), operation: operation,
+      audioStrategy: ImportAudioStrategy.keepAsBundled, maxProjects: 20);
+    final record = await SharedCloudCacheStore(library).readFor(directory, 'editor');
+    expect(record.verified.workspaceId, 'class-1');
+    expect(record.verified.organizationId, 'school-1');
+    expect(record.matchesDocument(await ProjectManager.readProjectJson(directory)), true);
+  });
 
   for (final role in ['owner', 'editor']) {
     for (final live in [false, true]) {

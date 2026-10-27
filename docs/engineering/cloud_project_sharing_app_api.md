@@ -898,3 +898,10 @@ personal owners and workspace readers. Stable operation/entity UUIDs and durable
 receipts preserve uncertain delivery. Share-link tokens remain header-only and
 sharing/music-write permissions remain unchanged. Other cloud comment actions and
 cloud portable sidecars remain later work; the client flag stays off by default.
+
+
+## Workspace sharing (PRO-214)
+
+PRO-214 adds opt-in workspace results with `include_workspace=true` on modern cloud discovery requests. Scoped descriptors, manifests and upload receipts carry matching `workspace_id`/`organization_id`; `can_manage_access` describes the current caller independently of actual `owner_user_id` and content role. Workspace grants cover the existing Original/Frozen family, target active eligible members only, and reject public links/external recipients. Clients retain scope in publication journals and verified caches and never fall back to a Personal Cloud copy.
+
+The workspace-only `POST /v1/cloud-projects/{project_id}/prepare-sharing` accepts an operation ID for administrator preparation. It hashes/copies the unchanged canonical snapshot through the existing upload-session protocol and never returns a PUT credential. Teachers can prepare and manage sharing without receiving music-edit authority. Public upload requests cannot set the internal preparation marker. Existing local owner preparation retains its locks and saved Frozen inventory.

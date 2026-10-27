@@ -17,6 +17,7 @@ from .cloud_project_upload_sessions import (
     personal_cloud_project_id, snapshot_condition, condition_failed,
 )
 from .cloud_upload_errors import UploadError, UploadDenied
+from .cloud_project_permissions import same_project_scope
 
 MEMBER_KINDS = {"original", "frozen"}
 FAMILY_FIELDS = ("family_version", "default_project_id", "published_member_count",
@@ -136,7 +137,7 @@ def declare_preparation(repository, caller, group, inventory, *, authorization_c
             or group.get("access_version") != 0):
         raise UploadError("PREPARATION_CHANGED", "A first sharing inventory requires a fresh owner-only group.")
     updated = {**group, "required_frozen": ids, "remaining_frozen": ids}
-    repository._cloud_quota().transact([{"Put": {"TableName": repository._table.name, "Item": updated,
+    _quota(repository, group).transact([{"Put": {"TableName": repository._table.name, "Item": updated,
         **snapshot_condition(group, FAMILY_GROUP_FIELDS)}}], {caller: (0, 0, 0)}, require_ready=True,
         authorization_checks=authorization_checks)
     return updated
@@ -176,7 +177,7 @@ def prepare_existing(repository, caller, group_id, inventory, *, authorization_c
             "published_member_count": 1, "published_bytes": receipt["size_bytes"],
             "content_version": 1, "required_frozen": ids, "remaining_frozen": ids}
         try:
-            repository._cloud_quota().transact([
+            _quota(repository, group).transact([
                 {"Put": {"TableName": repository._table.name, "Item": updated,
                     **snapshot_condition(group, FAMILY_GROUP_FIELDS)}},
                 {"ConditionCheck": {"TableName": repository._table.name,
@@ -215,7 +216,7 @@ class CloudProjectFamilies:
                 or source.get("project_id") != project_id or source.get("group_id") != group["group_id"]
                 or source.get("user_id") != group["owner_user_id"] or source.get("status") != "active"
                 or source.get("member_kind") not in MEMBER_KINDS
-                or source.get("workspace_id") or source.get("organization_id")
+                or not same_project_scope(source, group)
                 or (source.get("member_kind") == "original" and project_id != group["original_project_id"])):
             raise DownloadError(404, "PROJECT_NOT_FOUND", "Cloud member is unavailable.")
         receipt_id = source.get("document_upload_session_id")
@@ -307,7 +308,9 @@ class CloudProjectFamilies:
         count = family_counters(group)[0] if "family_version" in group else 1
         descriptor = {"group_id": group_id, "owner_user_id": group["owner_user_id"],
             "owner_profile": self.sharing._public_profile(group["owner_user_id"]), "name": group.get("name", source.get("name", "")),
-            "status": group["status"], "role": access["role"], "original_project_id": group["original_project_id"],
+            "status": group["status"], "role": access["role"],
+            **{key: group[key] for key in ("workspace_id", "organization_id") if key in group},
+            **({"can_manage_access": access["can_manage_access"], "workspace_can_write": access["can_write"]} if group.get("workspace_id") else {}), "original_project_id": group["original_project_id"],
             "default_project_id": project_id, "published_member_count": count,
             "published_bytes": family_counters(group)[1] if "family_version" in group else source["document_size_bytes"],
             "group_version": self.group_version(group),
@@ -315,6 +318,7 @@ class CloudProjectFamilies:
             "cloud_project": {**{key: source[key] for key in PUBLIC_PROJECT_FIELDS if key in source},
                 **self.sharing._project_editor_fields(source),
                 "owner_user_id": group["owner_user_id"], "role": access["role"], "can_write": False,
+                **({"can_manage_access": access["can_manage_access"], "workspace_can_write": access["can_write"]} if group.get("workspace_id") else {}),
                 "owner_profile": self.sharing._public_profile(group["owner_user_id"]),
                 "member_version": self.member_version(source), "display_name": member_display_name(source, group, publication)}}
         return descriptor
@@ -328,7 +332,7 @@ class CloudProjectFamilies:
         from .cloud_project_sharing import SharingError
         if isinstance(limit, bool) or not re.fullmatch(r"[0-9]{1,3}", str(limit)) or not 1 <= int(limit) <= 100:
             raise SharingError(400, "INVALID_REQUEST", "Listing limit must be between 1 and 100.")
-        owned = mode in {"owned", "owned_members"}
+        owned = mode in {"owned", "owned_members", "owned_workspace", "owned_members_workspace"}
         args = ({"IndexName": "user_updated_idx", "KeyConditionExpression": "#user = :user",
             "ExpressionAttributeNames": {"#user": "user_id"}, "ExpressionAttributeValues": {":user": caller},
             "ScanIndexForward": False} if owned else
@@ -386,15 +390,16 @@ class CloudProjectFamilies:
                 **self.sharing._project_editor_fields(source),
                 "owner_user_id": group["owner_user_id"], "owner_profile": descriptor["owner_profile"],
                 "role": access["role"], "can_write": False, "member_version": self.member_version(source),
+                **({"can_manage_access": access["can_manage_access"], "workspace_can_write": access["can_write"]} if group.get("workspace_id") else {}),
                 "display_name": member_display_name(source, group, publication)})
         # A stale index page does not bypass current group/grant authorization.
         self._descriptor(caller, group_id, include_editor=include_editor, share_token=share_token)
         return {"group_id": group_id, "cloud_projects": members,
             "next_cursor": self._cursor(caller, group_id, "members", include_editor, page.get("LastEvaluatedKey"))}
 
-    def owned(self, caller, *, limit=25, cursor=None, include_members=False):
+    def owned(self, caller, *, limit=25, cursor=None, include_members=False, include_workspace=False):
         from .cloud_project_downloads import DownloadError
-        mode = "owned_members" if include_members else "owned"
+        mode = ("owned_members" if include_members else "owned") + ("_workspace" if include_workspace else "")
         args = self._page_args(caller, None, limit=limit, cursor=cursor, mode=mode)
         page, groups, seen = self.table.query(**args), [], set()
         for candidate in page.get("Items", []):
@@ -405,10 +410,12 @@ class CloudProjectFamilies:
             if group_id in seen:
                 continue
             seen.add(group_id)
+            if candidate.get("workspace_id") and not include_workspace:
+                continue
             try:
                 descriptor = self._descriptor(caller, group_id, include_editor=True)
             except DownloadError as exc:
-                if exc.code in {"GROUP_NOT_FOUND", "PROJECT_NOT_FOUND", "PUBLICATION_NOT_READY"}:
+                if exc.status in {403, 404, 409}:
                     continue
                 raise
             if descriptor["owner_user_id"] != caller or descriptor["role"] != "owner":
@@ -431,6 +438,8 @@ class CloudProjectFamilies:
         name = name.strip()
         for attempt in range(3):
             group = self.sharing._owner(caller, group_id)
+            if group["owner_user_id"] != caller:
+                raise SharingError(403, "OWNER_REQUIRED", "Only the Owner can rename a project.")
             source, publication, checks = self._verified(group, project_id)
             authorization = self.sharing.direct_access()._auth(caller, session_id)
             if source.get("display_name_override") == name:
@@ -448,7 +457,7 @@ class CloudProjectFamilies:
                 {"Put": {"TableName": self.table.name, "Item": updated_group,
                     **snapshot_condition(group, FAMILY_GROUP_FIELDS)}}]
             try:
-                self.sharing.client.transact_write_items(TransactItems=operations)
+                self.sharing.client.transact_write_items(TransactItems=operations + self.sharing._workspace_checks(caller, group))
                 group = updated_group
                 break
             except ClientError as exc:
@@ -485,6 +494,8 @@ class CloudProjectFamilies:
                 self.sharing.direct_access()._auth(caller, session_id)
                 return previous
             group = self.sharing._owner(caller, group_id)
+            if group["owner_user_id"] != caller:
+                raise SharingError(403, "OWNER_REQUIRED", "Only the Owner can delete a project.")
             accounted, count, size, version, checks = self._usage(group)
             if project_id is None:
                 if self.group_version(group) != expected:
@@ -522,8 +533,8 @@ class CloudProjectFamilies:
                 {"Put": {"TableName": self.table.name, "Item": updated, **snapshot_condition(group, FAMILY_GROUP_FIELDS)}},
                 {"Put": {"TableName": self.table.name, "Item": receipt_record, "ConditionExpression": "attribute_not_exists(entity_id)"}}]
             try:
-                self.repository._cloud_quota().transact(operations, {caller: (-int(last), -released, 0)},
-                    require_ready=True, authorization_checks=lambda: self.sharing.direct_access()._auth(caller, session_id))
+                _quota(self.repository, group).transact(operations, {caller: (-int(last), -released, 0)},
+                    require_ready=True, authorization_checks=lambda: self.sharing.direct_access()._auth(caller, session_id) + self.sharing._workspace_checks(caller, group))
                 return result
             except (ClientError, BotoCoreError, CloudQuotaContention) as exc:
                 previous = self._receipt(caller, entity_id, fingerprint)
@@ -533,3 +544,10 @@ class CloudProjectFamilies:
                     continue
                 raise SharingError(503, "DELETION_UNAVAILABLE", "Retry this deletion with the same operation ID.") from exc
         raise SharingError(503, "DELETION_CONTENTION", "The cloud project changed. Retry with the same operation ID.")
+
+
+def _quota(repository, group):
+    if not group.get("workspace_id"):
+        return repository._cloud_quota()
+    from .cloud_project_workspace_quota import scoped_quota
+    return scoped_quota(repository, group)

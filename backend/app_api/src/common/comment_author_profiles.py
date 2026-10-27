@@ -45,6 +45,15 @@ def author_presentation(service, actor, context, display, profile):
             organization = service.repository._get_cloud_project_record(
                 "organization#" + context.binding["organization_id"])
             membership = service.repository.get_membership(context.binding["organization_id"], actor)
+            if project.get("group_id"):
+                from .cloud_project_permissions import workspace_project_access
+                group = service.repository.get_cloud_project_group(project["group_id"])
+                grant = service.repository.get_cloud_project_group_grant(project["group_id"], actor)
+                access = workspace_project_access(service.repository, actor, project, group, grant,
+                    records={"workspace": workspace, "organization": organization, "membership": membership})
+                label = ({"owner": "Owner", "editor": "Editor", "viewer": "Viewer"}.get(access["role"], "Comment author")
+                    if access["can_read"] else "No current access")
+                return {**display, "accessLabel": label}
             active = (membership.get("user_id") == actor and membership.get("status") == "active"
                       and access_period_active(membership))
             owner = actor in (project.get("user_id"), workspace.get("user_id"))

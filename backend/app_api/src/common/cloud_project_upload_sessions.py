@@ -26,7 +26,7 @@ from .cloud_object_storage import (
     put_object_extra_args,
     upload_headers,
 )
-from .cloud_project_permissions import GRANT_FIELDS, resolve_cloud_project_group_access, valid_editor_grant
+from .cloud_project_permissions import GRANT_FIELDS, resolve_cloud_project_group_access, valid_editor_grant, workspace_project_access, same_project_scope
 from .cloud_upload_errors import UploadError, UploadDenied, UploadMissing
 
 SESSION_SECONDS = 3600
@@ -57,6 +57,7 @@ SESSION_STATE_FIELDS = (
     "uploader_role", "grant_snapshot",
     "source_mode", "local_project_id", "source_absent", "group_absent", "reserved_project_count",
     "member_kind", "source_project_id", "member_source_snapshot", "required_frozen", "rename_project",
+    "workspace_id", "organization_id", "workspace_authorization", "management_preparation",
 )
 EDITOR_GROUP_FIELDS = (*GROUP_STATE_FIELDS, "user_id", "workspace_id", "organization_id")
 PUBLICATION_RECEIPT_FIELDS = ("entity_id", "entity_type", "status", "owner_user_id", "user_id",
@@ -64,7 +65,7 @@ PUBLICATION_RECEIPT_FIELDS = ("entity_id", "entity_type", "status", "owner_user_
     "result", "storage_location", "document_bucket", "storage_provider", "operation_id",
     "uploader_role", "grant_snapshot", "source_snapshot", "group_snapshot",
     "source_mode", "local_project_id", "source_absent", "group_absent", "reserved_project_count",
-    "member_kind", "source_project_id", "member_source_snapshot", "required_frozen")
+    "member_kind", "source_project_id", "member_source_snapshot", "required_frozen", "workspace_id", "organization_id", "workspace_authorization", "management_preparation")
 
 
 def personal_cloud_project_id(owner, local_project_id):
@@ -143,9 +144,10 @@ def _stored_revision(source):
 class CloudProjectUploadSessions:
     """Uses the existing repository's table, strict reads and object adapter."""
 
-    def __init__(self, repository, *, authorization_checks=None, allow_editor=False):
+    def __init__(self, repository, *, authorization_checks=None, allow_editor=False, management_preparation=False):
         self.authorization_checks = authorization_checks
         self.allow_editor = allow_editor
+        self.management_preparation = management_preparation
         self.repository = repository
         self.table = repository._table
         if self.table is None:
@@ -172,7 +174,7 @@ class CloudProjectUploadSessions:
         source, group, _, _ = self._publication_context(user_id, project_id, group_id)
         return source, group
 
-    def _publication_context(self, user_id, project_id, group_id, *, allow_editor=False, check_routing=True):
+    def _publication_context(self, user_id, project_id, group_id, *, allow_editor=False, check_routing=True, management_preparation=False):
         source = self.repository.get_cloud_project(project_id)
         group = self.repository.get_cloud_project_group(group_id)
         if not source:
@@ -184,7 +186,7 @@ class CloudProjectUploadSessions:
             or not isinstance(source.get("user_id"), str) or not source["user_id"]
             or source["user_id"] != source["user_id"].strip()
             or source.get("status") != "active"
-            or source.get("workspace_id") or source.get("organization_id")
+            or (source.get("organization_id") and not source.get("workspace_id"))
             or source.get("storage_mode") not in ("s3_mixroom", "blob_mixroom")
             or not source.get("document_key")
             or source.get("member_kind", "original") not in {"original", "frozen"}
@@ -198,7 +200,7 @@ class CloudProjectUploadSessions:
             or (source.get("member_kind") == "frozen" and group.get("family_version") != 1)
             or group.get("user_id") != group.get("owner_user_id")
             or source.get("user_id") != group.get("owner_user_id")
-            or group.get("workspace_id") or group.get("organization_id")
+            or not same_project_scope(source, group)
         ):
             raise UploadDenied("ACCESS_CHANGED", "Cloud project ownership or scope changed.")
         if "family_version" in group:
@@ -215,6 +217,12 @@ class CloudProjectUploadSessions:
                     current=True, check_routing=check_routing)
             except DownloadError as exc:
                 raise UploadError(exc.code, str(exc), exc.status) from exc
+        if source.get("workspace_id"):
+            grant = self.repository.get_cloud_project_group_grant(group_id, user_id)
+            access = workspace_project_access(self.repository, user_id, source, group, grant)
+            if not access["can_write"] and not (management_preparation and access["can_manage_access"]):
+                raise UploadDenied("ACCESS_DENIED", "Workspace project is read-only.")
+            return source, group, grant, {}
         if resolve_cloud_project_group_access(user_id, group)["role"] == "owner":
             return source, group, {}, {}
         if not allow_editor:
@@ -239,12 +247,41 @@ class CloudProjectUploadSessions:
         return source, group, grant, receipt
 
     @staticmethod
+    def _workspace_receipt_editor(session):
+        records = session.get("workspace_authorization") or {}
+        workspace, organization, membership = (records.get(key) or {} for key in ("workspace", "organization", "membership"))
+        caller = session.get("user_id")
+        group = session.get("group_snapshot") or {}
+        source = session.get("member_source_snapshot") or session.get("source_snapshot") or {}
+        return bool(session.get("workspace_id")
+            and same_project_scope(session, source) and same_project_scope(session, group)
+            and workspace.get("entity_id") == "workspace#" + session["workspace_id"]
+            and workspace.get("entity_type") == "workspace"
+            and workspace.get("workspace_id") == session["workspace_id"]
+            and workspace.get("organization_id") == session.get("organization_id")
+            and workspace.get("status", "active") == "active"
+            and organization.get("entity_id") == "organization#" + session["organization_id"]
+            and organization.get("entity_type") == "organization"
+            and organization.get("organization_id") == session["organization_id"]
+            and organization.get("status", "active") in {"active", "past_due"}
+            and membership.get("entity_id") == "membership#" + session["organization_id"] + ":" + str(caller)
+            and membership.get("entity_type") == "membership"
+            and membership.get("organization_id") == session["organization_id"]
+            and membership.get("user_id") == caller and membership.get("status") == "active"
+            and (membership.get("role") in {"owner", "admin", "manager", "member"}
+                or session.get("management_preparation") is True and (
+                    workspace.get("user_id") == caller or organization.get("owner_user_id") == caller
+                    or membership.get("role") == "teacher" and organization.get("plan_code") == "education")
+                or valid_editor_grant(session.get("grant_snapshot"), session.get("group_id"), caller)))
+
+    @staticmethod
     def _role(session):
         role = session.get("uploader_role", "owner")
         if (role not in {"owner", "editor"}
                 or (role == "owner") != (session.get("user_id") == session.get("owner_user_id"))
                 or (role == "editor" and not valid_editor_grant(
-                    session.get("grant_snapshot"), session.get("group_id"), session.get("user_id")))):
+                    session.get("grant_snapshot"), session.get("group_id"), session.get("user_id"))
+                    and not CloudProjectUploadSessions._workspace_receipt_editor(session))):
             raise UploadError("INVALID_SESSION", "Cloud upload authorization metadata is invalid.", 503)
         CloudProjectUploadSessions._creation(session)
         return role
@@ -287,7 +324,7 @@ class CloudProjectUploadSessions:
                 or session["member_source_snapshot"].get("entity_type") != "cloud_project"
                 or session["member_source_snapshot"].get("status") != "active"
                 or session["member_source_snapshot"].get("member_kind") not in {"original", "frozen"}
-                or session["member_source_snapshot"].get("workspace_id") or session["member_source_snapshot"].get("organization_id")
+                or not same_project_scope(session["member_source_snapshot"], session)
                 or session["member_source_snapshot"].get("project_id") != session.get("source_project_id")
                 or session["member_source_snapshot"].get("group_id") != session.get("group_id")
                 or session["member_source_snapshot"].get("user_id") != session.get("owner_user_id")
@@ -301,7 +338,7 @@ class CloudProjectUploadSessions:
                 or snapshot.get("owner_user_id") != session["owner_user_id"]
                 or snapshot.get("user_id") != session["owner_user_id"]
                 or snapshot.get("status") not in {"preparing", "active"}
-                or snapshot.get("workspace_id") or snapshot.get("organization_id")):
+                or not same_project_scope(snapshot, session)):
             raise UploadError("INVALID_SESSION", "Cloud member group metadata is invalid.", 503)
         return True
 
@@ -356,7 +393,8 @@ class CloudProjectUploadSessions:
         if self._member_creation(session):
             return self._member_context(session["user_id"], session["project_id"], session["group_id"], session["source_project_id"], check_routing=False)
         context = self._publication_context(session["user_id"], session["project_id"],
-            session["group_id"], allow_editor=role == "editor" and self.allow_editor, check_routing=False)
+            session["group_id"], allow_editor=role == "editor" and self.allow_editor, check_routing=False,
+            management_preparation=session.get("management_preparation") is True)
         if (context[1]["owner_user_id"] != session["owner_user_id"]
                 or (role == "owner") != (session["user_id"] == context[1]["owner_user_id"])):
             raise UploadDenied("ACCESS_CHANGED", "Cloud upload ownership changed.")
@@ -418,6 +456,11 @@ class CloudProjectUploadSessions:
             raise UploadError("INVALID_REQUEST", "local_project_id requires explicit creation mode.", 400)
         if not member_creation and any(field in payload for field in ("member_kind", "group_id", "source_project_id")):
             raise UploadError("INVALID_REQUEST", "Member identities require explicit member creation.", 400)
+        if payload.get("workspace_id"):
+            request.update(workspace_id=_text(payload["workspace_id"], "workspace_id"),
+                organization_id=_text(payload.get("organization_id"), "organization_id"))
+        elif payload.get("organization_id"):
+            raise UploadError("INVALID_REQUEST", "Organization requires a workspace.", 400)
         if "required_frozen" in payload:
             from .cloud_project_family import preparation_inventory
             if member_creation:
@@ -430,6 +473,8 @@ class CloudProjectUploadSessions:
             raise UploadError("INVALID_REQUEST", "content_md5 must be a base64-encoded MD5 checksum.", 400) from exc
         if len(digest) != 16 or base64.b64encode(digest).decode() != request["content_md5"]:
             raise UploadError("INVALID_REQUEST", "content_md5 must be a base64-encoded MD5 checksum.", 400)
+        if self.management_preparation:
+            request["management_preparation"] = True
         fingerprint = hashlib.sha256(json.dumps(request, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
         existing = self._read(caller, operation_id)
         if existing:
@@ -453,6 +498,8 @@ class CloudProjectUploadSessions:
         source = self.repository.get_cloud_project(request["project_id"])
         if not source and not (creation or member_creation):
             raise UploadMissing("PROJECT_NOT_FOUND", "Cloud project not found.")
+        if source and request.get("workspace_id") and not same_project_scope(request, source):
+            raise UploadDenied("ACCESS_CHANGED", "Project workspace changed.")
         role = "owner" if creation or source.get("user_id") == caller else "editor"
         if request.get("rename_project") and role != "owner":
             raise UploadDenied("OWNER_REQUIRED", "Only the Owner can rename a cloud project.")
@@ -481,12 +528,12 @@ class CloudProjectUploadSessions:
         elif creation:
             source, group, grant, receipt = self._creation_context(request["project_id"])
             group_id, owner = request["project_id"], caller
-        elif role == "owner":
+        elif role == "owner" or source.get("workspace_id"):
             if source.get("member_kind") == "frozen" and not source.get("group_id"):
                 raise UploadError("UNSUPPORTED_PROJECT", "Frozen publication requires verified cloud membership.")
-            if self.authorization_checks and self.repository._cloud_quota().usage(caller) is None:
+            if not source.get("workspace_id") and self.authorization_checks and self.repository._cloud_quota().usage(caller) is None:
                 raise UploadError("ACCOUNTING_NOT_READY", "Cloud owner accounting is not ready. Reconcile it before starting an upload.", 503)
-            group = (self.repository.get_cloud_project_group(source["group_id"]) if source.get("member_kind") == "frozen"
+            group = (self.repository.get_cloud_project_group(source["group_id"]) if source.get("member_kind") == "frozen" or source.get("workspace_id") and source.get("group_id")
                 else self.repository.ensure_cloud_project_group(caller, request["project_id"],
                     **({"authorization_checks": self.authorization_checks, "require_ready_accounting": True} if self.authorization_checks else {})))
             group_id = group["group_id"]
@@ -499,7 +546,7 @@ class CloudProjectUploadSessions:
                 raise UploadDenied("ACCESS_DENIED", "The owner must prepare this Original before Editor saves are available.")
         if not (creation or member_creation):
             source, group, grant, receipt = self._publication_context(caller, request["project_id"],
-                group_id, allow_editor=self.allow_editor)
+                group_id, allow_editor=self.allow_editor, management_preparation=self.management_preparation)
             owner = group["owner_user_id"]
         if "required_frozen" in request and not creation:
             from .cloud_project_family import declare_preparation
@@ -513,13 +560,15 @@ class CloudProjectUploadSessions:
             raise UploadError("REVISION_CONFLICT", "Cloud project revision conflict.")
         if source.get("pending_upload") or source.get("pending_upload_key"):
             raise UploadError("LEGACY_UPLOAD_PENDING", "Finish or abort the existing legacy cloud upload first.")
-        if self.repository._cloud_quota().usage(owner) is None:
+        if not source.get("workspace_id") and not request.get("workspace_id") and self.repository._cloud_quota().usage(owner) is None:
             raise UploadError("ACCOUNTING_NOT_READY", "Cloud owner accounting is not ready. Reconcile it before starting an upload.", 503)
         timestamp = _now()
         entity_id = self._session_id(caller, operation_id)
         session = {
             "entity_id": entity_id, "entity_type": "cloud_project_upload",
             "user_id": caller, "owner_user_id": owner, "uploader_role": role,
+            **{key: (request if creation else group)[key] for key in ("workspace_id", "organization_id") if key in (request if creation else group)},
+            **({"management_preparation": True} if self.management_preparation else {}),
             "operation_id": operation_id, "request_fingerprint": fingerprint,
             "project_id": request["project_id"], "group_id": group_id,
             "base_revision": request["expected_revision"], "name": request["name"],
@@ -544,16 +593,23 @@ class CloudProjectUploadSessions:
             "status": "pending", "created_at": timestamp, "updated_at": timestamp,
             "reserved_bytes": request["size_bytes"] if member_creation else max(0, request["size_bytes"] - self._published_size(source)),
         }
+        if session.get("workspace_id"):
+            access = workspace_project_access(self.repository, caller,
+                source or {"user_id": owner, **{key: session[key] for key in ("workspace_id", "organization_id")}},
+                group or None, grant)
+            if not access["can_write"] and not (self.management_preparation and access["can_manage_access"]):
+                raise UploadDenied("ACCESS_DENIED", "Workspace project is read-only.")
+            session["workspace_authorization"] = {key: access[key] for key in ("workspace", "organization", "membership")}
         self._storage(session)
         try:
-            self.repository._cloud_quota().transact([
+            self._quota(session).transact([
                 *self._source_checks(session, source, group),
                 {"Put": {"TableName": self.table.name, "Item": session,
                     "ConditionExpression": "attribute_not_exists(entity_id)"}},
                 *self._editor_checks(grant, receipt),
             ], {owner: (1 if creation else 0, 0, session["reserved_bytes"])}, admit=(owner,),
                 growth=(owner,) if session["reserved_bytes"] else (), require_ready=True,
-                authorization_checks=self.authorization_checks)
+                authorization_checks=lambda: self._scope_authorization(session))
         except (ClientError, ValueError, PermissionError, CloudQuotaContention) as exc:
             if isinstance(exc, ClientError) and not condition_failed(exc):
                 raise
@@ -571,6 +627,25 @@ class CloudProjectUploadSessions:
                 self._creation_context(request["project_id"])
             raise UploadError("REVISION_CONFLICT", "Cloud project revision or upload operation conflict. Please retry.") from exc
         return self._initialization_result(session)
+
+    def _quota(self, session):
+        if not session.get("workspace_id"):
+            return self.repository._cloud_quota()
+        from .cloud_project_workspace_quota import scoped_quota
+        return scoped_quota(self.repository, session)
+
+    def _scope_authorization(self, session):
+        checks = self.authorization_checks() if self.authorization_checks else []
+        if session.get("workspace_id"):
+            project = (session.get("member_source_snapshot") or session.get("source_snapshot") or
+                {"user_id": session["owner_user_id"], "workspace_id": session["workspace_id"], "organization_id": session["organization_id"]})
+            grant = self.repository.get_cloud_project_group_grant(session["group_id"], session["user_id"])
+            access = workspace_project_access(self.repository, session["user_id"], project,
+                None if self._creation(session) else self.repository.get_cloud_project_group(session["group_id"]), grant)
+            if not access["can_write"] and not (session.get("management_preparation") is True and access["can_manage_access"]):
+                raise UploadDenied("ACCESS_DENIED", "Workspace project is read-only.")
+            checks.extend(access["checks"])
+        return checks
 
     def _initialization_result(self, session):
         if session["status"] == "completed":
@@ -607,7 +682,7 @@ class CloudProjectUploadSessions:
             guard["ExpressionAttributeNames"]["#expiry"] = "expires_at_epoch"
             guard["ExpressionAttributeValues"][":now"] = int(time.time())
         try:
-            self.repository._cloud_quota().transact([
+            self._quota(session).transact([
                 {"Put": {"TableName": self.table.name, "Item": record, **guard}}],
                 {session["owner_user_id"]: (-1 if creation else 0, 0, -int(session["reserved_bytes"]))}
                 if "reserved_bytes" in session else {}, require_ready="reserved_bytes" in session,
@@ -751,20 +826,24 @@ class CloudProjectUploadSessions:
             source = {"entity_id": self.repository._entity_id("cloud_project", session["project_id"]),
                 "entity_type": "cloud_project", "project_id": session["project_id"],
                 "user_id": session["owner_user_id"], "status": "active", "visibility": "private",
-                "local_project_id": session["local_project_id"], "created_at": timestamp}
+                "local_project_id": session["local_project_id"], "created_at": timestamp,
+                **{key: session[key] for key in ("workspace_id", "organization_id") if key in session}}
             group = {"entity_id": self.repository._entity_id("cloud_project_group", session["group_id"]),
                 "entity_type": "cloud_project_group", "group_id": session["group_id"],
                 "owner_user_id": session["owner_user_id"], "user_id": session["owner_user_id"],
                 "original_project_id": session["project_id"], "name": session["name"],
-                "status": "preparing", "access_version": 0, "created_at": timestamp, "updated_at": timestamp}
+                "status": "preparing", "access_version": 0, "created_at": timestamp, "updated_at": timestamp,
+                **{key: session[key] for key in ("workspace_id", "organization_id") if key in session}}
         elif member_creation:
             source = {"entity_id": self.repository._entity_id("cloud_project", session["project_id"]),
                 "entity_type": "cloud_project", "project_id": session["project_id"],
                 "user_id": session["owner_user_id"], "status": "active", "visibility": "private",
                 "local_project_id": session["local_project_id"], "source_project_id": session["source_project_id"],
-                "created_at": timestamp}
+                "created_at": timestamp,
+                **{key: group[key] for key in ("workspace_id", "organization_id") if key in group}}
         record = {
             **source, "group_id": group["group_id"], "member_kind": member_kind,
+            **{key: session[key] for key in ("workspace_id", "organization_id") if key in session},
             "name": session["name"], "document_bucket": bucket, "document_key": candidate,
             "document_size_bytes": session["size_bytes"],
             "document_revision": session["base_revision"] + 1,
@@ -843,11 +922,11 @@ class CloudProjectUploadSessions:
                 **({"ConditionExpression": "attribute_not_exists(entity_id)"} if creation
                    else snapshot_condition(latest, FAMILY_GROUP_FIELDS))}}
         try:
-            self.repository._cloud_quota().transact(operations,
+            self._quota(session).transact(operations,
                 {session["owner_user_id"]: (0, session["size_bytes"] - before_bytes, -int(session["reserved_bytes"]))},
                 admit=(session["owner_user_id"],), growth=(session["owner_user_id"],) if session["size_bytes"] > before_bytes else (),
                 require_ready=True, check_slots=(session["owner_user_id"],) if creation else (),
-                before_attempt=prepare_group_write, authorization_checks=self.authorization_checks)
+                before_attempt=prepare_group_write, authorization_checks=lambda: self._scope_authorization(session))
         except (ValueError, PermissionError) as exc:
             # Admission failed before a transaction was sent. This candidate
             # cannot be the winner of another invocation (keys are per attempt).

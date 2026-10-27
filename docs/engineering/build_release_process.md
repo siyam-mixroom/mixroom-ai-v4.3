@@ -509,3 +509,8 @@ in the [live report](evidence/pro11_live_acceptance_20261017/README.md). Existin
 music/sharing/normal-AI routes and storage definitions are preserved. Read that
 report for the final backend flag, cleanup state and remaining gates; actual signed
 older binaries and physical phone/tablet acceptance remain required before release.
+
+
+## Workspace sharing (PRO-214)
+
+PRO-214 updates the manifest whitelist on the existing Share download gateway; it adds no gateway or download path. Update that existing gateway and every workspace accounting writer and shared authorization consumer before enabling the updated client: collaboration, uploads, sharing/destinations, download authorization, comments and maintenance, plus other handlers packaging those common modules. Retain existing feature switches and parameter values. Do not roll back to accounting-unaware writers after workspace counters become ready. No deployment or live-data migration is part of this PR; released-client and live IAM/storage acceptance require separate rollout verification.

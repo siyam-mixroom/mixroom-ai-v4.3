@@ -622,7 +622,7 @@ void main() {
       expect(find.text(label), findsOneWidget);
     }
     final delete = tester.widget<GlassMenu>(menuFinder).items.whereType<GlassMenuItem>().last;
-    expect(delete.title, 'Delete whole song');
+    expect(delete.title, 'Delete Project');
     expect(delete.isDestructive, true);
     expect(delete.titleStyle?.color, const Color(0xFFFF9B9B));
     await tester.sendKeyEvent(LogicalKeyboardKey.escape); await frames(tester);
@@ -659,14 +659,14 @@ void main() {
         expect(find.text('Open'), findsOneWidget);
         expect(find.text('Delete this mix'), findsNothing);
         await tester.tap(find.byKey(const ValueKey('cloud_delete_group_cp-1'))); await frames(tester);
-        expect(find.text('Delete whole song?'), findsOneWidget);
+        expect(find.text('Delete project?'), findsOneWidget);
         expect(tester.widget<AccountGlassAction>(find.ancestor(of: find.text('Delete'),
           matching: find.byType(AccountGlassAction))).danger, isTrue);
         await screenshot(tester, 'single-frozen-delete-confirmation');
         await tester.tap(find.text('Cancel')); await frames(tester);
       } else {
         await tester.tap(find.byKey(const ValueKey('shared_project_menu_frozen'))); await frames(tester);
-        expect(find.text('Delete whole song'), findsNothing);
+        expect(find.text('Delete Project'), findsNothing);
         expect(find.text('Share project'), findsNothing);
       }
       expect(deletions, 0);
@@ -1327,7 +1327,7 @@ void main() {
       expect(find.text('Frozen mix'), findsOneWidget);
       expect(find.text('Owned by Owner'), findsOneWidget);
       expect(find.text('View Only'), findsOneWidget);
-      expect(find.text('Delete whole song'), findsNothing);
+      expect(find.text('Delete Project'), findsNothing);
       expect(tester.takeException(), isNull);
       await screenshot(tester, 'family-expanded-${size.width.toInt()}');
     });
@@ -1355,11 +1355,11 @@ void main() {
       await tester.ensureVisible(find.text('Browse'));
       await tester.tap(find.text('Browse')); await frames(tester);
       await waitForWidget(tester, find.byKey(const ValueKey('cloud_group_cp-1')));
-      expect(find.text('Delete whole song'), findsNothing);
+      expect(find.text('Delete Project'), findsNothing);
       await tester.tap(find.byKey(const ValueKey('cloud_group_menu_cp-1'))); await frames(tester);
       await screenshot(tester, 'owner-family-menu-${width.toInt()}');
       await tester.tap(find.byKey(const ValueKey('cloud_delete_group_cp-1'))); await frames(tester);
-      expect(find.text('Delete whole song?'), findsOneWidget);
+      expect(find.text('Delete project?'), findsOneWidget);
       expect(tester.widget<AccountGlassAction>(find.ancestor(of: find.text('Delete'), matching: find.byType(AccountGlassAction))).danger, isTrue);
       await screenshot(tester, 'owner-delete-group-confirmation-${width.toInt()}');
       await tester.tap(find.text('Cancel')); await frames(tester);

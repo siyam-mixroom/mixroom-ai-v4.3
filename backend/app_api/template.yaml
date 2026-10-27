@@ -2846,6 +2846,9 @@ Resources:
       Policies:
         - Statement:
             - Effect: Allow
+              Action: dynamodb:Scan
+              Resource: !GetAtt CollaborationTable.Arn
+            - Effect: Allow
               Action: [dynamodb:GetItem, dynamodb:ConditionCheckItem]
               Resource:
                 - !GetAtt CollaborationTable.Arn
@@ -2862,7 +2865,7 @@ Resources:
                 StringEquals:
                   dynamodb:EnclosingOperation: TransactWriteItems
                 ForAllValues:StringLike:
-                  dynamodb:LeadingKeys: ['cloud_project#*', 'cloud_project_group#*', 'cloud_project_upload#*', 'cloud_project_quota#*']
+                  dynamodb:LeadingKeys: ['cloud_project#*', 'cloud_project_group#*', 'cloud_project_upload#*', 'cloud_project_quota#*', 'cloud_workspace_quota#*']
             - Effect: Allow
               Action: [s3:GetObject, s3:GetObjectVersion, s3:PutObject, s3:DeleteObject]
               Resource:
@@ -3029,17 +3032,36 @@ Resources:
     Properties:
       CodeUri: src/
       Handler: handlers/api_cloud_project_sharing.handler
+      Timeout: 120
       Environment:
         Variables:
           CLOUD_PROJECT_SHARING_ENABLED: !Ref CloudProjectSharingEnabled
+          CLOUD_PROJECT_UPLOAD_SESSIONS_ENABLED: !Ref CloudProjectUploadSessionsEnabled
           CLOUD_PROJECT_INVITATION_LINKS_ENABLED: !Ref CloudProjectInvitationLinksEnabled
           CLOUD_PROJECT_SHARE_LINK_SIGNING_KEY_PARAMETER_NAME: !Ref CloudProjectShareLinkSigningKeyParameterName
           CLOUD_PROJECT_PUBLIC_API_BASE_URL: !Ref CloudProjectPublicApiBaseUrl
           CLOUD_PROJECT_PUBLIC_LINK_BASE_URL: !Ref CloudProjectPublicLinkBaseUrl
-          CLOUD_PROJECT_R2_SECRET_ACCESS_KEY_PARAMETER_NAME: !Ref CloudProjectDownloadR2SecretParameterName
-          CLOUD_PROJECT_R2_SECRET_ACCESS_KEY_SECRET_ARN: !Ref CloudProjectDownloadR2SecretArn
+          CLOUD_PROJECT_R2_SECRET_ACCESS_KEY_PARAMETER_NAME: !Ref CloudProjectR2SecretAccessKeyParameterName
+          CLOUD_PROJECT_R2_SECRET_ACCESS_KEY_SECRET_ARN: !Ref CloudProjectR2SecretAccessKeySecretArn
       Policies:
         - Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:Scan]
+              Resource: !GetAtt CatalogMappingsTable.Arn
+            - Effect: Allow
+              Action: [s3:GetObject, s3:GetObjectVersion]
+              Resource: !Sub '${CloudProjectDocumentsBucket.Arn}/workspaces/*'
+            - Effect: Allow
+              Action: [s3:GetObject, s3:GetObjectVersion, s3:PutObject, s3:DeleteObject]
+              Resource:
+                - !Sub '${CloudProjectDocumentsBucket.Arn}/pending-uploads/sessions/*'
+                - !Sub '${CloudProjectDocumentsBucket.Arn}/cloud-project-groups/*'
+            - Effect: Allow
+              Action: dynamodb:Scan
+              Resource: !GetAtt CollaborationTable.Arn
+            - Effect: Allow
+              Action: ssm:GetParameter
+              Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${CloudProjectR2SecretAccessKeyParameterName}
             - Effect: Allow
               Action: s3:GetObject
               Resource: !Sub '${CloudProjectDocumentsBucket.Arn}/profile-avatars/users/*'
@@ -3064,7 +3086,7 @@ Resources:
                 StringEquals:
                   dynamodb:EnclosingOperation: TransactWriteItems
                 ForAllValues:StringLike:
-                  dynamodb:LeadingKeys: ['cloud_project_grant#*', 'cloud_project_invitation#*', 'cloud_project_removal#*', 'cloud_project_email_event#*', 'cloud_project_edit_request#*', 'cloud_project_access_operation#*', 'cloud_project_share_link#*', 'cloud_project_link_operation#*', 'cloud_project#*', 'cloud_project_group#*', 'cloud_project_quota#*', 'cloud_project_deletion#*']
+                  dynamodb:LeadingKeys: ['cloud_project_grant#*', 'cloud_project_invitation#*', 'cloud_project_removal#*', 'cloud_project_email_event#*', 'cloud_project_edit_request#*', 'cloud_project_access_operation#*', 'cloud_project_share_link#*', 'cloud_project_link_operation#*', 'cloud_project#*', 'cloud_project_group#*', 'cloud_project_quota#*', 'cloud_workspace_quota#*', 'cloud_project_deletion#*', 'cloud_project_upload#*']
             - Effect: Allow
               Action: dynamodb:UpdateItem
               Resource: !GetAtt CollaborationTable.Arn
@@ -3112,13 +3134,19 @@ Resources:
                 Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${CloudProjectDownloadR2SecretParameterName}
           - !Ref AWS::NoValue
         - !If
-          - HasDownloadR2SecretArn
+          - HasCloudProjectR2SecretAccessKeySecretArn
           - Statement:
               - Effect: Allow
                 Action: secretsmanager:GetSecretValue
-                Resource: !Ref CloudProjectDownloadR2SecretArn
+                Resource: !Ref CloudProjectR2SecretAccessKeySecretArn
           - !Ref AWS::NoValue
       Events:
+        PrepareWorkspaceSharing:
+          Type: Api
+          Properties:
+            RestApiId: !Ref BillingApi
+            Path: /v1/cloud-projects/{project_id}/prepare-sharing
+            Method: post
         GroupDescriptor:
           Type: Api
           Properties:
@@ -3514,7 +3542,7 @@ Resources:
                 StringEquals:
                   dynamodb:EnclosingOperation: TransactWriteItems
                 ForAllValues:StringLike:
-                  dynamodb:LeadingKeys: ['cloud_project_upload#*', 'cloud_project_quota#*']
+                  dynamodb:LeadingKeys: ['cloud_project_upload#*', 'cloud_project_quota#*', 'cloud_workspace_quota#*']
             - Effect: Allow
               Action: dynamodb:PutItem
               Resource: !GetAtt CollaborationTable.Arn

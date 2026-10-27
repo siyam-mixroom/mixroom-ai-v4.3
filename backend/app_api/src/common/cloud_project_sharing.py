@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import base64
 import json
 import re
 from datetime import datetime, timezone
@@ -14,10 +15,10 @@ from . import config
 from .app_auth_tokens import AppAuthTokenError, mint_token, verify_token
 from .avatar_storage import AvatarStorage, _safe_component
 from .cloud_project_downloads import CloudProjectDownloads, DownloadError, number, text
-from .cloud_project_permissions import GRANT_FIELDS, resolve_cloud_project_group_access
+from .cloud_project_permissions import GRANT_FIELDS, resolve_cloud_project_group_access, workspace_project_access, same_project_scope
 from .cloud_project_upload_sessions import PUBLICATION_RECEIPT_FIELDS, PROJECT_STATE_FIELDS, condition_failed, snapshot_condition
 from .cloud_project_family import FAMILY_FIELDS, default_project_id, require_prepared
-from .cloud_upload_errors import UploadError
+from .cloud_upload_errors import UploadError, UploadDenied, UploadMissing
 from .native_auth import _looks_like_email, _normalize_email
 from .users import normalize_avatar_url, normalize_username, validate_username
 
@@ -32,7 +33,7 @@ RECEIPT_FIELDS = PUBLICATION_RECEIPT_FIELDS
 ACCOUNT_FIELDS = ("user_id", "email", "email_lc", "email_verified", "status", "deleted_at")
 PROFILE_FIELDS = ("user_id", "profile_status", "username", "username_lc")
 PUBLIC_PROJECT_FIELDS = ("project_id", "user_id", "name", "group_id", "member_kind",
-    "document_revision", "document_size_bytes", "document_upload_session_id",
+    "workspace_id", "organization_id", "document_revision", "document_size_bytes", "document_upload_session_id",
     "status", "storage_mode", "created_at", "updated_at", "local_project_id")
 
 
@@ -88,12 +89,49 @@ class CloudProjectSharing:
                 or group.get("user_id") != group.get("owner_user_id")
                 or not isinstance(group.get("original_project_id"), str) or not default_project_id(group).strip()
                 or group.get("status") not in {"preparing", "active"}
-                or group.get("workspace_id") or group.get("organization_id")):
+                or (group.get("organization_id") and not group.get("workspace_id"))):
             raise SharingError(404, "GROUP_NOT_FOUND", "Cloud project group is unavailable.")
-        if not resolve_cloud_project_group_access(caller, group)["can_manage_access"]:
+        access = resolve_cloud_project_group_access(caller, group)
+        if group.get("workspace_id"):
+            if not same_project_scope(group, self.repository.get_cloud_project(default_project_id(group))):
+                raise SharingError(404, "GROUP_NOT_FOUND", "Cloud project group is unavailable.")
+            try:
+                access = workspace_project_access(self.repository, caller,
+                    self.repository.get_cloud_project(default_project_id(group)), group)
+            except (UploadError, UploadDenied, UploadMissing) as exc:
+                raise SharingError(exc.status, exc.code, str(exc)) from exc
+        if not access["can_manage_access"]:
             raise SharingError(403, "OWNER_REQUIRED", "Only the owner can manage project access.")
         number(group.get("access_version"))
         return group
+
+    def _workspace_checks(self, caller, group, recipient=None, *, eligible=True, require_manager=True):
+        if not group.get("workspace_id"):
+            return []
+        project = self.repository.get_cloud_project(default_project_id(group))
+        try:
+            actor = workspace_project_access(self.repository, caller, project, group,
+                self.repository.get_cloud_project_group_grant(group["group_id"], caller))
+            if not actor["can_manage_access"] and require_manager:
+                raise SharingError(403, "OWNER_REQUIRED", "Project management permission is required.")
+            if not require_manager and not actor["can_read"]:
+                raise SharingError(403, "ACCESS_DENIED", "Current project access is required.")
+            checks = actor["checks"]
+            if recipient is not None and eligible:
+                target = workspace_project_access(self.repository, recipient,
+                    {**project, "visibility": "workspace"}, group)
+                # Recipient eligibility is membership, independent of project privacy.
+                checks += target["checks"]
+            unique = {}
+            for entry in checks:
+                op = entry["ConditionCheck"]
+                key = (op["TableName"], op["Key"]["entity_id"])
+                if key in unique and unique[key] != entry:
+                    raise SharingError(409, "ACCESS_CHANGED", "Workspace access changed. Please retry.")
+                unique[key] = entry
+            return list(unique.values())
+        except (UploadError, UploadDenied, UploadMissing) as exc:
+            raise SharingError(exc.status, exc.code, str(exc)) from exc
 
     def _grant(self, group_id, user_id, grant):
         if grant and (not isinstance(user_id, str) or not user_id or user_id != user_id.strip()
@@ -211,13 +249,13 @@ class CloudProjectSharing:
         if not record:
             return None
         if (record.get("entity_id") != entity_id or record.get("entity_type") != "cloud_project_removal"
-                or record.get("schema_version") != 1 or record.get("owner_user_id") != caller
+                or record.get("schema_version") != 1 or record.get("user_id") != caller
                 or record.get("status") != "completed" or not isinstance(record.get("result"), dict)):
             raise SharingError(409, "REMOVAL_STATE_INVALID", "The removal receipt is invalid.")
         if record.get("request_fingerprint") != fingerprint:
             raise SharingError(409, "OPERATION_ID_CONFLICT", "Use a new operation ID for a different removal.")
         result = record["result"]
-        if (result.get("removal_id") != entity_id or result.get("owner_user_id") != caller
+        if (result.get("removal_id") != entity_id or result.get("owner_user_id") != record.get("owner_user_id")
                 or result.get("group_id") != record.get("group_id") or result.get("recipient_user_id") != record.get("recipient_user_id")
                 or result.get("expected_grant_version") != record.get("expected_grant_version")
                 or result.get("outcome") not in {"removed", "already_removed"}
@@ -240,8 +278,8 @@ class CloudProjectSharing:
         expected = payload.get("expected_grant_version")
         if len(operation) > 128 or not isinstance(expected, str) or not re.fullmatch(r"[0-9a-f]{64}", expected):
             raise SharingError(400, "INVALID_REQUEST", "Use the current grant version and a valid operation ID.")
-        self._owner(caller, group_id)
-        if recipient == caller:
+        group = self._owner(caller, group_id)
+        if recipient == group["owner_user_id"]:
             raise SharingError(400, "OWNER_GRANT_FIXED", "Owner access cannot be removed.")
         fingerprint = hashlib.sha256(json.dumps({"group_id": group_id, "recipient_user_id": recipient,
             "expected_grant_version": expected}, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
@@ -273,6 +311,8 @@ class CloudProjectSharing:
                     and _looks_like_email(email) and profile.get("user_id") == recipient
                     and profile.get("profile_status", "active") == "active")
                 mail = {"status": "pending"} if verified else {"status": "skipped", "reason": "no_verified_email"}
+                if recipient == caller:
+                    actions = actions[1:]  # The full recipient account fence subsumes caller identity.
                 actions.extend([self._check(self.accounts._auth_accounts, {"user_id": recipient}, destination, ACCOUNT_FIELDS),
                     self._check(self.accounts._users, {"user_id": recipient}, profile, PROFILE_FIELDS)])
                 group_condition["ExpressionAttributeNames"].update({"#v": "access_version", "#u": "updated_at"})
@@ -289,7 +329,7 @@ class CloudProjectSharing:
                     **grant_condition}})
                 event_id = "cloud_project_email_event#" + hashlib.sha256(entity_id.encode()).hexdigest()
                 event = {"entity_id": event_id, "entity_type": "cloud_project_email_event", "schema_version": 1,
-                    "user_id": caller, "owner_user_id": caller, "recipient_user_id": recipient, "group_id": group_id,
+                    "user_id": caller, "owner_user_id": group["owner_user_id"], "recipient_user_id": recipient, "group_id": group_id,
                     "project_id": group.get("original_project_id"), "removal_id": entity_id,
                     "grant_entity_id": grant_id, "expected_grant_version": expected,
                     "event_type": "project_access_removed", **mail, "created_at": timestamp, "updated_at": timestamp}
@@ -302,16 +342,17 @@ class CloudProjectSharing:
                 actions.extend([self._check(self.table, {"entity_id": group["entity_id"]}, group, GROUP_FIELDS),
                     self._check(self.table, {"entity_id": grant_id}, grant, GRANT_FIELDS)])
             actions.extend(self.direct_access().close_pending(group, {**grant, "user_id": recipient}, operation=entity_id))
-            result = {"removal_id": entity_id, "group_id": group_id, "owner_user_id": caller,
+            result = {"removal_id": entity_id, "group_id": group_id, "owner_user_id": group["owner_user_id"],
                 "recipient_user_id": recipient, "expected_grant_version": expected,
                 "outcome": "removed" if active else "already_removed", "email_event": mail}
             record = {"entity_id": entity_id, "entity_type": "cloud_project_removal", "schema_version": 1,
-                "owner_user_id": caller, "user_id": caller, "group_id": group_id, "recipient_user_id": recipient,
+                "owner_user_id": group["owner_user_id"], "user_id": caller, "group_id": group_id, "recipient_user_id": recipient,
                 "operation_id": operation, "expected_grant_version": expected, "request_fingerprint": fingerprint,
                 "status": "completed", "result": result, "created_at": timestamp, "updated_at": timestamp}
             actions.append({"Put": {"TableName": self.table.name, "Item": record, "ConditionExpression": "attribute_not_exists(entity_id)"}})
             try:
-                self.client.transact_write_items(TransactItems=actions)
+                self.client.transact_write_items(TransactItems=actions + self._workspace_checks(caller, group, recipient,
+                    eligible=False))
                 return result
             except (ClientError, BotoCoreError) as exc:
                 previous = self._removal(caller, entity_id, fingerprint)
@@ -327,13 +368,13 @@ class CloudProjectSharing:
         if not record:
             return None
         if (record.get("schema_version") != 1 or record.get("entity_type") != "cloud_project_invitation"
-                or record.get("entity_id") != entity_id or record.get("owner_user_id") != caller
+                or record.get("entity_id") != entity_id or record.get("user_id") != caller
                 or record.get("status") != "completed" or not isinstance(record.get("result"), dict)):
             raise SharingError(409, "INVITATION_STATE_INVALID", "The invitation receipt is invalid.")
         if record.get("request_fingerprint") != fingerprint:
             raise SharingError(409, "OPERATION_ID_CONFLICT", "Use a new operation ID for a different invitation.")
         result = record["result"]
-        if (result.get("invitation_id") != entity_id or result.get("owner_user_id") != caller
+        if (result.get("invitation_id") != entity_id or result.get("owner_user_id") != record.get("owner_user_id")
                 or result.get("group_id") != record.get("group_id") or result.get("role") != role
                 or result.get("outcome") not in {"granted", "already_has_access"}
                 or not isinstance(result.get("recipient"), dict)
@@ -420,7 +461,7 @@ class CloudProjectSharing:
             return previous
         try:
             require_prepared(group)
-        except UploadError as exc:
+        except (UploadError, UploadDenied, UploadMissing) as exc:
             raise SharingError(exc.status, exc.code, str(exc)) from exc
         # Check publication before lookup, so this cannot become a general account-search API.
         self.downloads._context(caller, group_id, text(default_project_id(group), "project_id"))
@@ -431,7 +472,7 @@ class CloudProjectSharing:
                     headers={"Retry-After": str(decision.retry_after_seconds)})
         target = self._resolve(identifier)
         recipient = target["account"]["user_id"]
-        if recipient == caller:
+        if recipient == group["owner_user_id"]:
             raise SharingError(400, "OWNER_GRANT_FIXED", "The owner already has access.")
 
         for attempt in range(3):
@@ -449,7 +490,7 @@ class CloudProjectSharing:
             group, source, _, receipt = self.downloads._context(caller, group_id, default_project_id(group))
             try:
                 require_prepared(group)
-            except UploadError as exc:
+            except (UploadError, UploadDenied, UploadMissing) as exc:
                 raise SharingError(exc.status, exc.code, str(exc)) from exc
             if source.get("pending_upload") or source.get("pending_upload_key"):
                 raise SharingError(409, "PUBLICATION_NOT_READY", "Finish or abort the legacy upload before sharing.")
@@ -474,11 +515,11 @@ class CloudProjectSharing:
                 {"status": "skipped", "reason": "no_verified_email"})
             profile = current_target["profile"]
             result = {"invitation_id": entity_id, "group_id": group_id, "project_id": source["project_id"],
-                "owner_user_id": caller, "role": role, "outcome": "already_has_access" if unchanged else "granted",
+                "owner_user_id": group["owner_user_id"], "role": role, "outcome": "already_has_access" if unchanged else "granted",
                 "recipient": {"user_id": recipient, "username": profile.get("username") or "",
                     "display_name": profile.get("display_name") or ""}, "email_event": mail}
             record = {"entity_id": entity_id, "entity_type": "cloud_project_invitation", "schema_version": 1,
-                "owner_user_id": caller, "user_id": caller, "operation_id": operation,
+                "owner_user_id": group["owner_user_id"], "user_id": caller, "operation_id": operation,
                 "request_fingerprint": fingerprint, "recipient_user_id": recipient, "group_id": group_id,
                 "status": "completed", "result": result, "created_at": timestamp, "updated_at": timestamp}
             actions = [self._check(self.table, {"entity_id": source["entity_id"]}, source, PROJECT_STATE_FIELDS),
@@ -500,7 +541,7 @@ class CloudProjectSharing:
                 actions.append({"Put": {"TableName": self.table.name, "Item": new_grant,
                     **snapshot_condition(grant, GRANT_FIELDS)}})
                 event = {"entity_id": event_id, "entity_type": "cloud_project_email_event", "schema_version": 1,
-                    "user_id": caller, "owner_user_id": caller, "recipient_user_id": recipient,
+                    "user_id": caller, "owner_user_id": group["owner_user_id"], "recipient_user_id": recipient,
                     "group_id": group_id, "project_id": source["project_id"], "invitation_id": entity_id,
                     "grant_entity_id": grant_id, "event_type": "project_invitation", **mail,
                     "created_at": timestamp, "updated_at": timestamp}
@@ -512,13 +553,14 @@ class CloudProjectSharing:
                 "ConditionExpression": "attribute_not_exists(entity_id)"}})
             actions.extend([self._check(self.accounts._auth_accounts, {"user_id": recipient}, current_target["account"], ACCOUNT_FIELDS),
                 self._check(self.accounts._users, {"user_id": recipient}, profile, PROFILE_FIELDS),
-                self._check(self.accounts._auth_accounts, {"user_id": caller}, {"user_id": caller}, ("user_id",)),
+                *([self._check(self.accounts._auth_accounts, {"user_id": caller}, {"user_id": caller}, ("user_id",))] if recipient != caller else []),
                 self._check(self.accounts._auth_sessions, {"session_id": session_id}, {"user_id": caller}, ("user_id",))])
             if identifier["kind"] == "username":
                 actions.append(self._check(self.accounts._username_claims, {"username_lc": identifier["value"]},
                     current_target["claim"], ("username_lc", "user_id")))
             try:
-                self.client.transact_write_items(TransactItems=actions)
+                self.client.transact_write_items(TransactItems=actions + self._workspace_checks(caller, group, recipient,
+                    eligible=True))
                 return result
             except (ClientError, BotoCoreError) as exc:
                 # Even a transport failure can hide a successful commit. No compensation.
@@ -529,6 +571,90 @@ class CloudProjectSharing:
                     continue
                 raise SharingError(503, "INVITATION_UNAVAILABLE", "Invitation outcome is unavailable. Retry with the same operation ID.") from exc
         raise SharingError(503, "INVITATION_CONTENTION", "Project access changed during invitation. Retry with the same operation ID.")
+
+    def prepare_workspace(self, caller, session_id, project_id, payload):
+        """Publish the immutable existing workspace snapshot for access management.
+
+        Management-only callers never receive a PUT credential. The internal
+        session marker permits only this server copy, not arbitrary music edits.
+        """
+        from .cloud_project_upload_sessions import CloudProjectUploadSessions
+        from .cloud_project_owner_uploads import PUBLIC_MAX_BYTES
+        from .cloud_object_storage import copy_object_extra_args, supports_object_versions
+        caller, session_id, project_id = text(caller, "account"), text(session_id, "session"), text(project_id, "project_id")
+        if not isinstance(payload, dict) or set(payload) != {"operation_id"}:
+            raise SharingError(400, "INVALID_REQUEST", "Use a preparation operation ID.")
+        operation = text(payload["operation_id"], "operation_id")
+        if len(operation) > 128:
+            raise SharingError(400, "INVALID_REQUEST", "Operation ID must be at most 128 characters.")
+        project = self.repository.get_cloud_project(project_id)
+        if (project.get("entity_id") != self.repository._entity_id("cloud_project", project_id)
+                or project.get("entity_type") != "cloud_project" or project.get("project_id") != project_id
+                or project.get("status") != "active" or not isinstance(project.get("user_id"), str) or not project["user_id"]):
+            raise SharingError(404, "PROJECT_NOT_FOUND", "Workspace project is unavailable.")
+        try:
+            access = workspace_project_access(self.repository, caller, project)
+        except (UploadError, UploadDenied, UploadMissing) as exc:
+            raise SharingError(exc.status, exc.code, str(exc)) from exc
+        if not access["can_manage_access"]:
+            raise SharingError(403, "OWNER_REQUIRED", "Project management permission is required.")
+        self.direct_access()._auth(caller, session_id)
+        group_id = project.get("group_id") or project_id
+        if project.get("group_id"):
+            group = self.repository.get_cloud_project_group(group_id)
+            self._require_owner(caller, group_id, group)
+            require_prepared(group)
+            # A prepared publication needs no further object copy or revision.
+            self.downloads._context(caller, group_id, project_id)
+            descriptor = self.families()._descriptor(caller, group_id, include_editor=True)
+            return {"cloud_project": self.resolve(caller, group_id, project_id, include_editor=True)["cloud_project"], "cloud_group": descriptor}
+        if self.rate_limiter:
+            decision = self.rate_limiter.enforce(scope_key=f"cloud_project_prepare:user:{caller}", limit=10, window_seconds=60)
+            if not decision.allowed:
+                raise SharingError(429, "RATE_LIMITED", "Too many preparation requests. Please retry later.")
+        if (project.get("status") != "active" or project.get("storage_mode") not in {"s3_mixroom", "blob_mixroom"}
+                or project.get("pending_upload") or project.get("pending_upload_key") or not project.get("document_key")):
+            raise SharingError(409, "PUBLICATION_NOT_READY", "Finish the existing workspace upload before sharing.")
+        client = self.repository._object_client()
+        bucket, key = project.get("document_bucket"), project["document_key"]
+        source = {"Bucket": bucket, "Key": key}
+        if project.get("document_version_id") and supports_object_versions():
+            source["VersionId"] = project["document_version_id"]
+        head = client.head_object(**source)
+        size = number(head.get("ContentLength"))
+        if not 0 < size <= PUBLIC_MAX_BYTES or size != number(project.get("document_size_bytes")):
+            raise SharingError(409, "PUBLICATION_NOT_READY", "The workspace snapshot size is inconsistent.")
+        response = client.get_object(**source, IfMatch=head["ETag"])
+        body = response["Body"]
+        digest, read_bytes = hashlib.md5(), 0
+        try:
+            while True:
+                chunk = body.read(1024 * 1024)
+                if not chunk:
+                    break
+                read_bytes += len(chunk)
+                if read_bytes > size:
+                    raise SharingError(409, "PUBLICATION_NOT_READY", "The workspace snapshot changed.")
+                digest.update(chunk)
+        finally:
+            body.close()
+        if read_bytes != size:
+            raise SharingError(409, "PUBLICATION_NOT_READY", "The workspace snapshot is incomplete.")
+        sessions = CloudProjectUploadSessions(self.repository, allow_editor=True, management_preparation=True,
+            authorization_checks=lambda: self.direct_access()._auth(caller, session_id))
+        try:
+            sessions.initialize(caller, {"operation_id": operation, "project_id": project_id,
+                "expected_revision": number(project.get("document_revision", 0)), "name": project.get("name") or "Untitled Project",
+                "size_bytes": size, "content_md5": base64.b64encode(digest.digest()).decode()})
+            session = sessions._read(caller, operation)
+            if session["status"] == "pending":
+                client.copy_object(Bucket=session["document_bucket"], Key=session["staging_key"],
+                    CopySource=source, CopySourceIfMatch=head["ETag"], **copy_object_extra_args())
+                sessions.complete(caller, operation)
+        except (UploadError, UploadDenied, UploadMissing) as exc:
+            raise SharingError(exc.status, exc.code, str(exc)) from exc
+        descriptor = self.families()._descriptor(caller, group_id, include_editor=True)
+        return {"cloud_project": self.resolve(caller, group_id, project_id, include_editor=True)["cloud_project"], "cloud_group": descriptor}
 
     def _project_editor_fields(self, project):
         editor = str(project.get("updated_by_user_id") or project["user_id"]).strip()
@@ -544,9 +670,10 @@ class CloudProjectSharing:
         from .cloud_project_family import member_display_name
         return {"cloud_project": {**{k: project[k] for k in PUBLIC_PROJECT_FIELDS if k in project},
             **self._project_editor_fields(project),
-            "display_name": member_display_name(project, group, publication), "owner_user_id": owner, "owner_profile": profile, "role": access["role"], "can_write": False}}
+            "display_name": member_display_name(project, group, publication), "owner_user_id": owner, "owner_profile": profile, "role": access["role"], "can_write": False,
+            **({"can_manage_access": access["can_manage_access"], "workspace_can_write": access["can_write"]} if project.get("workspace_id") else {})}}
 
-    def shared(self, caller, *, limit=25, cursor=None, include_editor=False, include_members=False):
+    def shared(self, caller, *, limit=25, cursor=None, include_editor=False, include_members=False, include_workspace=False):
         caller = text(caller, "account")
         if not isinstance(include_editor, bool) or not isinstance(include_members, bool):
             raise SharingError(400, "INVALID_REQUEST", "Use include_editor=true or false.")
@@ -564,6 +691,7 @@ class CloudProjectSharing:
                 if (claims.get("token_use") != CURSOR_PURPOSE or claims.get("sub") != caller or claims.get("view") != "shared"
                         or not isinstance(cursor_mode, bool) or cursor_mode != include_editor
                         or claims.get("include_members", False) is not include_members
+                        or claims.get("include_workspace", False) is not include_workspace
                         or not isinstance(key, dict) or set(key) != {"entity_id", "user_id", "updated_at"}
                         or key.get("user_id") != caller or not all(isinstance(v, str) and v for v in key.values())):
                     raise AppAuthTokenError("Invalid cursor")
@@ -579,6 +707,8 @@ class CloudProjectSharing:
                     or candidate.get("entity_id") != self.repository._cloud_project_grant_entity_id(group_id, caller)):
                 continue
             group = self.repository.get_cloud_project_group(group_id)
+            if group.get("workspace_id") and not include_workspace:
+                continue
             project_id = default_project_id(group) if include_members else group.get("original_project_id")
             if not isinstance(project_id, str) or not project_id or len(project_id) > 256:
                 continue
@@ -599,12 +729,13 @@ class CloudProjectSharing:
                     "display_name": profile.get("display_name") or ""}
             projects.append({**{k: project[k] for k in PUBLIC_PROJECT_FIELDS if k in project},
                 **self._project_editor_fields(project),
-                "owner_user_id": owner, "owner_profile": owners[owner], "role": access["role"], "can_write": False})
+                "owner_user_id": owner, "owner_profile": owners[owner], "role": access["role"], "can_write": False,
+                **({"can_manage_access": access["can_manage_access"], "workspace_can_write": access["can_write"]} if project.get("workspace_id") else {})})
             if include_members:
                 groups.append(self.families()._descriptor(caller, group_id, include_editor=include_editor))
             seen.add(group_id)
         next_key = page.get("LastEvaluatedKey")
         next_cursor = mint_token({"sub": caller, "aud": CURSOR_AUDIENCE, "view": "shared", "include_editor": include_editor,
-            "include_members": include_members, "key": next_key},
+            "include_members": include_members, "include_workspace": include_workspace, "key": next_key},
             token_use=CURSOR_PURPOSE, ttl_seconds=CURSOR_SECONDS) if next_key else None
         return {"cloud_projects": projects, "next_cursor": next_cursor, **({"cloud_groups": groups} if include_members else {})}

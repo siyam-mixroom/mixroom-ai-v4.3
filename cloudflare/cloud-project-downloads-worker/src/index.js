@@ -133,6 +133,16 @@ export default {
         const fields = ['group_id', 'project_id', 'owner_user_id', 'role', 'revision', 'size_bytes',
           'content_md5', 'etag', 'expires_at_epoch', 'transfer_token'];
         const result = Object.fromEntries(fields.map(key => [key, data[key]]));
+        if (data.workspace_id || data.organization_id) {
+          const validId = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,256}$/.test(value);
+          if (!validId(data.workspace_id) || !validId(data.organization_id) ||
+              typeof data.workspace_can_write !== 'boolean' || typeof data.can_manage_access !== 'boolean' ||
+              data.access_source === 'link' || data.link_reference != null) {
+            throw new GatewayError(503, 'DEPENDENCY_UNAVAILABLE', 'The workspace publication scope is unavailable.');
+          }
+          Object.assign(result, {workspace_id: data.workspace_id, organization_id: data.organization_id,
+            workspace_can_write: data.workspace_can_write, can_manage_access: data.can_manage_access});
+        }
         if (data.member_kind !== undefined) {
           if (!['original', 'frozen'].includes(data.member_kind)) {
             throw new GatewayError(503, 'DEPENDENCY_UNAVAILABLE', 'The published member type is unavailable.');

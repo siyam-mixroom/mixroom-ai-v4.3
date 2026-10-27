@@ -158,6 +158,7 @@ class CloudRoleChangeResult {
   factory CloudRoleChangeResult.parse(
     Map<String, dynamic> json, {
     required String account,
+    String? ownerId,
     required String group,
     required String recipient,
     required String operation,
@@ -165,7 +166,7 @@ class CloudRoleChangeResult {
   }) {
     if (json['operation_id'] != operation ||
         json['group_id'] != group ||
-        json['owner_user_id'] != account ||
+        json['owner_user_id'] != (ownerId ?? account) ||
         json['recipient_user_id'] != recipient ||
         json['role'] != role ||
         !{'viewer', 'editor'}.contains(json['previous_role']) ||
@@ -239,6 +240,17 @@ class CloudEditRequestResult {
   }
 }
 
+/// Scope is either personal or an explicit workspace and organization pair.
+bool validCloudProjectScope(Map row) {
+  final workspace = row['workspace_id'] ?? '';
+  final organization = row['organization_id'] ?? '';
+  final id = RegExp(r'^[A-Za-z0-9_-]{1,256}$');
+  return workspace is String && organization is String &&
+      (workspace.isEmpty && organization.isEmpty ||
+       id.hasMatch(workspace) && id.hasMatch(organization)) &&
+      (!row.containsKey('can_manage_access') || row['can_manage_access'] is bool);
+}
+
 class CloudInvitationProject {
   static CloudProjectAccessItem parse(
     Map<String, dynamic> json,
@@ -262,8 +274,7 @@ class CloudInvitationProject {
         !{'original', 'frozen'}.contains(row['member_kind']) ||
         row['status'] != 'active' ||
         row['storage_mode'] != 'blob_mixroom' ||
-        (row['workspace_id'] != null && row['workspace_id'] != '') ||
-        (row['organization_id'] != null && row['organization_id'] != '') ||
+        !validCloudProjectScope(row) ||
         row['document_revision'] is! int ||
         (row['document_revision'] as int) < 1 ||
         row['document_size_bytes'] is! int ||
@@ -324,8 +335,7 @@ class CloudSharedProjectPage {
           !(allowMembers ? {'original', 'frozen'} : {'original'}).contains(row['member_kind']) ||
           row['status'] != 'active' ||
           row['storage_mode'] != 'blob_mixroom' ||
-          (row['workspace_id'] != null && row['workspace_id'] != '') ||
-          (row['organization_id'] != null && row['organization_id'] != '') ||
+          !validCloudProjectScope(row) ||
           row['name'] is! String ||
           (row['name'] as String).trim().isEmpty ||
           profile['username'] is! String ||
@@ -374,7 +384,8 @@ class CloudProjectGroupDescriptor {
         row['name'] is! String || (row['name'] as String).trim().isEmpty ||
         row['published_member_count'] is! int || row['published_member_count'] < 1 ||
         row['preparation_complete'] is! bool || !{'preparing', 'active'}.contains(row['status']) ||
-        (project.ownerUserId != accountId && row['status'] != 'active') ||
+        (project.ownerUserId != accountId && row['status'] != 'active' &&
+          !(project.isWorkspaceProject && project.canManageAccess && row['preparation_complete'] == true)) ||
         (project.memberKind == 'original' && original != projectId)) { _invalid(); }
     _version(row['group_version']);
     return CloudProjectGroupDescriptor(group, original, project, row['name'],
@@ -462,6 +473,7 @@ class CloudProjectInvitationResult {
   factory CloudProjectInvitationResult.parse(
     Map<String, dynamic> json, {
     required String accountId,
+    String? ownerId,
     required String groupId,
     required String projectId,
     String expectedRole = 'viewer',
@@ -475,7 +487,7 @@ class CloudProjectInvitationResult {
     _id(json['project_id']);
     if (id is! String ||
         !RegExp(r'^cloud_project_invitation#[0-9a-f]{64}$').hasMatch(id) ||
-        json['owner_user_id'] != accountId ||
+        json['owner_user_id'] != (ownerId ?? accountId) ||
         json['group_id'] != groupId ||
         (!groupScoped && json['project_id'] != projectId) ||
         !{'viewer', 'editor'}.contains(expectedRole) ||
@@ -526,14 +538,15 @@ class CloudProjectPeoplePage {
   factory CloudProjectPeoplePage.parse(
     Map<String, dynamic> json, {
     required String accountId,
+    String? ownerId,
     required String groupId,
   }) {
     final owner = _map(json['owner_profile']);
     final rows = json['grants'];
     final cursor = json['next_cursor'];
     if (json['group_id'] != groupId ||
-        json['owner_user_id'] != accountId ||
-        owner['user_id'] != accountId ||
+        json['owner_user_id'] != (ownerId ?? accountId) ||
+        owner['user_id'] != (ownerId ?? accountId) ||
         owner['username'] is! String ||
         owner['display_name'] is! String ||
         rows is! List ||
@@ -550,7 +563,7 @@ class CloudProjectPeoplePage {
     for (final raw in rows) {
       final row = _map(raw), recipient = _map(row['recipient']);
       final userId = _id(recipient['user_id']);
-      if (userId == accountId ||
+      if (userId == (ownerId ?? accountId) ||
           !seen.add(userId) ||
           recipient['username'] is! String ||
           recipient['display_name'] is! String ||
@@ -589,6 +602,7 @@ class CloudProjectRemovalResult {
   factory CloudProjectRemovalResult.parse(
     Map<String, dynamic> json, {
     required String accountId,
+    String? ownerId,
     required String groupId,
     required String recipientId,
     required String expectedVersion,
@@ -598,7 +612,7 @@ class CloudProjectRemovalResult {
         outcome = json['outcome'];
     if (id is! String ||
         !RegExp(r'^cloud_project_removal#[0-9a-f]{64}$').hasMatch(id) ||
-        json['owner_user_id'] != accountId ||
+        json['owner_user_id'] != (ownerId ?? accountId) ||
         json['group_id'] != groupId ||
         json['recipient_user_id'] != recipientId ||
         json['expected_grant_version'] != expectedVersion ||

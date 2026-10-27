@@ -1523,6 +1523,18 @@ class CollaborationRepository:
     def _write_legacy_cloud_project(self, record, current):
         try:
             from .cloud_project_quota import CloudQuotaContention, contribution, legacy_changes, personal_owner
+            if record.get("workspace_id") or current.get("workspace_id"):
+                from .cloud_project_workspace_quota import scoped_quota, workspace_legacy_changes
+                if current.get("workspace_id") and current.get("workspace_id") != record.get("workspace_id"):
+                    raise PermissionError("Cloud project workspace cannot change.")
+                delta = workspace_legacy_changes(current, record)
+                scoped_quota(self, record).transact([
+                    {"Put": {"TableName": self._table.name, "Item": record,
+                        **self._legacy_cloud_project_condition(current)}}], {record["workspace_id"]: delta},
+                    admit=(record["workspace_id"],) if delta[0] > 0 or delta[1] + delta[2] > 0 else (),
+                    growth=(record["workspace_id"],) if delta[1] + delta[2] > 0 else (),
+                    authorization_checks=lambda: self._personal_scope_departure_checks(current, record))
+                return
             owner = personal_owner(record)
             before, after = contribution(current), contribution(record)
             admit = owner and (after[0] > before[0] or after[1] > before[1]
@@ -1544,9 +1556,33 @@ class CollaborationRepository:
         except (ValueError, PermissionError, CloudQuotaContention) as exc:
             self._legacy_cloud_project_accounting_error(record["project_id"], current, exc)
 
+    def _personal_scope_departure_checks(self, current, record):
+        """Keep the existing explicit admin migration atomic across both ledgers."""
+        from .cloud_project_quota import legacy_changes, COUNTERS, LEDGER_FIELDS, whole_bytes
+        checks = []
+        for owner, delta in legacy_changes(current, record).items():
+            before = self._cloud_quota().read(owner)
+            ready = before.get("ready", False)
+            counters = tuple(whole_bytes(before.get(key)) + change for key, change in zip(COUNTERS, delta)) if ready else (0, 0, 0)
+            if min(counters) < 0:
+                raise ValueError("Cloud accounting needs reconciliation.")
+            updated = {**before, "entity_id": self._cloud_quota().key(owner), "entity_type": "cloud_project_quota",
+                "owner_user_id": owner, "ready": ready, "mutation_version": whole_bytes(before.get("mutation_version")) + 1,
+                **dict(zip(COUNTERS, counters)), "updated_at": _utc_now_iso()}
+            guard = snapshot_condition(before, LEDGER_FIELDS) if before else {"ConditionExpression": "attribute_not_exists(entity_id)"}
+            checks.append({"Put": {"TableName": self._table.name, "Item": updated, **guard}})
+        return checks
+
     def _delete_legacy_cloud_project(self, current):
         try:
             from .cloud_project_quota import CloudQuotaContention, legacy_changes
+            if current.get("workspace_id"):
+                from .cloud_project_workspace_quota import scoped_quota, workspace_legacy_changes
+                scoped_quota(self, current).transact([
+                    {"Delete": {"TableName": self._table.name, "Key": {"entity_id": current["entity_id"]},
+                        **self._legacy_cloud_project_condition(current)}}],
+                    {current["workspace_id"]: workspace_legacy_changes(current, {})})
+                return
             changes = legacy_changes(current, {})
             if not changes:
                 self._table.delete_item(Key={"entity_id": current["entity_id"]},
@@ -1577,6 +1613,10 @@ class CollaborationRepository:
     def invalidate_cloud_project_owner_quota(self, owner_user_id):
         """Internal only: mark affected ledgers unready before older writers resume."""
         return self._cloud_quota().invalidate(owner_user_id)
+
+    def workspace_cloud_project_usage(self, workspace_id):
+        from .cloud_project_workspace_quota import scoped_quota
+        return scoped_quota(self, {"workspace_id": workspace_id}).usage()
 
     def personal_cloud_project_usage(self, owner_user_id):
         return self._cloud_quota().usage(owner_user_id)
@@ -1626,10 +1666,21 @@ class CollaborationRepository:
             raise RuntimeError("Collaboration table is not configured.")
         caller, project_id = _safe_str(user_id), _safe_str(project_id)
         project = self.get_cloud_project(project_id) if caller and project_id else {}
-        if not project or _safe_str(project.get("user_id")) != caller:
+        if not project:
             raise UploadMissing("PROJECT_NOT_FOUND", "Cloud project not found.")
-        if _safe_str(project.get("workspace_id")) or _safe_str(project.get("organization_id")):
-            raise UploadError("UNSUPPORTED_PROJECT", "Workspace-backed sharing requires its storage/access mapping first.")
+        scope_checks = []
+        if project.get("workspace_id"):
+            if not project.get("organization_id") and not self.get_workspace(project["workspace_id"]).get("organization_id"):
+                raise UploadError("UNSUPPORTED_PROJECT", "Workspace organization is required.")
+            from .cloud_project_permissions import workspace_project_access
+            access = workspace_project_access(self, caller, project)
+            if not access["can_manage_access"]:
+                raise UploadDenied("OWNER_REQUIRED", "Project management permission is required.")
+            scope_checks = access["checks"]
+        elif project.get("organization_id"):
+            raise UploadError("UNSUPPORTED_PROJECT", "Workspace identity is required.")
+        elif project.get("user_id") != caller:
+            raise UploadMissing("PROJECT_NOT_FOUND", "Cloud project not found.")
         if (
             project.get("entity_type") != "cloud_project"
             or _safe_str(project.get("project_id")) != project_id
@@ -1641,7 +1692,8 @@ class CollaborationRepository:
         group_id = _safe_str(project.get("group_id")) or project_id
         current = self.get_cloud_project_group(group_id)
         if current:
-            access = resolve_cloud_project_group_access(caller, current)
+            access = (workspace_project_access(self, caller, project, current) if project.get("workspace_id")
+                else resolve_cloud_project_group_access(caller, current))
             if (
                 current.get("group_id") != group_id
                 or current.get("entity_id") != self._entity_id("cloud_project_group", group_id)
@@ -1659,9 +1711,11 @@ class CollaborationRepository:
             "entity_id": self._entity_id("cloud_project_group", group_id),
             "entity_type": "cloud_project_group",
             "group_id": group_id,
-            "owner_user_id": caller,
-            "user_id": caller,
+            "owner_user_id": project["user_id"],
+            "user_id": project["user_id"],
             "original_project_id": project_id,
+            **({"workspace_id": project["workspace_id"], "organization_id": access["organization"]["organization_id"]}
+                if project.get("workspace_id") else {}),
             "name": _safe_str(project.get("name")) or "Untitled Project",
             "status": "preparing",
             "access_version": 0,
@@ -1678,7 +1732,7 @@ class CollaborationRepository:
             "#rev": "document_revision",
         }
         values = {
-            ":type": "cloud_project", ":id": project_id, ":owner": caller,
+            ":type": "cloud_project", ":id": project_id, ":owner": project["user_id"],
             ":active": "active", ":key": project["document_key"],
         }
         if "document_revision" in project:
@@ -1694,8 +1748,8 @@ class CollaborationRepository:
             else:
                 source_condition += f" AND attribute_not_exists(#{field})"
         try:
-            checks = authorization_checks() if authorization_checks else []
-            if require_ready_accounting:
+            checks = scope_checks + (authorization_checks() if authorization_checks else [])
+            if require_ready_accounting and not project.get("workspace_id"):
                 ledger = self._cloud_quota().read(caller)
                 if not ledger.get('ready'):
                     raise UploadError('ACCOUNTING_NOT_READY', 'Cloud owner accounting needs reconciliation before preparation.', 503)
@@ -1726,12 +1780,12 @@ class CollaborationRepository:
                 current.get("group_id") == group_id
                 and current.get("entity_id") == record["entity_id"]
                 and current.get("original_project_id") == project_id
-                and resolve_cloud_project_group_access(caller, current)["can_manage_access"]
-                and source.get("user_id") == caller
+                and (workspace_project_access(self, caller, source, current) if source.get("workspace_id")
+                     else resolve_cloud_project_group_access(caller, current))["can_manage_access"]
+                and source.get("user_id") == project["user_id"]
                 and source.get("status") == "active"
                 and "group_id" not in source
-                and not _safe_str(source.get("workspace_id"))
-                and not _safe_str(source.get("organization_id"))
+                and all(source.get(k) == project.get(k) for k in ("workspace_id", "organization_id"))
             ):
                 return current
             raise UploadError("ACCESS_CHANGED", "Cloud project changed while preparing sharing. Please retry.") from exc
@@ -1752,6 +1806,10 @@ class CollaborationRepository:
         if caller != _safe_str(group.get("owner_user_id")) and group.get("status") == "active":
             grant = self.get_cloud_project_group_grant(group_id, caller)
         access = resolve_cloud_project_group_access(caller, group, grant)
+        if group.get("workspace_id"):
+            from .cloud_project_permissions import workspace_project_access
+            project = self.get_cloud_project(group.get("original_project_id", ""))
+            access = workspace_project_access(self, caller, project, group, grant)
         if not access["can_read"]:
             raise FileNotFoundError("Cloud project group not found.")
         return {"group": group, "access": access}
@@ -1921,7 +1979,7 @@ class CollaborationRepository:
             "can_write": True,
         }
 
-    def build_user_access_snapshot(self, user_id: str) -> Dict[str, Any]:
+    def build_user_access_snapshot(self, user_id: str, *, include_workspace=False) -> Dict[str, Any]:
         safe_user_id = _safe_str(user_id)
         if not safe_user_id or self._table is None:
             return {
@@ -2069,18 +2127,41 @@ class CollaborationRepository:
                         or project.get("project_id") != project_id
                         or project.get("workspace_id") != workspace.get("workspace_id")):
                     continue
-                # Workspace-backed groups are not mapped in this increment.
-                # Never let legacy workspace roles bypass their group ACL.
                 if "group_id" in project:
+                    if not include_workspace:
+                        continue
+                    from .cloud_project_permissions import workspace_project_access
+                    group = self.get_cloud_project_group(project["group_id"])
+                    grant = self.get_cloud_project_group_grant(project["group_id"], safe_user_id)
+                    try:
+                        access = workspace_project_access(self, safe_user_id, project, group, grant)
+                    except (ValueError, PermissionError, FileNotFoundError):
+                        continue
+                    if not access["can_read"] or group.get("status") not in {"preparing", "active"}:
+                        continue
+                    seen_project_ids.add(project_id)
+                    cloud_projects.append({**project, "organization_id": access["organization"]["organization_id"], "owner_user_id": project["user_id"],
+                        "role": access["role"], "can_write": access["can_write"],
+                        "can_manage_access": access["can_manage_access"], "workspace_can_write": access["can_write"]})
                     continue
-                if not self._project_visible_to_user(
+                if not include_workspace and not self._project_visible_to_user(
                     project,
                     workspace=workspace,
                     user_id=safe_user_id,
                 ):
                     continue
                 seen_project_ids.add(project_id)
-                cloud_projects.append({**project, "can_write": self._safe_can_write_project(safe_user_id, project, workspace)})
+                if include_workspace:
+                    from .cloud_project_permissions import workspace_project_access
+                    try:
+                        access = workspace_project_access(self, safe_user_id, project)
+                    except (ValueError, PermissionError, FileNotFoundError):
+                        continue
+                    if access["can_read"]:
+                        cloud_projects.append({**project, "organization_id": access["organization"]["organization_id"], "owner_user_id": project["user_id"], "role": access["role"],
+                            "can_write": access["can_write"], "can_manage_access": access["can_manage_access"], "workspace_can_write": access["can_write"]})
+                else:
+                    cloud_projects.append({**project, "can_write": self._safe_can_write_project(safe_user_id, project, workspace)})
 
         return {
             "generated_at": _utc_now_iso(),
@@ -2389,8 +2470,7 @@ class CollaborationRepository:
                 or project.get("project_id") != safe_project_id
                 or project.get("status") != "active"
                 or project.get("user_id") != group["owner_user_id"]
-                or _safe_str(project.get("workspace_id"))
-                or _safe_str(project.get("organization_id"))
+                or any(project.get(key, "") != group.get(key, "") for key in ("workspace_id", "organization_id"))
             ):
                 raise FileNotFoundError("Cloud project not found.")
             # Grants express the future permission contract. Existing clients

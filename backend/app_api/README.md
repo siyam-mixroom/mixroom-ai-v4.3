@@ -656,3 +656,21 @@ labels use a base organization read rather than a seat-summary query, preserving
 the comments role's narrow permissions. Users omits two irrelevant webhook-only
 Google PubSub environment keys to stay within Lambda's existing 4 KiB limit;
 webhook/global configuration is retained.
+
+
+## Workspace sharing (PRO-214)
+
+Studio/Education sharing extends the existing group, grant, publication and
+authenticated download protocols. Modern discovery opts in with
+`include_workspace=true`; older consumers retain Personal-only grouped results.
+`POST /v1/cloud-projects/{project_id}/prepare-sharing` lets authorized workspace
+administrators prepare the unchanged accepted snapshot without a client PUT
+credential or music-edit permission. Workspace grants require current active
+membership and lifecycle authorization; public links/external recipients and
+access requests remain unsupported.
+
+Update the existing Share gateway's manifest whitelist and workspace accounting
+writers with the updated SAM routes/IAM before client rollout. Workspace counters/fences live
+in CollaborationTable and must not receive accounting-unaware writers after
+activation. See the engineering sharing, compatibility and rollback documents.
+No deployment or live-data migration was performed for this change.

@@ -44,7 +44,7 @@ class CrossClient:
                 table = self.tables[operation["TableName"]]
                 key = operation.get("Key") or {"entity_id": operation["Item"]["entity_id"]}
                 record = table.items.get(next(iter(key.values())), {})
-                if not ConditionalTable._condition_matches(self.collaboration, operation, record):
+                if not self.collaboration._condition_matches(operation, record):
                     raise sharing_module.ClientError({"Error": {"Code": "TransactionCanceledException"},
                         "CancellationReasons": [{"Code": "ConditionalCheckFailed"}]}, "TransactWriteItems")
             for entry in TransactItems:

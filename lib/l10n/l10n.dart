@@ -2230,6 +2230,8 @@ class L10n {
           'Frozen mixes stay on this device. Sync the original project instead.',
       'Original · Frozen mix': 'Original · Frozen mix',
       'This mix': 'This mix',
+      'This includes all Frozen mixes in this project.':
+          'This includes all Frozen mixes in this project.',
       'Whole song': 'Whole song',
       'Delete song?': 'Delete song?',
       'Delete only this mix, or the original and {count} Frozen mixes?':
@@ -4554,6 +4556,8 @@ class L10n {
           'Frozen mix는 이 기기에만 남습니다. 원본 프로젝트를 동기화하세요.',
       'Original · Frozen mix': '원본 · Frozen mix',
       'This mix': '이 믹스만',
+      'This includes all Frozen mixes in this project.':
+          '이 프로젝트의 모든 Frozen mix가 포함됩니다.',
       'Whole song': '곡 전체',
       'Delete song?': '이 곡을 삭제할까요?',
       'Delete only this mix, or the original and {count} Frozen mixes?':
@@ -5398,6 +5402,8 @@ class L10n {
           'Frozen mix 会保留在此设备上。请同步原项目。',
       'Original · Frozen mix': '原版 · Frozen mix',
       'This mix': '仅此混音',
+      'This includes all Frozen mixes in this project.':
+          '此操作包括此项目中的所有 Frozen mix。',
       'Whole song': '整首歌',
       'Delete song?': '要删除这首歌吗？',
       'Delete only this mix, or the original and {count} Frozen mixes?':
@@ -7903,6 +7909,8 @@ class L10n {
           'Frozen mix はこのデバイスに残ります。オリジナルを同期してください。',
       'Original · Frozen mix': 'オリジナル · Frozen mix',
       'This mix': 'このミックスだけ',
+      'This includes all Frozen mixes in this project.':
+          'このプロジェクトのすべての Frozen mix が含まれます。',
       'Whole song': '曲全体',
       'Delete song?': 'この曲を削除しますか？',
       'Delete only this mix, or the original and {count} Frozen mixes?':

@@ -44,6 +44,8 @@ void main() {
   var loseComplete = false;
   var completeOnAbort = false;
   String? initializeError, statusError;
+  var publicationOwner = 'owner';
+  var publicationRole = 'owner';
   late AuthService auth;
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
@@ -75,6 +77,7 @@ void main() {
     loseComplete = false;
     completeOnAbort = false;
     initializeError = statusError = null;
+    publicationOwner = publicationRole = 'owner';
     client = DownloadTestClient((request) async {
       expect(request.followRedirects, false);
       if (request.method == 'PUT') {
@@ -115,9 +118,11 @@ void main() {
           };
           session!['cloud_project'] = {
             'project_id': session!['project_id'],
-            'user_id': 'owner',
-            'owner_user_id': 'owner',
-            'role': 'owner',
+            'user_id': publicationOwner,
+            'owner_user_id': publicationOwner,
+            'role': publicationRole,
+            if (session!['workspace_id'] != null) 'workspace_id': session!['workspace_id'],
+            if (session!['organization_id'] != null) 'organization_id': session!['organization_id'],
             'group_id': session!['group_id'],
             'member_kind': 'original',
             'status': 'active',
@@ -149,7 +154,11 @@ void main() {
       session ??= {
         'status': 'pending',
         'operation_id': body['operation_id'],
-        'owner_user_id': 'owner',
+        'owner_user_id': publicationOwner,
+        if (publicationRole == 'editor') 'uploader_user_id': 'owner',
+        if (publicationRole == 'editor') 'uploader_role': publicationRole,
+        if (body['workspace_id'] != null) 'workspace_id': body['workspace_id'],
+        if (body['organization_id'] != null) 'organization_id': body['organization_id'],
         'project_id': body['source_mode'] == 'create_original'
             ? personalCloudProjectId('owner', body['local_project_id'])
             : 'cp-1',
@@ -215,6 +224,53 @@ void main() {
     final meta = archive.findFile('meta.json')!;
     return jsonDecode(utf8.decode(meta.content as List<int>)) as Map<String, dynamic>;
   }
+
+  test('workspace publication retains identity and scope through lost completion and later saves', () async {
+    original.addAll({'cloudWorkspaceId': 'class-1', 'cloudOrganizationId': 'school-1'});
+    await ProjectManager.writeProjectJson(project, original);
+    loseComplete = true;
+    final result = (await publish())!;
+    expect(result.metadataRecovered, true);
+    expect(result.receipt.project!.workspaceId, 'class-1');
+    expect(result.receipt.project!.projectId, 'cp-1');
+    expect(completed, 1);
+    final accepted = await ProjectManager.readProjectJson(project);
+    expect(accepted['cloudWorkspaceId'], 'class-1');
+    expect(accepted['cloudOrganizationId'], 'school-1');
+    expect(accepted['cloudGroupId'], 'cp-1');
+    expect(accepted['cloudDocumentRevision'], 5);
+    expect(await publish(changedOnly: true), isNull);
+    expect(completed, 1);
+  });
+
+  test('workspace administrator preparation preserves actual project owner', () async {
+    original.addAll({'cloudWorkspaceId': 'class-1', 'cloudOrganizationId': 'school-1'});
+    await ProjectManager.writeProjectJson(project, original);
+    publicationOwner = 'student'; publicationRole = 'editor';
+    final descriptor = downloadProject({
+      'user_id': 'student', 'owner_user_id': 'student', 'workspace_id': 'class-1',
+      'organization_id': 'school-1', 'can_manage_access': true, 'can_write': true,
+      'document_revision': 4,
+    });
+    final result = (await OwnerCloudPublication(service).publish(auth: auth,
+      directory: project, cloudProjectId: 'cp-1', workspaceProject: descriptor))!;
+    expect(result.metadataRecovered, true);
+    expect(result.receipt.project!.ownerUserId, 'student');
+    expect(result.receipt.project!.workspaceId, 'class-1');
+    expect(result.receipt.json['uploader_role'], 'editor');
+    expect((await ProjectManager.readProjectJson(project))['cloudProjectId'], 'cp-1');
+  });
+
+  test('workspace descriptor cannot prepare a project in another workspace', () async {
+    original.addAll({'cloudWorkspaceId': 'class-1', 'cloudOrganizationId': 'school-1'});
+    await ProjectManager.writeProjectJson(project, original);
+    final descriptor = downloadProject({'user_id': 'student', 'workspace_id': 'other-class',
+      'organization_id': 'school-1', 'can_manage_access': true, 'can_write': true});
+    await expectLater(OwnerCloudPublication(service).publish(auth: auth,
+      directory: project, cloudProjectId: 'cp-1', workspaceProject: descriptor),
+      throwsA(isA<CloudSharingException>()));
+    expect(initialized, 0);
+  });
 
   test('first publication ships complete portable history and excludes private files', () async {
     await makeLocal();

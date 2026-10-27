@@ -3,13 +3,14 @@ from . import config
 from .auth import verify_app_bearer
 from .app_auth_tokens import AppAuthTokenError
 from .cloud_project_downloads import CloudProjectDownloads, number
+from .cloud_project_permissions import workspace_project_access
 from .cloud_project_upload_sessions import CloudProjectUploadSessions, snapshot_condition
 from .cloud_upload_errors import UploadError, UploadDenied, UploadMissing
 
 PUBLIC_MAX_BYTES = 512 * 1024 * 1024
 PROJECT_FIELDS = ("project_id", "user_id", "name", "group_id", "member_kind", "status",
     "storage_mode", "document_revision", "document_size_bytes", "document_upload_session_id",
-    "created_at", "updated_at", "local_project_id", "source_project_id")
+    "created_at", "updated_at", "local_project_id", "source_project_id", "workspace_id", "organization_id")
 
 
 class CloudProjectOwnerUploads:
@@ -61,7 +62,7 @@ class CloudProjectOwnerUploads:
 
     def initialize(self, project_id, payload):
         allowed = {"project_id", "operation_id", "expected_revision", "name", "size_bytes", "content_md5", "source_mode", "local_project_id",
-            "group_id", "source_project_id", "member_kind", "required_frozen"}
+            "group_id", "source_project_id", "member_kind", "required_frozen", "workspace_id", "organization_id"}
         if not isinstance(payload, dict) or set(payload) - allowed or payload.get("project_id", project_id) != project_id:
             raise UploadError("INVALID_REQUEST", "Use the selected project and supported upload fields.", 400)
         size = payload.get("size_bytes")
@@ -76,13 +77,13 @@ class CloudProjectOwnerUploads:
         owner = self.repository.get_cloud_project_group(payload.get("group_id", "")).get("owner_user_id") if member_creation else source.get("user_id")
         editor = existing.get("uploader_role") == "editor" if existing else not creation and owner != self.caller
         if editor:
-            if not existing and not member_creation:
+            if not existing and not member_creation and not source.get("workspace_id"):
                 group_id = source.get("group_id")
                 if not isinstance(group_id, str) or not group_id:
                     raise UploadDenied("OWNER_REQUIRED", "Only the owner can prepare an ungrouped Original.")
                 self.sessions._publication_context(self.caller, project_id, group_id, allow_editor=True)
             self._editor_gate()
-        if not existing and not (creation or member_creation) and (source.get("workspace_id") or source.get("organization_id")
+        if not existing and not (creation or member_creation) and ((source.get("organization_id") and not source.get("workspace_id"))
                 or source.get("member_kind", "original") not in {"original", "frozen"} or source.get("status") != "active"
                 or source.get("entity_type") != "cloud_project" or not source.get("document_key")
                 or source.get("storage_mode") not in {"s3_mixroom", "blob_mixroom"}):
@@ -107,6 +108,17 @@ class CloudProjectOwnerUploads:
             "base_revision": number(record["base_revision"]), "size_bytes": number(record["size_bytes"]),
             "content_md5": record["content_md5"], "name": record["name"],
             "expires_at_epoch": number(record["expires_at_epoch"])}
+        response.update({key: record[key] for key in ("workspace_id", "organization_id") if key in record})
+        workspace_access = None
+        if record.get("workspace_id"):
+            source = (self.repository.get_cloud_project(project_id) or record.get("member_source_snapshot")
+                or {"user_id": record["owner_user_id"], "workspace_id": record["workspace_id"], "organization_id": record["organization_id"]})
+            group = self.repository.get_cloud_project_group(record["group_id"])
+            workspace_access = workspace_project_access(self.repository, self.caller, source, group or None,
+                self.repository.get_cloud_project_group_grant(record["group_id"], self.caller))
+            if not workspace_access["can_read"] or group.get("status") == "deleted":
+                raise UploadDenied("ACCESS_DENIED", "Workspace project access is no longer available.")
+            response.update(can_manage_access=workspace_access["can_manage_access"], workspace_can_write=workspace_access["can_write"])
         if self.sessions._creation(record):
             response.update(source_mode="create_original", local_project_id=record["local_project_id"])
         elif self.sessions._member_creation(record):
@@ -115,10 +127,12 @@ class CloudProjectOwnerUploads:
         if record["status"] == "completed":
             result = record.get("result") or {}
             CloudProjectDownloads._validate_receipt(record, record["entity_id"],
-                {"owner_user_id": record["owner_user_id"], "group_id": record["group_id"]}, result,
+                {"owner_user_id": record["owner_user_id"], "group_id": record["group_id"],
+                    **{key: record[key] for key in ("workspace_id", "organization_id") if key in record}}, result,
                 current=False, check_routing=False)
             response["cloud_project"] = {**{k: result[k] for k in PROJECT_FIELDS if k in result},
-                "owner_user_id": record["owner_user_id"], "role": record.get("uploader_role", "owner"), "can_write": False}
+                "owner_user_id": record["owner_user_id"], "role": record.get("uploader_role", "owner"), "can_write": False,
+                **({"can_manage_access": workspace_access["can_manage_access"], "workspace_can_write": workspace_access["can_write"]} if workspace_access else {})}
             response["publication"] = {"revision": number(result["document_revision"]),
                 "size_bytes": number(record["size_bytes"]), "content_md5": record["content_md5"],
                 "etag": record["published_etag"], "publication_id": record["entity_id"]}

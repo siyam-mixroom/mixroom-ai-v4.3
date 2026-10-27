@@ -5,11 +5,12 @@ import {createInterface} from 'node:readline';
 import {test} from 'node:test';
 import {Miniflare, convertV4MiniflareOptions} from 'miniflare';
 
-test('upload → real transactional publication → Workers download → new revision → revocation',
+for (const workspace of [false, true]) {
+test(`${workspace ? 'workspace ' : ''}upload → real transactional publication → Workers download → new revision → revocation`,
   {skip: !process.env.CLOUD_UPLOAD_DYNAMODB_ENDPOINT, timeout: 60_000}, async t => {
     const script = new URL('../../../backend/app_api/tests/integration/cloud_download_fixture.py', import.meta.url);
     const child = spawn(process.env.DOWNLOAD_TEST_PYTHON || 'python3', [script.pathname], {
-      env: {...process.env, PYTHONDONTWRITEBYTECODE: '1', AWS_EC2_METADATA_DISABLED: 'true',
+      env: {...process.env, ...(workspace ? {OWNER_DOWNLOAD_WORKSPACE: 'true'} : {}), PYTHONDONTWRITEBYTECODE: '1', AWS_EC2_METADATA_DISABLED: 'true',
         AWS_ACCESS_KEY_ID: 'localtest', AWS_SECRET_ACCESS_KEY: 'localtest', AWS_DEFAULT_REGION: 'us-east-1'},
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -45,6 +46,12 @@ test('upload → real transactional publication → Workers download → new rev
     assert.equal(initialResponse.status, 200, await initialResponse.clone().text());
     const manifest = await initialResponse.json();
     assert.equal(manifest.role, 'viewer');
+    if (workspace) {
+      assert.equal(manifest.workspace_id, 'classroom');
+      assert.equal(manifest.organization_id, 'school');
+      assert.equal(manifest.workspace_can_write, false);
+      assert.equal(manifest.can_manage_access, false);
+    }
     const content = 'https://worker.test' + manifest.download_path;
     const headers = {...appHeaders, 'X-Mixroom-Download-Token': manifest.transfer_token};
     const head = await runtime.dispatchFetch(content, {method: 'HEAD', headers});
@@ -71,3 +78,5 @@ test('upload → real transactional publication → Workers download → new rev
       assert.equal(denied.status, 403);
     }
   });
+
+}

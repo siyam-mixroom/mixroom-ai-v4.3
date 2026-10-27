@@ -166,14 +166,14 @@ class CloudProjectService {
   }
 
   Future<CloudProjectLinkSettings> projectLinkSettings({required CloudDownloadOperation operation,required CloudProjectAccessItem project}) async {
-    if(!canManageProjectAccess(project,operation.accountId))throw const CloudSharingException('OWNER_REQUIRED','Only the Owner can manage links.');
+    if(! _canManagePersonalProject(project,operation.accountId))throw const CloudSharingException('OWNER_REQUIRED','Only the Owner can manage links.');
     final json=await _sharingRequest(operation,'GET','/v1/cloud-projects/groups/${Uri.encodeComponent(project.groupId)}/link');
     return CloudProjectLinkSettings.parse(json,operation.accountId,project.groupId,Uri.parse(sharingApiBaseUrl), publicLinkBaseUrl: publicLinkBaseUrl);
   }
 
   Future<CloudProjectLinkSettings> changeProjectLink({required CloudDownloadOperation operation,required CloudProjectAccessItem project,
     required CloudProjectLinkSettings expected,required String operationId,String? generalAccess,bool? enabled,bool reset=false}) async {
-    if(!canManageProjectAccess(project,operation.accountId) || expected.groupId!=project.groupId || expected.ownerId!=operation.accountId)
+    if(!_canManagePersonalProject(project,operation.accountId) || expected.groupId!=project.groupId || expected.ownerId!=operation.accountId)
       { throw const CloudSharingException('OWNER_REQUIRED','Only the Owner can manage links.'); }
     if(!invitationEntryEnabled)throw const CloudSharingException('INVITATION_LINKS_DISABLED','Project links are disabled.');
     final json=await _sharingRequest(operation,reset?'POST':'PATCH','/v1/cloud-projects/groups/${Uri.encodeComponent(project.groupId)}/link${reset?'/reset':''}',
@@ -200,6 +200,31 @@ class CloudProjectService {
       owner:target.owner.userId,kind:'access');
   }
 
+  /// Prepare the accepted workspace snapshot without publishing local music.
+  Future<CloudProjectAccessItem> prepareWorkspaceSharing({
+    required CloudDownloadOperation operation,
+    required CloudProjectAccessItem project,
+    required String operationId,
+  }) async {
+    operation.check();
+    if (!sharingEntryEnabled || !project.isWorkspaceProject || !project.canManageAccess) {
+      throw const CloudSharingException('ACCESS_DENIED', 'Current workspace sharing authority is required.');
+    }
+    final json = await _sharingRequest(operation, 'POST',
+      '/v1/cloud-projects/${Uri.encodeComponent(project.projectId)}/prepare-sharing',
+      body: {'operation_id': operationId});
+    operation.check();
+    final group = CloudProjectGroupDescriptor.parse(_mapPayload(json['cloud_group']),
+      operation.accountId, allowEditor: editorEntryEnabled);
+    final ready = CloudInvitationProject.parse(json, operation.accountId, group.groupId,
+      project.projectId, allowEditor: editorEntryEnabled);
+    if (ready.workspaceId != project.workspaceId || ready.organizationId != project.organizationId ||
+        ready.ownerUserId != project.ownerUserId || !canManageProjectAccess(ready, operation.accountId)) {
+      throw const CloudSharingException('INVALID_RESPONSE', 'The workspace preparation returned a different project.');
+    }
+    return ready;
+  }
+
   bool canInviteViewer(CloudProjectAccessItem project, String accountId) =>
       canManageProjectAccess(project, accountId) &&
       project.documentRevision > 0 &&
@@ -212,13 +237,18 @@ class CloudProjectService {
   ) =>
       sharingEntryEnabled &&
       accountId.isNotEmpty &&
-      project.ownerUserId == accountId &&
+      validCloudProjectScope({'workspace_id': project.workspaceId, 'organization_id': project.organizationId}) &&
+      (project.isWorkspaceProject ? project.canManageAccess : project.ownerUserId == accountId) &&
       project.isGrouped &&
       {'original', 'frozen'}.contains(project.memberKind) &&
-      project.workspaceId.isEmpty &&
-      project.organizationId.isEmpty &&
       project.status == 'active' &&
       project.isBundleStorage;
+
+  bool _canManageOwnerProject(CloudProjectAccessItem project, String accountId) =>
+      canManageProjectAccess(project, accountId) && project.ownerUserId == accountId;
+
+  bool _canManagePersonalProject(CloudProjectAccessItem project, String accountId) =>
+      _canManageOwnerProject(project, accountId) && !project.isWorkspaceProject;
 
   bool canRenameProject(CloudProjectAccessItem project, String accountId) =>
       accountId.isNotEmpty && project.ownerUserId == accountId &&
@@ -281,6 +311,7 @@ class CloudProjectService {
     return CloudProjectPeoplePage.parse(
       json,
       accountId: operation.accountId,
+      ownerId: project.ownerUserId,
       groupId: project.groupId,
     );
   }
@@ -305,7 +336,7 @@ class CloudProjectService {
         'Only the project owner can remove a collaborator.',
       );
     }
-    if (recipientId == operation.accountId) {
+    if (recipientId == project.ownerUserId) {
       throw const CloudSharingException(
         'OWNER_GRANT_FIXED',
         'Owner access cannot be removed.',
@@ -324,6 +355,7 @@ class CloudProjectService {
     return CloudProjectRemovalResult.parse(
       json,
       accountId: operation.accountId,
+      ownerId: project.ownerUserId,
       groupId: project.groupId,
       recipientId: recipientId,
       expectedVersion: expectedGrantVersion,
@@ -345,14 +377,15 @@ class CloudProjectService {
     required CloudProjectAccessItem project, required CloudProjectGrant grant, required String role, required String operationId}) async {
     operation.check();
     if (!canManageProjectAccess(project, operation.accountId)) throw const CloudSharingException('OWNER_REQUIRED','Only the owner can change access.');
-    if (!{'viewer','editor'}.contains(role) || grant.recipient.userId == operation.accountId) throw const CloudSharingException('INVALID_REQUEST','Choose a collaborator’s View or Edit access.');
+    if (!{'viewer','editor'}.contains(role) || grant.recipient.userId == project.ownerUserId) throw const CloudSharingException('INVALID_REQUEST','Choose a collaborator’s View or Edit access.');
     if (role == 'editor' && !editorEntryEnabled) throw const CloudSharingException('UNSUPPORTED_ROLE','Edit access is unavailable in this build.');
     final json = await _sharingRequest(operation, 'PATCH', '/v1/cloud-projects/groups/${Uri.encodeComponent(project.groupId)}/grants/${Uri.encodeComponent(grant.recipient.userId)}',
       body: {'operation_id':operationId, 'expected_grant_version':grant.version, 'role':role});
-    return CloudRoleChangeResult.parse(json, account:operation.accountId, group:project.groupId, recipient:grant.recipient.userId, operation:operationId, role:role);
+    return CloudRoleChangeResult.parse(json, ownerId:project.ownerUserId, account:operation.accountId, group:project.groupId, recipient:grant.recipient.userId, operation:operationId, role:role);
   }
 
   Future<CloudEditRequest?> myEditRequest({required CloudDownloadOperation operation, required CloudProjectAccessItem project}) async {
+    if (project.isWorkspaceProject) throw const CloudSharingException('UNSUPPORTED_ROLE', 'Workspace access is managed in Share project.');
     final json = await _sharingRequest(operation,'GET','/v1/cloud-projects/groups/${Uri.encodeComponent(project.groupId)}/requests/me');
     if (json['group_id'] != project.groupId) throw const CloudSharingException('INVALID_RESPONSE','Invalid request status.');
     if(json['request'] != null && json['request'] is! Map<String,dynamic>)throw const CloudSharingException('INVALID_RESPONSE','Invalid request status.');
@@ -362,7 +395,7 @@ class CloudProjectService {
 
   Future<CloudEditRequestResult> requestEditAccess({required CloudDownloadOperation operation, required CloudProjectAccessItem project,
     required String operationId, String? shareToken}) async {
-    if (!editorEntryEnabled || !project.isGrouped || project.ownerUserId == operation.accountId || !{'original', 'frozen'}.contains(project.memberKind)) {
+    if (project.isWorkspaceProject || !editorEntryEnabled || !project.isGrouped || project.ownerUserId == operation.accountId || !{'original', 'frozen'}.contains(project.memberKind)) {
       throw const CloudSharingException('UNSUPPORTED_ROLE','Edit access requests are unavailable in this build.');
     }
     final json = await _sharingRequest(operation,'POST','/v1/cloud-projects/groups/${Uri.encodeComponent(project.groupId)}/requests',
@@ -372,7 +405,7 @@ class CloudProjectService {
 
   Future<CloudEditRequestPage> listEditRequests({required CloudDownloadOperation operation, required CloudProjectAccessItem project,
     String? cursor}) async {
-    if (!canManageProjectAccess(project, operation.accountId)) throw const CloudSharingException('OWNER_REQUIRED','Only the owner can review requests.');
+    if (!_canManagePersonalProject(project, operation.accountId)) throw const CloudSharingException('OWNER_REQUIRED','Only the owner can review requests.');
     final json = await _sharingRequest(operation,'GET','/v1/cloud-projects/groups/${Uri.encodeComponent(project.groupId)}/requests',
       query:{'limit':'25', if(cursor != null)'cursor':cursor});
     return CloudEditRequestPage.parse(json, operation.accountId, project.groupId);
@@ -380,7 +413,7 @@ class CloudProjectService {
 
   Future<CloudEditRequestResult> decideEditRequest({required CloudDownloadOperation operation, required CloudProjectAccessItem project,
     required CloudEditRequest request, required String decision, required String operationId, String? role}) async {
-    if (!canManageProjectAccess(project, operation.accountId)) throw const CloudSharingException('OWNER_REQUIRED','Only the owner can review requests.');
+    if (!_canManagePersonalProject(project, operation.accountId)) throw const CloudSharingException('OWNER_REQUIRED','Only the owner can review requests.');
     if (!{'approve','decline'}.contains(decision) || request.groupId != project.groupId || request.ownerId != operation.accountId) throw const CloudSharingException('INVALID_REQUEST','Choose Approve or Decline for this project.');
     if (decision == 'approve' && (role ?? (request.kind=='access'?'viewer':'editor'))=='editor' && !editorEntryEnabled) throw const CloudSharingException('UNSUPPORTED_ROLE','Edit access is unavailable in this build.');
     final json = await _sharingRequest(operation,'PATCH','/v1/cloud-projects/groups/${Uri.encodeComponent(project.groupId)}/requests/${Uri.encodeComponent(request.id)}',
@@ -401,6 +434,7 @@ class CloudProjectService {
       '/v1/cloud-projects/groups/me',
       query: {
         'view': 'shared',
+        'include_workspace': 'true',
         'limit': '25',
         if (includeEditor) 'include_editor': 'true',
         if (includeMembers) 'include_members': 'true',
@@ -415,7 +449,7 @@ class CloudProjectService {
     required CloudDownloadOperation operation, required bool owned, String? cursor,
   }) async {
     final json = await _sharingRequest(operation, 'GET', '/v1/cloud-projects/groups/me', query: {
-      'view': owned ? 'owned' : 'shared', 'include_members': 'true', 'limit': '25',
+      'view': owned ? 'owned' : 'shared', 'include_workspace': 'true', 'include_members': 'true', 'limit': '25',
       if (editorEntryEnabled && !owned) 'include_editor': 'true',
       if (cursor != null) 'cursor': cursor,
     });
@@ -455,7 +489,7 @@ class CloudProjectService {
     required CloudDownloadOperation operation, required CloudProjectAccessItem project,
     required String operationId, required String expectedVersion,
   }) async {
-    if (!canManageProjectAccess(project, operation.accountId)) {
+    if (!_canManageOwnerProject(project, operation.accountId)) {
       throw const CloudSharingException('OWNER_REQUIRED', 'Only the Owner can delete a shared mix.');
     }
     final json = await _sharingRequest(operation, 'DELETE',
@@ -470,7 +504,7 @@ class CloudProjectService {
     required String operationId,
     String? expectedVersion,
   }) async {
-    if (!canManageProjectAccess(group.defaultProject, operation.accountId)) {
+    if (!_canManageOwnerProject(group.defaultProject, operation.accountId)) {
       throw const CloudSharingException('OWNER_REQUIRED', 'Only the Owner can delete a shared song.');
     }
     final json = await _sharingRequest(operation, 'DELETE',
@@ -514,6 +548,7 @@ class CloudProjectService {
     return CloudProjectInvitationResult.parse(
       json,
       accountId: operation.accountId,
+      ownerId: project.ownerUserId,
       groupId: project.groupId,
       projectId: project.projectId,
       expectedRole: role,

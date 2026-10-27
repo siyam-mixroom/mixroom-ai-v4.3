@@ -86,6 +86,25 @@ test('manifest preserves verified Frozen membership and rejects unknown kinds', 
   });
 });
 
+test('workspace manifests preserve verified scope and independent authority without storage details', async t => {
+  const scope = {workspace_id: 'class-1', organization_id: 'school-1',
+    workspace_can_write: false, can_manage_access: true};
+  let data = {...manifest, ...scope, document_key: 'private', upstream_url: 'must-not-leak'};
+  await withFetch(t, async () => Response.json(data), async () => {
+    const response = await worker.fetch(request(manifestPath, 'POST'), env);
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {...manifest, ...scope});
+    for (const changes of [{organization_id: ''}, {workspace_id: '../other'},
+      {workspace_can_write: undefined}, {can_manage_access: 'true'}, {access_source: 'link'},
+      {link_reference: {locator_id: 'outside'}}]) {
+      data = {...manifest, ...scope, ...changes};
+      const denied = await worker.fetch(request(manifestPath, 'POST'), env);
+      assert.equal(denied.status, 503);
+      assert.equal((await denied.json()).code, 'DEPENDENCY_UNAVAILABLE');
+    }
+  });
+});
+
 test('share capability goes only to manifest authorization; content uses its bound transfer token', async t => {
   const share = 'sl1.' + 'a'.repeat(43) + '.' + 'b'.repeat(43);
   const reference = {locator_id: 'cloud_project_share_link#' + 'c'.repeat(64), generation: 1};

@@ -5000,6 +5000,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     return CloudProjectAccessItem.fromJson({
       'project_id': access?.projectId ?? _cloudProjectId,
       'group_id': access?.groupId ?? _cloudGroupId,
+      'workspace_id': _cloudWorkspaceId, 'organization_id': _cloudOrganizationId,
       'user_id': access?.ownerId ?? _cloudAccountId,
       'member_kind': access?.memberKind ?? _mixKind,
       'status': 'active', 'storage_mode': 'blob_mixroom', 'name': _projectName,
@@ -5055,6 +5056,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       final source = recoverOnly ? _sharedFrozenSource() : contextAccess == null
           ? await service.resolveInvitation(operation: operation, groupId: _cloudGroupId, projectId: _cloudProjectId)
           : CloudProjectAccessItem.fromJson({'project_id': contextAccess.projectId, 'group_id': contextAccess.groupId,
+              'workspace_id': _cloudWorkspaceId, 'organization_id': _cloudOrganizationId,
               'user_id': contextAccess.ownerId, 'member_kind': contextAccess.memberKind,
               'status': 'active', 'storage_mode': 'blob_mixroom', 'name': _projectName});
       final destination = await createSharedFrozenMix(auth: auth, service: service, sourceProject: source,
@@ -5144,7 +5146,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       if (action == 'recover-frozen') unawaited(_createSharedFrozenMix(recoverOnly: true));
     },
     actions: [
-      if(!_isSharedEditor && widget.cloudProjectService?.editorEntryEnabled==true)
+      if(_cloudWorkspaceId.isEmpty && !_isSharedEditor && widget.cloudProjectService?.editorEntryEnabled==true)
         const SharedProjectAction('request-edit', 'Request Edit Access'),
       if (_sharedAccessRefreshEnabled)
         sharedAccessRefreshMenuItem(checking: _sharedAccessChecking),
@@ -5180,11 +5182,22 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   final _ownerShareRemovals=<String,Map<String,CloudViewerRemovalAttempt>>{};
   bool _ownerSharePublicationActive=false;
   bool _isBundledDemoProject=false;
-  bool get _ownerShareEntryAvailable => _loadedOnce && !_isViewOnly && !_isSharedEditor &&
-      !SharedCloudCachePaths.isManaged(_projectDir) && (_mixKind!=ProjectManager.mixKindFrozen || _cloudGroupId.isNotEmpty) &&
+  CloudProjectAccessItem? get _workspaceShareProject {
+    if (_cloudWorkspaceId.isEmpty || _cloudProjectId.isEmpty) return null;
+    try {
+      for (final project in context.read<EntitlementService>().effectiveCloudProjects) {
+        if (project.projectId == _cloudProjectId && project.workspaceId == _cloudWorkspaceId &&
+            project.organizationId == _cloudOrganizationId && project.canManageAccess) return project;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  bool get _ownerShareEntryAvailable => _loadedOnce && (!_isViewOnly || _workspaceShareProject != null) && (!_isSharedEditor || _workspaceShareProject != null) &&
+      (!SharedCloudCachePaths.isManaged(_projectDir) || _workspaceShareProject != null) && (_mixKind!=ProjectManager.mixKindFrozen || _cloudGroupId.isNotEmpty) &&
+      (_cloudWorkspaceId.isEmpty || _cloudProjectId.isEmpty || _workspaceShareProject != null) &&
       !_isBundledDemoProject && (_cloudProjectId.isNotEmpty ||
         (widget.cloudProjectService?.ownerUploadsEnabled ?? AppApiConfig.cloudProjectUploadSessionsEnabled)) &&
-      _cloudWorkspaceId.isEmpty && _cloudOrganizationId.isEmpty &&
       (widget.cloudProjectService?.invitationEntryEnabled ?? (AppApiConfig.cloudProjectInvitationLinksEnabled &&
         AppApiConfig.cloudProjectSharingEnabled && AppApiConfig.authenticatedCloudDownloadsEnabled &&
         cloudProjectViewModeEnabled && AppApiConfig.cloudProjectsEnabled));
@@ -5270,6 +5283,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     final operation=CloudDownloadOperation(auth);
     final directory=_projectDir;
     final creation=_cloudProjectId.isEmpty;
+    final workspaceProject = _workspaceShareProject;
+    final preparationId = const Uuid().v4();
     final cloudId=creation ? personalCloudProjectId(operation.accountId,_projectId) : _cloudProjectId;
     void check(){operation.check();if(!mounted || _projectDir.path!=directory.path ||
         (_cloudProjectId!=cloudId && !(creation && _cloudProjectId.isEmpty)))
@@ -5280,9 +5295,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         builder: (_) => CloudProjectShareEntry(
           auth: auth,
           initialProject: !creation && _cloudGroupId.isNotEmpty
-              ? CloudProjectAccessItem.fromJson({
+              ? workspaceProject ?? CloudProjectAccessItem.fromJson({
                   'project_id': cloudId, 'group_id': _cloudGroupId,
                   'user_id': operation.accountId, 'name': _projectName,
+                  'workspace_id': _cloudWorkspaceId, 'organization_id': _cloudOrganizationId,
+                  'can_manage_access': _cloudWorkspaceId.isNotEmpty,
                   'member_kind': _mixKind == ProjectManager.mixKindFrozen ? 'frozen' : 'original',
                   'storage_mode': 'blob_mixroom', 'status': 'active',
                   'document_revision': _cloudDocumentRevision ?? 0,
@@ -5290,6 +5307,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           isEnabled: () => mounted && _ownerShareEntryAvailable,
           resolve: (resolving) async {
             check();
+            if (workspaceProject != null && workspaceProject.ownerUserId != operation.accountId) {
+              return workspaceProject.isGrouped
+                ? service.resolveInvitation(operation: resolving, groupId: workspaceProject.groupId, projectId: cloudId)
+                : service.prepareWorkspaceSharing(operation: resolving, project: workspaceProject, operationId: preparationId);
+            }
             if (creation || _cloudGroupId.isEmpty) {
               if (!creation && _cloudDocumentRevision == null) {
                 throw const CloudSharingException('SOURCE_VERSION_UNKNOWN',
@@ -5300,8 +5322,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             final project = await service.resolveInvitation(operation: resolving,
               groupId: _cloudGroupId, projectId: cloudId);
             check();
-            if (project.ownerUserId != operation.accountId || project.workspaceId.isNotEmpty ||
-                project.organizationId.isNotEmpty || project.status != 'active' ||
+            if (!service.canManageProjectAccess(project, operation.accountId) || project.status != 'active' ||
                 !project.isBundleStorage || !{'original', 'frozen'}.contains(project.memberKind)) {
               throw const CloudSharingException('OWNER_REQUIRED',
                 'This Original is not available for sharing under this account.');
@@ -5321,7 +5342,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           },
           prepare: (onPrepared) => CloudProjectPreparationPanel(
             auth: auth, service: service, projectId: cloudId, directory: directory,
-            title: _projectName, createOriginal: creation, onPrepared: onPrepared, startImmediately: true,
+            title: _projectName, createOriginal: creation,
+            workspaceProject: workspaceProject?.ownerUserId != operation.accountId ? workspaceProject : null, onPrepared: onPrepared, startImmediately: true,
             prepareAudio: _prepareAudioForSharing,
             onPublishingChanged:(publishing){
               if(publishing){
@@ -5350,6 +5372,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               _cloudDocumentRevision=json['cloudDocumentRevision'];_cloudSourceFingerprint=(json['cloudChangeFingerprint']??'').toString();
               _cloudSyncedAt=(json['cloudSyncedAt']??'').toString();_cloudAutoSyncDirty=accepted.hasLocalChanges;
               setState((){});
+              if (_cloudWorkspaceId.isNotEmpty) await _refreshSharedProjectAccess();
             }),
           share: (ready, hasPluginPlaybackLimitations, accessReady) => CloudProjectSharePanel(
             auth: auth, service: service, project: ready,
@@ -5374,8 +5397,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   final _viewerEditRequestAttempt=CloudEditRequestAttempt();
   Future<void> _requestViewerEditAccess() async {
     final service=widget.cloudProjectService, access=_projectAccessPolicy.context;
-    if(!mounted || service==null || !service.editorEntryEnabled || access==null || _isSharedEditor || !_projectAccessPolicy.isValid)return;
+    if(!mounted || _cloudWorkspaceId.isNotEmpty || service==null || !service.editorEntryEnabled || access==null || _isSharedEditor || !_projectAccessPolicy.isValid)return;
     final cloud=CloudProjectAccessItem.fromJson({'project_id':access.projectId,'group_id':access.groupId,
+      'workspace_id': _cloudWorkspaceId, 'organization_id': _cloudOrganizationId,
       'user_id':access.ownerId,'owner_user_id':access.ownerId,'member_kind':access.memberKind,'status':'active',
       'storage_mode':'blob_mixroom','name':_projectName});
     await showDialog<void>(context:context,barrierColor:Colors.black54,builder:(_)=>CloudViewerAccessPanel(
@@ -5398,6 +5422,15 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   Future<void> _refreshSharedProjectAccess() {
     if (_sharedAccessRefreshFuture != null) return _sharedAccessRefreshFuture!;
+    final access = _projectAccessPolicy.context;
+    if (mounted && _sharedAccessRefreshEnabled && _projectAccessPolicy.isValid &&
+        !_editorAutoLeaving && !SharedCloudCachePaths.isManaged(_projectDir) &&
+        (access?.role == DawProjectRole.owner && access!.workspaceId.isNotEmpty ||
+          access == null && _cloudWorkspaceId.isNotEmpty && _cloudGroupId.isNotEmpty)) {
+      return _sharedAccessRefreshFuture = _refreshWorkspaceOwnerAccess().whenComplete(() {
+        _sharedAccessRefreshFuture = null;
+      });
+    }
     if (!mounted || !_sharedAccessRefreshEnabled || !_projectAccessPolicy.isValid ||
         _editorAutoLeaving || _projectAccessPolicy.context == null ||
         !SharedCloudCachePaths.isManaged(_projectDir)) { return Future.value(); }
@@ -5406,6 +5439,67 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       return Future.value();
     }
     return _sharedAccessRefreshFuture = _performSharedAccessRefresh().whenComplete(() { _sharedAccessRefreshFuture = null; });
+  }
+
+  Future<void> _refreshWorkspaceOwnerAccess() async {
+    final auth = context.read<AuthService>();
+    final service = widget.cloudProjectService ?? CloudProjectService();
+    final operation = CloudDownloadOperation(auth);
+    final access = _projectAccessPolicy.context;
+    final request = ++_sharedAccessRequestGeneration;
+    void current() {
+      operation.check();
+      _projectAccessPolicy.requireCurrentSession();
+      if (!mounted || _editorAutoLeaving || request != _sharedAccessRequestGeneration) {
+        throw const ProjectAccessDenied('Project access checking was cancelled.');
+      }
+    }
+    Future<void> restrict() async {
+      current();
+      _projectAccessPolicy.restrictWorkspaceWrites();
+      await _quiesceInvalidatedEditorCapture();
+      if (mounted) setState(() { _sharedAccessStatus = 'View Only · Workspace access changed'; });
+    }
+    try {
+      final project = await service.resolveInvitation(operation: operation,
+        groupId: access?.groupId ?? _cloudGroupId, projectId: access?.projectId ?? _cloudProjectId);
+      final verified = await service.authorizeDownload(project: project, operation: operation);
+      current();
+      if (verified.effectiveOwnerId != operation.accountId ||
+          verified.workspaceId != (access?.workspaceId ?? _cloudWorkspaceId) ||
+          verified.organizationId != (access?.organizationId ?? _cloudOrganizationId)) {
+        await restrict();
+      } else {
+        if (access == null) {
+          final source = await ProjectManager.readProjectJson(_projectDir);
+          current();
+          await _projectAccessPolicy.bindWorkspaceOwner(DawProjectAccessContext.fromAuthorization(
+            auth: auth, authorization: {
+              'owner_user_id': verified.effectiveOwnerId, 'role': verified.role,
+              'group_id': verified.groupId, 'project_id': verified.projectId,
+              'member_kind': verified.memberKind, 'revision': source['cloudDocumentRevision'],
+              'workspace_id': verified.workspaceId, 'organization_id': verified.organizationId,
+              'workspace_can_write': verified.workspaceCanWrite,
+            }, ownerDisplayName: project.ownerProfile.label, cacheDirectory: _projectDir,
+            localProjectId: source['projectId'] as String?), auth, _projectDir);
+        }
+        if (!verified.workspaceCanWrite) await restrict();
+      }
+    } on CloudDownloadException catch (error) {
+      if (error.deniesAccess) await restrict();
+    } on CloudSharingException catch (error) {
+      if ({'ACCESS_DENIED', 'GROUP_NOT_FOUND', 'PROJECT_NOT_FOUND', 'AUTHENTICATION_REQUIRED'}.contains(error.code)) {
+        await restrict();
+      }
+    } on ProjectAccessDenied {
+      // Account changes already invalidate the policy synchronously.
+    } catch (_) {
+      // Transient checks retain the local working base; server publication
+      // still rechecks workspace authority before accepting any save.
+    } finally {
+      operation.dispose();
+      if (widget.cloudProjectService == null) service.close();
+    }
   }
 
   Future<void> _performSharedAccessRefresh() async {
@@ -19214,7 +19308,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     try {
       final publisher=OwnerCloudPublication(service);
       var result = await publisher.publish(auth:auth,directory:directory,
-        cloudProjectId:cloudId,requireCompatibility:requirePortableAudio,flush:() async {
+        cloudProjectId:cloudId,workspaceProject: _workspaceShareProject?.ownerUserId != auth.signedInUser?.userId ? _workspaceShareProject : null,requireCompatibility:requirePortableAudio,flush:() async {
           await _projectAutosaveCoordinator.flush();
           if (!_canContinueCloudAutoSync()) throw const CloudSharingException('LOCAL_WORK_CHANGED','Cloud save deferred until playback or recording stops.');
         },onlyIfChanged:true,onPrepared:() {
@@ -84480,7 +84574,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             }));
           },
           suggestionAccessActions: [
-            if (_isViewOnly && widget.cloudProjectService?.editorEntryEnabled == true)
+            if (_cloudWorkspaceId.isEmpty && _isViewOnly && widget.cloudProjectService?.editorEntryEnabled == true)
               CommentSuggestionAccessAction('Request edit access', Icons.edit_outlined,
                 () => unawaited(_requestViewerEditAccess())),
             if (_isViewOnly || (_isSharedEditor && _usingCompatibilityAudio))

@@ -123,6 +123,24 @@ void main() {
       },
     );
   }
+  test('workspace lifecycle refresh retains scope and returns the actual reduced role', () async {
+    record = SharedCloudCacheRecord(
+      const VerifiedCloudDownload(accountId: 'recipient', groupId: 'cp-1', projectId: 'cp-1',
+        ownerId: 'owner', role: 'editor', workspaceId: 'class-1', organizationId: 'school-1',
+        revision: 4, sizeBytes: 4, contentMd5: '1B2M2Y8AsgTpgAmY7PhCfg==', etag: '"old"'),
+      record.directory, record.localProjectId, record.fingerprint, record.ownerDisplayName,
+      record.verifiedAt, accessRole: 'editor', baselineTitle: 'Original', assetsFingerprint: 'a' * 64);
+    body.addAll({'workspace_id': 'class-1', 'organization_id': 'school-1',
+      'workspace_can_write': false, 'role': 'editor'});
+    final result = await refresh.refresh(record);
+    expect(result.outcome, SharedAccessRefreshOutcome.verified);
+    expect(result.publication!.role, 'viewer');
+    expect(result.publication!.workspaceCanWrite, false);
+    expect(result.publication!.workspaceId, 'class-1');
+    expect(record.currentRole, 'editor'); // Caller applies the verified reduction atomically.
+    expect(client.requests.length, 1);
+  });
+
   test('overlapping requests share one result and request', () async {
     final release = Completer<void>();
     hold = release.future;

@@ -731,7 +731,8 @@ class LegacyCloudPublicationGuardTests(UploadFixture):
                 source = project_record(pending_upload=True, pending_upload_key="pending-uploads/legacy.mixroom",
                     pending_upload_size_bytes=len(self.body), pending_upload_name="Old save",
                     target_document_key="users/owner/projects/cp-1/latest.mixroom")
-                self.table.items = {source["entity_id"]: source}
+                self.table.items = {source["entity_id"]: source, "workspace#ws": {
+                    "entity_id": "workspace#ws", "entity_type": "workspace", "workspace_id": "ws", "organization_id": "org"}}
                 self.objects.objects = {("projects", source["pending_upload_key"]): self.body,
                                         ("projects", "published/winner.mixroom"): b"newest"}
                 self.objects.delete_object.reset_mock()
@@ -776,7 +777,8 @@ class LegacyCloudPublicationGuardTests(UploadFixture):
             with self.subTest(operation=operation):
                 source = project_record(pending_upload_key="pending-uploads/legacy.mixroom",
                     pending_upload_size_bytes=len(self.body), target_document_key="latest.mixroom")
-                self.table.items = {source["entity_id"]: source}
+                self.table.items = {source["entity_id"]: source, "workspace#ws": {
+                    "entity_id": "workspace#ws", "entity_type": "workspace", "workspace_id": "ws", "organization_id": "org"}}
                 self.objects.objects[("projects", source["pending_upload_key"])] = self.body
                 self.table.before_write = lambda: self.table.items.pop(source["entity_id"])
                 self.repository.get_workspace = lambda _: {"organization_id": "org"}
@@ -815,6 +817,7 @@ class LegacyCloudPublicationGuardTests(UploadFixture):
         self.assertNotIn(source["entity_id"], self.table.items)
 
     def test_legacy_workspace_editor_flow_preserves_creator_and_bodyless_completion(self):
+        self.table.items["workspace#ws-1"] = {"entity_id": "workspace#ws-1", "entity_type": "workspace", "workspace_id": "ws-1", "organization_id": "org-1"}
         self.project().update(workspace_id="ws-1", organization_id="org-1", visibility="workspace")
         self.repository.get_workspace = lambda _: {
             "workspace_id": "ws-1", "organization_id": "org-1", "user_id": "owner",

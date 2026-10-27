@@ -384,3 +384,8 @@ recorded older-source bundle checks remain applicable and were not rerun for UI
 and queue-only changes. Backend authorization remains authoritative for every
 write. Cloud comments stay default-off; released-binary/device gates remain.
 [Incremental evidence](evidence/pro11_moderation_20261017/README.md).
+
+
+## Workspace sharing (PRO-214)
+
+PRO-214 workspace sharing uses explicit discovery opt-in (`include_workspace=true`). Older clients keep Personal sharing results and their ordinary ungrouped workspace workflows; workspace grouped results must not enter an older parser or invalidate a mixed discovery page. Legacy grouped writes remain blocked with update guidance. Updated clients validate workspace identity through descriptors, receipts, cache provenance and recovery. Local tests do not establish exact released-binary, physical-device or live-service compatibility.

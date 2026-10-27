@@ -68,6 +68,9 @@ class SharedCloudCacheRecord {
     'group': verified.groupId,
     'project': verified.projectId,
     'owner': verified.effectiveOwnerId,
+    if (verified.workspaceId.isNotEmpty) 'workspace_id': verified.workspaceId,
+    if (verified.workspaceId.isNotEmpty) 'workspace_can_write': verified.workspaceCanWrite,
+    if (verified.organizationId.isNotEmpty) 'organization_id': verified.organizationId,
     'role': verified.role,
     if (verified.memberKind == 'frozen') 'member_kind': verified.memberKind,
     if(verified.linkReference!=null) 'access_source':verified.accessSource,
@@ -97,6 +100,10 @@ class SharedCloudCacheRecord {
       throw _unavailable;
     }
     final j = Map<String, dynamic>.from(raw);
+    if (!validCloudProjectScope(j) ||
+        (j['workspace_id'] != null && j['workspace_id'] != '' && j['workspace_can_write'] is! bool)) {
+      throw _unavailable;
+    }
     if (j['assets_fingerprint_scope'] != null &&
         j['assets_fingerprint_scope'] != 'all_assets_v1') {
       throw _unavailable;
@@ -168,6 +175,9 @@ class SharedCloudCacheRecord {
     return SharedCloudCacheRecord(
       VerifiedCloudDownload(
         accountId: j['account'],
+        workspaceId: j['workspace_id'] ?? '',
+        workspaceCanWrite: j['workspace_can_write'] ?? true,
+        organizationId: j['organization_id'] ?? '',
         groupId: j['group'],
         projectId: j['project'],
         ownerId: j['owner'],
@@ -202,6 +212,8 @@ class SharedCloudCacheRecord {
       json['cloudAccountId'] == verified.accountId &&
       json['cloudGroupId'] == verified.groupId &&
       json['cloudProjectId'] == verified.projectId &&
+      (json['cloudWorkspaceId'] ?? '') == verified.workspaceId &&
+      (json['cloudOrganizationId'] ?? '') == verified.organizationId &&
       (json['cloudMemberKind'] ?? 'original') == verified.memberKind &&
       json['cloudDocumentRevision'] == verified.revision &&
       (!requireFingerprint ||
@@ -215,6 +227,9 @@ class SharedCloudCacheRecord {
     return DawProjectAccessContext.fromRetainedSharedAccess(
       auth: auth,
       ownerId: verified.effectiveOwnerId,
+      workspaceId: verified.workspaceId,
+      organizationId: verified.organizationId,
+      workspaceCanWrite: verified.workspaceCanWrite,
       groupId: verified.groupId,
       projectId: verified.projectId,
       revision: verified.revision,
@@ -642,6 +657,8 @@ class SharedCloudCacheStore {
       }
       json.addAll({
         'cloudAccountId': candidate.verified.accountId,
+        if (candidate.verified.workspaceId.isNotEmpty) 'cloudWorkspaceId': candidate.verified.workspaceId,
+        if (candidate.verified.organizationId.isNotEmpty) 'cloudOrganizationId': candidate.verified.organizationId,
         'cloudGroupId': candidate.verified.groupId,
         'cloudProjectId': candidate.verified.projectId,
         'cloudDocumentRevision': candidate.verified.revision,

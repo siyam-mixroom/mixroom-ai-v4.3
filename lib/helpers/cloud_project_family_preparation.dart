@@ -17,6 +17,7 @@ import 'package:mixroom/helpers/project_compatibility_service.dart';
 import 'package:mixroom/helpers/cloud_project_asset_fingerprint.dart';
 import 'package:mixroom/helpers/shared_cloud_cache_paths.dart';
 import 'package:mixroom/models/cloud_owner_upload.dart';
+import 'package:mixroom/models/entitlement_models.dart';
 import 'package:mixroom/models/cloud_project_sharing_models.dart';
 
 typedef CloudShareAudioPreparation = Future<void> Function(
@@ -44,6 +45,7 @@ class CloudProjectFamilyPreparation {
   Future<OwnerPublicationResult> prepare({
     required AuthService auth, required Directory original, required String cloudProjectId,
     required CloudDownloadOperation operation, required bool createOriginal,
+    CloudProjectAccessItem? workspaceProject,
     Future<void> Function()? flush, void Function(String)? onProgress,
     void Function(String)? onActiveMember,
     CloudShareAudioPreparation? prepareAudio,
@@ -77,6 +79,9 @@ class CloudProjectFamilyPreparation {
           throw const CloudSharingException('UNSUPPORTED_PROJECT', 'Open and save the family Original first.');
         }
         final source = await ProjectManager.readProjectJson(original);
+        final owner = workspaceProject?.ownerUserId ?? operation.accountId;
+        final workspace = (source['cloudWorkspaceId'] ?? '').toString();
+        final organization = (source['cloudOrganizationId'] ?? '').toString();
         final storedGroup = '${source['cloudGroupId'] ?? ''}';
         final groupId = createOriginal || storedGroup.isEmpty ? cloudProjectId : storedGroup;
         final family = projectFamilyId(originals.single);
@@ -90,8 +95,21 @@ class CloudProjectFamilyPreparation {
           operation.check();
           final json = await ProjectManager.readProjectJson(member.dir);
           final associated = '${json['cloudProjectId'] ?? ''}';
+          if ((json['cloudWorkspaceId'] ?? '') != workspace || (json['cloudOrganizationId'] ?? '') != organization) {
+            if (associated.isNotEmpty || (json['cloudWorkspaceId'] ?? '').toString().isNotEmpty ||
+                (json['cloudOrganizationId'] ?? '').toString().isNotEmpty) {
+              throw const CloudSharingException('UNSUPPORTED_PROJECT', 'A saved family member has a different workspace. Its content is kept.');
+            }
+            if (workspace.isNotEmpty) {
+              await ProjectManager.mergeCloudPublication(member.dir, (current) {
+                if ((current['cloudProjectId'] ?? '').toString().isNotEmpty) throw const CloudSharingException('LOCAL_WORK_CHANGED', 'The family destination changed.');
+                current['cloudWorkspaceId'] = workspace;
+                current['cloudOrganizationId'] = organization;
+              }, requireWrite: operation.check);
+            }
+          }
           final target = associated.isEmpty
-              ? frozenCloudProjectId(operation.accountId, groupId, operation.accountId, member.projectId) : associated;
+              ? frozenCloudProjectId(owner, groupId, operation.accountId, member.projectId) : associated;
           if (associated.isNotEmpty && (json['cloudAccountId'] != operation.accountId ||
               json['cloudGroupId'] != groupId || json['cloudMemberKind'] != 'frozen')) {
             throw const CloudSharingException('UNSUPPORTED_PROJECT', 'A saved Frozen mix has a different cloud association. Its content is kept.');
@@ -102,10 +120,16 @@ class CloudProjectFamilyPreparation {
         members.sort((a, b) => (a['project'] as String).compareTo(b['project']));
         intent = {'version': 1, 'account': operation.accountId, 'project': cloudProjectId,
             'group': groupId, 'directory': p.normalize(original.absolute.path), 'local_id': source['projectId'],
+            'workspace_id': workspace, 'organization_id': organization, 'owner_id': owner,
             'create_original': createOriginal, 'members': members, 'completed': <String>[]};
         await _save(file, intent, operation);
       }
       final currentOriginal = await ProjectManager.readProjectJson(original);
+      if ((currentOriginal['cloudWorkspaceId'] ?? '') != (intent['workspace_id'] ?? '') ||
+          (currentOriginal['cloudOrganizationId'] ?? '') != (intent['organization_id'] ?? '') ||
+          (intent['owner_id'] ?? operation.accountId) != (workspaceProject?.ownerUserId ?? operation.accountId)) {
+        throw const CloudSharingException('INTENT_RECOVERY_REQUIRED', 'The family workspace changed. Saved work is kept.');
+      }
       if (currentOriginal['projectId'] != intent['local_id'] ||
           intent['create_original'] is! bool || intent['group'] is! String) {
         throw const CloudSharingException('INTENT_RECOVERY_REQUIRED', 'The family binding changed. Saved work is kept.');
@@ -116,10 +140,13 @@ class CloudProjectFamilyPreparation {
         originalReceipt = OwnerUploadStatus.parse(receipt, accountId: operation.accountId,
             projectId: cloudProjectId, operationId: receipt['operation_id'], baseRevision: receipt['base_revision'],
             sizeBytes: receipt['size_bytes'], md5: receipt['content_md5'], name: receipt['name'], groupId: intent['group'],
+            workspaceId: intent['workspace_id'] ?? '', organizationId: intent['organization_id'] ?? '',
+            ownerId: intent['owner_id'],
+            uploaderRole: (intent['owner_id'] ?? operation.accountId) == operation.accountId ? 'owner' : 'editor',
             creationLocalProjectId: receipt['source_mode'] == 'create_original' ? intent['local_id'] : null);
       } else {
         final result = await OwnerCloudPublication(service).publish(auth: auth, directory: original,
-            cloudProjectId: cloudProjectId, operation: operation, createOriginal: intent['create_original'],
+            cloudProjectId: cloudProjectId, operation: operation, workspaceProject: workspaceProject, createOriginal: intent['create_original'],
             // Explicit sharing must be playable without the source plugins.
             // Ordinary personal source synchronization keeps its own policy.
             requireCompatibility: true,
@@ -146,7 +173,7 @@ class CloudProjectFamilyPreparation {
       for (final raw in intent['members']) {
         operation.check();
         if (raw is! Map || raw['directory'] is! String || raw['local_id'] is! String || raw['base'] is! int ||
-            (raw['base'] == 0 && raw['project'] != frozenCloudProjectId(operation.accountId, intent['group'], operation.accountId, raw['local_id'])) ||
+            (raw['base'] == 0 && raw['project'] != frozenCloudProjectId(intent['owner_id'] ?? operation.accountId, intent['group'], operation.accountId, raw['local_id'])) ||
             !p.isWithin(library.absolute.path, raw['directory'])) {
           throw const CloudSharingException('INTENT_RECOVERY_REQUIRED', 'A retained family member has an invalid binding. Files are kept.');
         }
@@ -166,6 +193,12 @@ class CloudProjectFamilyPreparation {
         onActiveMember?.call(raw['project']);
         final result = await OwnerCloudPublication(service).publish(auth: auth, directory: directory,
             cloudProjectId: raw['project'], operation: operation,
+            workspaceProject: workspaceProject == null ? null : CloudProjectAccessItem.fromJson({
+              'project_id': raw['project'], 'user_id': intent['owner_id'],
+              'workspace_id': intent['workspace_id'], 'organization_id': intent['organization_id'],
+              'can_manage_access': true, 'can_write': true, 'status': 'active',
+              'document_revision': raw['base'],
+            }),
             requireCompatibility: true,
             flush: () async {
               await prepareAudio?.call(directory, operation, (value) => onProgress?.call(value));

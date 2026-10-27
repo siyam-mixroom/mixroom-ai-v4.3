@@ -1840,3 +1840,6 @@ and the remaining device acceptance checks are pending.
 The follow-up review fixed one recovery gap: restoring from a temporary file
 now rebuilds the recovery snapshot before committing the primary. The added
 regression test reproduced the failure before the fix and passes afterward.
+
+
+PRO-214 extends grouped workspace comment authorization without changing the comments document schema or adding teacher features. First sharing retains the Original canonical ID and workspace binding; current membership and project grants govern reads, while existing moderation rules remain. Workspace families retain their discussion until the authoritative family or workspace/organization is permanently gone. Author labels reflect current scoped grants without granting authority.

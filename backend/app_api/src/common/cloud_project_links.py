@@ -73,7 +73,8 @@ def valid_reference(reference):
 
 
 def matches(group, locator, reference):
-    return (valid_reference(reference) and group.get("status") == "active"
+    return (not group.get("workspace_id") and not group.get("organization_id")
+        and valid_reference(reference) and group.get("status") == "active"
         and group.get("share_link_enabled") is True and group.get("share_link_generation") == reference["generation"]
         and locator.get("entity_id") == reference["locator_id"] and locator.get("entity_type") == "cloud_project_share_link"
         and locator.get("schema_version") == 1 and locator.get("generation") == reference["generation"]
@@ -108,6 +109,8 @@ class CloudProjectLinks:
         return digest({k: group[k] for k in ("group_id", "owner_user_id", *LINK_FIELDS) if k in group})
 
     def _settings(self, group):
+        if group.get("workspace_id") or group.get("organization_id"):
+            raise SharingError(403, "UNSUPPORTED_PROJECT", "Workspace projects support member invitations only.")
         mode = group.get("general_access", "restricted")
         enabled = group.get("share_link_enabled", False)
         if mode not in ("restricted", "anyone") or not isinstance(enabled, bool):

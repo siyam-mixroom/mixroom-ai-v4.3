@@ -194,6 +194,8 @@ typedef _LibrarySyncPause = ({
   int? freeProjects,
 });
 
+typedef _PersonalProjectCapacity = ({String plan, int? limit, int? count});
+
 class _LocalCloudStatusPresentation {
   const _LocalCloudStatusPresentation({
     required this.statusLabel,
@@ -496,6 +498,7 @@ class ProjectsScreenState extends State<ProjectsScreen> {
   Timer? _projectChangeRefreshTimer;
   bool _projectChangeRefreshPending = false;
   final Map<String, _LibrarySyncPause> _librarySyncPauses = {};
+  _PersonalProjectCapacity? _personalProjectLimitPause;
   final Map<String, String> _librarySyncErrors = {};
   static List<BundledDemoProjectAsset>? _cachedBundledDemoProjects;
   List<ProjectMeta> _projects = [];
@@ -588,7 +591,7 @@ class ProjectsScreenState extends State<ProjectsScreen> {
   final _editRequestAttempts = <String,CloudEditRequestAttempt>{};
 
   Future<void> _requestSharedEdit(CloudProjectAccessItem cloud) async {
-    if (!mounted || !_cloudProjectService.editorEntryEnabled) return;
+    if (!mounted || cloud.isWorkspaceProject || !_cloudProjectService.editorEntryEnabled) return;
     final auth=context.read<AuthService>();
     final generation=auth.sessionGeneration;
     final attempt=_editRequestAttempts.putIfAbsent(cloud.groupId,()=>CloudEditRequestAttempt());
@@ -671,6 +674,7 @@ class ProjectsScreenState extends State<ProjectsScreen> {
     _librarySyncCooldown?.cancel();
     _librarySyncCooldown = null;
     _librarySyncPauses.clear();
+    _personalProjectLimitPause = null;
     _projectChangeRefreshTimer?.cancel();
     _projectChangeRefreshPending = false;
     _settlingCloudProjectSyncs.clear();
@@ -843,8 +847,7 @@ class ProjectsScreenState extends State<ProjectsScreen> {
       _cloudProjectService.ownerUploadsEnabled && _signedInUserId.isNotEmpty &&
       !SharedCloudCachePaths.isManaged(project.dir) && !projectIsFrozenMix(project) &&
       project.bundledDemoAssetPath==null && (project.cloudProjectId ?? '').isEmpty &&
-      (project.cloudAccountId ?? '').isEmpty && (project.cloudGroupId ?? '').isEmpty &&
-      (project.cloudWorkspaceId ?? '').isEmpty && (project.cloudOrganizationId ?? '').isEmpty;
+      (project.cloudAccountId ?? '').isEmpty && (project.cloudGroupId ?? '').isEmpty;
 
   Future<void> _shareDeviceOriginal(ProjectMeta project) async {
     if (!_canPrepareDeviceOriginal(project)) return;
@@ -917,7 +920,7 @@ class ProjectsScreenState extends State<ProjectsScreen> {
       });
       _scheduleCloudGroupSearch();
       if(_cloudProjectService.editorEntryEnabled){
-        await Future.wait(page.projects.where((p)=>p.discoveryRole=='viewer').map((cloud)async {
+        await Future.wait(page.projects.where((p)=>p.discoveryRole=='viewer' && !p.isWorkspaceProject).map((cloud)async {
           final requestOperation=CloudDownloadOperation(auth);
           unawaited(operation.aborted.then((_)=>requestOperation.cancel()));
           try {
@@ -951,8 +954,7 @@ class ProjectsScreenState extends State<ProjectsScreen> {
 
   bool _canPrepareOwnerCloud(CloudProjectAccessItem project) =>
       _sharingEntryEnabled && _cloudProjectService.ownerUploadsEnabled &&
-      project.ownerUserId == _signedInUserId && project.workspaceId.isEmpty &&
-      project.organizationId.isEmpty && project.status == 'active' &&
+      (project.isWorkspaceProject ? project.canManageAccess : project.ownerUserId == _signedInUserId) && project.status == 'active' &&
       project.isBundleStorage && (!project.isGrouped || {'original', 'frozen'}.contains(project.memberKind));
 
   Future<void> _shareOwnerProject(CloudProjectAccessItem project) async {
@@ -961,6 +963,23 @@ class ProjectsScreenState extends State<ProjectsScreen> {
     final generation = auth.sessionGeneration;
     final account = auth.signedInUser?.userId;
     bool current() => mounted && auth.sessionGeneration == generation && auth.signedInUser?.userId == account;
+    if (project.isWorkspaceProject && project.ownerUserId != account) {
+      if (!project.canManageAccess) return;
+      final preparationId = const Uuid().v4();
+      await showDialog<Object>(context: context, barrierDismissible: false,
+        barrierColor: Colors.black.withValues(alpha: 0.62),
+        builder: (_) => CloudProjectShareEntry(
+          auth: auth, initialProject: project.isGrouped ? project : null,
+          isEnabled: () => current() && _sharingEntryEnabled,
+          resolve: (operation) => project.isGrouped
+            ? _cloudProjectService.resolveInvitation(operation: operation, groupId: project.groupId, projectId: project.projectId)
+            : _cloudProjectService.prepareWorkspaceSharing(operation: operation, project: project, operationId: preparationId),
+          prepare: (_) => throw StateError('Workspace preparation must return an authoritative project.'),
+          share: _ownerSharePanel,
+        ));
+      if (current()) unawaited(_refresh(includeCloud: true));
+      return;
+    }
     final candidate = _localProjectForCloud(project);
     final local = candidate?.cloudProjectId == project.projectId && (!projectIsFrozenMix(candidate!) || project.memberKind == 'frozen' && candidate.cloudGroupId == project.groupId) ? candidate : null;
     if (!project.isGrouped && !_canPrepareOwnerCloud(project)) return;
@@ -990,6 +1009,7 @@ class ProjectsScreenState extends State<ProjectsScreen> {
         prepare: (onPrepared) => CloudProjectPreparationPanel(
           auth: auth, service: _cloudProjectService, projectId: project.projectId,
           directory: local!.dir, title: project.name, startImmediately: true,
+          workspaceProject: project.isWorkspaceProject && project.ownerUserId != account ? project : null,
           onPrepared: (accepted) { published = true; onPrepared(accepted); }),
         share: _ownerSharePanel,
       ));
@@ -1882,6 +1902,40 @@ class ProjectsScreenState extends State<ProjectsScreen> {
       if (!mounted) return;
       cloudOperation?.check();
       sharedAccess = record.context(auth);
+    } else {
+      final source = await ProjectManager.readProjectJson(dir);
+      final workspace = (source['cloudWorkspaceId'] ?? '').toString();
+      final group = (source['cloudGroupId'] ?? '').toString();
+      final project = (source['cloudProjectId'] ?? '').toString();
+      if (workspace.isNotEmpty && group.isNotEmpty && project.isNotEmpty) {
+        final operation = cloudOperation ?? CloudDownloadOperation(openingAuth);
+        try {
+          final descriptor = await _cloudProjectService.resolveInvitation(
+            operation: operation, groupId: group, projectId: project);
+          final verified = await _cloudProjectService.authorizeDownload(
+            project: descriptor, operation: operation);
+          operation.check();
+          if (verified.effectiveOwnerId != operation.accountId) {
+            throw const ProjectAccessDenied('Open this shared workspace project from its current cloud entry.');
+          }
+          sharedAccess = DawProjectAccessContext.fromAuthorization(
+            auth: openingAuth,
+            authorization: {
+              'owner_user_id': verified.effectiveOwnerId, 'role': verified.role,
+              'group_id': verified.groupId, 'project_id': verified.projectId,
+              'member_kind': verified.memberKind,
+              // Current authority never replaces a retained local working base.
+              'revision': source['cloudDocumentRevision'],
+              'workspace_id': verified.workspaceId, 'organization_id': verified.organizationId,
+              'workspace_can_write': verified.workspaceCanWrite,
+            },
+            ownerDisplayName: descriptor.ownerProfile.label,
+            cacheDirectory: dir, localProjectId: source['projectId'] as String?,
+          );
+        } finally {
+          if (cloudOperation == null) operation.dispose();
+        }
+      }
     }
     if (!mounted) return;
     showLoadingDialog(
@@ -4148,10 +4202,14 @@ class ProjectsScreenState extends State<ProjectsScreen> {
             const Icon(Icons.delete_outline_rounded, color: Colors.white, size: 22),
             const SizedBox(width: 12),
             Expanded(child: Text(L10n.translate(dialogContext,
-              member == null ? 'Delete whole song?' : 'Delete this mix?'))),
+              member == null ? 'Delete project?' : 'Delete this mix?'))),
           ]),
-          content: Text(L10n.translate(dialogContext,
-            'Delete ${member?.name ?? group.name} from your library and cloud across devices?')),
+          content: Text([
+            L10n.translate(dialogContext,
+              'Delete ${member?.name ?? group.name} from your library and cloud across devices?'),
+            if (member == null && group.publishedMemberCount > 1)
+              L10n.translate(dialogContext, 'This includes all Frozen mixes in this project.'),
+          ].join('\n\n')),
           actions: [
             AccountGlassAction(onPressed: () => Navigator.of(dialogContext).pop(false), child: Text(L10n.translate(dialogContext, 'Cancel'))),
             AccountGlassAction(danger: true,
@@ -4256,8 +4314,8 @@ class ProjectsScreenState extends State<ProjectsScreen> {
                 child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))),
               if (owner) _buildProjectOptionsMenu(
                 key: ValueKey('cloud_group_menu_${group.groupId}'),
-                actionKeys: {'Delete whole song': ValueKey('cloud_delete_group_${group.groupId}')},
-                destructiveLabels: const {'Delete whole song'},
+                actionKeys: {'Delete Project': ValueKey('cloud_delete_group_${group.groupId}')},
+                destructiveLabels: const {'Delete Project'},
                 actions: [
                   if (_cloudProjectService.canRenameProject(group.defaultProject, _signedInUserId))
                     (Icons.drive_file_rename_outline_rounded, 'Rename', () => _renameProject(null, cloud: group.defaultProject)),
@@ -4265,7 +4323,7 @@ class ProjectsScreenState extends State<ProjectsScreen> {
                   (Icons.people_outline, 'Share project', () => _shareOwnerProject(group.defaultProject)),
                   if (local != null && !SharedCloudCachePaths.isManaged(local.dir))
                     ..._projectFileActions(local),
-                  if (!deletingGroup) (Icons.delete_outline_rounded, 'Delete whole song', () => _deleteSharedCloud(group)),
+                  if (!deletingGroup) (Icons.delete_outline_rounded, 'Delete Project', () => _deleteSharedCloud(group)),
                 ],
               ),
               IconButton(key: ValueKey('cloud_group_expand_${group.groupId}'),
@@ -4444,12 +4502,12 @@ class ProjectsScreenState extends State<ProjectsScreen> {
                       ? ValueKey('cloud_group_menu_${group.groupId}')
                       : ValueKey('shared_project_menu_${cloud.projectId}'),
                   actionKeys: {
-                    if (singleOwnerGroup) 'Delete whole song': ValueKey('cloud_delete_group_${group.groupId}'),
+                    if (singleOwnerGroup) 'Delete Project': ValueKey('cloud_delete_group_${group.groupId}'),
                     'Delete this mix': ValueKey(
                       'cloud_delete_member_${cloud.projectId}',
                     ),
                   },
-                  destructiveLabels: const {'Delete this mix', 'Delete whole song'},
+                  destructiveLabels: const {'Delete this mix', 'Delete Project'},
                   actions: [
                     if (_cloudProjectService.canRenameProject(cloud, _signedInUserId))
                       (Icons.drive_file_rename_outline_rounded, 'Rename', () => _renameProject(null, cloud: cloud)),
@@ -4460,7 +4518,7 @@ class ProjectsScreenState extends State<ProjectsScreen> {
                       () => _openCloudProject(cloud),
                     ),
                     if (cloud.ownerUserId != _signedInUserId &&
-                        !editor &&
+                        !cloud.isWorkspaceProject && !editor &&
                         _cloudProjectService.editorEntryEnabled)
                       (
                         Icons.person_add_alt_1_outlined,
@@ -4507,7 +4565,7 @@ class ProjectsScreenState extends State<ProjectsScreen> {
                         ))
                       (
                         Icons.delete_outline_rounded,
-                        singleOwnerGroup ? 'Delete whole song' : 'Delete this mix',
+                        singleOwnerGroup ? 'Delete Project' : 'Delete this mix',
                         () => _deleteSharedCloud(group, member: singleOwnerGroup ? null : cloud),
                       ),
                   ],
@@ -5746,6 +5804,9 @@ class ProjectsScreenState extends State<ProjectsScreen> {
         destructiveLabels: const {'Remove from Device'},
         actions: [
           (Icons.info_outline_rounded, 'Project Info', () => _showLocalProjectDetails(project)),
+          if ((cloudProject ?? _cloudProjectForLocal(project)) case final shared?)
+            if (_cloudProjectService.canManageProjectAccess(shared, _signedInUserId))
+              (Icons.person_add_alt_1_rounded, 'Share project', () => _shareOwnerProject(shared)),
           (Icons.restore_rounded, 'Recover device draft', () => _recoverDeviceDraft(project)),
           (
             Icons.content_copy_rounded,
@@ -6448,9 +6509,49 @@ class ProjectsScreenState extends State<ProjectsScreen> {
     );
   }
 
+  _PersonalProjectCapacity _personalProjectCapacity() {
+    CloudProjectStorageLocation? personal;
+    for (final location in _cloudStorage?.locations ?? const <CloudProjectStorageLocation>[]) {
+      if (location.workspaceId.isEmpty && location.storageScope == 'personal') {
+        personal = location;
+        break;
+      }
+    }
+    return (
+      plan: personal?.planCode ?? context.read<EntitlementService>().currentPlanCode,
+      limit: personal == null ? _cloudStorage?.projectLimit : personal.projectLimit,
+      count: personal == null ? _cloudStorage?.projectCount : personal.projectCount,
+    );
+  }
+
+  bool get _newPersonalProjectLimitReached {
+    final current = _personalProjectCapacity();
+    if (current.limit != null && current.count != null && current.count! >= current.limit!) return true;
+    final paused = _personalProjectLimitPause;
+    if (paused == null) return false;
+    // An unavailable snapshot cannot undo a confirmed server rejection.
+    if (current.count == null) return true;
+    return !(current.plan != paused.plan || paused.count == null ||
+        current.count! < paused.count! ||
+        (paused.limit != null && (current.limit == null || current.limit! > paused.limit!)));
+  }
+
+  bool _isCloudProjectLimitError(Object error) {
+    if (error is CloudSharingException) return error.code == 'PROJECT_QUOTA_EXCEEDED';
+    if (error is! CloudProjectApiException || error.statusCode != 403) return false;
+    final raw = error.toString().toLowerCase();
+    return raw.contains('project_quota_exceeded') || raw.contains('cloud project limit') ||
+        raw.contains('personal project limit');
+  }
+
   bool _librarySyncCanResume(ProjectMeta project) {
     final paused = _librarySyncPauses[project.dir.path];
     if (paused == null) return true;
+    if (_isCloudProjectLimitError(paused.error) &&
+        (project.cloudProjectId ?? '').isEmpty &&
+        _workspaceIdForLocalCloudProject(project).isEmpty) {
+      return !_newPersonalProjectLimitReached;
+    }
     final current = _librarySyncEnvironment(project, paused.error);
     bool improved(int? before, int? after) =>
         before != null && (after == null || after > before);
@@ -6467,15 +6568,30 @@ class ProjectsScreenState extends State<ProjectsScreen> {
         _localCloudSyncInFlight(project, _cloudProjectForLocal(project))) return;
     final generation = auth.sessionGeneration;
     _librarySyncPauses.remove(project.dir.path);
+    var personalCreation = false;
     try {
       await syncLibraryProject(auth: auth, service: _cloudProjectService,
-          local: project, cloud: _cloudProjectForLocal(project));
+          local: project, cloud: _cloudProjectForLocal(project),
+          beforePersonalCreation: () {
+            if (!mounted) return;
+            personalCreation = true;
+            if (_newPersonalProjectLimitReached) {
+              throw const CloudSharingException('PROJECT_QUOTA_EXCEEDED',
+                  'Cloud project limit reached for your current plan.');
+            }
+            _personalProjectLimitPause = null;
+          });
       if (mounted && auth.sessionGeneration == generation) {
         setState(() => _librarySyncErrors.remove(project.dir.path));
       }
     } catch (error) {
       if (!mounted || auth.sessionGeneration != generation) return;
-      if (!cloudSaveInterruptedByLocalChanges(error)) {
+      if (personalCreation && error is CloudProjectApiException && _isCloudProjectLimitError(error)) {
+        _personalProjectLimitPause = _personalProjectCapacity();
+      }
+      final skippedForProjectLimit = personalCreation && error is CloudSharingException &&
+          error.code == 'PROJECT_QUOTA_EXCEEDED';
+      if (!cloudSaveInterruptedByLocalChanges(error) && !skippedForProjectLimit) {
         final workspaceId = _workspaceIdForLocalCloudProject(project,
             cloud: _cloudProjectForLocal(project));
         debugPrint('Library cloud save failed: $error '

@@ -65,7 +65,10 @@ class CloudProjectDirectAccess:
 
     def _active(self, caller, group_id, *, owner=True):
         group = self.repository.get_cloud_project_group(group_id)
-        self.sharing._require_owner(group.get("owner_user_id") if not owner else caller, group_id, group)
+        if group.get("workspace_id") and not owner:
+            self.sharing._workspace_checks(caller, group, require_manager=False)
+        else:
+            self.sharing._require_owner(group.get("owner_user_id") if not owner else caller, group_id, group)
         if group.get("status") != "active":
             raise SharingError(409, "GROUP_NOT_READY", "This project is not ready for access requests.")
         return group
@@ -90,7 +93,7 @@ class CloudProjectDirectAccess:
             and source.get("entity_type") == "cloud_project" and source.get("project_id") == default_project_id(group)
             and source.get("group_id") == group.get("group_id") and source.get("user_id") == group.get("owner_user_id")
             and source.get("status") == "active" and source.get("member_kind") in {"original", "frozen"}
-            and not source.get("workspace_id") and not source.get("organization_id"))
+            and all(source.get(key, "") == group.get(key, "") for key in ("workspace_id", "organization_id")))
 
     def _target(self, user, *, eligible=False):
         account = self.accounts.get_auth_account(user, consistent_read=True) or {}
@@ -173,9 +176,9 @@ class CloudProjectDirectAccess:
             updated["resolved_by_operation"] = operation
         return [self._put(updated, record, REQUEST_FIELDS)]
 
-    def _transition(self, group, grant, role, operation, *, close_request=True, user_id=None):
+    def _transition(self, group, grant, role, operation, *, close_request=True, user_id=None, actor=None):
         changed = {**grant, "role": role, "access_change_id": operation, "updated_at": _now(),
-            "updated_by_user_id": group["owner_user_id"]}
+            "updated_by_user_id": actor or group["owner_user_id"]}
         def update(record, fields, changes):
             condition = snapshot_condition(record, fields)
             assignments = []
@@ -216,7 +219,7 @@ class CloudProjectDirectAccess:
         inputs, action = record.get('inputs'), record.get('action')
         valid = isinstance(inputs, dict) and action in {'change_role', 'request_edit', 'request_access', 'decide_request'}
         if valid and action == 'change_role':
-            valid = (result.get('access_change_id') == key and result.get('owner_user_id') == caller
+            valid = (result.get('access_change_id') == key and result.get('owner_user_id') == record.get('owner_user_id')
                 and result.get('recipient_user_id') == inputs.get('recipient_user_id') and result.get('role') == inputs.get('role')
                 and result.get('previous_role') in ('viewer', 'editor') and result.get('outcome') in ('changed', 'already_has_role'))
         elif valid:
@@ -257,7 +260,10 @@ class CloudProjectDirectAccess:
             # Owner request emails condition the same account/profile as caller auth.
             combined = []
             seen = set()
-            for entry in [*auth, *actions, self._put(record)]:
+            for entry in [*auth, *actions, *self.sharing._workspace_checks(caller, group,
+                    inputs.get("recipient_user_id") or (result.get("request") or {}).get("requester", {}).get("user_id"),
+                    eligible=action == "change_role" or action == "decide_request" and inputs.get("decision") == "approve",
+                    require_manager=action in {"change_role", "decide_request"}), self._put(record)]:
                 op = next(iter(entry.values()))
                 identity = (op["TableName"], json.dumps(op.get("Key") or {"entity_id": op["Item"]["entity_id"]}, sort_keys=True))
                 if identity in seen:
@@ -288,7 +294,7 @@ class CloudProjectDirectAccess:
         payload = {**payload, "recipient_user_id": user}
         def build(key):
             group = self._active(caller, group_id)
-            if user == caller:
+            if user == group["owner_user_id"]:
                 raise SharingError(400, "OWNER_GRANT_FIXED", "Owner access cannot be changed.")
             grant = self.repository.get_cloud_project_group_grant(group_id, user)
             self.sharing._grant(group_id, user, grant)
@@ -306,11 +312,11 @@ class CloudProjectDirectAccess:
                     actions.extend([*publication_checks,
                         self._check(self.accounts._auth_accounts, {"user_id": user}, account, ACCOUNT_FIELDS),
                         self._check(self.accounts._users, {"user_id": user}, profile, PROFILE_FIELDS)])
-                changed, transitions = self._transition(group, grant, payload["role"], key)
+                changed, transitions = self._transition(group, grant, payload["role"], key, actor=caller)
                 mail, events = self._event(key, group, user, "project_access_changed", role=payload["role"])
                 actions.extend([*transitions, *events])
             return group, actions, {"access_change_id": key, "recipient_user_id": user,
-                "owner_user_id": caller, "previous_role": grant["role"], "role": changed["role"],
+                "owner_user_id": group["owner_user_id"], "previous_role": grant["role"], "role": changed["role"],
                 "grant_version": self.sharing.grant_version(changed),
                 "outcome": "already_has_role" if changed is grant else "changed", "email_event": mail}
         return self._execute(caller, session, group_id, payload, "change_role", build)
@@ -337,6 +343,8 @@ class CloudProjectDirectAccess:
         def build(key):
             nonlocal rate_checked
             group = self._active(caller, group_id, owner=False)
+            if group.get("workspace_id"):
+                raise SharingError(409, "UNSUPPORTED_PROJECT", "Ask a workspace administrator to change project access.")
             source, publication_checks = self._source(group)
             grant_id = self.repository._cloud_project_grant_entity_id(group_id, caller)
             grant = self.repository.get_cloud_project_group_grant(group_id, caller)
@@ -411,7 +419,7 @@ class CloudProjectDirectAccess:
         def build(key):
             group = self._active(caller, group_id)
             request = self._request(self._read(request_id))
-            if (not request or request["group_id"] != group_id or request["owner_user_id"] != caller
+            if (not request or request["group_id"] != group_id or request["owner_user_id"] != group["owner_user_id"]
                     or request["status"] != "pending" or self.request_version(request) != payload["expected_request_version"]):
                 raise SharingError(409, "REQUEST_CHANGED", "This request changed. Refresh and confirm again.")
             user = request["user_id"]
@@ -433,7 +441,7 @@ class CloudProjectDirectAccess:
                     self._check(self.accounts._users, {"user_id": user}, profile, PROFILE_FIELDS)])
                 source, publication_checks = self._source(group)
                 actions.extend(publication_checks)
-                changed, transitions = self._transition(group, grant, role, key, close_request=False, user_id=user)
+                changed, transitions = self._transition(group, grant, role, key, close_request=False, user_id=user, actor=caller)
                 actions.extend(transitions)
             else:
                 changed = grant

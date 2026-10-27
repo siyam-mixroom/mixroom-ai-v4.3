@@ -11,7 +11,7 @@ from botocore.exceptions import ClientError
 
 from .app_auth_tokens import AppAuthTokenError, mint_token, verify_token
 from .cloud_object_storage import object_client_matches_location
-from .cloud_project_permissions import resolve_cloud_project_group_access, valid_editor_grant
+from .cloud_project_permissions import resolve_cloud_project_group_access, valid_editor_grant, same_project_scope, workspace_project_access
 from .cloud_project_upload_sessions import CloudProjectUploadSessions, MAX_COPY_BYTES, _storage_location
 
 AUDIENCE = "mixroom-cloud-project-download"
@@ -136,7 +136,7 @@ class CloudProjectDownloads:
                     raise DownloadError(404, "GROUP_NOT_FOUND", "This cloud project was deleted.")
                 if "family_version" in group:
                     from .cloud_project_family import family_counters
-                    from .cloud_upload_errors import UploadError
+                    from .cloud_upload_errors import UploadError, UploadDenied, UploadMissing
                     try:
                         family_counters(group)
                     except (UploadError, ValueError) as exc:
@@ -146,13 +146,13 @@ class CloudProjectDownloads:
                         or group.get("group_id") != group_id
                         or (project.get("member_kind") == "original" and group.get("original_project_id") != project_id)
                         or (project.get("member_kind") == "frozen" and group.get("family_version") != 1)
-                        or group.get("workspace_id") or group.get("organization_id")
+                        or not same_project_scope(group, project)
                         or project.get("entity_id") != self.repository._entity_id("cloud_project", project_id)
                         or project.get("entity_type") != "cloud_project" or project.get("project_id") != project_id
                         or project.get("status") != "active" or project.get("group_id") != group_id
                         or project.get("user_id") != group.get("owner_user_id")
                         or project.get("storage_mode") not in {"s3_mixroom", "blob_mixroom"}
-                        or project.get("workspace_id") or project.get("organization_id")):
+                        ):
                     raise DownloadError(404, "PROJECT_NOT_FOUND", "Cloud project is unavailable.")
                 from .cloud_project_permissions import valid_direct_grant
                 if caller != group.get("owner_user_id") and grant and not valid_direct_grant(grant, group_id, caller):
@@ -160,6 +160,14 @@ class CloudProjectDownloads:
                         "ACCESS_STATE_INVALID" if reference or share_token is not None else "ACCESS_DENIED",
                         "Project access metadata is invalid.")
                 access = resolve_cloud_project_group_access(caller, group, grant)
+                if project.get("workspace_id"):
+                    from .cloud_upload_errors import UploadError, UploadDenied, UploadMissing
+                    try:
+                        access = workspace_project_access(self.repository, caller, project, group, grant)
+                    except (UploadError, UploadDenied, UploadMissing) as exc:
+                        raise DownloadError(exc.status, exc.code, str(exc)) from exc
+                    if share_token is not None or reference is not None:
+                        raise DownloadError(403, "ACCESS_DENIED", "Workspace projects require member access.")
                 link_valid = bool(reference and matches(group, link_record, reference))
                 if not access["can_read"] and link_valid and group.get("general_access") == "anyone":
                     from . import config
@@ -216,16 +224,18 @@ class CloudProjectDownloads:
             source_id = receipt.get("source_project_id") if member_creation else project["project_id"]
             valid_uploader = (isinstance(uploader, str) and uploader and isinstance(operation, str) and operation
                 and CloudProjectUploadSessions._session_id(uploader, operation) == receipt_id
-                and valid_editor_grant(receipt.get("grant_snapshot"), group["group_id"], uploader)
+                and (valid_editor_grant(receipt.get("grant_snapshot"), group["group_id"], uploader)
+                     or project.get("workspace_id") and CloudProjectUploadSessions._workspace_receipt_editor(receipt))
                 and isinstance(source_snapshot, dict) and isinstance(group_snapshot, dict)
                 and source_snapshot.get("user_id") == owner
                 and source_snapshot.get("entity_id") == "cloud_project#" + source_id
                 and source_snapshot.get("entity_type") == "cloud_project"
                 and source_snapshot.get("status") == "active"
                 and source_snapshot.get("project_id") == source_id
-                and source_snapshot.get("group_id") == group["group_id"]
-                and source_snapshot.get("member_kind") in {"original", "frozen"}
-                and not source_snapshot.get("workspace_id") and not source_snapshot.get("organization_id")
+                and (source_snapshot.get("group_id") == group["group_id"]
+                     or project.get("workspace_id") and not source_snapshot.get("group_id") and group_snapshot.get("status") == "preparing")
+                and source_snapshot.get("member_kind", "original") in {"original", "frozen"}
+                and same_project_scope(source_snapshot, group)
                 and (member_creation or source_snapshot.get("document_revision") == receipt.get("base_revision"))
                 and group_snapshot.get("owner_user_id") == owner
                 and group_snapshot.get("user_id") == owner
@@ -234,8 +244,8 @@ class CloudProjectDownloads:
                 and group_snapshot.get("group_id") == group["group_id"]
                 and isinstance(group_snapshot.get("original_project_id"), str)
                 and (project.get("member_kind") == "frozen" or group_snapshot.get("original_project_id") == project["project_id"])
-                and group_snapshot.get("status") == "active"
-                and not group_snapshot.get("workspace_id") and not group_snapshot.get("organization_id")
+                and group_snapshot.get("status") in ({"active", "preparing"} if project.get("workspace_id") else {"active"})
+                and same_project_scope(group_snapshot, group)
                 and result.get("updated_by_user_id") == uploader)
         invalid = (receipt.get("entity_id") != receipt_id or not _RECEIPT.fullmatch(receipt_id)
             or receipt.get("entity_type") != "cloud_project_upload" or receipt.get("status") != "completed"
@@ -251,7 +261,7 @@ class CloudProjectDownloads:
             or result.get("entity_id") != project["entity_id"] or result.get("entity_type") != "cloud_project"
             or result.get("status") != "active"
             or result.get("document_upload_session_id") != receipt_id
-            or result.get("workspace_id") or result.get("organization_id")
+            or not same_project_scope(result, project) or not same_project_scope(project, group) or not same_project_scope(result, group)
             or not final or final.group(1) != receipt_id.split("#")[1]
             or not isinstance(etag, str) or not re.fullmatch(r'"[^"\r\n]+"', etag)
             or result.get("document_bucket") != receipt.get("document_bucket")
@@ -281,6 +291,8 @@ class CloudProjectDownloads:
         result = receipt["result"]
         return {"group_id": group["group_id"], "project_id": receipt["project_id"],
             "owner_user_id": group["owner_user_id"], "role": access["role"],
+            **{key: result[key] for key in ("workspace_id", "organization_id") if key in result},
+            **({"can_manage_access": access["can_manage_access"], "workspace_can_write": access["can_write"]} if result.get("workspace_id") else {}),
             "member_kind": result["member_kind"],
             "revision": number(result["document_revision"]), "size_bytes": number(receipt["size_bytes"]),
             "content_md5": receipt["content_md5"], "etag": receipt["published_etag"]}

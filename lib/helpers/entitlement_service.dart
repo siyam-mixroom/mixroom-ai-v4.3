@@ -295,7 +295,7 @@ class EntitlementService extends ChangeNotifier {
       final locationsReady = _refreshCloudLocationEndpoints();
       final cloudProjectsFuture = _fetchAccountEndpoint(
         endpointKey: 'cloud_projects',
-        path: '/v1/cloud-projects/me',
+        path: '/v1/cloud-projects/me?include_workspace=true',
         parser: (json) => CloudProjectAccessSnapshot.fromJson(json),
       );
 

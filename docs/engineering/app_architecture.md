@@ -742,3 +742,8 @@ accessibility; their inner visual semantics remain excluded to avoid duplicate
 labels. Application storage, permissions, backend and other editor behavior
 retain the preceding release review's source baseline. Physical mobile
 acceptance remains separate.
+
+
+## Workspace sharing (PRO-214)
+
+PRO-214 extends the existing Share, publication, authenticated delivery and managed-cache paths to Studio/Education projects. Workspace authority comes from server project, organization, workspace and membership records. Access management remains separate from project ownership and music editing; no new sharing service or website route is introduced.

@@ -40,6 +40,31 @@ if owner_publication:
 else:
     fixture.setUp()
 fixture.fixture.clock = fixture_epoch
+if os.environ.get('OWNER_DOWNLOAD_WORKSPACE') == 'true':
+    # The same publication/delivery fixture exercises the real gateway with
+    # trusted scoped records. No production routing or storage bypass is added.
+    scope = {'workspace_id': 'classroom', 'organization_id': 'school'}
+    for record in fixture.table.scan(ConsistentRead=True)['Items']:
+        if record.get('entity_type') in {'cloud_project', 'cloud_project_group', 'cloud_project_upload'}:
+            record.update(scope)
+            for key in ('result', 'source_snapshot', 'group_snapshot'):
+                if isinstance(record.get(key), dict):
+                    record[key].update(scope)
+            fixture.table.put_item(Item=record)
+    for record in [
+        {'entity_id': 'workspace#classroom', 'entity_type': 'workspace', **scope,
+            'user_id': 'owner', 'status': 'active', 'visibility': 'organization', 'default_project_privacy': 'workspace'},
+        {'entity_id': 'organization#school', 'entity_type': 'organization', 'organization_id': 'school',
+            'status': 'active', 'plan_code': 'education', 'shared_workspace_enabled': True},
+        *({'entity_id': 'membership#school:' + user, 'entity_type': 'membership', 'organization_id': 'school',
+            'user_id': user, 'role': 'teacher' if user == 'owner' else 'student', 'status': 'active'}
+            for user in ('owner', 'recipient')),
+    ]:
+        fixture.table.put_item(Item=record)
+    for namespace in ('src.common', 'common'):
+        quota = importlib.import_module(namespace + '.cloud_project_workspace_quota')
+        quota.WorkspaceProjectQuota.entitlement = lambda *_: {
+            'capabilities': {'cloud_projects': True}, 'limits': {'cloud_projects': 'custom', 'storage_gb': 'custom'}}
 if device_only:
     if not owner_publication or not real_invitations:
         raise RuntimeError('Device-only fixtures require the production upload boundary and real invitations.')

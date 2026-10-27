@@ -107,16 +107,24 @@ def handler(event, context):
                     parse_json_body(event, max_bytes=4096), reset=len(parts) == 7)
             else:
                 raise SharingError(404, "NOT_FOUND", "Unknown sharing route.")
+        elif path.startswith("/v1/cloud-projects/") and path.endswith("/prepare-sharing") and len(path.split("/")) == 5 and method == "POST":
+            if not config.CLOUD_PROJECT_UPLOAD_SESSIONS_ENABLED:
+                raise SharingError(503, "PUBLICATION_DISABLED", "Cloud preparation is temporarily disabled.")
+            result = sharing.prepare_workspace(claims["sub"], claims["sid"], identifier(unquote(path.split("/")[3])),
+                parse_json_body(event, max_bytes=4096))
         elif path == "/v1/cloud-projects/groups/me" and method == "GET":
             query = event.get("queryStringParameters") or {}
             include_editor = _shared_editor_opt_in(event, query)
             include_members = _query_flag(event, query, "include_members")
+            include_workspace = _query_flag(event, query, "include_workspace")
             if query.get("view") == "owned":
                 result = sharing.families().owned(claims["sub"], limit=query.get("limit", 25),
-                    cursor=query.get("cursor"), include_members=include_members)
+                    cursor=query.get("cursor"), include_members=include_members,
+                    **({"include_workspace": True} if include_workspace else {}))
             elif query.get("view") == "shared":
                 result = sharing.shared(claims["sub"], limit=query.get("limit", 25), cursor=query.get("cursor"),
-                    include_editor=include_editor, include_members=include_members)
+                    include_editor=include_editor, include_members=include_members,
+                    **({"include_workspace": True} if include_workspace else {}))
             else:
                 raise SharingError(400, "INVALID_REQUEST", "Use view=shared or owned.")
         elif path.startswith("/v1/cloud-projects/groups/") and len(path.split("/")) in {5, 6} and method == "GET" and (len(path.split("/")) == 5 or path.endswith("/members")):

@@ -132,6 +132,7 @@ class _CloudProjectSharePanelState extends State<CloudProjectSharePanel> {
   }
 
   Future<void> _reviewRequests() async {
+    if (widget.project.isWorkspaceProject) return;
     if (!_currentSession || !_destinationReady || _removing || !_peopleReady) return;
     await showDialog<void>(
       context: context,
@@ -274,8 +275,7 @@ class _CloudProjectSharePanelState extends State<CloudProjectSharePanel> {
         operation: operation,
       );
       _check(operation);
-      if (access.role != 'owner' ||
-          access.effectiveOwnerId != _account ||
+      if (!(widget.project.isWorkspaceProject ? access.canManageAccess : access.role == 'owner' && access.effectiveOwnerId == _account) ||
           access.groupId != widget.project.groupId ||
           access.projectId != widget.project.projectId) {
         throw const CloudSharingException(
@@ -645,7 +645,7 @@ class _CloudProjectSharePanelState extends State<CloudProjectSharePanel> {
             ),
           ],
         ),
-        AccountGlassAction(
+        if (!widget.project.isWorkspaceProject) AccountGlassAction(
           key: const Key('cloud_review_requests'),
           onPressed: _destinationReady && _peopleReady && !_removing && !_peopleLoading
               ? _reviewRequests
@@ -745,7 +745,9 @@ class _CloudProjectSharePanelState extends State<CloudProjectSharePanel> {
                 Text(
                   L10n.translate(
                     context,
-                    "This removes direct access. Anyone with an enabled View link may still view. Previously downloaded content may remain available.",
+                    widget.project.isWorkspaceProject
+                        ? "Previously downloaded content may remain available."
+                        : "This removes direct access. Anyone with an enabled View link may still view. Previously downloaded content may remain available.",
                   ),
                   style: TextStyle(color: Colors.white70, fontSize: 12),
                 ),
@@ -1279,7 +1281,7 @@ class _CloudProjectSharePanelState extends State<CloudProjectSharePanel> {
                 style: const TextStyle(fontFamily: 'Pretendard', color: Colors.white70, fontSize: 13, height: 1.4),
               ),
             ],
-            if (widget.service.invitationEntryEnabled)
+            if (widget.service.invitationEntryEnabled && !widget.project.isWorkspaceProject)
               CloudProjectLinkControls(
                 auth: widget.auth,
                 service: widget.service,

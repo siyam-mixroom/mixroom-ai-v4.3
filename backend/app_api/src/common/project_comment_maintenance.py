@@ -70,16 +70,27 @@ class ProjectCommentMaintenance:
         project = parent("cloud_project", project_id, id_field="project_id")
         if set(binding) == {"workspace_id", "organization_id"}:
             workspace_id, organization_id = binding["workspace_id"], binding["organization_id"]
-            if head.get("source_group_id") or project and (project.get("group_id")
-                    or project.get("workspace_id") != workspace_id
+            if project and (project.get("workspace_id") != workspace_id
                     or project.get("organization_id") not in (None, "", organization_id)):
                 raise ValueError("Discussion workspace binding changed; retain it.")
             workspace = parent("workspace", workspace_id)
             if workspace and workspace.get("organization_id") != organization_id:
                 raise ValueError("Discussion organization binding changed; retain it.")
             organization = parent("organization", organization_id)
+            stored_group = head.get("source_group_id") or ""
+            current_group = project.get("group_id") or ""
+            if stored_group and current_group and stored_group != current_group:
+                raise ValueError("Discussion family binding changed; retain it.")
+            group = parent("cloud_project_group", stored_group or current_group or project_id, id_field="group_id")
+            if group and (group.get("original_project_id") != project_id
+                    or group.get("workspace_id") != workspace_id or group.get("organization_id") != organization_id
+                    or not group.get("owner_user_id") or group.get("user_id") != group.get("owner_user_id")
+                    or project and project.get("user_id") != group.get("owner_user_id")):
+                raise ValueError("Discussion workspace family changed; retain it.")
+            family_bound = stored_group or current_group or group and (
+                group.get("status") != "preparing" or group.get("family_version") == 1)
             # The uploading author's account does not own a team's discussion.
-            gone = any(self._gone(row) for row in (project, workspace, organization))
+            gone = any(self._gone(row) for row in (group if family_bound else project, workspace, organization))
         elif set(binding) == {"owner_user_id"}:
             owner = identifier(binding["owner_user_id"], "cleanup owner")
             if project and (project.get("user_id") != owner or project.get("workspace_id") or project.get("organization_id")):

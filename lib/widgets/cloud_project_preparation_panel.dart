@@ -11,6 +11,7 @@ import 'package:mixroom/helpers/cloud_project_service.dart';
 import 'package:mixroom/helpers/owner_cloud_publication.dart';
 import 'package:mixroom/helpers/cloud_project_family_preparation.dart';
 import 'package:mixroom/models/cloud_project_sharing_models.dart';
+import 'package:mixroom/models/entitlement_models.dart';
 import 'package:mixroom/widgets/app_shell_figma.dart';
 
 class CloudProjectPreparationPanel extends StatefulWidget {
@@ -29,7 +30,9 @@ class CloudProjectPreparationPanel extends StatefulWidget {
     this.onPrepared,
     this.startImmediately = false,
     this.prepareAudio,
+    this.workspaceProject,
   });
+  final CloudProjectAccessItem? workspaceProject;
   final AuthService auth;
   final CloudProjectService service;
   final String projectId, title;
@@ -113,6 +116,7 @@ class _PreparationState extends State<CloudProjectPreparationPanel> {
       final result = !widget.prepared
           ? await CloudProjectFamilyPreparation(widget.service).prepare(
               auth: widget.auth,
+              workspaceProject: widget.workspaceProject,
               original: widget.directory,
               cloudProjectId: widget.projectId,
               operation: operation,
@@ -124,6 +128,7 @@ class _PreparationState extends State<CloudProjectPreparationPanel> {
             )
           : await OwnerCloudPublication(widget.service).publish(
               auth: widget.auth,
+              workspaceProject: widget.workspaceProject,
               directory: widget.directory,
               cloudProjectId: widget.projectId,
               createOriginal: widget.createOriginal,

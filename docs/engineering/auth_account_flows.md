@@ -241,3 +241,8 @@ Cloud author profiles are ephemeral presentation attached to authenticated comme
 reads. Historical imported references never trigger profile lookup, signed photo
 URLs never become portable author snapshots, and displayed access labels grant no
 capabilities. See the [completion evidence](evidence/pro11_translation_profiles_ingestion_20261017/README.md).
+
+
+## Workspace sharing (PRO-214)
+
+PRO-214 workspace grants require current active, unexpired membership and intersect organization/workspace lifecycle. Owners and authorized administrators manage access; ordinary membership does not grant that authority. Explicit View/revoked grants cap ordinary workspace access, including legacy routes. Existing organization locked/suspended read-only retention remains. Workspace public links and external recipients are unsupported.

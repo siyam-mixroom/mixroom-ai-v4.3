@@ -96,6 +96,36 @@ void main() {
     cloud: service.cloud,
   );
 
+  test('new Personal capacity rejection precedes asset copying and bundling', () async {
+    final directory = await ProjectManager.createNewProjectDir(name: 'New Personal');
+    await File('${directory.path}/audio/take.flac').writeAsBytes([1, 2, 3, 4]);
+    final meta = (await ProjectManager.listProjects()).singleWhere((p) => p.dir.path == directory.path);
+    final before = await File('${directory.path}/project.json').readAsString();
+    var checked = false;
+    await expectLater(syncLibraryProject(auth: auth, service: service, local: meta,
+      beforePersonalCreation: () {
+        checked = true;
+        throw const CloudSharingException('PROJECT_QUOTA_EXCEEDED', 'Full');
+      }), throwsA(isA<CloudSharingException>()));
+    expect(checked, isTrue);
+    expect(service.uploads, 0);
+    expect(await File('${directory.path}/project.json').readAsString(), before);
+    expect(root.listSync().where((f) => f.path.contains('cloud-save-')), isEmpty);
+    expect(await Directory('${directory.path}/.cloud-audio-cache').exists(), isFalse);
+  });
+
+  test('a stale unlinked listing cannot block an existing Personal autosave', () async {
+    final saved = await ProjectManager.readProjectJson(project);
+    final unlinked = Map<String, dynamic>.from(saved)..remove('cloudProjectId');
+    await ProjectManager.writeProjectJson(project, unlinked);
+    final stale = await local();
+    await ProjectManager.writeProjectJson(project, saved);
+    await File('${project.path}/audio/take.flac').writeAsBytes([5, 6, 7, 8]);
+    await syncLibraryProject(auth: auth, service: service, local: stale, cloud: service.cloud,
+      beforePersonalCreation: () => fail('Existing autosaves must bypass creation capacity'));
+    expect(service.uploads, 1);
+  });
+
   test('workspace member saves use the project destination, regardless of remembered location', () async {
     await CloudSyncPreferences.saveDefaultWorkspaceId('other-workspace');
     service.workspace = 'studio';
@@ -185,7 +215,8 @@ void main() {
     final local = (await ProjectManager.listProjects()).singleWhere(
       (item) => item.dir.path == dir.path,
     );
-    await syncLibraryProject(auth: auth, service: service, local: local);
+    await syncLibraryProject(auth: auth, service: service, local: local,
+      beforePersonalCreation: () => fail('Workspace creation must bypass Personal capacity'));
     expect(service.uploadWorkspace, 'studio');
     expect(service.uploadOrganization, 'org-studio');
   });

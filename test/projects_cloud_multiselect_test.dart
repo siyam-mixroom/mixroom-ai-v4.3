@@ -433,6 +433,73 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  for (final knownFull in [true, false]) {
+    testWidgets('Personal creation quota spares existing autosaves and resumes after capacity improves; known=$knownFull', (tester) async {
+      const paths = MethodChannel('plugins.flutter.io/path_provider');
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(paths, (_) async => projectRoot.path);
+      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(paths, null));
+      final auth = _signedInAuth();
+      _primeSignedInAuth(auth, userId: 'creation-quota-$knownFull');
+      ProjectManager.bindLibraryAccount(() => auth.signedInUser?.userId);
+      await tester.runAsync(() async {
+        for (var i = 0; i < 3; i++) {
+          await ProjectManager.createNewProjectDir(name: 'New Personal $i');
+        }
+        final existing = await ProjectManager.createNewProjectDir(name: 'Existing autosave');
+        final source = await ProjectManager.readProjectJson(existing);
+        source.addAll({'cloudProjectId': 'existing', 'cloudAccountId': auth.signedInUser!.userId,
+          'cloudDocumentRevision': 7, 'cloudChangeFingerprint': 'older-content'});
+        await ProjectManager.writeProjectJson(existing, source);
+        await ProjectManager.createNewProjectDir(name: 'Education autosave',
+          cloudWorkspaceId: 'education', cloudOrganizationId: 'org-education');
+      });
+      CloudProjectStorageLocation personal(int limit) => CloudProjectStorageLocation.fromJson({
+        'storage_scope': 'personal', 'workspace_id': '', 'plan_code': 'free',
+        'project_count': knownFull ? 2 : 0, 'project_limit': limit, 'can_write': true,
+      });
+      final service = _FakeCloudProjectService([
+        _cloudProject('existing', ownerUserId: auth.signedInUser!.userId, name: 'Existing autosave'),
+      ])..uploadsSucceed = true
+        ..personalCloudFull = true
+        ..storageLocations = [personal(2), _workspaceLocation('education', 'Education')];
+      addTearDown(service.close);
+      await _pumpProjects(tester, service, auth: auth, navigation: true);
+      final firstAttempts = knownFull ? 2 : 3;
+      for (var i = 0; i < 1000; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 2)));
+        await tester.pump(const Duration(milliseconds: 20));
+        if (service.legacyUploads == firstAttempts && ProjectManager.cloudProjectSyncInFlight.value.isEmpty &&
+            find.text('Saved on this device · Cloud project limit reached').evaluate().length == 3) break;
+      }
+      expect(service.uploadNames.where((n) => n.startsWith('New Personal')), hasLength(knownFull ? 0 : 1));
+      expect(service.uploadNames.where((n) => n == 'Existing autosave'), hasLength(1));
+      expect(service.uploadNames.where((n) => n == 'Education autosave'), hasLength(1));
+      await tester.pump(const Duration(minutes: 4));
+      for (var i = 0; i < 50; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 2)));
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      expect(service.legacyUploads, firstAttempts);
+      service.personalCloudFull = false;
+      service.storageLocations = [personal(10), _workspaceLocation('education', 'Education')];
+      ProjectManager.notifyProjectLibraryChanged();
+      for (var i = 0; i < 50; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 2)));
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      await tester.pump(const Duration(minutes: 2));
+      for (var i = 0; i < 1000; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 2)));
+        await tester.pump(const Duration(milliseconds: 20));
+        if (service.legacyUploads == firstAttempts + 3 && ProjectManager.cloudProjectSyncInFlight.value.isEmpty) break;
+      }
+      expect(service.legacyUploads, firstAttempts + 3);
+      expect(service.uploadNames.where((n) => n == 'Existing autosave'), hasLength(1));
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
   testWidgets('studio quota changes resume a paused save without changing personal storage', (tester) async {
     const paths = MethodChannel('plugins.flutter.io/path_provider');
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(paths, (call) async => projectRoot.path);
@@ -1023,7 +1090,7 @@ void main() {
       for (
         var i = 0;
         i < 300 &&
-            (service.legacyUploads < 2 ||
+            (service.legacyUploads < 1 ||
                 ProjectManager.cloudProjectSyncInFlight.value.isNotEmpty);
         i++
       ) {
@@ -1033,7 +1100,7 @@ void main() {
         await _pumpFrames(tester, frames: 2);
       }
       await _pumpFrames(tester, frames: 20);
-      expect(service.uploadWorkspaceAttempts, containsAll(['', 'education']));
+      expect(service.uploadWorkspaceAttempts, ['education']);
       expect(
         service.snapshot.cloudProjects
             .where((project) => project.workspaceId == 'education')
@@ -2744,6 +2811,7 @@ class _FakeCloudProjectService extends CloudProjectService {
   bool uploadsSucceed = false;
   bool personalCloudFull = false;
   final uploadWorkspaceAttempts = <String>[];
+  final uploadNames = <String>[];
 
   @override
   Future<CloudProjectUploadResult> uploadBundle({
@@ -2759,7 +2827,8 @@ class _FakeCloudProjectService extends CloudProjectService {
     listingsAtFirstUpload ??= listProjectsCalls;
     legacyUploads++;
     uploadWorkspaceAttempts.add(workspaceId ?? '');
-    if (personalCloudFull && (workspaceId ?? '').isEmpty) {
+    uploadNames.add(name);
+    if (personalCloudFull && (workspaceId ?? '').isEmpty && (cloudProjectId ?? '').isEmpty) {
       throw const CloudProjectApiException(path: '/upload', statusCode: 403,
         body: 'Personal project limit reached', message: 'Personal project limit reached');
     }

@@ -29,7 +29,7 @@ String ownerPublicationMessage(String code) => switch (code) {
     'Project access changed. Retry this save to confirm its outcome.',
   'OPERATION_ID_CONFLICT' =>
     'This upload intent does not match its saved bundle. Your work is kept.',
-  'UNSUPPORTED_PROJECT' => 'Only a saved personal Original can be prepared.',
+  'UNSUPPORTED_PROJECT' => 'Only an authorized saved cloud Original can be prepared.',
   'SOURCE_ALREADY_EXISTS' => 'This cloud identity is already in use. Your local work is kept; open the existing cloud version or save an independent copy.',
   _ => 'Cloud publication could not be confirmed. Your work is kept. Retry to check its outcome.',
 };
@@ -65,6 +65,8 @@ class OwnerUploadStatus {
     required String md5,
     required String name,
     String? groupId,
+    String workspaceId = '',
+    String organizationId = '',
     String? ownerId,
     String uploaderRole = 'owner',
     String? creationLocalProjectId,
@@ -83,7 +85,10 @@ class OwnerUploadStatus {
 
     final status = text(json, 'status');
     final group = text(json, 'group_id');
-    if (!{
+    if (!validCloudProjectScope(json) ||
+        (json['workspace_id'] ?? '') != workspaceId ||
+        (json['organization_id'] ?? '') != organizationId ||
+        !{
           'pending',
           'completed',
           'aborted',
@@ -174,8 +179,9 @@ class OwnerUploadStatus {
               (cp['source_project_id'] is! String ||
                   !RegExp(r'^[A-Za-z0-9_-]{1,256}$').hasMatch(cp['source_project_id']))) ||
           !{'s3_mixroom', 'blob_mixroom'}.contains(cp['storage_mode']) ||
-          cp.containsKey('workspace_id') ||
-          cp.containsKey('organization_id')) {
+          !validCloudProjectScope(cp) ||
+          (cp['workspace_id'] ?? '') != workspaceId ||
+          (cp['organization_id'] ?? '') != organizationId) {
         invalid();
       }
       project = CloudProjectAccessItem.fromJson(cp);
@@ -220,6 +226,8 @@ class OwnerUploadStatus {
     final safe = <String, dynamic>{
       for (final key in [
         'status',
+        'workspace_id',
+        'organization_id',
         'operation_id',
         'owner_user_id',
         'uploader_user_id',

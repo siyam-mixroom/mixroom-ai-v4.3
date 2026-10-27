@@ -20,6 +20,8 @@ from . import config
 from .cloud_project_destinations import https_destination, identifier
 from .cloud_project_family import default_project_id
 from .cloud_project_downloads import DownloadError
+from .cloud_project_permissions import same_project_scope, workspace_project_access
+from .cloud_upload_errors import UploadDenied, UploadError, UploadMissing
 from .cloud_project_sharing import GROUP_FIELDS, GRANT_FIELDS, ACCOUNT_FIELDS, PROFILE_FIELDS
 from .cloud_project_upload_sessions import snapshot_condition, condition_failed
 from .native_auth import _normalize_email, _looks_like_email
@@ -147,13 +149,20 @@ class CloudProjectEmailDelivery:
             "Key": {"entity_id": event["entity_id"]}, "UpdateExpression": "SET " + ", ".join(assignments), **condition}}])
         return {**event, **changes}
 
+    def _workspace_email_checks(self, group, recipient):
+        try:
+            project = self.repository.get_cloud_project(default_project_id(group))
+            return workspace_project_access(self.repository, recipient, project, group)["checks"]
+        except (UploadDenied, UploadError, UploadMissing):
+            return None
+
     def _event_member(self, group, project_id):
         if project_id == group.get("original_project_id"):
             return True
         member = self.repository.get_cloud_project(project_id)
         return (member.get("project_id") == project_id and member.get("group_id") == group.get("group_id")
             and member.get("user_id") == group.get("owner_user_id") and member.get("member_kind") in {"original", "frozen"}
-            and not member.get("workspace_id") and not member.get("organization_id"))
+            and same_project_scope(member, group))
 
     def _context(self, event):
         if event.get('event_type') in {'project_access_changed', 'project_edit_request',
@@ -176,11 +185,13 @@ class CloudProjectEmailDelivery:
         if (event.get("schema_version") != 1 or event.get("entity_type") != "cloud_project_email_event"
                 or event.get("event_type") not in {"project_invitation", "project_access_removed"}
                 or event.get("entity_id") != "cloud_project_email_event#" + suffix
-                or event.get("user_id") != owner or event.get("grant_entity_id") != grant_id):
+                or not isinstance(event.get("user_id"), str) or not event.get("user_id") or event.get("grant_entity_id") != grant_id):
             raise InvalidEmailEvent()
         operation = self._read(operation_id)
         group_key = self.repository._entity_id("cloud_project_group", group_id)
         group, grant = self._read(group_key), self._read(grant_id)
+        if event.get("user_id") != owner and (not group.get("workspace_id") or event.get("user_id") != operation.get("user_id")):
+            raise InvalidEmailEvent()
         account = self.accounts.get_auth_account(recipient, consistent_read=True) or {}
         profile = self.accounts.get_user_profile(recipient, consistent_read=True) or {}
         checks = [self._check(self.table, {"entity_id": operation_id}, operation, tuple(operation.keys()) or ("entity_id",)),
@@ -202,7 +213,7 @@ class CloudProjectEmailDelivery:
                     or operation.get("expected_grant_version") != event.get("expected_grant_version")
                     or grant.get("invitation_id") != event.get("invitation_id")))
                 or group.get("owner_user_id") != owner or not self._event_member(group, project_id)
-                or group.get("status") != "active" or group.get("workspace_id") or group.get("organization_id")
+                or group.get("status") != "active"
                 or grant.get("entity_id") != grant_id or grant.get("group_id") != group_id or grant.get("user_id") != recipient
                 or grant.get("role") not in ("viewer", "editor")
                 or (invitation and grant.get("role") != invited_role)
@@ -210,6 +221,11 @@ class CloudProjectEmailDelivery:
             return checks, "SUPERSEDED", None
         if invitation and grant.get('access_change_id') != event.get('access_change_id'):
             return checks, "SUPERSEDED", None
+        if group.get("workspace_id"):
+            scope_checks = self._workspace_email_checks(group, recipient)
+            if scope_checks is None:
+                return checks, "SUPERSEDED", None
+            checks.extend(scope_checks)
         email = _normalize_email(account.get("email_lc") or account.get("email"))
         if (account.get("user_id") != recipient or account.get("email_verified") is not True or not _looks_like_email(email)
                 or email.count("@") != 1 or any(c.isspace() or c in ",;<>" or ord(c) < 32 or ord(c) == 127 for c in email)
@@ -274,13 +290,13 @@ class CloudProjectEmailDelivery:
             and operation.get('group_id') == group_id and group.get('group_id') == group_id
             and group.get('owner_user_id') == owner and group.get('user_id') == owner
             and group.get('status') == 'active' and self._event_member(group, project_id)
-            and not group.get('workspace_id') and not group.get('organization_id')
+            and (not group.get('organization_id') or group.get('workspace_id'))
             and group.get('entity_type') == 'cloud_project_group'
             and group.get('entity_id') == self.repository._entity_id('cloud_project_group',group_id))
         if kind == 'project_access_changed':
             valid = (valid and grant.get('entity_id') == grant_id and grant.get('group_id') == group_id
                 and grant.get('user_id') == requester and grant.get('status') == 'active'
-                and operation.get('user_id') == owner and result.get('recipient_user_id') == recipient
+                and (operation.get('user_id') == owner or group.get('workspace_id')) and result.get('recipient_user_id') == recipient
                 and result.get('outcome') == 'changed' and event.get('role') in ('viewer', 'editor')
                 and result.get('role') == event['role'] and grant.get('role') == event['role']
                 and grant.get('access_change_id') == operation_id)
@@ -321,6 +337,11 @@ class CloudProjectEmailDelivery:
                     or requester_account.get('deleted_at') or requester_profile.get('user_id') != requester
                     or requester_profile.get('profile_status','active') != 'active'):
                 return checks, 'SUPERSEDED', None
+        if group.get("workspace_id"):
+            scope_checks = self._workspace_email_checks(group, recipient)
+            if scope_checks is None:
+                return checks, "SUPERSEDED", None
+            checks.extend(scope_checks)
         email = _normalize_email(account.get('email_lc') or account.get('email'))
         if (account.get('user_id') != recipient or account.get('status', 'active') != 'active' or account.get('deleted_at')
                 or account.get('email_verified') is not True or not _looks_like_email(email) or email != event.get('destination_email')

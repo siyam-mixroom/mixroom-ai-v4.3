@@ -34,6 +34,9 @@ class DawProjectAccessContext {
        ownerId = _identifier(authorization['owner_user_id']),
        groupId = _identifier(authorization['group_id']),
        projectId = _identifier(authorization['project_id']),
+       workspaceId = _identifier(authorization['workspace_id']),
+       organizationId = _identifier(authorization['organization_id']),
+       workspaceCanWrite = authorization['workspace_can_write'] != false,
        memberKind = authorization['member_kind'] is String ? authorization['member_kind'] as String : 'original',
        revision = authorization['revision'] is int
            ? authorization['revision'] as int
@@ -48,6 +51,8 @@ class DawProjectAccessContext {
         ownerId.isEmpty ||
         groupId.isEmpty ||
         projectId.isEmpty ||
+        (workspaceId.isEmpty != organizationId.isEmpty) ||
+        (workspaceId.isNotEmpty && authorization['workspace_can_write'] is! bool) ||
         !{'original', 'frozen'}.contains(memberKind) ||
         revision < 1 ||
         (role == DawProjectRole.owner && ownerId != accountId) ||
@@ -57,6 +62,8 @@ class DawProjectAccessContext {
   }
 
   final String accountId, ownerId, groupId, projectId, ownerDisplayName, memberKind;
+  final String workspaceId, organizationId;
+  final bool workspaceCanWrite;
   final int sessionGeneration, revision;
   final DawProjectRole role;
   final Directory? cacheDirectory;
@@ -97,6 +104,9 @@ class DawProjectAccessContext {
     required String localProjectId,
     required String role,
     String memberKind = 'original',
+    String workspaceId = '',
+    String organizationId = '',
+    bool workspaceCanWrite = true,
   }) {
     if (!{'viewer', 'editor'}.contains(role)) throw const ProjectAccessDenied();
     return DawProjectAccessContext.fromAuthorization(
@@ -108,6 +118,11 @@ class DawProjectAccessContext {
         'revision': revision,
         'role': role,
         'member_kind': memberKind,
+        if (workspaceId.isNotEmpty) ...{
+          'workspace_id': workspaceId,
+          'organization_id': organizationId,
+          'workspace_can_write': workspaceCanWrite,
+        },
       },
       ownerDisplayName: ownerDisplayName,
       cacheDirectory: directory,
@@ -146,19 +161,38 @@ class DawProjectAccessPolicy {
 
   DawProjectAccessContext? _context;
   DawProjectAccessContext? get context => _context;
-  final AuthService? _auth;
+  AuthService? _auth;
   bool _validated = false;
   bool _invalidated = false;
   bool _writesFrozen = false;
+  bool _workspaceWritesDenied = false;
   void Function()? onInvalidated;
   bool get isShared => context != null;
-  bool get isViewer => context?.role == DawProjectRole.viewer;
+  bool get isViewer => context?.role == DawProjectRole.viewer || context?.workspaceCanWrite == false || _workspaceWritesDenied;
   bool get isValid => _validated && !_invalidated;
   bool get canEdit => isValid && !isViewer && !_writesFrozen;
   bool get canWriteSource => canEdit;
   bool get canReadHistory =>
       isValid && (context == null || context!.role == DawProjectRole.owner);
-  bool get canManageAccess => isValid && context?.role == DawProjectRole.owner;
+  bool get canManageAccess => isValid && !isViewer && context?.role == DawProjectRole.owner;
+
+  /// First sharing can bind an already-open local owner editor. Only a fresh
+  /// authorization supplies authority; the source retains its working base.
+  Future<void> bindWorkspaceOwner(DawProjectAccessContext next, AuthService auth, Directory directory) async {
+    if (!isValid || context != null || _auth != null || next.role != DawProjectRole.owner || next.workspaceId.isEmpty) {
+      throw const ProjectAccessDenied('Workspace ownership could not be verified.');
+    }
+    _context = next;
+    _auth = auth;
+    _validated = false;
+    auth.addListener(_checkSession);
+    try {
+      await validateProject(directory);
+    } catch (_) {
+      _invalidated = true;
+      rethrow;
+    }
+  }
 
   void _checkSession() {
     final current = context;
@@ -197,6 +231,9 @@ class DawProjectAccessPolicy {
         json['cloudAccountId'] != current.accountId ||
         json['cloudGroupId'] != current.groupId ||
         json['cloudProjectId'] != current.projectId ||
+        (current.workspaceId.isNotEmpty &&
+            ((json['cloudWorkspaceId'] ?? '') != current.workspaceId ||
+             (json['cloudOrganizationId'] ?? '') != current.organizationId)) ||
         (json['cloudMemberKind'] ?? 'original') != current.memberKind ||
         json['cloudDocumentRevision'] != current.revision) {
       _invalidated = true;
@@ -223,6 +260,15 @@ class DawProjectAccessPolicy {
     _writesFrozen = true;
   }
 
+  /// A confirmed workspace reduction keeps the retained working base and
+  /// ownership, and requires a fresh opening before editing can resume.
+  void restrictWorkspaceWrites() {
+    requireCurrentSession();
+    if (context != null && context!.workspaceId.isEmpty) throw const ProjectAccessDenied();
+    _workspaceWritesDenied = true;
+    _writesFrozen = true;
+  }
+
   /// A current permission reduction never substitutes the cloud's latest
   /// revision for the working base, nor waits for draft recovery to block edits.
   void reduceToViewer() {
@@ -237,6 +283,8 @@ class DawProjectAccessPolicy {
       projectId: old.projectId, revision: old.revision,
       ownerDisplayName: old.ownerDisplayName, directory: old.cacheDirectory!,
       localProjectId: old.localProjectId!, role: 'viewer', memberKind: old.memberKind,
+      workspaceId: old.workspaceId, organizationId: old.organizationId,
+      workspaceCanWrite: old.workspaceCanWrite,
     );
   }
 
@@ -259,6 +307,9 @@ class DawProjectAccessPolicy {
         next.ownerId != old.ownerId ||
         next.groupId != old.groupId ||
         next.projectId != old.projectId ||
+        next.workspaceId != old.workspaceId ||
+        next.organizationId != old.organizationId ||
+        (!old.workspaceCanWrite && next.workspaceCanWrite) ||
         next.memberKind != old.memberKind ||
         next.localProjectId != old.localProjectId ||
         next.cacheDirectory?.absolute.path !=

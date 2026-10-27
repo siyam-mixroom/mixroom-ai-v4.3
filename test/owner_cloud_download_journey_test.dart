@@ -85,13 +85,18 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   _runOwnerJourney(false);
   _runOwnerJourney(true);
+  _runOwnerJourney(false, workspace: true);
 }
 
-void _runOwnerJourney(bool editorPublication) {
+void _runOwnerJourney(bool editorPublication, {bool workspace = false}) {
   test(
-    'real ${editorPublication ? "Editor" : "Owner"} publication → Worker → Dart verification → import/open → rollback/re-enable → denied access',
+    'real ${workspace ? "workspace " : ""}${editorPublication ? "Editor" : "Owner"} publication → Worker → Dart verification → import/open → rollback/re-enable → denied access',
     () async {
       SharedPreferences.setMockInitialValues({});
+      cloudDescriptor([Map<String, dynamic> changes = const {}]) => downloadProject({
+        if (workspace) ...{'workspace_id': 'classroom', 'organization_id': 'school'},
+        ...changes,
+      });
       final root = await Directory.systemTemp.createTemp('owner_app_journey_');
       await Directory('${root.path}/tmp').create();
       final originalPaths = PathProviderPlatform.instance;
@@ -124,6 +129,7 @@ void _runOwnerJourney(bool editorPublication) {
         environment: {
           ...Platform.environment,
           'OWNER_DOWNLOAD_BUNDLE': firstBundle.path,
+          if (workspace) 'OWNER_DOWNLOAD_WORKSPACE': 'true',
           if (editorPublication) 'OWNER_DOWNLOAD_EDITOR_PUBLICATION': 'true',
           if (editorPublication) 'OWNER_DOWNLOAD_REAL_INVITATIONS': 'true',
         },
@@ -185,7 +191,7 @@ void _runOwnerJourney(bool editorPublication) {
       );
       final downloaded = await service.downloadBundle(
         auth: auth,
-        project: downloadProject(),
+        project: cloudDescriptor(),
         operation: operation,
       );
       expect(downloaded.verified!.revision, 6);
@@ -204,6 +210,11 @@ void _runOwnerJourney(bool editorPublication) {
       await downloaded.cleanup();
       var json = await ProjectManager.readProjectJson(dir);
       expect(json['cloudDocumentRevision'], 6);
+      if (workspace) {
+        expect(json['cloudWorkspaceId'], 'classroom');
+        expect(json['cloudOrganizationId'], 'school');
+        expect(downloaded.verified!.workspaceCanWrite, isTrue);
+      }
       expect(await OwnerCloudPublication.hasUnpublishedChanges(dir), false);
       expect((json['tracks'] as List).single['label'], 'First revision');
       final open = await ProjectCompatibilityService.resolveForOpen(
@@ -222,14 +233,14 @@ void _runOwnerJourney(bool editorPublication) {
       expect(
         resolveLocalOpenAction(
           project: meta,
-          cloud: downloadProject({'document_revision': 7}),
+          cloud: cloudDescriptor({'document_revision': 7}),
         ),
         LocalOpenAction.updateInPlace,
       );
       final updated = await VerifiedCloudProjectCache(service)
           .downloadAndCommit(
             auth: auth,
-            cloud: downloadProject({'document_revision': 7}),
+            cloud: cloudDescriptor({'document_revision': 7}),
             operation: operation,
             local: meta,
             audioStrategy: ImportAudioStrategy.keepAsBundled,
@@ -251,7 +262,7 @@ void _runOwnerJourney(bool editorPublication) {
       await control('disable');
       final beforeDenied = transport.contentRequests;
       await expectLater(
-        service.downloadBundle(auth: auth, project: downloadProject()),
+        service.downloadBundle(auth: auth, project: cloudDescriptor()),
         throwsA(
           isA<CloudDownloadException>().having(
             (e) => e.code,
@@ -266,7 +277,7 @@ void _runOwnerJourney(bool editorPublication) {
       await control('enable');
       final enabled = await service.downloadBundle(
         auth: auth,
-        project: downloadProject(),
+        project: cloudDescriptor(),
       );
       expect(enabled.verified!.revision, 7);
       expect(
@@ -276,7 +287,7 @@ void _runOwnerJourney(bool editorPublication) {
       await enabled.cleanup();
       await control('revoke-owner-session');
       await expectLater(
-        service.downloadBundle(auth: auth, project: downloadProject()),
+        service.downloadBundle(auth: auth, project: cloudDescriptor()),
         throwsA(isA<CloudDownloadException>()),
       );
       expect(await ProjectManager.listProjects(), hasLength(1));

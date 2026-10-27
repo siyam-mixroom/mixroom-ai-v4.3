@@ -146,3 +146,13 @@ committed data during rollback. Follow the [cloud rollback runbook](../../docs/e
 Family manifests forward only the verified `member_kind` addition; unknown kinds
 fail closed. Every content request still reauthorizes and pins its winning receipt.
 The installer Worker and its public bucket configuration are unchanged.
+
+
+PRO-214 workspace manifests forward only the verified workspace/organization ID
+pair, boolean `workspace_can_write` ceiling and independent `can_manage_access`
+capability. Malformed scoped authority or workspace link provenance fails closed.
+Update the manifest whitelist on the existing Share gateway at
+`https://cloud-project-downloads.mxr-downloads-prod.workers.dev` alongside the scoped
+authorization backend before updated clients; an older whitelist strips those
+required fields. This reuses the current Worker, configuration and download paths.
+The existing Personal manifest and revision-pinned GET/HEAD/range protocol remain unchanged.

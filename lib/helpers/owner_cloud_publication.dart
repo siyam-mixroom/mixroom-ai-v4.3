@@ -304,6 +304,7 @@ class OwnerCloudPublication {
     bool automatic = false,
     bool requireCompatibility = false,
     SharedCloudCacheRecord? editor,
+    CloudProjectAccessItem? workspaceProject,
     Future<void> Function(String role)? onAccessLost,
     bool createOriginal = false,
     bool recoverOnly = false,
@@ -331,7 +332,8 @@ class OwnerCloudPublication {
     }
     try {
       op.check();
-      final isEditor = editor != null || createMember != null && createMember.source.ownerUserId != op.accountId;
+      final workspaceAdmin = workspaceProject != null && workspaceProject.ownerUserId != op.accountId;
+      final isEditor = workspaceAdmin || editor != null || createMember != null && createMember.source.ownerUserId != op.accountId;
       if (createMember != null && (createOriginal || editor != null ||
           createMember.projectId(op.accountId) != cloudProjectId ||
           createMember.source.groupId.isEmpty ||
@@ -419,6 +421,7 @@ class OwnerCloudPublication {
           cloudProjectId,
           root,
           editor: editor,
+          workspaceProject: workspaceProject,
           memberCreation: createMember,
         );
         if (intent['assets_fingerprint_scope'] == null) {
@@ -435,7 +438,7 @@ class OwnerCloudPublication {
             await _save(journal, intent, op);
           }
         }
-        if (createMember == null && !recoverOnly &&
+        if (workspaceProject == null && createMember == null && !recoverOnly &&
             !intent.containsKey('source_mode') && !intent.containsKey('receipt') &&
             await _retireUninitializedReplacementIntent(
                 intent, directory, journal, op, editor)) {
@@ -457,9 +460,9 @@ class OwnerCloudPublication {
             'Cloud publication is disabled. Your work is kept.',
           );
         }
-        if (isEditor && createMember == null) {
+        if (editor != null && createMember == null) {
           editor = await _refreshEditorAccess(
-            editor!,
+            editor,
             op,
             store!,
             onAccessLost,
@@ -488,6 +491,7 @@ class OwnerCloudPublication {
           onSaving: beginSaving,
           requireCompatibility: requireCompatibility || isEditor,
           editor: editor,
+          workspaceProject: workspaceProject,
           creation: createOriginal,
           memberCreation: createMember,
           onProgress: onProgress,
@@ -497,6 +501,12 @@ class OwnerCloudPublication {
         }
         if (requiredFrozen != null) intent['required_frozen'] = requiredFrozen;
         await _save(journal, intent, op);
+      }
+      final scopedSource = await ProjectManager.readProjectJson(directory);
+      op.check();
+      if ((scopedSource['cloudWorkspaceId'] ?? scopedSource['cloud_workspace_id'] ?? '') != (intent['workspace_id'] ?? '') ||
+          (scopedSource['cloudOrganizationId'] ?? scopedSource['cloud_organization_id'] ?? '') != (intent['organization_id'] ?? '')) {
+        throw const CloudSharingException('INTENT_RECOVERY_REQUIRED', 'The project workspace changed. Saved work is kept.');
       }
       final creation = intent['source_mode'] == 'create_original';
       final memberCreation = intent['source_mode'] == 'create_member';
@@ -512,6 +522,8 @@ class OwnerCloudPublication {
             md5: intent['content_md5'],
             name: intent['name'],
             groupId: intent['group_id'],
+            workspaceId: intent['workspace_id'] ?? '',
+            organizationId: intent['organization_id'] ?? '',
             ownerId: isEditor ? intent['owner_id'] : null,
             uploaderRole: isEditor ? 'editor' : 'owner',
             memberKind: intent['member_kind'] ?? editor?.verified.memberKind ?? 'original',
@@ -584,9 +596,9 @@ class OwnerCloudPublication {
             'Cloud saving is disabled. Your device draft and upload intent are kept.',
           );
         }
-        if (isEditor && !memberCreation) {
+        if (editor != null && !memberCreation) {
           editor = await _refreshEditorAccess(
-            editor!,
+            editor,
             op,
             store!,
             onAccessLost,
@@ -660,6 +672,8 @@ class OwnerCloudPublication {
               ])
                 key: intent[key],
               'expected_revision': intent['base_revision'],
+              if (intent['workspace_id'] != null) 'workspace_id': intent['workspace_id'],
+              if (intent['organization_id'] != null) 'organization_id': intent['organization_id'],
               if (intent['rename_project'] == true) 'rename_project': true,
               if (creation) 'source_mode': 'create_original',
               if (creation) 'local_project_id': intent['local_project_id'],
@@ -725,13 +739,14 @@ class OwnerCloudPublication {
       onProgress?.call('Recording the published revision…');
       final accepted = status;
       final record = intent;
-      if (memberCreation && isEditor) {
+      if (memberCreation && isEditor && workspaceProject == null) {
         var candidateChanged = true;
         try {
           await ProjectFileOperations.exclusive(directory, () async {
             op.check();
             _validateSource(await ProjectManager.readProjectJson(directory), directory, cloudProjectId, op,
-                memberCreation: createMember, allowAcknowledgedCreation: true);
+                memberCreation: createMember,
+                workspaceProject: workspaceProject, allowAcknowledgedCreation: true);
           });
           if (acknowledgeCreatedMember == null) throw const FormatException('Missing verified cache acknowledgement');
           // Content is committed and its receipt is durable. The existing
@@ -753,7 +768,7 @@ class OwnerCloudPublication {
         try { await _cleanup(journal, intent, op); } catch (_) {}
         return OwnerPublicationResult(accepted, hasLocalChanges: candidateChanged, metadataRecovered: true);
       }
-      if (isEditor) {
+      if (editor != null) {
         // Current permission is separate from the historical winning receipt.
         // Availability failures cannot turn an established publication into a
         // failed save. Confirmed denial is retained before acknowledgement.
@@ -765,7 +780,7 @@ class OwnerCloudPublication {
         try {
           op.check();
           editor = await _refreshEditorAccess(
-            editor!,
+            editor,
             refresh,
             store!,
             onAccessLost,
@@ -807,6 +822,9 @@ class OwnerCloudPublication {
                 contentMd5: record['content_md5'],
                 etag: accepted.json['publication']['etag'],
                 ownerId: record['owner_id'],
+                workspaceId: record['workspace_id'] ?? '',
+                organizationId: record['organization_id'] ?? '',
+                workspaceCanWrite: current.verified.workspaceCanWrite,
                 role: 'editor',
                 memberKind: current.verified.memberKind,
               ),
@@ -862,6 +880,7 @@ class OwnerCloudPublication {
             op,
             creation: creation,
             memberCreation: createMember,
+            workspaceProject: workspaceProject,
             allowAcknowledgedCreation: true,
           );
           if (current['projectId'] != record['local_project_id']) {
@@ -905,6 +924,8 @@ class OwnerCloudPublication {
           op.check();
           current.addAll({
             'cloudAccountId': op.accountId,
+            if (accepted.project!.workspaceId.isNotEmpty) 'cloudWorkspaceId': accepted.project!.workspaceId,
+            if (accepted.project!.organizationId.isNotEmpty) 'cloudOrganizationId': accepted.project!.organizationId,
             'cloudGroupId': accepted.groupId,
             'cloudMemberKind': accepted.project!.memberKind,
             'cloudProjectId': cloudProjectId,
@@ -1014,6 +1035,8 @@ class OwnerCloudPublication {
         project: CloudProjectAccessItem.fromJson({
           'project_id': current.verified.projectId,
           'group_id': current.verified.groupId,
+          'workspace_id': current.verified.workspaceId,
+          'organization_id': current.verified.organizationId,
           'user_id': current.verified.effectiveOwnerId,
           'owner_user_id': current.verified.effectiveOwnerId,
           'member_kind': current.verified.memberKind,
@@ -1132,7 +1155,8 @@ class OwnerCloudPublication {
         'project_id': intent['source_project_id'], 'group_id': intent['group_id'], 'user_id': intent['owner_id'],
         'member_kind': 'original', 'status': 'active', 'storage_mode': 'blob_mixroom',
       }), localProjectId: intent['local_project_id']) : null;
-      final isEditor = editor != null || memberCreation && intent['uploader_role'] == 'editor';
+      final isEditor = editor != null || intent['uploader_role'] == 'editor' &&
+          (memberCreation || (intent['workspace_id'] ?? '').toString().isNotEmpty);
       _validateIntent(
         intent,
         op,
@@ -1159,6 +1183,8 @@ class OwnerCloudPublication {
         md5: intent['content_md5'],
         name: intent['name'],
         groupId: intent['group_id'],
+        workspaceId: intent['workspace_id'] ?? '',
+        organizationId: intent['organization_id'] ?? '',
         ownerId: isEditor ? intent['owner_id'] : null,
         uploaderRole: isEditor ? 'editor' : 'owner',
         memberKind: intent['member_kind'] ?? editor?.verified.memberKind ?? 'original',
@@ -1186,6 +1212,7 @@ class OwnerCloudPublication {
     String project,
     CloudDownloadOperation op, {
     SharedCloudCacheRecord? editor,
+    CloudProjectAccessItem? workspaceProject,
     bool creation = false,
     bool allowAcknowledgedCreation = false,
     CloudMemberCreation? memberCreation,
@@ -1208,7 +1235,13 @@ class OwnerCloudPublication {
                   source['cloudAccountId'] == op.accountId &&
                   source['cloudDocumentRevision'] is int &&
                   source['cloudDocumentRevision'] >= 1);
-    if ((editor == null
+    final invalidWorkspace = workspaceProject != null && (
+        !workspaceProject.isWorkspaceProject || !workspaceProject.canManageAccess ||
+        !(workspaceProject.canWrite || workspaceProject.discoveryRole == 'editor') ||
+        workspaceProject.status != 'active' || workspaceProject.projectId != project ||
+        workspaceProject.workspaceId != (source['cloudWorkspaceId'] ?? '') ||
+        workspaceProject.organizationId != (source['cloudOrganizationId'] ?? ''));
+    if (invalidWorkspace || (editor == null
             ? SharedCloudCachePaths.isManaged(directory)
             : !SharedCloudCachePaths.isManaged(directory) ||
                   !editor.matchesDocument(
@@ -1223,8 +1256,12 @@ class OwnerCloudPublication {
         (source['compatibility'] is Map &&
             source['compatibility']['variant'] == 'audio') ||
         (creation || memberCreation != null ? !validCreation : associated != project) ||
-        (source['cloudWorkspaceId'] ?? source['cloud_workspace_id'] ?? '').toString().isNotEmpty ||
-        (source['cloudOrganizationId'] ?? source['cloud_organization_id'] ?? '').toString().isNotEmpty ||
+        !validCloudProjectScope({
+          'workspace_id': source['cloudWorkspaceId'] ?? source['cloud_workspace_id'],
+          'organization_id': source['cloudOrganizationId'] ?? source['cloud_organization_id'],
+        }) ||
+        (editor != null && ((source['cloudWorkspaceId'] ?? '') != editor.verified.workspaceId ||
+          (source['cloudOrganizationId'] ?? '') != editor.verified.organizationId)) ||
         ((source['cloudAccountId'] ?? '').toString().isNotEmpty &&
             source['cloudAccountId'] != op.accountId) ||
         source['projectId'] is! String ||
@@ -1238,7 +1275,7 @@ class OwnerCloudPublication {
                 source['cloudDocumentRevision'] < 1))) {
       throw const CloudSharingException(
         'UNSUPPORTED_PROJECT',
-        'Open and save the exact associated personal cloud Original before preparing it.',
+        'Open and save the exact associated cloud Original before preparing it.',
       );
     }
   }
@@ -1250,6 +1287,7 @@ class OwnerCloudPublication {
     String project,
     Directory root, {
     SharedCloudCacheRecord? editor,
+    CloudProjectAccessItem? workspaceProject,
     CloudMemberCreation? memberCreation,
   }) {
     final id = intent['operation_id'], bundle = intent['bundle'];
@@ -1277,6 +1315,14 @@ class OwnerCloudPublication {
                   intent['uploader_role'] != 'editor' ||
                   intent['owner_id'] != editor.verified.effectiveOwnerId ||
                   intent['group_id'] != editor.verified.groupId)) ||
+        (workspaceProject != null && (workspaceProject.projectId != project ||
+          !workspaceProject.isWorkspaceProject || !workspaceProject.canManageAccess ||
+          workspaceProject.workspaceId != (intent['workspace_id'] ?? '') ||
+          workspaceProject.organizationId != (intent['organization_id'] ?? '') ||
+          (intent['uploader_role'] == 'editor' && intent['owner_id'] != workspaceProject.ownerUserId))) ||
+        !validCloudProjectScope(intent) ||
+        (editor != null && ((intent['workspace_id'] ?? '') != editor.verified.workspaceId ||
+          (intent['organization_id'] ?? '') != editor.verified.organizationId)) ||
         intent['account_id'] != op.accountId ||
         intent['project_id'] != project ||
         intent['directory'] != p.normalize(dir.absolute.path) ||
@@ -1315,6 +1361,7 @@ class OwnerCloudPublication {
     required void Function() onSaving,
     required bool requireCompatibility,
     SharedCloudCacheRecord? editor,
+    CloudProjectAccessItem? workspaceProject,
     bool creation = false,
     CloudMemberCreation? memberCreation,
     void Function(String)? onProgress,
@@ -1356,6 +1403,7 @@ class OwnerCloudPublication {
           project,
           op,
           editor: editor,
+          workspaceProject: workspaceProject,
           creation: creation,
           memberCreation: memberCreation,
         );
@@ -1503,7 +1551,12 @@ class OwnerCloudPublication {
         if (memberCreation == null) 'member_kind': editor?.verified.memberKind ?? source!['cloudMemberKind'] ?? 'original',
         if (editor != null) 'owner_id': editor.verified.effectiveOwnerId,
         if (editor != null) 'uploader_role': 'editor',
+        if (workspaceProject != null && workspaceProject.ownerUserId != op.accountId) ...{
+          'owner_id': workspaceProject.ownerUserId, 'uploader_role': 'editor',
+        },
         'account_id': op.accountId,
+        if ((source!['cloudWorkspaceId'] ?? source!['cloud_workspace_id'] ?? '').toString().isNotEmpty) 'workspace_id': source!['cloudWorkspaceId'] ?? source!['cloud_workspace_id'],
+        if ((source!['cloudOrganizationId'] ?? source!['cloud_organization_id'] ?? '').toString().isNotEmpty) 'organization_id': source!['cloudOrganizationId'] ?? source!['cloud_organization_id'],
         'project_id': project,
         'group_id': memberCreation?.source.groupId ?? (creation ? project : source!['cloudGroupId'] ?? ''),
         'local_project_id': source!['projectId'],

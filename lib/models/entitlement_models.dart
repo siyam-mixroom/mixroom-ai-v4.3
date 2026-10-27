@@ -884,6 +884,7 @@ class CloudProjectAccessItem {
     this.discoveryRole = '',
     this.memberVersion = '',
     this.familyDisplayName = '',
+    this.canManageAccess = false,
   });
 
   final String projectId;
@@ -900,6 +901,9 @@ class CloudProjectAccessItem {
   final int documentSizeBytes;
   final String localProjectId;
   final bool canWrite;
+  /// Server-derived sharing authority, independent of the music role.
+  final bool canManageAccess;
+  bool get isWorkspaceProject => workspaceId.isNotEmpty;
   final CloudProjectUserSummary ownerProfile;
   final CloudProjectUserSummary updatedByProfile;
   final DateTime? createdAt;
@@ -932,6 +936,7 @@ class CloudProjectAccessItem {
         documentSizeBytes: size,
         localProjectId: localProjectId,
         canWrite: canWrite,
+        canManageAccess: canManageAccess,
         ownerProfile: ownerProfile,
         updatedByProfile: updatedByProfile,
         createdAt: createdAt,
@@ -977,6 +982,7 @@ class CloudProjectAccessItem {
       documentUploadSessionId: (json['document_upload_session_id'] ?? '')
           .toString(),
       discoveryRole: json['role'] is String ? json['role'] as String : '',
+      canManageAccess: json['can_manage_access'] == true,
     );
   }
 

@@ -846,6 +846,9 @@ class CollaborationRepositoryTests(unittest.TestCase):
     def test_update_user_cloud_project_requires_matching_revision(self):
         repository = CollaborationRepository.__new__(CollaborationRepository)
         repository._table = mock.Mock()
+        repository._table.get_item.side_effect = lambda **kwargs: ({"Item": {"entity_id": "workspace#ws-1",
+            "entity_type": "workspace", "workspace_id": "ws-1", "organization_id": "org-1"}}
+            if kwargs["Key"]["entity_id"] == "workspace#ws-1" else {})
         repository._s3 = mock.Mock()
         repository._s3.put_object.return_value = {"VersionId": "v-2"}
         repository.get_cloud_project = lambda project_id: {
@@ -913,7 +916,7 @@ class CollaborationRepositoryTests(unittest.TestCase):
 
         self.assertEqual(updated["document_revision"], 2)
         self.assertEqual(updated["document"]["tracks"], ["vox"])
-        repository._table.put_item.assert_called_once()
+        repository._table.meta.client.transact_write_items.assert_called_once()
 
     def test_personal_cloud_project_upload_omits_empty_workspace_index_keys(self):
         repository = CollaborationRepository.__new__(CollaborationRepository)
@@ -947,6 +950,9 @@ class CollaborationRepositoryTests(unittest.TestCase):
     def test_workspace_cloud_project_upload_sets_shared_indexes_and_keys(self):
         repository = CollaborationRepository.__new__(CollaborationRepository)
         repository._table = mock.Mock()
+        repository._table.get_item.side_effect = lambda **kwargs: ({"Item": {"entity_id": "workspace#ws-1",
+            "entity_type": "workspace", "workspace_id": "ws-1", "organization_id": "org-1"}}
+            if kwargs["Key"]["entity_id"] == "workspace#ws-1" else {})
         repository._s3 = mock.Mock()
         repository._s3.generate_presigned_url.return_value = "https://upload.example"
         repository.get_cloud_project = lambda project_id: {}
@@ -990,7 +996,7 @@ class CollaborationRepositoryTests(unittest.TestCase):
                 },
             )
 
-        written = repository._table.put_item.call_args.kwargs["Item"]
+        written = repository._table.meta.client.transact_write_items.call_args.kwargs["TransactItems"][0]["Put"]["Item"]
         params = repository._s3.generate_presigned_url.call_args.kwargs["Params"]
         self.assertEqual(written["workspace_id"], "ws-1")
         self.assertEqual(written["organization_id"], "org-1")
@@ -1005,6 +1011,9 @@ class CollaborationRepositoryTests(unittest.TestCase):
     def test_workspace_cloud_project_upload_preserves_original_creator(self):
         repository = CollaborationRepository.__new__(CollaborationRepository)
         repository._table = mock.Mock()
+        repository._table.get_item.side_effect = lambda **kwargs: ({"Item": {"entity_id": "workspace#ws-1",
+            "entity_type": "workspace", "workspace_id": "ws-1", "organization_id": "org-1"}}
+            if kwargs["Key"]["entity_id"] == "workspace#ws-1" else {})
         repository._s3 = mock.Mock()
         repository._s3.generate_presigned_url.return_value = "https://upload.example"
         repository.get_cloud_project = lambda project_id: (
@@ -1067,7 +1076,7 @@ class CollaborationRepositoryTests(unittest.TestCase):
                 },
             )
 
-        written = repository._table.put_item.call_args.kwargs["Item"]
+        written = repository._table.meta.client.transact_write_items.call_args.kwargs["TransactItems"][0]["Put"]["Item"]
         self.assertEqual(written["user_id"], "owner-1")
         self.assertEqual(written["updated_by_user_id"], "member-1")
 

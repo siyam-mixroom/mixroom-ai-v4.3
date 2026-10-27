@@ -1403,3 +1403,8 @@ read-only projection from current canonical source and verified artifacts, fixin
 older group projections without source writes. Independent rendered copies use
 that same resolved projection. Row/group solo membership remains consistent with
 supported tracks; a full master-reference replacement still clears source solos.
+
+
+## Workspace sharing (PRO-214)
+
+PRO-214 shared Studio/Education projects retain their project ID, actual owner, workspace and organization throughout Original/Frozen publication, receipts, downloads, caches and saves. Workspace quota accounts for family bytes and pending reservations separately from personal owner ledgers. First sharing preserves the Original canonical comments ID and workspace discussion binding; family cleanup retains discussion while its authoritative family survives. Historical personal-only milestone restrictions below describe earlier implementations.

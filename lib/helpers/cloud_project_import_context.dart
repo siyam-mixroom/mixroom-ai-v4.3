@@ -38,6 +38,13 @@ class CloudProjectImportContext {
     }
     if (verified.isEditor) json.remove('undoHistory');
     if (verified.displayName.isNotEmpty) json['name'] = verified.displayName;
+    for (final entry in {
+      'cloudWorkspaceId': verified.workspaceId,
+      'cloudOrganizationId': verified.organizationId,
+    }.entries) {
+      if (entry.value.isEmpty) { json.remove(entry.key); }
+      else { json[entry.key] = entry.value; }
+    }
     json['cloudProjectId'] = verified.projectId;
     json['cloudGroupId'] = verified.groupId;
     json['cloudMemberKind'] = verified.memberKind;
