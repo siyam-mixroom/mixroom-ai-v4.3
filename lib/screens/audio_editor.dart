@@ -57,6 +57,7 @@ import 'package:mixroom/helpers/timeline_grid_policy.dart';
 import 'package:mixroom/helpers/waveform_detail.dart';
 import 'package:mixroom/helpers/timeline_bar_navigation.dart';
 import 'package:mixroom/helpers/transport_loop.dart';
+import 'package:mixroom/helpers/ticker_frame_pacer.dart';
 import 'package:mixroom/helpers/app_user_service.dart';
 import 'package:mixroom/helpers/app_haptics.dart';
 import 'package:mixroom/helpers/auth_service.dart';
@@ -4814,7 +4815,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       if (!mounted) { return; }
       checkCopy();
       _isPlaying = false;
-      _transportTicker?.stop();
+      _stopTransportTicker();
       _projectAccessPolicy.dispose();
       // pushReplacement builds the copy before disposing this route. The old
       // route must not issue another shutdown against that new engine.
@@ -6329,6 +6330,18 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   double _lastTransportSampleSeconds = 0.0;
   double _transportRateSecPerSec = 0.0;
   Ticker? _transportTicker;
+  // Playback UI publishes at most every 16 ms, so refreshes above 60 Hz only
+  // re-render identical frames. The same gap is the pacer's minimum, so a
+  // 144 Hz display steps to 48 Hz instead of publishing ticks the UI drops.
+  // Recording keeps the full rate.
+  final TickerFramePacer _transportFramePacer = TickerFramePacer(
+    minTickInterval: _kTransportUiNotifyInterval,
+  );
+
+  void _stopTransportTicker() {
+    _transportFramePacer.release(_transportTicker);
+    _transportTicker?.stop();
+  }
   final ValueNotifier<Duration> _transportClock = ValueNotifier(Duration.zero);
   Duration _desktopPlaybackStartPoint = Duration.zero;
   Timer? _clipLoopPreviewTimer;
@@ -11388,6 +11401,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
     _transportTicker = Ticker((_) {
       if (!_isPlaying) return;
+      if (!_isRecording && !_isMidiClipRecording) {
+        _transportFramePacer.holdAfterTick(_transportTicker!);
+      }
       _setGlobalAudioClock(_estimateTransportClockFromSample());
       unawaited(_pollTransportFromJuceIfNeeded());
       _refreshFxUiForPlaybackTick();
@@ -11409,7 +11425,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           _isRecording &&
           !withinEndGuard &&
           recordingStopsAtLoopEnd(midiClipRecording: _isMidiClipRecording)) {
-        _transportTicker?.stop();
+        _stopTransportTicker();
         unawaited(
           _stopRecordingJuce(keepPlaying: false).catchError((
             Object error,
@@ -15829,6 +15845,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     }
     _clipLoopPreviewTimer?.cancel();
     _clipLoopPreviewTimer = null;
+    _transportFramePacer.release(_transportTicker);
     _transportTicker?.dispose();
     _tempoUndoCommitTimer?.cancel();
     _tempoUndoCommitTimer = null;
@@ -16036,7 +16053,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if (_backgroundExitRequested) {
       return;
     }
-    if (state != AppLifecycleState.resumed) unawaited(_comments?.flushDrafts());
+    if (state != AppLifecycleState.resumed) {
+      _transportFramePacer.release(_transportTicker);
+      unawaited(_comments?.flushDrafts());
+    }
     if (state == AppLifecycleState.resumed) {
       unawaited(_refreshMicrophonePermissionState());
       _comments?.resumeCloudComments();
@@ -16485,7 +16505,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     _recordStartCancelRequested = true;
     _transportDesiredPlaying = false;
     ++_transportCommandSerial;
-    _transportTicker?.stop();
+    _stopTransportTicker();
     _stopRecordingPeakPolling(clearSamples: true);
     _stopMeterPolling();
     setState(() {
@@ -16687,7 +16707,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     final preservePlay = _v2PlaybackRequestedRecovery && _transportDesiredPlaying;
     if (!preservePlay) _transportDesiredPlaying = false;
     final commandSerial = preservePlay ? _transportCommandSerial : ++_transportCommandSerial;
-    _transportTicker?.stop();
+    _stopTransportTicker();
     setState(() {
       _isPlaying = false;
       if (Platform.isMacOS || Platform.isIOS) {
@@ -23629,7 +23649,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       return;
     }
 
-    _transportTicker?.stop();
+    _stopTransportTicker();
     setState(() {
       _isPlaying = false;
       _syncTransportClock(currentVisualClock, playing: false);
@@ -23693,7 +23713,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if (!commandIsCurrent() || !mounted) return;
     if (!routeReady) {
       _transportDesiredPlaying = false;
-      _transportTicker?.stop();
+      _stopTransportTicker();
       setState(() {
         _isPlaying = false;
         _syncTransportClock(resumeStartPoint, playing: false);
@@ -23734,7 +23754,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if (!commandIsCurrent() || !mounted) return;
     if (!playStarted) {
       _transportDesiredPlaying = false;
-      _transportTicker?.stop();
+      _stopTransportTicker();
       setState(() {
         _isPlaying = false;
         _syncTransportClock(resumeStartPoint, playing: false);
@@ -23769,7 +23789,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         commandSerial == null || commandSerial == _transportCommandSerial;
     // On pause, cancel the timer, pause each track, and importantly, reset audioStarted.
     // _audioAutomationTimer?.cancel();
-    _transportTicker?.stop();
+    _stopTransportTicker();
 
     for (var track in _audioTracks) {
       // await track.player.pause();
@@ -23792,7 +23812,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   Future<void> _restartAudio(StateSetter setLocalState) async {
     // Pause all tracks and seek them to their trimStart.
     // _audioAutomationTimer?.cancel();
-    _transportTicker?.stop();
+    _stopTransportTicker();
 
     Duration newStartPoint = Duration.zero;
 
@@ -23850,7 +23870,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   // Pause helper
   Future<void> _pausePlayback() async {
-    _transportTicker?.stop();
+    _stopTransportTicker();
 
     // Pause all audio tracks at precise position
     for (var track in _audioTracks) {
@@ -24017,7 +24037,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       }
       _syncMeterPollingForVisibility();
     } else {
-      _transportTicker?.stop();
+      _stopTransportTicker();
       setState(() {
         _isPlaying = false;
         _syncTransportClock(restoreClock, playing: false);
@@ -57497,7 +57517,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     final targetMs = math.max(0, playheadMs).toInt();
     _transportDesiredPlaying = false;
     _transportCommandSerial++;
-    _transportTicker?.stop();
+    _stopTransportTicker();
     for (final track in _audioTracks) {
       track.audioStarted = false;
       track.audioStartTimer?.cancel();
@@ -83706,11 +83726,15 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     );
   }
 
+  // The dock paints above the timeline and its glass surfaces don't overlap,
+  // so they can share one backdrop capture instead of one per surface.
   Widget _buildBottomControlDock(double keyboardLift) => Material(
     type: MaterialType.transparency,
     child: RepaintBoundary(
-      child: _buildBottomChatAndTransport(
-        chatBarKeyboardOffset: keyboardLift,
+      child: BackdropGroup(
+        child: _buildBottomChatAndTransport(
+          chatBarKeyboardOffset: keyboardLift,
+        ),
       ),
     ),
   );
@@ -92790,10 +92814,14 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                 top: 0,
                                 left: 0,
                                 right: tabletRightPanelReservedWidth,
-                                child: ValueListenableBuilder<Duration>(
-                                  valueListenable: _transportClock,
-                                  builder: (_, clock, __) =>
-                                      _buildTopBar(clock, editorLayoutSpec),
+                                // Same as the bottom dock: non-overlapping
+                                // glass painted above the timeline.
+                                child: BackdropGroup(
+                                  child: ValueListenableBuilder<Duration>(
+                                    valueListenable: _transportClock,
+                                    builder: (_, clock, __) =>
+                                        _buildTopBar(clock, editorLayoutSpec),
+                                  ),
                                 ),
                               ),
                               _buildTimelineHorizontalScrollbarOverlay(
