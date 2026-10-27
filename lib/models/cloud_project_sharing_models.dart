@@ -295,10 +295,11 @@ class CloudInvitationProject {
 }
 
 class CloudSharedProjectPage {
-  const CloudSharedProjectPage(this.projects, this.nextCursor, {this.groups = const []});
+  const CloudSharedProjectPage(this.projects, this.nextCursor, {this.groups = const [], this.hiddenGroupIds = const {}});
   final List<CloudProjectAccessItem> projects;
   final String? nextCursor;
   final List<CloudProjectGroupDescriptor> groups;
+  final Set<String> hiddenGroupIds;
 
   factory CloudSharedProjectPage.parse(
     Map<String, dynamic> json,
@@ -308,6 +309,8 @@ class CloudSharedProjectPage {
   }) {
     final rows = json['cloud_projects'];
     final cursor = json['next_cursor'];
+    final hidden = json['hidden_group_ids'] ?? const [];
+    if (hidden is! List || hidden.any((id) => id is! String || id.isEmpty)) _invalid();
     if (rows is! List ||
         rows.length > 100 ||
         (cursor != null &&
@@ -356,6 +359,7 @@ class CloudSharedProjectPage {
     return CloudSharedProjectPage(
       List.unmodifiable(projects),
       cursor as String?,
+      hiddenGroupIds: Set<String>.unmodifiable(hidden.cast<String>()),
       groups: allowMembers && json['cloud_groups'] != null
           ? CloudProjectGroupPage.parse(json, accountId, allowEditor: allowEditor).groups : const [],
     );

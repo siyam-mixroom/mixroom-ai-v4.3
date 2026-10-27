@@ -569,6 +569,7 @@ class ProjectsScreenState extends State<ProjectsScreen> {
   String? _sharingAccount;
   CloudDownloadOperation? _sharedListOperation;
   List<CloudProjectAccessItem> _sharedProjects = [];
+  Set<String> _hiddenSharedGroups = {};
   final _sharedGroups = <String, CloudProjectGroupDescriptor>{};
   final _ownedGroups = <String, CloudProjectGroupDescriptor>{};
   bool _ownedGroupsLoaded = false;
@@ -644,7 +645,7 @@ class ProjectsScreenState extends State<ProjectsScreen> {
     _sharedListOperation?.cancel();
     _sharedListOperation = null;
     _sharedProjects = [];
-    _sharedGroups.clear(); _ownedGroups.clear(); _expandedCloudGroups.clear();
+    _sharedGroups.clear(); _hiddenSharedGroups = {}; _ownedGroups.clear(); _expandedCloudGroups.clear();
     _ownedGroupCursor = _ownedGroupError = null; _ownedEmptyPages = 0; _cloudDeletionAttempts.clear();
     _cloudGroupMembers.clear(); _cloudGroupMemberCursors.clear(); _cloudGroupMemberErrors.clear();
     for (final operation in _cloudGroupMemberOperations.values) { operation.cancel(); }
@@ -872,6 +873,30 @@ class ProjectsScreenState extends State<ProjectsScreen> {
     }
   }
 
+  Future<void> _hideSharedGroup(String groupId) async {
+    final auth = context.read<AuthService>();
+    final operation = CloudDownloadOperation(auth);
+    try {
+      await _cloudProjectService.setSharedProjectHidden(operation: operation, groupId: groupId, hidden: true);
+      operation.check();
+      if (!mounted) return;
+      _sharedListOperation?.cancel();
+      _sharedListOperation = null;
+      setState(() {
+        _sharedLoading = false;
+        _hiddenSharedGroups = {..._hiddenSharedGroups, groupId};
+        _sharedProjects.removeWhere((project) => project.groupId == groupId);
+        _sharedGroups.remove(groupId);
+      });
+    } catch (error) {
+      if (mounted && auth.sessionGeneration == operation.generation) {
+        _showLibrarySnackBar(context, cloudAccessError(error), tone: AppPopupTone.warning);
+      }
+    } finally {
+      operation.dispose();
+    }
+  }
+
   Future<void> _refreshSharedProjects({bool loadMore = false}) async {
     if (!mounted || (loadMore && (_sharedLoading || _sharedCursor == null))) {
       return;
@@ -913,8 +938,10 @@ class ProjectsScreenState extends State<ProjectsScreen> {
         for (final row in page.projects) '${row.groupId}/${row.projectId}': row,
       };
       setState(() {
-        _sharedProjects = rows.values.toList();
+        _sharedProjects = rows.values.where((row) => !page.hiddenGroupIds.contains(row.groupId)).toList();
+        _hiddenSharedGroups = page.hiddenGroupIds;
         _rememberCloudGroups(_sharedGroups, page.groups, replace: !loadMore);
+        _sharedGroups.removeWhere((id, _) => _hiddenSharedGroups.contains(id));
         _sharedCursor = page.nextCursor;
         _sharedLoaded = true;
       });
@@ -3730,7 +3757,9 @@ class ProjectsScreenState extends State<ProjectsScreen> {
             ),
     );
     final cachedOnly = _projects.where((project) =>
+        _sharedLoaded &&
         SharedCloudCachePaths.belongsToAccount(project.dir, _signedInUserId) &&
+        !_hiddenSharedGroups.contains(project.cloudGroupId) &&
         !rows.any((cloud) => cloud.projectId == project.cloudProjectId) &&
         (query.isEmpty || project.name.toLowerCase().contains(query))).toList();
     String? state;
@@ -4341,6 +4370,9 @@ class ProjectsScreenState extends State<ProjectsScreen> {
               Expanded(child: _ProjectTileHeader(title: group.name)),
               if (saving || opening) const Padding(padding: EdgeInsets.all(8),
                 child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))),
+              if (!owner && _libraryTab == _ProjectLibraryTab.sharedWithMe)
+                _buildProjectOptionsMenu(key: ValueKey('cloud_group_menu_${group.groupId}'),
+                  actions: [(Icons.visibility_off_outlined, 'Remove from view', () => _hideSharedGroup(group.groupId))]),
               if (owner) _buildProjectOptionsMenu(
                 key: ValueKey('cloud_group_menu_${group.groupId}'),
                 actionKeys: {'Delete Project': ValueKey('cloud_delete_group_${group.groupId}')},
@@ -4546,6 +4578,8 @@ class ProjectsScreenState extends State<ProjectsScreen> {
                       'Open',
                       () => _openCloudProject(cloud),
                     ),
+                    if (!owned && !nested && _libraryTab == _ProjectLibraryTab.sharedWithMe)
+                      (Icons.visibility_off_outlined, 'Remove from view', () => _hideSharedGroup(cloud.groupId)),
                     if (cloud.ownerUserId != _signedInUserId &&
                         !cloud.isWorkspaceProject && !editor &&
                         _cloudProjectService.editorEntryEnabled)

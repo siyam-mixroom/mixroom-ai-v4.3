@@ -112,6 +112,8 @@ def handler(event, context):
                 raise SharingError(503, "PUBLICATION_DISABLED", "Cloud preparation is temporarily disabled.")
             result = sharing.prepare_workspace(claims["sub"], claims["sid"], identifier(unquote(path.split("/")[3])),
                 parse_json_body(event, max_bytes=4096))
+        elif path.startswith("/v1/cloud-projects/groups/") and path.endswith("/visibility") and len(path.split("/")) == 6 and method in {"PUT", "DELETE"}:
+            result = sharing.set_shared_visibility(claims["sub"], identifier(unquote(path.split("/")[4])), hidden=method == "PUT")
         elif path == "/v1/cloud-projects/groups/me" and method == "GET":
             query = event.get("queryStringParameters") or {}
             include_editor = _shared_editor_opt_in(event, query)

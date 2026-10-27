@@ -673,6 +673,29 @@ class CloudProjectSharing:
             "display_name": member_display_name(project, group, publication), "owner_user_id": owner, "owner_profile": profile, "role": access["role"], "can_write": False,
             **({"can_manage_access": access["can_manage_access"], "workspace_can_write": access["can_write"]} if project.get("workspace_id") else {})}}
 
+    def hidden_shared_groups(self, caller):
+        key = self.repository._entity_id("hidden_shared_groups", text(caller, "account"))
+        item = self.table.get_item(Key={"entity_id": key}, ConsistentRead=True).get("Item") or {}
+        return item.get("groups", set())
+
+    def set_shared_visibility(self, caller, group_id, *, hidden):
+        caller, group_id = text(caller, "account"), text(group_id, "group_id")
+        if hidden:
+            descriptor = self.families().group(caller, group_id, include_editor=True)["cloud_group"]
+            if descriptor.get("owner_user_id") == caller:
+                raise SharingError(400, "INVALID_REQUEST", "Owners cannot hide their own projects.")
+        key = self.repository._entity_id("hidden_shared_groups", caller)
+        try:
+            self.table.update_item(Key={"entity_id": key},
+                UpdateExpression=("ADD" if hidden else "DELETE") + " #groups :groups",
+                ExpressionAttributeNames={"#groups": "groups"},
+                ExpressionAttributeValues={":groups": {group_id}, **({} if hidden else {":groups_member": group_id})},
+                **({} if hidden else {"ConditionExpression": "contains(#groups, :groups_member)"}))
+        except ClientError as exc:
+            if hidden or exc.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+                raise
+        return {"hidden": hidden, "group_id": group_id}
+
     def shared(self, caller, *, limit=25, cursor=None, include_editor=False, include_members=False, include_workspace=False):
         caller = text(caller, "account")
         if not isinstance(include_editor, bool) or not isinstance(include_members, bool):
@@ -698,12 +721,13 @@ class CloudProjectSharing:
                 args["ExclusiveStartKey"] = key
             except (AppAuthTokenError, UnicodeError, ValueError) as exc:
                 raise SharingError(400, "INVALID_CURSOR", "Restart the shared-project listing.") from exc
+        hidden_groups = self.hidden_shared_groups(caller)
         page = self.table.query(**args)
         projects, owners, seen, groups = [], {}, set(), []
         for candidate in page.get("Items", []):
             group_id = candidate.get("group_id")
             if (candidate.get("entity_type") != "cloud_project_grant" or candidate.get("user_id") != caller
-                    or not isinstance(group_id, str) or not group_id or len(group_id) > 256 or group_id in seen
+                    or not isinstance(group_id, str) or not group_id or len(group_id) > 256 or group_id in hidden_groups or group_id in seen
                     or candidate.get("entity_id") != self.repository._cloud_project_grant_entity_id(group_id, caller)):
                 continue
             group = self.repository.get_cloud_project_group(group_id)
@@ -738,4 +762,4 @@ class CloudProjectSharing:
         next_cursor = mint_token({"sub": caller, "aud": CURSOR_AUDIENCE, "view": "shared", "include_editor": include_editor,
             "include_members": include_members, "include_workspace": include_workspace, "key": next_key},
             token_use=CURSOR_PURPOSE, ttl_seconds=CURSOR_SECONDS) if next_key else None
-        return {"cloud_projects": projects, "next_cursor": next_cursor, **({"cloud_groups": groups} if include_members else {})}
+        return {"cloud_projects": projects, "next_cursor": next_cursor, "hidden_group_ids": sorted(hidden_groups), **({"cloud_groups": groups} if include_members else {})}

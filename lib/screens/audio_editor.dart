@@ -12373,6 +12373,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     _successfulProjectOpenTracked = true;
     if (widget.initialAction == null) {
       unawaited(_recordRecentProjectOpen());
+      unawaited(_restoreSharedProjectVisibility());
     }
     unawaited(
       AnalyticsService.instance.trackScreen(
@@ -12388,6 +12389,22 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         ),
       ),
     );
+  }
+
+  Future<void> _restoreSharedProjectVisibility() async {
+    final access = widget.projectAccess;
+    final auth = context.read<AuthService>();
+    if (access == null || access.role == DawProjectRole.owner || !_projectAccessPolicy.isValid ||
+        auth.sessionGeneration != access.sessionGeneration || auth.signedInUser?.userId != access.accountId) return;
+    final operation = CloudDownloadOperation(auth);
+    try {
+      await (widget.cloudProjectService ?? CloudProjectService()).setSharedProjectHidden(
+        operation: operation, groupId: access.groupId, hidden: false);
+    } catch (_) {
+      // Visibility is independent of opening the project.
+    } finally {
+      operation.dispose();
+    }
   }
 
   Future<void> _recordRecentProjectOpen() async {

@@ -90,6 +90,17 @@ class CloudSharingDynamoDBTests(unittest.TestCase):
         self.assertEqual(projects[0]["document_revision"], source["document_revision"])
         self.assertNotIn("document_key", projects[0])
 
+    def test_visibility_changes_do_not_change_access(self):
+        self.invite()
+        grant = self.repo.get_cloud_project_group_grant("cp-1", "recipient")
+        self.sharing.set_shared_visibility("recipient", "cp-1", hidden=True)
+        self.assertEqual(self.sharing.shared("recipient")["cloud_projects"], [])
+        self.assertEqual(self.sharing.resolve("recipient", "cp-1", "cp-1")["cloud_project"]["role"], "viewer")
+        self.assertEqual(self.repo.get_cloud_project_group_grant("cp-1", "recipient"), grant)
+        self.sharing.set_shared_visibility("recipient", "cp-1", hidden=False)
+        self.sharing.set_shared_visibility("recipient", "cp-1", hidden=False)
+        self.assertEqual(len(self.sharing.shared("recipient")["cloud_projects"]), 1)
+
     def test_editor_resolution_opt_in_keeps_discovery_viewer_only(self):
         self.invite()
         self.repo.set_cloud_project_group_grant('owner', 'cp-1', 'recipient', 'editor')

@@ -495,6 +495,29 @@ class SharingTests(SharingFixture):
         self.repository.set_cloud_project_group_grant("owner", "cp-1", "recipient", None)
         self.assertEqual(self.sharing.shared("recipient")["cloud_projects"], [])
 
+    def test_hide_and_restore_preserve_access_and_are_account_scoped(self):
+        self.invite()
+        grant = copy.deepcopy(self.repository.get_cloud_project_group_grant("cp-1", "recipient"))
+        def update(**args):
+            key = args["Key"]["entity_id"]
+            values = args["ExpressionAttributeValues"]
+            groups = self.table.items.setdefault(key, {"entity_id": key}).setdefault("groups", set())
+            if args["UpdateExpression"].startswith("ADD"):
+                groups.update(values[":groups"])
+            else:
+                groups.difference_update(values[":groups"])
+        self.table.update_item = mock.Mock(side_effect=update)
+        self.sharing.set_shared_visibility("recipient", "cp-1", hidden=True)
+        result = self.sharing.shared("recipient")
+        self.assertEqual(result["cloud_projects"], [])
+        self.assertEqual(result["hidden_group_ids"], ["cp-1"])
+        self.assertEqual(self.sharing.hidden_shared_groups("other"), set())
+        self.assertEqual(self.repository.get_cloud_project_group_grant("cp-1", "recipient"), grant)
+        self.assertEqual(self.sharing.resolve("recipient", "cp-1", "cp-1")["cloud_project"]["role"], "viewer")
+        self.sharing.set_shared_visibility("recipient", "cp-1", hidden=False)
+        self.assertEqual(len(self.sharing.shared("recipient")["cloud_projects"]), 1)
+        self.failure("INVALID_REQUEST", lambda: self.sharing.set_shared_visibility("owner", "cp-1", hidden=True))
+
     def test_stale_listing_candidate_does_not_keep_revoked_permissions(self):
         self.invite()
         candidates = self.list_candidates()["Items"]

@@ -515,6 +515,7 @@ const cloudProjectTranslations = <String, Map<String, String>>{
     "Refresh request status": "Refresh request status",
     "Removal confirmed.": "Removal confirmed.",
     "Remove access": "Remove access",
+    "Remove from view": "Remove from view",
     "Remove another device project before recovering this draft.":
         "Remove another device project before recovering this draft.",
     "Remove from Device": "Remove from Device",
@@ -1320,6 +1321,7 @@ const cloudProjectTranslations = <String, Map<String, String>>{
     "Refresh request status": "요청 상태 새로고침",
     "Removal confirmed.": "권한 제거가 확인되었습니다.",
     "Remove access": "권한 제거",
+    "Remove from view": "목록에서 삭제",
     "Remove another device project before recovering this draft.":
         "이 초안을 복구하려면 다른 기기 프로젝트를 먼저 제거하세요.",
     "Remove from Device": "기기에서 제거",
@@ -2139,6 +2141,7 @@ const cloudProjectTranslations = <String, Map<String, String>>{
     "Refresh request status": "リクエストの状態を更新",
     "Removal confirmed.": "権限の削除を確認しました。",
     "Remove access": "アクセス権を削除",
+    "Remove from view": "一覧から削除",
     "Remove another device project before recovering this draft.":
         "この下書きを復旧するには、デバイス上の別のプロジェクトを削除してください。",
     "Remove from Device": "デバイスから削除",

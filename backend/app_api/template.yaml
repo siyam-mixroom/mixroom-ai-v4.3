@@ -3096,6 +3096,12 @@ Resources:
                 ForAllValues:StringLike:
                   dynamodb:LeadingKeys: ['cloud_project_group#*', 'cloud_project_grant#*']
             - Effect: Allow
+              Action: dynamodb:UpdateItem
+              Resource: !GetAtt CollaborationTable.Arn
+              Condition:
+                ForAllValues:StringLike:
+                  dynamodb:LeadingKeys: ['hidden_shared_groups#*']
+            - Effect: Allow
               Action: [dynamodb:GetItem, dynamodb:PutItem]
               Resource: !GetAtt AuthRateLimitsTable.Arn
             - Effect: Allow
@@ -3189,6 +3195,18 @@ Resources:
             RestApiId: !Ref BillingApi
             Path: /v1/cloud-projects/groups/me
             Method: get
+        HideSharedProject:
+          Type: Api
+          Properties:
+            RestApiId: !Ref BillingApi
+            Path: /v1/cloud-projects/groups/{group_id}/visibility
+            Method: put
+        RestoreSharedProject:
+          Type: Api
+          Properties:
+            RestApiId: !Ref BillingApi
+            Path: /v1/cloud-projects/groups/{group_id}/visibility
+            Method: delete
         ListProjectAccess:
           Type: Api
           Properties:

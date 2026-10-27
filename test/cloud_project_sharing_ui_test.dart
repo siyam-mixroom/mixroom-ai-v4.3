@@ -347,6 +347,58 @@ void main() {
     'preparation_complete': true, 'cloud_project': original,
   };
 
+  testWidgets('removing a shared project hides it without deleting access', (tester) async {
+    recipient();
+    var hidden = false;
+    final row = familyRow();
+    final service = _Service(DownloadTestClient((request) {
+      if (request.url.path.endsWith('/visibility')) {
+        expect(request.method, 'PUT');
+        hidden = true;
+        return downloadJson({'group_id': 'cp-1', 'hidden': true});
+      }
+      return downloadJson({'cloud_projects': hidden ? [] : [row],
+        'hidden_group_ids': hidden ? ['cp-1'] : [], 'next_cursor': null});
+    }));
+    addTearDown(service.close);
+    await pump(tester, projects(service));
+    await showTab(tester);
+    final menu = find.byKey(const ValueKey('shared_project_menu_cp-1'));
+    await waitForWidget(tester, menu);
+    await tester.tap(menu);
+    await frames(tester);
+    await tester.tap(find.text('Remove from view'));
+    await frames(tester);
+    expect(hidden, isTrue);
+    expect(find.byKey(const ValueKey('shared_project_cp-1')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('removing a shared family hides the entire group', (tester) async {
+    recipient();
+    final row = familyRow();
+    var hidden = false;
+    final service = _Service(DownloadTestClient((request) {
+      if (request.url.path.endsWith('/visibility')) {
+        hidden = true;
+        return downloadJson({'group_id': 'cp-1', 'hidden': true});
+      }
+      return downloadJson({'cloud_projects': [row], 'cloud_groups': [familyGroup(row)], 'next_cursor': null});
+    }));
+    addTearDown(service.close);
+    await pump(tester, projects(service, navigation: true));
+    await showTab(tester);
+    final menu = find.byKey(const ValueKey('cloud_group_menu_cp-1'));
+    await waitForWidget(tester, menu);
+    await tester.tap(menu);
+    await frames(tester);
+    await tester.tap(find.text('Remove from view'));
+    await frames(tester);
+    expect(hidden, isTrue);
+    expect(find.byKey(const ValueKey('cloud_group_cp-1')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('device library displays shared projects without hashing audio', (tester) async {
       recipient();
       late File asset;

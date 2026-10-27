@@ -422,6 +422,16 @@ class CloudProjectService {
       owner:operation.accountId, decision:decision, cycle:request.cycle, kind:request.kind, approvedRole:role);
   }
 
+  Future<void> setSharedProjectHidden({required CloudDownloadOperation operation,
+    required String groupId, required bool hidden}) async {
+    final json = await _sharingRequest(operation, hidden ? 'PUT' : 'DELETE',
+      '/v1/cloud-projects/groups/${Uri.encodeComponent(groupId)}/visibility');
+    operation.check();
+    if (json['group_id'] != groupId || json['hidden'] != hidden) {
+      throw const CloudSharingException('INVALID_RESPONSE', 'Invalid project visibility response.');
+    }
+  }
+
   Future<CloudSharedProjectPage> listSharedProjects({
     required CloudDownloadOperation operation,
     String? cursor,
