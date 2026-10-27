@@ -5869,6 +5869,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   static const Key _projectSettingsExpandRowsOnTrackSelectSwitchKey = Key(
     'project_settings_expand_rows_on_track_select_switch',
   );
+  static const Key _projectSettingsCloseRowsOnOutsideTapSwitchKey = Key(
+    'project_settings_close_rows_on_outside_tap_switch',
+  );
   static const Key _projectSettingsCloseButtonKey = Key(
     'project_settings_close_button',
   );
@@ -7511,6 +7514,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   bool _desktopFollowPlayheadContinuous = false;
   bool _allowMultipleExpandedRows = true;
   bool _expandRowsOnTrackSelect = true;
+  bool _closeRowsOnOutsideTap = true;
   bool _desktopShortcutSettingsOpen = false;
   Map<String, DesktopShortcutBinding> _desktopShortcutBindings =
       <String, DesktopShortcutBinding>{};
@@ -17293,6 +17297,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           (uiSettings?["allowMultipleExpandedRows"] as bool?) ?? true;
       _expandRowsOnTrackSelect =
           (uiSettings?["expandRowsOnTrackSelect"] as bool?) ?? true;
+      _closeRowsOnOutsideTap =
+          (uiSettings?["closeRowsOnOutsideTap"] as bool?) ?? true;
       _projectCrossfadeMode = _normalizeProjectCrossfadeMode(
         (uiSettings?["crossfadeMode"] as String?) ?? 'equal_power',
       );
@@ -20797,6 +20803,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         "desktopFollowPlayheadContinuous": _desktopFollowPlayheadContinuous,
         "allowMultipleExpandedRows": _allowMultipleExpandedRows,
         "expandRowsOnTrackSelect": _expandRowsOnTrackSelect,
+        "closeRowsOnOutsideTap": _closeRowsOnOutsideTap,
         "crossfadeMode": _projectCrossfadeMode,
         "metronomeEnabled": _metronomeEnabled,
         "metronomeVolume": _metronomeVolume,
@@ -46732,6 +46739,19 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           onChanged: (value) {
             _refreshProjectSettingsAndEditor(() {
               _expandRowsOnTrackSelect = value;
+            });
+            _scheduleProjectAutosave();
+          },
+        ),
+        const SizedBox(height: 9),
+        _buildProjectSettingsToggleRow(
+          key: _projectSettingsCloseRowsOnOutsideTapSwitchKey,
+          label: 'Close Rows on Outside Tap',
+          description: 'Close expanded track rows when tapping outside them.',
+          value: _closeRowsOnOutsideTap,
+          onChanged: (value) {
+            _refreshProjectSettingsAndEditor(() {
+              _closeRowsOnOutsideTap = value;
             });
             _scheduleProjectAutosave();
           },
@@ -90386,7 +90406,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   void _onEditorOutsideRowPointerDown(PointerDownEvent event) {
-    if (_showDawOnboarding || _v3ExecutionInProgress) {
+    if (!_closeRowsOnOutsideTap ||
+        _showDawOnboarding ||
+        _v3ExecutionInProgress) {
       _clearEditorOutsideRowPointer();
       return;
     }
@@ -90408,7 +90430,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     final down = _outsideRowDown;
     final armed = _outsideRowArmed;
     _clearEditorOutsideRowPointer();
-    if (_showDawOnboarding || _v3ExecutionInProgress) return;
+    if (!_closeRowsOnOutsideTap ||
+        _showDawOnboarding ||
+        _v3ExecutionInProgress) return;
     if (!armed || down == null) return;
     if ((event.position - down).distance > kTouchSlop) return;
     _timelineController.closeExpandedRowsForOutsideTap();
@@ -90640,6 +90664,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                           expandRowsOnTrackSelect:
                                               _expandRowsOnTrackSelect,
                                           suspendOutsideRowDismiss:
+                                              !_closeRowsOnOutsideTap ||
                                               _showDawOnboarding ||
                                               _v3ExecutionInProgress,
                                           controller: _timelineController,

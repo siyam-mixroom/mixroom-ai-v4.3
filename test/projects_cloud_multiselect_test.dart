@@ -904,13 +904,17 @@ void main() {
       if (source == 'Cloud') {
         await tester.tap(_cloudCard('uploading-cloud'));
       } else {
-        await tester.tap(find.text('Uploading song').first);
+        final project = find.text('Uploading song').first;
+        final location = tester.getCenter(project);
+        await tester.tapAt(location);
+        await tester.tapAt(location);
       }
       for (var attempt = 0; attempt < 50 && observer.openedProject == null; attempt++) {
         await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
         await tester.pump(const Duration(milliseconds: 20));
       }
       expect(observer.openedProject?.path, directory.path);
+      expect(observer.openCount, 1);
       expect(ProjectManager.cloudProjectSyncInFlight.value, contains('uploading-cloud'));
       expect(find.textContaining('Try again when it completes'), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
@@ -2641,6 +2645,7 @@ Future<void> _finishCloudDelete(WidgetTester tester, _FakeCloudProjectService se
 
 class _ProjectOpeningObserver extends NavigatorObserver {
   Directory? openedProject;
+  int openCount = 0;
 
   @override
   void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
@@ -2648,6 +2653,7 @@ class _ProjectOpeningObserver extends NavigatorObserver {
     final screen = route.builder(navigator!.context);
     if (screen is! AudioEditorScreen) return;
     openedProject = screen.projectDir;
+    openCount++;
     // Inspect navigation without starting the native audio engine in this test.
     scheduleMicrotask(() => navigator?.removeRoute(route));
   }

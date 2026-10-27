@@ -37,7 +37,7 @@ void main() {
   test(
     'opening a local project checks the cloud before pushing the editor',
     () {
-      final openProject = _methodBody(projects, 'Future<void> _openProject(');
+      final openProject = _methodBody(projects, 'Future<void> _openProjectImpl(');
       expect(openProject, contains('checkCloud'));
       expect(openProject, contains('_openLinkedLocalProject('));
       // An interrupted Cloud update is repaired before anything is read,

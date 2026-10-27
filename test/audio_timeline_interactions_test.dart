@@ -8878,6 +8878,29 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('phone outside tap keeps the track panel open when suspended', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _buildHarness(
+        clips: const <AudioTrack>[],
+        rowsOverride: <TimelineRow>[
+          TimelineRow(rowId: 1, name: 'Drums', iconId: 0),
+        ],
+        suspendOutsideRowDismiss: true,
+        onMoveClipCommit: (_, __, ___) async {},
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('timeline_row_header_0')));
+    await tester.pumpAndSettle();
+    await _tapTimelineOutsideRows(tester);
+    expect(find.byKey(const ValueKey('expanded_row_1')), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('tablet grouping footer shows selected count and group CTA',
       (tester) async {
     final rows = <TimelineRow>[

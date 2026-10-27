@@ -1789,58 +1789,83 @@ class ProjectsScreenState extends State<ProjectsScreen> {
     }
   }
 
+  Object? _preparingLocalProjectOpen;
+
   Future<void> _openProject(
     Directory dir, {
     AudioEditorInitialAction? initialAction,
     bool checkCloud = true,
   }) async {
-    if (!mounted) return;
+    if (!mounted || _preparingLocalProjectOpen != null) return;
+    final attempt = Object();
+    _preparingLocalProjectOpen = attempt;
+    try {
+      await _openProjectImpl(dir, initialAction: initialAction, checkCloud: checkCloud);
+    } finally {
+      if (identical(_preparingLocalProjectOpen, attempt)) {
+        _preparingLocalProjectOpen = null;
+      }
+    }
+  }
+
+  Future<void> _openProjectImpl(
+    Directory dir, {
+    AudioEditorInitialAction? initialAction,
+    bool checkCloud = true,
+  }) async {
     if (SharedCloudCachePaths.isManaged(dir)) {
       await _openCachedRecipient(dir, initialAction: initialAction,
           refresh: checkCloud && initialAction == null);
       return;
     }
-    final recoveryAuth=context.read<AuthService>();
-    final recoveryAccount=recoveryAuth.signedInUser?.userId,recoveryGeneration=recoveryAuth.sessionGeneration;
-    if (ProjectManager.accountLibraryEnabled) {
-      final source = await ProjectManager.readProjectJson(dir);
-      if (!mounted || recoveryAuth.sessionGeneration != recoveryGeneration ||
-          recoveryAccount == null || recoveryAccount.isEmpty ||
-          (source['libraryAccountId'] ?? source['cloudAccountId']) != recoveryAccount) return;
-    }
-    final meta = _projectMetaForDirectory(dir);
-    final savingLocal = meta != null && _localCloudSaveInFlight(meta);
-    // Uploads publish a snapshot. Opening the local working copy must not wait
-    // for their network work or try to recover their active publication intent.
-    if(!savingLocal && recoveryAuth.isSignedIn && await OwnerCloudPublication.hasCreationIntentFor(dir)) {
-      if(!mounted || recoveryAuth.sessionGeneration!=recoveryGeneration || recoveryAuth.signedInUser?.userId!=recoveryAccount) return;
-      final json=await ProjectManager.readProjectJson(dir);
-      final projectId=personalCloudProjectId(recoveryAccount!,'${json['projectId']}');
-      final binding=await OwnerCloudPublication.creationDirectoryFor(recoveryAccount,projectId);
-      if(!mounted || recoveryAuth.sessionGeneration!=recoveryGeneration || recoveryAuth.signedInUser?.userId!=recoveryAccount) return;
-      if(binding?.absolute.path==dir.absolute.path) {
-        try {
-          final recovered=await _recoverFirstPublication(recoveryAuth,dir,projectId);
-          if(recovered?.metadataRecovered==false) {
-            throw const CloudSharingException('INTENT_RECOVERY_REQUIRED','Published; local sync metadata needs recovery. Retry Prepare for sharing.');
-          }
-        } on CloudSharingException catch(error) {
-          if(error.code!='PUBLICATION_IN_PROGRESS') {
-            if(mounted) _showLibrarySnackBar(context,error.message,tone:AppPopupTone.warning);
-            return;
+    showLoadingDialog(context, message: L10n.translate(context, 'Opening project…'));
+    ProjectMeta? meta;
+    var savingLocal = false;
+    try {
+      final recoveryAuth=context.read<AuthService>();
+      final recoveryAccount=recoveryAuth.signedInUser?.userId,recoveryGeneration=recoveryAuth.sessionGeneration;
+      if (ProjectManager.accountLibraryEnabled) {
+        final source = await ProjectManager.readProjectJson(dir);
+        if (!mounted || recoveryAuth.sessionGeneration != recoveryGeneration ||
+            recoveryAccount == null || recoveryAccount.isEmpty ||
+            (source['libraryAccountId'] ?? source['cloudAccountId']) != recoveryAccount) return;
+      }
+      meta = _projectMetaForDirectory(dir);
+      savingLocal = meta != null && _localCloudSaveInFlight(meta);
+      // Uploads publish a snapshot. Opening the local working copy must not wait
+      // for their network work or try to recover their active publication intent.
+      if(!savingLocal && recoveryAuth.isSignedIn && await OwnerCloudPublication.hasCreationIntentFor(dir)) {
+        if(!mounted || recoveryAuth.sessionGeneration!=recoveryGeneration || recoveryAuth.signedInUser?.userId!=recoveryAccount) return;
+        final json=await ProjectManager.readProjectJson(dir);
+        final projectId=personalCloudProjectId(recoveryAccount!,'${json['projectId']}');
+        final binding=await OwnerCloudPublication.creationDirectoryFor(recoveryAccount,projectId);
+        if(!mounted || recoveryAuth.sessionGeneration!=recoveryGeneration || recoveryAuth.signedInUser?.userId!=recoveryAccount) return;
+        if(binding?.absolute.path==dir.absolute.path) {
+          try {
+            final recovered=await _recoverFirstPublication(recoveryAuth,dir,projectId);
+            if(recovered?.metadataRecovered==false) {
+              throw const CloudSharingException('INTENT_RECOVERY_REQUIRED','Published; local sync metadata needs recovery. Retry Prepare for sharing.');
+            }
+          } on CloudSharingException catch(error) {
+            if(error.code!='PUBLICATION_IN_PROGRESS') {
+              if(mounted) _showLibrarySnackBar(context,error.message,tone:AppPopupTone.warning);
+              return;
+            }
           }
         }
+        if(!mounted) return;
       }
-      if(!mounted) return;
+      // A Cloud update that was cut off (crash, kill) leaves repair markers in
+      // the folder. Fix them before the editor reads anything.
+      try {
+        await ProjectBundleImport.recoverInterruptedUpdate(dir);
+      } catch (error) {
+        debugPrint('Interrupted update recovery failed: $error');
+      }
+      if(!mounted || recoveryAuth.sessionGeneration!=recoveryGeneration || recoveryAuth.signedInUser?.userId!=recoveryAccount) return;
+    } finally {
+      if (mounted) Navigator.of(context).pop();
     }
-    // A Cloud update that was cut off (crash, kill) leaves repair markers in
-    // the folder. Fix them before the editor reads anything.
-    try {
-      await ProjectBundleImport.recoverInterruptedUpdate(dir);
-    } catch (error) {
-      debugPrint('Interrupted update recovery failed: $error');
-    }
-    if(!mounted || recoveryAuth.sessionGeneration!=recoveryGeneration || recoveryAuth.signedInUser?.userId!=recoveryAccount) return;
     if (!checkCloud || initialAction != null || savingLocal) {
       await _pushEditor(dir, initialAction: initialAction);
       return;
@@ -1890,61 +1915,64 @@ class ProjectsScreenState extends State<ProjectsScreen> {
     Future<void> Function()? beforeNavigation,
     VoidCallback? onEditorClosed,
   }) async {
+    showLoadingDialog(
+      context,
+      message: L10n.translate(context,
+          initialAction == null ? 'Opening project…' : 'Preparing export…'),
+    );
     final openingAuth = context.read<AuthService>();
     final openingAccount = openingAuth.signedInUser?.userId;
     final openingGeneration = openingAuth.sessionGeneration;
     DawProjectAccessContext? sharedAccess;
     final protectedCache = SharedCloudCachePaths.isManaged(dir);
-    if (protectedCache) {
-      final auth = context.read<AuthService>();
-      final record = await SharedCloudCacheStore(await ProjectManager.libraryDirectory())
-          .readFor(dir, auth.signedInUser?.userId ?? '');
-      if (!mounted) return;
-      cloudOperation?.check();
-      sharedAccess = record.context(auth);
-    } else {
-      final source = await ProjectManager.readProjectJson(dir);
-      final workspace = (source['cloudWorkspaceId'] ?? '').toString();
-      final group = (source['cloudGroupId'] ?? '').toString();
-      final project = (source['cloudProjectId'] ?? '').toString();
-      if (workspace.isNotEmpty && group.isNotEmpty && project.isNotEmpty) {
-        final operation = cloudOperation ?? CloudDownloadOperation(openingAuth);
-        try {
-          final descriptor = await _cloudProjectService.resolveInvitation(
-            operation: operation, groupId: group, projectId: project);
-          final verified = await _cloudProjectService.authorizeDownload(
-            project: descriptor, operation: operation);
-          operation.check();
-          if (verified.effectiveOwnerId != operation.accountId) {
-            throw const ProjectAccessDenied('Open this shared workspace project from its current cloud entry.');
+    try {
+      if (protectedCache) {
+        final auth = context.read<AuthService>();
+        final record = await SharedCloudCacheStore(await ProjectManager.libraryDirectory())
+            .readFor(dir, auth.signedInUser?.userId ?? '');
+        if (!mounted) return;
+        cloudOperation?.check();
+        sharedAccess = record.context(auth);
+      } else {
+        final source = await ProjectManager.readProjectJson(dir);
+        final workspace = (source['cloudWorkspaceId'] ?? '').toString();
+        final group = (source['cloudGroupId'] ?? '').toString();
+        final project = (source['cloudProjectId'] ?? '').toString();
+        if (workspace.isNotEmpty && group.isNotEmpty && project.isNotEmpty) {
+          final operation = cloudOperation ?? CloudDownloadOperation(openingAuth);
+          try {
+            final descriptor = await _cloudProjectService.resolveInvitation(
+              operation: operation, groupId: group, projectId: project);
+            final verified = await _cloudProjectService.authorizeDownload(
+              project: descriptor, operation: operation);
+            operation.check();
+            if (verified.effectiveOwnerId != operation.accountId) {
+              throw const ProjectAccessDenied('Open this shared workspace project from its current cloud entry.');
+            }
+            sharedAccess = DawProjectAccessContext.fromAuthorization(
+              auth: openingAuth,
+              authorization: {
+                'owner_user_id': verified.effectiveOwnerId, 'role': verified.role,
+                'group_id': verified.groupId, 'project_id': verified.projectId,
+                'member_kind': verified.memberKind,
+                // Current authority never replaces a retained local working base.
+                'revision': source['cloudDocumentRevision'],
+                'workspace_id': verified.workspaceId, 'organization_id': verified.organizationId,
+                'workspace_can_write': verified.workspaceCanWrite,
+              },
+              ownerDisplayName: descriptor.ownerProfile.label,
+              cacheDirectory: dir, localProjectId: source['projectId'] as String?,
+            );
+          } finally {
+            if (cloudOperation == null) operation.dispose();
           }
-          sharedAccess = DawProjectAccessContext.fromAuthorization(
-            auth: openingAuth,
-            authorization: {
-              'owner_user_id': verified.effectiveOwnerId, 'role': verified.role,
-              'group_id': verified.groupId, 'project_id': verified.projectId,
-              'member_kind': verified.memberKind,
-              // Current authority never replaces a retained local working base.
-              'revision': source['cloudDocumentRevision'],
-              'workspace_id': verified.workspaceId, 'organization_id': verified.organizationId,
-              'workspace_can_write': verified.workspaceCanWrite,
-            },
-            ownerDisplayName: descriptor.ownerProfile.label,
-            cacheDirectory: dir, localProjectId: source['projectId'] as String?,
-          );
-        } finally {
-          if (cloudOperation == null) operation.dispose();
         }
       }
+    } catch (_) {
+      if (mounted) Navigator.of(context).pop();
+      rethrow;
     }
     if (!mounted) return;
-    showLoadingDialog(
-      context,
-      message: L10n.translate(
-        context,
-        initialAction == null ? 'Opening project…' : 'Preparing export…',
-      ),
-    );
 
     // TODO: also an arbitrary delay to hide the blocking UI lag involved in opening the project
     await Future.delayed(const Duration(milliseconds: 300));
@@ -1970,6 +1998,7 @@ class ProjectsScreenState extends State<ProjectsScreen> {
     if (beforeNavigation != null) await beforeNavigation();
     if (!mounted) return;
     cloudOperation?.check();
+    _preparingLocalProjectOpen = null;
     final exitAction = await Navigator.push(
       context,
       _NoSwipeMaterialPageRoute(
@@ -2147,7 +2176,7 @@ class ProjectsScreenState extends State<ProjectsScreen> {
       return;
     }
     if (_localCloudSaveInFlight(meta, cloud)) {
-      await _openProject(meta.dir, checkCloud: false);
+      await _pushEditor(meta.dir);
       return;
     }
     if ((meta.cloudGroupId ?? '').isNotEmpty &&
