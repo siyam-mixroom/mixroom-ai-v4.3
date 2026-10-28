@@ -1104,6 +1104,31 @@ class AudioCanvasTimelineController {
   void Function(int row)? _ensureRowVisible;
   void Function(double timeMs, int? row)? _revealComment;
   void revealComment(double timeMs, int? row) => _revealComment?.call(timeMs, row);
+
+  Future<void> Function(int row, int effectIndex, String paramId)?
+  _revealRowEffectParameter;
+
+  void bindRowEffectParameterReveal(
+    Future<void> Function(int row, int effectIndex, String paramId) reveal,
+  ) {
+    _revealRowEffectParameter = reveal;
+  }
+
+  void unbindRowEffectParameterReveal(
+    Future<void> Function(int row, int effectIndex, String paramId) reveal,
+  ) {
+    if (identical(_revealRowEffectParameter, reveal)) {
+      _revealRowEffectParameter = null;
+    }
+  }
+
+  Future<void> revealRowEffectParameter(
+    int row,
+    int effectIndex,
+    String paramId,
+  ) async {
+    await _revealRowEffectParameter?.call(row, effectIndex, paramId);
+  }
   final ValueNotifier<TimelineTopControlsState> _topControls =
       ValueNotifier<TimelineTopControlsState>(TimelineTopControlsState.initial);
   final ValueNotifier<TimelineHorizontalScrollbarState> _horizontalScrollbar =
@@ -5544,6 +5569,16 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline>
     widget.onTutorialRowTabSelected?.call(row, normalizedTab);
   }
 
+  Future<void> _revealRowEffectParameter(
+    int row,
+    int effectIndex,
+    String paramId,
+  ) async {
+    final revealer = await _waitForRowParameterRevealer(row);
+    if (!mounted || revealer == null || paramId.trim().isEmpty) return;
+    await revealer(effectIndex, paramId);
+  }
+
   Future<Future<void> Function(int, String)?> _waitForRowParameterRevealer(
     int row, {
     int maxAttempts = 10,
@@ -6881,6 +6916,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline>
       ensureRowVisible: _ensureRowVisibleInViewport,
       revealComment: _revealComment,
     );
+    widget.controller?.bindRowEffectParameterReveal(_revealRowEffectParameter);
     _attachRowOutsideDismiss();
     _syncRowUiState();
     widget.externalSampleDragPassThrough?.addListener(
@@ -7173,6 +7209,7 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline>
       _handleExternalSampleDragActivityChanged,
     );
     _detachRowOutsideDismiss();
+    widget.controller?.unbindRowEffectParameterReveal(_revealRowEffectParameter);
     widget.controller?._unbind(
       ensureRowExpanded: ensureRowExpanded,
       showMasterAutomationLane: showMasterAutomationLane,

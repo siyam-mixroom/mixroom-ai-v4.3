@@ -4734,6 +4734,9 @@ def handler(event: Dict[str, Any], _context: Any) -> Dict[str, Any]:
         except Exception:
             reply_usage_payloads = []
             final_log_only_context["v3_language_decision_matched"] = False
+        ui_guide = validated_v3_plan.get("ui_guide")
+        if isinstance(ui_guide, dict):
+            final_log_only_context["v3_ui_guide_goal"] = ui_guide.get("goal")
         language_attempts = int(
             final_log_only_context.get("v3_language_decision_count") or 0
         )

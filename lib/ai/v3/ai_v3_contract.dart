@@ -8,6 +8,30 @@ const String aiV3GeneratedMidiPolicy = 'notes_512_v1';
 const String aiV3PlanOutputPolicy = 'serialized_plan_64000_bytes_v1';
 const String aiV3MidiReplaceExplicitLengthCapability =
     'daw.midi_compose.replace_notes.explicit_length_v1';
+const String aiV3UiGuideCapability = 'daw.ui_guide.v1';
+const Set<String> aiV3UiGuideGoals = <String>{
+  'export',
+  'add_audio_track',
+  'add_instrument_track',
+  'track_effects',
+  'track_volume',
+  'track_automation',
+  'master_effects',
+  'one_button_mix',
+  'record',
+  'project_settings',
+  'tempo_and_key',
+  'play_pause',
+  'restart',
+  'timeline',
+  'piano_roll',
+  'track_mute',
+  'track_solo',
+  'track_pan',
+  'master_volume',
+  'track_effect_parameter',
+};
+const Set<String> aiV3UiGuideOutcomes = <String>{'respond', 'unsupported'};
 const int aiV3MaxSerializedPlanBytes = 64000;
 const int aiV3MaxRuntimeMidiStateBytes = 4000000;
 const String aiV3PhoneMicCleanupPreset = 'phone_mic_cleanup_v1';
@@ -253,18 +277,86 @@ class AiV3Command {
   };
 }
 
+class AiV3UiGuide {
+  const AiV3UiGuide({
+    required this.goal,
+    this.rowId,
+    this.effectId,
+    this.parameterId,
+  });
+
+  final String goal;
+  final int? rowId;
+  final String? effectId;
+  final String? parameterId;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'goal': goal,
+    'row_id': rowId,
+    if (effectId != null) 'effect_id': effectId,
+    if (parameterId != null) 'parameter_id': parameterId,
+  };
+
+  static String? _optionalId(Object? raw) {
+    if (raw == null) return null;
+    if (raw is! String) {
+      throw const AiV3ContractException('v3_ui_guide_invalid');
+    }
+    final trimmed = raw.trim();
+    return trimmed.isEmpty ? null : trimmed;
+  }
+
+  static AiV3UiGuide? fromJson(Object? raw, {required String outcome}) {
+    if (raw == null) return null;
+    if (raw is! Map) {
+      throw const AiV3ContractException('v3_ui_guide_invalid');
+    }
+    final guide = Map<String, dynamic>.from(raw);
+    const allowed = <String>{'goal', 'row_id', 'effect_id', 'parameter_id'};
+    final actual = guide.keys.map((key) => key.toString()).toSet();
+    if (!actual.containsAll(const <String>{'goal', 'row_id'}) ||
+        actual.difference(allowed).isNotEmpty) {
+      throw const AiV3ContractException('v3_ui_guide_invalid');
+    }
+    final goal = guide['goal'];
+    final rowId = guide['row_id'];
+    if (goal is! String ||
+        !aiV3UiGuideGoals.contains(goal) ||
+        (rowId != null && (rowId is! int || rowId < 0))) {
+      throw const AiV3ContractException('v3_ui_guide_invalid');
+    }
+    if (!aiV3UiGuideOutcomes.contains(outcome)) {
+      throw const AiV3ContractException('v3_ui_guide_outcome_invalid');
+    }
+    final effectId = guide.containsKey('effect_id')
+        ? _optionalId(guide['effect_id'])
+        : null;
+    final parameterId = guide.containsKey('parameter_id')
+        ? _optionalId(guide['parameter_id'])
+        : null;
+    return AiV3UiGuide(
+      goal: goal,
+      rowId: rowId as int?,
+      effectId: effectId,
+      parameterId: parameterId,
+    );
+  }
+}
+
 class AiV3Plan {
   const AiV3Plan({
     required this.outcome,
     required this.userMessage,
     required this.commands,
     this.questionOptions = const <String>[],
+    this.uiGuide,
   });
 
   final String outcome;
   final String userMessage;
   final List<AiV3Command> commands;
   final List<String> questionOptions;
+  final AiV3UiGuide? uiGuide;
 
   bool get isMutating => outcome == 'plan' && commands.isNotEmpty;
 
@@ -274,6 +366,7 @@ class AiV3Plan {
     'user_message': userMessage,
     'commands': commands.map((value) => value.toJson()).toList(),
     'question_options': questionOptions,
+    if (uiGuide != null) 'ui_guide': uiGuide!.toJson(),
   };
 
   factory AiV3Plan.fromJson(
@@ -298,13 +391,17 @@ class AiV3Plan {
         .isNotEmpty) {
       throw const AiV3ContractException('v3_resource_ref_surface_invalid');
     }
-    _requireExactKeys(raw, const <String>{
-      'schema_version',
-      'outcome',
-      'user_message',
-      'commands',
-      'question_options',
-    }, 'v3_plan_fields_invalid');
+    _requireExactKeys(
+      Map<String, dynamic>.of(raw)..remove('ui_guide'),
+      const <String>{
+        'schema_version',
+        'outcome',
+        'user_message',
+        'commands',
+        'question_options',
+      },
+      'v3_plan_fields_invalid',
+    );
     if (raw['schema_version'] != aiV3PlanVersion) {
       throw const AiV3ContractException('v3_plan_version_invalid');
     }
@@ -385,6 +482,7 @@ class AiV3Plan {
       userMessage: userMessage,
       commands: List<AiV3Command>.unmodifiable(commands),
       questionOptions: options,
+      uiGuide: AiV3UiGuide.fromJson(raw['ui_guide'], outcome: outcome),
     );
   }
 }

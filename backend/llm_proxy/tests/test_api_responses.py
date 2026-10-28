@@ -2717,6 +2717,44 @@ class ApiResponsesTests(unittest.TestCase):
         self.assertTrue(final_log["v3_language_translation_attempted"])
         self.assertTrue(final_log["v3_language_decision_matched"])
 
+    def test_v3_ui_guide_survives_the_unsupported_next_step_rewrite(self) -> None:
+        body = self._v3_context_body(original_request="Export my song as MP3.")
+        body["core_context"]["runtime_capabilities"] = ["daw.ui_guide.v1"]
+        draft = self._v3_respond_plan()
+        draft.update(
+            outcome="unsupported",
+            user_message="That action is not available.",
+            ui_guide={"goal": "export", "row_id": None},
+        )
+        replacement = "I can't export from chat. Tap Export at the top and choose MP3."
+        result, provider, final_log = self._run_v3_provider_case(
+            body,
+            [
+                self._v3_provider_plan_payload(draft, response_id="draft"),
+                self._v3_reply_check_payload(
+                    satisfied=False,
+                    outcome="unsupported",
+                    user_message=replacement,
+                ),
+            ],
+            [
+                self._decision_response(same_language=True, unsupported=False),
+                self._decision_response(same_language=True, unsupported=True),
+            ],
+        )
+        self.assertEqual(result["statusCode"], 200)
+        plan = json.loads(result["body"])["plan"]
+        self.assertEqual(plan["outcome"], "unsupported")
+        self.assertEqual(plan["user_message"], replacement)
+        self.assertEqual(
+            plan["ui_guide"],
+            {"goal": "export", "row_id": None, "effect_id": None, "parameter_id": None},
+        )
+        self.assertIn("ui_guide", json.dumps(provider.request_bodies[0]["tools"]))
+        self.assertTrue(final_log["v3_language_translation_attempted"])
+        self.assertTrue(final_log["v3_language_decision_matched"])
+        self.assertEqual(final_log["v3_ui_guide_goal"], "export")
+
     def test_v3_language_decision_keeps_the_original_when_the_rewrite_is_unsafe(self) -> None:
         body = self._v3_context_body(original_request="How do I export a mix?")
         draft = self._v3_respond_plan()

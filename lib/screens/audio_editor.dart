@@ -151,6 +151,10 @@ import 'package:mixroom/ai/onnx_magnitude_predictor.dart';
 import 'package:mixroom/ai/producer_data_collector.dart';
 import 'package:mixroom/ai/project_state_builder.dart';
 import 'package:mixroom/ai/remote_mixing_magnitude_predictor.dart';
+import 'package:mixroom/ai/ui_guide/ai_ui_guide.dart';
+import 'package:mixroom/ai/ui_guide/ai_ui_guide_copy.dart';
+import 'package:mixroom/ai/ui_guide/ai_ui_guide_preferences.dart';
+import 'package:mixroom/widgets/ai_ui_guide_replay_chip.dart';
 import 'package:mixroom/ai/v3/ai_v3_context.dart';
 import 'package:mixroom/ai/v3/ai_v3_library_index.dart';
 import 'package:mixroom/ai/v3/ai_v3_execution_failure_message.dart';
@@ -7892,6 +7896,14 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   bool _dawTutorialAwaitingChatReply = false;
   bool _dawTutorialChatAdvanceInFlight = false;
   final _dawTutorialReplyTracker = DawTutorialReplyTracker();
+  AiUiGuideRequest? _aiUiGuide;
+  int? _aiUiGuideRow;
+  List<AiUiGuideStep> _aiUiGuideSteps = const <AiUiGuideStep>[];
+  int _aiUiGuideTotalSteps = 0;
+  int _aiUiGuideStepKey = 0;
+  bool _aiUiGuideStepCompleted = false;
+  Timer? _aiUiGuideAdvanceTimer;
+  Timer? _aiUiGuideAnchorTimer;
   bool _rowLimitUpgradeDialogOpen = false;
   bool _isDialogOpen = false; // to fix weird issue on iPad iOS 26 where opening some dialogue would insta-close it
   final Map<String, _HostedPluginRestoreEntry> _hostedPluginRestoreEntries =
@@ -11094,6 +11106,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if (!isKeyDown && !isKeyRepeat && !isKeyUp) return false;
 
     final key = event.logicalKey;
+    if (isKeyDown && key == LogicalKeyboardKey.escape && _aiUiGuide != null) {
+      _endAiUiGuide();
+      return true;
+    }
     final midiPitch = _desktopMidiPitchForKey(key);
     if (isKeyUp && midiPitch != null) {
       final action = transitionDesktopMidiKey(
@@ -11398,6 +11414,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     unawaited(_refreshPlatformCapabilities());
     _sampleBrowserPreferencesFuture = _loadDesktopEditorPrefs();
     unawaited(_loadBluetoothRecordingPrefs());
+    unawaited(AiUiGuidePreferences.isEnabled());
     // prewarmFFT(); // so that AI sync first run is not heavy (this was for video/audio sync)
 
     _transportTicker = Ticker((_) {
@@ -14635,6 +14652,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   void _startDawOnboarding() {
     if (!mounted || _kDawTutorialSequence.isEmpty) return;
+    _endAiUiGuide();
     setState(() {
       _showDawOnboarding = true;
       _dawOnboardingStepIndex = 0;
@@ -14678,6 +14696,310 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     _mixHighlighter.clear();
     if (keys.isEmpty) return;
     _mixHighlighter.trigger(keys, persistent: true);
+  }
+
+  AiUiGuideUiState _aiUiGuideUiState() {
+    final expandedRows = <int>{
+      for (var i = 0; i < _rowExpanded.length; i++)
+        if (_rowExpanded[i]) i,
+    };
+    final rowTabs = <int, int>{
+      for (var i = 0; i < _rowExpandedTab.length; i++) i: _rowExpandedTab[i],
+    };
+    final masterOpen = _useTabletDesktopDawOnboardingLayout()
+        ? _masterMeterExpanded && !_tabletRightPanelCollapsed
+        : _showMasterRack;
+    return AiUiGuideUiState(
+      rowCount: _rowCount,
+      selectedRow: _selectedRow,
+      expandedRows: expandedRows,
+      rowTabs: rowTabs,
+      addPanelOpen: _showAddActionsPanel,
+      masterOpen: masterOpen,
+      pianoRollOpen: _showPianoRoll,
+    );
+  }
+
+  List<AiUiGuideStep> _resolveAiUiGuideStepsNow(
+    AiUiGuideRequest request,
+    int? row,
+  ) {
+    return resolveAiUiGuideSteps(
+      goal: request.goal,
+      rowIndex: row,
+      layout: _useTabletDesktopDawOnboardingLayout()
+          ? AiUiGuideLayout.tabletDesktop
+          : AiUiGuideLayout.phone,
+      state: _aiUiGuideUiState(),
+      effectId: request.effectId,
+      parameterId: request.parameterId,
+    );
+  }
+
+  void _startAiUiGuide(AiUiGuideRequest request) {
+    if (!mounted || _showDawOnboarding) return;
+    if (!AiUiGuidePreferences.enabled.value) return;
+    _aiUiGuideAdvanceTimer?.cancel();
+    _aiUiGuideAnchorTimer?.cancel();
+    final rowId = request.rowId;
+    final requestedRow = rowId == null ? -1 : _rowIndexForId(rowId);
+    final row = request.goal.needsTrack
+        ? resolveAiUiGuideRow(
+            requestedRowIndex: requestedRow < 0 ? null : requestedRow,
+            state: _aiUiGuideUiState(),
+          )
+        : null;
+    final steps = _resolveAiUiGuideStepsNow(request, row);
+    if (steps.isEmpty) return;
+    if (!_useTabletDesktopDawOnboardingLayout()) _collapseChatWindow();
+    setState(() {
+      _aiUiGuide = request;
+      _aiUiGuideRow = row;
+      _aiUiGuideSteps = steps;
+      _aiUiGuideTotalSteps = steps.length;
+      _aiUiGuideStepKey++;
+      _aiUiGuideStepCompleted = false;
+    });
+    debugPrint(
+      '[AI_UI_GUIDE] start goal=${request.goal.wireName} row=$row '
+      'steps=${steps.map((s) => s.caption.name).join(',')}',
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) => _showAiUiGuideStep());
+  }
+
+  void _showAiUiGuideStep() {
+    if (!mounted || _aiUiGuide == null || _aiUiGuideSteps.isEmpty) return;
+    final step = _aiUiGuideSteps.first;
+    final row = step.row;
+    if (row != null) _timelineController.ensureRowVisible(row);
+    if (step.caption == AiUiGuideCaption.effectParameter) {
+      unawaited(_showAiUiGuideEffectParameter(step, stepKey: _aiUiGuideStepKey));
+      return;
+    }
+    final keys = step.haloKeys.map(HaloKey.new).toList(growable: false);
+    _mixHighlighter.clear();
+    _mixHighlighter.trigger(keys, persistent: true);
+    _aiUiGuideAnchorTimer?.cancel();
+    final stepKey = _aiUiGuideStepKey;
+    _armAiUiGuideMissingAnchor(step, keys, stepKey);
+  }
+
+  void _replaceAiUiGuideCurrentStep(
+    AiUiGuideStep replacement, {
+    required int stepKey,
+  }) {
+    if (!mounted || _aiUiGuide == null || stepKey != _aiUiGuideStepKey) return;
+    if (_aiUiGuideSteps.isEmpty) return;
+    setState(() {
+      _aiUiGuideSteps = <AiUiGuideStep>[
+        replacement,
+        ..._aiUiGuideSteps.skip(1),
+      ];
+    });
+  }
+
+  void _armAiUiGuideMissingAnchor(
+    AiUiGuideStep step,
+    List<HaloKey> keys,
+    int stepKey,
+  ) {
+    _aiUiGuideAnchorTimer?.cancel();
+    _aiUiGuideAnchorTimer = Timer(const Duration(milliseconds: 1200), () {
+      if (!mounted || _aiUiGuide == null || stepKey != _aiUiGuideStepKey) {
+        return;
+      }
+      if (_mixHighlighter.targetBounds(keys).isNotEmpty) return;
+      debugPrint('[AI_UI_GUIDE] end reason=anchor_missing step=${step.caption.name}');
+      _endAiUiGuide();
+    });
+  }
+
+  Future<void> _showAiUiGuideEffectParameter(
+    AiUiGuideStep step, {
+    required int stepKey,
+  }) async {
+    final row = step.row;
+    final request = _aiUiGuide;
+    if (!mounted || row == null || request == null) return;
+    var names = const <String>[];
+    try {
+      final loaded = await JuceAudioEngine.getTrackEffectsForRow(row);
+      names = loaded.map((name) => name.toString()).toList(growable: false);
+    } catch (error) {
+      debugPrint('[AI_UI_GUIDE] effect lookup failed: $error');
+    }
+    if (!mounted || _aiUiGuide == null || stepKey != _aiUiGuideStepKey) return;
+    final wanted = (request.effectId ?? '').trim().toLowerCase();
+    var effectIndex = -1;
+    for (var index = 0; index < names.length; index++) {
+      if (wanted.isNotEmpty && names[index].trim().toLowerCase() == wanted) {
+        effectIndex = index;
+        break;
+      }
+    }
+    if (effectIndex < 0 && wanted.isNotEmpty) {
+      final hits = <int>[];
+      for (var index = 0; index < names.length; index++) {
+        final name = names[index].trim().toLowerCase();
+        if (name.contains(wanted) ||
+            (name.length >= 3 && wanted.contains(name))) {
+          hits.add(index);
+        }
+      }
+      if (hits.length == 1) effectIndex = hits.single;
+    }
+    if (effectIndex < 0) {
+      _replaceAiUiGuideCurrentStep(
+        AiUiGuideStep(
+          caption: AiUiGuideCaption.addEffect,
+          haloKeys: <String>['row:$row:add_effect'],
+          row: row,
+        ),
+        stepKey: stepKey,
+      );
+      final keys = <HaloKey>[HaloKey('row:$row:add_effect')];
+      _mixHighlighter.clear();
+      _mixHighlighter.trigger(keys, persistent: true);
+      _armAiUiGuideMissingAnchor(step, keys, stepKey);
+      return;
+    }
+    final param = (request.parameterId ?? '').trim();
+    final paramLower = param.toLowerCase();
+    final paramSlug = aiUiGuideSlug(param);
+    final effectSlug = aiUiGuideSlug(request.effectId ?? '');
+    final haloKeys = <String>[
+      if (paramLower.isNotEmpty)
+        'row:$row:fx_index:$effectIndex:param:$paramLower',
+      if (paramSlug.isNotEmpty && paramSlug != paramLower)
+        'row:$row:fx_index:$effectIndex:param:$paramSlug',
+      if (effectSlug.isNotEmpty) 'row:$row:fx_contains:$effectSlug',
+    ];
+    if (haloKeys.isEmpty) {
+      haloKeys.add('row:$row:fx_index:$effectIndex');
+    }
+    _replaceAiUiGuideCurrentStep(
+      AiUiGuideStep(
+        caption: AiUiGuideCaption.effectParameter,
+        haloKeys: haloKeys,
+        row: row,
+        combineTargets: true,
+      ),
+      stepKey: stepKey,
+    );
+    final keys = haloKeys.map(HaloKey.new).toList(growable: false);
+    if (_useTabletDesktopDawOnboardingLayout()) {
+      setState(() {
+        _selectedRow = row;
+        _tabletRowDetailTab = 1;
+        _tabletRightPanelTab = 'fx';
+        _tabletRightPanelCollapsed = false;
+        _tabletSelectedRowFxRow = row;
+        _tabletSelectedRowFxIndex = effectIndex;
+      });
+      await WidgetsBinding.instance.endOfFrame;
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted || stepKey != _aiUiGuideStepKey) return;
+      final revealer = _tabletSelectedRowFxParameterRevealer;
+      if (revealer != null && param.isNotEmpty) {
+        await revealer(effectIndex, param);
+      }
+    } else if (param.isNotEmpty) {
+      await _timelineController.revealRowEffectParameter(row, effectIndex, param);
+    }
+    if (!mounted || stepKey != _aiUiGuideStepKey) return;
+    _mixHighlighter.clear();
+    _mixHighlighter.trigger(keys, persistent: true);
+    _armAiUiGuideMissingAnchor(step, keys, stepKey);
+  }
+
+  void _handleAiUiGuideUiChanged() {
+    if (_aiUiGuide == null) return;
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _refreshAiUiGuideSteps(),
+    );
+  }
+
+  void _refreshAiUiGuideSteps() {
+    final request = _aiUiGuide;
+    if (!mounted || request == null || _aiUiGuideStepCompleted) return;
+    final row = _aiUiGuideRow;
+    if (row != null && row >= _rowCount) {
+      _endAiUiGuide();
+      return;
+    }
+    final steps = _resolveAiUiGuideStepsNow(request, row);
+    final current = _aiUiGuideSteps.isEmpty ? null : _aiUiGuideSteps.first;
+    if (steps.isEmpty) {
+      _endAiUiGuide();
+      return;
+    }
+    final next = steps.first;
+    if (current != null &&
+        current.caption == next.caption &&
+        current.row == next.row) {
+      _aiUiGuideSteps = steps;
+      return;
+    }
+    if (steps.length >= _aiUiGuideSteps.length) {
+      _setAiUiGuideSteps(steps);
+      return;
+    }
+    setState(() => _aiUiGuideStepCompleted = true);
+    _aiUiGuideAdvanceTimer?.cancel();
+    _aiUiGuideAdvanceTimer = Timer(const Duration(milliseconds: 600), () {
+      if (!mounted || _aiUiGuide == null) return;
+      final latest = _resolveAiUiGuideStepsNow(request, row);
+      if (latest.isEmpty) {
+        _endAiUiGuide();
+        return;
+      }
+      _setAiUiGuideSteps(latest);
+    });
+  }
+
+  void _setAiUiGuideSteps(List<AiUiGuideStep> steps) {
+    setState(() {
+      _aiUiGuideSteps = steps;
+      if (steps.length > _aiUiGuideTotalSteps) {
+        _aiUiGuideTotalSteps = steps.length;
+      }
+      _aiUiGuideStepKey++;
+      _aiUiGuideStepCompleted = false;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) => _showAiUiGuideStep());
+  }
+
+  void _handleAiUiGuidePointerUp(Offset position, AiUiGuideStep step) {
+    final keys = step.haloKeys.map(HaloKey.new).toList(growable: false);
+    final hit = _mixHighlighter
+        .targetBounds(keys)
+        .any((rect) => rect.inflate(4).contains(position));
+    if (!hit) return;
+    if (step.isLast) {
+      _endAiUiGuide();
+      return;
+    }
+    Timer(const Duration(milliseconds: 350), _refreshAiUiGuideSteps);
+  }
+
+  void _endAiUiGuide() {
+    _aiUiGuideAdvanceTimer?.cancel();
+    _aiUiGuideAnchorTimer?.cancel();
+    if (_aiUiGuide == null) return;
+    if (!_showDawOnboarding) _mixHighlighter.clear();
+    void reset() {
+      _aiUiGuide = null;
+      _aiUiGuideRow = null;
+      _aiUiGuideSteps = const <AiUiGuideStep>[];
+      _aiUiGuideTotalSteps = 0;
+      _aiUiGuideStepCompleted = false;
+    }
+
+    if (mounted) {
+      setState(reset);
+    } else {
+      reset();
+    }
   }
 
   void _syncDawOnboardingUiForStep(_DawTutorialStepId stepId) {
@@ -15141,6 +15463,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   void _handleDawOnboardingAddButtonOpened() {
+    _handleAiUiGuideUiChanged();
     if (!_showDawOnboarding) return;
     if (_currentDawOnboardingStepId == _DawTutorialStepId.addButton) {
       _scheduleDawOnboardingAdvance();
@@ -15177,6 +15500,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   void _handleDawOnboardingRowExpansionChanged(int row, bool expanded) {
     _handleTimelineRowExpansionChanged(row, expanded);
+    _handleAiUiGuideUiChanged();
     if (!_showDawOnboarding || !expanded) return;
     _dawTutorialRowIndex = row;
     if (_currentDawOnboardingStepId == _DawTutorialStepId.rowExpand) {
@@ -15186,6 +15510,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   void _handleDawOnboardingRowTabSelected(int row, int tab) {
     _handleTimelineRowTabSelected(row, tab);
+    _handleAiUiGuideUiChanged();
     if (!_showDawOnboarding) return;
     _dawTutorialRowIndex = row;
     if (_currentDawOnboardingStepId == _DawTutorialStepId.rowEffectsTab &&
@@ -15226,6 +15551,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   void _handleDawOnboardingMasterOpened() {
+    _handleAiUiGuideUiChanged();
     if (!_showDawOnboarding) return;
     if (_currentDawOnboardingStepId == _DawTutorialStepId.masterOpen) {
       _scheduleDawOnboardingAdvance();
@@ -15852,6 +16178,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     _tempoUndoCommitTimer = null;
     _dawOnboardingAdvanceTimer?.cancel();
     _dawOnboardingAdvanceTimer = null;
+    _aiUiGuideAdvanceTimer?.cancel();
+    _aiUiGuideAnchorTimer?.cancel();
     _pendingTempoUndoBefore = null;
     _tempoPickerController.dispose();
     _chatTextController.removeListener(_handleChatTextChanged);
@@ -38041,6 +38369,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         'daw.audio_enhance',
         'daw.midi_compose.audio_to_midi',
         aiV3MidiReplaceExplicitLengthCapability,
+        ...AiUiGuidePreferences.advertisedCapabilities,
       },
     }.toList(growable: false);
     final v3LibraryAssets = LlmConfig.effectiveAiV3Enabled
@@ -44123,6 +44452,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                                                     ),
                                                             ),
                                                           ),
+                                                          if (!isSentByMe &&
+                                                              metadata?['ui_guide']
+                                                                  is Map)
+                                                            _buildAiUiGuideReplayChip(
+                                                              metadata!['ui_guide'],
+                                                            ),
                                                         ],
                                                       ),
                                                     );
@@ -44798,6 +45133,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             title: title,
             backKey: _editorBackButtonKey,
             settingsKey: _projectSettingsButtonKey,
+            highlighter: _mixHighlighter,
             backLabel: L10n.translate(context, 'Back'),
             settingsLabel: L10n.translate(context, 'Project Settings'),
             onBack: _handleBackButtonTap,
@@ -45209,7 +45545,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       child: ColoredBox(color: Color.fromRGBO(255, 255, 255, .16)),
     );
 
-    return Semantics(
+    return Halo(
+      highlighter: _mixHighlighter,
+      haloKey: const HaloKey('tutorial:tempo'),
+      borderRadius: BorderRadius.circular(24),
+      child: Semantics(
       identifier: 'daw.tempo_settings',
       label: L10n.translate(context, 'Tempo and time settings'),
       button: true,
@@ -45259,6 +45599,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             ),
           ),
       ),
+    ),
     );
   }
 
@@ -46005,6 +46346,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               identifier: 'daw.tempo_settings',
               label: L10n.translate(context, 'Tempo and time settings'),
               button: true,
+              child: Halo(
+              highlighter: _mixHighlighter,
+              haloKey: const HaloKey('tutorial:tempo'),
+              borderRadius: BorderRadius.circular(12),
               child: GestureDetector(
               key: _tempoButtonKey,
               behavior: HitTestBehavior.opaque,
@@ -46092,6 +46437,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                   ],
                 ),
               ),
+            ),
             ),
             ),
           ),
@@ -74365,7 +74711,26 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               _ when planMessage.isNotEmpty => planMessage,
               _ => 'The AI could not complete that request. Nothing was changed. Please try again.',
             };
-      _insertAssistantChatText(message, modelAuthored: true);
+      final uiGuide = decision == 'stale' || decision == 'canceled'
+          ? null
+          : AiUiGuideRequest.fromPlanJson(handoff['plan']);
+      _insertAssistantChatText(
+        message,
+        modelAuthored: true,
+        metadata: uiGuide == null
+            ? null
+            : <String, dynamic>{
+                'source': 'ai_v3_ui_guide',
+                'ui_guide': uiGuide.toJson(),
+              },
+      );
+      if (uiGuide != null) {
+        _aiUiGuideAdvanceTimer?.cancel();
+        _aiUiGuideAdvanceTimer = Timer(
+          const Duration(milliseconds: 700),
+          () => _startAiUiGuide(uiGuide),
+        );
+      }
       if (LlmConfig.aiLiveEvaluationEnabled) {
         await _performAutosaveWrite();
       }
@@ -82407,8 +82772,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         ),
       );
 
+      _endAiUiGuide();
       _handleDawOnboardingChatPromptSubmitted();
       _insertUserChatText(displayText ?? trimmed);
+      await AiUiGuidePreferences.isEnabled();
       await _aiChatConnection.refresh();
       _throwIfChatFlowStopped(chatFlowId);
       if (_aiChatConnection.offline) {
@@ -93031,6 +93398,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                     ),
                   ),
                 if (_showDawOnboarding) _buildDawOnboardingOverlay(),
+                if (_aiUiGuide != null &&
+                    _aiUiGuideSteps.isNotEmpty &&
+                    !_showDawOnboarding)
+                  _buildAiUiGuideOverlay(),
                 if (_audioHoldActive && !_isLoadingNextScreen)
                   Positioned(
                     left: 12,
@@ -93151,6 +93522,71 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                   _advanceDawOnboardingStep();
                 }
               },
+      ),
+    );
+  }
+
+  Widget _buildAiUiGuideReplayChip(Object? rawGuide) {
+    final request = AiUiGuideRequest.fromJson(rawGuide);
+    if (request == null) return const SizedBox.shrink();
+    return ValueListenableBuilder<bool>(
+      valueListenable: AiUiGuidePreferences.enabled,
+      builder: (context, enabled, _) {
+        if (!enabled) return const SizedBox.shrink();
+        return AiUiGuideReplayChip(
+          label: aiUiGuideLabel('show_me_again', _dawTutorialLanguageCode()),
+          onPressed: _showDawOnboarding
+              ? null
+              : () => _startAiUiGuide(request),
+        );
+      },
+    );
+  }
+
+  Widget _buildAiUiGuideOverlay() {
+    final step = _aiUiGuideSteps.first;
+    final language = _dawTutorialLanguageCode();
+    final text = aiUiGuideCaptionText(step.caption, language);
+    final total = math.max(_aiUiGuideTotalSteps, _aiUiGuideSteps.length);
+    final current = (total - _aiUiGuideSteps.length + 1).clamp(1, total);
+    final targets = step.haloKeys.map(HaloKey.new).toList(growable: false);
+    final last = step.isLast;
+    return Positioned.fill(
+      key: const ValueKey('ai-ui-guide-overlay'),
+      child: Listener(
+        behavior: HitTestBehavior.translucent,
+        onPointerUp: (event) => _handleAiUiGuidePointerUp(event.position, step),
+        child: DawTutorialOverlay(
+          highlighter: _mixHighlighter,
+          targets: targets,
+          combineTargets: step.combineTargets,
+          interactionTargets: last ? targets : null,
+          stepKey: 'ai-ui-guide-$_aiUiGuideStepKey',
+          title: text.title,
+          body: text.body,
+          progressLabel: _dawTutorialText(
+            'step_badge',
+            params: {'current': '$current', 'total': '$total'},
+          ),
+          progress: current / total,
+          statusLabel: _dawTutorialText(
+            _aiUiGuideStepCompleted
+                ? 'action_completed'
+                : last
+                ? 'look_around'
+                : 'try_it',
+          ),
+          hint: _aiUiGuideStepCompleted
+              ? _dawTutorialText('continuing')
+              : aiUiGuideLabel('tap_highlighted', language),
+          actionRequired: !last,
+          completed: _aiUiGuideStepCompleted,
+          waiting: false,
+          nextLabel: aiUiGuideLabel('got_it', language),
+          skipLabel: _dawTutorialText('skip'),
+          onSkip: _endAiUiGuide,
+          onNext: last ? _endAiUiGuide : null,
+        ),
       ),
     );
   }

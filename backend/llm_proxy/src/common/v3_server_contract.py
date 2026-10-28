@@ -149,6 +149,52 @@ PLAN_OUTPUT_POLICY = "serialized_plan_64000_bytes_v1"
 MIDI_REPLACE_EXPLICIT_LENGTH_CAPABILITY = (
     "daw.midi_compose.replace_notes.explicit_length_v1"
 )
+UI_GUIDE_CAPABILITY = "daw.ui_guide.v1"
+UI_GUIDE_GOALS = (
+    "export",
+    "add_audio_track",
+    "add_instrument_track",
+    "track_effects",
+    "track_volume",
+    "track_automation",
+    "master_effects",
+    "one_button_mix",
+    "record",
+    "project_settings",
+    "tempo_and_key",
+    "play_pause",
+    "restart",
+    "timeline",
+    "piano_roll",
+    "track_mute",
+    "track_solo",
+    "track_pan",
+    "master_volume",
+    "track_effect_parameter",
+)
+_UI_GUIDE_TRACK_GOALS = frozenset({
+    "track_effects",
+    "track_volume",
+    "track_automation",
+    "track_mute",
+    "track_solo",
+    "track_pan",
+    "track_effect_parameter",
+})
+_UI_GUIDE_OUTCOMES = frozenset({"respond", "unsupported"})
+_UI_GUIDE_INSTRUCTION = (
+    "ui_guide lets the application point at its own controls. How-to and where-is "
+    "questions count. When one ui_guide goal matches, including project_settings, "
+    "tempo_and_key, play_pause, restart, timeline, piano_roll, track_mute, "
+    "track_solo, track_pan, master_volume, and track_effect_parameter, use respond, "
+    "answer in one or two sentences, and set ui_guide to that goal. Do not only "
+    "describe the menu. When the user asks for an action no available command can "
+    "do but one ui_guide goal shows where to do it by hand, use unsupported, say "
+    "briefly that this chat cannot do it, give the short next step, and set "
+    "ui_guide to that goal. Set row_id only when the goal is about one existing "
+    "track. Set effect_id and parameter_id only for track_effect_parameter; "
+    "otherwise null. For clarify, plan, and every other reply, set ui_guide to null."
+)
 _EXPLICIT_MIDI_COMMANDS = frozenset({"midi.create_clip", "midi.replace_notes", "midi.append_notes"})
 _MIDI_INSERT_COMMANDS = frozenset({"midi.create_clip", "midi.append_notes"})
 _MIDI_SPLIT_OUTPUTS = frozenset({"left_clip", "right_clip"})
@@ -1639,6 +1685,40 @@ def _configure_midi_replace_capabilities(
         )
 
 
+def _add_ui_guide_schema(parameters: dict[str, Any]) -> None:
+    properties = parameters.get("properties")
+    required = parameters.get("required")
+    if not isinstance(properties, dict) or not isinstance(required, list):
+        raise _contract_error(
+            "v3_server_contract_invalid", "The plan schema is invalid."
+        )
+    properties["ui_guide"] = {
+        "anyOf": [
+            {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["goal", "row_id", "effect_id", "parameter_id"],
+                "properties": {
+                    "goal": {"type": "string", "enum": list(UI_GUIDE_GOALS)},
+                    "row_id": {"anyOf": [{"type": "integer"}, {"type": "null"}]},
+                    "effect_id": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+                    "parameter_id": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+                },
+            },
+            {"type": "null"},
+        ],
+        "description": (
+            "Optional on-screen guide for respond or unsupported. goal names the "
+            "application control to show; row_id is an existing row id for a "
+            "track goal, otherwise null. effect_id and parameter_id name one "
+            "effect control for track_effect_parameter, otherwise null. Use null "
+            "when no goal fits."
+        ),
+    }
+    if "ui_guide" not in required:
+        required.append("ui_guide")
+
+
 def build_submit_plan_tool(
     *,
     command_types: Sequence[str],
@@ -1719,6 +1799,8 @@ def build_submit_plan_tool(
                 "No command is available in the current capability surface.",
             )
     command_items["anyOf"] = variants
+    if UI_GUIDE_CAPABILITY in capability_surface.runtime_capabilities:
+        _add_ui_guide_schema(tool["parameters"])
     if len(_canonical_json(tool).encode("utf-8")) > MAX_RUNTIME_TOOL_BYTES:
         raise _contract_error(
             "v3_capability_context_limit", "The runtime capability schema is too large."
@@ -1757,6 +1839,8 @@ def _budgeted_instructions(surface: V3CapabilitySurface, resource_refs_enabled: 
         instructions = (
             _MIDI_REPLACE_EXPLICIT_LENGTH_INSTRUCTION + "\n\n" + instructions
         )
+    if UI_GUIDE_CAPABILITY in surface.runtime_capabilities:
+        instructions = _UI_GUIDE_INSTRUCTION + "\n\n" + instructions
     note_limit = output_budget(surface).notes
     if note_limit is None:
         return (
@@ -1906,6 +1990,8 @@ def contract_fingerprint(
         capability_policy["midi_replace_length_policy"] = (
             MIDI_REPLACE_EXPLICIT_LENGTH_CAPABILITY
         )
+    if UI_GUIDE_CAPABILITY in capability_surface.runtime_capabilities:
+        capability_policy["ui_guide_policy"] = UI_GUIDE_CAPABILITY
     if capability_surface.project_capacity_policy:
         capability_policy.pop("maximum_rows")
         capability_policy["project_capacity_policy"] = capability_surface.project_capacity_policy
@@ -3660,6 +3746,10 @@ def parse_provider_plan_structure(
         resource_refs_enabled=resource_refs_enabled,
         capability_surface=capability_surface,
     )
+    guide = plan.get("ui_guide")
+    if isinstance(guide, dict):
+        guide.setdefault("effect_id", None)
+        guide.setdefault("parameter_id", None)
     _validate_json_schema(plan, tool["parameters"])
     _remove_null_midi_replace_lengths(plan)
     _normalize_inserted_midi_velocities(plan, inject=True)
@@ -3680,7 +3770,30 @@ def parse_provider_plan_structure(
     outcome = plan.get("outcome")
     if bool(commands) != (outcome == "plan"):
         raise _contract_error("v3_plan_outcome_invalid", "Provider plan outcome does not match its commands.")
+    _normalize_ui_guide(plan, capability_surface)
     return plan
+
+
+def _normalize_ui_guide(
+    plan: dict[str, Any], capability_surface: V3CapabilitySurface
+) -> None:
+    """A misplaced guide is dropped, not fatal: the reply itself is still valid."""
+    guide = plan.get("ui_guide")
+    if guide is None:
+        return
+    if plan.get("outcome") not in _UI_GUIDE_OUTCOMES:
+        plan["ui_guide"] = None
+        return
+    row_id = guide.get("row_id")
+    if row_id is not None and row_id not in capability_surface.row_by_id:
+        guide = {**guide, "row_id": None}
+        plan["ui_guide"] = guide
+    if guide.get("goal") not in _UI_GUIDE_TRACK_GOALS and guide.get("row_id") is not None:
+        guide = {**guide, "row_id": None}
+        plan["ui_guide"] = guide
+    if guide.get("goal") != "track_effect_parameter":
+        if guide.get("effect_id") is not None or guide.get("parameter_id") is not None:
+            plan["ui_guide"] = {**guide, "effect_id": None, "parameter_id": None}
 
 
 def parse_and_validate_provider_plan(

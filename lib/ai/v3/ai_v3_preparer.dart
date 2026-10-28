@@ -4959,6 +4959,7 @@ AiV3Plan _canonicalizeEmbeddedDestinationRows(AiV3Plan plan) {
       ),
     ),
     questionOptions: plan.questionOptions,
+    uiGuide: plan.uiGuide,
   );
 }
 

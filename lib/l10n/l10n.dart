@@ -486,6 +486,9 @@ class L10n {
           'Keep lightweight local project snapshots so older saves can be restored as copies.',
       'Cloud sync stores only the latest project.':
           'Cloud sync stores only the latest project.',
+      'Show me how': 'Show me how',
+      'When you ask how to do something, the AI highlights the controls step by step.':
+          'When you ask how to do something, the AI highlights the controls step by step.',
       'Current project': 'Current project',
       'No versions yet.': 'No versions yet.',
       'Autosave': 'Autosave',
@@ -2921,6 +2924,9 @@ class L10n {
       'Keep lightweight local project snapshots so older saves can be restored as copies.':
           '이전 저장 상태를 복사본으로 복원할 수 있도록 가벼운 로컬 프로젝트 스냅샷을 보관합니다.',
       'Cloud sync stores only the latest project.': '클라우드 동기화는 최신 프로젝트만 저장합니다.',
+      'Show me how': '방법 보여주기',
+      'When you ask how to do something, the AI highlights the controls step by step.':
+          '사용 방법을 물어보면 AI가 필요한 컨트롤을 단계별로 강조해 보여줍니다.',
       'Current project': '현재 프로젝트',
       'No versions yet.': '아직 버전이 없습니다.',
       'Autosave': '자동 저장',
@@ -4981,6 +4987,9 @@ class L10n {
       'Keep lightweight local project snapshots so older saves can be restored as copies.':
           '保留轻量本地项目快照，以便将旧保存恢复为副本。',
       'Cloud sync stores only the latest project.': '云同步只保存最新项目。',
+      'Show me how': '演示操作方法',
+      'When you ask how to do something, the AI highlights the controls step by step.':
+          '当你询问如何操作时，AI 会逐步高亮显示相关控件。',
       'Current': '当前',
       'Current project': '当前项目',
       'No versions yet.': '暂无版本。',
@@ -6298,6 +6307,9 @@ class L10n {
       'Keep lightweight local project snapshots so older saves can be restored as copies.':
           '以前の保存をコピーとして復元できるよう、軽量なローカルスナップショットを保持します。',
       'Cloud sync stores only the latest project.': 'クラウド同期は最新のプロジェクトのみを保存します。',
+      'Show me how': 'やり方を表示',
+      'When you ask how to do something, the AI highlights the controls step by step.':
+          '操作方法を尋ねると、AIが必要なコントロールを順番にハイライトします。',
       'Current project': '現在のプロジェクト',
       'No versions yet.': 'まだバージョンはありません。',
       'Autosave': '自動保存',

@@ -16,6 +16,7 @@ import 'package:in_app_purchase/in_app_purchase.dart';
 // ignore: depend_on_referenced_packages
 import 'package:in_app_purchase_platform_interface/in_app_purchase_platform_interface.dart';
 import 'package:mixroom/ai/cloud_llm_service.dart';
+import 'package:mixroom/ai/ui_guide/ai_ui_guide_preferences.dart';
 import 'package:mixroom/helpers/app_user_service.dart';
 import 'package:mixroom/helpers/auth_service.dart';
 import 'package:mixroom/helpers/entitlement_service.dart';
@@ -1346,11 +1347,22 @@ void main() {
     await tester.pump();
     expect(tester.takeException(), isNull);
     expect(find.text('Version History'), findsOneWidget);
-    await tester.ensureVisible(find.byType(Switch));
+    await tester.ensureVisible(find.byType(Switch).first);
     await tester.pump(const Duration(milliseconds: 600));
-    await tester.tap(find.byType(Switch));
+    await tester.tap(find.byType(Switch).first);
     await tester.pump(const Duration(milliseconds: 600));
     expect(await ProjectVersionPreferences.isEnabled(), isTrue);
+    expect(find.text('Show me how'), findsOneWidget);
+    final aiUiGuideSwitch = find.byKey(
+      const ValueKey<String>('ai_ui_guide_setting'),
+    );
+    expect(tester.widget<Switch>(aiUiGuideSwitch).value, isTrue);
+    await tester.ensureVisible(aiUiGuideSwitch);
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.tap(aiUiGuideSwitch);
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(await AiUiGuidePreferences.isEnabled(), isFalse);
+    await AiUiGuidePreferences.setEnabled(true);
   });
 
   testWidgets('password sheet remains usable with keyboard', (tester) async {
@@ -1645,7 +1657,7 @@ void main() {
             .first,
       );
       await capture('settings');
-      Navigator.of(tester.element(find.byType(Switch))).pop();
+      Navigator.of(tester.element(find.byType(Switch).first)).pop();
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 600));
       await tester.scrollUntilVisible(

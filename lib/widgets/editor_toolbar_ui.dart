@@ -5,6 +5,8 @@ import 'package:flutter_svg/flutter_svg.dart';
 
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
+import '../helpers/halo.dart';
+import '../helpers/mix_change_highlighter.dart';
 import '../helpers/tablet_daw_panel_layout.dart';
 import 'editor_window_drag_exclusion.dart';
 
@@ -265,6 +267,42 @@ class EditorToolbarPanelTabs extends StatelessWidget {
 }
 
 /// One glass group with independently actionable Back and Settings ends.
+Widget _projectSettingsButton({
+  required MixChangeHighlighter? highlighter,
+  required Key? settingsKey,
+  required String settingsLabel,
+  required VoidCallback onSettings,
+  required double actionWidth,
+  required double height,
+  required double radius,
+}) {
+  final button = EditorToolbarAction(
+    key: settingsKey,
+    identifier: 'daw.project_settings',
+    label: settingsLabel,
+    onTap: onSettings,
+    width: actionWidth,
+    height: height,
+    transparent: true,
+    radius: radius,
+    child: Center(
+      child: SvgPicture.asset(
+        'assets/daw/editor_settings.svg',
+        width: 18,
+        height: 18,
+      ),
+    ),
+  );
+  final guide = highlighter;
+  if (guide == null) return button;
+  return Halo(
+    highlighter: guide,
+    haloKey: const HaloKey('tutorial:project_settings'),
+    borderRadius: BorderRadius.circular(radius),
+    child: button,
+  );
+}
+
 class EditorProjectHeader extends StatelessWidget {
   const EditorProjectHeader({
     super.key,
@@ -279,6 +317,7 @@ class EditorProjectHeader extends StatelessWidget {
     this.separateBack = false,
     this.backKey,
     this.settingsKey,
+    this.highlighter,
   });
 
   final String title;
@@ -292,6 +331,7 @@ class EditorProjectHeader extends StatelessWidget {
   final bool separateBack;
   final Key? backKey;
   final Key? settingsKey;
+  final MixChangeHighlighter? highlighter;
 
   @override
   Widget build(BuildContext context) {
@@ -370,22 +410,14 @@ class EditorProjectHeader extends StatelessWidget {
               ),
             ),
             EditorToolbarDivider(macOS: macOS),
-            EditorToolbarAction(
-              key: settingsKey,
-              identifier: 'daw.project_settings',
-              label: settingsLabel,
-              onTap: onSettings,
-              width: actionWidth,
+            _projectSettingsButton(
+              highlighter: highlighter,
+              settingsKey: settingsKey,
+              settingsLabel: settingsLabel,
+              onSettings: onSettings,
+              actionWidth: actionWidth,
               height: height,
-              transparent: true,
               radius: radius,
-              child: Center(
-                child: SvgPicture.asset(
-                  'assets/daw/editor_settings.svg',
-                  width: 18,
-                  height: 18,
-                ),
-              ),
             ),
           ],
         ),

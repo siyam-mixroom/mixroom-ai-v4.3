@@ -8,6 +8,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:intl/intl.dart';
 import 'package:mixroom/ai/cloud_llm_service.dart';
+import 'package:mixroom/ai/ui_guide/ai_ui_guide_preferences.dart';
 import 'package:mixroom/config/llm_config.dart';
 import 'package:mixroom/config/legal_config.dart';
 import 'package:mixroom/helpers/app_user_service.dart';
@@ -3595,6 +3596,7 @@ class _AccountSettingsScreen extends StatefulWidget {
 
 class _AccountSettingsScreenState extends State<_AccountSettingsScreen> {
   bool _versionHistoryEnabled = false;
+  bool _aiUiGuideEnabled = true;
   bool _loading = true;
 
   @override
@@ -3605,9 +3607,11 @@ class _AccountSettingsScreenState extends State<_AccountSettingsScreen> {
 
   Future<void> _load() async {
     final enabled = await ProjectVersionPreferences.isEnabled();
+    final aiUiGuideEnabled = await AiUiGuidePreferences.isEnabled();
     if (!mounted) return;
     setState(() {
       _versionHistoryEnabled = enabled;
+      _aiUiGuideEnabled = aiUiGuideEnabled;
       _loading = false;
     });
   }
@@ -3615,6 +3619,11 @@ class _AccountSettingsScreenState extends State<_AccountSettingsScreen> {
   Future<void> _setVersionHistoryEnabled(bool enabled) async {
     setState(() => _versionHistoryEnabled = enabled);
     await ProjectVersionPreferences.setEnabled(enabled);
+  }
+
+  Future<void> _setAiUiGuideEnabled(bool enabled) async {
+    setState(() => _aiUiGuideEnabled = enabled);
+    await AiUiGuidePreferences.setEnabled(enabled);
   }
 
   @override
@@ -3764,6 +3773,60 @@ class _AccountSettingsScreenState extends State<_AccountSettingsScreen> {
                           onChanged: _loading
                               ? null
                               : _setVersionHistoryEnabled,
+                          activeThumbColor: const Color(0xFF9FC2FF),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  AccountGlassSurface(
+                    padding: const EdgeInsets.fromLTRB(20, 16, 14, 16),
+                    radius: 24,
+                    strong: true,
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Icon(
+                          Icons.highlight_alt_rounded,
+                          color: Color(0xFFF4F4F4),
+                          size: 28,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                L10n.translate(context, 'Show me how'),
+                                style: const TextStyle(
+                                  fontFamily: 'Pretendard',
+                                  color: Colors.white,
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                L10n.translate(
+                                  context,
+                                  'When you ask how to do something, the AI highlights the controls step by step.',
+                                ),
+                                style: const TextStyle(
+                                  fontFamily: 'Pretendard',
+                                  color: kAccountGlassMutedText,
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w400,
+                                  height: 1.4,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Switch.adaptive(
+                          key: const ValueKey<String>('ai_ui_guide_setting'),
+                          value: _aiUiGuideEnabled,
+                          onChanged: _loading ? null : _setAiUiGuideEnabled,
                           activeThumbColor: const Color(0xFF9FC2FF),
                         ),
                       ],
