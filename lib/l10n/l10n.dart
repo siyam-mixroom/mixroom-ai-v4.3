@@ -1982,6 +1982,8 @@ class L10n {
           'Optional analytics and diagnostics',
       'Share app interaction events and diagnostics to help improve Mixroom quality and product decisions.':
           'Share app interaction events and diagnostics to help improve Mixroom quality and product decisions.',
+      'Share app interaction events and diagnostics to improve Mixroom and measure advertising campaigns.':
+          'Share app interaction events and diagnostics to improve Mixroom and measure advertising campaigns.',
       'Personalized recommendations': 'Personalized recommendations',
       'Uses activity signals to tailor tips and suggestions.':
           'Uses activity signals to tailor tips and suggestions.',
@@ -4325,6 +4327,8 @@ class L10n {
       'Optional analytics and diagnostics': '선택적 분석 및 진단',
       'Share app interaction events and diagnostics to help improve Mixroom quality and product decisions.':
           'Mixroom의 품질 개선과 제품 의사결정을 돕기 위해 앱 사용 이벤트와 진단 정보를 공유합니다.',
+      'Share app interaction events and diagnostics to improve Mixroom and measure advertising campaigns.':
+          'Mixroom을 개선하고 광고 캠페인 성과를 측정하기 위해 앱 사용 이벤트와 진단 정보를 공유합니다.',
       'Personalized recommendations': '맞춤형 추천',
       'Uses activity signals to tailor tips and suggestions.':
           '활동 신호를 사용해 팁과 제안을 맞춤화합니다.',
@@ -7686,6 +7690,8 @@ class L10n {
       'Optional analytics and diagnostics': '任意の分析と診断',
       'Share app interaction events and diagnostics to help improve Mixroom quality and product decisions.':
           'Mixroomの品質改善と製品判断に役立てるため、アプリ操作イベントと診断情報を共有します。',
+      'Share app interaction events and diagnostics to improve Mixroom and measure advertising campaigns.':
+          'Mixroomの改善と広告キャンペーンの効果測定のために、アプリの操作イベントと診断情報を共有します。',
       'Personalized recommendations': 'パーソナライズされたおすすめ',
       'Uses activity signals to tailor tips and suggestions.':
           'アクティビティシグナルを使ってヒントや提案を調整します。',

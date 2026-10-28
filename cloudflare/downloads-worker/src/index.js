@@ -9,7 +9,7 @@ export default {
 
     const url = new URL(request.url);
     const key = url.pathname.replace(/^\/+/, '');
-    if (!key.startsWith('mac/') || key.includes('..')) {
+    if ((!key.startsWith('mac/') && !key.startsWith('windows/')) || key.includes('..')) {
       return new Response('Not Found', {status: 404});
     }
 
@@ -61,6 +61,13 @@ function responseHeaders(object, key) {
     headers.set('content-type', 'application/x-apple-diskimage');
     headers.set('content-disposition', 'attachment; filename="Mixroom-macOS.dmg"');
     headers.set('cache-control', 'public, max-age=300, must-revalidate');
+  } else if (key === 'windows/Mixroom-Setup.exe') {
+    headers.set('content-type', 'application/vnd.microsoft.portable-executable');
+    headers.set('content-disposition', 'attachment; filename="Mixroom-Setup.exe"');
+    headers.set('cache-control', 'public, max-age=300, must-revalidate');
+  } else if (key.startsWith('windows/releases/') && key.endsWith('.exe')) {
+    headers.set('content-type', 'application/vnd.microsoft.portable-executable');
+    headers.set('cache-control', 'public, max-age=31536000, immutable');
   } else if (key.endsWith('.zip')) {
     headers.set('content-type', 'application/zip');
     headers.set('cache-control', 'public, max-age=31536000, immutable');

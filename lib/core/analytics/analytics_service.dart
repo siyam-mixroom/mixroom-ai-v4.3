@@ -9,6 +9,7 @@ import 'package:uuid/uuid.dart';
 
 import 'package:mixroom/config/analytics_config.dart';
 import 'package:mixroom/core/analytics/analytics_events.dart';
+import 'package:mixroom/core/analytics/marketing_service.dart';
 import 'package:mixroom/core/privacy/privacy_preferences.dart';
 
 class AnalyticsService with WidgetsBindingObserver {
@@ -70,6 +71,7 @@ class AnalyticsService with WidgetsBindingObserver {
     _packageInfo = await PackageInfo.fromPlatform();
     _collectionEnabled =
         await PrivacyPreferences.isAnalyticsAndCrashDiagnosticsEnabled();
+    await MarketingService.instance.setEnabled(_collectionEnabled);
     _deviceId = _prefs?.getString(_deviceIdPreferenceKey)?.trim() ?? '';
     if (_deviceId.isEmpty) {
       _deviceId = _uuid.v4();
@@ -109,6 +111,7 @@ class AnalyticsService with WidgetsBindingObserver {
   Future<void> setCollectionEnabled(bool enabled) async {
     await PrivacyPreferences.setAnalyticsAndCrashDiagnosticsEnabled(enabled);
     _collectionEnabled = enabled;
+    await MarketingService.instance.setEnabled(enabled);
     if (enabled) {
       await _ensurePostHogReady();
       if (_userId != null && _userId!.trim().isNotEmpty) {

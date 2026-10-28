@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import base64
 import json
+import re
+from decimal import Decimal
 from typing import Any, Dict, Optional
+from urllib.parse import quote
 
 from . import config
 from .provider_support import (
@@ -20,6 +23,91 @@ from .repository import BillingRepository
 
 _PLAY_SCOPE = "https://www.googleapis.com/auth/androidpublisher"
 _PLAY_API_ROOT = "https://androidpublisher.googleapis.com/androidpublisher/v3"
+
+
+def fetch_paid_order_evidence(
+    *, package_name: str, purchase_token: str,
+    subscription: Dict[str, Any], product_id: str,
+) -> Optional[Dict[str, Any]]:
+    """Fetch paid amount for an already-verified subscription, without altering access.
+
+    This proves an individual charge, not that it is the first paid charge.
+    Callers must independently establish history, consent and idempotency.
+    """
+    if not package_name or not purchase_token or not product_id:
+        return None
+    if "testPurchase" in subscription:
+        return None
+    items = subscription.get("lineItems")
+    if not isinstance(items, list):
+        return None
+    matches = [item for item in items if isinstance(item, dict)
+               and item.get("productId") == product_id]
+    if len(matches) != 1:
+        return None
+    order_id = str(matches[0].get("latestSuccessfulOrderId") or "").strip()
+    if not order_id:
+        return None
+    session = _authorized_google_session()
+    url = (f"{_PLAY_API_ROOT}/applications/{quote(package_name, safe='')}"
+           f"/orders/{quote(order_id, safe='')}")
+    response = session.get(url, timeout=config.HTTP_TIMEOUT_SECONDS)
+    if response.status_code != 200:
+        raise ProviderVerificationError("Google Play order lookup failed.", status_code=502)
+    try:
+        order = response.json()
+    except (ValueError, TypeError) as exc:
+        raise ProviderVerificationError("Google Play order response was invalid.", status_code=502) from exc
+    if (not isinstance(order, dict) or order.get("state") != "PROCESSED"
+            or order.get("orderId") != order_id
+            or order.get("purchaseToken") != purchase_token):
+        return None
+    lines = order.get("lineItems")
+    if not isinstance(lines, list):
+        return None
+    matched = [line for line in lines if isinstance(line, dict)
+               and line.get("productId") == product_id
+               and isinstance(line.get("subscriptionDetails"), dict)]
+    if len(matched) != 1:
+        return None
+    total = matched[0].get("total")
+    if not isinstance(total, dict):
+        return None
+    currency = total.get("currencyCode")
+    units, nanos = total.get("units", "0"), total.get("nanos", 0)
+    if (not isinstance(currency, str) or not re.fullmatch(r"[A-Z]{3}", currency)
+            or not isinstance(units, str) or not re.fullmatch(r"\d+", units)
+            or isinstance(nanos, bool) or not isinstance(nanos, int)
+            or nanos < 0 or nanos >= 1_000_000_000):
+        return None
+    amount = Decimal(units) + Decimal(nanos) / Decimal(1_000_000_000)
+    if amount <= 0:
+        return None
+    return {"order_id": order_id, "product_id": product_id,
+            "amount": format(amount, "f"), "currency": currency,
+            "occurred_at": str(order.get("createTime") or "")}
+
+
+def fetch_first_paid_order_evidence(
+    *, package_name: str, purchase_token: str,
+    subscription: Dict[str, Any], product_id: str,
+) -> Optional[Dict[str, Any]]:
+    """Prove a new Google subscription's initial paid charge.
+
+    A linked purchase can be a plan change or resubscription and is excluded.
+    This function must be called only on a verified purchase event; it
+    does not deduplicate events or deliver a conversion by itself.
+    """
+    if subscription.get("linkedPurchaseToken"):
+        return None
+    paid = fetch_paid_order_evidence(package_name=package_name,
+        purchase_token=purchase_token, subscription=subscription, product_id=product_id)
+    if paid is None:
+        return None
+    match = re.fullmatch(r"(GPA\.\d{4}-\d{4}-\d{4}-\d{5})(?:\.\.(\d+))?", paid["order_id"])
+    if not match:
+        return None
+    return paid if match.group(2) is None else None
 
 
 def verify_google_purchase(

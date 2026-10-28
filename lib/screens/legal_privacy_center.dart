@@ -448,7 +448,7 @@ class _LegalPrivacyCenterScreenState extends State<LegalPrivacyCenterScreen> {
                         ),
                         subtitle: L10n.translate(
                           context,
-                          'Share app interaction events and diagnostics to help improve Mixroom quality and product decisions.',
+                          'Share app interaction events and diagnostics to improve Mixroom and measure advertising campaigns.',
                         ),
                         value: _analyticsEnabled,
                         enabled: !_loadingPreferences && !isBusy,
@@ -1041,6 +1041,10 @@ class SubprocessorsDocumentScreen extends StatelessWidget {
         _LegalSection(
           heading: 'PostHog',
           body: 'Purpose: product analytics and event telemetry, subject to user privacy toggle settings in-app. Typical data categories: app interaction events, device/app metadata, and aggregated usage signals.',
+        ),
+        _LegalSection(
+          heading: 'Google Analytics and Meta',
+          body: 'Purpose: measuring app advertising campaigns when analytics is enabled. Typical data categories include app events and device and app metadata. You can turn analytics off in Privacy Controls.',
         ),
         _LegalSection(
           heading: 'Sentry',

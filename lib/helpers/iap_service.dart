@@ -11,6 +11,7 @@ import 'package:in_app_purchase_storekit/store_kit_2_wrappers.dart';
 import 'package:mixroom/config/iap_config.dart';
 import 'package:mixroom/core/analytics/analytics_events.dart';
 import 'package:mixroom/core/analytics/analytics_service.dart';
+import 'package:mixroom/core/analytics/marketing_service.dart';
 import 'package:mixroom/core/security/sensitive_storage.dart';
 import 'package:mixroom/helpers/entitlement_service.dart';
 import 'package:mixroom/models/entitlement_models.dart';
@@ -39,6 +40,7 @@ class IapService extends ChangeNotifier {
   bool _isRetryingDeferredAuthPurchaseUpdates = false;
   Timer? _purchaseLaunchWatchdog;
   bool _activePurchaseMayBeDeferred = false;
+  String? _marketingNewPurchaseProductId;
   List<ProductDetails> _products = const <ProductDetails>[];
   final Set<String> _verifiedPurchaseIdsThisSession = <String>{};
   final Map<String, PurchaseDetails> _purchaseUpdatesDeferredUntilAuth =
@@ -218,6 +220,10 @@ class IapService extends ChangeNotifier {
         return;
       }
       _activePurchaseMayBeDeferred = storePlanChangeMayBeDeferred;
+      _marketingNewPurchaseProductId =
+          !_hasActiveCurrentPlatformStoreEntitlement() &&
+                  !storePlanChangeMayBeDeferred
+              ? product.id : null;
       _purchaseLaunchWatchdog?.cancel();
       _purchaseInProgress = true;
       _storeSheetOpening = true;
@@ -580,6 +586,12 @@ class IapService extends ChangeNotifier {
         try {
           await _verifyWithBackendIfAvailable(purchaseDetails);
           verifiedPurchase = true;
+          if (userInitiatedPurchase && !_restoreInProgress &&
+              !_activePurchaseMayBeDeferred &&
+              _marketingNewPurchaseProductId == purchaseDetails.productID &&
+              purchaseDetails.status == PurchaseStatus.purchased) {
+            unawaited(_sendPaidSubscriptionConversion(purchaseDetails));
+          }
           _storeLinkConflictAccountToken = null;
           if (verificationId.isNotEmpty) {
             _verifiedPurchaseIdsThisSession.add(verificationId);
@@ -629,6 +641,7 @@ class IapService extends ChangeNotifier {
           _purchaseInProgress = false;
           _storeSheetOpening = false;
           _awaitingUserInitiatedPurchaseUpdate = false;
+          _marketingNewPurchaseProductId = null;
           notifyListeners();
         }
       }
@@ -754,6 +767,31 @@ class IapService extends ChangeNotifier {
         break;
       default:
         break;
+    }
+  }
+
+  Future<void> _sendPaidSubscriptionConversion(PurchaseDetails purchase) async {
+    final service = _entitlementService;
+    if (service == null || !AnalyticsService.instance.isCollectionEnabled) return;
+    final provider = defaultTargetPlatform == TargetPlatform.iOS
+        ? 'apple'
+        : defaultTargetPlatform == TargetPlatform.android ? 'google' : '';
+    if (provider.isEmpty) return;
+    final data = purchase.verificationData.serverVerificationData.trim();
+    if (data.isEmpty) return;
+    final details = purchase is GooglePlayPurchaseDetails
+        ? purchase.billingClientPurchase : null;
+    try {
+      final evidence = await service.paidSubscriptionEvidence(
+        provider: provider,
+        verificationData: data,
+        productId: purchase.productID,
+        packageName: details?.packageName,
+        accountId: provider == 'apple' ? _applicationUserName() : details?.obfuscatedAccountId,
+      );
+      if (evidence != null) await MarketingService.instance.paidSubscription(evidence);
+    } catch (_) {
+      // Measurement must never interfere with purchase or entitlement handling.
     }
   }
 

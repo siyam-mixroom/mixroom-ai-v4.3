@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:mixroom/config/legal_config.dart';
 import 'package:mixroom/core/analytics/analytics_service.dart';
+import 'package:mixroom/core/analytics/marketing_service.dart';
 import 'package:mixroom/core/crash_reporting/crash_reporting_service.dart';
 import 'package:mixroom/core/privacy/privacy_preferences.dart';
 import 'package:mixroom/core/privacy/comment_training_consent.dart';
@@ -685,6 +686,10 @@ class AppUserService extends ChangeNotifier {
       _hasPendingSignupProfileSync = false;
 
       await _writeCachedProfile(user.userId, _current!);
+      if (_current!.isSignupComplete) {
+        unawaited(MarketingService.instance
+            .completedSignup(user.provider.value, user.userId));
+      }
     } catch (e) {
       _lastError = e.toString().replaceFirst('Bad state: ', '');
       _isInitialized = true;

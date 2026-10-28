@@ -121,6 +121,9 @@ dependencies:
   # Local 1.6.1 with menu and mobile-rendering repairs; see PATCHES.md.
   liquid_glass_widgets:
     path: third_party/liquid_glass_widgets
+  firebase_core: ^4.13.0
+  firebase_analytics: ^12.4.5
+  facebook_app_events: ^0.31.0
 
 dev_dependencies:
   flutter_test:

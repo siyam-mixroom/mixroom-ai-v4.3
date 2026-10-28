@@ -100,7 +100,7 @@ Optional event-specific properties include:
 
 ### Monetization
 
-- `subscription_started`
+- `subscription_started` (entitlement verification; not a paid conversion)
 - `purchase_failed`
 
 ## Event Sources
@@ -122,7 +122,7 @@ Backend authoritative events:
 - `ai_response_completed`
 - `ai_response_failed`
 - `ai_usage_limit_hit`
-- `subscription_started`
+- `subscription_started` (not proof of payment)
 
 Current gap:
 

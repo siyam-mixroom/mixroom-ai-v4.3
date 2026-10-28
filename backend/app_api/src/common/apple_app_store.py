@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 import urllib.error
 import urllib.request
 from datetime import date, datetime
+from decimal import Decimal
 from enum import Enum
 from typing import Any, Dict, Optional
 
@@ -27,6 +29,48 @@ _APPLE_RECEIPT_SANDBOX_URL = "https://sandbox.itunes.apple.com/verifyReceipt"
 _APPLE_SANDBOX = "SANDBOX"
 _APPLE_PRODUCTION = "PRODUCTION"
 _verifier_cache: Dict[str, Any] = {}
+
+
+def initial_paid_transaction_evidence(verified: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Extract an initial paid Apple charge from a *verified* signed payload.
+
+    This is not a conversion by itself. Callers must establish freshness,
+    analytics consent, durable idempotency, and successful delivery separately.
+    Legacy receipts without signed price information fail closed.
+    """
+    payload = verified.get("provider_payload")
+    if not isinstance(payload, dict):
+        return None
+    transaction = payload.get("transaction", payload)
+    if not isinstance(transaction, dict):
+        return None
+    transaction_id = str(transaction.get("transactionId") or "").strip()
+    original_id = str(transaction.get("originalTransactionId") or "").strip()
+    currency = transaction.get("currency")
+    price = transaction.get("price")
+    def value(name: str) -> str:
+        raw = transaction.get(name)
+        return str(raw.value if isinstance(raw, Enum) else raw or "")
+    if (not transaction_id or transaction_id != original_id
+            or value("environment").upper() != "PRODUCTION"
+            or value("transactionReason").upper() != "PURCHASE"
+            or value("inAppOwnershipType").upper() != "PURCHASED"
+            or value("type") != "Auto-Renewable Subscription"
+            or transaction.get("revocationDate") is not None
+            or isinstance(price, bool) or not isinstance(price, int) or price <= 0
+            or not isinstance(currency, str) or not re.fullmatch(r"[A-Z]{3}", currency)):
+        return None
+    product_id = str(transaction.get("productId") or "").strip()
+    if not product_id:
+        return None
+    return {
+        "transaction_id": transaction_id,
+        "subscription_id": original_id,
+        "product_id": product_id,
+        "amount": format(Decimal(price) / Decimal(1000), "f"),
+        "currency": currency,
+        "occurred_at": datetime_to_iso(transaction.get("purchaseDate")),
+    }
 
 
 def verify_apple_purchase(

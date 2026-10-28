@@ -47,6 +47,14 @@ class AppUpdateConfig {
     defaultValue: '',
   );
 
+  static const String windowsLatestVersion = String.fromEnvironment(
+    'MIXROOM_WINDOWS_LATEST_VERSION',
+    defaultValue: '',
+  );
+
+  static const String windowsDownloadUrl =
+      'https://www.mixroom.ai/downloads/windows/Mixroom-Setup.exe';
+
   static const String iosLatestVersion = String.fromEnvironment(
     'MIXROOM_IOS_LATEST_VERSION',
     defaultValue: '',

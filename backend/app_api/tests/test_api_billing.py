@@ -441,6 +441,29 @@ class ApiBillingTests(unittest.TestCase):
         self.assertEqual(tracked_kwargs["properties"]["billing_cycle"], "monthly")
         self.assertEqual(self.repo.queued_projection_ids, [payload["event_id"]])
 
+    def test_paid_evidence_is_requested_only_for_enabled_background_measurement(self):
+        module.verify_apple_purchase = mock.Mock(return_value={
+            "provider_event_id": "apple:test", "user_id": "user-1",
+            "provider_payload": {}, "normalized": {"provider": "apple", "status": "active"},
+        })
+        candidate = {"transaction_id": "1", "amount": "9.99", "currency": "USD",
+                     "product_id": "producer", "occurred_at": datetime.now(timezone.utc).isoformat()}
+        event = {"rawPath": "/v1/billing/mobile/apple/verify",
+                 "requestContext": {"http": {"method": "POST"}}}
+        with mock.patch.object(module, "initial_paid_transaction_evidence", return_value=candidate) as evidence:
+            event["body"] = json.dumps({"transaction_jws": "signed"})
+            self.assertIsNone(decode_json_response(module.handler(event, object()))["paid_subscription_evidence"])
+            evidence.assert_not_called()
+            event["body"] = json.dumps({"transaction_jws": "signed", "analytics_enabled": False,
+                                        "marketing_conversion_candidate": True})
+            self.assertIsNone(decode_json_response(module.handler(event, object()))["paid_subscription_evidence"])
+            evidence.assert_not_called()
+            event["body"] = json.dumps({"transaction_jws": "signed", "analytics_enabled": True,
+                                        "marketing_conversion_candidate": True})
+            self.assertEqual(decode_json_response(module.handler(event, object()))["paid_subscription_evidence"], candidate)
+            candidate["occurred_at"] = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+            self.assertIsNone(decode_json_response(module.handler(event, object()))["paid_subscription_evidence"])
+
     def test_toss_confirm_confirms_payment_and_enqueues_projection(self):
         module.catalog_repo.get_product.return_value = {
             "code": "studio_monthly",

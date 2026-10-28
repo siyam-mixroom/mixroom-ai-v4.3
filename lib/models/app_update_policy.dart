@@ -1,8 +1,4 @@
-enum AppUpdatePromptType {
-  none,
-  soft,
-  force,
-}
+enum AppUpdatePromptType { none, soft, force }
 
 class AppPlatformUpdatePolicy {
   const AppPlatformUpdatePolicy({
@@ -39,15 +35,12 @@ class AppPlatformUpdatePolicy {
 }
 
 class AppUpdatePolicySet {
-  const AppUpdatePolicySet({
-    this.ios,
-    this.android,
-    this.macos,
-  });
+  const AppUpdatePolicySet({this.ios, this.android, this.macos, this.windows});
 
   final AppPlatformUpdatePolicy? ios;
   final AppPlatformUpdatePolicy? android;
   final AppPlatformUpdatePolicy? macos;
+  final AppPlatformUpdatePolicy? windows;
 
   factory AppUpdatePolicySet.fromJson(Map<String, dynamic> json) {
     AppPlatformUpdatePolicy? readPlatform(String key) {
@@ -63,6 +56,7 @@ class AppUpdatePolicySet {
       ios: readPlatform('ios'),
       android: readPlatform('android'),
       macos: readPlatform('macos'),
+      windows: readPlatform('windows'),
     );
   }
 }

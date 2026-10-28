@@ -521,6 +521,32 @@ class EntitlementService extends ChangeNotifier {
     return result;
   }
 
+  /// Independent marketing lookup; it is never awaited by the purchase flow.
+  Future<Map<String, dynamic>?> paidSubscriptionEvidence({
+    required String provider,
+    required String verificationData,
+    required String productId,
+    String? packageName,
+    String? accountId,
+  }) async {
+    if (!AnalyticsService.instance.isCollectionEnabled) return null;
+    if (provider != 'apple' && provider != 'google') return null;
+    final payload = await _postAuthed(
+      '/v1/billing/mobile/$provider/verify',
+      body: <String, dynamic>{
+        if (provider == 'apple') 'transaction_jws': verificationData,
+        if (provider == 'google') 'purchase_token': verificationData,
+        'product_id': productId,
+        if (provider == 'apple' && accountId != null) 'app_account_token': accountId,
+        if (provider == 'google' && accountId != null) 'obfuscated_account_id': accountId,
+        if (provider == 'google' && packageName != null) 'package_name': packageName,
+        'marketing_conversion_candidate': true,
+      },
+    );
+    final result = payload['paid_subscription_evidence'];
+    return result is Map ? result.cast<String, dynamic>() : null;
+  }
+
   Future<Map<String, dynamic>> verifyGooglePurchase({
     required String purchaseToken,
     required String productId,

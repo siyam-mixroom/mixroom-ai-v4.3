@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "973080641709",
+    "project_id": "mixroom-marketing",
+    "storage_bucket": "mixroom-marketing.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:973080641709:android:ce73918882f0d9cd670624",
+        "android_client_info": {
+          "package_name": "com.mixroom.mixroomapp"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAdK9DNSW4A-uHXL5Jms1qwFgrMhIAA68M"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

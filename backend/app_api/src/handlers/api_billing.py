@@ -20,7 +20,7 @@ from common.analytics import (
 from common.auth import extract_user_id_from_event, json_response, unauthorized
 from common.logging_utils import build_request_log_context, log_request_complete
 from common.monitoring import bind_account, capture_exception, init_sentry
-from common.apple_app_store import verify_apple_purchase
+from common.apple_app_store import verify_apple_purchase, initial_paid_transaction_evidence
 from common.billing_catalog_repository import BillingCatalogRepository
 from common.billing_catalog import catalog_plan_by_code, infer_plan_code
 from common.collaboration_repository import CollaborationRepository
@@ -32,7 +32,7 @@ from common.events import (
     parse_json_body,
     provider_event_key,
 )
-from common.google_play import verify_google_purchase
+from common.google_play import verify_google_purchase, fetch_first_paid_order_evidence
 from common.models import (
     entitlement_capabilities_for_status,
     entitlement_limits_for_status,
@@ -765,6 +765,32 @@ def _handle_mobile_verify(event: Dict[str, Any], user_id: str, provider: str) ->
             enabled=analytics_enabled,
         )
 
+    paid_evidence = None
+    # The client asks separately, in the background, after the normal purchase
+    # is verified. Marketing lookup must never block a store purchase.
+    if body.get("marketing_conversion_candidate") is True and analytics_enabled:
+        try:
+            if provider == "apple":
+                paid_evidence = initial_paid_transaction_evidence(verified)
+            else:
+                paid_evidence = fetch_first_paid_order_evidence(
+                    package_name=str(normalized.get("package_name") or config.GOOGLE_PLAY_PACKAGE_NAME),
+                    purchase_token=str(body.get("purchase_token") or ""),
+                    subscription=record["raw_payload"],
+                    product_id=str(normalized.get("product_id") or ""),
+                )
+            if paid_evidence:
+                occurred = datetime.fromisoformat(str(paid_evidence.get("occurred_at") or "").replace("Z", "+00:00"))
+                if occurred.tzinfo is None:
+                    paid_evidence = None
+                else:
+                    age = (datetime.now(timezone.utc) - occurred.astimezone(timezone.utc)).total_seconds()
+                    if age < -300 or age > 7200:
+                        paid_evidence = None
+        except Exception:
+            # Do not expose tokens or provider credentials in logs or responses.
+            paid_evidence = None
+
     return json_response(
         200,
         {
@@ -772,6 +798,7 @@ def _handle_mobile_verify(event: Dict[str, Any], user_id: str, provider: str) ->
             "provider": provider,
             "event_id": record["event_id"],
             "normalized": record.get("normalized") or {},
+            "paid_subscription_evidence": paid_evidence,
         },
     )
 

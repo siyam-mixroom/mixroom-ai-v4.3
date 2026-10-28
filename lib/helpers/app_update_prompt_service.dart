@@ -11,12 +11,11 @@ import '../config/app_update_config.dart';
 import '../models/app_update_policy.dart';
 
 class AppUpdatePromptService {
-  static const String _qaVersion = String.fromEnvironment(
-    'MIXROOM_QA_VERSION',
-  );
+  static const String _qaVersion = String.fromEnvironment('MIXROOM_QA_VERSION');
 
   AppUpdatePromptService({
     http.Client? httpClient,
+    @visibleForTesting this.platformOverride,
   }) : _httpClient = httpClient ?? http.Client();
 
   static const String _prefsKeyLastPromptedAt =
@@ -29,6 +28,20 @@ class AppUpdatePromptService {
       'mixroom.app_update.cached_policy_fetched_at';
 
   final http.Client _httpClient;
+  final TargetPlatform? platformOverride;
+
+  bool get _isIOS => platformOverride == null
+      ? Platform.isIOS
+      : platformOverride == TargetPlatform.iOS;
+  bool get _isAndroid => platformOverride == null
+      ? Platform.isAndroid
+      : platformOverride == TargetPlatform.android;
+  bool get _isMacOS => platformOverride == null
+      ? Platform.isMacOS
+      : platformOverride == TargetPlatform.macOS;
+  bool get _isWindows => platformOverride == null
+      ? Platform.isWindows
+      : platformOverride == TargetPlatform.windows;
 
   Future<AppUpdateDecision?> evaluate() async {
     if (kIsWeb) return null;
@@ -56,7 +69,8 @@ class AppUpdatePromptService {
       );
     }
 
-    final promptType = policy.minSupportedVersion.isNotEmpty &&
+    final promptType =
+        policy.minSupportedVersion.isNotEmpty &&
             _compareVersions(currentVersion, policy.minSupportedVersion) < 0
         ? AppUpdatePromptType.force
         : AppUpdatePromptType.soft;
@@ -96,7 +110,8 @@ class AppUpdatePromptService {
           : currentVersion,
       latestVersion: latestVersion,
       storeUrl: policy?.storeUrl.trim() ?? '',
-      isUpdateAvailable: latestVersion.isNotEmpty &&
+      isUpdateAvailable:
+          latestVersion.isNotEmpty &&
           _compareVersions(currentVersion, latestVersion) < 0,
     );
   }
@@ -135,10 +150,7 @@ class AppUpdatePromptService {
       _prefsKeyLastPromptedAt,
       DateTime.now().toUtc().toIso8601String(),
     );
-    await prefs.setString(
-      _prefsKeyLastPromptedVersion,
-      decision.latestVersion,
-    );
+    await prefs.setString(_prefsKeyLastPromptedVersion, decision.latestVersion);
   }
 
   Future<void> clearPromptState() async {
@@ -185,7 +197,7 @@ class AppUpdatePromptService {
       }
       final decoded = jsonDecode(response.body);
       if (decoded is! Map) {
-        return _readCachedPolicy();
+        return await _readCachedPolicy();
       }
       await _writeCachedPolicy(response.body);
       return AppUpdatePolicySet.fromJson(decoded.cast<String, dynamic>());
@@ -211,9 +223,10 @@ class AppUpdatePromptService {
 
     final expiresAt = fetchedAt.add(
       Duration(
-          hours: AppUpdateConfig.policyRefreshIntervalHours < 1
-              ? 1
-              : AppUpdateConfig.policyRefreshIntervalHours),
+        hours: AppUpdateConfig.policyRefreshIntervalHours < 1
+            ? 1
+            : AppUpdateConfig.policyRefreshIntervalHours,
+      ),
     );
     if (DateTime.now().toUtc().isAfter(expiresAt)) {
       return null;
@@ -253,14 +266,15 @@ class AppUpdatePromptService {
     AppUpdatePolicySet? set,
   ) {
     if (set == null) return null;
-    if (Platform.isIOS) return set.ios;
-    if (Platform.isAndroid) return set.android;
-    if (Platform.isMacOS) return set.macos;
+    if (_isIOS) return set.ios;
+    if (_isAndroid) return set.android;
+    if (_isMacOS) return set.macos;
+    if (_isWindows) return set.windows;
     return null;
   }
 
   AppPlatformUpdatePolicy? _loadConfigPolicy() {
-    if (Platform.isIOS) {
+    if (_isIOS) {
       final policy = AppPlatformUpdatePolicy(
         latestVersion: AppUpdateConfig.iosLatestVersion,
         minSupportedVersion: AppUpdateConfig.iosMinSupportedVersion,
@@ -269,7 +283,7 @@ class AppUpdatePromptService {
       );
       return policy.isConfigured ? policy : null;
     }
-    if (Platform.isAndroid) {
+    if (_isAndroid) {
       final policy = AppPlatformUpdatePolicy(
         latestVersion: AppUpdateConfig.androidLatestVersion,
         minSupportedVersion: AppUpdateConfig.androidMinSupportedVersion,
@@ -278,11 +292,20 @@ class AppUpdatePromptService {
       );
       return policy.isConfigured ? policy : null;
     }
-    if (Platform.isMacOS) {
+    if (_isMacOS) {
       final policy = AppPlatformUpdatePolicy(
         latestVersion: AppUpdateConfig.macosLatestVersion,
         minSupportedVersion: AppUpdateConfig.macosMinSupportedVersion,
         storeUrl: '',
+        promptCadenceHours: AppUpdateConfig.defaultPromptCadenceHours,
+      );
+      return policy.isConfigured ? policy : null;
+    }
+    if (_isWindows) {
+      final policy = AppPlatformUpdatePolicy(
+        latestVersion: AppUpdateConfig.windowsLatestVersion,
+        minSupportedVersion: '',
+        storeUrl: AppUpdateConfig.windowsDownloadUrl,
         promptCadenceHours: AppUpdateConfig.defaultPromptCadenceHours,
       );
       return policy.isConfigured ? policy : null;
@@ -293,15 +316,25 @@ class AppUpdatePromptService {
   AppPlatformUpdatePolicy _withConfigStoreFallback(
     AppPlatformUpdatePolicy policy,
   ) {
+    // A version policy must not be able to redirect Windows users to an
+    // arbitrary executable. The installer origin is fixed in the app.
+    if (_isWindows) {
+      return AppPlatformUpdatePolicy(
+        latestVersion: policy.latestVersion,
+        minSupportedVersion: '',
+        storeUrl: AppUpdateConfig.windowsDownloadUrl,
+        promptCadenceHours: policy.promptCadenceHours,
+      );
+    }
     if (policy.storeUrl.trim().isNotEmpty) {
       return policy;
     }
 
-    final fallbackStoreUrl = Platform.isIOS
+    final fallbackStoreUrl = _isIOS
         ? AppUpdateConfig.iosStoreUrl.trim()
-        : Platform.isAndroid
-            ? AppUpdateConfig.androidStoreUrl.trim()
-            : '';
+        : _isAndroid
+        ? AppUpdateConfig.androidStoreUrl.trim()
+        : '';
     if (fallbackStoreUrl.isEmpty) {
       return policy;
     }
