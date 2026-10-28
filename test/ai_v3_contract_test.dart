@@ -7982,7 +7982,7 @@ void main() {
         'midi.chop_notes',
         'midi.chop_notes',
       ]);
-      expect(aiV3CommandTypes, hasLength(54));
+      expect(aiV3CommandTypes, hasLength(55));
     });
 
     test('rejects malformed MIDI edit fields and numeric bounds', () {

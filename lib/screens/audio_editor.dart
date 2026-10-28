@@ -60705,15 +60705,24 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             data['new_alignment_offset_ms'] ??
                 target['new_alignment_offset_ms'],
           );
+          final destinationRowId = _toActionInt(data['destination_row_id']);
+          final destinationRowIdIndex = destinationRowId == null
+              ? null
+              : _rowIndexForId(destinationRowId);
+          if (destinationRowIdIndex != null && destinationRowIdIndex < 0) {
+            _showSmallNotice('That track is no longer available.');
+            break;
+          }
           final explicitDestRow = clampRow(
-            _toActionInt(
-              data['new_row_index'] ??
-                  target['new_row_index'] ??
-                  data['destination_row_index'] ??
-                  target['destination_row_index'] ??
-                  data['to_row_index'] ??
-                  target['to_row_index'],
-            ),
+            destinationRowIdIndex ??
+                _toActionInt(
+                  data['new_row_index'] ??
+                      target['new_row_index'] ??
+                      data['destination_row_index'] ??
+                      target['destination_row_index'] ??
+                      data['to_row_index'] ??
+                      target['to_row_index'],
+                ),
           );
           final explicitRowHint = clampRow(
             _toActionInt(data['row_index']) ??
@@ -60825,6 +60834,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
           var appliedCount = 0;
           var instrumentSwitchFailed = false;
+          var laneRejected = false;
           for (final clipIndex in clipIndices) {
             if (clipIndex < 0 || clipIndex >= _audioTracks.length) continue;
             final clip = _audioTracks[clipIndex];
@@ -60861,6 +60871,15 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             final rowChanged = nextRow != oldRow;
             final startChanged = (nextStartMs - oldStartMs).abs() > 0.5;
             if (!rowChanged && !startChanged) continue;
+            if (rowChanged && !_rowAllowsClipKind(nextRow, clip.clipKind)) {
+              laneRejected = true;
+              _showSmallNotice(
+                clip.isMidi
+                    ? 'MIDI clips belong on instrument lanes.'
+                    : 'Audio clips cannot be placed on instrument lanes.',
+              );
+              continue;
+            }
 
             final instrumentActions =
                 await _midiClipDestinationInstrumentActions(
@@ -60909,7 +60928,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           }
 
           if (appliedCount == 0) {
-            if (!instrumentSwitchFailed) {
+            if (!instrumentSwitchFailed && !laneRejected) {
               _showSmallNotice('Move made no changes.');
             }
             break;
@@ -74757,7 +74776,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             )
             .toList(growable: false),
     };
-    final originalClipRowIdByClipId = <String, int>{
+    final simulatedClipRowIdByClipId = <String, int>{
       for (final clip in _audioTracks) clip.clipId: clip.rowId,
     };
     final simulatedAliveClipIds = _audioTracks
@@ -74894,7 +74913,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             expectedDeletedRows += 1;
             final deletedRowIndex = _rowIndexForId(rowId);
             final deletedClipIds = simulatedAliveClipIds
-                .where((clipId) => originalClipRowIdByClipId[clipId] == rowId)
+                .where((clipId) => simulatedClipRowIdByClipId[clipId] == rowId)
                 .toSet();
             expectedDeletedClips += deletedClipIds.length;
             simulatedAliveClipIds.removeAll(deletedClipIds);
@@ -75075,8 +75094,24 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           final clipEnd =
               simulated?['end'] ??
               clipStart + _clipTimelineDurationMs(clip) / 1000.0;
+          final simulatedRowId =
+              simulatedClipRowIdByClipId[clip.clipId] ?? clip.rowId;
+          final simulatedRowIndex = _rowIndexForId(simulatedRowId) >= 0
+              ? _rowIndexForId(simulatedRowId)
+              : clip.rowIndex;
           if (operation == 'move') {
             clipBoundsMutationIds.add(clip.clipId);
+            final destinationRowId =
+                _toActionInt(data['destination_row_id']) ??
+                rowIdForIndex(_toActionInt(data['new_row_index']));
+            if (destinationRowId != null) {
+              simulatedClipRowIdByClipId[clip.clipId] = destinationRowId;
+              _addAiV3Expectation(expectations, <String, dynamic>{
+                'kind': 'clip_row',
+                'clip_id': clip.clipId,
+                'row_id': destinationRowId,
+              });
+            }
             final deltaMs = _toActionDouble(data['delta_ms']) ?? 0.0;
             final nextStart = math.max(0.0, clipStart + deltaMs / 1000.0);
             simulatedClipBounds[clip.clipId] = <String, double>{
@@ -75165,7 +75200,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             expectations.add(
               _aiV3CreatedClipExpectation(
                 clip: clip,
-                row: clip.rowIndex,
+                row: simulatedRowIndex,
                 start: cut,
                 length: clipEnd - cut,
                 producerActionIndex: actionIndex,
@@ -75173,11 +75208,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               ),
             );
             expectedNewClips += 1;
-            recordCreatedClipForRow(clip.rowId, 1);
+            recordCreatedClipForRow(simulatedRowId, 1);
           } else if (operation == 'duplicate') {
             final destinationRow =
                 _toActionInt(data['new_row_index'] ?? data['row_index']) ??
-                clip.rowIndex;
+                simulatedRowIndex;
             final start =
                 (_toActionDouble(data['paste_start_ms']) ?? clipStart * 1000) /
                 1000.0;
@@ -75199,6 +75234,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               (expectation) =>
                   (expectation['kind'] == 'clip_start' ||
                       expectation['kind'] == 'clip_bounds' ||
+                      expectation['kind'] == 'clip_row' ||
                       expectation['kind'] == 'midi_notes') &&
                   expectation['clip_id'] == clip.clipId,
             );
@@ -75683,6 +75719,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             '${expectation['automation_target_id'] ?? 'volume'}';
       case 'clip_alignment_offset':
       case 'clip_pitch':
+      case 'clip_row':
       case 'clip_source_tempo':
       case 'clip_trim':
       case 'midi_notes':
@@ -78261,6 +78298,14 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             return false;
           }
           break;
+        case 'clip_row':
+          final index = _audioTracks.indexWhere(
+            (clip) => clip.clipId == expectation['clip_id'],
+          );
+          if (index < 0 || _audioTracks[index].rowId != expectation['row_id']) {
+            return false;
+          }
+          break;
         case 'clip_alignment_offset':
           final index = _audioTracks.indexWhere(
             (clip) => clip.clipId == expectation['clip_id'],
@@ -79170,6 +79215,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                   'trim_start_ms': _audioTracks[index].trimStart.inMilliseconds,
                   'trim_end_ms': _audioTracks[index].trimEnd.inMilliseconds,
                 };
+          break;
+        case 'clip_row':
+          final index = _audioTracks.indexWhere(
+            (clip) => clip.clipId == expectation['clip_id'],
+          );
+          item['value'] = index < 0 ? null : _audioTracks[index].rowId;
           break;
         case 'clip_alignment_offset':
           final index = _audioTracks.indexWhere(

@@ -17,7 +17,7 @@ scope:
 inventory_rules:
   family_count: 22
   canonical_operation_count: 88
-  v3_prototype_command_count: 54
+  v3_prototype_command_count: 55
   completion_rule: every accepted, emitted, routed, or executed capability has an explicit disposition
   verified_rule: verified requires real editor execution plus undo_or_rollback and readback evidence
   allowed_v1_statuses: [verified, implemented_unverified, partial, broken, non_mutating, context_only, unreachable, test_only]
@@ -370,7 +370,7 @@ direct_action_families:
       - {id: direct.clip_edit.stretch, operation: stretch, purpose: Time-stretch a clip, inputs: [clip target, duration/factor, preserve_pitch], aliases: [resize, resize_clip], v3: {disposition: prototype_supported, commands: [clip.set_timeline_length_beats, clip.scale_timeline_length], adaptive_retrieval: shadow_supported, phase: shared_clip_stretch, dependency: exact stable audio clip ID and existing non-destructive stretch engine}}
       - {id: direct.clip_edit.pitch_shift, operation: pitch_shift, purpose: Pitch-shift audio in semitones, inputs: [clip target, semitones], aliases: [pitch, pitch_clip, pitch_shift_clip, shift_pitch, lower_pitch, raise_pitch, lower_key, raise_key, change_key, transpose_audio, transpose_clip], v3: {disposition: prototype_supported, commands: [clip.set_pitch_semitones, clip.adjust_pitch_semitones], adaptive_retrieval: shadow_supported, phase: shared_clip_pitch, dependency: exact stable audio clip ID}}
       - {id: direct.clip_edit.glue, operation: glue, purpose: Consolidate adjacent or selected clips, inputs: [clip targets, optional destination], aliases: [glue_clips, merge, merge_clip, merge_clips, consolidate, consolidate_clip, consolidate_clips, bounce_clip, bounce_clips], v3: {disposition: prototype_supported, command: clip.glue, adaptive_retrieval: shadow_supported, phase: clip_rendering, dependency: exact same-row audio clip IDs and transactional dry render}}
-      - {id: direct.clip_edit.move, operation: move, purpose: Move a clip to an absolute or relative timeline position, inputs: [clip target, beat/time/delta, optional row target], aliases: [move_clip, reposition, shift, nudge], capture_observed: true, v3: {disposition: prototype_supported, command: clip.move_by_beats, phase: prototype, dependency: current prototype covers same-row relative beats only}}
+      - {id: direct.clip_edit.move, operation: move, purpose: Move a clip to an absolute or relative timeline position, inputs: [clip target, beat/time/delta, optional row target], aliases: [move_clip, reposition, shift, nudge], capture_observed: true, v3: {disposition: prototype_supported, commands: [clip.move_by_beats, clip.move_to_row], phase: prototype, dependency: relative beats on the same row, or a stable MIDI/audio clip moved to a lane that can hold its kind}}
       - {id: direct.clip_edit.tempo_follow, operation: tempo_follow, purpose: Set source-tempo metadata and enable, configure, or disable project-tempo following, inputs: [clip target, source tempo, enabled/mode], aliases: [tempo_follow_project], v3: {disposition: prototype_supported, commands: [clip.set_source_tempo_bpm, clip.set_tempo_follow_mode], adaptive_retrieval: shadow_supported, phase: shared_clip_tempo, dependency: exact stable audio clip ID and existing non-destructive stretch engine}}
       - {id: direct.clip_edit.auto_bpm_align, operation: auto_bpm_align, purpose: Detect and align clip tempo to project, inputs: [clip target, optional preserve_pitch], aliases: [align_tempo, align_to_project_tempo], v3: {disposition: prototype_supported, command: clip.align_tempo_to_project, adaptive_retrieval: shadow_supported, phase: shared_clip_tempo_analysis, dependency: exact stable audio clip ID and local BPM analysis}}
       - {id: direct.clip_edit.align_first_sound, operation: align_first_sound, purpose: Align the detected first audible onset, inputs: [clip target, destination position], aliases: [align_onset, onset_align, first_sound_align, align_volume_start, align_audio_start, align_to_first_sound], v3: {disposition: prototype_supported, command: clip.align_first_sound, adaptive_retrieval: shadow_supported, phase: shared_clip_boundary_analysis, dependency: exact stable audio clip ID and local waveform boundary analysis}}
@@ -897,6 +897,7 @@ v3_prototype_commands:
   - {command: group.remove_row, maps_to: direct.row_group_edit.remove_row}
   - {command: group.set_collapsed, maps_to: direct.row_group_edit.toggle_collapsed}
   - {command: clip.move_by_beats, maps_to: direct.clip_edit.move}
+  - {command: clip.move_to_row, maps_to: direct.clip_edit.move}
   - {command: clip.trim_to_range, maps_to: direct.clip_edit.trim}
   - {command: clip.split_at, maps_to: direct.clip_edit.cut}
   - {command: clip.duplicate_to, maps_to: direct.clip_edit.duplicate}

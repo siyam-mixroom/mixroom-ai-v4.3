@@ -63,7 +63,7 @@ class RowRebuildEvaluationTests(unittest.TestCase):
             changed = copy.deepcopy(candidate)
             changed['instructions'] = baseline['instructions']
             self.assertEqual(changed, baseline)
-            self.assertEqual(len(valid['supported_command_types']), 54)
+            self.assertEqual(len(valid['supported_command_types']), 55)
             self.assertEqual(len(body['core_context']['rows']), 1 if index == 3 else 6)
 
     def test_exact_prompt_and_full_capacity_case(self):

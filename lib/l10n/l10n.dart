@@ -1676,6 +1676,7 @@ class L10n {
       'Collapsed the group.': 'Collapsed the group.',
       'Expanded the group.': 'Expanded the group.',
       'Moved {target} by {value} beats.': 'Moved {target} by {value} beats.',
+      'Moved {target} to {row}.': 'Moved {target} to {row}.',
       'Trimmed {target} to beats {start}–{end}.':
           'Trimmed {target} to beats {start}–{end}.',
       'Split {target} at beat {value}.': 'Split {target} at beat {value}.',
@@ -4045,6 +4046,7 @@ class L10n {
       'Collapsed the group.': '그룹을 접었습니다.',
       'Expanded the group.': '그룹을 펼쳤습니다.',
       'Moved {target} by {value} beats.': '{target}을 {value}비트 이동했습니다.',
+      'Moved {target} to {row}.': '{target}을 {row}(으)로 이동했습니다.',
       'Trimmed {target} to beats {start}–{end}.':
           '{target}을 {start}–{end}비트 범위로 트리밍했습니다.',
       'Split {target} at beat {value}.': '{target}을 {value}비트에서 분할했습니다.',
@@ -7411,6 +7413,7 @@ class L10n {
       'Collapsed the group.': 'グループを折りたたみました。',
       'Expanded the group.': 'グループを展開しました。',
       'Moved {target} by {value} beats.': '{target}を{value}拍移動しました。',
+      'Moved {target} to {row}.': '{target}を{row}に移動しました。',
       'Trimmed {target} to beats {start}–{end}.':
           '{target}を{start}～{end}拍にトリミングしました。',
       'Split {target} at beat {value}.': '{target}を{value}拍で分割しました。',

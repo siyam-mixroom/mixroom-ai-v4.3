@@ -180,7 +180,7 @@ class _AiV3SimulatedClipState {
   });
 
   final String clipId;
-  final int rowId;
+  int rowId;
   final String kind;
   String instrumentId;
   bool available = true;
@@ -288,6 +288,22 @@ class _AiV3SimulatedProjectState {
     final row = availableRow(clip.rowId);
     if (row != null && !hasAvailableClipOnRow(clip.rowId)) {
       row.mixProcessingSupported = false;
+    }
+  }
+
+  void moveClip(String clipId, int rowId) {
+    final clip = availableClip(clipId);
+    final destination = availableRow(rowId);
+    if (clip == null || destination == null) return;
+    final sourceRowId = clip.rowId;
+    clip.rowId = rowId;
+    if (clip.kind == 'midi' && destination.instrumentId.isNotEmpty) {
+      clip.instrumentId = destination.instrumentId;
+    }
+    destination.mixProcessingSupported = true;
+    final source = availableRow(sourceRowId);
+    if (source != null && !hasAvailableClipOnRow(sourceRowId)) {
+      source.mixProcessingSupported = false;
     }
   }
 }
@@ -1875,6 +1891,99 @@ class AiV3CommandPreparer {
           verifiedLabel = clipRef == null
               ? 'Moved ${_clipLabel(clipById, clipId!)} by ${args['delta_beats']} beats'
               : 'Moved ${clipRef.commandId}.${clipRef.output} by ${args['delta_beats']} beats';
+          break;
+        case 'clip.move_to_row':
+          final clipId = args['clip_id'] as String;
+          if (hasPriorTopologyMutation) {
+            throw const AiV3PreparationException('v3_row_id_unknown');
+          }
+          final target = clipTarget(clipId);
+          final simulatedClip = simulatedProject.availableClip(clipId)!;
+          if (simulatedClip.kind != 'midi' && simulatedClip.kind != 'audio') {
+            throw const AiV3PreparationException('v3_clip_id_unknown');
+          }
+          final sourceRowId = simulatedClip.rowId;
+          // Same rule as a manual drag: MIDI clips live on instrument lanes and
+          // audio clips live on every other lane.
+          bool rowCanHoldClip(int rowId) {
+            final row = simulatedProject.availableRow(rowId);
+            return row != null &&
+                (row.laneKind == 'instrument') == (simulatedClip.kind == 'midi');
+          }
+
+          final orderedRowIds = simulatedRowOrder
+              .where((rowId) => simulatedProject.availableRow(rowId) != null)
+              .toList(growable: false);
+          // A collapsed group shows only its first row in the timeline.
+          bool rowIsVisible(int rowId) {
+            final groupId = simulatedGroupIdByRow[rowId];
+            if (groupId == null ||
+                simulatedGroupsById[groupId]?['collapsed'] != true) {
+              return true;
+            }
+            return orderedRowIds.firstWhere(
+                  (candidate) => simulatedGroupIdByRow[candidate] == groupId,
+                ) ==
+                rowId;
+          }
+
+          late final int destinationRowId;
+          final requestedRowId = args['destination_row_id'];
+          if (requestedRowId is int) {
+            rowTarget(requestedRowId);
+            if (!rowCanHoldClip(requestedRowId)) {
+              throw const AiV3PreparationException(
+                'v3_clip_destination_lane_mismatch',
+              );
+            }
+            destinationRowId = requestedRowId;
+          } else {
+            final deltaRows = args['delta_rows'] as int;
+            final step = deltaRows.sign;
+            var remaining = deltaRows.abs();
+            var position = orderedRowIds.indexOf(sourceRowId);
+            if (position < 0) {
+              throw const AiV3PreparationException('v3_row_id_unknown');
+            }
+            while (remaining > 0) {
+              position += step;
+              if (position < 0 || position >= orderedRowIds.length) {
+                throw const AiV3PreparationException(
+                  'v3_clip_move_row_unavailable',
+                );
+              }
+              final candidate = orderedRowIds[position];
+              if (rowCanHoldClip(candidate) && rowIsVisible(candidate)) {
+                remaining -= 1;
+              }
+            }
+            destinationRowId = orderedRowIds[position];
+          }
+          final clipName = _clipLabel(clipById, clipId);
+          final destinationName = _rowLabel(rowById, destinationRowId);
+          if (destinationRowId == sourceRowId) {
+            receiptStatus = 'already_satisfied';
+          } else {
+            commandActions.add(
+              AssistantAction(
+                type: 'clip_edit',
+                data: <String, dynamic>{
+                  'command_id': command.commandId,
+                  'operation': 'move',
+                  'destination_row_id': destinationRowId,
+                  'new_row_index': rowById[destinationRowId]!['display_index'],
+                  'target': target,
+                },
+              ),
+            );
+            clipById[clipId] = <String, dynamic>{
+              ...clipById[clipId]!,
+              'row_id': destinationRowId,
+            };
+            simulatedProject.moveClip(clipId, destinationRowId);
+          }
+          label = 'Move $clipName to $destinationName';
+          verifiedLabel = 'Moved $clipName to $destinationName';
           break;
         case 'clip.trim_to_range':
           final rawRef = args['clip_ref'];
@@ -5173,6 +5282,13 @@ Map<String, dynamic> _aiV3ReceiptLocalization({
     'clip.move_by_beats' => message('Moved {target} by {value} beats.', {
       'target': clip,
       'value': args['delta_beats'],
+    }),
+    'clip.move_to_row' => message('Moved {target} to {row}.', {
+      'target': clip,
+      'row': switch (clips[args['clip_id']]?['row_id']) {
+        final int rowId => _rowLabel(rows, rowId),
+        _ => 'that row',
+      },
     }),
     'clip.trim_to_range' => message(
       'Trimmed {target} to beats {start}–{end}.',

@@ -13,6 +13,7 @@
     "clip.duplicate_to",
     "clip.glue",
     "clip.move_by_beats",
+    "clip.move_to_row",
     "clip.scale_timeline_length",
     "clip.separate_stems",
     "clip.set_pitch_semitones",

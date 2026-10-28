@@ -50,6 +50,7 @@ const Set<String> aiV3CommandTypes = <String>{
   'group.remove_row',
   'group.set_collapsed',
   'clip.move_by_beats',
+  'clip.move_to_row',
   'clip.trim_to_range',
   'clip.split_at',
   'clip.duplicate_to',
@@ -116,6 +117,7 @@ const Map<String, AiV3ExecutionPolicy> aiV3ExecutionPolicyByCommandType =
       'group.remove_row': AiV3ExecutionPolicy.autoApply,
       'group.set_collapsed': AiV3ExecutionPolicy.autoApply,
       'clip.move_by_beats': AiV3ExecutionPolicy.autoApply,
+      'clip.move_to_row': AiV3ExecutionPolicy.autoApply,
       'clip.trim_to_range': AiV3ExecutionPolicy.autoApply,
       'clip.split_at': AiV3ExecutionPolicy.autoApply,
       'clip.duplicate_to': AiV3ExecutionPolicy.autoApply,
@@ -698,6 +700,30 @@ void _validateCommand(
         allowResourceRefs: allowResourceRefs,
       );
       number('delta_beats', min: -1024, max: 1024);
+      return;
+    case 'clip.move_to_row':
+      final movesByRowCount = args.containsKey('delta_rows');
+      _validateIdOrResourceRef(
+        type,
+        args,
+        valueKeys: <String>[
+          movesByRowCount ? 'delta_rows' : 'destination_row_id',
+        ],
+        allowResourceRefs: false,
+      );
+      if (movesByRowCount) {
+        final deltaRows = args['delta_rows'];
+        if (deltaRows is! int ||
+            deltaRows == 0 ||
+            deltaRows < -1024 ||
+            deltaRows > 1024) {
+          throw const AiV3ContractException(
+            'v3_clip.move_to_row.delta_rows.invalid',
+          );
+        }
+      } else {
+        rowId('destination_row_id');
+      }
       return;
     case 'clip.trim_to_range':
       _validateIdOrResourceRef(

@@ -87,7 +87,7 @@ class V3RequestProfilerTests(unittest.TestCase):
                 profiles[name]["tool_schema_bytes"]
                 for name in ("medium", "product_max", "boundary", "large_project")
             },
-            {79_779},
+            {81_602},
         )
         for profile in profiles.values():
             self.assertEqual(
@@ -132,8 +132,8 @@ class V3RequestProfilerTests(unittest.TestCase):
         self.assertEqual(product_max["midi_note_count"], 512)
         self.assertEqual(product_max["library_asset_count"], 250)
         self.assertEqual(product_max["conversation_turn_count"], 8)
-        self.assertEqual(product_max["effective_command_type_count"], 54)
-        self.assertEqual(product_max["tool_command_variant_count"], 54)
+        self.assertEqual(product_max["effective_command_type_count"], 55)
+        self.assertEqual(product_max["tool_command_variant_count"], 55)
         self.assertTrue(
             profile_v3_requests.scenarios()["product_max"]["resource_refs_enabled"]
         )
@@ -141,7 +141,7 @@ class V3RequestProfilerTests(unittest.TestCase):
         self.assertEqual(large_project["clip_count"], 600)
         self.assertEqual(large_project["midi_note_count"], 512)
         self.assertEqual(large_project["library_asset_count"], 250)
-        self.assertEqual(large_project["effective_command_type_count"], 54)
+        self.assertEqual(large_project["effective_command_type_count"], 55)
         self.assertLess(
             large_project["tool_schema_bytes"],
             profile_v3_requests.v3_server_contract.MAX_RUNTIME_TOOL_BYTES,

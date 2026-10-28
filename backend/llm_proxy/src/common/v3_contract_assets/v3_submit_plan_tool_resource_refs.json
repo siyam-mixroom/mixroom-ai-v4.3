@@ -1645,7 +1645,8 @@
                           "minLength": 1
                         },
                         "delta_beats": {
-                          "type": "number"
+                          "type": "number",
+                          "description": "Signed timeline offset in beats: negative moves the clip earlier (left) and positive moves it later (right) on its current row. It never changes the clip's row; use clip.move_to_row for that."
                         }
                       },
                       "required": [
@@ -1689,12 +1690,88 @@
                           "additionalProperties": false
                         },
                         "delta_beats": {
-                          "type": "number"
+                          "type": "number",
+                          "description": "Signed timeline offset in beats: negative moves the clip earlier (left) and positive moves it later (right) on its current row. It never changes the clip's row; use clip.move_to_row for that."
                         }
                       },
                       "required": [
                         "clip_ref",
                         "delta_beats"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "command_id",
+                "type",
+                "arguments"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "description": "Move an existing clip up or down to another row (track) without changing its timeline position. Use clip.move_by_beats for earlier, later, left, or right moves. MIDI clips only go on instrument rows and audio clips only go on audio rows; a MIDI clip moved to another instrument row plays with that row's instrument.",
+              "properties": {
+                "command_id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 80
+                },
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "clip.move_to_row"
+                  ]
+                },
+                "arguments": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "clip_id": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "delta_rows": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -1024,
+                              "maximum": -1
+                            },
+                            {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 1024
+                            }
+                          ],
+                          "description": "Signed row count for relative moves such as up or down: -1 is the nearest row above that can hold this clip kind and 1 is the nearest such row below. Rows of the other lane kind and rows hidden inside collapsed groups are skipped."
+                        }
+                      },
+                      "required": [
+                        "clip_id",
+                        "delta_rows"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "clip_id": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "destination_row_id": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "description": "Exact row_id of the row that should hold the clip, for when the user names or describes the destination row."
+                        }
+                      },
+                      "required": [
+                        "clip_id",
+                        "destination_row_id"
                       ],
                       "additionalProperties": false
                     }

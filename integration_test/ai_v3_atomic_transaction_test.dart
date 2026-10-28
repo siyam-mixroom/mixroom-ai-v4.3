@@ -902,6 +902,78 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('V3 clip row move lands on the destination row and undoes',
+      (tester) async {
+    _ignoreKnownEditorSemanticsAssertion();
+    final fixture =
+        await _openAudioFixture(tester, fixtureId: 'clip_inspector_mixed');
+    final controller = fixture.controller;
+    final before = controller.snapshot();
+    final rows = (before['rows'] as List).cast<Map<String, dynamic>>();
+    final clips = (before['clips'] as List).cast<Map<String, dynamic>>();
+    final audio = clips.firstWhere((clip) => clip['row_index'] == 0);
+
+    await controller.executeV3Handoff(_handoff(
+      digest: controller.stateDigest,
+      actions: <Map<String, dynamic>>[
+        _clipAction('move', audio, rows[0], extra: <String, dynamic>{
+          'destination_row_id': rows[1]['row_id'],
+          'new_row_index': 1,
+        }),
+      ],
+    ));
+
+    final moved = _clip(controller.snapshot(), audio['clip_id'] as String);
+    expect(moved['row_id'], rows[1]['row_id']);
+    expect(moved['row_index'], 1);
+    expect(moved['offset'], audio['offset']);
+
+    await controller.undo();
+    expect(controller.snapshot()['clips'], before['clips']);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('V3 clip row move onto the wrong lane kind changes nothing',
+      (tester) async {
+    _ignoreKnownEditorSemanticsAssertion();
+    final fixture =
+        await _openAudioFixture(tester, fixtureId: 'clip_inspector_mixed');
+    final controller = fixture.controller;
+    final before = controller.snapshot();
+    final rows = (before['rows'] as List).cast<Map<String, dynamic>>();
+    final clips = (before['clips'] as List).cast<Map<String, dynamic>>();
+    final audio = clips.firstWhere((clip) => clip['kind'] == 'audio');
+    final midi = clips.firstWhere((clip) => clip['kind'] == 'midi');
+    final instrumentRowIndex = midi['row_index'] as int;
+    final audioRowIndex = audio['row_index'] as int;
+
+    for (final (clip, sourceRow, destinationRowIndex) in <(
+      Map<String, dynamic>,
+      Map<String, dynamic>,
+      int,
+    )>[
+      (audio, rows[audioRowIndex], instrumentRowIndex),
+      (midi, rows[instrumentRowIndex], audioRowIndex),
+    ]) {
+      await controller.executeV3Handoff(_handoff(
+        digest: controller.stateDigest,
+        actions: <Map<String, dynamic>>[
+          _clipAction('move', clip, sourceRow, extra: <String, dynamic>{
+            'destination_row_id': rows[destinationRowIndex]['row_id'],
+            'new_row_index': destinationRowIndex,
+          }),
+        ],
+      ));
+
+      final after = controller.snapshot();
+      expect(after['clips'], before['clips'], reason: '${clip['kind']} clip');
+      expect(after['undo_depth'], before['undo_depth']);
+    }
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('V3 persisted clip deletion Undo restores global clip order',
       (tester) async {
     _ignoreKnownEditorSemanticsAssertion();

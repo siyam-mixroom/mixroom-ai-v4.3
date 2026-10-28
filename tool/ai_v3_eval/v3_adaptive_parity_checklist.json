@@ -2,7 +2,7 @@
   "schema_version": "pro118_adaptive_parity_checklist_v1",
   "source_architecture": "v3_one_shot_server_contract",
   "requirements": {
-    "command_type_count": 54,
+    "command_type_count": 55,
     "plan_output_policy": "serialized_plan_64000_bytes_v1",
     "max_serialized_plan_bytes": 64000,
     "max_output_tokens": 16384,

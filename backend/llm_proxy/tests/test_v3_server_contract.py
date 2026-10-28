@@ -635,15 +635,153 @@ class V3ServerContractTests(unittest.TestCase):
         ]
         return context
 
+    def _row_move_surface(self, *, collapsed_group: bool | None = None):
+        """Rows top to bottom: audio 1 (has clip a1), piano 2, audio 3, audio 4."""
+        context = self._core_context()
+        context["project"]["row_capacity"] = {
+            "current_rows": 4,
+            "max_rows": 5,
+            "can_create": True,
+        }
+        context["rows"] = [
+            {
+                "row_id": row_id,
+                "lane_kind": "instrument" if row_id == 2 else "audio",
+                "instrument_id": "free-piano" if row_id == 2 else "",
+                "mix_processing_supported": row_id == 1,
+                "has_usable_signal": row_id == 1,
+                "effects": [],
+            }
+            for row_id in range(1, 5)
+        ]
+        context["clips"] = [
+            {"clip_id": "a1", "row_id": 1, "kind": "audio", "length_beats": 8}
+        ]
+        context["groups"] = (
+            []
+            if collapsed_group is None
+            else [
+                {
+                    "group_id": "stems",
+                    "member_row_ids": [3, 4],
+                    "collapsed": collapsed_group,
+                }
+            ]
+        )
+        return v3_server_contract.extract_capability_surface(context)
+
+    def _row_move(self, arguments: dict) -> dict:
+        return {
+            "command_id": "move-row",
+            "type": "clip.move_to_row",
+            "arguments": {"clip_id": "a1", **arguments},
+        }
+
+    def test_clip_move_to_row_schema_requires_exactly_one_row_target(self) -> None:
+        surface = self._row_move_surface()
+        for resource_refs_enabled in (False, True):
+            with self.subTest(resource_refs_enabled=resource_refs_enabled):
+                tool = v3_server_contract.build_submit_plan_tool(
+                    command_types={"clip.move_to_row"},
+                    resource_refs_enabled=resource_refs_enabled,
+                    capability_surface=surface,
+                )
+                variant = self._runtime_command_variant(tool, "clip.move_to_row")
+                self.assertIsNotNone(variant)
+                schema = variant["properties"]["arguments"]
+                for arguments in (
+                    {"clip_id": "a1", "delta_rows": 1},
+                    {"clip_id": "a1", "delta_rows": -2},
+                    {"clip_id": "a1", "destination_row_id": 3},
+                ):
+                    v3_server_contract._validate_json_schema(arguments, schema)
+                for arguments in (
+                    {"clip_id": "a1"},
+                    {"clip_id": "a1", "delta_rows": 0},
+                    {"clip_id": "a1", "delta_rows": 1025},
+                    {"clip_id": "a1", "delta_rows": 1, "destination_row_id": 3},
+                    {
+                        "clip_ref": {"command_id": "x", "output": "audio_clip"},
+                        "delta_rows": 1,
+                    },
+                ):
+                    with self.assertRaises(v3_server_contract.V3ContractError):
+                        v3_server_contract._validate_json_schema(arguments, schema)
+
+    def test_clip_move_to_row_moves_mix_readiness_past_other_lane_kinds(self) -> None:
+        surface = self._row_move_surface()
+        v3_server_contract.validate_plan_capabilities(
+            {
+                "commands": [
+                    self._row_move({"delta_rows": 1}),
+                    self._mix_command({"scope": "row", "row_id": 3}),
+                ]
+            },
+            surface,
+        )
+        with self.assertRaises(v3_server_contract.V3ContractError) as raised:
+            v3_server_contract.validate_plan_capabilities(
+                {
+                    "commands": [
+                        self._row_move({"destination_row_id": 4}),
+                        self._mix_command({"scope": "row", "row_id": 1}),
+                    ]
+                },
+                surface,
+            )
+        self.assertEqual(
+            raised.exception.repair_details["failure_kind"], "unmixable_target"
+        )
+
+    def test_clip_move_to_row_skips_rows_hidden_by_a_collapsed_group(self) -> None:
+        plan = {
+            "commands": [
+                self._row_move({"delta_rows": 2}),
+                self._mix_command({"scope": "row", "row_id": 4}),
+            ]
+        }
+        v3_server_contract.validate_plan_capabilities(
+            plan, self._row_move_surface(collapsed_group=False)
+        )
+        with self.assertRaises(v3_server_contract.V3ContractError) as raised:
+            v3_server_contract.validate_plan_capabilities(
+                plan, self._row_move_surface(collapsed_group=True)
+            )
+        self.assertEqual(
+            raised.exception.repair_details["failure_kind"], "unmixable_target"
+        )
+
+    def test_clip_move_to_row_leaves_illegal_moves_to_the_client(self) -> None:
+        surface = self._row_move_surface()
+        for arguments in ({"destination_row_id": 2}, {"delta_rows": -1}):
+            with self.subTest(arguments=arguments):
+                v3_server_contract.validate_plan_capabilities(
+                    {"commands": [self._row_move(arguments)]}, surface
+                )
+        with self.assertRaises(v3_server_contract.V3ContractError) as raised:
+            v3_server_contract.validate_plan_capabilities(
+                {"commands": [self._row_move({"destination_row_id": 99})]},
+                surface,
+            )
+        self.assertEqual(
+            raised.exception.repair_details,
+            {
+                "failure_kind": "unavailable_row",
+                "command_index": 0,
+                "command_type": "clip.move_to_row",
+                "field": "row_id",
+            },
+        )
+
     def test_approved_v3_contract_assets_match_golden_hashes(self) -> None:
         expected = {
-            "v3_contract_metadata.json": "5675e9adbf19cdbbf87cd1229adaf80d5228744202683f9fe391faf47a766fc8",
+            "v3_contract_metadata.json": "8d553ba9883886d999295e4ef443d2e97ac762ea07a4a24b34f08e69df274236",
             "v3_instructions.txt": "db92912a052c1060ce668a55e4811948080cbf34071454b9cc05ba941be54dba",
             "v3_instructions_resource_refs.txt": "ee2297a73120c0bef602fd97245b3aaeed51645db461851f2b63383ba5edb792",
             "v3_reply_validator_instructions.txt": "cf74b55d6650ccf38145f48e25d3f41ee11686b8b51b2f179f2fa3ae8b4eb5e2",
             "v3_reply_validator_tool.json": "e91622b5dffc4ba190166d0ef43da39f31d6945b07ed809f17cea2e3b3554616",
-            "v3_submit_plan_tool.json": "ac6c062d3c19ffbe898d121262b96d8769a909a81437d4a663964c55369bdfea",
-            "v3_submit_plan_tool_resource_refs.json": "b585536913325bb9a79fc6dd1021f21be3d7462cf0904bac65af26e611f27bb5",
+            "v3_submit_plan_tool.json": "ded7c61406e69dd797d85442de8066cf5a0e53241ffa3d3b252f46bcf8efc1ca",
+            "v3_submit_plan_tool_resource_refs.json": "e6ba51913a16de24f024db4ae8c0db79c2ee67e9e5e591d246059c7efd8c031a",
         }
         asset_directory = SRC / "common" / "v3_contract_assets"
         actual = {

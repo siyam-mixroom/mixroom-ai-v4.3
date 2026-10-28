@@ -165,6 +165,7 @@ _CLIP_RESOURCE_OUTPUTS = frozenset(
 _IDENTITY_CLIP_COMMANDS = frozenset(
     {
         "clip.move_by_beats",
+        "clip.move_to_row",
         "clip.trim_to_range",
         "clip.set_pitch_semitones",
         "clip.adjust_pitch_semitones",
@@ -400,6 +401,7 @@ class V3ClipCapability:
 class V3GroupCapability:
     group_id: str
     member_row_ids: tuple[int, ...]
+    collapsed: bool = False
 
 
 @dataclass(frozen=True)
@@ -849,7 +851,13 @@ def extract_capability_surface(
         ):
             raise _contract_error("v3_capability_context_invalid", "A group membership is invalid.")
         grouped_row_ids.update(raw_member_ids)
-        typed_groups.append(V3GroupCapability(group_id, tuple(raw_member_ids)))
+        typed_groups.append(
+            V3GroupCapability(
+                group_id,
+                tuple(raw_member_ids),
+                raw_group.get("collapsed") is True,
+            )
+        )
 
     library_asset_ids: set[str] = set()
     for raw_asset in _capability_list(core_context, "library_assets"):
@@ -2149,6 +2157,7 @@ class _V3MutableClipState:
 class _V3MutableGroupState:
     members: list[int | str]
     output_key: str | None = None
+    collapsed: bool = False
 
 
 def _plan_midi_notes(raw_notes: Any) -> list[V3MidiNote]:
@@ -2385,7 +2394,9 @@ def validate_plan_capabilities(
     generated_row_material: dict[str, int] = {}
     unaddressed_generated_material = 0
     active_groups: dict[tuple[str, str], _V3MutableGroupState] = {
-        ("id", group.group_id): _V3MutableGroupState(list(group.member_row_ids))
+        ("id", group.group_id): _V3MutableGroupState(
+            list(group.member_row_ids), collapsed=group.collapsed
+        )
         for group in capability_surface.groups
     }
     group_by_row: dict[int | str, tuple[str, str]] = {
@@ -2622,6 +2633,69 @@ def validate_plan_capabilities(
                 or unaddressed_generated_material > 0
             )
         return False
+
+    def clip_row_move_destination(
+        clip: _V3MutableClipState, arguments: Mapping[str, Any]
+    ) -> int | None:
+        """Return the stable row a legal clip.move_to_row lands on, else None."""
+        source_row_id = clip.row_id
+        if not isinstance(source_row_id, int):
+            return None
+
+        def row_can_hold_clip(row_id: int) -> bool:
+            row = active_rows.get(row_id)
+            return row is not None and (row.lane_kind == "instrument") == (
+                clip.kind == "midi"
+            )
+
+        destination_row_id = arguments.get("destination_row_id")
+        if isinstance(destination_row_id, int) and not isinstance(
+            destination_row_id, bool
+        ):
+            if (
+                destination_row_id == source_row_id
+                or not row_can_hold_clip(destination_row_id)
+            ):
+                return None
+            return destination_row_id
+
+        delta_rows = arguments.get("delta_rows")
+        if (
+            not isinstance(delta_rows, int)
+            or isinstance(delta_rows, bool)
+            or delta_rows == 0
+        ):
+            return None
+        ordered_row_ids = [
+            row.row_id for row in capability_surface.rows if row.row_id in active_rows
+        ]
+        if source_row_id not in ordered_row_ids:
+            return None
+
+        # A collapsed group shows only its first row in the timeline.
+        def row_is_visible(row_id: int) -> bool:
+            group = group_by_row.get(row_id)
+            state = active_groups.get(group) if group is not None else None
+            if state is None or not state.collapsed:
+                return True
+            first_member = next(
+                candidate
+                for candidate in ordered_row_ids
+                if group_by_row.get(candidate) == group
+            )
+            return first_member == row_id
+
+        step = 1 if delta_rows > 0 else -1
+        remaining = abs(delta_rows)
+        position = ordered_row_ids.index(source_row_id)
+        while remaining > 0:
+            position += step
+            if position < 0 or position >= len(ordered_row_ids):
+                return None
+            candidate = ordered_row_ids[position]
+            if row_can_hold_clip(candidate) and row_is_visible(candidate):
+                remaining -= 1
+        return ordered_row_ids[position]
 
     for command_index, command in enumerate(plan.get("commands", [])):
         command_id = str(command.get("command_id") or "").strip()
@@ -3090,7 +3164,8 @@ def validate_plan_capabilities(
                 command_type=command_type,
             )
         elif command_type == "group.set_collapsed":
-            if group_key(arguments) not in active_groups:
+            collapsed_group = active_groups.get(group_key(arguments))
+            if collapsed_group is None:
                 raise _capability_error(
                     "unavailable_group",
                     "The provider plan references an unavailable group.",
@@ -3098,6 +3173,37 @@ def validate_plan_capabilities(
                     command_type=command_type,
                     field="group",
                 )
+            collapsed_group.collapsed = arguments.get("collapsed") is True
+        elif command_type == "clip.move_to_row":
+            destination_row_id = arguments.get("destination_row_id")
+            if (
+                isinstance(destination_row_id, int)
+                and not isinstance(destination_row_id, bool)
+                and destination_row_id not in active_rows
+            ):
+                raise _capability_error(
+                    "unavailable_row",
+                    "The provider plan references an unavailable row.",
+                    command_index=command_index,
+                    command_type=command_type,
+                    field="row_id",
+                )
+            moved_clip = active_clips.get(arguments.get("clip_id"))
+            destination = (
+                clip_row_move_destination(moved_clip, arguments)
+                if moved_clip is not None
+                else None
+            )
+            # An illegal move is left to the client, which explains it to the user.
+            if destination is not None and moved_clip is not None:
+                source_row_id = moved_clip.row_id
+                moved_clip.row_id = destination
+                destination_row = active_rows[destination]
+                if moved_clip.kind == "midi" and destination_row.instrument_id:
+                    moved_clip.instrument_id = destination_row.instrument_id
+                destination_row.mix_processing_supported = True
+                if isinstance(source_row_id, int):
+                    refresh_stable_row_readiness(source_row_id)
 
         produced_outputs = _produced_outputs(command_type, arguments)
         available_outputs[command_id] = produced_outputs

@@ -363,6 +363,15 @@ _AiV3PreparationFailureResponse _aiV3EnglishPreparationFailureResponse(
       decision: 'clarify',
         message: 'That first sound cannot reach the requested position without moving the clip before the project start. Choose a later position or trim the leading silence first.',
     ),
+    'v3_clip_move_row_unavailable' => const _AiV3PreparationFailureResponse(
+      decision: 'blocked',
+      message: 'That clip can’t move to another track in that direction. MIDI clips need an instrument track and audio clips need an audio track, and there isn’t one there. Nothing was changed.',
+    ),
+    'v3_clip_destination_lane_mismatch' =>
+      const _AiV3PreparationFailureResponse(
+        decision: 'clarify',
+        message: 'That track can’t hold this clip. MIDI clips go on instrument tracks and audio clips go on audio tracks. Nothing was changed. Choose a track of the right type.',
+      ),
     'v3_row_capacity_exceeded' => const _AiV3PreparationFailureResponse(
       decision: 'blocked',
       message: 'This project has reached its row limit. Delete an existing row before creating another one.',
