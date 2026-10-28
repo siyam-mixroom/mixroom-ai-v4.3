@@ -154,6 +154,7 @@ import 'package:mixroom/ai/remote_mixing_magnitude_predictor.dart';
 import 'package:mixroom/ai/v3/ai_v3_context.dart';
 import 'package:mixroom/ai/v3/ai_v3_library_index.dart';
 import 'package:mixroom/ai/v3/ai_v3_execution_failure_message.dart';
+import 'package:mixroom/ai/v3/ai_v3_failure_localization.dart';
 import 'package:mixroom/ai/v3/ai_v3_execution_expectations.dart';
 import 'package:mixroom/ai/v3/ai_v3_planner_service.dart';
 import 'package:mixroom/ai/v3/ai_v3_contract.dart';
@@ -73592,22 +73593,31 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     }
     final detailLines = _chatExecutionDetailLines(metadata);
     if (detailLines.isEmpty) {
+      final cjkFailureNotice =
+          metadata?['source'] == 'ai_chat_failure' &&
+          RegExp(
+            r'[\u1100-\u11FF\u3040-\u30FF\u31F0-\u31FF\uAC00-\uD7AF\uFF66-\uFF9F]',
+          ).hasMatch(message.text);
       return GestureDetector(
         behavior: HitTestBehavior.opaque,
         onSecondaryTapDown: (_) {
           unawaited(_copyChatMessageToClipboard(message));
         },
         child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 10),
+          padding: EdgeInsets.symmetric(
+            horizontal: cjkFailureNotice ? 22 : 0,
+            vertical: 10,
+          ),
           child: Center(
             child: Text(
               message.text,
               textAlign: TextAlign.center,
-              style: const TextStyle(
+              style: TextStyle(
                 fontFamily: 'Pretendard',
                 fontSize: 13,
                 fontWeight: FontWeight.w600,
-                letterSpacing: 0.4,
+                height: cjkFailureNotice ? 1.45 : null,
+                letterSpacing: cjkFailureNotice ? 0 : 0.4,
                 color: Colors.white70,
               ),
             ),
@@ -74236,6 +74246,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     }
     final decision = handoff['decision']?.toString().trim() ?? '';
     if (decision == 'clarify') {
+      final failureCode = handoff['error_code']?.toString().trim() ?? '';
       final rawPlan = handoff['plan'];
       final plan = rawPlan is Map
           ? Map<String, dynamic>.from(rawPlan)
@@ -74252,7 +74263,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       final resolvedMessage = handoff['message']?.toString().trim() ?? '';
       final message = resolvedMessage.isNotEmpty ? resolvedMessage : question;
 
-      if (message.isNotEmpty) {
+      if (failureCode.isNotEmpty) {
+        if (message.isNotEmpty) {
+          _insertAssistantChatText(message, modelAuthored: true);
+        }
+      } else if (message.isNotEmpty) {
         if (question.isNotEmpty) {
           final clarificationId = const Uuid().v4();
           if (mounted) {
@@ -74690,7 +74705,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         _insertAiChatRequestFailure(AiChatRequestFailure.uncertain, _activeChatPrompt!);
         return;
       }
-      fail(rollbackSummary);
+      fail(aiV3LocalizedFailureText(rollbackSummary, prompt: _activeChatPrompt));
     } finally {
       releaseTransactionNoticeCapture();
     }

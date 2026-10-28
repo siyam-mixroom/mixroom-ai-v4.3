@@ -15,6 +15,7 @@ import 'package:mixroom/ai/v3/ai_v3_context.dart';
 import 'package:mixroom/ai/v3/ai_v3_contract.dart';
 import 'package:mixroom/ai/v3/ai_v3_mix_materializer.dart';
 import 'package:mixroom/ai/v3/ai_v3_planner_service.dart';
+import 'package:mixroom/ai/v3/ai_v3_failure_localization.dart';
 import 'package:mixroom/ai/v3/ai_v3_preparer.dart';
 import 'package:mixroom/models/mixing_result.dart';
 import 'package:mixroom/models/goal_vector.dart';
@@ -1256,6 +1257,223 @@ void main() {
           <String, int>{'row.create': 1},
         );
         expect(pipeline.hasActiveAiV3PendingPlan(), isFalse);
+      },
+    );
+
+    for (final scenario in <({
+      String prompt,
+      String code,
+      String message,
+    })>[
+      (
+        prompt: '이 클립 BPM 에 맞게 수정해봐 앵커는 알아서 잡아',
+        code: 'v3_clip_first_sound_negative_start',
+        message:
+            '클립을 프로젝트 시작점보다 앞으로 옮기지 않고는 첫 소리를 요청한 위치에 맞출 수 없습니다. 더 뒤의 위치를 선택하거나 앞부분의 무음을 먼저 잘라 내세요.',
+      ),
+      (
+        prompt: '보컬을 분리해 첫 2마디에만 적용',
+        code: 'v3_unlisted_preparation_failure',
+        message:
+            '계획된 변경 중 하나는 현재 프로젝트에서 지원되지 않습니다. 변경된 사항은 없습니다. 더 구체적으로 요청하거나 해당 변경을 따로 진행하세요.',
+      ),
+      (
+        prompt: '最初の音を0拍目に合わせて',
+        code: 'v3_clip_first_sound_negative_start',
+        message:
+            'クリップをプロジェクトの開始位置より前に移動しない限り、最初の音を指定の位置に合わせることはできません。より後ろの位置を選ぶか、先に冒頭の無音をトリムしてください。',
+      ),
+      (
+        prompt: 'Align the first sound to beat 0.',
+        code: 'v3_clip_first_sound_negative_start',
+        message:
+            'That first sound cannot reach the requested position without moving the clip before the project start. Choose a later position or trim the leading silence first.',
+      ),
+      (
+        prompt: '音量',
+        code: 'v3_unlisted_preparation_failure',
+        message:
+            'One planned change is not supported in the current project. Nothing was changed. Try a more specific request or make that change separately.',
+      ),
+    ]) {
+      test(
+        'preparation failure ${scenario.code} follows the prompt '
+        '"${scenario.prompt}"',
+        () async {
+          final pipeline = ChatPipeline(
+            llm: _FakeCloudLlmService(
+              LlmResult.text('Unexpected V1 result.', null),
+            ),
+            projectBuilder: _FakeProjectStateBuilder(rows: 1),
+            mixModel: LocalMixingModel(),
+            aiV3Planner: _StaticAiV3Planner(
+              const AiV3Plan(
+                outcome: 'plan',
+                userMessage: 'Moving the clip.',
+                commands: <AiV3Command>[
+                  AiV3Command(
+                    commandId: 'gain',
+                    type: 'row.adjust_gain_db',
+                    arguments: <String, dynamic>{'row_id': 101, 'delta_db': -2},
+                  ),
+                ],
+              ),
+            ),
+            aiV3Preparer: _FailingAiV3Preparer(scenario.code),
+          );
+
+          final result = await pipeline.handleUserText(
+            text: scenario.prompt,
+            audioTracks: const <AudioTrack>[],
+            rowGain: const <double>[1.0],
+            rowPan: const <double>[0.5],
+            rowAutomation: const <List<AutomationPoint>>[<AutomationPoint>[]],
+            bpmFallback: 120,
+            timelineRows: <TimelineRow>[
+              TimelineRow(rowId: 101, name: 'Audio 1', iconId: 0),
+            ],
+            clientContext: _v3ClientContext(),
+          );
+
+          expect(result.message, scenario.message);
+          expect(result.aiV3Handoff?['message'], scenario.message);
+          expect(result.aiV3Handoff?['error_code'], scenario.code);
+          expect(result.meta?['preparation_error_code'], scenario.code);
+        },
+      );
+    }
+
+    test(
+      'every user-facing preparation failure follows the prompt and keeps its code',
+      () async {
+        const codes = <String>[
+          'v3_mix_reference_audio_missing',
+          'v3_mix_reference_equals_target',
+          'v3_mix_master_reference_unsupported',
+          'v3_mix_audio_missing',
+          'v3_clip_stretch_global_conflict',
+          'v3_clip_tempo_detection_unavailable',
+          'v3_clip_boundary_analysis_unavailable',
+          'v3_clip_first_sound_negative_start',
+          'v3_row_capacity_exceeded',
+          'v3_instrument_id_unknown',
+          'v3_embedded_destination_row_conflict',
+          'v3_row_delete_last_remaining',
+          'v3_group_members_already_grouped',
+          'v3_group_membership_mismatch',
+          'v3_transport_recording_active',
+          'v3_phone_cleanup_unavailable',
+          'v3_phone_cleanup_audio_missing',
+          'v3_phone_cleanup_effect_conflict',
+          'v3_unlisted_preparation_failure',
+        ];
+
+        Future<ChatPipelineResult> run(
+          String prompt,
+          String code, {
+          bool exposeTechnicalDetails = false,
+        }) {
+          return ChatPipeline(
+            llm: _FakeCloudLlmService(
+              LlmResult.text('Unexpected V1 result.', null),
+            ),
+            projectBuilder: _FakeProjectStateBuilder(rows: 1),
+            mixModel: LocalMixingModel(),
+            exposeAiV3TechnicalDetails: exposeTechnicalDetails,
+            aiV3Planner: _StaticAiV3Planner(
+              const AiV3Plan(
+                outcome: 'plan',
+                userMessage: 'Moving the clip.',
+                commands: <AiV3Command>[
+                  AiV3Command(
+                    commandId: 'gain',
+                    type: 'row.adjust_gain_db',
+                    arguments: <String, dynamic>{
+                      'row_id': 101,
+                      'delta_db': -2,
+                    },
+                  ),
+                ],
+              ),
+            ),
+            aiV3Preparer: _FailingAiV3Preparer(
+              code,
+              effectId: 'Distortion',
+              parameterId: 'drive',
+            ),
+          ).handleUserText(
+            text: prompt,
+            audioTracks: const <AudioTrack>[],
+            rowGain: const <double>[1.0],
+            rowPan: const <double>[0.5],
+            rowAutomation: const <List<AutomationPoint>>[<AutomationPoint>[]],
+            bpmFallback: 120,
+            timelineRows: <TimelineRow>[
+              TimelineRow(rowId: 101, name: 'Audio 1', iconId: 0),
+            ],
+            clientContext: _v3ClientContext(),
+          );
+        }
+
+        for (final code in codes) {
+          final english = await run('Align the clip.', code);
+          final korean = await run('  클립을 맞춰 줘  ', code);
+          final japanese = await run('クリップを合わせて', code);
+          final kanjiOnly = await run('音量', code);
+          expect(korean.aiV3Handoff?['error_code'], code, reason: code);
+          expect(korean.meta?['preparation_error_code'], code, reason: code);
+          expect(
+            korean.aiV3Handoff?['decision'],
+            english.aiV3Handoff?['decision'],
+            reason: code,
+          );
+          expect(
+            korean.message,
+            aiV3FailureKorean[english.message],
+            reason: code,
+          );
+          expect(korean.aiV3Handoff?['message'], korean.message, reason: code);
+          expect(
+            japanese.message,
+            aiV3FailureJapanese[english.message],
+            reason: code,
+          );
+          expect(kanjiOnly.message, english.message, reason: code);
+          expect(english.message, isNot(contains('클립')), reason: code);
+        }
+
+        for (final code in <String>[
+          'v3_effect_parameter_unknown',
+          'v3_effect_parameter_duplicate',
+          'v3_effect_id_unknown',
+        ]) {
+          final debug = await run(
+            '이펙트 켜 줘',
+            code,
+            exposeTechnicalDetails: true,
+          );
+          expect(debug.message, contains('Distortion'), reason: code);
+          expect(
+            RegExp(r'[\uAC00-\uD7AF]').hasMatch(debug.message),
+            isFalse,
+            reason: code,
+          );
+          expect(debug.aiV3Handoff?['error_code'], code, reason: code);
+          final friendlyEnglish = await run('Add the effect.', code);
+          final friendlyKorean = await run('이펙트 켜 줘', code);
+          expect(
+            friendlyKorean.message,
+            aiV3FailureKorean[friendlyEnglish.message],
+            reason: code,
+          );
+          expect(friendlyKorean.message, isNot(contains('Distortion')));
+          expect(friendlyKorean.message, isNot(contains('drive')));
+          expect(
+            friendlyKorean.aiV3Handoff?['decision'],
+            friendlyEnglish.aiV3Handoff?['decision'],
+            reason: code,
+          );
+        }
       },
     );
 

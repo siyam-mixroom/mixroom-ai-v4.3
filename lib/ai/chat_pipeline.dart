@@ -10,6 +10,7 @@ import 'ai_file_metadata.dart';
 import 'local_ai_monitor.dart';
 import 'v3/ai_v3_context.dart';
 import 'v3/ai_v3_contract.dart';
+import 'v3/ai_v3_failure_localization.dart';
 import 'v3/ai_v3_planner_service.dart';
 import 'v3/ai_v3_preparer.dart';
 import 'v3/ai_v3_mix_materializer.dart';
@@ -264,6 +265,21 @@ String _normalizeAiV3ExecutionSummary(String summary) {
 }
 
 _AiV3PreparationFailureResponse _aiV3PreparationFailureResponse(
+  AiV3PreparationException error, {
+  required bool exposeTechnicalDetails,
+  required String prompt,
+}) {
+  final response = _aiV3EnglishPreparationFailureResponse(
+    error,
+    exposeTechnicalDetails: exposeTechnicalDetails,
+  );
+  return _AiV3PreparationFailureResponse(
+    decision: response.decision,
+    message: aiV3LocalizedFailureText(response.message, prompt: prompt),
+  );
+}
+
+_AiV3PreparationFailureResponse _aiV3EnglishPreparationFailureResponse(
   AiV3PreparationException error, {
   required bool exposeTechnicalDetails,
 }) {
@@ -1589,6 +1605,7 @@ class ChatPipeline {
       final actionable = _aiV3PreparationFailureResponse(
         error,
         exposeTechnicalDetails: _exposeAiV3TechnicalDetails,
+        prompt: userText,
       );
       final message = actionable.message;
       _push('assistant', message);
