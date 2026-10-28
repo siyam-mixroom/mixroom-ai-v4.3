@@ -63,6 +63,8 @@ import 'package:mixroom/helpers/app_haptics.dart';
 import 'package:mixroom/helpers/auth_service.dart';
 import 'package:mixroom/helpers/daw_project_access.dart';
 import 'package:mixroom/helpers/daw_project_copy.dart';
+import 'package:mixroom/helpers/project_account_mismatch.dart';
+import 'package:mixroom/widgets/project_account_mismatch_dialog.dart';
 import 'package:mixroom/helpers/shared_cloud_cache_paths.dart';
 import 'package:mixroom/helpers/audio_import_target.dart';
 import 'package:mixroom/helpers/audio_hold_reason.dart';
@@ -5199,7 +5201,83 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     return null;
   }
 
-  bool get _ownerShareEntryAvailable => _loadedOnce && (!_isViewOnly || _workspaceShareProject != null) && (!_isSharedEditor || _workspaceShareProject != null) &&
+  ProjectAccountMismatch? _accountMismatch;
+  String? _accountMismatchAccount;
+  AuthService? _mismatchAuth;
+  int? _mismatchSession;
+
+  void _accountSessionChanged() {
+    final auth = _mismatchAuth;
+    if (auth == null || _mismatchSession == auth.sessionGeneration) return;
+    _mismatchSession = auth.sessionGeneration;
+    if (_accountMismatch != null) _cloudAutoSyncPausedAfterTerminalFailure = false;
+    _accountMismatch = null;
+    _accountMismatchAccount = null;
+    // A background exit still owns the comments controller until its draft
+    // checkpoint succeeds. Do not replace it while that retryable save runs.
+    if (!mounted || !_loadedOnce || _backgroundExitRequested) return;
+    final directory = _projectDir;
+    unawaited(() async {
+      try {
+        final source = await ProjectManager.readProjectJson(directory);
+        if (mounted && !_backgroundExitRequested && directory.path == _projectDir.path) await _openLocalComments(source);
+      } catch (_) {
+        // Account mismatch is shown only after a successful lookup.
+      }
+    }());
+  }
+  bool get _hasAccountMismatch {
+    try {
+      return _accountMismatch != null &&
+          context.read<AuthService>().signedInUser?.userId == _accountMismatchAccount;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> _offerAccountMismatchCopy() async {
+    final auth = context.read<AuthService>();
+    if (!_hasAccountMismatch || !auth.isSignedIn || _viewerCopyInFlight) return;
+    final operation = CloudDownloadOperation(auth);
+    final directory = _projectDir;
+    _viewerCopyInFlight = true;
+    try {
+      final source = await ProjectManager.readProjectJson(directory);
+      final mismatch = await projectAccountMismatch(
+        directory: directory, project: source, accountId: operation.accountId,
+        verifiedSharedAccess: _projectAccessPolicy.context != null || _workspaceShareProject != null,
+      );
+      operation.check();
+      if (!mounted || mismatch == null) return;
+      if (!await showProjectAccountMismatchDialog(context, mismatch: mismatch)) return;
+      operation.check();
+      if (!mounted || directory.path != _projectDir.path) return;
+      if (_usingCompatibilityAudio) {
+        _showSmallNotice('This project cannot be copied from its listen-only version.');
+        return;
+      }
+      await _saveProject(showSnackBar: false, propagateFailure: true, localOnly: true);
+      operation.check();
+      final copy = await copyAccountMismatchProject(
+        source: directory, operation: operation, maxProjects: _localProjectLimit(),
+      );
+      operation.check();
+      if (mounted) {
+        ProjectManager.notifyProjectLibraryChanged();
+        _showSmallNotice(L10n.translateWithParams(context,
+          'Saved a separate copy: {name}', {'name': p.basename(copy.path)}));
+      }
+    } catch (error) {
+      if (mounted && auth.sessionGeneration == operation.generation) {
+        _showSmallNotice(accountMismatchCopyError(error));
+      }
+    } finally {
+      _viewerCopyInFlight = false;
+      operation.dispose();
+    }
+  }
+
+  bool get _ownerShareEntryAvailable => _hasAccountMismatch || _loadedOnce && (!_isViewOnly || _workspaceShareProject != null) && (!_isSharedEditor || _workspaceShareProject != null) &&
       (!SharedCloudCachePaths.isManaged(_projectDir) || _workspaceShareProject != null) && (_mixKind!=ProjectManager.mixKindFrozen || _cloudGroupId.isNotEmpty) &&
       (_cloudWorkspaceId.isEmpty || _cloudProjectId.isEmpty || _workspaceShareProject != null) &&
       !_isBundledDemoProject && (_cloudProjectId.isNotEmpty ||
@@ -5284,6 +5362,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   Future<void> _shareOwnerFromDaw() async {
     if(!_ownerShareEntryAvailable)return;
+    if (_hasAccountMismatch) {
+      await _offerAccountMismatchCopy();
+      return;
+    }
     final auth=context.read<AuthService>();
     final service=widget.cloudProjectService ?? CloudProjectService();
     final operation=CloudDownloadOperation(auth);
@@ -11386,6 +11468,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   @override
   void initState() {
     super.initState();
+    try {
+      _mismatchAuth = context.read<AuthService>();
+      _mismatchSession = _mismatchAuth!.sessionGeneration;
+      _mismatchAuth!.addListener(_accountSessionChanged);
+    } catch (_) {
+      // Some isolated editor tests do not provide an authenticated session.
+    }
     _aiChatConnection.addListener(_handleAiChatConnection);
     _aiChatConnection.start();
     _editorAutoForeground = WidgetsBinding.instance.lifecycleState == null ||
@@ -16151,6 +16240,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   @override
   void dispose() {
+    _mismatchAuth?.removeListener(_accountSessionChanged);
     _transportStartVerificationTimer?.cancel();
     unawaited(_recordingReadiness.dispose().catchError((Object error) {
       debugPrint('Recording preparation cleanup failed: $error');
@@ -19825,6 +19915,18 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     } catch (_) {
       return; // A removed device copy cannot start a new upload.
     }
+    final mismatch = await projectAccountMismatch(
+      directory: _projectDir, project: librarySource, accountId: syncAccount ?? '',
+      verifiedSharedAccess: _projectAccessPolicy.context != null || _workspaceShareProject != null,
+    );
+    if (auth.sessionGeneration != syncGeneration || auth.signedInUser?.userId != syncAccount) return;
+    if (mismatch != null) {
+      _cloudAutoSyncPausedAfterTerminalFailure = true;
+      if (mounted) _showSmallNotice(mismatch == ProjectAccountMismatch.pendingPublication
+        ? 'A cloud save for this project was started under another account and cannot be completed with this account.'
+        : 'This project belongs to another account, so it cannot be saved to this account’s cloud.');
+      return;
+    }
     if (auth.sessionGeneration != syncGeneration || auth.signedInUser?.userId != syncAccount ||
         (ProjectManager.accountLibraryEnabled &&
           (librarySource['libraryAccountId'] ?? librarySource['cloudAccountId']) != syncAccount)) return;
@@ -23481,10 +23583,17 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     final plugins = _platformCapabilities.externalPluginHosting;
     final service = widget.cloudProjectService;
     final messenger = ScaffoldMessenger.of(context);
+    final mismatchNotice = L10n.translate(context,
+      'Saved on this device. This project belongs to another account, so it cannot be saved to this account’s cloud.');
+    final pendingNotice = L10n.translate(context,
+      'Saved on this device. A cloud save for this project was started under another account and cannot be completed with this account.');
+    final mismatchAction = L10n.translate(context, 'Save a copy');
+    final copyLimit = _localProjectLimit();
     final released = Completer<void>();
     final releaseFuture = released.future;
     _processEditorExitFuture = releaseFuture;
     var checkpointSaved = false;
+    ProjectAccountMismatch? exitMismatch;
     final task = EditorExitTask(
       saveAndClose: () async {
         await startup;
@@ -23512,6 +23621,19 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             forExit: true,
           );
           checkpointSaved = true;
+        }
+        if (checkpointSaved && auth.isSignedIn &&
+            auth.sessionGeneration == generation && auth.signedInUser?.userId == accountId) {
+          try {
+            exitMismatch = await projectAccountMismatch(
+              directory: directory,
+              project: await ProjectManager.readProjectJson(directory),
+              accountId: accountId,
+              verifiedSharedAccess: _projectAccessPolicy.context != null || _workspaceShareProject != null,
+            );
+          } catch (_) {
+            // Unknown state is not evidence of an account mismatch.
+          }
         }
         try {
           await _sharedAccessReductionFuture;
@@ -23570,6 +23692,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         if (messenger.mounted) {
           messenger.showSnackBar(
             SnackBar(
+              behavior: SnackBarBehavior.floating,
+              margin: const EdgeInsets.fromLTRB(16, 0, 16, 80),
               content: const Text(
                 'Project save failed. Your edits are kept. Retry to finish saving.',
               ),
@@ -23589,6 +23713,41 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           _processEditorExitFuture = null;
         }
         ProjectManager.notifyProjectLibraryChanged();
+        if (checkpointSaved && exitMismatch != null && messenger.mounted &&
+            auth.sessionGeneration == generation && auth.signedInUser?.userId == accountId) {
+          messenger.showSnackBar(SnackBar(
+            behavior: SnackBarBehavior.floating,
+            margin: const EdgeInsets.fromLTRB(16, 0, 16, 80),
+            content: Text(exitMismatch == ProjectAccountMismatch.pendingPublication ? pendingNotice : mismatchNotice),
+            action: SnackBarAction(label: mismatchAction, onPressed: () async {
+              if (!messenger.mounted || auth.sessionGeneration != generation ||
+                  auth.signedInUser?.userId != accountId) return;
+              final operation = CloudDownloadOperation(auth);
+              try {
+                if (!await showProjectAccountMismatchDialog(messenger.context, mismatch: exitMismatch!)) return;
+                operation.check();
+                final copy = await copyAccountMismatchProject(
+                  source: directory, operation: operation, maxProjects: copyLimit,
+                );
+                operation.check();
+                ProjectManager.notifyProjectLibraryChanged();
+                if (messenger.mounted) {
+                  messenger.showSnackBar(SnackBar(content: Text(
+                    L10n.translateWithParams(messenger.context, 'Saved a separate copy: {name}',
+                      {'name': p.basename(copy.path)}))));
+                }
+              } catch (error) {
+                if (messenger.mounted && auth.sessionGeneration == generation) {
+                  messenger.showSnackBar(SnackBar(content: Text(
+                    L10n.translate(messenger.context, accountMismatchCopyError(error)))));
+                }
+              } finally {
+                operation.dispose();
+              }
+            }),
+          ));
+          return;
+        }
         if (!publish || !checkpointSaved) {
           return;
         }
@@ -46753,7 +46912,21 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                 const SizedBox(height: 10),
                               ],
                               if (show(ProjectSettingsSection.sharing)) ...[
-                                if (_comments != null) ...[
+                                if (_hasAccountMismatch) ...[
+                                  Text(
+                                    L10n.translate(context, _accountMismatch == ProjectAccountMismatch.pendingPublication
+                                      ? 'Comments are unavailable because another account started this cloud save.'
+                                      : 'Comments are unavailable because this project belongs to another account.'),
+                                    style: kMixroomFeedbackBodyStyle,
+                                  ),
+                                  const SizedBox(height: 8),
+                                  AccountGlassAction(
+                                    key: const Key('project_comments_account_mismatch'),
+                                    onPressed: () => unawaited(_offerAccountMismatchCopy()),
+                                    child: Text(L10n.translate(context, 'Learn more')),
+                                  ),
+                                  const SizedBox(height: 10),
+                                ] else if (_comments != null) ...[
                                   _buildCommentsSetting(),
                                   const SizedBox(height: 8),
                                   const Divider(
@@ -47054,6 +47227,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                         }
                         return ProjectSettingsMenu(
                           showSharing:
+                              _hasAccountMismatch ||
                               _comments != null ||
                               (_isSharedEditor && _editorSessionReady) ||
                               (_sharedFrozenEntryAvailable &&
@@ -84541,6 +84715,41 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     final directory = _projectDir;
     AuthService? openingAuth;
     try { openingAuth = context.read<AuthService>(); } catch (_) {}
+    final account = openingAuth?.signedInUser?.userId;
+    final generation = openingAuth?.sessionGeneration;
+    ProjectAccountMismatch? mismatch;
+    if (account != null && account.isNotEmpty) {
+      try {
+        mismatch = await projectAccountMismatch(
+          directory: directory, project: project, accountId: account,
+          verifiedSharedAccess: widget.projectAccess != null ||
+              widget.requiresSharedAccess || _workspaceShareProject != null,
+        );
+      } catch (_) {
+        // A failed lookup does not establish an account mismatch.
+      }
+    }
+    if (!mounted || _backgroundExitRequested || _projectDir.path != directory.path ||
+        openingAuth?.sessionGeneration != generation ||
+        openingAuth?.signedInUser?.userId != account) return;
+    _setStateAndRefreshProjectSettings(() {
+      _accountMismatch = mismatch;
+      _accountMismatchAccount = account;
+    });
+    if (mismatch != null) {
+      ++_commentsOpenGeneration;
+      final previous = _comments;
+      _unregisterCommentsHandoff?.call();
+      _unregisterCommentsHandoff = null;
+      _comments = null;
+      if (previous != null) {
+        await previous.flushDrafts();
+        previous.removeListener(_localCommentsChanged);
+        previous.dispose();
+      }
+      if (mounted) _setStateAndRefreshProjectSettings(() {});
+      return;
+    }
     final cloudReadsEnabled = widget.projectCommentsService?.enabled ?? AppApiConfig.cloudProjectCommentsEnabled;
     final cloud = audioEditorUsesCloudComments(
       project: project,

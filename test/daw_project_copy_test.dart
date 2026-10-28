@@ -7,7 +7,11 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mixroom/helpers/daw_project_access.dart';
 import 'package:mixroom/helpers/auth_service.dart';
+import 'package:mixroom/helpers/authenticated_cloud_download.dart';
+import 'package:mixroom/helpers/cloud_project_service.dart';
 import 'package:mixroom/helpers/daw_project_copy.dart';
+import 'package:mixroom/helpers/project_account_mismatch.dart';
+import 'package:mixroom/helpers/project_library_sync.dart';
 import 'package:mixroom/helpers/project_comments_portability.dart';
 import 'package:mixroom/helpers/project_comments_store.dart';
 import 'package:mixroom/models/project_comments.dart';
@@ -149,6 +153,36 @@ void main() {
       expect(await Directory('${copy.path}/$name').exists(), false);
     }
     expect(await inventory(directory), before);
+  });
+  test('account mismatch copy can enter normal cloud saving', () async {
+    final (directory, _) = await source();
+    final original = await ProjectManager.readProjectJson(directory);
+    original['cloudAccountId'] = 'other-account';
+    await ProjectManager.writeProjectJson(directory, original);
+    await File('${directory.path}/comments.json').writeAsString('private');
+    ProjectManager.bindLibraryAccount(() => 'owner');
+    final operation = CloudDownloadOperation(auth);
+    addTearDown(operation.dispose);
+
+    final copy = await copyAccountMismatchProject(
+      source: directory, operation: operation, maxProjects: 10,
+    );
+    final copied = await ProjectManager.readProjectJson(copy);
+    expect(copied['libraryAccountId'], 'owner');
+    expect(copied['cloudAccountId'], isNull);
+    expect(await File('${copy.path}/comments.json').exists(), isFalse);
+    final local = (await ProjectManager.listProjects())
+        .singleWhere((project) => project.dir.path == copy.path);
+    final service = CloudProjectService();
+    addTearDown(service.close);
+    final reachedCloudCreation = StateError('reached cloud creation');
+    await expectLater(
+      syncLibraryProject(
+        auth: auth, service: service, local: local,
+        beforePersonalCreation: () => throw reachedCloudCreation,
+      ),
+      throwsA(same(reachedCloudCreation)),
+    );
   });
   test('rendered copy promotes WAV assets only to destination and preserves canonical plugin state', () async {
     final (directory, access) = await source(plugin: true, compatible: true);

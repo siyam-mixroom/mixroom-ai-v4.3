@@ -453,7 +453,7 @@ class ProjectManager {
             cloudProjectId: cloudProjectId == null || cloudProjectId.isEmpty
                 ? null
                 : cloudProjectId,
-            cloudAccountId: json['cloudAccountId']?.toString(),
+            cloudAccountId: (json['cloudAccountId'] ?? json['cloud_account_id'])?.toString(),
             libraryAccountId: owner.isEmpty ? null : owner,
             cloudGroupId: json['cloudGroupId']?.toString(),
             cloudWorkspaceId:
@@ -738,7 +738,7 @@ class ProjectManager {
   }) async {
     await for (final entity in source.list(followLinks: false)) {
       final name = p.basename(entity.path);
-      if (name == "project.json" || name == ".mixroom_versions" ||
+      if (name == "project.json" || name == ".mixroom_versions" || name == '.mixroom_device_only' ||
           name == 'comments.json' || name.startsWith('comments.json.')) continue;
       if (omitSourceHistory && (name == '.mixroom_recovery' || name == '.mixroom_undo')) continue;
       final targetPath = p.join(destination.path, name);

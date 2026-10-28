@@ -17,6 +17,8 @@ import 'package:mixroom/helpers/cloud_open_resolver.dart';
 import 'package:mixroom/helpers/cloud_project_service.dart';
 import 'package:mixroom/helpers/cloud_project_locations.dart';
 import 'package:mixroom/helpers/owner_cloud_publication.dart';
+import 'package:mixroom/helpers/project_account_mismatch.dart';
+import 'package:mixroom/widgets/project_account_mismatch_dialog.dart';
 import 'package:mixroom/helpers/cloud_project_family_preparation.dart';
 import 'package:mixroom/helpers/project_recent_history.dart';
 import 'package:mixroom/helpers/project_library_sync.dart';
@@ -854,6 +856,15 @@ class ProjectsScreenState extends State<ProjectsScreen> {
     if (!_canPrepareDeviceOriginal(project)) return;
     final auth = context.read<AuthService>();
     final generation = auth.sessionGeneration, account = auth.signedInUser!.userId;
+    final source = await ProjectManager.readProjectJson(project.dir);
+    final mismatch = await projectAccountMismatch(
+      directory: project.dir, project: source, accountId: account,
+    );
+    if (!mounted || auth.sessionGeneration != generation || auth.signedInUser?.userId != account) return;
+    if (mismatch != null) {
+      await _offerAccountMismatchCopy(project);
+      return;
+    }
     final cloudId = personalCloudProjectId(account, project.projectId);
     var published = false;
     await showDialog<Object>(context: context, barrierDismissible: false,
@@ -870,6 +881,38 @@ class ProjectsScreenState extends State<ProjectsScreen> {
     if (published && mounted && auth.sessionGeneration == generation && auth.signedInUser?.userId == account) {
       ProjectManager.notifyProjectLibraryChanged();
       unawaited(_refresh(includeCloud: true));
+    }
+  }
+
+  Future<void> _offerAccountMismatchCopy(ProjectMeta project) async {
+    final auth = context.read<AuthService>();
+    if (!auth.isSignedIn) return;
+    final operation = CloudDownloadOperation(auth);
+    try {
+      final source = await ProjectManager.readProjectJson(project.dir);
+      final mismatch = await projectAccountMismatch(
+        directory: project.dir, project: source, accountId: operation.accountId,
+      );
+      operation.check();
+      if (!mounted || mismatch == null) return;
+      if (!await showProjectAccountMismatchDialog(context, mismatch: mismatch)) return;
+      operation.check();
+      final copy = await copyAccountMismatchProject(
+        source: project.dir, operation: operation, maxProjects: _localProjectLimit(),
+      );
+      operation.check();
+      await _refresh();
+      if (mounted) _showLibrarySnackBar(context,
+        L10n.translateWithParams(context, 'Saved a separate copy: {name}',
+          {'name': p.basename(copy.path)}), tone: AppPopupTone.success);
+    } catch (error) {
+      if (mounted && auth.sessionGeneration == operation.generation) {
+        _showLibrarySnackBar(context,
+          accountMismatchCopyError(error),
+          tone: AppPopupTone.warning);
+      }
+    } finally {
+      operation.dispose();
     }
   }
 
@@ -5925,6 +5968,11 @@ class ProjectsScreenState extends State<ProjectsScreen> {
           (Icons.folder_open_rounded, 'Open', () => _openCloudProject(cloudProject)),
         if (_canPrepareDeviceOriginal(project))
           (Icons.person_add_alt_1_rounded, 'Share project', () => _shareDeviceOriginal(project)),
+        if (!_canPrepareDeviceOriginal(project) && _signedInUserId.isNotEmpty &&
+            ((project.cloudAccountId ?? '').isNotEmpty && project.cloudAccountId != _signedInUserId ||
+             (project.libraryAccountId ?? '').isNotEmpty && project.libraryAccountId != _signedInUserId) &&
+            cloud == null)
+          (Icons.person_add_alt_1_rounded, 'Share project', () => _offerAccountMismatchCopy(project)),
         if (_shareableCloudForLocal(project) case final cloud?)
           (
             Icons.person_add_alt_1_rounded,
@@ -6373,7 +6421,26 @@ class ProjectsScreenState extends State<ProjectsScreen> {
   Future<bool> _blockCreationBindingChange(Iterable<ProjectMeta> projects) async {
     for(final project in projects) {
       if(await OwnerCloudPublication.hasCreationIntentFor(project.dir)) {
-        if(mounted) _showLibrarySnackBar(context,'Finish or cancel the pending first publication before renaming or removing this project. Your local work is kept.',tone:AppPopupTone.warning);
+        if (!mounted) return true;
+        final auth = context.read<AuthService>();
+        final account = auth.signedInUser?.userId ?? '';
+        final generation = auth.sessionGeneration;
+        final foreignSave = account.isNotEmpty &&
+            await OwnerCloudPublication.hasCreationIntentFor(
+              project.dir, otherThanAccount: account, requireKnownAccount: true);
+        if (!mounted || auth.sessionGeneration != generation ||
+            auth.signedInUser?.userId != (account.isEmpty ? null : account)) return true;
+        if (foreignSave && projects.length == 1) {
+          await _offerAccountMismatchCopy(project);
+        } else if (foreignSave) {
+          _showLibrarySnackBar(context,
+            'A cloud save for this project was started under another account and cannot be completed with this account.',
+            tone: AppPopupTone.warning);
+        } else {
+          _showLibrarySnackBar(context,
+            'Finish or cancel the cloud save before renaming or removing this project. Your work is kept.',
+            tone: AppPopupTone.warning);
+        }
         return true;
       }
     }
@@ -6407,6 +6474,18 @@ class ProjectsScreenState extends State<ProjectsScreen> {
     final auth = context.read<AuthService>();
     final operation = auth.isSignedIn ? CloudDownloadOperation(auth) : null;
     try {
+      if (operation != null) {
+        final source = await ProjectManager.readProjectJson(meta.dir);
+        final mismatch = await projectAccountMismatch(
+          directory: meta.dir, project: source, accountId: operation.accountId,
+        );
+        operation.check();
+        if (!mounted) return;
+        if (mismatch != null) {
+          await _offerAccountMismatchCopy(meta);
+          return;
+        }
+      }
       final location = await chooseCreationLocation();
       if (location == null) return;
       operation?.check();

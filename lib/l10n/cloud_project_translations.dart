@@ -1,6 +1,27 @@
 // Sharing presentation resources used by L10n. Do not translate user-entered names.
 const cloudProjectTranslations = <String, Map<String, String>>{
   "en": {
+    "This project belongs to another account, so it cannot be saved to this account’s cloud.": "This project belongs to another account, so it cannot be saved to this account’s cloud.",
+    "Saved on this device. This project belongs to another account, so it cannot be saved to this account’s cloud.": "Saved on this device. This project belongs to another account, so it cannot be saved to this account’s cloud.",
+    "Project belongs to another account": "Project belongs to another account",
+    "You cannot save or share this project to the current account’s cloud. Sign in to the original account, or save a copy on this device to share from this account. The copy will not include the other account’s comments.": "You cannot save or share this project to the current account’s cloud. Sign in to the original account, or save a copy on this device to share from this account. The copy will not include the other account’s comments.",
+    "Another account started this cloud save, so you cannot finish or share it with this account. Sign in to that account, or save a copy on this device to share from this account. The copy will not include the other account’s comments.": "Another account started this cloud save, so you cannot finish or share it with this account. Sign in to that account, or save a copy on this device to share from this account. The copy will not include the other account’s comments.",
+    "Comments are unavailable because another account started this cloud save.": "Comments are unavailable because another account started this cloud save.",
+    "Comments are unavailable because this project belongs to another account.": "Comments are unavailable because this project belongs to another account.",
+    "Learn more": "Learn more",
+    "Cloud save started by another account": "Cloud save started by another account",
+    "A cloud save for this project was started under another account. Sign in to that account to finish it, or save a separate copy on this device. Comments from the other account will not be included.": "A cloud save for this project was started under another account. Sign in to that account to finish it, or save a separate copy on this device. Comments from the other account will not be included.",
+    "This cloud save was started under another account, so it cannot be completed or shared with this account. Sign in to the original account or save a separate copy on this device. Comments from the other account will not be included.": "This cloud save was started under another account, so it cannot be completed or shared with this account. Sign in to the original account or save a separate copy on this device. Comments from the other account will not be included.",
+    "A cloud save for this project was started under another account and cannot be completed with this account.": "A cloud save for this project was started under another account and cannot be completed with this account.",
+    "Saved on this device. A cloud save for this project was started under another account and cannot be completed with this account.": "Saved on this device. A cloud save for this project was started under another account and cannot be completed with this account.",
+    "Project linked to another account": "Project linked to another account",
+    "This project is linked to another account. Sign in to that account to save or share it in the cloud, or save a separate copy on this device. Comments from the other account will not be included.": "This project is linked to another account. Sign in to that account to save or share it in the cloud, or save a separate copy on this device. Comments from the other account will not be included.",
+    "Comments unavailable · Learn more": "Comments unavailable · Learn more",
+    "This project is linked to another account, so it cannot be saved to this account’s cloud.": "This project is linked to another account, so it cannot be saved to this account’s cloud.",
+    "Saved on this device. This project is linked to another account, so it cannot be saved to this account’s cloud.": "Saved on this device. This project is linked to another account, so it cannot be saved to this account’s cloud.",
+    "The copy could not be saved. Your original project is unchanged.": "The copy could not be saved. Your original project is unchanged.",
+    "This project cannot be copied from its listen-only version.": "This project cannot be copied from its listen-only version.",
+    "Saved a separate copy: {name}": "Saved a separate copy: {name}",
     "Loading locations…": "Loading locations…",
     "Could not load locations. Retry": "Could not load locations. Retry",
     "Choose a version": "Choose a version",
@@ -285,6 +306,7 @@ const cloudProjectTranslations = <String, Map<String, String>>{
     "Finish draft recovery before saving a copy.":
         "Finish draft recovery before saving a copy.",
     "Finish or cancel the pending first publication before renaming or removing this project. Your local work is kept.": "Finish or cancel the pending first publication before renaming or removing this project. Your local work is kept.",
+    "Finish or cancel the cloud save before renaming or removing this project. Your work is kept.": "Finish or cancel the cloud save before renaming or removing this project. Your work is kept.",
     "Finish or recover the cloud save before renaming this project. Your work is kept.": "Finish or recover the cloud save before renaming this project. Your work is kept.",
     "Finish the retained family preparation first.":
         "Finish the retained family preparation first.",
@@ -594,6 +616,7 @@ const cloudProjectTranslations = <String, Map<String, String>>{
     "Sign in to the account that owns this project to download it.":
         "Sign in to the account that owns this project to download it.",
     "Sign in to the account that started sharing this local project to recover its save. Your work is kept.": "Sign in to the account that started sharing this local project to recover its save. Your work is kept.",
+    "Sign in to the account that started this cloud save to finish it. Your work is kept.": "Sign in to the account that started this cloud save to finish it. Your work is kept.",
     "Sign in to the account that started this cloud save to recover it. Your local work is kept.": "Sign in to the account that started this cloud save to recover it. Your local work is kept.",
     "Snap to grid": "Snap to grid",
     "Some mixes could not be searched.": "Some mixes could not be searched.",
@@ -802,6 +825,27 @@ const cloudProjectTranslations = <String, Map<String, String>>{
     "{value1} access granted.": "{value1} access granted.",
   },
   "ko": {
+    "This project belongs to another account, so it cannot be saved to this account’s cloud.": "이 프로젝트는 다른 계정의 것이므로 현재 계정의 클라우드에 저장할 수 없습니다.",
+    "Saved on this device. This project belongs to another account, so it cannot be saved to this account’s cloud.": "이 기기에 저장되었습니다. 이 프로젝트는 다른 계정의 것이므로 현재 계정의 클라우드에 저장할 수 없습니다.",
+    "Project belongs to another account": "다른 계정의 프로젝트",
+    "You cannot save or share this project to the current account’s cloud. Sign in to the original account, or save a copy on this device to share from this account. The copy will not include the other account’s comments.": "이 프로젝트는 현재 계정의 클라우드에 저장하거나 공유할 수 없습니다. 원래 계정으로 로그인하거나 이 기기에 복사본을 저장해 현재 계정으로 공유하세요. 복사본에는 다른 계정의 댓글이 포함되지 않습니다.",
+    "Another account started this cloud save, so you cannot finish or share it with this account. Sign in to that account, or save a copy on this device to share from this account. The copy will not include the other account’s comments.": "이 클라우드 저장은 다른 계정에서 시작되어 현재 계정으로 완료하거나 공유할 수 없습니다. 해당 계정으로 로그인하거나 이 기기에 복사본을 저장해 현재 계정으로 공유하세요. 복사본에는 다른 계정의 댓글이 포함되지 않습니다.",
+    "Comments are unavailable because another account started this cloud save.": "다른 계정에서 이 클라우드 저장을 시작했기 때문에 댓글을 사용할 수 없습니다.",
+    "Comments are unavailable because this project belongs to another account.": "이 프로젝트는 다른 계정의 것이므로 댓글을 사용할 수 없습니다.",
+    "Learn more": "자세히 보기",
+    "Cloud save started by another account": "다른 계정에서 시작한 클라우드 저장",
+    "A cloud save for this project was started under another account. Sign in to that account to finish it, or save a separate copy on this device. Comments from the other account will not be included.": "이 프로젝트의 클라우드 저장은 다른 계정에서 시작되었습니다. 완료하려면 해당 계정으로 로그인하거나 이 기기에 별도 복사본을 저장하세요. 다른 계정의 댓글은 포함되지 않습니다.",
+    "This cloud save was started under another account, so it cannot be completed or shared with this account. Sign in to the original account or save a separate copy on this device. Comments from the other account will not be included.": "이 클라우드 저장은 다른 계정에서 시작되어 현재 계정으로 완료하거나 공유할 수 없습니다. 원래 계정으로 로그인하거나 이 기기에 별도 복사본을 저장하세요. 다른 계정의 댓글은 포함되지 않습니다.",
+    "A cloud save for this project was started under another account and cannot be completed with this account.": "이 프로젝트의 클라우드 저장은 다른 계정에서 시작되어 현재 계정으로 완료할 수 없습니다.",
+    "Saved on this device. A cloud save for this project was started under another account and cannot be completed with this account.": "이 기기에 저장되었습니다. 이 프로젝트의 클라우드 저장은 다른 계정에서 시작되어 현재 계정으로 완료할 수 없습니다.",
+    "Project linked to another account": "다른 계정에 연결된 프로젝트",
+    "This project is linked to another account. Sign in to that account to save or share it in the cloud, or save a separate copy on this device. Comments from the other account will not be included.": "이 프로젝트는 다른 계정에 연결되어 있습니다. 클라우드에 저장하거나 공유하려면 해당 계정으로 로그인하거나, 이 기기에 별도 복사본을 저장하세요. 다른 계정의 댓글은 포함되지 않습니다.",
+    "Comments unavailable · Learn more": "댓글을 사용할 수 없음 · 자세히 보기",
+    "This project is linked to another account, so it cannot be saved to this account’s cloud.": "이 프로젝트는 다른 계정에 연결되어 있어 현재 계정의 클라우드에 저장할 수 없습니다.",
+    "Saved on this device. This project is linked to another account, so it cannot be saved to this account’s cloud.": "이 기기에 저장되었습니다. 이 프로젝트는 다른 계정에 연결되어 있어 현재 계정의 클라우드에 저장할 수 없습니다.",
+    "The copy could not be saved. Your original project is unchanged.": "복사본을 저장하지 못했습니다. 원본 프로젝트는 변경되지 않았습니다.",
+    "This project cannot be copied from its listen-only version.": "듣기 전용 버전에서는 프로젝트를 복사할 수 없습니다.",
+    "Saved a separate copy: {name}": "별도 복사본 저장됨: {name}",
     "Loading locations…": "위치를 불러오는 중…",
     "Could not load locations. Retry": "위치를 불러오지 못했습니다. 다시 시도",
     "Choose a version": "버전 선택",
@@ -1094,6 +1138,8 @@ const cloudProjectTranslations = <String, Map<String, String>>{
     "Finish draft recovery before saving a copy.": "복사본을 저장하기 전에 초안 복구를 완료하세요.",
     "Finish or cancel the pending first publication before renaming or removing this project. Your local work is kept.":
         "프로젝트 이름 변경 또는 제거 전에 대기 중인 첫 게시를 완료하거나 취소하세요. 기기 작업은 보존됩니다.",
+    "Finish or cancel the cloud save before renaming or removing this project. Your work is kept.":
+        "프로젝트 이름을 바꾸거나 제거하기 전에 클라우드 저장을 완료하거나 취소하세요. 작업은 보존됩니다.",
     "Finish or recover the cloud save before renaming this project. Your work is kept.":
         "이름을 변경하기 전에 클라우드 저장을 마치거나 복구하세요. 작업은 보존됩니다.",
     "Finish the retained family preparation first.":
@@ -1396,6 +1442,8 @@ const cloudProjectTranslations = <String, Map<String, String>>{
         "다운로드하려면 이 프로젝트를 소유한 계정으로 로그인하세요.",
     "Sign in to the account that started sharing this local project to recover its save. Your work is kept.":
         "저장을 복구하려면 이 기기 프로젝트의 공유를 시작한 계정으로 로그인하세요. 작업은 보존됩니다.",
+    "Sign in to the account that started this cloud save to finish it. Your work is kept.":
+        "클라우드 저장을 완료하려면 저장을 시작한 계정으로 로그인하세요. 작업은 보존됩니다.",
     "Sign in to the account that started this cloud save to recover it. Your local work is kept.":
         "저장을 복구하려면 이 클라우드 저장을 시작한 계정으로 로그인하세요. 기기 작업은 보존됩니다.",
     "Snap to grid": "그리드에 맞추기",
@@ -1620,6 +1668,27 @@ const cloudProjectTranslations = <String, Map<String, String>>{
     "{value1} access granted.": "{value1} 권한이 부여되었습니다.",
   },
   "ja": {
+    "This project belongs to another account, so it cannot be saved to this account’s cloud.": "このプロジェクトは別のアカウントのものなので、現在のアカウントのクラウドには保存できません。",
+    "Saved on this device. This project belongs to another account, so it cannot be saved to this account’s cloud.": "このデバイスに保存しました。このプロジェクトは別のアカウントのものなので、現在のアカウントのクラウドには保存できません。",
+    "Project belongs to another account": "別のアカウントのプロジェクト",
+    "You cannot save or share this project to the current account’s cloud. Sign in to the original account, or save a copy on this device to share from this account. The copy will not include the other account’s comments.": "このプロジェクトを現在のアカウントのクラウドに保存または共有することはできません。元のアカウントにサインインするか、このデバイスにコピーを保存して現在のアカウントから共有してください。コピーに別のアカウントのコメントは含まれません。",
+    "Another account started this cloud save, so you cannot finish or share it with this account. Sign in to that account, or save a copy on this device to share from this account. The copy will not include the other account’s comments.": "このクラウド保存は別のアカウントで開始されたため、現在のアカウントでは完了や共有ができません。そのアカウントにサインインするか、このデバイスにコピーを保存して現在のアカウントから共有してください。コピーに別のアカウントのコメントは含まれません。",
+    "Comments are unavailable because another account started this cloud save.": "別のアカウントでこのクラウド保存を開始したため、コメントを利用できません。",
+    "Comments are unavailable because this project belongs to another account.": "このプロジェクトは別のアカウントのものなので、コメントを利用できません。",
+    "Learn more": "詳細を見る",
+    "Cloud save started by another account": "別のアカウントで開始されたクラウド保存",
+    "A cloud save for this project was started under another account. Sign in to that account to finish it, or save a separate copy on this device. Comments from the other account will not be included.": "このプロジェクトのクラウド保存は別のアカウントで開始されました。完了するにはそのアカウントにサインインするか、このデバイスに別のコピーを保存してください。別のアカウントのコメントは含まれません。",
+    "This cloud save was started under another account, so it cannot be completed or shared with this account. Sign in to the original account or save a separate copy on this device. Comments from the other account will not be included.": "このクラウド保存は別のアカウントで開始されたため、現在のアカウントでは完了や共有ができません。元のアカウントにサインインするか、このデバイスに別のコピーを保存してください。別のアカウントのコメントは含まれません。",
+    "A cloud save for this project was started under another account and cannot be completed with this account.": "このプロジェクトのクラウド保存は別のアカウントで開始されたため、現在のアカウントでは完了できません。",
+    "Saved on this device. A cloud save for this project was started under another account and cannot be completed with this account.": "このデバイスに保存しました。このプロジェクトのクラウド保存は別のアカウントで開始されたため、現在のアカウントでは完了できません。",
+    "Project linked to another account": "別のアカウントに関連付けられたプロジェクト",
+    "This project is linked to another account. Sign in to that account to save or share it in the cloud, or save a separate copy on this device. Comments from the other account will not be included.": "このプロジェクトは別のアカウントに関連付けられています。クラウドに保存または共有するにはそのアカウントにサインインするか、このデバイスに別のコピーを保存してください。別のアカウントのコメントは含まれません。",
+    "Comments unavailable · Learn more": "コメントを利用できません · 詳細",
+    "This project is linked to another account, so it cannot be saved to this account’s cloud.": "このプロジェクトは別のアカウントに関連付けられているため、現在のアカウントのクラウドには保存できません。",
+    "Saved on this device. This project is linked to another account, so it cannot be saved to this account’s cloud.": "このデバイスに保存しました。このプロジェクトは別のアカウントに関連付けられているため、現在のアカウントのクラウドには保存できません。",
+    "The copy could not be saved. Your original project is unchanged.": "コピーを保存できませんでした。元のプロジェクトは変更されていません。",
+    "This project cannot be copied from its listen-only version.": "試聴専用バージョンからはプロジェクトをコピーできません。",
+    "Saved a separate copy: {name}": "別のコピーを保存しました: {name}",
     "Loading locations…": "保存先を読み込み中…",
     "Could not load locations. Retry": "保存先を読み込めませんでした。再試行",
     "Choose a version": "バージョンを選ぶ",
@@ -1911,6 +1980,8 @@ const cloudProjectTranslations = <String, Map<String, String>>{
     "Finish draft recovery before saving a copy.": "コピーを保存する前に下書きの復旧を完了してください。",
     "Finish or cancel the pending first publication before renaming or removing this project. Your local work is kept.":
         "名前の変更や削除の前に、保留中の初回公開を完了またはキャンセルしてください。デバイス上の作業は保持されています。",
+    "Finish or cancel the cloud save before renaming or removing this project. Your work is kept.":
+        "名前の変更や削除の前に、クラウド保存を完了またはキャンセルしてください。作業は保持されています。",
     "Finish or recover the cloud save before renaming this project. Your work is kept.":
         "名前を変更する前にクラウド保存を完了または復旧してください。作業は保持されています。",
     "Finish the retained family preparation first.":
@@ -2216,6 +2287,8 @@ const cloudProjectTranslations = <String, Map<String, String>>{
         "ダウンロードするには、このプロジェクトを所有するアカウントでログインしてください。",
     "Sign in to the account that started sharing this local project to recover its save. Your work is kept.":
         "保存を復旧するには、このデバイスのプロジェクトの共有を開始したアカウントでログインしてください。作業は保持されています。",
+    "Sign in to the account that started this cloud save to finish it. Your work is kept.":
+        "クラウド保存を完了するには、保存を開始したアカウントでログインしてください。作業は保持されています。",
     "Sign in to the account that started this cloud save to recover it. Your local work is kept.":
         "保存を復旧するには、このクラウド保存を開始したアカウントでログインしてください。デバイス上の作業は保持されています。",
     "Snap to grid": "グリッドにスナップ",

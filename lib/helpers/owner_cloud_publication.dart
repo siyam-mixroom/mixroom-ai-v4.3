@@ -206,6 +206,7 @@ class OwnerCloudPublication {
   static Future<bool> hasCreationIntentFor(
     Directory directory, {
     String? otherThanAccount,
+    bool requireKnownAccount = false,
   }) async {
     final root = Directory(
       p.join(
@@ -220,6 +221,7 @@ class OwnerCloudPublication {
         final data = decodeProjectLibraryMetadata(await entry.readAsString(), await ProjectManager.libraryDirectory());
         if (data is Map && data['version'] == 1 && data['members'] is List &&
             (otherThanAccount == null || data['account'] != otherThanAccount) &&
+            (!requireKnownAccount || data['account'] is String && (data['account'] as String).trim().isNotEmpty) &&
             (data['directory'] == p.normalize(directory.absolute.path) ||
                 (data['members'] as List).whereType<Map>().any((member) => member['directory'] == p.normalize(directory.absolute.path)))) {
           return true;
@@ -227,6 +229,7 @@ class OwnerCloudPublication {
         if (data is Map &&
             {'create_original', 'create_member'}.contains(data['source_mode']) &&
             data['directory'] == p.normalize(directory.absolute.path) &&
+            (!requireKnownAccount || data['account_id'] is String && (data['account_id'] as String).trim().isNotEmpty) &&
             (otherThanAccount == null ||
                 data['account_id'] != otherThanAccount)) {
           return true;
@@ -352,7 +355,7 @@ class OwnerCloudPublication {
       )) {
         throw const CloudSharingException(
           'INTENT_RECOVERY_REQUIRED',
-          'Sign in to the account that started sharing this local project to recover its save. Your work is kept.',
+          'Sign in to the account that started this cloud save to finish it. Your work is kept.',
         );
       }
       if (automatic && (!isEditor || !service.editorAutoPublicationEnabled)) {
