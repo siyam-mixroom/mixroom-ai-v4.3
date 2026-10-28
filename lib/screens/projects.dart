@@ -1224,7 +1224,8 @@ class ProjectsScreenState extends State<ProjectsScreen> {
     );
     final cachedProjects = _cachedProjects;
     final cachedBundledDemoProjects = _cachedBundledDemoProjects;
-    if (_cachedAccount == context.read<AuthService>().signedInUser?.userId &&
+    if (_cachedAccount ==
+            (context.read<AuthService>().signedInUser?.userId ?? '') &&
         cachedProjects != null && cachedBundledDemoProjects != null) {
       _projects = List<ProjectMeta>.from(cachedProjects);
       _bundledDemoProjects = List<BundledDemoProjectAsset>.from(
@@ -1514,7 +1515,9 @@ class ProjectsScreenState extends State<ProjectsScreen> {
     required bool showBlockingLoader,
   }) async {
     final shouldShowBlockingLoader =
-        showBlockingLoader && _projects.isEmpty && _bundledDemoProjects.isEmpty;
+        showBlockingLoader &&
+        _projects.isEmpty &&
+        (widget.hideDemoProjects || _bundledDemoProjects.isEmpty);
     if (shouldShowBlockingLoader) {
       setState(() {
         _loading = true;
@@ -1530,6 +1533,10 @@ class ProjectsScreenState extends State<ProjectsScreen> {
     final displayAuth = context.read<AuthService>();
     final displayAccount = displayAuth.signedInUser?.userId ?? '';
     final displayGeneration = displayAuth.sessionGeneration;
+    // The always-mounted library also preloads the Demo tab. Hiding that tab
+    // must not populate its shared cache with an artificial empty result.
+    final bundledDemoProjectsFuture =
+        ProjectManager.listBundledDemoProjectAssets();
     try {
       if (displayAccount.isNotEmpty) {
         try {
@@ -1615,30 +1622,45 @@ class ProjectsScreenState extends State<ProjectsScreen> {
         }
       }
 
-      final bundledDemoProjects = widget.hideDemoProjects
-          ? const <BundledDemoProjectAsset>[]
-          : await ProjectManager.listBundledDemoProjectAssets();
-      final dismissedDemoAssetPaths = widget.hideDemoProjects
-          ? const <String>{}
-          : await ProjectManager.listDismissedBundledDemoAssetPaths();
-      final importedDemoAssetPaths = _projects
-          .map((project) => project.bundledDemoAssetPath)
-          .whereType<String>()
-          .toSet();
-      _bundledDemoProjects = bundledDemoProjects
-          .where(
-            (demo) =>
-                !importedDemoAssetPaths.contains(demo.assetPath) &&
-                !dismissedDemoAssetPaths.contains(demo.assetPath),
-          )
-          .toList(growable: false);
       if (!mounted || displayAuth.sessionGeneration != displayGeneration ||
           (displayAuth.signedInUser?.userId ?? '') != displayAccount) return;
+      if (_cachedAccount != displayAccount) {
+        _cachedBundledDemoProjects = null;
+      }
       _cachedAccount = displayAccount;
       _cachedProjects = List<ProjectMeta>.from(_projects);
-      _cachedBundledDemoProjects = List<BundledDemoProjectAsset>.from(
-        _bundledDemoProjects,
-      );
+
+      Future<void> refreshDemos() async {
+        final demos = await bundledDemoProjectsFuture;
+        final dismissed =
+            await ProjectManager.listDismissedBundledDemoAssetPaths();
+        if (!mounted || displayAuth.sessionGeneration != displayGeneration ||
+            (displayAuth.signedInUser?.userId ?? '') != displayAccount) {
+          return;
+        }
+        final imported = _projects
+            .map((project) => project.bundledDemoAssetPath)
+            .whereType<String>()
+            .toSet();
+        setState(() {
+          _bundledDemoProjects = demos
+              .where((demo) =>
+                  !imported.contains(demo.assetPath) &&
+                  !dismissed.contains(demo.assetPath))
+              .toList(growable: false);
+          _cachedBundledDemoProjects = List.of(_bundledDemoProjects);
+        });
+      }
+
+      final demoRefresh = refreshDemos();
+      if (widget.hideDemoProjects) {
+        // Preloading another tab must not delay local or cloud library state.
+        unawaited(demoRefresh.catchError((Object error) {
+          debugPrint('Demo project preload failed: $error');
+        }));
+      } else {
+        await demoRefresh;
+      }
       if (!mounted) return;
       if (displayAuth.sessionGeneration != displayGeneration ||
           (displayAuth.signedInUser?.userId ?? '') != displayAccount) {

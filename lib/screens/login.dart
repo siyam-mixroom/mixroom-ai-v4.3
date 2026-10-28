@@ -6,6 +6,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:http/http.dart' as http;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
@@ -1624,8 +1625,14 @@ class _LoginScreenState extends State<LoginScreen> {
                 MixroomGlassTextFieldRow(
                   controller: _confirmationCodeController,
                   label: L10n.translate(context, 'Confirmation code'),
-                  keyboardType: TextInputType.number,
+                  keyboardType: Theme.of(context).platform == TargetPlatform.iOS
+                      ? const TextInputType.numberWithOptions(signed: true)
+                      : TextInputType.number,
                   textInputAction: TextInputAction.done,
+                  inputFormatters: [
+                    FilteringTextInputFormatter.digitsOnly,
+                    LengthLimitingTextInputFormatter(_confirmationCodeLength),
+                  ],
                   onChanged: (_) {
                     setState(() {
                       _registerCodeError = null;
@@ -1634,7 +1641,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     });
                   },
                   onSubmitted: (_) {
-                    if (busy) return;
+                    if (busy || auth.isBusy) return;
                     _submitRegister(auth);
                   },
                   trailingText: countdownLabel,
@@ -2009,8 +2016,14 @@ class _LoginScreenState extends State<LoginScreen> {
                 MixroomGlassTextFieldRow(
                   controller: _confirmationCodeController,
                   label: L10n.translate(context, 'Confirmation code'),
-                  keyboardType: TextInputType.number,
+                  keyboardType: Theme.of(context).platform == TargetPlatform.iOS
+                      ? const TextInputType.numberWithOptions(signed: true)
+                      : TextInputType.number,
                   textInputAction: TextInputAction.done,
+                  inputFormatters: [
+                    FilteringTextInputFormatter.digitsOnly,
+                    LengthLimitingTextInputFormatter(_confirmationCodeLength),
+                  ],
                   onChanged: (_) {
                     setState(() {
                       _registerCodeError = null;
@@ -2019,7 +2032,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     });
                   },
                   onSubmitted: (_) {
-                    if (busy) return;
+                    if (busy || auth.isBusy) return;
                     _submitRegister(auth);
                   },
                   trailingText: countdownLabel,

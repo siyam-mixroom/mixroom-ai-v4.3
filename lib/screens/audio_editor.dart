@@ -7941,8 +7941,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   bool _topPopupTapMoved = false;
   final List<String> _sampleBrowserRoots = <String>[];
   final Map<String, String> _sampleBrowserPersistentTokens = <String, String>{};
+  ({String? userId, int generation})? _loadedDesktopSampleBrowserSession;
   SampleBrowserRootAccess? _pendingPickedSampleBrowserAccess;
-  Future<void>? _sampleBrowserPreferencesFuture;
   String? _sampleBrowserUserDropFolderPath;
   String? _sampleBrowserProjectAudioFolderPath;
   final Set<String> _sampleBrowserBundledRootFolders = <String>{};
@@ -11412,7 +11412,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       _handleTimelineToolChanged,
     );
     unawaited(_refreshPlatformCapabilities());
-    _sampleBrowserPreferencesFuture = _loadDesktopEditorPrefs();
     unawaited(_loadBluetoothRecordingPrefs());
     unawaited(AiUiGuidePreferences.isEnabled());
     // prewarmFFT(); // so that AI sync first run is not heavy (this was for video/audio sync)
@@ -12085,7 +12084,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       }
       await _reloadRowsFromEngine();
       await _refreshProducerCaptureUiAllowlistAccess();
-      await _sampleBrowserPreferencesFuture;
+      await _loadDesktopEditorPrefs();
       _projectAccessPolicy.requireCurrentSession();
       startupStage = 'project_load';
       projectLoadBegan = true;
@@ -12641,59 +12640,108 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if (!PlatformCapabilities.current.isDesktop) return;
     final session = _sampleBrowserSession();
     final userId = session.userId;
-    final layouts = await DesktopEditorPrefs.loadWindowLayouts(userId);
-    final shortcuts = await DesktopEditorPrefs.loadShortcuts(userId);
-    final sliderWheelSensitivity =
-        await DesktopEditorPrefs.loadSliderWheelSensitivity(userId);
-    final pluginPrefs = await DesktopEditorPrefs.loadPluginPrefs(userId);
-    final sampleAccess = await DesktopEditorPrefs.loadSampleBrowserAccess(
-      userId,
+
+    Future<T?> loadOptional<T>(String name, Future<T> Function() load) async {
+      if (!_isSampleBrowserSessionCurrent(session)) return null;
+      try {
+        return await load();
+      } catch (error, stackTrace) {
+        debugPrint('Desktop editor $name unavailable: $error');
+        unawaited(
+          CrashReportingService.instance.captureException(
+            error,
+            stackTrace: stackTrace,
+          ),
+        );
+        return null;
+      }
+    }
+
+    final layouts = await loadOptional(
+      'window preferences',
+      () => DesktopEditorPrefs.loadWindowLayouts(userId),
+    );
+    final shortcuts = await loadOptional(
+      'shortcut preferences',
+      () => DesktopEditorPrefs.loadShortcuts(userId),
+    );
+    final sliderWheelSensitivity = await loadOptional(
+      'slider preferences',
+      () => DesktopEditorPrefs.loadSliderWheelSensitivity(userId),
+    );
+    final pluginPrefs = await loadOptional(
+      'plugin preferences',
+      () => DesktopEditorPrefs.loadPluginPrefs(userId),
+    );
+    final sampleAccess = await loadOptional(
+      'sample folder preferences',
+      () => DesktopEditorPrefs.loadSampleBrowserAccess(userId),
     );
     if (!_isSampleBrowserSessionCurrent(session)) return;
+    if (sampleAccess != null) _loadedDesktopSampleBrowserSession = session;
     setState(() {
-      _desktopWindowLayouts = layouts;
-      _desktopShortcutBindings = shortcuts;
-      _desktopSliderWheelSensitivity = sliderWheelSensitivity;
-      DesktopSliderWheelSensitivityStore.current = sliderWheelSensitivity;
-      _desktopFavoritePluginIds = Set<String>.from(
-        pluginPrefs.favoritePluginIds,
-      );
-      _desktopHiddenPluginIds = Set<String>.from(pluginPrefs.hiddenPluginIds);
-      _desktopPluginSearchPaths = List<String>.from(pluginPrefs.scanPaths);
-      _desktopScannedPlugins = _applyDesktopPluginPreferences(
-        pluginPrefs.cachedPlugins,
-      );
-      _desktopPluginCatalogLoadAttempted = _desktopScannedPlugins.isNotEmpty;
-      // A saved time with an empty list means the last scan was not stored.
-      // Ignore that time so the next open can restore the native cache.
-      _desktopLastPluginRescanAtMs = _desktopScannedPlugins.isEmpty
-          ? null
-          : pluginPrefs.lastRescanAtMs;
-      _sampleBrowserRoots
-        ..clear()
-        ..addAll(sampleAccess.map((entry) => entry.path));
-      _sampleBrowserPersistentTokens
-        ..clear()
-        ..addEntries(
-          sampleAccess
-              .where((entry) => entry.persistentToken != null)
-              .map((entry) => MapEntry(entry.path, entry.persistentToken!)),
+      if (layouts != null) _desktopWindowLayouts = layouts;
+      if (shortcuts != null) _desktopShortcutBindings = shortcuts;
+      if (sliderWheelSensitivity != null) {
+        _desktopSliderWheelSensitivity = sliderWheelSensitivity;
+        DesktopSliderWheelSensitivityStore.current = sliderWheelSensitivity;
+      }
+      if (pluginPrefs != null) {
+        _desktopFavoritePluginIds = Set<String>.from(
+          pluginPrefs.favoritePluginIds,
         );
+        _desktopHiddenPluginIds = Set<String>.from(pluginPrefs.hiddenPluginIds);
+        _desktopPluginSearchPaths = List<String>.from(pluginPrefs.scanPaths);
+        _desktopScannedPlugins = _applyDesktopPluginPreferences(
+          pluginPrefs.cachedPlugins,
+        );
+        _desktopPluginCatalogLoadAttempted = _desktopScannedPlugins.isNotEmpty;
+        // An empty catalog must still be discovered even if a scan time exists.
+        _desktopLastPluginRescanAtMs = _desktopScannedPlugins.isEmpty
+            ? null
+            : pluginPrefs.lastRescanAtMs;
+      }
+      if (sampleAccess != null) {
+        _sampleBrowserRoots
+          ..clear()
+          ..addAll(sampleAccess.map((entry) => entry.path));
+        _sampleBrowserPersistentTokens
+          ..clear()
+          ..addEntries(
+            sampleAccess
+                .where((entry) => entry.persistentToken != null)
+                .map((entry) => MapEntry(entry.path, entry.persistentToken!)),
+          );
+      }
     });
-    await _restorePersistedSampleBrowserAccess(sampleAccess, session);
+    if (sampleAccess != null) {
+      await loadOptional(
+        'sample folder access',
+        () => _restorePersistedSampleBrowserAccess(sampleAccess, session),
+      );
+      // Adding defaults can persist roots, so only do it after their saved
+      // preferences have been read successfully.
+      await loadOptional(
+        'default sample folders',
+        _ensureDefaultSampleBrowserRoots,
+      );
+    }
     if (!_isSampleBrowserSessionCurrent(session)) return;
-    await _ensureDefaultSampleBrowserRoots();
-    await _refreshDesktopHostedInstrumentCatalog();
-    if (_platformCapabilities.externalPluginHosting &&
+    await loadOptional('plugin catalog', _refreshDesktopHostedInstrumentCatalog);
+    if (pluginPrefs != null &&
+        _platformCapabilities.externalPluginHosting &&
         _platformCapabilities.supportedPluginFormats.isNotEmpty &&
         _desktopScannedPlugins.isEmpty) {
-      await _scanDesktopPlugins();
-      await _refreshDesktopHostedInstrumentCatalog();
+      await loadOptional('plugin discovery', () => _scanDesktopPlugins());
+      await loadOptional('plugin catalog', _refreshDesktopHostedInstrumentCatalog);
     }
-    if (pluginPrefs.hostedWindowsDetached) {
-      await _persistDesktopPluginPrefs();
+    if (pluginPrefs?.hostedWindowsDetached == true) {
+      await loadOptional('plugin preferences', _persistDesktopPluginPrefs);
     }
-    await JuceAudioEngine.setHostedPluginWindowsDetached(false);
+    await loadOptional(
+      'plugin window settings',
+      () => JuceAudioEngine.setHostedPluginWindowsDetached(false),
+    );
   }
 
   Future<void> _persistDesktopWindowLayoutPrefs() async {
@@ -12751,6 +12799,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _persistSampleBrowserRoots() async {
+    if (PlatformCapabilities.current.isDesktop &&
+        (_loadedDesktopSampleBrowserSession == null ||
+            !_isSampleBrowserSessionCurrent(
+              _loadedDesktopSampleBrowserSession!,
+            ))) {
+      throw StateError('Desktop sample folder preferences are unavailable.');
+    }
     final userId = _currentOnboardingUserId();
     final userRoots = _persistableSampleBrowserUserRoots();
     final access = userRoots
@@ -17462,7 +17517,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       _tabletRightPanelHandleDragging = false;
       _setMasterMeterExpandedState(false);
       _invalidateAiLibrarySnapshotCache();
-      await _ensureDefaultSampleBrowserRoots();
+      // Desktop folders were already restored with optional editor services.
+      if (!PlatformCapabilities.current.isDesktop) {
+        await _ensureDefaultSampleBrowserRoots();
+      }
       final loadResult = await _projectPersistence.loadProjectState(
         _projectDir,
       );
@@ -19712,7 +19770,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       } else if (result != null) {
         _cloudAutoSyncDirty=true;
         _cloudAutoSyncPausedAfterTerminalFailure=true;
-        if (mounted) _showSmallNotice('Published; local sync metadata needs recovery.');
+        if (mounted &&
+            !_editorAutoLeaving &&
+            ModalRoute.of(context)?.isCurrent == true) {
+          _showSmallNotice('Published; local sync metadata needs recovery.');
+        }
       }
       _cloudAutoSyncFailureCount=0;
     } catch (e) {
@@ -19723,7 +19785,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         {'COMPATIBILITY_REQUIRED','OWNER_REQUIRED','PUBLICATION_DISABLED','ACCOUNTING_NOT_READY','UNSUPPORTED_PROJECT','QUOTA_EXCEEDED','STORAGE_QUOTA_EXCEEDED','PROJECT_QUOTA_EXCEEDED','CLOUD_CAPABILITY_REQUIRED','INTENT_RECOVERY_REQUIRED'}.contains(code);
       _cloudAutoSyncFailureCount=math.min(4,_cloudAutoSyncFailureCount+1);
       _cloudAutoSyncBackoffUntil=DateTime.now().add(_nextCloudAutoSyncBackoff());
-      if (mounted) _showSmallNotice(e is CloudSharingException ? e.message : 'Cloud save could not be confirmed. Your work is kept.');
+      if (mounted &&
+          !_editorAutoLeaving &&
+          ModalRoute.of(context)?.isCurrent == true) {
+        _showSmallNotice(e is CloudSharingException
+            ? e.message
+            : 'Cloud save could not be confirmed. Your work is kept.');
+      }
     } finally {
       if (!prepared.isCompleted) prepared.complete();
       if (identical(_ownerPublicationPreparing,prepared)) _ownerPublicationPreparing=null;
@@ -23543,15 +23611,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           debugPrint(
             'Background cloud save deferred; device checkpoint is kept: $error',
           );
-          if (messenger.mounted) {
-            messenger.showSnackBar(
-              const SnackBar(
-                content: Text(
-                  'Saved on this device. Cloud save could not finish; retry from the project.',
-                ),
-              ),
-            );
-          }
         } finally {
           if (service == null) {
             publisherService.close();
@@ -37216,6 +37275,15 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     bool showDuplicateFeedback = true,
   }) async {
     final session = _sampleBrowserSession();
+    if (PlatformCapabilities.current.isDesktop &&
+        _loadedDesktopSampleBrowserSession != session) {
+      if (mounted) {
+        _showSmallNotice(
+          'Sample folders are unavailable. Reopen the project to retry.',
+        );
+      }
+      return false;
+    }
     final normalized = _normalizePickedDirectoryPath(directoryPath);
     if (normalized.isEmpty) {
       if (!mounted) return false;
@@ -37553,6 +37621,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   Future<void> _ensureDefaultSampleBrowserRoots() async {
     if (!mounted) return;
     final session = _sampleBrowserSession();
+    if (PlatformCapabilities.current.isDesktop &&
+        _loadedDesktopSampleBrowserSession != session) {
+      throw StateError('Desktop sample folder preferences are unavailable.');
+    }
     final userDropRoot = await _ensureUserSampleDropFolderPath();
     final projectAudioRoot = await _ensureProjectAudioFolderPath();
 
@@ -37625,7 +37697,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     });
 
     if (rootsChanged || projectAudioChanged || userDropChanged) {
-      unawaited(_persistSampleBrowserRoots());
+      await _persistSampleBrowserRoots();
     }
     if (rootsChanged || bundledRootsChanged) {
       _invalidateAiLibrarySnapshotCache();
@@ -38773,6 +38845,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   void _removeSampleBrowserRoot(String rootPath) {
+    if (PlatformCapabilities.current.isDesktop &&
+        _loadedDesktopSampleBrowserSession != _sampleBrowserSession()) {
+      _showSmallNotice(
+        'Sample folders are unavailable. Reopen the project to retry.',
+      );
+      return;
+    }
     if (_isFixedSampleBrowserRoot(rootPath)) {
       return;
     }
@@ -38849,6 +38928,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _openSampleBrowser({bool promptFolderIfEmpty = false}) async {
+    if (PlatformCapabilities.current.isDesktop &&
+        _loadedDesktopSampleBrowserSession != _sampleBrowserSession()) {
+      _showSmallNotice(
+        'Sample folders are unavailable. Reopen the project to retry.',
+      );
+      return;
+    }
     await _ensureDefaultSampleBrowserRoots();
     final hasAndroidMediaAccess =
         await _ensureAndroidSampleBrowserMediaAccessIfNeeded();

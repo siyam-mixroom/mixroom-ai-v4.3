@@ -63,6 +63,46 @@ void main() {
     );
   });
 
+  test(
+    'failed desktop sample preference reads cannot overwrite saved folders',
+    () {
+      final load = _methodBody(
+        editor,
+        'Future<void> _loadDesktopEditorPrefs() async',
+      );
+      expect(
+        load,
+        contains(
+          'if (sampleAccess != null) _loadedDesktopSampleBrowserSession = session;',
+        ),
+      );
+      final save = _methodBody(
+        editor,
+        'Future<void> _persistSampleBrowserRoots() async',
+      );
+      expect(
+        save.indexOf('_isSampleBrowserSessionCurrent('),
+        inInclusiveRange(
+          0,
+          save.indexOf('DesktopEditorPrefs.saveSampleBrowserAccess'),
+        ),
+      );
+      expect(
+        save,
+        contains(
+          "throw StateError('Desktop sample folder preferences are unavailable.')",
+        ),
+      );
+      final open = _methodBody(editor, 'Future<void> _openSampleBrowser(');
+      expect(
+        open.indexOf(
+          '_loadedDesktopSampleBrowserSession != _sampleBrowserSession()',
+        ),
+        inInclusiveRange(0, open.indexOf('_ensureDefaultSampleBrowserRoots()')),
+      );
+    },
+  );
+
   test('back does not save a project that never loaded', () {
     final body = _methodBody(editor, 'Future<void> _handleBackPressed() async');
     final guard =
@@ -86,10 +126,7 @@ void main() {
   });
 
   test('save and autosave refuse to write before the project loaded', () {
-    final save = _methodBody(
-      editor,
-      'Future<void> _saveProject(',
-    );
+    final save = _methodBody(editor, 'Future<void> _saveProject(');
     expect(save, contains('if (!_loadedOnce || !_editorSessionReady)'));
     expect(
       save.indexOf('if (!_loadedOnce || !_editorSessionReady)'),

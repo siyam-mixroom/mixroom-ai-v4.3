@@ -2935,19 +2935,33 @@ class _PlanBillingToggle extends StatelessWidget {
           ),
         ),
         if (savings != null)
-          Align(
-            alignment: Alignment.centerRight,
-            child: Container(
-              margin: const EdgeInsets.only(top: 3, right: 12),
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-              decoration: BoxDecoration(
-                color: const Color(0xFF36678B),
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: Text(
-                _tr(context, 'Save {percent}%', {'percent': savings!}),
-                style: const TextStyle(color: Colors.white, fontSize: 12),
-              ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 3, 4, 0),
+            child: Row(
+              children: [
+                const Expanded(child: SizedBox.shrink()),
+                Expanded(
+                  child: Center(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF36678B),
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      child: Text(
+                        _tr(context, 'Save {percent}%', {'percent': savings!}),
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
       ],

@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:mixroom/helpers/orientation_policy.dart';
@@ -617,6 +618,7 @@ class MixroomGlassTextFieldRow extends StatelessWidget {
     this.focusNode,
     this.keyboardType,
     this.textInputAction,
+    this.inputFormatters,
     this.onChanged,
     this.onSubmitted,
     this.obscureText = false,
@@ -632,6 +634,7 @@ class MixroomGlassTextFieldRow extends StatelessWidget {
   final FocusNode? focusNode;
   final TextInputType? keyboardType;
   final TextInputAction? textInputAction;
+  final List<TextInputFormatter>? inputFormatters;
   final ValueChanged<String>? onChanged;
   final ValueChanged<String>? onSubmitted;
   final bool obscureText;
@@ -650,6 +653,7 @@ class MixroomGlassTextFieldRow extends StatelessWidget {
         focusNode: focusNode,
         keyboardType: keyboardType,
         textInputAction: textInputAction,
+        inputFormatters: inputFormatters,
         onChanged: onChanged,
         onSubmitted: onSubmitted,
         obscureText: obscureText,
@@ -666,11 +670,10 @@ class MixroomGlassTextFieldRow extends StatelessWidget {
         decoration: InputDecoration(
           border: InputBorder.none,
           isDense: true,
-          // A single placeholder needs a slight optical downward offset. Once
-          // the label floats, balance the two-line label/value group instead.
-          contentPadding: hasValue
-              ? const EdgeInsets.fromLTRB(23, 18, 23, 18)
-              : const EdgeInsets.fromLTRB(23, 22, 23, 14),
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 23,
+            vertical: 18,
+          ),
           hintText: hasValue ? null : (hintText ?? label),
           hintStyle: const TextStyle(
             fontFamily: 'Pretendard',

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:mixroom/helpers/app_popup.dart';
 import 'package:mixroom/helpers/auth_service.dart';
@@ -72,6 +73,7 @@ class _EmailVerificationSheetState extends State<EmailVerificationSheet> {
       !widget.auth.hasActiveSessionTokens;
 
   Future<void> _confirm() async {
+    if (widget.auth.isBusy) return;
     final email = _emailController.text.trim().toLowerCase();
     final code = _codeController.text.trim();
     final password = _passwordController.text;
@@ -244,6 +246,7 @@ class _EmailVerificationSheetState extends State<EmailVerificationSheet> {
                     TextField(
                       controller: _emailController,
                       keyboardType: TextInputType.emailAddress,
+                      textInputAction: TextInputAction.next,
                       style: const TextStyle(
                         color: Colors.white,
                         fontSize: 14,
@@ -258,6 +261,20 @@ class _EmailVerificationSheetState extends State<EmailVerificationSheet> {
                     const SizedBox(height: 10),
                     TextField(
                       controller: _codeController,
+                      keyboardType:
+                          Theme.of(context).platform == TargetPlatform.iOS
+                          ? const TextInputType.numberWithOptions(signed: true)
+                          : TextInputType.number,
+                      inputFormatters: [
+                        FilteringTextInputFormatter.digitsOnly,
+                        LengthLimitingTextInputFormatter(6),
+                      ],
+                      textInputAction: _needsPasswordForSessionUpgrade
+                          ? TextInputAction.next
+                          : TextInputAction.done,
+                      onSubmitted: _needsPasswordForSessionUpgrade
+                          ? null
+                          : (_) => _confirm(),
                       style: const TextStyle(
                         color: Colors.white,
                         fontSize: 14,
@@ -274,6 +291,8 @@ class _EmailVerificationSheetState extends State<EmailVerificationSheet> {
                       TextField(
                         controller: _passwordController,
                         obscureText: _hidePassword,
+                        textInputAction: TextInputAction.done,
+                        onSubmitted: (_) => _confirm(),
                         style: const TextStyle(
                           color: Colors.white,
                           fontSize: 14,

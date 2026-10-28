@@ -1251,6 +1251,7 @@ class JuceAudioEngine {
   // Plugin scanning & export
   // -------------------------------
   static Map<String, dynamic>? _normalizeScannedPlugin(Map rawItem) {
+    if (rawItem.keys.any((key) => key is! String)) return null;
     final raw = Map<String, dynamic>.from(rawItem);
     final rawId = raw['id']?.toString().trim() ?? '';
     final rawPath = raw['path']?.toString().trim() ?? '';
@@ -1327,11 +1328,15 @@ class JuceAudioEngine {
     List<String>? searchPaths,
   }) async {
     try {
-      final result = await _ch.invokeMethod<List<dynamic>>('scanPlugins', {
+      final result = await _ch.invokeMethod<Object?>('scanPlugins', {
         if (searchPaths != null) 'searchPaths': searchPaths,
       });
       final normalized = <Map<String, dynamic>>[];
       if (result == null) return normalized;
+      if (result is! List) {
+        _logError('scanPlugins', 'Expected a plugin list.');
+        return normalized;
+      }
       for (final item in result) {
         if (item is! Map) continue;
         final plugin = _normalizeScannedPlugin(item);
@@ -1351,11 +1356,15 @@ class JuceAudioEngine {
     List<String>? searchPaths,
   }) async {
     try {
-      final result = await _ch.invokeMethod<List<dynamic>>('rescanPlugins', {
+      final result = await _ch.invokeMethod<Object?>('rescanPlugins', {
         if (searchPaths != null) 'searchPaths': searchPaths,
       });
       final normalized = <Map<String, dynamic>>[];
       if (result == null) return normalized;
+      if (result is! List) {
+        _logError('rescanPlugins', 'Expected a plugin list.');
+        return normalized;
+      }
       for (final item in result) {
         if (item is! Map) continue;
         final plugin = _normalizeScannedPlugin(item);
