@@ -3024,7 +3024,9 @@ class ApiResponsesTests(unittest.TestCase):
         self.assertEqual(len(self.fake_usage_repo.release_calls), 1)
         self.assertEqual(self.fake_usage_repo.finalize_calls, [])
 
-    def test_v3_invalid_resource_ref_logs_safe_topology_details(self) -> None:
+    def test_v3_invalid_resource_ref_is_repaired_with_safe_topology_details(
+        self,
+    ) -> None:
         body = self._v3_midi_repair_body()
         body.update(
             {
@@ -3072,8 +3074,15 @@ class ApiResponsesTests(unittest.TestCase):
                 },
             },
         ]
+        corrected_plan = json.loads(json.dumps(plan))
+        corrected_plan["commands"] = corrected_plan["commands"][:1]
         provider = _SequencedFakeProvider(
-            [self._v3_provider_plan_payload(plan, response_id="invalid-ref")]
+            [
+                self._v3_provider_plan_payload(plan, response_id="invalid-ref"),
+                self._v3_provider_plan_payload(
+                    corrected_plan, response_id="corrected-ref"
+                ),
+            ]
         )
         output = StringIO()
         event = _authed_event(
@@ -3093,8 +3102,16 @@ class ApiResponsesTests(unittest.TestCase):
         ), redirect_stdout(output):
             result = api_responses.handler(event, _LambdaContext(30_000))
 
-        self.assertEqual(result["statusCode"], 502)
-        self.assertEqual(len(provider.request_bodies), 1)
+        self.assertEqual(result["statusCode"], 200)
+        self.assertEqual(json.loads(result["body"])["plan"], corrected_plan)
+        self.assertEqual(len(provider.request_bodies), 2)
+        repair_text = provider.request_bodies[1]["messages"][0]["content"][-1][
+            "text"
+        ]
+        self.assertIn("SEMANTIC_REPAIR_REQUIRED", repair_text)
+        self.assertIn("v3_plan_resource_ref_invalid", repair_text)
+        self.assertIn('"producer_relation":"prior"', repair_text)
+        self.assertNotIn("drum-clip", repair_text)
         final_log = json.loads(output.getvalue().strip().splitlines()[-1])
         self.assertEqual(
             final_log["v3_resource_ref_failure_kind"],
@@ -3110,9 +3127,13 @@ class ApiResponsesTests(unittest.TestCase):
         )
         self.assertEqual(final_log["v3_resource_ref_producer_relation"], "prior")
         self.assertEqual(final_log["v3_resource_ref_referenced_output"], "midi_clip")
-        self.assertFalse(final_log.get("semantic_repair_attempted", False))
-        self.assertEqual(len(self.fake_usage_repo.release_calls), 1)
-        self.assertEqual(self.fake_usage_repo.finalize_calls, [])
+        self.assertTrue(final_log["semantic_repair_attempted"])
+        self.assertEqual(
+            final_log["semantic_repair_error_code"], "v3_plan_resource_ref_invalid"
+        )
+        self.assertTrue(final_log["semantic_repair_succeeded"])
+        self.assertEqual(self.fake_usage_repo.release_calls, [])
+        self.assertEqual(len(self.fake_usage_repo.finalize_calls), 1)
 
     def test_v3_non_allowlisted_provider_failure_is_not_retried(self) -> None:
         provider = _SequencedFakeProvider([{"output": []}])

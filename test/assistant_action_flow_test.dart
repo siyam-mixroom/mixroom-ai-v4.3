@@ -4,6 +4,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart' as foundation;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mixroom/ai/ai_chat_connection.dart';
 import 'package:mixroom/ai/chat_pipeline.dart';
 import 'package:mixroom/ai/cloud_llm_service.dart';
 import 'package:mixroom/ai/instrument_classifier.dart';
@@ -135,9 +136,13 @@ class _StaticAiV3Planner implements AiV3Planner {
 }
 
 class _FailingAiV3Planner implements AiV3Planner {
-  const _FailingAiV3Planner(this.code);
+  const _FailingAiV3Planner(
+    this.code, {
+    this.diagnostic = const <String, dynamic>{},
+  });
 
   final String code;
+  final Map<String, dynamic> diagnostic;
 
   @override
   Future<AiV3PlannerResult> plan({
@@ -146,7 +151,7 @@ class _FailingAiV3Planner implements AiV3Planner {
     String? promptTraceId,
     String? conversationSessionId,
   }) {
-    throw AiV3PlannerException(code);
+    throw AiV3PlannerException(code, '', diagnostic);
   }
 }
 
@@ -949,6 +954,55 @@ void main() {
       expect(pipeline.hasActiveAiV3PendingPlan(), isFalse);
     });
 
+    test('V3 server-rejected plan is explained, not shown as an outage', () async {
+      Future<ChatPipelineResult> run(String prompt) => ChatPipeline(
+        llm: _FakeCloudLlmService(
+          LlmResult.text('Unexpected V1 result.', null),
+        ),
+        projectBuilder: _FakeProjectStateBuilder(rows: 1),
+        mixModel: LocalMixingModel(),
+        aiV3Planner: const _FailingAiV3Planner(
+          'v3_planner_plan_invalid',
+          diagnostic: <String, dynamic>{
+            'http_status': 502,
+            'server_error_code': 'v3_invalid_provider_output',
+          },
+        ),
+      ).handleUserText(
+        text: prompt,
+        audioTracks: const <AudioTrack>[],
+        rowGain: const <double>[1.0],
+        rowPan: const <double>[0.5],
+        rowAutomation: const <List<AutomationPoint>>[<AutomationPoint>[]],
+        bpmFallback: 120,
+        timelineRows: <TimelineRow>[
+          TimelineRow(rowId: 101, name: 'Drums', iconId: 1),
+        ],
+        clientContext: _v3ClientContext(),
+      );
+
+      final english = await run('Set up a drum track with our samples.');
+      expect(english.aiV3Handoff?['error_code'], 'v3_planner_plan_invalid');
+      expect(english.aiV3Handoff?['decision'], 'blocked');
+      expect(
+        english.message,
+        'I couldn’t build a change that fits this project. Nothing was '
+        'changed. Try rewording the request, or name the track you want me '
+        'to use.',
+      );
+      expect(
+        aiChatRequestFailure(
+          english.meta?['error_code']?.toString(),
+          httpStatus: english.meta?['http_status'] as int?,
+        ),
+        isNull,
+      );
+
+      final korean = await run('샘플로 드럼 트랙 만들어 줘');
+      expect(korean.message, aiV3FailureKorean[english.message]);
+      expect(korean.aiV3Handoff?['message'], korean.message);
+    });
+
     test(
       'clear mutating V3 request executes immediately without a pending plan',
       () async {
@@ -1365,6 +1419,8 @@ void main() {
           'v3_phone_cleanup_unavailable',
           'v3_phone_cleanup_audio_missing',
           'v3_phone_cleanup_effect_conflict',
+          'v3_audio_row_required',
+          'v3_instrument_row_required',
           'v3_unlisted_preparation_failure',
         ];
 

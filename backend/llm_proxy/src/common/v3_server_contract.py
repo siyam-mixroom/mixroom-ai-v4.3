@@ -316,6 +316,7 @@ class V3ContractError(ValueError):
 _CAPABILITY_FAILURE_KINDS = frozenset(
     {
         "cannot_delete_row",
+        "incompatible_destination_row",
         "incompatible_glue_sources",
         "invalid_effect_parameter_value",
         "invalid_group_membership",
@@ -337,6 +338,7 @@ _CAPABILITY_FAILURE_FIELDS = frozenset(
     {
         "asset_id",
         "clip_id",
+        "destination",
         "effect_id",
         "effect_instance_id",
         "group",
@@ -3157,6 +3159,17 @@ def validate_plan_capabilities(
                 _validate_playable_notes(notes, instrument_id, instrument_by_id,
                     command_index=command_index, command_type=command_type,
                     pitch_violations=_pitch_violations)
+
+        if command_type == "sample.place":
+            _, row = destination_row_state(arguments.get("destination"))
+            if row is not None and row.lane_kind == "instrument":
+                raise _capability_error(
+                    "incompatible_destination_row",
+                    "A sample destination is an instrument row.",
+                    command_index=command_index,
+                    command_type=command_type,
+                    field="destination",
+                )
 
         creation_count = _row_creation_count(command_type, arguments)
         if (

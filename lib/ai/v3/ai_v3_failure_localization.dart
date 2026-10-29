@@ -74,6 +74,12 @@ const aiV3FailureKorean = <String, String>{
       '해당 트랙에는 정리할 오디오 클립이 없습니다. 오디오 녹음이 있는 트랙을 선택하세요.',
   'Phone-recording cleanup and another effect or mix change target the same row. Apply the cleanup first, then make the other sound change.': '휴대폰 녹음 정리와 다른 이펙트 또는 믹스 변경이 같은 트랙을 대상으로 합니다. 먼저 정리를 적용한 후 다른 소리 변경을 하세요.',
   'One planned change is not supported in the current project. Nothing was changed. Try a more specific request or make that change separately.': '계획된 변경 중 하나는 현재 프로젝트에서 지원되지 않습니다. 변경된 사항은 없습니다. 더 구체적으로 요청하거나 해당 변경을 따로 진행하세요.',
+  'Samples need an audio track, but the plan chose an instrument track. Nothing was changed. Ask again and name an audio track, or ask for a new track.':
+      '샘플은 오디오 트랙에 넣어야 하는데, 변경 계획이 악기 트랙을 선택했습니다. 변경된 사항은 없습니다. 오디오 트랙 이름을 지정해 다시 요청하거나 새 트랙을 요청하세요.',
+  'MIDI notes need an instrument track, but the plan chose an audio track. Nothing was changed. Ask again and name an instrument track, or ask for a new one.':
+      'MIDI 노트는 악기 트랙에 넣어야 하는데, 변경 계획이 오디오 트랙을 선택했습니다. 변경된 사항은 없습니다. 악기 트랙 이름을 지정해 다시 요청하거나 새 트랙을 요청하세요.',
+  'I couldn’t build a change that fits this project. Nothing was changed. Try rewording the request, or name the track you want me to use.':
+      '이 프로젝트에 맞는 변경을 만들지 못했습니다. 변경된 사항은 없습니다. 요청을 다르게 표현하거나 사용할 트랙 이름을 지정해 주세요.',
 };
 
 const aiV3FailureJapanese = <String, String>{
@@ -116,4 +122,10 @@ const aiV3FailureJapanese = <String, String>{
       'そのトラックにはクリーンアップする音声クリップがありません。音声の録音を含むトラックを選択してください。',
   'Phone-recording cleanup and another effect or mix change target the same row. Apply the cleanup first, then make the other sound change.': 'スマートフォン録音のクリーンアップと、別のエフェクトまたはミックスの変更が同じトラックを対象にしています。先にクリーンアップを適用してから、別の音の変更を行ってください。',
   'One planned change is not supported in the current project. Nothing was changed. Try a more specific request or make that change separately.': '計画された変更の1つは、現在のプロジェクトではサポートされていません。変更はありません。より具体的にリクエストするか、その変更を個別に行ってください。',
+  'Samples need an audio track, but the plan chose an instrument track. Nothing was changed. Ask again and name an audio track, or ask for a new track.':
+      'サンプルはオーディオトラックに配置する必要がありますが、変更プランが音源トラックを選択しました。変更はありません。オーディオトラックを指定してもう一度依頼するか、新しいトラックを依頼してください。',
+  'MIDI notes need an instrument track, but the plan chose an audio track. Nothing was changed. Ask again and name an instrument track, or ask for a new one.':
+      'MIDIノートは音源トラックに配置する必要がありますが、変更プランがオーディオトラックを選択しました。変更はありません。音源トラックを指定してもう一度依頼するか、新しいトラックを依頼してください。',
+  'I couldn’t build a change that fits this project. Nothing was changed. Try rewording the request, or name the track you want me to use.':
+      'このプロジェクトに合う変更を作成できませんでした。変更はありません。リクエストの言い方を変えるか、使用するトラックを指定してください。',
 };

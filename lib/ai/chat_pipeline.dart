@@ -372,6 +372,14 @@ _AiV3PreparationFailureResponse _aiV3EnglishPreparationFailureResponse(
         decision: 'clarify',
         message: 'That track can’t hold this clip. MIDI clips go on instrument tracks and audio clips go on audio tracks. Nothing was changed. Choose a track of the right type.',
       ),
+    'v3_audio_row_required' => const _AiV3PreparationFailureResponse(
+      decision: 'clarify',
+      message: 'Samples need an audio track, but the plan chose an instrument track. Nothing was changed. Ask again and name an audio track, or ask for a new track.',
+    ),
+    'v3_instrument_row_required' => const _AiV3PreparationFailureResponse(
+      decision: 'clarify',
+      message: 'MIDI notes need an instrument track, but the plan chose an audio track. Nothing was changed. Ask again and name an instrument track, or ask for a new one.',
+    ),
     'v3_row_capacity_exceeded' => const _AiV3PreparationFailureResponse(
       decision: 'blocked',
       message: 'This project has reached its row limit. Delete an existing row before creating another one.',
@@ -447,6 +455,10 @@ _AiV3PreparationFailureResponse _aiV3PlannerFailureResponse(String code) =>
         const _AiV3PreparationFailureResponse(
     decision: 'blocked',
           message: 'That request did not finish correctly. Nothing was changed. Please try again.',
+  ),
+      'v3_planner_plan_invalid' => const _AiV3PreparationFailureResponse(
+    decision: 'blocked',
+        message: 'I couldn’t build a change that fits this project. Nothing was changed. Try rewording the request, or name the track you want me to use.',
   ),
   _ => const _AiV3PreparationFailureResponse(
     decision: 'blocked',
@@ -1522,18 +1534,22 @@ class ChatPipeline {
         );
       }
       final response = _aiV3PlannerFailureResponse(code);
+      final message = aiV3LocalizedFailureText(
+        response.message,
+        prompt: userText,
+      );
       _pendingAiV3Bundle = null;
       _pendingAiV3PlanId = null;
       _push('user', userText);
-      _push('assistant', response.message);
+      _push('assistant', message);
       final handoff = <String, dynamic>{
         'schema_version': 'ai_v3_handoff_prototype_1',
         'decision': response.decision,
         'error_code': code,
-        'message': response.message,
+        'message': message,
       };
       return ChatPipelineResult.v3(
-        response.message,
+        message,
         handoff,
         meta: <String, dynamic>{
           'tool': 'ai_v3_planner', 'error_code': code,

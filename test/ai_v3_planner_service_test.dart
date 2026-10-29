@@ -1071,6 +1071,32 @@ void main() {
     }
   });
 
+  test('maps a server-rejected plan to its own code', () async {
+    final client = MockClient(
+      (_) async => http.Response(
+        jsonEncode(<String, dynamic>{
+          'error': <String, dynamic>{
+            'code': 'v3_invalid_provider_output',
+            'message': 'AI V3 could not produce a valid plan.',
+          },
+        }),
+        502,
+      ),
+    );
+    try {
+      await _service(client)
+          .plan(context: _context(), originalRequest: 'Question.');
+      fail('Expected a planner exception.');
+    } on AiV3PlannerException catch (error) {
+      expect(error.code, 'v3_planner_plan_invalid');
+      expect(error.diagnostic['http_status'], 502);
+      expect(
+        error.diagnostic['server_error_code'],
+        'v3_invalid_provider_output',
+      );
+    }
+  });
+
   test(
     'captures fixed capability validation reason and safe response metadata',
     () async {

@@ -544,6 +544,8 @@ class AiV3PlannerService implements AiV3Planner {
             ? 'v3_planner_timeout'
             : safeCode == 'v3_context_request_limit'
             ? 'v3_context_request_limit'
+            : safeCode == 'v3_invalid_provider_output'
+            ? 'v3_planner_plan_invalid'
             : 'v3_planner_http_error',
         'http_${response.statusCode}:$safeCode',
         <String, dynamic>{

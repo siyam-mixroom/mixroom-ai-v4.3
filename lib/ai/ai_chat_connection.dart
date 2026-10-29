@@ -105,6 +105,8 @@ AiChatRequestFailure? aiChatRequestFailure(String? code, {int? httpStatus}) {
       httpStatus == 504) {
     return AiChatRequestFailure.timeout;
   }
+  // The service answered, but rejected the AI's plan for this project.
+  if (code == 'v3_planner_plan_invalid') return null;
   if (httpStatus != null && httpStatus >= 500) {
     return AiChatRequestFailure.service;
   }

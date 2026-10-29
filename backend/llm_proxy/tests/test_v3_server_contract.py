@@ -179,6 +179,7 @@ class V3ServerContractTests(unittest.TestCase):
     def test_capability_repair_details_use_only_bounded_categories(self) -> None:
         expected_kinds = {
             "cannot_delete_row",
+            "incompatible_destination_row",
             "incompatible_glue_sources",
             "invalid_effect_parameter_value",
             "invalid_group_membership",
@@ -4115,6 +4116,51 @@ class V3ServerContractTests(unittest.TestCase):
             capability_surface=surface,
         )
         self.assertEqual(validated, plan)
+
+    def test_sample_place_on_instrument_row_is_a_repairable_capability_error(
+        self,
+    ) -> None:
+        context = self._core_context()
+        context["clips"] = []
+        surface = v3_server_contract.extract_capability_surface(context)
+        self.assertEqual(surface.rows[0].lane_kind, "instrument")
+        plan = {
+            "schema_version": "plan_v3_prototype_2",
+            "outcome": "plan",
+            "user_message": "Placed the samples.",
+            "commands": [
+                {
+                    "command_id": "place",
+                    "type": "sample.place",
+                    "arguments": {
+                        "destination": {"row_id": 101},
+                        "placements": [
+                            {"asset_id": "asset-1", "start_beat": 0}
+                        ],
+                    },
+                },
+            ],
+            "question_options": [],
+        }
+
+        with self.assertRaises(v3_server_contract.V3ContractError) as raised:
+            v3_server_contract.parse_and_validate_provider_plan(
+                self._provider_payload(plan),
+                command_types={"sample.place"},
+                resource_refs_enabled=True,
+                capability_surface=surface,
+            )
+
+        self.assertEqual(raised.exception.code, "v3_plan_capability_invalid")
+        self.assertEqual(
+            raised.exception.repair_details,
+            {
+                "failure_kind": "incompatible_destination_row",
+                "command_index": 0,
+                "command_type": "sample.place",
+                "field": "destination",
+            },
+        )
 
     def test_generated_clip_rejects_wrong_kind_and_deleted_reference(self) -> None:
         context = self._core_context()

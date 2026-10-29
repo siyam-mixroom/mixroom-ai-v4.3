@@ -129,6 +129,10 @@ void main() {
         isNull,
       );
       expect(aiChatRequestFailure('v3_planner_contract_invalid'), isNull);
+      expect(
+        aiChatRequestFailure('v3_planner_plan_invalid', httpStatus: 502),
+        isNull,
+      );
       expect(aiChatRequestFailure('request_failed', httpStatus: 429), isNull);
       expect(
         aiChatRequestFailure('request_failed', httpStatus: 503),
