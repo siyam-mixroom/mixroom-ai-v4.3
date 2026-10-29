@@ -2,8 +2,8 @@
   "contract_version": "mixroom_v3_server_contract_6",
   "profiles": [
     {
-      "canonical_upstream_request_bytes": 88540,
-      "canonical_upstream_request_sha256": "bb5f42ef78ebfaaa92ba8d506ebe61cd533d8e05277404d2e48347be01c007db",
+      "canonical_upstream_request_bytes": 88396,
+      "canonical_upstream_request_sha256": "76296809e0bb69efb83fc36ba4019f9afeaa55417140f73f9b1364a25528c22a",
       "client_request_bytes": 4147,
       "clip_count": 1,
       "conversation_bytes": 2,
@@ -14,12 +14,12 @@
       "instructions_bytes": 8176,
       "library_asset_count": 1,
       "max_output_tokens": 16384,
-      "messages_bytes": 3165,
+      "messages_bytes": 3021,
       "midi_note_count": 0,
       "name": "small",
       "original_request_bytes": 47,
-      "provider_request_bytes": 88543,
-      "provider_request_sha256": "6085259dc87be6d0d7081e173c6b1db8272579ec867ad378c0940f4d03cd069a",
+      "provider_request_bytes": 88399,
+      "provider_request_sha256": "2e95f2519b008480bb51f34638e6d423ede4f98f859e79479633c2cd54cca4e8",
       "row_count": 1,
       "schema_attribution": {
         "command_variant_array_bytes": 74158,
@@ -29,12 +29,12 @@
       },
       "tool_command_variant_count": 54,
       "tool_schema_bytes": 76747,
-      "wire_request_bytes": 93704,
-      "wire_request_sha256": "986f555e585fb8e1a66263f598299b7084d2dc6ed1880ccb598ad41fe77d3e63"
+      "wire_request_bytes": 93560,
+      "wire_request_sha256": "66e6faf510ef32e0b1de3605db2c52fed038145cdefd807db295370121a7c714"
     },
     {
-      "canonical_upstream_request_bytes": 99100,
-      "canonical_upstream_request_sha256": "c749fab4c40a3a9b594031a23937476c2a14d559fba2c43af9ceb81cc0cd9244",
+      "canonical_upstream_request_bytes": 98956,
+      "canonical_upstream_request_sha256": "cbe2b89dc927749b2412b015af8cc35cb69af6d9c4dc2eb1c1e133a1ab54fad5",
       "client_request_bytes": 8752,
       "clip_count": 16,
       "conversation_bytes": 370,
@@ -45,12 +45,12 @@
       "instructions_bytes": 8176,
       "library_asset_count": 16,
       "max_output_tokens": 16384,
-      "messages_bytes": 8870,
+      "messages_bytes": 8726,
       "midi_note_count": 0,
       "name": "medium",
       "original_request_bytes": 47,
-      "provider_request_bytes": 99103,
-      "provider_request_sha256": "0a35806e5aa33fcb0cce3f26c34d690ae3af76a87ab42428f1bc4252227e3813",
+      "provider_request_bytes": 98959,
+      "provider_request_sha256": "1113b47771583ae43f32c4575752061ee7780e04e733d3870b05c9c07ef803d2",
       "row_count": 8,
       "schema_attribution": {
         "command_variant_array_bytes": 79013,
@@ -60,12 +60,12 @@
       },
       "tool_command_variant_count": 55,
       "tool_schema_bytes": 81602,
-      "wire_request_bytes": 104586,
-      "wire_request_sha256": "a0edbe9a2fb7c41c44fb2167b192ea4d0a0040d1fb64bfc11b72a291f48d0da2"
+      "wire_request_bytes": 104442,
+      "wire_request_sha256": "e2361482c8f4ce889eab9fca746dededa10632a1d55e949de5c107665d869ef9"
     },
     {
-      "canonical_upstream_request_bytes": 204960,
-      "canonical_upstream_request_sha256": "c0faee32e7b017e9524dc04254c30d7a2cffbf210413d8f22bb0c3a1e06080b3",
+      "canonical_upstream_request_bytes": 204816,
+      "canonical_upstream_request_sha256": "5d6640ad944bd47926fc41ef71ba8514f6ffd9a2839ebd3b79d2286e26ec2021",
       "client_request_bytes": 101076,
       "clip_count": 128,
       "conversation_bytes": 14893,
@@ -76,12 +76,12 @@
       "instructions_bytes": 8176,
       "library_asset_count": 250,
       "max_output_tokens": 16384,
-      "messages_bytes": 114730,
+      "messages_bytes": 114586,
       "midi_note_count": 512,
       "name": "product_max",
       "original_request_bytes": 47,
-      "provider_request_bytes": 204963,
-      "provider_request_sha256": "e2b1656110e68d12caae570286a3f1e9ca48a064edea7a189225dfe27cdf88d1",
+      "provider_request_bytes": 204819,
+      "provider_request_sha256": "da149c530b2707a34005789e992184c85ef4a99a7a5aa0af23a7954c785f7638",
       "row_count": 32,
       "schema_attribution": {
         "command_variant_array_bytes": 79013,
@@ -91,12 +91,12 @@
       },
       "tool_command_variant_count": 55,
       "tool_schema_bytes": 81602,
-      "wire_request_bytes": 210446,
-      "wire_request_sha256": "40facce204aa19b6b4b55a41323ed94df87504d96b7d6676be3fe38db3852467"
+      "wire_request_bytes": 210302,
+      "wire_request_sha256": "5c566833cff2632927cc7b6fe74a2d7cd8347148f7843c6a2fc239621a76d4ec"
     },
     {
-      "canonical_upstream_request_bytes": 286899,
-      "canonical_upstream_request_sha256": "ea89c3914fccf1020a688a38f8089141cbee308d5e5cc431b7fd85b84b583092",
+      "canonical_upstream_request_bytes": 286755,
+      "canonical_upstream_request_sha256": "2509c1cec70562e618b4ca037022dc9271c427b949a5b50ac0cccd701c06f37f",
       "client_request_bytes": 163769,
       "clip_count": 512,
       "conversation_bytes": 22342,
@@ -107,12 +107,12 @@
       "instructions_bytes": 8176,
       "library_asset_count": 512,
       "max_output_tokens": 16384,
-      "messages_bytes": 196669,
+      "messages_bytes": 196525,
       "midi_note_count": 0,
       "name": "boundary",
       "original_request_bytes": 47,
-      "provider_request_bytes": 286902,
-      "provider_request_sha256": "1c0d08ed2fa5e6247c5e916a3440910645e51e6a998896a0c63c34040f1f909e",
+      "provider_request_bytes": 286758,
+      "provider_request_sha256": "46e2cddea4b688d0ff6e9e67a21be1b04ebdbe6de6e46e97f06b5462761ea495",
       "row_count": 205,
       "schema_attribution": {
         "command_variant_array_bytes": 79013,
@@ -122,12 +122,12 @@
       },
       "tool_command_variant_count": 55,
       "tool_schema_bytes": 81602,
-      "wire_request_bytes": 292385,
-      "wire_request_sha256": "f887fde7da7291421c2a1854b103261541993b2c0112e4e4af712db26d457303"
+      "wire_request_bytes": 292241,
+      "wire_request_sha256": "377a6196580f026e2544bd3272cc39f270176221fc4ca940bbfd9bea8f189269"
     },
     {
-      "canonical_upstream_request_bytes": 320668,
-      "canonical_upstream_request_sha256": "5f123847d8d07a3623981130c057a4b764eb2a26bf7c764615e847483f62383c",
+      "canonical_upstream_request_bytes": 320524,
+      "canonical_upstream_request_sha256": "78362e973b1e4d5fa3d42a5df4ff5c90d46721d040d595cef735ba52373ed213",
       "client_request_bytes": 189752,
       "clip_count": 600,
       "conversation_bytes": 14893,
@@ -138,12 +138,12 @@
       "instructions_bytes": 8164,
       "library_asset_count": 250,
       "max_output_tokens": 16384,
-      "messages_bytes": 230450,
+      "messages_bytes": 230306,
       "midi_note_count": 512,
       "name": "large_project",
       "original_request_bytes": 47,
-      "provider_request_bytes": 320671,
-      "provider_request_sha256": "3f86b7179728e482a827cd017f9afa60d66b9fcb28a69512cfbd873931031107",
+      "provider_request_bytes": 320527,
+      "provider_request_sha256": "f9ef74f21db483fa52b41918c596b7d7931f35753aee100841257f7ac2b54edb",
       "row_count": 120,
       "schema_attribution": {
         "command_variant_array_bytes": 79013,
@@ -153,8 +153,8 @@
       },
       "tool_command_variant_count": 55,
       "tool_schema_bytes": 81602,
-      "wire_request_bytes": 326154,
-      "wire_request_sha256": "9e8e1a8df15555deb6213b59c280e7aa2f48695bf6d3a0f4cb1d1fe66eaf56a8"
+      "wire_request_bytes": 326010,
+      "wire_request_sha256": "70102090e205d1f15331b214cc22538ae47333702dc0419ba5913382abd4b5ad"
     }
   ]
 }

@@ -246,6 +246,13 @@ def output_budget(surface: "V3CapabilitySurface") -> V3OutputBudget:
     return V3OutputBudget()
 
 
+_PROVIDER_HIDDEN_PROJECT_KEYS = (
+    "generated_midi_policy",
+    "plan_command_policy",
+    "plan_output_policy",
+)
+
+
 def command_limit(surface: "V3CapabilitySurface") -> int | None:
     if surface.plan_output_policy == PLAN_OUTPUT_POLICY:
         return None
@@ -1861,6 +1868,12 @@ def _budgeted_instructions(surface: V3CapabilitySurface, resource_refs_enabled: 
 def _provider_core_context(core_context: Mapping[str, Any]) -> dict[str, Any]:
     """Disambiguate timeline and clip-relative MIDI coordinates for the model."""
     provider_context = copy.deepcopy(dict(core_context))
+    project = provider_context.get("project")
+    if isinstance(project, dict):
+        # Budgets reach the model through the tool schema and instructions; the
+        # raw markers name superseded limits the model would otherwise obey.
+        for key in _PROVIDER_HIDDEN_PROJECT_KEYS:
+            project.pop(key, None)
     clips = provider_context.get("clips")
     if not isinstance(clips, list):
         return provider_context

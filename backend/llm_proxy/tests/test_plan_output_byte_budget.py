@@ -202,6 +202,37 @@ class PlanOutputByteBudgetTests(unittest.TestCase):
                     legacy_instructions,
                 )
 
+    def test_provider_prompt_hides_budget_markers_but_keeps_budgets(self):
+        context = self.context(contract.PLAN_OUTPUT_POLICY)
+        surface = contract.extract_capability_surface(context)
+        body = contract.build_provider_request(
+            {
+                "capability_surface": surface,
+                "resource_refs_enabled": True,
+                "supported_command_types": sorted(contract.SERVER_COMMAND_TYPES),
+                "conversation": [],
+                "core_context": context,
+                "original_request": "Add an EQ and a compressor to every row.",
+            },
+            model="model",
+            reasoning_effort="low",
+        )
+        prompt = body["messages"][0]["content"][1]["text"]
+        for marker in (
+            contract.PLAN_COMMAND_POLICY,
+            contract.PLAN_OUTPUT_POLICY,
+            contract.GENERATED_MIDI_POLICY,
+        ):
+            self.assertNotIn(marker, prompt)
+        self.assertEqual(
+            context["project"]["plan_command_policy"], contract.PLAN_COMMAND_POLICY
+        )
+        self.assertIsNone(contract.command_limit(surface))
+        self.assertIsNone(contract.output_budget(surface).notes)
+        self.assertNotIn(
+            "maxItems", body["tools"][0]["parameters"]["properties"]["commands"]
+        )
+
     def test_plan_byte_ceiling_runs_before_schema_validation(self):
         surface = self.surface(contract.PLAN_OUTPUT_POLICY)
         plan = _plan([])
