@@ -108,6 +108,7 @@ Widget buildIntegrationTestApp({
   AppUserService? appUserServiceOverride,
   EntitlementService? entitlementServiceOverride,
   ThemeData? theme,
+  Locale locale = const Locale('en'),
 }) {
   final authService = authServiceOverride ?? IntegrationTestAuthService();
   final entitlementService =
@@ -129,7 +130,7 @@ Widget buildIntegrationTestApp({
       theme: theme,
       builder: (context, child) =>
           MixroomSystemSafeViewport(child: child ?? const SizedBox.shrink()),
-      locale: const Locale('en'),
+      locale: locale,
       supportedLocales: L10n.supportedLocales,
       localizationsDelegates: const <LocalizationsDelegate<dynamic>>[
         GlobalMaterialLocalizations.delegate,

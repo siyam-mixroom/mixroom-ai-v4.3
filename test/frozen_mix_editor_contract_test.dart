@@ -31,100 +31,6 @@ void main() {
         .readAsStringSync();
   });
 
-  test('plugin-less hosts do not open raw plugin source as the timeline', () {
-    final load = _methodBody(editor, 'Future<bool> _loadProjectIfAny() async');
-    expect(load, contains('isPlayableOnThisDevice('));
-    expect(load, contains('_queuePluginMixUnavailableNotice()'));
-    expect(load, contains('_loadedOnce = false'));
-    expect(load, contains('_pluginMixOpenBlocked = true'));
-    expect(load, contains('pluginCatalogReady:'));
-    expect(load, contains('_scanDesktopPlugins()'));
-    expect(
-      load.indexOf('isPlayableOnThisDevice('),
-      lessThan(load.indexOf('_restoreChatHistoryFromProjectJson(json)')),
-    );
-  });
-
-  test(
-    'plugin notice tells desktop users to rescan, mobile users to prepare',
-    () {
-      final notice = _methodBody(
-        editor,
-        'void _queuePluginMixUnavailableNotice()',
-      );
-      expect(notice, contains('_platformCapabilities.externalPluginHosting'));
-      expect(notice, contains('barrierDismissible: false'));
-      expect(notice, contains('localizeText: false'));
-      expect(notice, contains("confirmLabel: 'Plugin Manager'"));
-      expect(notice, contains("cancelLabel: 'Back'"));
-      expect(
-        notice,
-        contains(
-          'This project uses plugins that are not on this device. Open it once on the Mac that has those plugins and choose Prepare under Project Settings.',
-        ),
-      );
-      final manager = notice.indexOf('_showDesktopPluginManagerDialog()');
-      final retry = notice.indexOf(
-        '_retryBlockedProjectOpenAfterPluginManager()',
-      );
-      expect(manager, greaterThanOrEqualTo(0));
-      expect(retry, greaterThan(manager));
-      expect(notice.indexOf('_handleBackPressed()', manager), -1);
-      expect(notice, contains('_handleBackPressed()'));
-      expect(
-        notice.indexOf('_handleBackPressed()'),
-        lessThan(notice.lastIndexOf('_handleBackPressed()')),
-      );
-
-      final message = _methodBody(
-        editor,
-        'String _pluginMixUnavailableDesktopMessage(',
-      );
-      expect(
-        message,
-        contains(
-          'Open Plugin Manager and choose Rescan. Mixroom will open the project if it finds them.',
-        ),
-      );
-      expect(message, contains('{plugins}'));
-
-      final retryBody = _methodBody(
-        editor,
-        'Future<void> _retryBlockedProjectOpenAfterPluginManager() async',
-      );
-      expect(
-        retryBody.indexOf('_projectLoadAttempted = false'),
-        lessThan(retryBody.indexOf('await _loadProjectIfAny()')),
-      );
-      expect(
-        retryBody.indexOf('_pluginMixOpenBlocked = false'),
-        lessThan(retryBody.indexOf('_projectLoadAttempted = false')),
-      );
-      expect(
-        retryBody.indexOf('pendingPluginScan'),
-        lessThan(retryBody.indexOf('await _loadProjectIfAny()')),
-      );
-      expect(
-        retryBody.indexOf('if (_pluginMixOpenBlocked)'),
-        lessThan(retryBody.indexOf('_exitAfterUnsafeProjectOpen(')),
-      );
-      expect(retryBody, contains('_completeEditorSessionAfterProjectLoad('));
-      expect(retryBody, contains('_exitAfterUnsafeProjectOpen('));
-      final startup = _methodBody(
-        editor,
-        'Future<void> _startEditorSession() async',
-      );
-      expect(
-        startup.indexOf('if (_pluginMixOpenBlocked)'),
-        lessThan(startup.indexOf('_exitAfterUnsafeProjectOpen(')),
-      );
-      expect(
-        editor.indexOf('Future<bool> _completeEditorSessionAfterProjectLoad('),
-        greaterThan(0),
-      );
-    },
-  );
-
   test('autosave does not silently fork a listen-only mix', () {
     final autosave = _methodBody(
       editor,
@@ -251,7 +157,6 @@ void main() {
 
     final canSync = _methodBody(editor, 'bool _canAttemptAutoCloudSync()');
     expect(canSync, contains('mixKindFrozen'));
-    expect(canSync, contains('_sourceRequiresUnhostedPlugins'));
     expect(canSync, contains('_usingCompatibilityAudio'));
 
     expect(projectManager, contains('stripFamilyMetadata(duplicateJson)'));

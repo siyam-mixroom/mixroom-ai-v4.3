@@ -457,6 +457,9 @@ class AutomationPoint {
 }
 
 class EffectSnapshot {
+  /// Native identity for this session only. Never written to the project file.
+  /// A restore assigns a fresh identity, including when undo recreates a plugin.
+  String runtimeInstanceId;
   final String effectId; // name or path
   final String displayName;
   final String pluginOrigin;
@@ -471,6 +474,7 @@ class EffectSnapshot {
     this.displayName = '',
     String pluginOrigin = '',
     this.stateBase64 = '',
+    this.runtimeInstanceId = '',
   }) : pluginOrigin = pluginOrigin.trim().isEmpty
             ? _pluginOriginForId(effectId)
             : pluginOrigin.trim();

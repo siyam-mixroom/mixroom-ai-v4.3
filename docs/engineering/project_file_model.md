@@ -459,7 +459,14 @@ The policy does not consult the switch to decide whether an established Viewer
 can edit. Logout or session replacement invalidates shared access and cancels
 pending autosave, tempo commits, MIDI input and AI work. Async persistence/copy
 commits recheck the policy. Ordinary token refresh retains the same session.
-Sharing permission is checked before the independent plugin-compatibility gate.
+Sharing permission is checked before loading. Originals open with unavailable
+instruments silent and unavailable FX skipped; MIDI, plugin chunks and automation
+remain saved for a capable device. When plugins are unavailable, the opening
+notice offers “Listen to rendered audio” when a current render exists. Audio
+settings also retain this listen-only choice and an option to return to the
+Original. Rendered audio may use stems or a full mix; a Frozen mix is the
+separate editable copy.
+Existing Frozen mixes remain separate projects.
 
 Viewer solo/mute and group collapse use editor-session maps and cloned group
 presentation state. Canonical rows/groups, undo history and dirty flags do not
@@ -473,10 +480,11 @@ suppressed, including startup, background and exit flushes.
 normal local-copy limits and the session, and writes only its new destination.
 The copy receives a fresh local ID, has cloud/access/family associations and
 inherited recovery/undo/version records removed, and starts a local editable
-editor. Available plugin state/assets are preserved. An unavailable-plugin copy
-requires current packaged compatible audio and promotes WAV assets only into the
-destination; stale/missing renders fail without changing the source. The existing
-Frozen-copy operation is not used because it writes family links to the Original.
+editor. Source copies preserve available and unavailable plugin state/assets.
+An explicitly rendered copy requires current packaged compatible audio and
+promotes WAV assets only into the destination; stale/missing renders fail without
+changing the source. The existing Frozen-copy operation is not used because it
+writes family links to the Original.
 A committed copy is retained even if later navigation or cleanup fails.
 
 Viewer audio export uses the current playback graph and may include listening
@@ -1358,26 +1366,23 @@ avatar references and omits expiring/authenticated snapshot photo URLs. Current
 cloud profile presentation remains outside comment documents/read caches.
 See [verification](evidence/pro11_translation_profiles_ingestion_20261017/README.md).
 
-## Portable shared publication (PRO-203)
+## Shared publication (PRO-203, PRO-224)
 
-Explicit sharing requires current rendered compatibility audio for third-party
-instruments and effects in each published family member. Preparation failures
-stop publication before reserving an upload; existing committed members and
-local source work remain recoverable. Updating an already prepared project runs
-its audio-preparation callback before packaging, with the same currency checks.
-The canonical project still retains the original plugin state.
-
-Grouped Owner autosave keeps the last playable cloud revision when subsequent
-local edits invalidate compatibility. It leaves local edits dirty and asks the
-user to prepare on a device hosting the plugins; explicit preparation resumes
-publication. This does not introduce background rendering on every save or
-change ordinary personal source synchronization. The desktop preparation action
-remains visible when a project needs third-party plugin audio, including after a
-successful render.
+First-time sharing and Owner/Editor saves publish canonical project source even
+when plugins are unavailable. Manual, automatic and save-on-exit publication
+retain plugin state, MIDI and automation. Project-file exports use the same
+source-preserving policy. Prepared audio is optional; bundles include it only
+while it matches the source. Playback guidance explains unavailable-plugin
+limitations when no current audio exists. Creating a new Frozen mix still
+requires a valid render. Permission, session, quota and revision checks apply on
+all devices, including plugin-capable desktops. Listen-only prepared views cannot
+publish over the Original. Group recovery keeps the existing lead-row effect
+slot and preserves stored group metadata; it does not infer or migrate a new
+project layout.
 
 Synthetic regressions cover missing and stale compatibility, failed preparation,
-Frozen member requirements, prepared-update callbacks, and retaining local edits
-and the last uploaded playable bundle. Installed third-party plugin rendering and
+optional preparation callbacks, source-only family sharing and retaining local
+edits across revision conflicts. Installed third-party plugin rendering and
 physical mobile Viewer/Editor playback still require runtime acceptance.
 
 Offline compatibility rendering derives transport from integer sample positions

@@ -13,6 +13,7 @@ import 'package:flutter_svg/svg.dart';
 import 'dart:math' as math;
 import 'package:mixroom/ai/ai_gain_units.dart';
 import 'package:mixroom/models/models.dart';
+import 'package:mixroom/helpers/project_plugin_recovery.dart';
 import 'package:mixroom/widgets/desktop_panel_shell.dart';
 import 'package:mixroom/widgets/editor_left_panel_ui.dart';
 import 'package:mixroom/widgets/editor_track_ui.dart';
@@ -678,6 +679,9 @@ class AudioCanvasTimeline extends StatefulWidget {
   final List<int> selectedClipIndices;
 
   // === Row FX callbacks ===
+  final Future<List<ProjectEffectSlot>> Function(int row)? getRowProjectEffectSlots;
+  final Future<void> Function(int row, EffectSnapshot effect)? removeUnavailableRowEffect;
+  final Future<void> Function(int row, int from, int to)? reorderRowProjectEffectSlots;
   final Future<List<String>> Function(int row) getRowEffects;
   final Future<List<String>> Function(int row) getRowEffectIds;
   final Future<bool> Function(int row, int effectIndex) getRowEffectBypassState;
@@ -944,6 +948,9 @@ class AudioCanvasTimeline extends StatefulWidget {
     this.recordingPeakTimesMs = const <double>[],
     this.selectedClipIndex = -1,
     this.selectedClipIndices = const <int>[],
+    this.getRowProjectEffectSlots,
+    this.removeUnavailableRowEffect,
+    this.reorderRowProjectEffectSlots,
     required this.getRowEffects,
     required this.getRowEffectIds,
     required this.getRowEffectBypassState,
@@ -14823,6 +14830,12 @@ class _AudioCanvasTimelineState extends State<AudioCanvasTimeline>
           _syncVerticalScrollOffsetAfterGeometryChange();
         },
         // callbacks
+        getProjectEffectSlots: widget.getRowProjectEffectSlots == null ? null
+            : () => widget.getRowProjectEffectSlots!(row),
+        removeUnavailableEffect: widget.removeUnavailableRowEffect == null ? null
+            : (effect) => widget.removeUnavailableRowEffect!(row, effect),
+        reorderProjectEffectSlots: widget.reorderRowProjectEffectSlots == null ? null
+            : (from, to) => widget.reorderRowProjectEffectSlots!(row, from, to),
         getEffectsForRow: widget.getRowEffects,
         getEffectIdsForRow: widget.getRowEffectIds,
         getBypassStateForRow: widget.getRowEffectBypassState,

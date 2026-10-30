@@ -4,6 +4,8 @@ import 'package:fftea/fftea.dart';
 
 import 'package:flutter/material.dart';
 import 'package:mixroom/helpers/app_popup.dart';
+import 'package:mixroom/helpers/project_plugin_recovery.dart';
+import 'package:mixroom/widgets/unavailable_effect_tile.dart';
 import 'package:mixroom/l10n/l10n.dart';
 import 'dart:math' as math;
 
@@ -2739,6 +2741,9 @@ Future<double?> _showGainPercentDialog({
 
 class RowEffectsPanel extends StatefulWidget {
   final bool Function()? canEdit;
+  final Future<List<ProjectEffectSlot>> Function()? getProjectEffectSlots;
+  final Future<void> Function(EffectSnapshot effect)? removeUnavailableEffect;
+  final Future<void> Function(int from, int to)? reorderProjectEffectSlots;
   final int rowIndex;
   final String mode;
   final bool? isProEntitled;
@@ -2811,6 +2816,9 @@ class RowEffectsPanel extends StatefulWidget {
   const RowEffectsPanel({
     Key? key,
     this.canEdit,
+    this.getProjectEffectSlots,
+    this.removeUnavailableEffect,
+    this.reorderProjectEffectSlots,
     required this.rowIndex,
     required this.mode,
     this.isProEntitled,
@@ -2872,6 +2880,64 @@ class _PendingParamOverride {
 
 class _RowEffectsPanelState extends State<RowEffectsPanel>
     with WidgetsBindingObserver, _EffectVisualActivity<RowEffectsPanel> {
+  List<ProjectEffectSlot> _projectSlots = [];
+  bool get _hasUnavailableEffects =>
+      _projectSlots.any((slot) => slot.nativeIndex == null);
+  int get _displayEffectCount =>
+      _hasUnavailableEffects ? _projectSlots.length : _effects.length;
+
+  int _displayEffectIndex(int nativeIndex) => _hasUnavailableEffects
+      ? _projectSlots.indexWhere((slot) => slot.nativeIndex == nativeIndex)
+      : nativeIndex;
+
+  int? _nativeEffectIndex(int displayIndex) => _hasUnavailableEffects
+      ? _projectSlots[displayIndex].nativeIndex
+      : displayIndex;
+
+  List<Widget> _chainTiles(
+    Widget Function(int) nativeTile, {
+    bool deviceLayout = false,
+  }) {
+    if (!_hasUnavailableEffects) {
+      return [for (var i = 0; i < _effects.length; i++) nativeTile(i)];
+    }
+    return [
+      for (final slot in _projectSlots)
+        if (slot.nativeIndex case final int index)
+          nativeTile(index)
+        else
+          SizedBox(
+            key: ObjectKey(slot.effect),
+            width: deviceLayout ? _kRowDeviceEffectBlockWidth : null,
+            height: deviceLayout ? _kRowDeviceEffectTileHeight : null,
+            child: Padding(
+              padding: EdgeInsets.only(right: deviceLayout ? 16 : 0),
+              child: UnavailableEffectTile(
+                name: slot.effect.displayName.trim().isEmpty
+                    ? slot.effect.effectId
+                    : slot.effect.displayName,
+                deviceLayout: deviceLayout,
+                onRemove:
+                    widget.removeUnavailableEffect == null ||
+                        widget.canEdit?.call() == false
+                    ? null
+                    : () async {
+                        await widget.removeUnavailableEffect!(slot.effect);
+                        if (mounted) await _loadEffects(showLoading: false);
+                      },
+              ),
+            ),
+          ),
+    ];
+  }
+
+  Future<void> _reorderProjectChain(int from, int to) async {
+    if (to > from) to--;
+    if (from == to) return;
+    await widget.reorderProjectEffectSlots?.call(from, to);
+    if (mounted) await _loadEffects(showLoading: false);
+  }
+
   List<String> _effects = [];
   List<String> _effectKeys = [];
   List<bool> _bypassed = [];
@@ -3549,6 +3615,10 @@ class _RowEffectsPanelState extends State<RowEffectsPanel>
     if (ids.length != names.length) {
       ids = List<String>.from(names);
     }
+    final slots = await widget.getProjectEffectSlots?.call() ??
+        const <ProjectEffectSlot>[];
+    final validSlots =
+        slots.where((slot) => slot.nativeIndex != null).length == names.length;
     final keys = _buildStableEffectKeys(ids);
     final bypassStates = <bool>[];
 
@@ -3560,6 +3630,7 @@ class _RowEffectsPanelState extends State<RowEffectsPanel>
     if (!mounted) return;
     var selectedEffectWasRemoved = false;
     setState(() {
+      _projectSlots = validSlots ? slots : [];
       _effects = List<String>.from(names);
       _effectKeys = List<String>.from(keys);
       _bypassed = List<bool>.from(bypassStates);
@@ -4804,7 +4875,7 @@ class _RowEffectsPanelState extends State<RowEffectsPanel>
               const SizedBox(height: 2),
 
               // --- Effects List ---
-              if (_effects.isNotEmpty)
+              if (_displayEffectCount > 0)
                 Padding(
                   padding: const EdgeInsets.only(left: 0.0, right: 0.0),
                   child: _wrapWithHalos(
@@ -4817,7 +4888,7 @@ class _RowEffectsPanelState extends State<RowEffectsPanel>
                       shrinkWrap: true,
                       physics: const NeverScrollableScrollPhysics(),
                       buildDefaultDragHandles:
-                          _shouldShowDefaultReorderHandles(context),
+                          !_hasUnavailableEffects && _shouldShowDefaultReorderHandles(context),
                       padding: EdgeInsets.zero,
                       proxyDecorator: (child, index, animation) {
                         return AnimatedBuilder(
@@ -4833,7 +4904,9 @@ class _RowEffectsPanelState extends State<RowEffectsPanel>
                           },
                         );
                       },
-                      onReorderStart: (index) {
+                      onReorderStart: (displayIndex) {
+                        final index = _nativeEffectIndex(displayIndex);
+                        if (index == null) return;
                         unawaited(
                           AppHaptics.impact(AppHapticImpact.medium),
                         );
@@ -4847,11 +4920,12 @@ class _RowEffectsPanelState extends State<RowEffectsPanel>
                           _draggingEffectIndex = null;
                         });
                       },
-                      children: [
-                        for (int i = 0; i < _effects.length; i++)
-                          _buildEffectTile(i)
-                      ],
+                      children: _chainTiles(_buildEffectTile),
                       onReorder: (oldIndex, newIndex) async {
+                        if (_hasUnavailableEffects) {
+                          await _reorderProjectChain(oldIndex, newIndex);
+                          return;
+                        }
                         if (oldIndex < 0 || oldIndex >= _effects.length) return;
                         if (newIndex > oldIndex) newIndex--;
                         newIndex = newIndex.clamp(0, _effects.length - 1);
@@ -4881,7 +4955,7 @@ class _RowEffectsPanelState extends State<RowEffectsPanel>
                 ),
 
               // --- Add FX Button ---
-              if (_effects.length < maxNumEffects)
+              if (_displayEffectCount < maxNumEffects)
                 Padding(
                     padding: const EdgeInsets.only(top: 4.0, left: 0.0),
                     child: _buildAddTile()),
@@ -4948,9 +5022,9 @@ class _RowEffectsPanelState extends State<RowEffectsPanel>
                             child: Row(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                if (_effects.isNotEmpty)
+                                if (_displayEffectCount > 0)
                                   SizedBox(
-                                    width: _effects.length *
+                                    width: _displayEffectCount *
                                         _kRowDeviceEffectBlockWidth,
                                     height: _kRowDeviceChainListHeight,
                                     child: ReorderableListView(
@@ -4980,7 +5054,9 @@ class _RowEffectsPanelState extends State<RowEffectsPanel>
                                           },
                                         );
                                       },
-                                      onReorderStart: (index) {
+                                      onReorderStart: (displayIndex) {
+                        final index = _nativeEffectIndex(displayIndex);
+                        if (index == null) return;
                                         if (index >= _effects.length) return;
                                         unawaited(
                                           AppHaptics.impact(
@@ -4999,6 +5075,10 @@ class _RowEffectsPanelState extends State<RowEffectsPanel>
                                         );
                                       },
                                       onReorder: (oldIndex, newIndex) async {
+                        if (_hasUnavailableEffects) {
+                          await _reorderProjectChain(oldIndex, newIndex);
+                          return;
+                        }
                                         if (oldIndex < 0 ||
                                             oldIndex >= _effects.length) {
                                           return;
@@ -5040,15 +5120,10 @@ class _RowEffectsPanelState extends State<RowEffectsPanel>
                                           );
                                         }
                                       },
-                                      children: <Widget>[
-                                        for (int i = 0;
-                                            i < _effects.length;
-                                            i++)
-                                          _buildDeviceBlock(i),
-                                      ],
+                                      children: _chainTiles(_buildDeviceBlock, deviceLayout: true),
                                     ),
                                   ),
-                                if (_effects.length < maxNumEffects)
+                                if (_displayEffectCount < maxNumEffects)
                                   _buildDeviceAddBlock(),
                               ],
                             ),
@@ -5124,7 +5199,7 @@ class _RowEffectsPanelState extends State<RowEffectsPanel>
                           Row(
                             children: [
                               ReorderableDragStartListener(
-                                index: idx,
+                                index: _displayEffectIndex(idx),
                                 child: SizedBox(
                                   width: 30,
                                   height: 30,
@@ -5609,7 +5684,7 @@ class _RowEffectsPanelState extends State<RowEffectsPanel>
 
             // only this area starts the reorder gesture
             leading: ReorderableDragStartListener(
-              index: idx,
+              index: _displayEffectIndex(idx),
               child: SizedBox(
                 width: 34,
                 height: 34,
@@ -7198,6 +7273,10 @@ class _RowEffectsPanelState extends State<RowEffectsPanel>
 
 class MasterEffectsPanel extends StatefulWidget {
   final bool Function()? canEdit;
+  final void Function(VoidCallback refresh)? registerRefresh;
+  final Future<List<ProjectEffectSlot>> Function()? getProjectEffectSlots;
+  final Future<void> Function(EffectSnapshot effect)? removeUnavailableEffect;
+  final Future<void> Function(int from, int to)? reorderProjectEffectSlots;
   final String mode;
   final bool? isProEntitled;
   final VoidCallback? onUpgradeRequested;
@@ -7255,6 +7334,10 @@ class MasterEffectsPanel extends StatefulWidget {
   const MasterEffectsPanel({
     Key? key,
     this.canEdit,
+    this.registerRefresh,
+    this.getProjectEffectSlots,
+    this.removeUnavailableEffect,
+    this.reorderProjectEffectSlots,
     required this.mode,
     this.isProEntitled,
     this.onUpgradeRequested,
@@ -7296,6 +7379,60 @@ class MasterEffectsPanel extends StatefulWidget {
 
 class _MasterEffectsPanelState extends State<MasterEffectsPanel>
     with WidgetsBindingObserver, _EffectVisualActivity<MasterEffectsPanel> {
+  List<ProjectEffectSlot> _projectSlots = [];
+  bool get _hasUnavailableEffects =>
+      _projectSlots.any((slot) => slot.nativeIndex == null);
+  int get _displayEffectCount =>
+      _hasUnavailableEffects ? _projectSlots.length : _effects.length;
+
+  int _displayEffectIndex(int nativeIndex) => _hasUnavailableEffects
+      ? _projectSlots.indexWhere((slot) => slot.nativeIndex == nativeIndex)
+      : nativeIndex;
+
+  List<Widget> _chainTiles(
+    Widget Function(int) nativeTile, {
+    bool deviceLayout = false,
+  }) {
+    if (!_hasUnavailableEffects) {
+      return [for (var i = 0; i < _effects.length; i++) nativeTile(i)];
+    }
+    return [
+      for (final slot in _projectSlots)
+        if (slot.nativeIndex case final int index)
+          nativeTile(index)
+        else
+          SizedBox(
+            key: ObjectKey(slot.effect),
+            width: deviceLayout ? _kRowDeviceEffectBlockWidth : null,
+            height: deviceLayout ? _kRowDeviceEffectTileHeight : null,
+            child: Padding(
+              padding: EdgeInsets.only(right: deviceLayout ? 16 : 0),
+              child: UnavailableEffectTile(
+                name: slot.effect.displayName.trim().isEmpty
+                    ? slot.effect.effectId
+                    : slot.effect.displayName,
+                deviceLayout: deviceLayout,
+                onRemove:
+                    widget.removeUnavailableEffect == null ||
+                        widget.canEdit?.call() == false
+                    ? null
+                    : () async {
+                        await widget.removeUnavailableEffect!(slot.effect);
+                        if (mounted) await _loadEffects();
+                      },
+              ),
+            ),
+          ),
+    ];
+  }
+
+  Future<void> _reorderProjectChain(int from, int to) async {
+    if (to > from) to--;
+    if (from == to) return;
+    await widget.reorderProjectEffectSlots?.call(from, to);
+    if (mounted) await _loadEffects();
+  }
+
   List<String> _effects = [];
   List<String> _effectKeys = [];
   List<bool> _bypassed = [];
@@ -7798,6 +7935,9 @@ class _MasterEffectsPanelState extends State<MasterEffectsPanel>
   void initState() {
     super.initState();
     _loadEffects();
+    widget.registerRefresh?.call(() {
+      if (mounted) unawaited(_loadEffects());
+    });
     widget.registerPlaybackRefresh?.call(_refetchParamsForPlayback);
     widget.registerParameterRevealer?.call(_revealParameter);
   }
@@ -7844,6 +7984,10 @@ class _MasterEffectsPanelState extends State<MasterEffectsPanel>
     if (ids.length != names.length) {
       ids = List<String>.from(names);
     }
+    final slots = await widget.getProjectEffectSlots?.call() ??
+        const <ProjectEffectSlot>[];
+    final validSlots =
+        slots.where((slot) => slot.nativeIndex != null).length == names.length;
     final keys = _buildStableEffectKeys(ids);
     final bypass = <bool>[];
 
@@ -7851,7 +7995,9 @@ class _MasterEffectsPanelState extends State<MasterEffectsPanel>
       bypass.add(await widget.getMasterEffectBypassState(i));
     }
 
+    if (!mounted) return;
     setState(() {
+      _projectSlots = validSlots ? slots : [];
       _effects = List<String>.from(names);
       _effectKeys = List<String>.from(keys);
       _bypassed = List<bool>.from(bypass);
@@ -8737,7 +8883,7 @@ class _MasterEffectsPanelState extends State<MasterEffectsPanel>
     if (_selectedEffectIndex != null) {
       return _buildEffectParamsPage(context, _selectedEffectIndex!);
     }
-    final canAddEffect = _effects.length < maxNumEffects;
+    final canAddEffect = _displayEffectCount < maxNumEffects;
     Widget masterEffectsList({
       required bool shrinkWrap,
       required ScrollPhysics physics,
@@ -8746,7 +8892,7 @@ class _MasterEffectsPanelState extends State<MasterEffectsPanel>
       return ReorderableListView(
         shrinkWrap: shrinkWrap,
         physics: physics,
-        buildDefaultDragHandles: _shouldShowDefaultReorderHandles(context),
+        buildDefaultDragHandles: !_hasUnavailableEffects && _shouldShowDefaultReorderHandles(context),
         padding: padding,
         proxyDecorator: (child, index, animation) {
           return AnimatedBuilder(
@@ -8787,10 +8933,12 @@ class _MasterEffectsPanelState extends State<MasterEffectsPanel>
             },
           );
         },
-        children: [
-          for (int i = 0; i < _effects.length; i++) _buildMasterEffectTile(i)
-        ],
+        children: _chainTiles(_buildMasterEffectTile),
         onReorder: (oldIndex, newIndex) async {
+                        if (_hasUnavailableEffects) {
+                          await _reorderProjectChain(oldIndex, newIndex);
+                          return;
+                        }
           if (oldIndex < 0 || oldIndex >= _effects.length) return;
           if (newIndex > oldIndex) newIndex--;
           newIndex = newIndex.clamp(0, _effects.length - 1);
@@ -8831,7 +8979,7 @@ class _MasterEffectsPanelState extends State<MasterEffectsPanel>
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        if (_effects.isNotEmpty)
+                        if (_displayEffectCount > 0)
                           masterEffectsList(
                             shrinkWrap: true,
                             physics: const NeverScrollableScrollPhysics(),
@@ -9108,7 +9256,7 @@ class _MasterEffectsPanelState extends State<MasterEffectsPanel>
             child: Row(
               children: [
                 ReorderableDelayedDragStartListener(
-                  index: idx,
+                  index: _displayEffectIndex(idx),
                   child: Icon(
                     Icons.drag_indicator_rounded,
                     size: 18,

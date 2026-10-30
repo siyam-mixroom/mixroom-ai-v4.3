@@ -8278,6 +8278,58 @@ class L10n {
     return exact;
   }
 
+  /// Localize recovery labels while keeping plugin names and IDs unchanged.
+  static String projectRecoveryMessage(BuildContext context, String message) {
+    final exact = translate(context, message);
+    if (exact != message) return exact;
+    final row = RegExp(
+      r'^Row (\d+) FX(?:: (.*)|( Missing Plugin)|( Restored Approximately))$',
+    ).firstMatch(message);
+    if (row != null) {
+      return translateWithParams(
+        context,
+        row.group(2) != null
+            ? 'Row {row} FX: {name}'
+            : row.group(3) != null
+            ? 'Row {row} FX Missing Plugin'
+            : 'Row {row} FX Restored Approximately',
+        {'row': row.group(1)!, if (row.group(2) != null) 'name': row.group(2)!},
+      );
+    }
+    final named = RegExp(r'^(Instrument|Master FX): (.*)$').firstMatch(message);
+    if (named != null) {
+      return translateWithParams(context, '${named.group(1)}: {name}', {
+        'name': named.group(2)!,
+      });
+    }
+    final notice = RegExp(
+      r'^Project opened: (.*)\. See Project Settings for details\.$',
+    ).firstMatch(message);
+    if (notice != null) {
+      return translateWithParams(
+        context,
+        'Project opened: {notice}. See Project Settings for details.',
+        {'notice': projectRecoveryMessage(context, notice.group(1)!)},
+      );
+    }
+    final count = RegExp(
+      r'^Project opened with (\d+) loading notices\. See Project Settings for details\.$',
+    ).firstMatch(message);
+    if (count != null) {
+      return translateWithParams(
+        context,
+        'Project opened with {count} loading notices. See Project Settings for details.',
+        {'count': count.group(1)!},
+      );
+    }
+    final newline = message.indexOf('\n');
+    if (newline >= 0) {
+      // The first line identifies the plugin; only the explanation is UI copy.
+      return '${message.substring(0, newline)}\n${projectRecoveryMessage(context, message.substring(newline + 1))}';
+    }
+    return message;
+  }
+
   static Future<void> setLocale(BuildContext context, Locale newLocale) async {
     final resolvedLocale = resolveSupportedLocale(newLocale);
     final appState = context.findAncestorStateOfType<MyAppState>();

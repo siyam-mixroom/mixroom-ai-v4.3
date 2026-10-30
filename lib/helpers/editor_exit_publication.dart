@@ -20,7 +20,6 @@ Future<void> publishSavedEditorProject({
   required String accountId,
   required int sessionGeneration,
   SharedCloudCacheRecord? editor,
-  bool externalPluginHosting = false,
   List<CloudProjectAccessItem> fallbackProjects = const [],
   List<WorkspaceAccessItem> fallbackWorkspaces = const [],
   String defaultWorkspaceId = '',
@@ -60,9 +59,6 @@ Future<void> publishSavedEditorProject({
           project.projectId == cloudId && project.isWorkspaceProject &&
           project.ownerUserId != operation.accountId && project.canManageAccess).firstOrNull : null,
         automatic: editor != null,
-        requireCompatibility:
-            editor != null ||
-            (source['cloudGroupId'] ?? '').toString().isNotEmpty,
         onlyIfChanged: true,
       );
     } else {
@@ -103,7 +99,6 @@ Future<void> publishSavedEditorProject({
         capture: capture,
         operation: operation,
         service: service,
-        externalPluginHosting: externalPluginHosting,
         fallbackProjects: fallbackProjects,
         fallbackWorkspaces: fallbackWorkspaces,
         defaultWorkspaceId: defaultWorkspaceId,

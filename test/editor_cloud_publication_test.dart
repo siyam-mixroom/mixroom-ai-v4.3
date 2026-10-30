@@ -423,21 +423,160 @@ void main() {
     expect(session!['operation_id'], isNot(operationId));
   });
 
-  test('nonblocking Owner sharing does not relax Editor plugin-audio publication checks', () async {
-    final source = await ProjectManager.readProjectJson(directory);
-    source['rowEffects'] = [{'row': 0, 'effects': [
-      {'effectId': 'vst3:unavailable', 'pluginOrigin': 'third_party', 'pluginState': 'canonical-state'},
-    ]}];
-    await ProjectManager.writeProjectJson(directory, source);
-    await expectLater(publish(), throwsA(isA<CloudSharingException>()
-      .having((error) => error.code, 'code', 'COMPATIBILITY_REQUIRED')));
-    expect(session, isNull);
-    expect(publications, 0);
-    expect(client.requests.where((request) => request.method == 'PUT'), isEmpty);
-    expect(await OwnerCloudPublication.hasIntent('recipient', 'cp-1'), false);
-    expect((await ProjectManager.readProjectJson(directory))['rowEffects'], source['rowEffects']);
-    expect((await store.readFor(directory, 'recipient')).verified.revision, 4);
-  });
+  for (final mode in ['manual', 'auto', 'exit', 'retry']) {
+    for (final rendered in [false, true]) {
+      test(
+        'Editor $mode sync preserves unavailable plugin source (stale audio=$rendered)',
+        () async {
+          final source = await ProjectManager.readProjectJson(directory);
+          final effect = {
+            'effectId': 'vst3:unavailable',
+            'pluginOrigin': 'third_party',
+            'stateBase64': 'canonical-fx-state',
+            'bypassed': false,
+            'params': {'mix': .4},
+          };
+          source['rowEffects'] = [
+            {
+              'row': 0,
+              'effects': [effect],
+            },
+          ];
+          source['master'] = {
+            'effects': {
+              'effects': [effect],
+            },
+          };
+          (source['tracks'] as List).add({
+            'clipId': 'missing-midi',
+            'clipType': 'midi',
+            'fileName': 'absent-render.wav',
+            'instrumentId': 'vst3:missing-synth',
+            'instrumentOrigin': 'third_party',
+            'hostedInstrumentStateB64': 'canonical-synth-state',
+            'midiNotes': [
+              {
+                'id': 'note',
+                'pitch': 60,
+                'startBeat': 0,
+                'lengthBeats': 4,
+                'velocity': .8,
+              },
+            ],
+          });
+          source['rowStates'] = [
+            {
+              'row': 0,
+              'automationLanes': [
+                {
+                  'targetId': 'fx:0:mix',
+                  'points': [
+                    {'x': 0, 'volume': .4},
+                  ],
+                },
+              ],
+            },
+          ];
+          source['tempoBpm'] = 126;
+          await ProjectManager.writeProjectJson(directory, source);
+          if (rendered) {
+            const fileName = 'compatibility/audio/old.wav';
+            final audio = File('${directory.path}/$fileName');
+            await audio.parent.create(recursive: true);
+            await audio.writeAsBytes(cloudToneWav());
+            final inspected = ProjectCompatibilityService.inspect(source);
+            await ProjectCompatibilityService.writeCompatibleCopy(
+              projectDir: directory,
+              sourceProject: source,
+              referenceMixFileName: fileName,
+              artifacts: [
+                for (final dependency in inspected.dependencies)
+                  ProjectCompatibilityArtifact(
+                    dependencyKey: dependency.key,
+                    fileName: fileName,
+                    fingerprint:
+                        ProjectCompatibilityService.artifactFingerprint(
+                          source,
+                          dependency,
+                        ),
+                  ),
+              ],
+            );
+            expect(
+              await ProjectCompatibilityService.isCurrent(directory),
+              true,
+            );
+            source['tempoBpm'] = 127;
+            await ProjectManager.writeProjectJson(directory, source);
+            expect(
+              await ProjectCompatibilityService.isCurrent(directory),
+              false,
+            );
+          }
+          if (mode == 'retry') {
+            duringPut = () async =>
+                throw TimeoutException('upload interrupted');
+            await expectLater(autoPublish(), throwsA(isA<TimeoutException>()));
+            expect(
+              await OwnerCloudPublication.hasIntent('recipient', 'cp-1'),
+              true,
+            );
+            duringPut = null;
+          }
+          if (mode == 'exit') {
+            await publishSavedEditorProject(
+              auth: auth,
+              directory: directory,
+              service: service,
+              accountId: auth.signedInUser!.userId,
+              sessionGeneration: auth.sessionGeneration,
+              editor: record,
+            );
+          } else {
+            final result = await (mode == 'auto' || mode == 'retry'
+                ? autoPublish()
+                : publish());
+            expect(result!.metadataRecovered, true);
+            expect(result.hasLocalChanges, false);
+          }
+          expect(publications, 1);
+          expect(
+            (await store.readFor(directory, 'recipient')).verified.revision,
+            5,
+          );
+          final archive = ZipDecoder().decodeBytes(uploaded);
+          final shipped = jsonDecode(
+            utf8.decode(archive.findFile('project.json')!.content),
+          ) as Map;
+          for (final field in [
+            'rowEffects',
+            'master',
+            'tracks',
+            'rowStates',
+            'tempoBpm',
+          ]) {
+            expect(
+              shipped[field],
+              source[field],
+              reason: '$field must retain canonical source state',
+            );
+            expect(
+              (await ProjectManager.readProjectJson(directory))[field],
+              source[field],
+            );
+          }
+          expect(
+            archive.files.any((file) => file.name.startsWith('compatibility/')),
+            false,
+          );
+          expect(
+            await OwnerCloudPublication.hasIntent('recipient', 'cp-1'),
+            false,
+          );
+        },
+      );
+    }
+  }
 
   test('Editor publishes Owner-owned content and advances registry without clearing private history', () async {
     await edit();

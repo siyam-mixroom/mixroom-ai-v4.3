@@ -99,7 +99,6 @@ void main() {
 
   Future<LegacyCloudUploadPlan?> preflight(
     LegacyCloudCapture value, {
-    bool externalPluginHosting = false,
     List<CloudProjectAccessItem> fallbackProjects = const [],
     List<WorkspaceAccessItem> fallbackWorkspaces = const [],
     String defaultWorkspaceId = '',
@@ -108,7 +107,6 @@ void main() {
     capture: value,
     operation: operation,
     service: service,
-    externalPluginHosting: externalPluginHosting,
     fallbackProjects: fallbackProjects,
     fallbackWorkspaces: fallbackWorkspaces,
     defaultWorkspaceId: defaultWorkspaceId,
@@ -440,52 +438,54 @@ void main() {
     expect((await ProjectManager.readProjectJson(directory))['tempoBpm'], 120);
   });
 
-  test(
-    'personal desktop-plugin exception remains limited to its old scope',
-    () async {
-      source['master'] = {
-        'gain': 1.0,
-        'pan': 0.5,
-        'effects': {
-          'effects': [
-            {
-              'effectId': 'AudioUnit:Effects:com.acme.limiter',
-              'displayName': 'Acme Limiter',
-              'pluginOrigin': 'third_party',
-              'pluginState': 'canonical-plugin-state',
-            },
-          ],
-        },
-      };
-      await ProjectManager.writeProjectJson(directory, source);
-      final value = await capture();
-      remoteProjects = [
-        remote({'document_revision': 5}),
-      ];
-      remoteBundle = bundle({...value.source, 'tempoBpm': 133});
-      expect(
-        (await preflight(value, externalPluginHosting: true))!.expectedRevision,
-        5,
-      );
-      remoteProjects = [
-        remote({
-          'document_revision': 5,
-          'workspace_id': 'ws-1',
-          'organization_id': 'org-1',
-        }),
-      ];
-      await expectLater(
-        preflight(value, externalPluginHosting: true),
-        throwsA(
-          isA<CloudSharingException>().having(
-            (e) => e.code,
-            'code',
-            'REVISION_CONFLICT',
+  for (final workspace in ['', 'ws-1']) {
+    test(
+      'plugin sources reject divergent cloud edits (workspace=$workspace)',
+      () async {
+        source['master'] = {
+          'effects': {
+            'effects': [
+              {
+                'effectId': 'AudioUnit:Effects:com.acme.limiter',
+                'pluginOrigin': 'third_party',
+                'pluginState': 'canonical-plugin-state',
+              },
+            ],
+          },
+        };
+        await ProjectManager.writeProjectJson(directory, source);
+        final value = await capture();
+        remoteProjects = [
+          remote({
+            'document_revision': 5,
+            'workspace_id': workspace,
+            'organization_id': workspace.isEmpty ? '' : 'org-1',
+          }),
+        ];
+        remoteBundle = bundle({...value.source, 'tempoBpm': 133});
+        await expectLater(
+          preflight(value),
+          throwsA(
+            isA<CloudSharingException>().having(
+              (e) => e.code,
+              'code',
+              'REVISION_CONFLICT',
+            ),
           ),
-        ),
-      );
-    },
-  );
+        );
+        expect(
+          (await ProjectManager.readProjectJson(directory))['master'],
+          source['master'],
+        );
+        remoteBundle = bundle(value.source);
+        expect(
+          (await preflight(value))!.expectedRevision,
+          5,
+          reason: 'Identical canonical music may still rebase a revision-only change.',
+        );
+      },
+    );
+  }
 
   test('unchanged music and published name do not create a capture', () async {
     await ProjectManager.prepareFirstPublicationClipIdentities(

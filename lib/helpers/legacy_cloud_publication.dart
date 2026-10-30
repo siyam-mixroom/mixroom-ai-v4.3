@@ -340,7 +340,6 @@ Future<LegacyCloudUploadPlan?> preflightLegacyCloudUpload({
   required LegacyCloudCapture capture,
   required CloudDownloadOperation operation,
   required CloudProjectService service,
-  bool externalPluginHosting = false,
   List<CloudProjectAccessItem> fallbackProjects = const [],
   List<WorkspaceAccessItem> fallbackWorkspaces = const [],
   String defaultWorkspaceId = '',
@@ -457,11 +456,7 @@ Future<LegacyCloudUploadPlan?> preflightLegacyCloudUpload({
             }
           }
           await requireSameMusic();
-          final desktopPluginSource =
-              remote.workspaceId.trim().isEmpty &&
-              externalPluginHosting &&
-              ProjectCompatibilityService.inspect(source).needsPluginAudio;
-          if (!sameRemoteSource && !desktopPluginSource) {
+          if (!sameRemoteSource) {
             throw const CloudSharingException(
               'REVISION_CONFLICT',
               'Cloud revision conflict. Reopen the project before saving to cloud.',

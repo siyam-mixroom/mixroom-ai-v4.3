@@ -176,8 +176,7 @@ class ProjectCompatibilityOpenResult {
   final Map<String, dynamic> projectState;
   final bool usingCompatibleAudio;
 
-  /// False when the source needs third-party plugins this device cannot host
-  /// and there is no current compatibility mix to play instead.
+  /// Whether all saved parts can play. This does not gate opening the Original.
   final bool playableOnThisDevice;
 }
 
@@ -1178,8 +1177,8 @@ class ProjectCompatibilityService {
     return projection;
   }
 
-  /// A plugin-less host can play a mix only through a current compatibility
-  /// sidecar. The raw plugin source is not a playable fallback.
+  /// Whether the complete saved mix can play as intended. An Original can
+  /// still open when false, with unavailable instruments silent and FX skipped.
   static bool isPlayableOnThisDevice({
     required Map<String, dynamic> sourceProject,
     required bool usingCompatibleAudio,
@@ -1197,37 +1196,14 @@ class ProjectCompatibilityService {
     );
   }
 
-  /// Names for the blocked-mix dialog. Known plug-ins are left out. A blank
-  /// display name falls back to the plug-in id, and repeated names show once.
-  static List<String> unknownPluginDisplayNames({
-    required Iterable<ProjectCompatibilityDependency> dependencies,
-    required bool Function(String pluginId) isKnown,
-  }) {
-    final names = <String>[];
-    final seen = <String>{};
-    for (final dependency in dependencies) {
-      if (isKnown(dependency.pluginId)) continue;
-      final name = dependency.displayName.trim().isEmpty
-          ? dependency.pluginId.trim()
-          : dependency.displayName.trim();
-      if (name.isEmpty || !seen.add(name.toLowerCase())) continue;
-      names.add(name);
-    }
-    return names;
-  }
-
-  /// Joins plug-in names for the dialog. Past [limit], the rest become a count.
-  static String joinedPluginNames(List<String> names, {int limit = 4}) {
-    if (names.length <= limit) return names.join(', ');
-    return '${names.take(limit).join(', ')} (+${names.length - limit})';
-  }
-
   static Future<ProjectCompatibilityOpenResult> resolveForOpen({
     required Directory projectDir,
     required Map<String, dynamic> sourceProject,
     required bool canHostExternalPlugins,
     required bool Function(String pluginId) hasPlugin,
     bool pluginCatalogReady = true,
+    // Editing keeps canonical plugin state; rendered copies opt into the sidecar.
+    bool preferSource = false,
   }) async {
     final manifest = await readManifest(projectDir);
     final sourceFingerprintValue = sourceFingerprint(sourceProject);
@@ -1255,7 +1231,8 @@ class ProjectCompatibilityService {
       );
     }
 
-    if (allPluginsAvailable ||
+    if (preferSource ||
+        allPluginsAvailable ||
         manifest == null ||
         manifest.sourceFingerprint != sourceFingerprintValue ||
         !await isCurrent(projectDir)) {

@@ -14,6 +14,7 @@ import 'package:mixroom/helpers/cloud_project_service.dart';
 import 'package:mixroom/helpers/cloud_project_family_preparation.dart';
 import 'package:mixroom/helpers/cloud_project_asset_fingerprint.dart';
 import 'package:mixroom/helpers/owner_cloud_publication.dart';
+import 'package:mixroom/helpers/editor_exit_publication.dart';
 import 'package:mixroom/helpers/project_comments_publication_handoff.dart';
 import 'package:mixroom/helpers/project_comments_service.dart';
 import 'package:mixroom/helpers/project_comments_store.dart';
@@ -1178,6 +1179,58 @@ void main() {
     }
   }
 
+  for (final exiting in [false, true]) {
+    test(
+      'Owner canonical sync keeps unavailable FX without portable audio (exit=$exiting)',
+      () async {
+        original.addAll({
+          'cloudAccountId': 'owner',
+          'cloudGroupId': 'cp-1',
+          'rowEffects': [
+            {
+              'row': 0,
+              'effects': [
+                {
+                  'effectId': 'vst3:missing',
+                  'pluginOrigin': 'third_party',
+                  'stateBase64': 'saved-plugin-state',
+                },
+              ],
+            },
+          ],
+        });
+        await ProjectManager.writeProjectJson(project, original);
+        if (exiting) {
+          await publishSavedEditorProject(
+            auth: auth,
+            directory: project,
+            service: service,
+            accountId: auth.signedInUser!.userId,
+            sessionGeneration: auth.sessionGeneration,
+          );
+        } else {
+          expect((await publish())!.metadataRecovered, true);
+        }
+        expect(completed, 1);
+        final shipped = jsonDecode(
+          utf8.decode(
+            ZipDecoder()
+                .decodeBytes(uploaded)
+                .findFile('project.json')!
+                .content,
+          ),
+        ) as Map;
+        expect(shipped['rowEffects'], original['rowEffects']);
+        expect(
+          (await ProjectManager.readProjectJson(
+            project,
+          ))['cloudDocumentRevision'],
+          5,
+        );
+      },
+    );
+  }
+
   test('required compatibility accepts verified renders without changing canonical plugin state', () async {
     original['rowEffects'] = [{'row': 0, 'effects': [
       {'effectId': 'vst3:com.acme.delay', 'pluginOrigin': 'third_party', 'displayName': 'Acme Delay'},
@@ -1285,17 +1338,17 @@ void main() {
     expect((await ProjectManager.readProjectJson(project))['cloudDocumentRevision'], 5);
   });
 
-  test('first sharing rejects missing portable audio and preserves plugin source', () async {
+  test('first sharing accepts canonical plugin source without portable audio', () async {
     original['rowEffects'] = [{'row': 0, 'effects': [
       {'effectId': 'vst3:com.acme.delay', 'pluginOrigin': 'third_party', 'displayName': 'Acme Delay'},
     ]}];
     await ProjectManager.writeProjectJson(project, original);
     final operation = CloudDownloadOperation(auth);
     try {
-      await expectLater(CloudProjectFamilyPreparation(service).prepare(auth: auth,
-        original: project, cloudProjectId: 'cp-1', operation: operation, createOriginal: false),
-        throwsA(isA<CloudSharingException>().having((error) => error.code, 'code', 'COMPATIBILITY_REQUIRED')));
-      expect(initialized, 0); expect(completed, 0);
+      final result = await CloudProjectFamilyPreparation(service).prepare(auth: auth,
+        original: project, cloudProjectId: 'cp-1', operation: operation, createOriginal: false);
+      expect(result.hasPluginPlaybackLimitations, true);
+      expect(initialized, 1); expect(completed, 1);
       expect(await OwnerCloudPublication.hasIntent('owner', 'cp-1'), false);
       expect((await ProjectManager.readProjectJson(project))['rowEffects'], original['rowEffects']);
       expect(await ProjectCompatibilityService.isCurrent(project), false);

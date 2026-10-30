@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'support/control_finders.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:mixroom/models/models.dart';
+import 'package:mixroom/helpers/project_plugin_recovery.dart';
 import 'package:mixroom/widgets/editor_panel_ui.dart';
 import 'package:mixroom/widgets/editor_track_detail_ui.dart';
 import 'package:mixroom/widgets/editor_help_ui.dart';
@@ -33,6 +34,10 @@ Widget effects({
   required List<String> calls,
   bool copied = true,
   bool parameterOnly = false,
+  bool deviceLayout = false,
+  Future<List<ProjectEffectSlot>> Function()? projectSlots,
+  Future<void> Function(EffectSnapshot)? removeUnavailable,
+  Future<void> Function(int, int)? reorderProjectSlots,
   List<Map<String, dynamic>> params = const [],
   List<String>? effectNames,
   List<String>? effectIds,
@@ -40,10 +45,14 @@ Widget effects({
   Future<List<double>> Function(int)? getCompressorMeter,
   void Function(Future<void> Function(int, String))? registerRevealer,
   void Function(VoidCallback)? registerPlaybackRefresh,
+  void Function(VoidCallback)? registerChainRefresh,
   Future<bool> Function(int)? openExternal,
 }) {
   if (master) {
     return MasterEffectsPanel(
+      getProjectEffectSlots: projectSlots,
+      removeUnavailableEffect: removeUnavailable,
+      reorderProjectEffectSlots: reorderProjectSlots,
       mode: 'producer',
       isProEntitled: true,
       getMasterEffects: () async => effectNames ?? ['Test FX'],
@@ -51,11 +60,12 @@ Widget effects({
       getMasterEffectBypassState: (_) async => false,
       bypassMasterEffect: (_, __) async {},
       reorderMasterEffects: (_, __) async {},
-      removeMasterEffect: (_, __, ___) async {},
+      removeMasterEffect: (index, _, __) async { calls.add('remove:$index'); },
       insertMasterEffect: (_) async { calls.add('insert'); },
       getMasterPluginParameters: getParams ?? (_) async => params,
       registerParameterRevealer: registerRevealer,
       registerPlaybackRefresh: registerPlaybackRefresh,
+      registerRefresh: registerChainRefresh,
       openMasterPluginEditor: openExternal,
       setMasterEffectParam: (index, name, value) async {
         calls.add('set:$index:$name:$value');
@@ -82,20 +92,25 @@ Widget effects({
   return SingleChildScrollView(
     child: RowEffectsPanel(
       rowIndex: 0,
+      getProjectEffectSlots: projectSlots,
+      removeUnavailableEffect: removeUnavailable,
+      reorderProjectEffectSlots: reorderProjectSlots,
       mode: 'producer',
       isProEntitled: true,
       parameterOnly: parameterOnly,
+      useDeviceChainLayout: deviceLayout,
       selectedEffectIndex: parameterOnly ? 0 : null,
       getEffectsForRow: (_) async => effectNames ?? [parameterOnly ? 'Degrade' : 'Test FX'],
       getEffectIdsForRow: (_) async => effectIds ?? effectNames ?? [parameterOnly ? 'Degrade' : 'Test FX'],
       getBypassStateForRow: (_, __) async => false,
       setBypassForRow: (_, __, ___) async {},
       reorderEffectsForRow: (_, __, ___) async {},
-      removeEffectFromRow: (_, __, ___, ____) async {},
+      removeEffectFromRow: (_, index, __, ___) async { calls.add('remove:$index'); },
       insertEffectOnRow: (_, __) async { calls.add('insert'); },
       getTrackPluginParameters: (_, index) => getParams?.call(index) ?? Future.value(params),
       registerParameterRevealer: registerRevealer,
       registerPlaybackRefresh: registerPlaybackRefresh,
+      registerRefresh: registerChainRefresh,
       openTrackPluginEditor: openExternal == null ? null : (_, index) => openExternal(index),
       setTrackEffectParam: (row, index, name, value) async {
         calls.add('set:$index:$name:$value');

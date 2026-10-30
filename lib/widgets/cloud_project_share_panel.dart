@@ -1276,7 +1276,7 @@ class _CloudProjectSharePanelState extends State<CloudProjectSharePanel> {
             if (widget.hasPluginPlaybackLimitations) ...[
               const SizedBox(height: 12),
               Text(
-                L10n.translate(context, 'Devices without this project’s plugins need compatible audio for playback.'),
+                L10n.translate(context, 'On devices missing plugins, the affected instruments are silent and effects are skipped. Prepare audio to share the full sound.'),
                 key: const ValueKey('cloud_share_plugin_playback_notice'),
                 style: const TextStyle(fontFamily: 'Pretendard', color: Colors.white70, fontSize: 13, height: 1.4),
               ),

@@ -601,6 +601,15 @@ void main() {
       final master = opened.projectState['master'] as Map;
       final masterEffects = (master['effects'] as Map)['effects'] as List;
       expect(masterEffects, isEmpty);
+      final original = await ProjectCompatibilityService.resolveForOpen(
+        projectDir: projectDir,
+        sourceProject: source,
+        canHostExternalPlugins: false,
+        hasPlugin: (_) => false,
+        preferSource: true,
+      );
+      expect(original.usingCompatibleAudio, false);
+      expect(original.projectState, source);
     } finally {
       await projectDir.delete(recursive: true);
     }
@@ -907,60 +916,6 @@ void main() {
     );
   });
 
-  test('missing plug-in names skip known ids, blanks, and repeats', () {
-    final names = ProjectCompatibilityService.unknownPluginDisplayNames(
-      dependencies: <ProjectCompatibilityDependency>[
-        _dependency('vst3:ot', 'OTT'),
-        _dependency('vst3:missing', 'Missing Test Plugin'),
-        _dependency('vst3:again', 'missing test plugin'),
-        _dependency('vst3:blank-name', '   '),
-        _dependency('   ', '  '),
-        _dependency('au:known', 'Known Delay'),
-      ],
-      isKnown: (pluginId) => pluginId == 'vst3:ot' || pluginId == 'au:known',
-    );
-
-    expect(names, <String>['Missing Test Plugin', 'vst3:blank-name']);
-  });
-
-  test('plug-in name list keeps four names and counts the rest', () {
-    expect(
-      ProjectCompatibilityService.joinedPluginNames(<String>[
-        'A',
-        'B',
-        'C',
-        'D',
-      ]),
-      'A, B, C, D',
-    );
-    expect(
-      ProjectCompatibilityService.joinedPluginNames(<String>[
-        'A',
-        'B',
-        'C',
-        'D',
-        'E',
-        'F',
-      ]),
-      'A, B, C, D (+2)',
-    );
-    expect(
-      ProjectCompatibilityService.joinedPluginNames(const <String>[]),
-      isEmpty,
-    );
-  });
-}
-
-ProjectCompatibilityDependency _dependency(
-  String pluginId,
-  String displayName,
-) {
-  return ProjectCompatibilityDependency(
-    key: pluginId,
-    scope: ProjectCompatibilityScope.master,
-    pluginId: pluginId,
-    displayName: displayName,
-  );
 }
 
 Map<String, dynamic> _sourceProject() => <String, dynamic>{

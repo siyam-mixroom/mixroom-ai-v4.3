@@ -6595,6 +6595,7 @@ class ProjectsScreenState extends State<ProjectsScreen> {
         final exported = await ProjectBundle.exportMixroomBundle(
           projectDir: meta.dir,
           audioMode: audioMode,
+          requireCurrentCompatibility: false,
           independent: access != null,
           commentsSnapshot: operation == null ? null : await _portableCommentsSnapshot(meta.dir, operation, access: access),
         );

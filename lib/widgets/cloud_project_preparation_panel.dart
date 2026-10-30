@@ -133,7 +133,6 @@ class _PreparationState extends State<CloudProjectPreparationPanel> {
               cloudProjectId: widget.projectId,
               createOriginal: widget.createOriginal,
               operation: operation,
-              requireCompatibility: true,
               flush: () async {
                 await widget.flush?.call();
                 operation.check();

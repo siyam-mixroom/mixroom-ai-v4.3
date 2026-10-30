@@ -171,12 +171,32 @@ class _AppToastBody extends StatelessWidget {
                 if (action != null)
                   Align(
                     alignment: Alignment.centerRight,
-                    child: Theme(
-                      data: Theme.of(context).copyWith(
-                        snackBarTheme: SnackBarTheme.of(context)
-                            .copyWith(actionTextColor: const Color(0xFFF4F4F4)),
+                    child: Padding(
+                      padding: const EdgeInsets.only(
+                        right: 8,
+                        top: 4,
+                        bottom: 4,
                       ),
-                      child: action!,
+                      child: Theme(
+                        data: Theme.of(context).copyWith(
+                          snackBarTheme: SnackBarTheme.of(context).copyWith(
+                            actionTextColor: const Color(0xFFF4F4F4),
+                            actionBackgroundColor: const Color(0x14FFFFFF),
+                          ),
+                          textButtonTheme: TextButtonThemeData(
+                            style: TextButton.styleFrom(
+                              minimumSize: const Size(80, 44),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 20,
+                              ),
+                              shape: const StadiumBorder(
+                                side: BorderSide(color: Color(0xFF8B8B8B)),
+                              ),
+                            ),
+                          ),
+                        ),
+                        child: action!,
+                      ),
                     ),
                   ),
               ],

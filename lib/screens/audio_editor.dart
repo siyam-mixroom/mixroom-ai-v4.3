@@ -16,6 +16,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:mixroom/helpers/daw_performance_probe.dart';
+import 'package:mixroom/helpers/project_plugin_recovery.dart';
 
 import '../ai/v3/ai_v3_midi_boundary.dart';
 
@@ -3196,6 +3197,8 @@ class _InputChannelRouteOption {
 
 class _AutomationTargetMeta {
   final String targetId;
+  // Native FX instance IDs change on open; keep the saved lane identity stable.
+  final String? savedTargetId;
   final String label;
   final int effectIndex; // -1 = row volume
   final String paramId;
@@ -3211,6 +3214,7 @@ class _AutomationTargetMeta {
 
   const _AutomationTargetMeta({
     required this.targetId,
+    this.savedTargetId,
     required this.label,
     required this.effectIndex,
     required this.paramId,
@@ -3229,6 +3233,7 @@ class _AutomationTargetMeta {
 
   _AutomationTargetMeta copyWith({
     String? targetId,
+    String? savedTargetId,
     String? label,
     int? effectIndex,
     String? paramId,
@@ -3244,6 +3249,7 @@ class _AutomationTargetMeta {
   }) {
     return _AutomationTargetMeta(
       targetId: targetId ?? this.targetId,
+      savedTargetId: savedTargetId ?? this.savedTargetId,
       label: label ?? this.label,
       effectIndex: effectIndex ?? this.effectIndex,
       paramId: paramId ?? this.paramId,
@@ -3283,7 +3289,7 @@ class _AutomationTargetMeta {
 
   AutomationLaneSnapshot toLaneSnapshot(List<AutomationPoint> points) {
     return AutomationLaneSnapshot(
-      targetId: targetId,
+      targetId: savedTargetId ?? targetId,
       label: label,
       effectIndex: effectIndex,
       paramId: paramId,
@@ -4202,6 +4208,7 @@ class AudioEditorScreen extends StatefulWidget {
   final CloudProjectService? cloudProjectService;
   final DawProjectAccessContext? projectAccess;
   final bool requiresSharedAccess;
+  final bool usePreparedAudio;
   final String mode;
   final Directory projectDir;
   final bool? isProEntitled;
@@ -4222,6 +4229,7 @@ class AudioEditorScreen extends StatefulWidget {
     required this.projectDir,
     this.projectAccess,
     this.requiresSharedAccess = false,
+    this.usePreparedAudio = false,
     this.isProEntitled,
     this.initialAction,
     this.onUpgradeRequested,
@@ -4717,7 +4725,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     final capturedRows = <int>{};
     for (final clip in _audioTracks) {
       if (!_hostedInstrumentStatePersistenceSupported || !_clipUsesExternalPluginInstrument(clip) ||
-          clip.engineClipId < 0 || !capturedRows.add(clip.rowId)) { continue; }
+          clip.engineClipId < 0 || _pluginUnavailable(clip.instrumentId) || !capturedRows.add(clip.rowId)) { continue; }
       final hosted = (await JuceAudioEngine.getMidiClipPluginState(clip.engineClipId)).trim();
       if (hosted.isEmpty) continue;
       for (final row in rows) {
@@ -4731,18 +4739,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     }
     state['rowEffects'] = [
       for (var row = 0; row < _rowCount; row++)
-        (await captureRowSnapshot(row, rowId: _rowIdAt(row), forceIndividualRow: true)).toJson(),
+        RowEffectsSnapshot(row, retainUnavailableEffects(
+          _rowEffectSnapshotsByRowId[_rowIdAt(row)]?.effects ?? const [],
+          (await captureRowSnapshot(row, rowId: _rowIdAt(row))).effects,
+          isUnavailable: _effectUnavailable), rowId: _rowIdAt(row)).toJson(),
     ];
-    final groups = (state['trackGroups'] as List).cast<Map<String, dynamic>>();
-    for (final group in _trackGroups) {
-      final lead = _trackGroupLeadRowIndex(group);
-      if (!_isValidRowIndex(lead)) continue;
-      final effects = await captureRowSnapshot(lead, rowId: _rowIdAt(lead));
-      for (final json in groups) {
-        if (json['id'] == group.id) json['effects'] = effects.effects.map((effect) => effect.toJson()).toList();
-      }
-    }
-    (state['master'] as Map<String, dynamic>)['effects'] = (await captureMasterSnapshot()).toJson();
+    (state['master'] as Map<String, dynamic>)['effects'] = MasterEffectsSnapshot(retainUnavailableEffects(_masterEffectSnapshot.effects, (await captureMasterSnapshot()).effects, isUnavailable: _effectUnavailable)).toJson();
   }
   bool get _isViewOnly => _projectAccessPolicy.isViewer;
   bool get _usesSessionListening => _isViewOnly || (_isSharedEditor && _usingCompatibilityAudio);
@@ -4849,7 +4851,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       operation = await (await getTemporaryDirectory()).createTemp('mixroom_viewer_bundle_');
       final output = await ProjectBundle.exportMixroomBundle(
         projectDir: _projectDir, audioMode: BundleAudioMode.preserveAsIs,
-        independent: true, outputDirectory: operation,
+        independent: true, requireCurrentCompatibility: false, outputDirectory: operation,
         commentsSnapshot: _comments?.isCloud == true && _comments!.ready ? await _comments!.portableSnapshot() : await cachedCloudCommentsPortableSnapshot(
           source: _projectDir, library: await ProjectManager.libraryDirectory(), project: await ProjectManager.readProjectJson(_projectDir),
           operation: commentOperation, access: _projectAccessPolicy),
@@ -4949,7 +4951,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   bool _canPrepareEditorAutoSave({bool exiting = false}) => mounted && _isSharedEditor && _canMutateProject &&
       _editorCacheRecord != null && _editorAutoPublicationAvailable && _editorAutoForeground && (exiting || !_editorAutoLeaving) &&
       _loadedOnce && _editorSessionReady && !_isProjectLoading && !_viewerCopyInFlight &&
-      (_mixKind != ProjectManager.mixKindFrozen || _editorCacheRecord?.verified.memberKind == 'frozen') && !_sourceRequiresUnhostedPlugins &&
+      (_mixKind != ProjectManager.mixKindFrozen || _editorCacheRecord?.verified.memberKind == 'frozen') &&
       _cloudProjectsFeatureEnabled && !_isPlaying && !_transportDesiredPlaying &&
       !_transportNativeCommandInFlight && !_isRecording && !_isMidiClipRecording && !_recordStartVisualPending &&
       !_recordTransitionInFlight && !_compatibilityPreparationActive && !_usingCompatibilityAudio &&
@@ -5297,69 +5299,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if(choice=='share')await _shareOwnerFromDaw();
   }
 
-  Future<void> _prepareAudioForSharing(Directory directory, CloudDownloadOperation operation,
-      void Function(String) onProgress) async {
-    void check() {
-      operation.check();
-      if (!mounted || !p.equals(directory.absolute.path, _projectDir.absolute.path)) {
-        throw const CloudDownloadException('CANCELLED', 'Sharing was cancelled.');
-      }
-      _requireProjectSourceWrite();
-    }
-    operation.check();
-    // A library family can include other saved mixes. Never render one using
-    // the active member's native graph; canonical source sharing still works.
-    if (!p.equals(directory.absolute.path, _projectDir.absolute.path)) {
-      return;
-    }
-    check();
-    bool pluginsReady() => !_sourceRequiresUnhostedPlugins && _activePluginRestoreNoticeCount == 0 &&
-        !_projectLoadIssues.any((issue) => issue.type == _ProjectLoadIssueType.missingPlugin ||
-            issue.type == _ProjectLoadIssueType.partialPluginRestore);
-    if (!_platformCapabilities.externalPluginHosting || _usingCompatibilityAudio || !pluginsReady()) return;
-    try {
-      final source = await ProjectManager.readProjectJson(directory);
-      if (!ProjectCompatibilityService.inspect(source).needsPluginAudio) {
-        return;
-      }
-    } on TypeError {
-      return; // The existing packaging boundary reports malformed source data.
-    }
-    check();
-    onProgress('Preparing audio for sharing…');
-    _setStateAndRefreshProjectSettings(() {
-      _compatibilityPreparationActive = true;
-      _compatibilityPreparationProgress = 0.01;
-    });
-    try {
-      await _refreshHostedInstrumentStatesForPersistence();
-      check();
-      await _saveProject(showSnackBar: false, propagateFailure: true);
-      check();
-      await _ensureCompatibilityAudioForPublish(forceRender: true, requireCurrent: () {
-        check();
-        if (!pluginsReady()) throw StateError('plugin_audio_unavailable');
-      }, onProgress: (progress) {
-        check();
-        _setStateAndRefreshProjectSettings(() => _compatibilityPreparationProgress = progress);
-      });
-      check();
-      await _refreshCompatibilityAudioStatus();
-    } catch (_) {
-      // Sharing must not report success after portable audio preparation
-      // failed. Keep the original source and let the caller present the error.
-      check();
-      rethrow;
-    } finally {
-      if (mounted) {
-        _setStateAndRefreshProjectSettings(() {
-          _compatibilityPreparationActive = false;
-          _compatibilityPreparationProgress = 0.0;
-        });
-      }
-    }
-  }
-
   Future<void> _shareOwnerFromDaw() async {
     if(!_ownerShareEntryAvailable)return;
     if (_hasAccountMismatch) {
@@ -5432,7 +5371,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             auth: auth, service: service, projectId: cloudId, directory: directory,
             title: _projectName, createOriginal: creation,
             workspaceProject: workspaceProject?.ownerUserId != operation.accountId ? workspaceProject : null, onPrepared: onPrepared, startImmediately: true,
-            prepareAudio: _prepareAudioForSharing,
             onPublishingChanged:(publishing){
               if(publishing){
                 check();
@@ -6269,14 +6207,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   String _mixKind = '';
   String _forkedFromProjectId = '';
   bool _sourceRequiresUnhostedPlugins = false;
-  bool _pluginMixOpenBlocked = false;
-  bool _pluginMixNoticeQueued = false;
-  List<String> _pluginMixUnavailableNames = const <String>[];
-  String _blockedMixStartupStage = 'project_load';
-  int _blockedMixStartupAttempt = 0;
-  Stopwatch? _blockedMixStartupWatch;
-  AudioRouteSnapshotV2? _blockedMixStartupRouteSnapshot;
-  bool _blockedMixProjectLoadBegan = true;
+  bool _switchingPluginAudio = false;
+  final Set<EffectSnapshot> _unavailableEffectSnapshots = {};
+  final Set<String> _projectHostedInstrumentIds = {};
+  final Set<String> _failedHostedInstrumentIds = {};
   Future<bool>? _frozenMixPromptFuture;
   int _listenOnlyBaselineUndoDepth = 0;
   bool _listenOnlyInMemoryDirty = false;
@@ -7940,6 +7874,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   Future<void> Function(int effectIndex, String paramId)?
   _tabletSelectedRowFxParameterRevealer;
   VoidCallback? _masterFxPlaybackRefresh;
+  VoidCallback? _masterFxChainRefresh;
   final AiChatConnection _aiChatConnection = AiChatConnection();
   bool _chatWaitingForResponse = false;
   bool _chatResponseSlow = false;
@@ -8070,7 +8005,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   bool _instrumentCatalogReady = false;
   bool _instrumentPickerDialogOpen = false;
   List<Map<String, dynamic>> _desktopScannedPlugins = <Map<String, dynamic>>[];
-  Future<List<Map<String, dynamic>>>? _desktopPluginScanInFlight;
   List<Map<String, dynamic>> _desktopHostedInstrumentCatalog =
       <Map<String, dynamic>>[];
   bool _desktopHostedInstrumentCatalogReady = false;
@@ -8790,7 +8724,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             leadIndex,
             rowId: _rowIdAt(leadIndex),
           );
-          effects = snapshot.effects;
+          effects = _retainSavedRowEffects(snapshot).effects;
         } catch (error) {
           debugPrint('AI group FX snapshot failed for ${group.id}: $error');
         }
@@ -9848,14 +9782,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     return spec['isExternalPlugin'] == true;
   }
 
-  bool _looksLikeDesktopHostedPluginId(String pluginId) {
-    final id = pluginId.trim().toLowerCase();
-    if (id.isEmpty) return false;
-    return id.startsWith('audiounit') ||
-        id.endsWith('.vst3') ||
-        id.contains('/audio/plug-ins/') ||
-        id.contains(r'\');
-  }
+  bool _looksLikeDesktopHostedPluginId(String pluginId) =>
+      ProjectCompatibilityService.isThirdPartyPlugin(pluginId);
 
   bool _isSampledInstrumentId(String instrumentId) {
     final id = instrumentId.trim().toLowerCase();
@@ -9984,22 +9912,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<List<Map<String, dynamic>>> _scanDesktopPlugins({
-    bool forceRescan = false,
-    bool includeHidden = false,
-  }) {
-    final scan = _scanDesktopPluginsUncoordinated(
-      forceRescan: forceRescan,
-      includeHidden: includeHidden,
-    );
-    _desktopPluginScanInFlight = scan;
-    return scan.whenComplete(() {
-      if (identical(_desktopPluginScanInFlight, scan)) {
-        _desktopPluginScanInFlight = null;
-      }
-    });
-  }
-
-  Future<List<Map<String, dynamic>>> _scanDesktopPluginsUncoordinated({
     bool forceRescan = false,
     bool includeHidden = false,
   }) async {
@@ -11903,9 +11815,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         _editorAutoSave.changed();
         _scheduleEditorAutoSave();
       }
-      if (editedDuringCall ||
-          (!_usingCompatibilityAudio &&
-              (!_isSharedEditor || _editorHasUnpublishedChanges))) {
+      if (editedDuringCall) {
         _scheduleProjectAutosave(debounce: const Duration(seconds: 3));
       }
     } finally {
@@ -12178,17 +12088,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       startupStage = 'project_load';
       projectLoadBegan = true;
       final projectLoaded = await _loadProjectIfAny();
-      if (_pluginMixOpenBlocked) {
-        _blockedMixStartupStage = startupStage;
-        _blockedMixStartupAttempt = startupAttempt;
-        _blockedMixStartupWatch = startupTotal;
-        _blockedMixStartupRouteSnapshot = startupRouteSnapshot;
-        _blockedMixProjectLoadBegan = projectLoadBegan;
-        if (mounted) {
-          setState(() => _isLoadingNextScreen = false);
-        }
-        return;
-      }
       if (!projectLoaded || _projectLoadPublicationFailedClosed) {
         await _exitAfterUnsafeProjectOpen(
           stage: startupStage,
@@ -12211,6 +12110,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         projectLoadBegan: projectLoadBegan,
       );
       if (!sessionReady) return;
+      _showProjectLoadRecoveryNoticeIfNeeded();
     } catch (error, stackTrace) {
       FlutterError.reportError(
         FlutterErrorDetails(
@@ -12333,14 +12233,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       _scheduleEditorAutoSave();
     }
     setState(() => _isLoadingNextScreen = false);
-    // Loading a verified recipient bundle must not turn hydration/defaults
-    // into an Editor draft. Real mutations use the normal autosave boundary.
-    // A call-held open waits until the output device actually starts.
-    if (!_playbackDeferredForCall &&
-        !_usingCompatibilityAudio &&
-        (!_isSharedEditor || _editorHasUnpublishedChanges)) {
-      _scheduleProjectAutosave(debounce: const Duration(seconds: 3));
-    }
+    // Opening a project is not an edit. Real mutations schedule autosave.
     if (_playbackDeferredForCall) {
       _startCallAudioResumeWatch();
     }
@@ -15811,13 +15704,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     final layout = await _captureRowLayoutSnapshot();
     final rowEffects = <RowEffectsSnapshot>[];
     for (int row = 0; row < _rowCount; row++) {
-      rowEffects.add(await captureRowSnapshot(row, rowId: _rowIdAt(row)));
+      rowEffects.add(await _captureSavedRowEffects(row));
     }
     return _ProjectLoadRollbackSnapshot(
       layout: layout,
       rowUiById: _captureRowUiStateById(),
       rowEffects: rowEffects,
-      masterEffects: await captureMasterSnapshot(),
+      masterEffects: await _captureSavedMasterEffects(),
       masterGain: _masterGain,
       masterPan: _masterPan,
       selectedRowId: _rowIdAt(_selectedRow),
@@ -17545,15 +17438,37 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   void _showProjectLoadRecoveryNoticeIfNeeded() {
-    if (!mounted || _projectLoadIssues.isEmpty) return;
-    ScaffoldMessenger.of(context).showSnackBar(
+    final hasPluginIssues = !_usingCompatibilityAudio &&
+        (_sourceRequiresUnhostedPlugins || _activePluginRestoreNoticeCount > 0);
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.clearSnackBars();
+    if (_projectLoadIssues.isEmpty && !hasPluginIssues) return;
+    final offerPreparedAudio = hasPluginIssues && _compatibilityAudioCurrent;
+    messenger.showSnackBar(
       buildAppSnackBar(
         content: Text(
-          audioEditorProjectOpeningNotice([
-            for (final issue in _projectLoadIssues) issue.title,
-          ]),
+          offerPreparedAudio
+              ? L10n.translate(context, 'Original opened with unavailable plugins disabled. Rendered audio is available for the full sound.')
+              : hasPluginIssues
+                  ? L10n.translate(context, 'Some plugins are unavailable. Their instruments are silent and effects are skipped. Your notes and settings are kept. See Project Settings for details.')
+                  : L10n.projectRecoveryMessage(context, audioEditorProjectOpeningNotice([
+                      for (final issue in _projectLoadIssues) issue.title,
+                    ])),
         ),
-        duration: const Duration(seconds: 4),
+        duration: const Duration(seconds: 8),
+        action: hasPluginIssues
+            ? SnackBarAction(
+                label: L10n.translate(context, offerPreparedAudio ? 'Listen to rendered audio' : 'Details'),
+                onPressed: () {
+                  if (offerPreparedAudio) {
+                    unawaited(_switchPluginAudioView(prepared: true));
+                  } else {
+                    unawaited(_showProjectRecoveryDialog());
+                  }
+                })
+            : null,
+        persist: hasPluginIssues,
       ),
     );
   }
@@ -17583,6 +17498,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       _projectLoadIssues.clear();
       _preservedProjectTracks.clear();
       _hostedPluginRestoreEntries.clear();
+      _unavailableEffectSnapshots.clear();
+      _failedHostedInstrumentIds.clear();
       _sampleDurationCache.clear();
       _waveformCacheByPath.clear();
       _waveformFutureByPath.clear();
@@ -17621,6 +17538,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       final sourceInspect = ProjectCompatibilityService.inspect(
         loadResult.projectState,
       );
+      _projectHostedInstrumentIds
+        ..clear()
+        ..addAll(
+          sourceInspect.dependencies
+              .where((dependency) => dependency.scope == ProjectCompatibilityScope.instrument)
+              .map((dependency) => dependency.pluginId),
+        );
       var pluginCatalogReady =
           !_platformCapabilities.externalPluginHosting ||
           _desktopPluginCatalogLoadAttempted;
@@ -17634,34 +17558,20 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           await ProjectCompatibilityService.resolveForOpen(
             projectDir: _projectDir,
             sourceProject: loadResult.projectState,
-            canHostExternalPlugins: _platformCapabilities.externalPluginHosting,
+            // An explicit prepared view keeps using audio even after a rescan.
+            canHostExternalPlugins: !widget.usePreparedAudio &&
+                _platformCapabilities.externalPluginHosting,
             hasPlugin: _isKnownDesktopPluginId,
             pluginCatalogReady: pluginCatalogReady,
+            preferSource: !widget.usePreparedAudio,
           );
       _sourceRequiresUnhostedPlugins =
           sourceInspect.needsPluginAudio &&
           (!_platformCapabilities.externalPluginHosting ||
+              !pluginCatalogReady ||
               sourceInspect.dependencies.any(
                 (dependency) => !_isKnownDesktopPluginId(dependency.pluginId),
               ));
-      final playableOnThisDevice =
-          ProjectCompatibilityService.isPlayableOnThisDevice(
-            sourceProject: loadResult.projectState,
-            usingCompatibleAudio: compatibilityOpen.usingCompatibleAudio,
-            canHostExternalPlugins: _platformCapabilities.externalPluginHosting,
-            hasPlugin: _isKnownDesktopPluginId,
-            pluginCatalogReady: pluginCatalogReady,
-          );
-      if (!playableOnThisDevice) {
-        _loadedOnce = false;
-        _usingCompatibilityAudio = false;
-        _pluginMixOpenBlocked = true;
-        _pluginMixUnavailableNames = _unknownThirdPartyPluginNames(
-          sourceInspect,
-        );
-        _queuePluginMixUnavailableNotice();
-        return false;
-      }
       final json = compatibilityOpen.projectState;
       _isBundledDemoProject=(json['bundledDemoAssetPath'] ?? '').toString().isNotEmpty;
       _usingCompatibilityAudio = compatibilityOpen.usingCompatibleAudio;
@@ -17984,31 +17894,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               savedLane!.instrumentParams.isNotEmpty) {
             instrumentParams.addAll(savedLane.instrumentParams);
           }
-          final desktopExternalPluginHostingActive =
-              PlatformCapabilities.current.isDesktop &&
-              _platformCapabilities.externalPluginHosting;
           final deferHostedInstrumentStateRestore = false;
           final midiNotes = ((map['midiNotes'] as List?) ?? [])
               .whereType<Map>()
               .map((e) => MidiNote.fromJson(e.cast<String, dynamic>()))
               .toList();
-          final missingDesktopPluginInstrument =
-              desktopExternalPluginHostingActive &&
-              clipKind == ClipKind.midi &&
-              _desktopPluginCatalogLoadAttempted &&
-              _instrumentIdUsesExternalPlugin(instrumentId) &&
-              !_isKnownDesktopPluginId(instrumentId);
-          if (missingDesktopPluginInstrument) {
-            _projectLoadIssues.add(
-              _ProjectLoadIssue(
-                type: _ProjectLoadIssueType.missingPlugin,
-                title: 'Missing Instrument Plugin',
-                detail:
-                    'The project references "$instrumentName", but that desktop plugin is not currently available on this Mac.',
-              ),
-            );
-          }
-
           final trimStartMs =
               (clipKind == ClipKind.midi
                       ? (map["trimStartMs"] as num?) ?? 0
@@ -18398,9 +18288,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           final snap = RowEffectsSnapshotJson.fromJson(
             (rf as Map).cast<String, dynamic>(),
           );
-          if (snap.rowId >= 0) {
-            _rowEffectSnapshotsByRowId[snap.rowId] = snap;
-          }
           // Same reasoning as rowStates above: saved index is the stable restore
           // anchor across sessions; rowId is a best-effort fallback.
           var resolvedRow = snap.row;
@@ -18413,8 +18300,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           final resolvedSnapshot = RowEffectsSnapshot(
             resolvedRow,
             snap.effects,
-            rowId: snap.rowId,
+            rowId: _rowIdAt(resolvedRow),
           );
+          _rowEffectSnapshotsByRowId[resolvedSnapshot.rowId] = resolvedSnapshot;
           _projectLoadTrace(
             '[ProjectLoad] restore row FX row=${resolvedRow + 1} count=${resolvedSnapshot.effects.length}',
           );
@@ -18432,17 +18320,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               detail: 'Restoring plugin from saved project state.',
             );
           }
-          final restoreResult = await _restoreRowSnapshot(
+          final restoreResult = await _restoreSavedRowEffects(
             resolvedSnapshot,
+            isUnavailable: (fx) => fx.pluginOrigin == 'third_party' && _pluginUnavailable(fx.effectId),
             logger: _projectLoadTrace,
           );
           _projectLoadTrace(
             '[ProjectLoad] restored row FX row=${resolvedRow + 1} failures=${restoreResult.failures.length}',
-          );
-          _applyEffectRestoreResultToLedger(
-            rowSnapshot: resolvedSnapshot,
-            masterSnapshot: null,
-            result: restoreResult,
           );
           _recordEffectRestoreIssues(
             scopeLabel: 'Row ${resolvedRow + 1} FX',
@@ -18466,17 +18350,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                 detail: 'Restoring plugin from saved project state.',
               );
             }
-            final restoreResult = await _restoreMasterSnapshot(
+            final restoreResult = await _restoreSavedMasterEffects(
               ms,
+              isUnavailable: (fx) => fx.pluginOrigin == 'third_party' && _pluginUnavailable(fx.effectId),
               logger: _projectLoadTrace,
             );
             _projectLoadTrace(
               '[ProjectLoad] restored master FX failures=${restoreResult.failures.length}',
-            );
-            _applyEffectRestoreResultToLedger(
-              rowSnapshot: null,
-              masterSnapshot: ms,
-              result: restoreResult,
             );
             _recordEffectRestoreIssues(
               scopeLabel: 'Master FX',
@@ -18545,6 +18425,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       });
       await _restorePersistedUndoHistory(json);
       if (!mounted) return false;
+      _sourceRequiresUnhostedPlugins = _sourceRequiresUnhostedPlugins ||
+          _unavailableEffectSnapshots.isNotEmpty || _failedHostedInstrumentIds.isNotEmpty;
       _listenOnlyBaselineUndoDepth = _undoManager.undoDepth;
       _listenOnlyInMemoryDirty = false;
       _loadedOnce = true;
@@ -18552,7 +18434,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       setState(() {});
       projectLoadedSuccessfully = true;
       _loadedProjectTrackCount = ProjectManager.extractTrackCount(json);
-      _showProjectLoadRecoveryNoticeIfNeeded();
       if (mounted && _usingCompatibilityAudio) {
         _queueCompatibilityAudioOpenNotice();
       }
@@ -18608,144 +18489,148 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                 ? 'You can play this mix. Use Save a copy to edit a rendered copy on this device.'
                 : 'You can play this mix. Editing needs a Frozen mix copy.',
           ),
+          buttonLabel: L10n.translate(context, 'OK'),
           icon: Icons.graphic_eq_rounded,
         ),
       );
     });
   }
 
-  List<String> _unknownThirdPartyPluginNames(
-    ProjectCompatibilityManifest inspected,
-  ) {
-    return ProjectCompatibilityService.unknownPluginDisplayNames(
-      dependencies: inspected.dependencies,
-      isKnown: _isKnownDesktopPluginId,
+  void _publishSourceAfterAudioSwitch() {
+    final auth = context.read<AuthService>();
+    final accountId = auth.signedInUser?.userId ?? '';
+    if (!auth.isSignedIn || accountId.isEmpty) return;
+    final generation = auth.sessionGeneration;
+    final editor = _editorCacheRecord;
+    final entitlement = context.read<EntitlementService>();
+    if (!entitlement.areCloudProjectsEnabled) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final pendingMessage = L10n.translate(
+      context, 'Cloud save unavailable. Your device draft is kept.',
     );
-  }
-
-  String _pluginMixUnavailableDesktopMessage(List<String> names) {
-    const withoutNames =
-        'This project uses plugins that are not in your plug-in list. Open Plugin Manager and choose Rescan. Mixroom will open the project if it finds them.';
-    if (names.isEmpty) return L10n.translate(context, withoutNames);
-    return L10n.translateWithParams(
-      context,
-      'This project uses plugins that are not in your plug-in list: {plugins}. Open Plugin Manager and choose Rescan. Mixroom will open the project if it finds them.',
-      <String, String>{
-        'plugins': ProjectCompatibilityService.joinedPluginNames(names),
-      },
-    );
-  }
-
-  void _queuePluginMixUnavailableNotice() {
-    // A desktop can host plugins, so the missing ones are most likely just
-    // not in the scanned list yet. Mobile can only wait for a Prepare.
-    if (_pluginMixNoticeQueued) return;
-    _pluginMixNoticeQueued = true;
-    final canHostPlugins = _platformCapabilities.externalPluginHosting;
-    final missingPluginNames = List<String>.from(_pluginMixUnavailableNames);
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      if (!mounted) {
-        _pluginMixNoticeQueued = false;
-        return;
-      }
-      if (!canHostPlugins) {
-        await showAppMessageDialog(
-          context: context,
-          title: L10n.translate(context, 'Mix not ready on this device'),
-          message: L10n.translate(
-            context,
-            'This project uses plugins that are not on this device. Open it once on the Mac that has those plugins and choose Prepare under Project Settings.',
-          ),
-          buttonLabel: L10n.translate(context, 'Back'),
-          icon: Icons.graphic_eq_rounded,
-        );
-        if (mounted) {
-          await _handleBackPressed();
-        }
-        return;
-      }
-      final openPluginManager = await showAppConfirmDialog(
-        context: context,
-        title: L10n.translate(context, 'Mix not ready on this device'),
-        message: _pluginMixUnavailableDesktopMessage(missingPluginNames),
-        confirmLabel: 'Plugin Manager',
-        cancelLabel: 'Back',
-        icon: Icons.graphic_eq_rounded,
-        barrierDismissible: false,
-        localizeText: false,
-      );
-      if (!mounted) return;
-      if (!openPluginManager) {
-        await _handleBackPressed();
-        return;
-      }
-      _pluginMixNoticeQueued = false;
-      if (mounted) {
-        setState(() => _isLoadingNextScreen = true);
-      }
-      await _showDesktopPluginManagerDialog();
-      if (!mounted) return;
-      await _retryBlockedProjectOpenAfterPluginManager();
-    });
-  }
-
-  Future<void> _retryBlockedProjectOpenAfterPluginManager() async {
-    if (!mounted) return;
-    // Closing Plugin Manager while Rescan is still running used to reload
-    // the project against the old list, then let the scan replace that list.
-    final pendingPluginScan = _desktopPluginScanInFlight;
-    if (pendingPluginScan != null) {
+    final mismatchMessage = L10n.translate(context,
+      'Saved on this device. This project is linked to another account, so it cannot be saved to this account’s cloud.');
+    final projects = List<CloudProjectAccessItem>.of(entitlement.effectiveCloudProjects);
+    final workspaces = List<WorkspaceAccessItem>.of(entitlement.effectiveWorkspaces);
+    final service = widget.cloudProjectService ?? CloudProjectService();
+    final ownsService = widget.cloudProjectService == null;
+    final directory = _projectDir;
+    final verifiedAccess = _projectAccessPolicy.context != null || _workspaceShareProject != null;
+    unawaited(() async {
       try {
-        await pendingPluginScan;
-      } catch (error, stackTrace) {
-        debugPrint('Plug-in scan failed before retrying project open: $error');
-        unawaited(
-          CrashReportingService.instance.captureException(
-            error,
-            stackTrace: stackTrace,
-          ),
-        );
-      }
-    }
-    if (!mounted) return;
-    _editorStartupInFlight = true;
-    try {
-      if (mounted) {
-        setState(() => _isLoadingNextScreen = true);
-      }
-      _pluginMixOpenBlocked = false;
-      _projectLoadAttempted = false;
-      final projectLoaded = await _loadProjectIfAny();
-      if (!mounted) return;
-      if (_pluginMixOpenBlocked) {
-        if (mounted) {
-          setState(() => _isLoadingNextScreen = false);
+        final source = await ProjectManager.readProjectJson(directory);
+        if (await projectAccountMismatch(directory: directory, project: source,
+            accountId: accountId, verifiedSharedAccess: verifiedAccess) != null) {
+          if (messenger.mounted && auth.sessionGeneration == generation &&
+              auth.signedInUser?.userId == accountId) {
+            messenger.showSnackBar(buildAppSnackBar(content: Text(mismatchMessage)));
+          }
+          return;
         }
-        return;
-      }
-      if (!projectLoaded || _projectLoadPublicationFailedClosed) {
-        await _exitAfterUnsafeProjectOpen(
-          stage: _blockedMixStartupStage,
-          attempt: _blockedMixStartupAttempt,
-          elapsed: (_blockedMixStartupWatch ?? (Stopwatch()..start())).elapsed,
-          diagnosticCode: _projectLoadPublicationFailedClosed
-              ? 'project_publication_failed_closed'
-              : 'project_restoration_failed',
-          routeSnapshot: _blockedMixStartupRouteSnapshot,
-          projectLoadBegan: _blockedMixProjectLoadBegan,
+        await publishSavedEditorProject(
+          auth: auth, directory: directory, service: service,
+          accountId: accountId, sessionGeneration: generation, editor: editor,
+          fallbackProjects: projects, fallbackWorkspaces: workspaces,
+          defaultWorkspaceId: await CloudSyncPreferences.loadDefaultWorkspaceId(),
         );
-        return;
+      } catch (error) {
+        debugPrint('Background cloud save deferred; device checkpoint is kept: $error');
+        if (messenger.mounted && auth.sessionGeneration == generation &&
+            auth.signedInUser?.userId == accountId) {
+          messenger.showSnackBar(buildAppSnackBar(content: Text(pendingMessage)));
+        }
+      } finally {
+        if (ownsService) service.close();
       }
-      final startupTotal = _blockedMixStartupWatch ?? (Stopwatch()..start());
-      await _completeEditorSessionAfterProjectLoad(
-        startupStage: _blockedMixStartupStage,
-        startupAttempt: _blockedMixStartupAttempt,
-        startupTotal: startupTotal,
-        startupRouteSnapshot: _blockedMixStartupRouteSnapshot,
-        projectLoadBegan: _blockedMixProjectLoadBegan,
+    }());
+  }
+
+  Future<void> _switchPluginAudioView({required bool prepared}) async {
+    if (_switchingPluginAudio ||
+        !_editorSessionReady ||
+        _isRecording ||
+        _isMidiClipRecording ||
+        _compatibilityPreparationActive) {
+      return;
+    }
+    setState(() {
+      _switchingPluginAudio = true;
+      _isLoadingNextScreen = true;
+    });
+    try {
+      if (_isPlaying) await _pauseAudio(_audioEditorStateSetter ?? (fn) {});
+      await _comments?.flushDrafts();
+      if (_comments?.hasUnsavedDrafts == true) {
+        throw StateError('Comments could not be saved. Try again.');
+      }
+      if (!_usingCompatibilityAudio && _canMutateProject &&
+          (_projectAutosaveCoordinator.isDirty ||
+              _projectAutosaveCoordinator.isInFlight ||
+              _deferredProjectEditPending)) {
+        await _saveProject(
+          showSnackBar: false,
+          propagateFailure: true,
+          localOnly: true,
+        );
+      }
+      if (prepared &&
+          !await ProjectCompatibilityService.isCurrent(_projectDir)) {
+        throw StateError(
+          'Rendered audio is out of date. Prepare it again on a device with the plugins.',
+        );
+      }
+      _projectAccessPolicy.requireCurrentSession();
+      if (!mounted) return;
+      final publishPending = !_usingCompatibilityAudio &&
+          (_isSharedEditor
+              ? (_editorHasUnpublishedChanges || _editorPublicationInFlight) &&
+                  _canAttemptEditorAutoSave
+              : (_cloudAutoSyncDirty || _cloudAutoSyncInFlight) &&
+                  _canAttemptAutoCloudSync());
+      _quiesceEditorAutoPreparation();
+      _projectAutosaveCoordinator.clearDirty();
+      final messenger = ScaffoldMessenger.of(context);
+      messenger.clearSnackBars();
+      messenger.removeCurrentSnackBar();
+      await _shutdownAudioEngineV2Aware();
+      if (!mounted) return;
+      if (publishPending) _publishSourceAfterAudioSwitch();
+      _engineHandedOffToCopy = true;
+      unawaited(
+        Navigator.of(context).pushReplacement(
+          EditorBackgroundRoute<void>(
+            builder: (_) => AudioEditorScreen(
+              mode: widget.mode,
+              projectDir: _projectDir,
+              usePreparedAudio: prepared,
+              projectAccess: _projectAccessPolicy.context,
+              requiresSharedAccess: widget.requiresSharedAccess,
+              cloudProjectService: widget.cloudProjectService,
+              projectCommentsService: widget.projectCommentsService,
+              commentAssistanceService: widget.commentAssistanceService,
+              commentCaptureDeliveryFactory:
+                  widget.commentCaptureDeliveryFactory,
+              isProEntitled: widget.isProEntitled,
+              onUpgradeRequested: widget.onUpgradeRequested,
+            ),
+          ),
+        ),
       );
+    } catch (error) {
+      if (mounted) {
+        _showSmallNotice(
+          error is StateError
+              ? error.message.toString()
+              : 'Could not open this audio view. Try again.',
+        );
+      }
     } finally {
-      _editorStartupInFlight = false;
+      if (mounted && !_engineHandedOffToCopy) {
+        setState(() {
+          _switchingPluginAudio = false;
+          _isLoadingNextScreen = false;
+        });
+      }
     }
   }
 
@@ -18754,7 +18639,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     final names = _frozenPluginNamesByRow[row] ?? const <String>[];
     if (names.isEmpty) return null;
     final plugins = names.join(', ');
-    return 'This row was stemmed to audio because this device does not have: $plugins.';
+    return L10n.translateWithParams(context, 'This row was stemmed to audio because this device does not have: {plugins}.', {'plugins': plugins});
   }
 
   Future<void> _showFrozenRowInfo(int row) async {
@@ -18762,8 +18647,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if (detail == null || !mounted) return;
     await showAppMessageDialog(
       context: context,
-      title: 'Plugin audio',
+      title: L10n.translate(context, 'Plugin audio'),
       message: detail,
+      buttonLabel: L10n.translate(context, 'OK'),
       icon: Icons.graphic_eq_rounded,
     );
   }
@@ -19181,6 +19067,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }) async {
     if (!_allowProjectMutation()) return false;
     if (!_liveMidiEventPlaybackSupported) return false;
+    final index = clipId < 0 ? -1 : _clipIndexForEngineId(clipId);
+    if (index >= 0 && _clipUsesExternalPluginInstrument(_audioTracks[index]) &&
+        _pluginUnavailable(_audioTracks[index].instrumentId)) {
+      await JuceAudioEngine.setLiveMidiInputTargetClip(-1);
+      _lastLiveMidiInputTargetClipId = -1;
+      return false;
+    }
     final safeClipId = clipId < 0 ? -1 : clipId;
     if (!force && _lastLiveMidiInputTargetClipId == safeClipId) {
       return true;
@@ -19536,10 +19429,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       return false;
     }
     if (_mixKind == ProjectManager.mixKindFrozen && _cloudGroupId.isEmpty) return false;
-    if (_sourceRequiresUnhostedPlugins) return false;
-    // Compatibility renders take a live graph snapshot. Do not start that
-    // work in the middle of transport playback. The autosave remains dirty
-    // and publishes after playback stops.
+    // Capture plugin state for cloud saves after playback stops.
     if (_isPlaying) return false;
     if (_isRecording ||
         _recordStartVisualPending ||
@@ -19573,7 +19463,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       return false;
     }
     if (_mixKind == ProjectManager.mixKindFrozen && _cloudGroupId.isEmpty) return false;
-    if (_sourceRequiresUnhostedPlugins) return false;
     if (_isPlaying) return false;
     if (_isRecording ||
         _recordStartVisualPending ||
@@ -19770,25 +19659,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             } catch (_) {}
           }
         }
-        // A personal project that depends on external plugins has one
-        // authoritative editable source: a capable desktop. Mobile only ever
-        // opens its derived audio copy, so it must not permanently strand the
-        // desktop source behind a revision produced by that fallback path.
-        final localSource =
-            localProject ?? await ProjectManager.readProjectJson(_projectDir);
-        final isPersonalProject = remote.workspaceId.trim().isEmpty;
-        final localNeedsDesktopPlugins =
-            _platformCapabilities.externalPluginHosting &&
-            ProjectCompatibilityService.inspect(localSource).needsPluginAudio;
-        if (isPersonalProject && localNeedsDesktopPlugins) {
-          _cloudDocumentRevision = remote.documentRevision;
-          _cloudAutoSyncConflict = false;
-          debugPrint(
-            'Cloud auto sync restored the authoritative desktop plugin '
-            'source at cloud revision ${remote.documentRevision}.',
-          );
-          return true;
-        }
         _cloudAutoSyncConflict = true;
         _cloudAutoSyncDirty = true;
         debugPrint(
@@ -19820,15 +19690,14 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     final service = widget.cloudProjectService ?? CloudProjectService();
     final cloudId = _cloudProjectId;
     final directory = _projectDir;
-    // A shared project's cloud revision must retain portable plugin audio.
-    // Personal source synchronization follows the legacy path separately.
-    final requirePortableAudio = _cloudGroupId.isNotEmpty;
+    // Sync canonical edits even when this device cannot render every plugin.
+    // Bundling includes prepared audio only while it matches that source.
     final prepared=Completer<void>();
     _ownerPublicationPreparing=prepared;
     try {
       final publisher=OwnerCloudPublication(service);
       var result = await publisher.publish(auth:auth,directory:directory,
-        cloudProjectId:cloudId,workspaceProject: _workspaceShareProject?.ownerUserId != auth.signedInUser?.userId ? _workspaceShareProject : null,requireCompatibility:requirePortableAudio,flush:() async {
+        cloudProjectId:cloudId,workspaceProject: _workspaceShareProject?.ownerUserId != auth.signedInUser?.userId ? _workspaceShareProject : null,flush:() async {
           await _projectAutosaveCoordinator.flush();
           if (!_canContinueCloudAutoSync()) throw const CloudSharingException('LOCAL_WORK_CHANGED','Cloud save deferred until playback or recording stops.');
         },onlyIfChanged:true,onPrepared:() {
@@ -19840,7 +19709,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       if (result?.metadataRecovered == true && result!.hasLocalChanges &&
           (!mounted || _canContinueCloudAutoSync())) {
         result=await publisher.publish(auth:auth,directory:directory,cloudProjectId:cloudId,
-          requireCompatibility:requirePortableAudio,onlyIfChanged:true);
+          onlyIfChanged:true);
       }
       if (result != null && result.metadataRecovered) {
         final json = await ProjectManager.readProjectJson(directory);
@@ -20423,8 +20292,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   Future<void> _refreshCompatibilityAudioStatus({
     Map<String, dynamic>? project,
   }) async {
-    if (_usingCompatibilityAudio ||
-        !_platformCapabilities.externalPluginHosting) {
+    if (_usingCompatibilityAudio) {
       if (!mounted) return;
       _setStateAndRefreshProjectSettings(() {
         _compatibilityAudioRequired = false;
@@ -20451,6 +20319,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   Future<void> _prepareCompatibilityAudioManually() async {
     if (!_allowProjectMutation()) return;
     if (_compatibilityPreparationActive || _usingCompatibilityAudio) return;
+    if (_sourceRequiresUnhostedPlugins || _activePluginRestoreNoticeCount > 0) {
+      _showSmallNotice('Prepare audio on a device with all of this project’s plugins.');
+      return;
+    }
     if (_isPlaying ||
         _isRecording ||
         _recordStartVisualPending ||
@@ -20544,23 +20416,405 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     }
   }
 
+  bool _pluginUnavailable(String pluginId) =>
+      _failedHostedInstrumentIds.contains(pluginId) ||
+      !_platformCapabilities.externalPluginHosting ||
+      !_desktopPluginCatalogLoadAttempted ||
+      !_isKnownDesktopPluginId(pluginId);
+
+  bool _effectUnavailable(EffectSnapshot effect) =>
+      _unavailableEffectSnapshots.contains(effect) ||
+      effect.pluginOrigin == 'third_party' && _pluginUnavailable(effect.effectId);
+
+  RowEffectsSnapshot _retainSavedRowEffects(RowEffectsSnapshot live) =>
+      RowEffectsSnapshot(
+        live.row,
+        retainUnavailableEffects(
+          _rowEffectSnapshotsByRowId[live.rowId >= 0
+                  ? live.rowId : _rowIdAt(live.row)]?.effects ?? const [],
+          live.effects,
+          isUnavailable: _effectUnavailable,
+        ),
+        rowId: live.rowId,
+      );
+
+  MasterEffectsSnapshot _retainSavedMasterEffects(MasterEffectsSnapshot live) =>
+      MasterEffectsSnapshot(
+        retainUnavailableEffects(
+          _masterEffectSnapshot.effects,
+          live.effects,
+          isUnavailable: _effectUnavailable,
+        ),
+      );
+
+  Future<RowEffectsSnapshot> _captureSavedRowEffects(
+    int row, {
+    bool forceIndividualRow = false,
+  }) async => _retainSavedRowEffects(
+    await captureRowSnapshot(
+      row,
+      rowId: _rowIdAt(row),
+      forceIndividualRow: forceIndividualRow,
+    ),
+  );
+
+  Future<MasterEffectsSnapshot> _captureSavedMasterEffects() async =>
+      _retainSavedMasterEffects(await captureMasterSnapshot());
+
+  Future<List<ProjectEffectSlot>> _rowProjectEffectSlots(int row) async {
+    if (!(_rowEffectSnapshotsByRowId[_rowIdAt(row)]?.effects.any(
+          _effectUnavailable,
+        ) ??
+        false))
+      return const [];
+    return projectEffectSlots(
+      (await _captureSavedRowEffects(row)).effects,
+      isUnavailable: _effectUnavailable,
+    );
+  }
+
+  Future<List<ProjectEffectSlot>> _masterProjectEffectSlots() async {
+    if (!_masterEffectSnapshot.effects.any(_effectUnavailable)) return const [];
+    return projectEffectSlots(
+      (await _captureSavedMasterEffects()).effects,
+      isUnavailable: _effectUnavailable,
+    );
+  }
+
+  Future<void> _reorderRowProjectEffectSlots(int row, int from, int to) async {
+    if (!_allowProjectMutation()) return;
+    final before = await _captureSavedRowEffects(row);
+    final effects = List<EffectSnapshot>.of(before.effects);
+    if (from < 0 || to < 0 || from >= effects.length || to >= effects.length)
+      return;
+    final originalSlots = projectEffectSlots(
+      before.effects,
+      isUnavailable: _effectUnavailable,
+    );
+    final nativeFrom = originalSlots[from].nativeIndex;
+    effects.insert(to, effects.removeAt(from));
+    final nativeTo = effects
+        .take(to)
+        .where((effect) => !_effectUnavailable(effect))
+        .length;
+    final unavailable = before.effects.where(_effectUnavailable).toSet();
+    await _undoManager.execute(
+      TrackPresetChangeAction(
+        descriptionText: 'Reorder track effects',
+        nativeEdit: nativeFrom != null && nativeFrom != nativeTo
+            ? ReorderEffectAction(
+                row: row,
+                from: nativeFrom,
+                to: nativeTo,
+                onChange: () {},
+              )
+            : null,
+        before: before,
+        after: RowEffectsSnapshot(row, effects, rowId: before.rowId),
+        applySnapshot: (snapshot) async {
+          _unavailableEffectSnapshots.addAll(
+            unavailable.intersection(snapshot.effects.toSet()),
+          );
+          await _restoreSavedRowEffects(snapshot, metadataOnly: true);
+        },
+        onChange: () => _handlePersistedRowEffectUndo(row),
+      ),
+    );
+  }
+
+  Future<void> _reorderMasterProjectEffectSlots(int from, int to) async {
+    if (!_allowProjectMutation()) return;
+    final before = await _captureSavedMasterEffects();
+    final effects = List<EffectSnapshot>.of(before.effects);
+    if (from < 0 || to < 0 || from >= effects.length || to >= effects.length)
+      return;
+    final originalSlots = projectEffectSlots(
+      before.effects,
+      isUnavailable: _effectUnavailable,
+    );
+    final nativeFrom = originalSlots[from].nativeIndex;
+    effects.insert(to, effects.removeAt(from));
+    final nativeTo = effects
+        .take(to)
+        .where((effect) => !_effectUnavailable(effect))
+        .length;
+    final unavailable = before.effects.where(_effectUnavailable).toSet();
+    await _undoManager.execute(
+      MasterPresetChangeAction(
+        descriptionText: 'Reorder master effects',
+        nativeEdit: nativeFrom != null && nativeFrom != nativeTo
+            ? ReorderMasterEffectAction(
+                from: nativeFrom,
+                to: nativeTo,
+                onChange: () {},
+              )
+            : null,
+        before: before,
+        after: MasterEffectsSnapshot(effects),
+        applySnapshot: (snapshot) async {
+          _unavailableEffectSnapshots.addAll(
+            unavailable.intersection(snapshot.effects.toSet()),
+          );
+          await _restoreSavedMasterEffects(snapshot, metadataOnly: true);
+        },
+        onChange: _handlePersistedMasterEffectUndo,
+      ),
+    );
+  }
+
+  Future<void> _removeUnavailableRowEffect(
+    int row,
+    EffectSnapshot effect,
+  ) async {
+    if (!_allowProjectMutation() || !_effectUnavailable(effect)) return;
+    final before = await _captureSavedRowEffects(row);
+    if (!before.effects.contains(effect)) return;
+    final unavailable = before.effects.where(_effectUnavailable).toSet();
+    await _undoManager.execute(
+      TrackPresetChangeAction(
+        descriptionText: 'Remove unavailable track effect',
+        before: before,
+        after: RowEffectsSnapshot(
+          row,
+          before.effects.where((item) => item != effect).toList(),
+          rowId: before.rowId,
+        ),
+        applySnapshot: (snapshot) async {
+          _unavailableEffectSnapshots.addAll(
+            unavailable.intersection(snapshot.effects.toSet()),
+          );
+          await _restoreSavedRowEffects(snapshot, metadataOnly: true);
+        },
+        onChange: () => _handlePersistedRowEffectUndo(row),
+      ),
+    );
+  }
+
+  Future<void> _removeUnavailableMasterEffect(EffectSnapshot effect) async {
+    if (!_allowProjectMutation() || !_effectUnavailable(effect)) return;
+    final before = await _captureSavedMasterEffects();
+    if (!before.effects.contains(effect)) return;
+    final unavailable = before.effects.where(_effectUnavailable).toSet();
+    await _undoManager.execute(
+      MasterPresetChangeAction(
+        descriptionText: 'Remove unavailable master effect',
+        before: before,
+        after: MasterEffectsSnapshot(
+          before.effects.where((item) => item != effect).toList(),
+        ),
+        applySnapshot: (snapshot) async {
+          _unavailableEffectSnapshots.addAll(
+            unavailable.intersection(snapshot.effects.toSet()),
+          );
+          await _restoreSavedMasterEffects(snapshot, metadataOnly: true);
+        },
+        onChange: _handlePersistedMasterEffectUndo,
+      ),
+    );
+  }
+
+  // Capture the complete chain for deletion/undo while unavailable slots exist.
+  // The panel index refers only to native processors, so resolve it explicitly.
+  Future<bool> _removeRowEffectWithUnavailableSlots(
+    int row,
+    int nativeIndex,
+  ) async {
+    if (!(_rowEffectSnapshotsByRowId[_rowIdAt(row)]?.effects.any(
+          _effectUnavailable,
+        ) ??
+        false))
+      return false;
+    final before = await _captureSavedRowEffects(row);
+    final slots = projectEffectSlots(
+      before.effects,
+      isUnavailable: _effectUnavailable,
+    );
+    if (!slots.any((slot) => slot.nativeIndex == null)) return false;
+    final index = slots.indexWhere((slot) => slot.nativeIndex == nativeIndex);
+    if (index < 0) return true;
+    final effects = List<EffectSnapshot>.of(before.effects)..removeAt(index);
+    final unavailable = before.effects.where(_effectUnavailable).toSet();
+    await _undoManager.execute(
+      TrackPresetChangeAction(
+        descriptionText: 'Remove track effect',
+        nativeEdit: slots[index].effect.runtimeInstanceId.isNotEmpty
+            ? RemoveEffectInstanceAction(
+                row: row,
+                effectIndex: nativeIndex,
+                effectInstanceId: slots[index].effect.runtimeInstanceId,
+                effectOccurrence: slots
+                    .take(index)
+                    .where(
+                      (slot) =>
+                          slot.nativeIndex != null &&
+                          slot.effect.effectId == slots[index].effect.effectId,
+                    )
+                    .length,
+                removedEffect: slots[index].effect,
+                onChange: () {},
+                onInstanceRestored: (oldInstanceId, newInstanceId) =>
+                    _remapRowEffectAutomationInstance(
+                      row,
+                      oldInstanceId: oldInstanceId,
+                      newInstanceId: newInstanceId,
+                    ),
+              )
+            : RemoveEffectAction(
+                row: row,
+                effectIndex: nativeIndex,
+                pathOrName: slots[index].effect.effectId,
+                onChange: () {},
+              ),
+        before: before,
+        after: RowEffectsSnapshot(row, effects, rowId: before.rowId),
+        applySnapshot: (snapshot) async {
+          _unavailableEffectSnapshots.addAll(
+            unavailable.intersection(snapshot.effects.toSet()),
+          );
+          await _restoreSavedRowEffects(snapshot, metadataOnly: true);
+        },
+        onChange: () => _handlePersistedRowEffectUndo(row),
+      ),
+    );
+    return true;
+  }
+
+  Future<bool> _removeMasterEffectWithUnavailableSlots(int nativeIndex) async {
+    if (!_masterEffectSnapshot.effects.any(_effectUnavailable)) return false;
+    final before = await _captureSavedMasterEffects();
+    final slots = projectEffectSlots(
+      before.effects,
+      isUnavailable: _effectUnavailable,
+    );
+    if (!slots.any((slot) => slot.nativeIndex == null)) return false;
+    final index = slots.indexWhere((slot) => slot.nativeIndex == nativeIndex);
+    if (index < 0) return true;
+    final effects = List<EffectSnapshot>.of(before.effects)..removeAt(index);
+    final unavailable = before.effects.where(_effectUnavailable).toSet();
+    await _undoManager.execute(
+      MasterPresetChangeAction(
+        descriptionText: 'Remove master effect',
+        nativeEdit: RemoveMasterEffectAction(
+          effectIndex: nativeIndex,
+          pathOrName: slots[index].effect.effectId,
+          removedEffect: slots[index].effect,
+          onChange: () {},
+        ),
+        before: before,
+        after: MasterEffectsSnapshot(effects),
+        applySnapshot: (snapshot) async {
+          _unavailableEffectSnapshots.addAll(
+            unavailable.intersection(snapshot.effects.toSet()),
+          );
+          await _restoreSavedMasterEffects(snapshot, metadataOnly: true);
+        },
+        onChange: _handlePersistedMasterEffectUndo,
+      ),
+    );
+    return true;
+  }
+
+  Future<_EffectRestoreResult> _retainNativeEffectChainMetadata(
+    List<EffectSnapshot> effects,
+    Future<List<String>> nativeIdentities,
+  ) async {
+    final failures = <_EffectRestoreFailure>[
+      for (var i = 0; i < effects.length; i++)
+        if (_effectUnavailable(effects[i]))
+          _EffectRestoreFailure(
+            effectId: effects[i].effectId,
+            displayName: _effectSnapshotName(effects[i]),
+            snapshotIndex: i,
+            reason: 'This plugin is unavailable on this device. Its settings are kept; audio passes through without it.',
+          ),
+    ];
+    final identities = await nativeIdentities;
+    final omitted = failures.map((failure) => failure.snapshotIndex).toSet();
+    if (identities.isNotEmpty &&
+        identities.length != effects.length - omitted.length) {
+      throw StateError('Effect chain changed during editing');
+    }
+    _bindRestoredEffectInstances(effects, identities, omitted);
+    return _EffectRestoreResult(failures);
+  }
+
+  Future<_EffectRestoreResult> _restoreSavedRowEffects(
+    RowEffectsSnapshot snapshot, {
+    NativeOperationLogger? logger,
+    bool metadataOnly = false,
+    bool Function(EffectSnapshot)? isUnavailable,
+  }) async {
+    final rowId = snapshot.rowId >= 0 ? snapshot.rowId : _rowIdAt(snapshot.row);
+    // Group leads use this slot for their bus; retain group metadata separately.
+    _rowEffectSnapshotsByRowId[rowId] = snapshot;
+    _hostedPluginRestoreEntries.removeWhere(
+      (_, entry) =>
+          entry.scope == _HostedPluginRestoreScope.rowEffect &&
+          entry.rowId == rowId,
+    );
+    _registerPendingRowEffectRestores(snapshot);
+    final result = metadataOnly
+        ? await _retainNativeEffectChainMetadata(
+            snapshot.effects,
+            JuceAudioEngine.getTrackEffectInstanceIdsForRow(snapshot.row),
+          )
+        : await _restoreRowSnapshot(
+            snapshot,
+            logger: logger,
+            isUnavailable: isUnavailable ?? _effectUnavailable,
+          );
+    _applyEffectRestoreResultToLedger(
+      rowSnapshot: snapshot,
+      masterSnapshot: null,
+      result: result,
+    );
+    return result;
+  }
+
+  Future<_EffectRestoreResult> _restoreSavedMasterEffects(
+    MasterEffectsSnapshot snapshot, {
+    NativeOperationLogger? logger,
+    bool metadataOnly = false,
+    bool Function(EffectSnapshot)? isUnavailable,
+  }) async {
+    _masterEffectSnapshot = snapshot;
+    _hostedPluginRestoreEntries.removeWhere(
+      (_, entry) => entry.scope == _HostedPluginRestoreScope.masterEffect,
+    );
+    _registerPendingMasterEffectRestores(snapshot);
+    final result = metadataOnly
+        ? await _retainNativeEffectChainMetadata(
+            snapshot.effects,
+            JuceAudioEngine.getMasterEffectInstanceIds(),
+          )
+        : await _restoreMasterSnapshot(
+            snapshot,
+            logger: logger,
+            isUnavailable: isUnavailable ?? _effectUnavailable,
+          );
+    _applyEffectRestoreResultToLedger(
+      rowSnapshot: null,
+      masterSnapshot: snapshot,
+      result: result,
+    );
+    return result;
+  }
+
   Future<void> _refreshPersistedEffectSnapshotForRow(
     int row, {
     bool forceIndividualRow = false,
   }) async {
     if (row < 0 || row >= _rowCount) return;
-    final snapshot = await captureRowSnapshot(
+    final snapshot = await _captureSavedRowEffects(
       row,
-      rowId: _rowIdAt(row),
       forceIndividualRow: forceIndividualRow,
     );
-    if (snapshot.rowId >= 0) {
+    if (snapshot.rowId >= 0)
       _rowEffectSnapshotsByRowId[snapshot.rowId] = snapshot;
-    }
   }
 
   Future<void> _refreshPersistedMasterEffectSnapshot() async {
-    _masterEffectSnapshot = await captureMasterSnapshot();
+    _masterEffectSnapshot = await _captureSavedMasterEffects();
   }
 
   void _syncEffectSnapshotCacheToCurrentRows() {
@@ -20704,6 +20958,18 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     required MasterEffectsSnapshot? masterSnapshot,
     required _EffectRestoreResult result,
   }) {
+    final snapshots =
+        rowSnapshot?.effects ??
+        masterSnapshot?.effects ??
+        const <EffectSnapshot>[];
+    _unavailableEffectSnapshots.removeAll(snapshots);
+    for (final failure in result.failures) {
+      if (!failure.partiallyRestored &&
+          failure.snapshotIndex >= 0 &&
+          failure.snapshotIndex < snapshots.length) {
+        _unavailableEffectSnapshots.add(snapshots[failure.snapshotIndex]);
+      }
+    }
     if (rowSnapshot != null) {
       for (int i = 0; i < rowSnapshot.effects.length; i++) {
         final fx = rowSnapshot.effects[i];
@@ -20771,12 +21037,14 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
     await _beginDesktopPluginRescan();
     if (!mounted) return;
+    _failedHostedInstrumentIds.clear();
 
     final preservedIssues = _projectLoadIssues
         .where((issue) {
           return issue.title != 'Master FX Missing Plugin' &&
               issue.title != 'Master FX Restored Approximately' &&
               !issue.title.startsWith('Row ') &&
+              issue.type != _ProjectLoadIssueType.missingPlugin &&
               issue.type != _ProjectLoadIssueType.partialPluginRestore;
         })
         .toList(growable: false);
@@ -20817,12 +21085,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           detail: 'Retrying restore from saved project state.',
         );
       }
-      final restoreResult = await _restoreRowSnapshot(resolvedSnapshot);
-      _applyEffectRestoreResultToLedger(
-        rowSnapshot: resolvedSnapshot,
-        masterSnapshot: null,
-        result: restoreResult,
-      );
+      final restoreResult = await _restoreSavedRowEffects(resolvedSnapshot,
+        isUnavailable: (fx) => fx.pluginOrigin == 'third_party' && _pluginUnavailable(fx.effectId));
       if (restoreResult.hasFailures) {
         for (final failure in restoreResult.failures) {
           refreshedIssues.add(
@@ -20854,12 +21118,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           detail: 'Retrying restore from saved project state.',
         );
       }
-      final restoreResult = await _restoreMasterSnapshot(_masterEffectSnapshot);
-      _applyEffectRestoreResultToLedger(
-        rowSnapshot: null,
-        masterSnapshot: _masterEffectSnapshot,
-        result: restoreResult,
-      );
+      final restoreResult = await _restoreSavedMasterEffects(_masterEffectSnapshot,
+        isUnavailable: (fx) => fx.pluginOrigin == 'third_party' && _pluginUnavailable(fx.effectId));
       if (restoreResult.hasFailures) {
         for (final failure in restoreResult.failures) {
           refreshedIssues.add(
@@ -20898,7 +21158,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           pluginId: liveInstrumentId,
         ),
       );
-      final restored = await _refreshMidiClipEngineNow(
+      final restored = !_pluginUnavailable(clip.instrumentId) && await _refreshMidiClipEngineNow(
         clip,
         failureNotice:
             'Could not load ${clip.instrumentName.trim().isEmpty ? 'this instrument' : clip.instrumentName.trim()} for live MIDI playback.',
@@ -20913,6 +21173,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             : 'The instrument plugin could not be instantiated on this Mac.',
       );
       if (!restored) {
+        _failedHostedInstrumentIds.add(clip.instrumentId);
         refreshedIssues.add(
           _ProjectLoadIssue(
             type: _ProjectLoadIssueType.missingPlugin,
@@ -20938,8 +21199,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       buildAppSnackBar(
         content: Text(
           refreshedIssues.isEmpty
-              ? 'Desktop plugins restored from the saved project snapshots.'
-              : 'Plugin restore retried. ${refreshedIssues.length} issue${refreshedIssues.length == 1 ? '' : 's'} remain.',
+              ? L10n.translate(context, _sourceRequiresUnhostedPlugins
+                  ? 'Some instruments remain unavailable. Saved settings are kept.'
+                  : 'Desktop plugins restored from the saved project snapshots.')
+              : L10n.translateWithParams(context, 'Plugin restore retried. Remaining issues: {count}.',
+                  {'count': '${refreshedIssues.length}'}),
         ),
       ),
     );
@@ -21110,14 +21374,14 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           savedEffects.effects,
           rowId: savedEffects.rowId,
         );
-        final restored = await _restoreRowSnapshot(resolved);
+        final restored = await _restoreSavedRowEffects(resolved);
         if (restored.hasFailures) {
           throw StateError('project_load_rollback_row_effect_failed');
         }
         _rowEffectSnapshotsByRowId[savedEffects.rowId] = resolved;
       }
 
-      final masterRestored = await _restoreMasterSnapshot(
+      final masterRestored = await _restoreSavedMasterEffects(
         snapshot.masterEffects,
       );
       if (masterRestored.hasFailures) {
@@ -21226,6 +21490,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           : tr.instrumentParams;
       final trackJson = tr.toJson(fileName);
       trackJson["instrumentId"] = savedInstrumentId;
+      if (_instrumentIdUsesExternalPlugin(savedInstrumentId)) trackJson['instrumentOrigin'] = 'third_party';
       trackJson["instrumentName"] = savedInstrumentName;
       trackJson["instrumentParams"] = savedInstrumentParams;
       if (tr.isMidi &&
@@ -21281,7 +21546,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               .toList(),
           automationLanes: _automationLanesForRowSave(row),
           automationClips: _automationClipsForRowSave(row),
-          selectedAutomationTargetId: _rowSelectedAutomationTarget[row],
+          selectedAutomationTargetId: _rowAutomationTargets[row]?[_rowSelectedAutomationTarget[row]]?.savedTargetId ?? _rowSelectedAutomationTarget[row],
         ).toJson(),
       );
 
@@ -22141,7 +22406,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         final row = after.row;
         if (!_isValidRowIndex(row)) return null;
         return TrackPresetChangeAction(
-          before: before,
+          descriptionText: command['description']?.toString() ?? 'Load track preset',
+          before: _retainSavedRowEffects(before),
+          applySnapshot: _restoreSavedRowEffects,
           after: after,
           onChange: () => _handlePersistedRowEffectUndo(row),
         );
@@ -22215,11 +22482,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               .toString(),
           before: _commandMasterEffectsSnapshot(command['before']),
           after: _commandMasterEffectsSnapshot(command['after']),
-          applySnapshot: _restoreMasterSnapshot,
+          applySnapshot: _restoreSavedMasterEffects,
           onChange: _handlePersistedMasterEffectUndo,
         );
       case 'masterPreset':
         return MasterPresetChangeAction(
+          descriptionText: command['description']?.toString() ?? 'Load master preset',
           before: _commandMasterEffectsSnapshot(command['before']),
           after: _commandMasterEffectsSnapshot(command['after']),
           onChange: _handlePersistedMasterEffectUndo,
@@ -23106,6 +23374,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   void _handlePersistedMasterEffectUndo() {
+    _masterFxChainRefresh?.call();
     _refreshAudioEditorView();
     unawaited(_refreshAutomationTargetsForAllRows());
   }
@@ -23289,6 +23558,23 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       await _refreshPersistedEffectSnapshotForRow(row);
     }
     await _refreshPersistedMasterEffectSnapshot();
+    final effects = <EffectSnapshot>{
+      for (final snapshot in _rowEffectSnapshotsByRowId.values)
+        ...snapshot.effects,
+      ..._masterEffectSnapshot.effects,
+      for (final group in _trackGroups) ...group.effects,
+    };
+    _unavailableEffectSnapshots.retainAll(effects);
+    bool missingInstrument(String id) =>
+        id.isNotEmpty &&
+        _instrumentIdUsesExternalPlugin(id) &&
+        _pluginUnavailable(id);
+    _sourceRequiresUnhostedPlugins =
+        effects.any(_effectUnavailable) ||
+        _audioTracks.any(
+          (clip) => clip.isMidi && missingInstrument(clip.instrumentId),
+        ) ||
+        _rows.any((row) => missingInstrument(row.instrumentId));
   }
 
   Future<void> _saveProject({bool showSnackBar = true, bool propagateFailure = false, bool localOnly = false, bool forExit = false}) async {
@@ -23580,9 +23866,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     final workspaces = List<WorkspaceAccessItem>.of(
       entitlement.effectiveWorkspaces,
     );
-    final plugins = _platformCapabilities.externalPluginHosting;
     final service = widget.cloudProjectService;
     final messenger = ScaffoldMessenger.of(context);
+    messenger.clearSnackBars();
+    messenger.removeCurrentSnackBar();
     final mismatchNotice = L10n.translate(context,
       'Saved on this device. This project belongs to another account, so it cannot be saved to this account’s cloud.');
     final pendingNotice = L10n.translate(context,
@@ -23660,7 +23947,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             auth.isSignedIn &&
             entitlement.areCloudProjectsEnabled &&
             !_usingCompatibilityAudio &&
-            !_sourceRequiresUnhostedPlugins &&
             (_isSharedEditor
                 ? _editorAutoPublicationAvailable &&
                       _editorAutoSave.canFlushOnExit
@@ -23760,7 +24046,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             accountId: accountId,
             sessionGeneration: generation,
             editor: editor,
-            externalPluginHosting: plugins,
             fallbackProjects: projects,
             fallbackWorkspaces: workspaces,
             defaultWorkspaceId:
@@ -26768,6 +27053,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     required double velocity,
   }) {
     if (!_allowProjectMutation()) return;
+    if (_clipUsesExternalPluginInstrument(clip) && _pluginUnavailable(clip.instrumentId)) return;
     if (Platform.isAndroid && noteOn && clip.engineClipId >= 0) {
       unawaited(
         JuceAudioEngine.playPreviewMidiNote(
@@ -32973,6 +33259,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if (!_liveMidiEventPlaybackSupported) return false;
     if (engineClipId < 0 || rowId < 0) return false;
     final liveInstrumentId = _liveMidiEngineInstrumentId(instrumentId);
+    if (_instrumentIdUsesExternalPlugin(instrumentId) && _pluginUnavailable(instrumentId)) return false;
     if (_instrumentIdUsesExternalPlugin(liveInstrumentId) &&
         await JuceAudioEngine.isPluginQuarantined(liveInstrumentId)) {
       return false;
@@ -33032,17 +33319,26 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   Future<bool> _updateMidiClipEventsLive(AudioTrack clip) async {
     if (!_liveMidiEventPlaybackSupported) return false;
     if (!clip.isMidi || clip.engineClipId < 0) return false;
-    final liveInstrumentId = _liveMidiEngineInstrumentId(clip.instrumentId);
-    final normalizedParams = _normalizedInstrumentParamsForPlayback(
-      clip.instrumentId,
-      clip.instrumentParams,
-    );
+    final unavailable =
+        _clipUsesExternalPluginInstrument(clip) &&
+        _pluginUnavailable(clip.instrumentId);
+    final liveInstrumentId = unavailable
+        ? 'mixroom.basic_synth'
+        : _liveMidiEngineInstrumentId(clip.instrumentId);
+    final normalizedParams = unavailable
+        ? const <String, double>{}
+        : _normalizedInstrumentParamsForPlayback(
+            clip.instrumentId,
+            clip.instrumentParams,
+          );
     return _runWithAndroidEngineCriticalSection(
       () => JuceAudioEngine.updateMidiClipEvents(
         clip.engineClipId,
         instrumentId: liveInstrumentId,
-        instrumentName: clip.instrumentName,
-        notes: _midiNotesToEnginePayload(clip.midiNotes),
+        instrumentName: unavailable ? '' : clip.instrumentName,
+        notes: unavailable
+            ? const []
+            : _midiNotesToEnginePayload(clip.midiNotes),
         params: normalizedParams,
         sourceTempoBpm: _resolvedClipSourceTempoBpm(clip),
       ),
@@ -33050,9 +33346,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   bool _instrumentIdUsesExternalPlugin(String instrumentId) {
-    if (PlatformCapabilities.current.isDesktop &&
-        _platformCapabilities.externalPluginHosting &&
-        _looksLikeDesktopHostedPluginId(instrumentId)) {
+    if (_projectHostedInstrumentIds.contains(instrumentId) || _looksLikeDesktopHostedPluginId(instrumentId)) {
       return true;
     }
     final spec = _findInstrumentSpecById(instrumentId);
@@ -33151,6 +33445,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       return clip.hostedInstrumentStateBase64;
     }
 
+    if (_pluginUnavailable(clip.instrumentId)) return clip.hostedInstrumentStateBase64;
     final state = await _runWithAndroidEngineCriticalSection(
       () => JuceAudioEngine.getMidiClipPluginState(clip.engineClipId),
     );
@@ -33524,7 +33819,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         status: _HostedPluginRestoreStatus.loading,
         detail: 'Restoring instrument from saved project state.',
       );
-      final restored = await _refreshMidiClipEngineNow(
+      final restored = !_pluginUnavailable(clip.instrumentId) && await _refreshMidiClipEngineNow(
         clip,
         failureNotice: 'Could not load $instrumentName for live MIDI playback.',
       );
@@ -33689,10 +33984,31 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       final resolvedTempoWarpMode = normalizeTempoWarpMode(tempoWarpMode);
       final startSec = safeTimeMs / 1000.0;
 
+      var unavailableInstrument =
+          _instrumentIdUsesExternalPlugin(instrumentId) &&
+          _pluginUnavailable(instrumentId);
       final shouldDeferHostedInstrumentInstantiation =
-          deferHostedInstrumentInstantiation &&
+          (deferHostedInstrumentInstantiation || unavailableInstrument) &&
           _instrumentIdUsesExternalPlugin(instrumentId);
-      if (shouldDeferHostedInstrumentInstantiation) {
+      Future<void> retainHostedInstrumentClip() async {
+        // A note-free native clip keeps move/delete/undo and offline export
+        // working without loading the missing instrument or its cached audio.
+        if (unavailableInstrument) {
+          _sourceRequiresUnhostedPlugins = true;
+          admittedToEngine = await _loadMidiClipIntoEngineLive(
+            engineClipId: engineClipId,
+            rowId: rowId,
+            instrumentId: 'mixroom.basic_synth',
+            instrumentName: '',
+            midiNotes: const [],
+            instrumentParams: const {},
+            sourceTempoBpm: resolvedSourceTempoBpm,
+            startSec: startSec,
+            lengthSec: requestedLengthSec,
+            inFileOffsetSec: requestedInFileOffsetSec,
+          );
+          if (!admittedToEngine) return;
+        }
         final dur = _estimatedMidiMaterialDuration(
           midiNotes,
           sourceTempoBpm: resolvedSourceTempoBpm,
@@ -33754,23 +34070,42 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           _HostedPluginRestoreEntry(
             key: _hostedMidiInstrumentRestoreKey(pendingTrack),
             scope: _HostedPluginRestoreScope.midiInstrument,
-            status: _HostedPluginRestoreStatus.pending,
+            status: unavailableInstrument
+                ? _HostedPluginRestoreStatus.failed
+                : _HostedPluginRestoreStatus.pending,
             title:
                 'Instrument: ${instrumentName.trim().isEmpty ? instrumentId : instrumentName}',
-            detail:
-                'Waiting to restore this instrument from the saved project.',
+            detail: unavailableInstrument
+                ? 'This instrument is unavailable on this device. Its MIDI notes and plugin settings are kept; it will stay silent until you choose an available instrument.'
+                : 'Waiting to restore this instrument from the saved project.',
             row: safeRow,
             rowId: rowId,
             clipEngineId: engineClipId,
             pluginId: instrumentId,
           ),
         );
-        _deferredHostedInstrumentEngineClipIds.add(engineClipId);
+        if (unavailableInstrument) {
+          _projectLoadIssues.add(
+            _ProjectLoadIssue(
+              type: _ProjectLoadIssueType.missingPlugin,
+              title: 'Instrument unavailable',
+              detail:
+                  L10n.translateWithParams(context, '{name} is silent on this device. MIDI notes and plugin settings are kept.', {'name': instrumentName}),
+            ),
+          );
+        } else {
+          _deferredHostedInstrumentEngineClipIds.add(engineClipId);
+        }
         if (updateProjectDuration) {
           _updateOverallDurationIfNeeded(
             changedClips: <AudioTrack>[pendingTrack],
           );
         }
+        return;
+      }
+
+      if (shouldDeferHostedInstrumentInstantiation) {
+        await retainHostedInstrumentClip();
         return;
       }
       var loadedLiveMidi = false;
@@ -33794,6 +34129,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         loadedLiveMidi = false;
       }
       admittedToEngine = loadedLiveMidi;
+      if (!loadedLiveMidi && _instrumentIdUsesExternalPlugin(instrumentId)) {
+        unavailableInstrument = true;
+        _failedHostedInstrumentIds.add(instrumentId);
+        await retainHostedInstrumentClip();
+        return;
+      }
 
       if (!loadedLiveMidi) {
         final fallbackFile = renderedFile;
@@ -34562,6 +34903,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     for (final clip in _audioTracks) {
       final engineClipId = clip.engineClipId;
       if (engineClipId < 0) continue;
+      if (_clipUsesExternalPluginInstrument(clip) && _pluginUnavailable(clip.instrumentId)) continue;
 
       int resolvedRowId = clip.rowId;
       if (resolvedRowId < 0 || _rowIndexForId(resolvedRowId) < 0) {
@@ -34643,6 +34985,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       final clip = _audioTracks[i];
       final engineClipId = clip.engineClipId;
       if (engineClipId < 0) continue;
+      if (_clipUsesExternalPluginInstrument(clip) && _pluginUnavailable(clip.instrumentId)) continue;
 
       int resolvedRowId = clip.rowId;
       if (resolvedRowId < 0 || _rowIndexForId(resolvedRowId) < 0) {
@@ -35629,17 +35972,20 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         '[ProjectLoad] sync clip ${clip.clipId} engine=${clip.engineClipId} timeline and mix deferred',
       );
     }
-    if (_clipUsesExternalPluginInstrument(clip)) {
+    if (_clipUsesExternalPluginInstrument(clip) &&
+        !_pluginUnavailable(clip.instrumentId)) {
       final row = _rowIndexForId(clip.rowId);
       if (row >= 0 &&
           _rows[row].isInstrumentLane &&
           _rows[row].hostedInstrumentStateBase64.trim().isNotEmpty &&
           _liveMidiEngineInstrumentId(_rows[row].instrumentId) ==
               _liveMidiEngineInstrumentId(clip.instrumentId)) {
-        clip.hostedInstrumentStateBase64 = _rows[row].hostedInstrumentStateBase64;
+        clip.hostedInstrumentStateBase64 =
+            _rows[row].hostedInstrumentStateBase64;
       }
     }
     if (_clipUsesExternalPluginInstrument(clip) &&
+        !_pluginUnavailable(clip.instrumentId) &&
         clip.hostedInstrumentStateBase64.trim().isNotEmpty) {
       if (deferHostedInstrumentStateRestore) {
         if (_isProjectLoading) {
@@ -41926,6 +42272,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                 _tabletSelectedRowFxParameterRevealer = null;
               });
             },
+            getProjectEffectSlots: () => _rowProjectEffectSlots(row),
+            reorderProjectEffectSlots: (from, to) => _reorderRowProjectEffectSlots(row, from, to),
+            removeUnavailableEffect: (effect) => _removeUnavailableRowEffect(row, effect),
             getEffectsForRow: (row) =>
                 JuceAudioEngine.getTrackEffectsForRow(row),
             getEffectIdsForRow: (row) =>
@@ -41977,17 +42326,19 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                     _syncTabletRowFxSelectionAfterRemove(row, effectIndex);
                     return;
                   }
-                  await _undoManager.execute(
-                    RemoveEffectAction(
-                      row: row,
-                      effectIndex: effectIndex,
-                      pathOrName: name,
-                      onChange: () {
-                        _refreshAudioEditorView();
-                        _refreshRowFx(row);
-                      },
-                    ),
-                  );
+                  if (!(await _removeRowEffectWithUnavailableSlots(row, effectIndex))) {
+                    await _undoManager.execute(
+                      RemoveEffectAction(
+                        row: row,
+                        effectIndex: effectIndex,
+                        pathOrName: name,
+                        onChange: () {
+                          _refreshAudioEditorView();
+                          _refreshRowFx(row);
+                        },
+                      ),
+                    );
+                  }
                   _syncTabletRowFxSelectionAfterRemove(row, effectIndex);
                   _recordProducerManualEdit('row_fx_remove', {
                     'row': row,
@@ -42091,7 +42442,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             onPresetCommit: (before, after) async {
               await _undoManager.execute(
                 TrackPresetChangeAction(
-                  before: before,
+                  before: _retainSavedRowEffects(before),
+                  applySnapshot: _restoreSavedRowEffects,
                   after: after,
                   onChange: () {
                     _refreshAudioEditorView();
@@ -43795,6 +44147,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     bool addEffectTileFollowsEffectsInline = false,
   }) {
     void onMasterFxGraphChanged() {
+      _masterFxChainRefresh?.call();
       _refreshAudioEditorView();
     }
 
@@ -43804,6 +44157,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       mode: _resolvedMode,
       isProEntitled: _isProEntitled,
       onUpgradeRequested: widget.onUpgradeRequested,
+      registerRefresh: (refresh) => _masterFxChainRefresh = refresh,
+      getProjectEffectSlots: _masterProjectEffectSlots,
+      reorderProjectEffectSlots: _reorderMasterProjectEffectSlots,
+      removeUnavailableEffect: _removeUnavailableMasterEffect,
       getMasterEffects: () => JuceAudioEngine.getMasterEffects(),
       getMasterEffectIds: () => JuceAudioEngine.getMasterEffectIds(),
       getMasterEffectBypassState: (i) =>
@@ -43846,13 +44203,15 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           await JuceAudioEngine.removeMasterEffect(effectIndex);
           return;
         }
-        await _undoManager.execute(
-          RemoveMasterEffectAction(
-            effectIndex: effectIndex,
-            pathOrName: name,
-            onChange: onMasterFxGraphChanged,
-          ),
-        );
+        if (!(await _removeMasterEffectWithUnavailableSlots(effectIndex))) {
+          await _undoManager.execute(
+            RemoveMasterEffectAction(
+              effectIndex: effectIndex,
+              pathOrName: name,
+              onChange: onMasterFxGraphChanged,
+            ),
+          );
+        }
         _scheduleAutomationTargetsRefreshForAllRows();
         _recordProducerManualEdit('master_fx_remove', {
           'index': effectIndex,
@@ -43927,7 +44286,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       onMasterPresetCommit: (before, after) async {
         await _undoManager.execute(
           MasterPresetChangeAction(
-            before: before,
+            before: _retainSavedMasterEffects(before),
+            applySnapshot: _restoreSavedMasterEffects,
             after: after,
             onChange: onMasterFxGraphChanged,
           ),
@@ -46946,8 +47306,22 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                 ],
                               ],
                               if (show(ProjectSettingsSection.audio)) ...[
+                                if (_usingCompatibilityAudio ||
+                                    ((_sourceRequiresUnhostedPlugins || _activePluginRestoreNoticeCount > 0) && _compatibilityAudioCurrent)) ...[
+                                  _buildProjectSettingsActionCard(
+                                    title: _usingCompatibilityAudio
+                                        ? 'Open Original' : 'Listen to rendered audio',
+                                    subtitle: _usingCompatibilityAudio
+                                        ? 'Edit the Original with unavailable plugins disabled.'
+                                        : 'Play the rendered audio. Editing requires a separate copy.',
+                                    trailing: 'Open',
+                                    onTap: () => _switchPluginAudioView(
+                                      prepared: !_usingCompatibilityAudio),
+                                  ),
+                                  const SizedBox(height: 10),
+                                ],
                                 if (PlatformCapabilities.current.isDesktop &&
-                                    _compatibilityAudioRequired) ...[
+                                    _compatibilityAudioRequired && !_sourceRequiresUnhostedPlugins) ...[
                                   _buildCompatibilityVersionLauncher(),
                                   const SizedBox(height: 10),
                                 ],
@@ -48939,15 +49313,15 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             vertical: 28,
           ),
           padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
-          child: Column(
+          child: SingleChildScrollView(child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Row(
                 children: [
-                  const Expanded(
+                  Expanded(
                     child: Text(
-                      'Project Recovery',
+                      L10n.translate(context, 'Project Recovery'),
                       style: TextStyle(
                         color: Color(0xFFF4F4F4),
                         fontFamily: 'Pretendard',
@@ -49029,7 +49403,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    entry.title,
+                                    L10n.projectRecoveryMessage(context, entry.title),
                                     style: const TextStyle(
                                       color: Color(0xFFF4F4F4),
                                       fontSize: 14,
@@ -49038,7 +49412,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                   ),
                                   const SizedBox(height: 5),
                                   Text(
-                                    entry.detail,
+                                    L10n.projectRecoveryMessage(context, entry.detail),
                                     style: TextStyle(
                                       color: Colors.white.withValues(
                                         alpha: 0.72,
@@ -49062,7 +49436,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                         entry.status == _HostedPluginRestoreStatus.loaded,
                   ))
                 Text(
-                  'No recovery or missing-asset notices for this session.',
+                  L10n.translate(context, 'No recovery or missing-asset notices for this session.'),
                   style: TextStyle(
                     color: Colors.white.withValues(alpha: 0.62),
                     fontSize: 13.2,
@@ -49084,7 +49458,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          issue.title,
+                          L10n.projectRecoveryMessage(context, issue.title),
                           style: const TextStyle(
                             color: Color(0xFFF4F4F4),
                             fontSize: 14,
@@ -49093,7 +49467,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                         ),
                         const SizedBox(height: 6),
                         Text(
-                          issue.detail,
+                          L10n.projectRecoveryMessage(context, issue.detail),
                           style: TextStyle(
                             color: Colors.white.withValues(alpha: 0.72),
                             fontSize: 12.8,
@@ -49120,12 +49494,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                       await _retryDesktopPluginRestoreFromSavedSnapshots();
                     },
                     icon: const Icon(Icons.refresh_rounded),
-                    label: const Text('Retry Desktop Plugin Restore'),
+                    label: Text(L10n.translate(context, 'Retry Desktop Plugin Restore')),
                   ),
                 ),
               ],
             ],
-          ),
+          )),
         );
       },
     );
@@ -64910,13 +65284,27 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
     _AutomationTargetMeta? resolveRemappedTarget(String originalTargetId) {
       if (originalTargetId == 'volume') return discovered['volume'];
-      final existing = discovered[originalTargetId];
-      if (existing != null) return existing;
-
       final previousMeta =
           previousTargets[originalTargetId] ??
           _fallbackAutomationTargetMeta(originalTargetId);
       final parsed = _parseAutomationTargetId(originalTargetId);
+      final savedEffects = parsed.scope == 'master'
+          ? _masterEffectSnapshot.effects
+          : _rowEffectSnapshotsByRowId[_rowIdAt(row)]?.effects ??
+                const <EffectSnapshot>[];
+      final savedIndex = previousMeta.effectIndex >= 0
+          ? previousMeta.effectIndex
+          : parsed.legacyEffectIndex;
+      bool savedEffectUnavailable() =>
+          savedIndex >= 0 &&
+          savedIndex < savedEffects.length &&
+          _effectUnavailable(savedEffects[savedIndex]);
+      // A skipped FX slot must not donate its automation to the next effect.
+      if (parsed.legacyEffectIndex >= 0 && savedEffectUnavailable()) {
+        return null;
+      }
+      final existing = discovered[originalTargetId];
+      if (existing != null) return existing;
 
       // Hosted instrument parameters are not part of the row FX parameter
       // discovery pass. Their target id deliberately contains the persisted
@@ -64934,6 +65322,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               candidate.engineClipId >= 0,
           orElse: () => null,
         );
+        if (clip != null &&
+            _clipUsesExternalPluginInstrument(clip) &&
+            _pluginUnavailable(clip.instrumentId)) {
+          return null;
+        }
         if (clip != null && paramId.isNotEmpty) {
           return previousMeta.copyWith(
             targetId: originalTargetId,
@@ -64958,9 +65351,17 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         if (byEffectKey != null) return byEffectKey;
       }
 
+      if (savedEffectUnavailable()) return null;
+      int nativeIndexForSavedSlot(int index) =>
+          index >= 0 && index < savedEffects.length
+          ? savedEffects
+                .take(index)
+                .where((effect) => !_effectUnavailable(effect))
+                .length
+          : index;
       if (parsed.legacyEffectIndex >= 0) {
         final byLegacy =
-            discoveredByLegacyIndexAndParam['${parsed.scope}\u0000${parsed.legacyEffectIndex}\u0000$normalizedParamId'];
+            discoveredByLegacyIndexAndParam['${parsed.scope}\u0000${nativeIndexForSavedSlot(savedIndex)}\u0000$normalizedParamId'];
         if (byLegacy != null) return byLegacy;
       }
 
@@ -64968,7 +65369,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       // Fall back to lane metadata (effectIndex + paramId) captured at save.
       if (previousMeta.effectIndex >= 0) {
         final bySavedLaneEffectIndex =
-            discoveredByLegacyIndexAndParam['${parsed.scope}\u0000${previousMeta.effectIndex}\u0000$normalizedParamId'];
+            discoveredByLegacyIndexAndParam['${parsed.scope}\u0000${nativeIndexForSavedSlot(previousMeta.effectIndex)}\u0000$normalizedParamId'];
         if (bySavedLaneEffectIndex != null) return bySavedLaneEffectIndex;
       }
 
@@ -65020,8 +65421,21 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       final resolvedTarget = resolveRemappedTarget(originalTargetId);
       final resolvedTargetId = resolvedTarget?.targetId ?? originalTargetId;
       final targetMeta =
-          resolvedTarget ?? orphanMetaForTarget(originalTargetId);
+          resolvedTarget?.copyWith(
+            savedTargetId:
+                previousTargets[originalTargetId]?.savedTargetId ??
+                originalTargetId,
+          ) ??
+          previousTargets[originalTargetId]?.copyWith(
+            isOrphan: true,
+            uiVisible: false,
+          ) ??
+          orphanMetaForTarget(originalTargetId);
       discovered[resolvedTargetId] = targetMeta;
+      if (_rowSelectedAutomationTarget[row] == originalTargetId &&
+          resolvedTarget != null) {
+        _rowSelectedAutomationTarget[row] = resolvedTargetId;
+      }
 
       final safePoints = _sanitizeAutomationPointsForTarget(
         row,
@@ -65761,7 +66175,27 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       if (safePoints.isEmpty) return;
       final target =
           targets[targetId] ?? _fallbackAutomationTargetMeta(targetId);
-      lanes.add(target.toLaneSnapshot(safePoints));
+      final parsed = _parseAutomationTargetId(targetId);
+      var savedTarget = target;
+      if (!target.isOrphan &&
+          target.effectIndex >= 0 &&
+          parsed.isEffectParameter &&
+          parsed.scope != 'instrument') {
+        final effects = parsed.isMaster
+            ? _masterEffectSnapshot.effects
+            : _rowEffectSnapshotsByRowId[_rowIdAt(row)]?.effects ??
+                  const <EffectSnapshot>[];
+        final availableSlots = [
+          for (var i = 0; i < effects.length; i++)
+            if (!_effectUnavailable(effects[i])) i,
+        ];
+        if (target.effectIndex < availableSlots.length) {
+          savedTarget = target.copyWith(
+            effectIndex: availableSlots[target.effectIndex],
+          );
+        }
+      }
+      lanes.add(savedTarget.toLaneSnapshot(safePoints));
       addedTargetIds.add(targetId);
     });
 
@@ -65965,7 +66399,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   Future<_CopiedRowEffectsEntry> _captureCopiedRowEffectsEntry(int row) async {
     return _CopiedRowEffectsEntry(
-      effects: await captureRowSnapshot(row, rowId: _rowIdAt(row)),
+      effects: await _captureSavedRowEffects(row),
       automationLanes: _pluginAutomationLanesForRowSave(row),
       automationClips: _pluginAutomationClipsForRowSave(row),
       selectedAutomationTargetId: _selectedAutomationTargetIdForRow(row),
@@ -65979,7 +66413,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if (!_allowProjectMutation()) return;
     if (row < 0 || row >= _rowCount) return;
 
-    await _restoreRowSnapshot(
+    await _restoreSavedRowEffects(
       RowEffectsSnapshot(row, entry.effects.effects, rowId: _rowIdAt(row)),
     );
 
@@ -66035,6 +66469,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               fx.bypassed,
               Map<String, dynamic>.from(fx.params),
               displayName: fx.displayName,
+              pluginOrigin: fx.pluginOrigin,
               stateBase64: fx.stateBase64,
             ),
           )
@@ -66091,6 +66526,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                 fx.bypassed,
                 Map<String, dynamic>.from(fx.params),
                 displayName: fx.displayName,
+                pluginOrigin: fx.pluginOrigin,
                 stateBase64: fx.stateBase64,
               ),
             )
@@ -66177,7 +66613,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _copyMasterEffects() async {
-    final snapshot = await captureMasterSnapshot();
+    final snapshot = await _captureSavedMasterEffects();
     final clipboard = _EffectsClipboardEntry(
       effects: snapshot.effects
           .map(
@@ -66186,6 +66622,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               fx.bypassed,
               Map<String, dynamic>.from(fx.params),
               displayName: fx.displayName,
+              pluginOrigin: fx.pluginOrigin,
               stateBase64: fx.stateBase64,
             ),
           )
@@ -66208,7 +66645,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       _showSmallNotice('Copy effects first.');
       return;
     }
-    final before = await captureMasterSnapshot();
+    final before = await _captureSavedMasterEffects();
     final after = MasterEffectsSnapshot(
       clipboard.effects
           .map(
@@ -66217,6 +66654,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               fx.bypassed,
               Map<String, dynamic>.from(fx.params),
               displayName: fx.displayName,
+              pluginOrigin: fx.pluginOrigin,
               stateBase64: fx.stateBase64,
             ),
           )
@@ -66228,7 +66666,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         before: before,
         after: after,
         applySnapshot: (snap) async {
-          await _restoreMasterSnapshot(snap);
+          await _restoreSavedMasterEffects(snap);
         },
         onChange: onChange,
       ),
@@ -66241,7 +66679,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   Future<void> _clearMasterEffects(VoidCallback onChange) async {
     if (!_allowProjectMutation()) return;
-    final before = await captureMasterSnapshot();
+    final before = await _captureSavedMasterEffects();
     if (before.effects.isEmpty) {
       _showSmallNotice('Master has no effects to clear.');
       return;
@@ -66252,7 +66690,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         before: before,
         after: MasterEffectsSnapshot(const <EffectSnapshot>[]),
         applySnapshot: (snap) async {
-          await _restoreMasterSnapshot(snap);
+          await _restoreSavedMasterEffects(snap);
         },
         onChange: onChange,
       ),
@@ -88858,6 +89296,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   Future<bool> _ensureLiveMidiClipReadyForPreview(AudioTrack clip) async {
     if (!_liveMidiEventPlaybackSupported || !clip.isMidi) return false;
     if (clip.engineClipId < 0) return false;
+    if (_clipUsesExternalPluginInstrument(clip) && _pluginUnavailable(clip.instrumentId)) return false;
 
     final pending = _midiClipEngineRefreshChains[clip.engineClipId];
     if (pending != null) {
@@ -89710,7 +90149,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             ? _rowSelectedAutomationTarget[row]
             : 'volume',
       ),
-      rowEffects: await captureRowSnapshot(row, rowId: rowId),
+      rowEffects: RowEffectsSnapshot(row, retainUnavailableEffects(
+        _rowEffectSnapshotsByRowId[rowId]?.effects ?? const [],
+        (await captureRowSnapshot(row, rowId: rowId)).effects,
+        isUnavailable: _effectUnavailable), rowId: rowId),
       clips: deletedClips,
       originalClipIndexes: originalClipIndexes,
       closesMidiEditor: containsActiveMidiClip,
@@ -89944,7 +90386,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
     await _restoreDeletedRowClips(restoredRowIndex, snapshot.clips);
     _restoreClipOrderIndexes(snapshot.originalClipIndexes);
-    await _restoreRowSnapshot(
+    _rowEffectSnapshotsByRowId[restoredRowId] = snapshot.rowEffects;
+    await _restoreSavedRowEffects(
       RowEffectsSnapshot(
         restoredRowIndex,
         snapshot.rowEffects.effects,
@@ -90132,7 +90575,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
     await _restoreDeletedRowClipPayloads(restoredRowIndex, clipPayloads);
     _restoreClipOrderIndexes(originalClipIndexes);
-    await _restoreRowSnapshot(
+    await _restoreSavedRowEffects(
       RowEffectsSnapshot(
         restoredRowIndex,
         rowEffects.effects,
@@ -91037,7 +91480,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     );
 
     await _duplicateRowClips(insertIndex, snapshot.clips);
-    await _restoreRowSnapshot(
+    await _restoreSavedRowEffects(
       RowEffectsSnapshot(
         insertIndex,
         snapshot.rowEffects.effects,
@@ -91823,6 +92266,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                           // ============================
                                           // NEW: Row FX callbacks
                                           // ============================
+                                          getRowProjectEffectSlots: _rowProjectEffectSlots,
+                                          reorderRowProjectEffectSlots: _reorderRowProjectEffectSlots,
+                                          removeUnavailableRowEffect: _removeUnavailableRowEffect,
                                           getRowEffects: (row) =>
                                               JuceAudioEngine.getTrackEffectsForRow(
                                                 row,
@@ -91890,17 +92336,19 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                                   );
                                                   return;
                                                 }
-                                                await _undoManager.execute(
-                                                  RemoveEffectAction(
-                                                    row: row,
-                                                    effectIndex: effectIndex,
-                                                    pathOrName: name,
-                                                    onChange: () {
-                                                      _refreshAudioEditorView();
-                                                      _refreshRowFx(row);
-                                                    },
-                                                  ),
-                                                );
+                                                if (!(await _removeRowEffectWithUnavailableSlots(row, effectIndex))) {
+                                                  await _undoManager.execute(
+                                                    RemoveEffectAction(
+                                                      row: row,
+                                                      effectIndex: effectIndex,
+                                                      pathOrName: name,
+                                                      onChange: () {
+                                                        _refreshAudioEditorView();
+                                                        _refreshRowFx(row);
+                                                      },
+                                                    ),
+                                                  );
+                                                }
                                                 _syncTabletRowFxSelectionAfterRemove(
                                                   row,
                                                   effectIndex,
@@ -92049,7 +92497,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                           onPresetCommit: (before, after) async {
                                             await _undoManager.execute(
                                               TrackPresetChangeAction(
-                                                before: before,
+                                                before: _retainSavedRowEffects(before),
+                                                applySnapshot: _restoreSavedRowEffects,
                                                 after: after,
                                                 onChange: () {
                                                   _refreshAudioEditorView();
@@ -101014,6 +101463,9 @@ Future<RowEffectsSnapshot> captureRowSnapshot(
   if (effectIds.length != effects.length) {
     effectIds = List<String>.from(effects);
   }
+  final instanceIds = await JuceAudioEngine.getTrackEffectInstanceIdsForRow(
+    row, forceIndividualRow: forceIndividualRow,
+  );
   final snapshots = <EffectSnapshot>[];
 
   final count = effects.length;
@@ -101040,12 +101492,28 @@ Future<RowEffectsSnapshot> captureRowSnapshot(
         isBypassed,
         _effectSnapshotParamValues(effectName, params),
         displayName: effectName,
+        runtimeInstanceId: i < instanceIds.length ? instanceIds[i] : '',
         stateBase64: _effectSnapshotState(effectName, stateBase64),
       ),
     );
   }
 
   return RowEffectsSnapshot(row, snapshots, rowId: rowId);
+}
+
+void _bindRestoredEffectInstances(
+  List<EffectSnapshot> effects,
+  List<String> identities,
+  Set<int> omitted,
+) {
+  var nativeIndex = 0;
+  for (var i = 0; i < effects.length; i++) {
+    effects[i].runtimeInstanceId =
+        omitted.contains(i) || nativeIndex >= identities.length
+        ? ''
+        : identities[nativeIndex];
+    if (!omitted.contains(i)) nativeIndex++;
+  }
 }
 
 class _EffectRestoreFailure {
@@ -101176,6 +101644,7 @@ Future<void> _waitForMasterEffectParameters(
 Future<_EffectRestoreResult> _restoreRowSnapshot(
   RowEffectsSnapshot snap, {
   NativeOperationLogger? logger,
+  bool Function(EffectSnapshot)? isUnavailable,
 }) async {
   final failures = <_EffectRestoreFailure>[];
   await JuceAudioEngine.beginGraphMutationBatch();
@@ -101198,6 +101667,17 @@ Future<_EffectRestoreResult> _restoreRowSnapshot(
       snapshotIndex++
     ) {
       final fx = snap.effects[snapshotIndex];
+      if (isUnavailable?.call(fx) == true) {
+        failures.add(
+          _EffectRestoreFailure(
+            effectId: fx.effectId,
+            displayName: _effectSnapshotName(fx),
+            reason: 'This plugin is unavailable on this device. Its settings are kept; audio passes through without it.',
+            snapshotIndex: snapshotIndex,
+          ),
+        );
+        continue;
+      }
       if (await JuceAudioEngine.isPluginQuarantined(fx.effectId)) {
         failures.add(
           _EffectRestoreFailure(
@@ -101262,34 +101742,24 @@ Future<_EffectRestoreResult> _restoreRowSnapshot(
             ) ??
             false;
       }
+      if (expectsState && !stateApplied) {
+        await JuceAudioEngine.removeTrackEffect(snap.row, insertedIndex);
+        insertedCount -= 1;
+        failures.add(_EffectRestoreFailure(
+          effectId: fx.effectId,
+          displayName: _effectSnapshotName(fx),
+          reason: 'This plugin is unavailable on this device. Its settings are kept; audio passes through without it.',
+          snapshotIndex: snapshotIndex,
+          partiallyRestored: false,
+        ));
+        continue;
+      }
       final fallbackParams = _restorableEffectSnapshotParams(fx);
       if (!stateApplied && fallbackParams.isNotEmpty) {
-        await _waitForTrackEffectParameters(
-          snap.row,
-          insertedIndex,
-          fallbackParams,
-        );
+        await _waitForTrackEffectParameters(snap.row, insertedIndex, fallbackParams);
         for (final e in fallbackParams.entries) {
-          await JuceAudioEngine.setTrackEffect(
-            snap.row,
-            insertedIndex,
-            e.key,
-            e.value,
-          );
+          await JuceAudioEngine.setTrackEffect(snap.row, insertedIndex, e.key, e.value);
         }
-      }
-      if (expectsState && !stateApplied) {
-        failures.add(
-          _EffectRestoreFailure(
-            effectId: fx.effectId,
-            displayName: fx.displayName.trim().isEmpty
-                ? fx.effectId
-                : fx.displayName.trim(),
-            reason: 'The plugin loaded, but Mixroom could only restore exposed parameters instead of the full saved plugin chunk.',
-            snapshotIndex: snapshotIndex,
-            partiallyRestored: true,
-          ),
-        );
       }
       if (fx.bypassed) {
         await JuceAudioEngine.bypassRowEffect(snap.row, insertedIndex, true);
@@ -101298,6 +101768,11 @@ Future<_EffectRestoreResult> _restoreRowSnapshot(
   } finally {
     await JuceAudioEngine.endGraphMutationBatch();
   }
+  final instanceIds = await JuceAudioEngine.getTrackEffectInstanceIdsForRow(snap.row);
+  _bindRestoredEffectInstances(snap.effects, instanceIds, {
+    for (final failure in failures)
+      if (!failure.partiallyRestored) failure.snapshotIndex,
+  });
   return _EffectRestoreResult(failures);
 }
 
@@ -101307,6 +101782,7 @@ Future<MasterEffectsSnapshot> captureMasterSnapshot() async {
   if (effectIds.length != effects.length) {
     effectIds = List<String>.from(effects);
   }
+  final instanceIds = await JuceAudioEngine.getMasterEffectInstanceIds();
   final snapshots = <EffectSnapshot>[];
 
   final count = effects.length;
@@ -101321,6 +101797,7 @@ Future<MasterEffectsSnapshot> captureMasterSnapshot() async {
         isBypassed,
         _effectSnapshotParamValues(effectName, params),
         displayName: effectName,
+        runtimeInstanceId: i < instanceIds.length ? instanceIds[i] : '',
         stateBase64: _effectSnapshotState(effectName, stateBase64),
       ),
     );
@@ -101332,6 +101809,7 @@ Future<MasterEffectsSnapshot> captureMasterSnapshot() async {
 Future<_EffectRestoreResult> _restoreMasterSnapshot(
   MasterEffectsSnapshot snap, {
   NativeOperationLogger? logger,
+  bool Function(EffectSnapshot)? isUnavailable,
 }) async {
   final failures = <_EffectRestoreFailure>[];
   await JuceAudioEngine.beginGraphMutationBatch();
@@ -101351,6 +101829,17 @@ Future<_EffectRestoreResult> _restoreMasterSnapshot(
       snapshotIndex++
     ) {
       final fx = snap.effects[snapshotIndex];
+      if (isUnavailable?.call(fx) == true) {
+        failures.add(
+          _EffectRestoreFailure(
+            effectId: fx.effectId,
+            displayName: _effectSnapshotName(fx),
+            reason: 'This plugin is unavailable on this device. Its settings are kept; audio passes through without it.',
+            snapshotIndex: snapshotIndex,
+          ),
+        );
+        continue;
+      }
       if (await JuceAudioEngine.isPluginQuarantined(fx.effectId)) {
         failures.add(
           _EffectRestoreFailure(
@@ -101414,25 +101903,24 @@ Future<_EffectRestoreResult> _restoreMasterSnapshot(
             ) ??
             false;
       }
+      if (expectsState && !stateApplied) {
+        await JuceAudioEngine.removeMasterEffect(insertedIndex);
+        insertedCount -= 1;
+        failures.add(_EffectRestoreFailure(
+          effectId: fx.effectId,
+          displayName: _effectSnapshotName(fx),
+          reason: 'This plugin is unavailable on this device. Its settings are kept; audio passes through without it.',
+          snapshotIndex: snapshotIndex,
+          partiallyRestored: false,
+        ));
+        continue;
+      }
       final fallbackParams = _restorableEffectSnapshotParams(fx);
       if (!stateApplied && fallbackParams.isNotEmpty) {
         await _waitForMasterEffectParameters(insertedIndex, fallbackParams);
         for (final e in fallbackParams.entries) {
           await JuceAudioEngine.setMasterEffect(insertedIndex, e.key, e.value);
         }
-      }
-      if (expectsState && !stateApplied) {
-        failures.add(
-          _EffectRestoreFailure(
-            effectId: fx.effectId,
-            displayName: fx.displayName.trim().isEmpty
-                ? fx.effectId
-                : fx.displayName.trim(),
-            reason: 'The plugin loaded, but Mixroom could only restore exposed parameters instead of the full saved plugin chunk.',
-            snapshotIndex: snapshotIndex,
-            partiallyRestored: true,
-          ),
-        );
       }
       if (fx.bypassed) {
         await JuceAudioEngine.bypassMasterEffect(insertedIndex, true);
@@ -101441,39 +101929,54 @@ Future<_EffectRestoreResult> _restoreMasterSnapshot(
   } finally {
     await JuceAudioEngine.endGraphMutationBatch();
   }
+  final instanceIds = await JuceAudioEngine.getMasterEffectInstanceIds();
+  _bindRestoredEffectInstances(snap.effects, instanceIds, {
+    for (final failure in failures)
+      if (!failure.partiallyRestored) failure.snapshotIndex,
+  });
   return _EffectRestoreResult(failures);
 }
 
 class TrackPresetChangeAction extends EditorUndoAction {
   final RowEffectsSnapshot before;
   final RowEffectsSnapshot after;
+  final Future<void> Function(RowEffectsSnapshot) applySnapshot;
   final VoidCallback onChange;
+  final String descriptionText;
+  // Session edits retain live processors; persisted undo uses the full snapshots.
+  final EditorUndoAction? nativeEdit;
 
   TrackPresetChangeAction({
+    this.descriptionText = 'Load track preset',
+    this.nativeEdit,
     required this.before,
     required this.after,
     required this.onChange,
+    this.applySnapshot = _restoreRowSnapshot,
   });
 
   @override
-  String get description => 'Load track preset';
+  String get description => descriptionText;
 
   @override
   Map<String, dynamic> toPersistedUndoCommand() => <String, dynamic>{
     'type': 'trackPreset',
+    'description': descriptionText,
     'before': before.toJson(),
     'after': after.toJson(),
   };
 
   @override
   Future<void> redo() async {
-    await _restoreRowSnapshot(after);
+    await nativeEdit?.redo();
+    await applySnapshot(after);
     onChange();
   }
 
   @override
   Future<void> undo() async {
-    await _restoreRowSnapshot(before);
+    await nativeEdit?.undo();
+    await applySnapshot(before);
     onChange();
   }
 }
@@ -101481,33 +101984,43 @@ class TrackPresetChangeAction extends EditorUndoAction {
 class MasterPresetChangeAction extends EditorUndoAction {
   final MasterEffectsSnapshot before;
   final MasterEffectsSnapshot after;
+  final Future<void> Function(MasterEffectsSnapshot) applySnapshot;
   final VoidCallback onChange;
+  final String descriptionText;
+  // Session edits retain live processors; persisted undo uses the full snapshots.
+  final EditorUndoAction? nativeEdit;
 
   MasterPresetChangeAction({
+    this.descriptionText = 'Load master preset',
+    this.nativeEdit,
     required this.before,
     required this.after,
     required this.onChange,
+    this.applySnapshot = _restoreMasterSnapshot,
   });
 
   @override
-  String get description => 'Load master preset';
+  String get description => descriptionText;
 
   @override
   Map<String, dynamic> toPersistedUndoCommand() => <String, dynamic>{
     'type': 'masterPreset',
+    'description': descriptionText,
     'before': before.toJson(),
     'after': after.toJson(),
   };
 
   @override
   Future<void> redo() async {
-    await _restoreMasterSnapshot(after);
+    await nativeEdit?.redo();
+    await applySnapshot(after);
     onChange();
   }
 
   @override
   Future<void> undo() async {
-    await _restoreMasterSnapshot(before);
+    await nativeEdit?.undo();
+    await applySnapshot(before);
     onChange();
   }
 }

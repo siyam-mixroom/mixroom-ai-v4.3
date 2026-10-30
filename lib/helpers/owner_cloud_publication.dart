@@ -492,7 +492,7 @@ class OwnerCloudPublication {
           root,
           onlyIfChanged: onlyIfChanged,
           onSaving: beginSaving,
-          requireCompatibility: requireCompatibility || isEditor,
+          requireCompatibility: requireCompatibility,
           editor: editor,
           workspaceProject: workspaceProject,
           creation: createOriginal,
@@ -625,7 +625,7 @@ class OwnerCloudPublication {
             'The saved upload bundle is unavailable or changed. Local work is kept.',
           );
         }
-        if (requireCompatibility || isEditor) {
+        if (requireCompatibility) {
           // A retry keeps immutable upload bytes. A source-only intent from
           // an older save must not bypass the portable-sharing requirement.
           // Completed receipts above still recover without another upload.
@@ -986,10 +986,21 @@ class OwnerCloudPublication {
           auth: auth, sessionGeneration: op.generation, directory: directory,
           localProjectId: record['local_project_id'], publication: accepted.project!,
           service: commentsService));
+      var pluginPlaybackLimitations = false;
+      try {
+        final current = await ProjectManager.readProjectJson(directory);
+        pluginPlaybackLimitations =
+            ProjectCompatibilityService.inspect(current).needsPluginAudio &&
+            !await ProjectCompatibilityService.isCurrent(directory);
+      } catch (_) {
+        op.check();
+        pluginPlaybackLimitations = true;
+      }
       return OwnerPublicationResult(
         accepted,
         hasLocalChanges: changed,
         metadataRecovered: true,
+        hasPluginPlaybackLimitations: pluginPlaybackLimitations,
       );
     } on CloudSharingException catch (error) {
       if (editor != null &&

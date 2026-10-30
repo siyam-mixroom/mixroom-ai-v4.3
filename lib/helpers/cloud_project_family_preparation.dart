@@ -147,9 +147,7 @@ class CloudProjectFamilyPreparation {
       } else {
         final result = await OwnerCloudPublication(service).publish(auth: auth, directory: original,
             cloudProjectId: cloudProjectId, operation: operation, workspaceProject: workspaceProject, createOriginal: intent['create_original'],
-            // Explicit sharing must be playable without the source plugins.
-            // Ordinary personal source synchronization keeps its own policy.
-            requireCompatibility: true,
+            // Share canonical source; prepared audio is optional.
             flush: () async {
               await flush?.call();
               operation.check();
@@ -199,7 +197,6 @@ class CloudProjectFamilyPreparation {
               'can_manage_access': true, 'can_write': true, 'status': 'active',
               'document_revision': raw['base'],
             }),
-            requireCompatibility: true,
             flush: () async {
               await prepareAudio?.call(directory, operation, (value) => onProgress?.call(value));
               operation.check();
