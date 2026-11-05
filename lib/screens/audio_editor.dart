@@ -223,6 +223,7 @@ import 'package:mixroom/helpers/project_undo_history_store.dart';
 import 'package:mixroom/helpers/project_version_preferences.dart';
 import 'package:mixroom/helpers/project_version_store.dart';
 import 'package:mixroom/helpers/sample_browser_roots.dart';
+import 'package:mixroom/helpers/android_media_access_request.dart';
 import 'package:mixroom/ai/ai_library_scanner.dart';
 import 'package:mixroom/helpers/platform_capabilities.dart';
 import 'package:mixroom/helpers/subscription_limits.dart';
@@ -7937,6 +7938,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   bool _sampleDragActive = false;
   final ValueNotifier<bool> _sampleDragPassThrough = ValueNotifier<bool>(false);
   bool _filePickerInFlight = false;
+  final _androidMediaAccessRequest = AndroidMediaAccessRequest();
   bool _suppressSampleBrowserReopenAfterDrop = false;
   bool _reopenSampleBrowserAfterDrag = false;
   bool _reopenSampleBrowserExpanded = false;
@@ -37517,9 +37519,14 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     );
   }
 
-  Future<bool> _ensureAndroidMediaLibraryAccess({String? rationale}) async {
-    if (!Platform.isAndroid) return true;
+  Future<bool> _ensureAndroidMediaLibraryAccess({String? rationale}) {
+    if (!Platform.isAndroid) return Future.value(true);
+    return _androidMediaAccessRequest.run(
+      () => _requestAndroidMediaLibraryAccess(rationale: rationale),
+    );
+  }
 
+  Future<bool> _requestAndroidMediaLibraryAccess({String? rationale}) async {
     final audioStatus = await Permission.audio.request();
     if (audioStatus.isGranted || audioStatus.isLimited) {
       return true;
