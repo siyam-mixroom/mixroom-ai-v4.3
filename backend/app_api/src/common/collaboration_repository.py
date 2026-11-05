@@ -2084,6 +2084,32 @@ class CollaborationRepository:
 
         cloud_projects: list[Dict[str, Any]] = []
         seen_project_ids: set[str] = set()
+        # These records belong to this snapshot only. Reloading the organization
+        # (including its seat summary) for every legacy project made a class
+        # library slower than the client's local-open deadline.
+        organizations_by_id = {item["organization_id"]: item for item in organizations}
+        memberships_by_org = {}
+        for membership in active_memberships:
+            memberships_by_org.setdefault(_safe_str(membership.get("organization_id")), membership)
+        current_organizations = {}
+        current_memberships = {}
+        current_workspaces = {}
+
+        def workspace_records(workspace_id):
+            # Sharing policy still uses authoritative records, rather than GSI
+            # candidates. Reuse them only within this request, including denials.
+            if workspace_id not in current_workspaces:
+                current_workspaces[workspace_id] = self._get_cloud_project_record(
+                    self._entity_id("workspace", workspace_id))
+            workspace = current_workspaces[workspace_id]
+            organization_id = _safe_str(workspace.get("organization_id"))
+            if organization_id not in current_organizations:
+                current_organizations[organization_id] = self._get_cloud_project_record(
+                    self._entity_id("organization", organization_id)) if organization_id else {}
+                current_memberships[organization_id] = self._get_cloud_project_record(
+                    self._entity_id("membership", f"{organization_id}:{safe_user_id}")) if organization_id else {}
+            return {"workspace": workspace, "organization": current_organizations[organization_id],
+                    "membership": current_memberships[organization_id]}
         for project in self.list_owned_cloud_projects(safe_user_id):
             if _safe_str(project.get("workspace_id")):
                 continue
@@ -2134,7 +2160,8 @@ class CollaborationRepository:
                     group = self.get_cloud_project_group(project["group_id"])
                     grant = self.get_cloud_project_group_grant(project["group_id"], safe_user_id)
                     try:
-                        access = workspace_project_access(self, safe_user_id, project, group, grant)
+                        access = workspace_project_access(self, safe_user_id, project, group, grant,
+                            records=workspace_records(workspace["workspace_id"]))
                     except (ValueError, PermissionError, FileNotFoundError):
                         continue
                     if not access["can_read"] or group.get("status") not in {"preparing", "active"}:
@@ -2154,14 +2181,19 @@ class CollaborationRepository:
                 if include_workspace:
                     from .cloud_project_permissions import workspace_project_access
                     try:
-                        access = workspace_project_access(self, safe_user_id, project)
+                        access = workspace_project_access(self, safe_user_id, project,
+                            records=workspace_records(workspace["workspace_id"]))
                     except (ValueError, PermissionError, FileNotFoundError):
                         continue
                     if access["can_read"]:
                         cloud_projects.append({**project, "organization_id": access["organization"]["organization_id"], "owner_user_id": project["user_id"], "role": access["role"],
                             "can_write": access["can_write"], "can_manage_access": access["can_manage_access"], "workspace_can_write": access["can_write"]})
                 else:
-                    cloud_projects.append({**project, "can_write": self._safe_can_write_project(safe_user_id, project, workspace)})
+                    organization_id = _safe_str(project.get("organization_id") or workspace.get("organization_id"))
+                    cloud_projects.append({**project, "can_write": self._safe_can_write_project(
+                        safe_user_id, project, workspace,
+                        organization=organizations_by_id.get(organization_id),
+                        membership=memberships_by_org.get(organization_id, {}))})
 
         return {
             "generated_at": _utc_now_iso(),
@@ -2547,20 +2579,25 @@ class CollaborationRepository:
         user_id: str,
         project: Dict[str, Any],
         workspace: Dict[str, Any],
+        *,
+        organization=None,
+        membership=None,
     ) -> bool:
-        organization = self.get_organization(
-            _safe_str(project.get("organization_id") or workspace.get("organization_id"))
-        )
+        if organization is None:
+            organization = self.get_organization(
+                _safe_str(project.get("organization_id") or workspace.get("organization_id"))
+            )
         if not organization or not _org_allows_write(organization):
             return False
         if not _workspace_allows_write(workspace):
             return False
         if _safe_str(project.get("user_id")) == user_id and organization.get("plan_code") != "education":
             return True
-        membership = self._active_membership_for_org(
-            user_id,
-            _safe_str(project.get("organization_id") or workspace.get("organization_id")),
-        )
+        if membership is None:
+            membership = self._active_membership_for_org(
+                user_id,
+                _safe_str(project.get("organization_id") or workspace.get("organization_id")),
+            )
         return bool(membership and (
             _safe_str(project.get("user_id")) == user_id
             or _safe_str(membership.get("role")) in _WRITE_ACCESS_ROLES

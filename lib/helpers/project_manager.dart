@@ -644,13 +644,22 @@ class ProjectManager {
     // If you want json name to match folder name exactly (including #1), use folderName:
     final folderName = p.basename(finalDir.path);
 
-    final jsonFileNew = _projectJsonFile(finalDir);
-    final json =
-        jsonDecode(await jsonFileNew.readAsString()) as Map<String, dynamic>;
-    json["name"] = folderName; // guarantees match
-    requireWrite?.call();
-    await jsonFileNew.writeAsString(jsonEncode(json));
-
+    try {
+      final json = await readProjectJson(finalDir);
+      json["name"] = folderName;
+      await _writeProjectJson(finalDir, json, requireWrite: requireWrite);
+    } catch (_) {
+      if (finalDir.path != dir.path) {
+        try {
+          if (!await dir.exists()) await finalDir.rename(dir.path);
+        } on FileSystemException {
+          // Keep the moved folder and its recovery files if rollback fails.
+        }
+      }
+      notifyProjectLibraryChanged();
+      rethrow;
+    }
+    notifyProjectLibraryChanged();
     return finalDir;
   }
 
@@ -778,12 +787,16 @@ class ProjectManager {
     final useSynchronousTestIo = _rootDirectoryOverrideForTesting != null;
     final exists = useSynchronousTestIo ? f.existsSync() : await f.exists();
     if (!exists) {
-      throw Exception("project.json missing in ${dir.path}");
+      throw FileSystemException('project.json missing', f.path);
     }
     final contents = useSynchronousTestIo
         ? f.readAsStringSync()
         : await f.readAsString();
-    return jsonDecode(contents) as Map<String, dynamic>;
+    final decoded = jsonDecode(contents);
+    if (decoded is! Map<String, dynamic>) {
+      throw const FormatException('Project state must decode to a JSON object.');
+    }
+    return decoded;
   }
 
   static String assignFreshProjectId(Map<String, dynamic> json) {
@@ -918,37 +931,14 @@ class ProjectManager {
       } on FormatException { /* recovery may replace a damaged primary */ }
     }
     final temp = File('${f.path}.tmp');
-    if (_rootDirectoryOverrideForTesting != null) {
-      requireWrite?.call();
+    requireWrite?.call();
+    if (synchronousIo) {
       temp.writeAsStringSync(jsonEncode(json), flush: true);
-      try {
-        temp.renameSync(f.path);
-      } on FileSystemException {
-        if (f.existsSync()) {
-          f.deleteSync();
-        }
-        temp.renameSync(f.path);
-      }
-      return;
-    }
-    try {
-      requireWrite?.call();
+    } else {
       await temp.writeAsString(jsonEncode(json), flush: true);
-      requireWrite?.call();
-      try {
-        await temp.rename(f.path);
-      } on FileSystemException {
-        requireWrite?.call();
-        if (await f.exists()) {
-          requireWrite?.call();
-          await f.delete();
-        }
-        requireWrite?.call();
-        await temp.rename(f.path);
-      }
-    } finally {
-      if (await temp.exists()) await temp.delete();
     }
+    await ProjectFileOperations.replaceFile(temp, f,
+        requireWrite: requireWrite, synchronousIo: synchronousIo);
   }
 
   /// Caller validation and metadata merge run under the same project lock.
@@ -1961,14 +1951,7 @@ class ProjectBundleImport {
   }
 
   static Future<void> _renameOver(File source, File target) async {
-    try {
-      await source.rename(target.path);
-    } on FileSystemException {
-      if (await target.exists()) {
-        await target.delete();
-      }
-      await source.rename(target.path);
-    }
+    await ProjectFileOperations.replaceFile(source, target);
   }
 
   static Future<void> _extractValidatedArchive({

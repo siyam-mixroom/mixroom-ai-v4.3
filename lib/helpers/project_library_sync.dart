@@ -2,6 +2,7 @@ import 'package:mixroom/helpers/legacy_cloud_project_publication.dart';
 import 'package:mixroom/helpers/auth_service.dart';
 import 'package:mixroom/helpers/authenticated_cloud_download.dart';
 import 'package:mixroom/helpers/cloud_project_service.dart';
+import 'package:mixroom/helpers/cloud_open_resolver.dart';
 import 'package:mixroom/helpers/owner_cloud_publication.dart';
 import 'package:mixroom/helpers/project_manager.dart';
 import 'package:mixroom/helpers/cloud_project_operations.dart';
@@ -16,6 +17,8 @@ Future<void> syncLibraryProject({
   required CloudProjectService service,
   required ProjectMeta local,
   CloudProjectAccessItem? cloud,
+  // A null record from a failed listing must remain retryable.
+  bool cloudStatusAvailable = true,
   void Function()? beforePersonalCreation,
 }) async {
   final operation = CloudDownloadOperation(auth);
@@ -50,11 +53,12 @@ Future<void> syncLibraryProject({
     // A missing remote or a newer revision requires the existing open/resolve
     // flow. Never recreate or overwrite it in the background.
     if (cloudId != null) {
-      if ((cloudId != local.cloudProjectId || revision != local.cloudDocumentRevision) &&
-          (cloud?.projectId != cloudId || cloud?.documentRevision != revision)) {
-        // An earlier queued save may have established or advanced this link.
-        // Resolve its current destination instead of recreating it in Personal.
-        final snapshot = await service.listProjects(auth: auth);
+      if ((!cloudStatusAvailable && cloud == null) ||
+          (cloudId != local.cloudProjectId || revision != local.cloudDocumentRevision) &&
+              (cloud?.projectId != cloudId || cloud?.documentRevision != revision)) {
+        // A failed listing is unknown, not confirmation of a missing project.
+        // Also refresh links established or advanced by an earlier queued save.
+        final snapshot = await service.listProjects(auth: auth).timeout(kCloudOpenCheckTimeout);
         operation.check();
         cloud = null;
         for (final item in snapshot.cloudProjects) {

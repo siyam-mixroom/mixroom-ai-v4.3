@@ -18,6 +18,7 @@ import 'package:mixroom/helpers/cloud_project_service.dart';
 import 'package:mixroom/helpers/cloud_project_locations.dart';
 import 'package:mixroom/helpers/owner_cloud_publication.dart';
 import 'package:mixroom/helpers/project_account_mismatch.dart';
+import 'package:mixroom/helpers/local_project_source.dart';
 import 'package:mixroom/widgets/project_account_mismatch_dialog.dart';
 import 'package:mixroom/helpers/cloud_project_family_preparation.dart';
 import 'package:mixroom/helpers/project_recent_history.dart';
@@ -856,29 +857,68 @@ class ProjectsScreenState extends State<ProjectsScreen> {
     if (!_canPrepareDeviceOriginal(project)) return;
     final auth = context.read<AuthService>();
     final generation = auth.sessionGeneration, account = auth.signedInUser!.userId;
-    final source = await ProjectManager.readProjectJson(project.dir);
-    final mismatch = await projectAccountMismatch(
-      directory: project.dir, project: source, accountId: account,
-    );
-    if (!mounted || auth.sessionGeneration != generation || auth.signedInUser?.userId != account) return;
-    if (mismatch != null) {
-      await _offerAccountMismatchCopy(project);
-      return;
-    }
-    final cloudId = personalCloudProjectId(account, project.projectId);
+    bool current() => mounted && auth.sessionGeneration == generation && auth.signedInUser?.userId == account;
+    var local = project;
+    var cloudId = personalCloudProjectId(account, project.projectId);
+    CloudProjectAccessItem? linked;
+    var createOriginal = true;
     var published = false;
-    await showDialog<Object>(context: context, barrierDismissible: false,
+    final result = await showDialog<Object>(context: context, barrierDismissible: false,
       barrierColor: Colors.black.withValues(alpha: 0.62),
       builder: (_) => CloudProjectShareEntry(
-        auth: auth, isEnabled: () => mounted && _sharingEntryEnabled,
-        resolve: (_) async => null,
+        auth: auth, isEnabled: () => current() && _sharingEntryEnabled,
+        resolve: (operation) async {
+          try {
+            final resolved = await resolveLocalProjectSource(reference: project, operation: operation);
+            operation.check();
+            local = resolved.meta;
+            final source = resolved.project;
+            final mismatch = await projectAccountMismatch(
+              directory: local.dir, project: source, accountId: account);
+            operation.check();
+            if (mismatch != null) {
+              if (current()) Navigator.of(context).pop('account-mismatch');
+              return null;
+            }
+            cloudId = (source['cloudProjectId'] ?? source['cloud_project_id'] ?? '').toString();
+            createOriginal = cloudId.isEmpty;
+            linked = null;
+            if (createOriginal) {
+              cloudId = personalCloudProjectId(account, local.projectId);
+              return null;
+            }
+            // The first autosave may have linked this device copy while its
+            // original menu was open. Continue through the existing Owner flow.
+            final snapshot = await _cloudProjectService.listProjects(auth: auth);
+            operation.check();
+            linked = snapshot.cloudProjects.where((item) => item.projectId == cloudId).firstOrNull;
+            if (linked == null || !_canPrepareOwnerCloud(linked!)) {
+              throw const CloudDownloadException('ACCESS_DENIED',
+                'Cloud access could not be confirmed. Your work is saved on this device.');
+            }
+            if (!linked!.isGrouped) return null;
+            final pending = await CloudProjectFamilyPreparation.hasPending(local.dir, account, cloudId);
+            operation.check();
+            return pending ? null : linked;
+          } on CloudDownloadException catch (error) {
+            if (error.code == 'LOCAL_PROJECT_UNAVAILABLE' && current()) {
+              unawaited(_refresh(showBlockingLoader: false));
+            }
+            rethrow; // The Share surface owns the localized error and Retry.
+          }
+        },
         prepare: (onPrepared) => CloudProjectPreparationPanel(
           auth: auth, service: _cloudProjectService, projectId: cloudId,
-          directory: project.dir, title: project.name, createOriginal: true, startImmediately: true,
+          directory: local.dir, title: local.name, createOriginal: createOriginal, startImmediately: true,
+          workspaceProject: linked?.isWorkspaceProject == true && linked!.ownerUserId != account ? linked : null,
           onPrepared: (result) { published = true; onPrepared(result); }),
         share: _ownerSharePanel,
       ));
-    if (published && mounted && auth.sessionGeneration == generation && auth.signedInUser?.userId == account) {
+    if (!current()) return;
+    if (result == 'account-mismatch') await _offerAccountMismatchCopy(local);
+    if (result == 'latest' && linked != null) await _openCloudProject(linked!);
+    if (result == 'copy') await _saveOwnerConflictCopy(local);
+    if (published && current()) {
       ProjectManager.notifyProjectLibraryChanged();
       unawaited(_refresh(includeCloud: true));
     }
@@ -2990,12 +3030,9 @@ class ProjectsScreenState extends State<ProjectsScreen> {
       }
 
       try {
-        final renamedDir = (meta.cloudProjectId ?? '').isNotEmpty
-            ? await OwnerCloudPublication.renameOwnerProject(
+        final renamedDir = await OwnerCloudPublication.renameOwnerProject(
                 auth: context.read<AuthService>(), directory: meta.dir,
-                name: newName, projectId: meta.cloudProjectId!,
-                onNameConflict: confirmName)
-            : await ProjectManager.renameProject(meta.dir, newName,
+                name: newName, projectId: meta.cloudProjectId ?? '',
                 onNameConflict: confirmName);
         if (!projectIsFrozenMix(meta)) {
           await _renameLinkedFrozenMixIfFollowing(
@@ -6737,6 +6774,7 @@ class ProjectsScreenState extends State<ProjectsScreen> {
     try {
       await syncLibraryProject(auth: auth, service: _cloudProjectService,
           local: project, cloud: _cloudProjectForLocal(project),
+          cloudStatusAvailable: _cloudSnapshotLoaded && _cloudError == null,
           beforePersonalCreation: () {
             if (!mounted) return;
             personalCreation = true;

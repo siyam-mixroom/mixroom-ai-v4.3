@@ -134,20 +134,52 @@ class OwnerCloudPublication {
     void Function()? requireWrite,
     Future<bool> Function(String proposedName)? onNameConflict,
   }) async {
-    final operation = CloudDownloadOperation(auth);
-    final release = await CloudProjectOperations.acquire(operation.accountId, projectId);
-    final releaseBinding = await CloudProjectOperations.acquire(
-      'local-publication', p.normalize(directory.absolute.path));
+    final accountId = auth.signedInUser?.userId;
+    final generation = auth.sessionGeneration;
+    void check() {
+      if (auth.signedInUser?.userId != accountId || auth.sessionGeneration != generation) {
+        throw const CloudDownloadException('CANCELLED', 'Cloud opening was cancelled. Please try again.');
+      }
+    }
+    void Function()? release, releaseBinding, releaseLegacy;
     try {
-      operation.check();
-      if (await hasAnyIntent(projectId) || await hasCreationIntentFor(directory)) {
+      await ProjectFileOperations.waitForBackgroundSave(directory);
+      check();
+      // Same order as editor/Exit/library legacy publication. An unlinked
+      // first upload may establish its cloud identity while this rename waits.
+      releaseLegacy = await CloudProjectOperations.acquire(
+        'legacy-publication', p.normalize(directory.absolute.path));
+      check();
+      final source = await ProjectManager.readProjectJson(directory);
+      final cloudId = (source['cloudProjectId'] ?? source['cloud_project_id'] ?? '').toString();
+      final localId = (source['projectId'] ?? source['project_id'] ?? '').toString();
+      Object? ownerOf(Map<String, dynamic> document) =>
+          document['libraryAccountId'] ?? document['cloudAccountId'] ?? document['cloud_account_id'];
+      if (localId.isEmpty || projectId.isNotEmpty && projectId != cloudId ||
+          cloudId.isNotEmpty && (accountId == null || accountId.isEmpty) ||
+          (ProjectManager.accountLibraryEnabled || ownerOf(source) != null) && ownerOf(source) != accountId) {
+        throw const CloudSharingException('LOCAL_WORK_CHANGED',
+          'The local cloud association changed. Please reopen this project.');
+      }
+      release = await CloudProjectOperations.acquire((accountId ?? ''), cloudId.isEmpty ? localId : cloudId);
+      releaseBinding = await CloudProjectOperations.acquire(
+        'local-publication', p.normalize(directory.absolute.path));
+      check();
+      final latest = await ProjectManager.readProjectJson(directory);
+      if ((latest['projectId'] ?? latest['project_id']) != localId ||
+          (latest['cloudProjectId'] ?? latest['cloud_project_id'] ?? '') != cloudId ||
+          ownerOf(latest) != ownerOf(source)) {
+        throw const CloudSharingException('LOCAL_WORK_CHANGED',
+          'The local cloud association changed. Please reopen this project.');
+      }
+      if (cloudId.isNotEmpty && await hasAnyIntent(cloudId) || await hasCreationIntentFor(directory)) {
         throw const CloudSharingException('INTENT_RECOVERY_REQUIRED',
           'Finish or recover the cloud save before renaming this project. Your work is kept.');
       }
       return await ProjectManager.renameProject(directory, name, requireWrite: () {
-        operation.check(); requireWrite?.call();
+        check(); requireWrite?.call();
       }, onNameConflict: onNameConflict);
-    } finally { releaseBinding(); release(); operation.dispose(); }
+    } finally { releaseBinding?.call(); release?.call(); releaseLegacy?.call(); }
   }
 
   static Future<void> _recoverMovedBinding(Map<String, dynamic> intent,

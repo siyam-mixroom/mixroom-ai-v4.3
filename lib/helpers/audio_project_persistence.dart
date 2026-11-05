@@ -145,24 +145,8 @@ class JsonAudioProjectPersistence implements AudioProjectPersistence {
     );
 
     requireWrite?.call();
-    try {
-      await temp.writeAsString(encoded, flush: true);
-      requireWrite?.call();
-      // A failed temporary write must never remove the previous primary.
-      try {
-        await temp.rename(target.path);
-      } on FileSystemException {
-        requireWrite?.call();
-        if (await target.exists()) {
-          requireWrite?.call();
-          await target.delete();
-        }
-        requireWrite?.call();
-        await temp.rename(target.path);
-      }
-    } finally {
-      if (await temp.exists()) await temp.delete();
-    }
+    await temp.writeAsString(encoded, flush: true);
+    await ProjectFileOperations.replaceFile(temp, target, requireWrite: requireWrite);
     await _writeRecoverySnapshot(
       projectDir: projectDir,
       encodedProjectState: encoded,
@@ -192,6 +176,18 @@ class JsonAudioProjectPersistence implements AudioProjectPersistence {
     Directory projectDir,
   ) async {
     final snapshots = <AudioProjectRecoverySnapshot>[];
+    if (await projectDir.exists()) {
+      await for (final entry in projectDir.list(followLinks: false)) {
+        if (entry is File &&
+            p.basename(entry.path).startsWith('project.json.replace-backup-')) {
+          snapshots.add(AudioProjectRecoverySnapshot(
+            mode: AudioProjectSaveMode.checkpoint,
+            file: entry,
+            modifiedAt: (await entry.stat()).modified,
+          ));
+        }
+      }
+    }
     for (final mode in AudioProjectSaveMode.values) {
       final dir = _recoveryDir(projectDir, mode);
       if (!await dir.exists()) continue;
@@ -267,6 +263,7 @@ class AutosaveCoordinator {
   Timer? _timer;
   bool _dirty = false;
   bool _inFlight = false;
+  bool _suspended = false;
   Completer<void>? _activeSaveCompleter;
 
   AutosaveCoordinator({required this.performSave, this.onError, this.canSave});
@@ -289,10 +286,24 @@ class AutosaveCoordinator {
     if (canSave?.call() == false) return;
     _dirty = true;
     _timer?.cancel();
+    if (_suspended) return;
     _timer = Timer(debounce, () {
       _timer = null;
       unawaited(flush());
     });
+  }
+
+  /// A directory move must not start another save at the old path. Edits made
+  /// while suspended remain dirty and are saved at the new path on resume.
+  void suspend() {
+    _suspended = true;
+    _timer?.cancel();
+    _timer = null;
+  }
+
+  void resume() {
+    _suspended = false;
+    if (_dirty) schedule();
   }
 
   Future<void> flush() async {
@@ -300,6 +311,7 @@ class AutosaveCoordinator {
     _timer = null;
 
     while (true) {
+      if (_suspended) return;
       if (_inFlight) {
         final activeSaveCompleter = _activeSaveCompleter;
         if (activeSaveCompleter != null) {

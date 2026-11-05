@@ -10,6 +10,7 @@ import 'package:mixroom/helpers/cloud_sync_preferences.dart';
 import 'package:mixroom/helpers/shared_cloud_access_refresh.dart';
 import 'package:mixroom/helpers/cloud_publication_provenance.dart';
 import 'package:mixroom/helpers/cloud_project_operations.dart';
+import 'package:mixroom/helpers/cloud_open_resolver.dart';
 import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
@@ -6197,6 +6198,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   Timer? _cloudAutoSyncTimer;
   bool _cloudAutoSyncDirty = false;
   bool _cloudAutoSyncInFlight = false;
+  bool _projectRenameInFlight = false;
   bool _cloudAutoSyncConflict = false;
   int _cloudAutoSyncFailureCount = 0;
   DateTime? _cloudAutoSyncBackoffUntil;
@@ -19421,6 +19423,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   bool _canAttemptAutoCloudSync() {
+    if (_projectRenameInFlight) return false;
     if (_backgroundExitRequested) return false;
     if (!_cloudProjectsFeatureEnabled) return false;
     // The compatible projection is a local, plugin-free view of a canonical
@@ -19600,7 +19603,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
     final service = CloudProjectService();
     try {
-      final snapshot = await service.listProjects(auth: auth);
+      final snapshot = await service.listProjects(auth: auth).timeout(kCloudOpenCheckTimeout);
       CloudProjectAccessItem? remote;
       for (final project in snapshot.cloudProjects) {
         if (project.projectId == cloudProjectId) {
@@ -19672,10 +19675,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       }
       return true;
     } catch (error) {
-      // Preserve the existing upload error handling for network/list errors.
-      // This preflight only prevents known stale optimistic writes.
-      debugPrint('Cloud revision preflight skipped: $error');
-      return true;
+      // Let the caller retain dirty work and schedule a retry. An unavailable
+      // check cannot confirm the current revision or authorize an upload.
+      debugPrint('Cloud revision preflight deferred: $error');
+      rethrow;
     } finally {
       service.close();
     }
@@ -23741,7 +23744,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     String nextName, {
     bool showSuccessSnackBar = true,
   }) async {
-    if (!_allowProjectMutation()) return false;
+    if (!_allowProjectMutation() || _projectRenameInFlight) return false;
     final renamed = nextName.trim();
     if (renamed.isEmpty) return false;
 
@@ -23753,16 +23756,34 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       return true;
     }
 
+    final auth = context.read<AuthService>();
+    final account = auth.signedInUser?.userId;
+    final generation = auth.sessionGeneration;
+    void requireCurrentRename() {
+      if (!mounted || auth.sessionGeneration != generation || auth.signedInUser?.userId != account) {
+        throw const CloudDownloadException('CANCELLED', 'Cloud opening was cancelled. Please try again.');
+      }
+      _requireProjectSourceWrite();
+    }
+    _projectRenameInFlight = true;
     try {
+      await _projectAutosaveCoordinator.flush();
+      requireCurrentRename();
+      if (_projectAutosaveCoordinator.isDirty) {
+        throw StateError('The project could not be saved. Please try again.');
+      }
+      _projectAutosaveCoordinator.suspend();
+      if (_cloudAutoSyncInFlight && mounted) _showSmallNotice('Saving to cloud…');
       await _comments?.flushDrafts();
+      requireCurrentRename();
       if (_comments?.hasUnsavedDrafts == true) {
         throw StateError('Comments could not be saved. Your draft is kept. Try again.');
       }
       if (_isSharedEditor) {
         final access = _projectAccessPolicy.context!;
         await ProjectManager.renameManagedProject(_projectDir, renamed,
-            localProjectId: _projectId, revision: access.revision, requireWrite: _requireProjectSourceWrite);
-        _requireProjectSourceWrite();
+            localProjectId: _projectId, revision: access.revision, requireWrite: requireCurrentRename);
+        requireCurrentRename();
         if (!mounted) return false;
         _setStateAndRefreshProjectSettings(() {
           _projectName = renamed;
@@ -23773,16 +23794,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         return true;
       }
       final oldProjectDir = _projectDir;
-      final newDir = _cloudProjectId.isNotEmpty
-          ? await OwnerCloudPublication.renameOwnerProject(
-              auth: context.read<AuthService>(), directory: _projectDir,
+      final newDir = await OwnerCloudPublication.renameOwnerProject(
+              auth: auth, directory: _projectDir,
               name: renamed, projectId: _cloudProjectId,
-              requireWrite: _requireProjectSourceWrite,
-              onNameConflict: (name) async =>
-                    mounted && await confirmProjectNameConflict(context, name))
-          : await ProjectManager.renameProject(_projectDir, renamed, requireWrite: _requireProjectSourceWrite,
+              requireWrite: requireCurrentRename,
               onNameConflict: (name) async =>
                     mounted && await confirmProjectNameConflict(context, name));
+      requireCurrentRename();
       _setStateAndRefreshProjectSettings(() {
         _projectDir = newDir;
         _comments?.directory = newDir;
@@ -23805,6 +23823,14 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         );
       }
       return false;
+    } finally {
+      _projectRenameInFlight = false;
+      if (mounted) {
+        _projectAutosaveCoordinator.resume();
+        if (_cloudAutoSyncDirty && !_cloudAutoSyncInFlight && _canAttemptAutoCloudSync()) {
+          _scheduleCloudAutoSync(reason: 'rename-finished');
+        }
+      }
     }
 
     if (mounted && showSuccessSnackBar) {
@@ -24069,6 +24095,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _handleBackPressed() async {
+    if (_projectRenameInFlight) return;
     if (_commentAssistanceVisible) {
       setState(() { _commentAssistanceSource = null; });
       return;

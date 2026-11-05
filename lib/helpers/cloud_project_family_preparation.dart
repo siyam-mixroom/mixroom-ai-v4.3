@@ -50,8 +50,12 @@ class CloudProjectFamilyPreparation {
     void Function(String)? onActiveMember,
     CloudShareAudioPreparation? prepareAudio,
   }) async {
-    final release = await CloudProjectOperations.acquire('family:${operation.accountId}', cloudProjectId);
+    final releaseSource = await CloudProjectOperations.acquire(
+      'legacy-publication', p.normalize(original.absolute.path));
+    void Function()? release;
     try {
+      operation.check();
+      release = await CloudProjectOperations.acquire('family:${operation.accountId}', cloudProjectId);
       operation.check();
       final library = await ProjectManager.libraryDirectory();
       final root = Directory(p.join(library.path, '.cloud-publications',
@@ -79,6 +83,14 @@ class CloudProjectFamilyPreparation {
           throw const CloudSharingException('UNSUPPORTED_PROJECT', 'Open and save the family Original first.');
         }
         final source = await ProjectManager.readProjectJson(original);
+        final boundCloudId = (source['cloudProjectId'] ?? source['cloud_project_id'] ?? '').toString();
+        if (createOriginal && boundCloudId.isNotEmpty) {
+          if (boundCloudId != cloudProjectId) {
+            throw const CloudSharingException('LOCAL_WORK_CHANGED',
+              'The local cloud association changed. Please reopen this project.');
+          }
+          createOriginal = false;
+        }
         final owner = workspaceProject?.ownerUserId ?? operation.accountId;
         final workspace = (source['cloudWorkspaceId'] ?? '').toString();
         final organization = (source['cloudOrganizationId'] ?? '').toString();
@@ -230,7 +242,8 @@ class CloudProjectFamilyPreparation {
       return OwnerPublicationResult(originalReceipt, hasLocalChanges: dirty, metadataRecovered: true,
         hasPluginPlaybackLimitations: pluginPlaybackLimitations);
     } finally {
-      release();
+      release?.call();
+      releaseSource();
     }
   }
 

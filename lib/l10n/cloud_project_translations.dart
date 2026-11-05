@@ -1,6 +1,7 @@
 // Sharing presentation resources used by L10n. Do not translate user-entered names.
 const cloudProjectTranslations = <String, Map<String, String>>{
   "en": {
+    "This device copy is unavailable. Refresh your library and try again.": "This device copy is unavailable. Refresh your library and try again.",
     "Original opened with unavailable plugins disabled. Rendered audio is available for the full sound.": "Original opened with unavailable plugins disabled. Rendered audio is available for the full sound.",
     "Plugin audio": "Plugin audio",
     "This row was stemmed to audio because this device does not have: {plugins}.": "This row was stemmed to audio because this device does not have: {plugins}.",
@@ -871,6 +872,7 @@ const cloudProjectTranslations = <String, Map<String, String>>{
     "{value1} access granted.": "{value1} access granted.",
   },
   "ko": {
+    "This device copy is unavailable. Refresh your library and try again.": "이 기기의 프로젝트 사본을 사용할 수 없습니다. 라이브러리를 새로고침한 후 다시 시도하세요.",
     "Original opened with unavailable plugins disabled. Rendered audio is available for the full sound.": "사용할 수 없는 플러그인을 비활성화한 상태로 원본을 열었습니다. 전체 사운드를 들을 수 있는 렌더링된 오디오가 있습니다.",
     "Plugin audio": "플러그인 오디오",
     "This row was stemmed to audio because this device does not have: {plugins}.": "이 기기에 다음 플러그인이 없어 이 행을 오디오로 렌더링했습니다: {plugins}.",
@@ -1760,6 +1762,7 @@ const cloudProjectTranslations = <String, Map<String, String>>{
     "{value1} access granted.": "{value1} 권한이 부여되었습니다.",
   },
   "ja": {
+    "This device copy is unavailable. Refresh your library and try again.": "このデバイスのプロジェクトを利用できません。ライブラリを更新して、もう一度お試しください。",
     "Original opened with unavailable plugins disabled. Rendered audio is available for the full sound.": "利用できないプラグインを無効にしてオリジナルを開きました。完全なサウンドを聴けるレンダリング済みのオーディオがあります。",
     "Plugin audio": "プラグインのオーディオ",
     "This row was stemmed to audio because this device does not have: {plugins}.": "この端末に次のプラグインがないため、この行はオーディオにレンダリングされています：{plugins}。",
