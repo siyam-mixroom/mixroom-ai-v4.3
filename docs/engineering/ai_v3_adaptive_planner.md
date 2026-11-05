@@ -875,3 +875,10 @@ Every executable result requires a local preview/Apply confirmation. Apply reuse
 prepared bundle and normal verification/rollback/Undo; clarification and unsupported
 results stay private and cannot execute. No legacy fallback or normal chat mutation.
 [Evidence](evidence/pro11_suggestion_v3_20261017/README.md).
+
+## PRO-128 presentation observer
+
+The [desktop companion](pro128_daw_pet.md) observes the existing project-chat
+flow and visible completion messages. Adaptive planning, context/retrieval,
+provider boundaries, continuation and activation gates continue to follow this
+specification.

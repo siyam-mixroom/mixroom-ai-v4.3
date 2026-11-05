@@ -514,3 +514,10 @@ older binaries and physical phone/tablet acceptance remain required before relea
 ## Workspace sharing (PRO-214)
 
 PRO-214 updates the manifest whitelist on the existing Share download gateway; it adds no gateway or download path. Update that existing gateway and every workspace accounting writer and shared authorization consumer before enabling the updated client: collaboration, uploads, sharing/destinations, download authorization, comments and maintenance, plus other handlers packaging those common modules. Retain existing feature switches and parameter values. Do not roll back to accounting-unaware writers after workspace counters become ready. No deployment or live-data migration is part of this PR; released-client and live IAM/storage acceptance require separate rollout verification.
+
+## PRO-128 desktop companion build
+
+The [companion TTS bridge](pro128_daw_pet.md) is part of MainFlutterWindow.swift;
+validate it with a macOS build as well as Flutter tests. Existing signing,
+entitlement, dependency and release procedures still apply. Windows/Linux
+provide the visual companion; system voice reading is currently macOS-only.

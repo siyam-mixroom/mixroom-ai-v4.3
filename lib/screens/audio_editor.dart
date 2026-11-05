@@ -103,6 +103,8 @@ import 'package:mixroom/widgets/project_comment_assistance_view.dart';
 import 'package:mixroom/models/project_comment_clip_source.dart';
 import 'package:mixroom/models/project_comments.dart';
 import 'package:mixroom/widgets/project_comments_ui.dart';
+import 'package:mixroom/helpers/daw_pet_controller.dart';
+import 'package:mixroom/widgets/daw_pet_companion.dart';
 import 'package:mixroom/widgets/editor_control_density.dart';
 import 'package:mixroom/widgets/editor_popup_ui.dart';
 import 'package:mixroom/widgets/editor_add_menu_ui.dart';
@@ -7549,6 +7551,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   bool _desktopSpacebarStopReturnsToStart = false;
   bool _desktopFollowPlayhead = false;
   bool _desktopFollowPlayheadContinuous = false;
+  late final DawPetController _dawPet;
   bool _allowMultipleExpandedRows = true;
   bool _expandRowsOnTrackSelect = true;
   bool _closeRowsOnOutsideTap = true;
@@ -11384,6 +11387,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   @override
   void initState() {
     super.initState();
+    _dawPet = DawPetController(
+      speechAllowed: () =>
+          _editorAutoForeground && !_isRecording && !_isMidiClipRecording,
+    );
     try {
       _mismatchAuth = context.read<AuthService>();
       _mismatchSession = _mismatchAuth!.sessionGeneration;
@@ -16137,6 +16144,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   @override
   void dispose() {
+    _dawPet.dispose();
     _mismatchAuth?.removeListener(_accountSessionChanged);
     _transportStartVerificationTimer?.cancel();
     unawaited(_recordingReadiness.dispose().catchError((Object error) {
@@ -16443,6 +16451,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     }
     _editorAutoForeground = state == AppLifecycleState.resumed;
     if (wasForeground && !_editorAutoForeground) ++_chatSuspensionEpoch;
+    _dawPet.setSpeechSuppressed(!_editorAutoForeground);
     if (!_editorAutoForeground) {
       _quiesceEditorAutoPreparation();
       if ((Platform.isAndroid || Platform.isIOS) && _isEditorBackgroundState(state)) {
@@ -17698,6 +17707,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       _tempoStretchPreservePitchDefault =
           (json["tempoStretchPreservePitchDefault"] as bool?) ?? false;
       final uiSettings = (json["ui"] as Map?)?.cast<String, dynamic>();
+      _dawPet.restoreSettings(uiSettings?["aiCompanion"]);
       final savedProducerCaptureUi =
           (uiSettings?["showProducerCaptureUi"] as bool?) ?? false;
       _showProducerCaptureUi =
@@ -21602,6 +21612,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         "effects": _masterEffectSnapshot.toJson(),
       },
       "ui": {
+        "aiCompanion": _dawPet.settings,
         "showProducerCaptureUi": _showProducerCaptureUi,
         "desktopKeyboardMidiEnabled": _desktopKeyboardMidiEnabled,
         "desktopSpacebarStopReturnsToStart": _desktopSpacebarStopReturnsToStart,
@@ -28000,6 +28011,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         _timelineSelectedClipIndices = <int>[resolvedClipIndex];
         _timelinePrimarySelectedClipIndex = resolvedClipIndex;
         _recordingFilePath = null;
+        _dawPet.stopSpeaking();
         _isRecording = true;
         _isMidiClipRecording = true;
         _midiRecordingClipEngineId = resolvedClip.engineClipId;
@@ -29038,6 +29050,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         return true;
       }
       _activePreparedRecordingSession = session;
+      _dawPet.stopSpeaking();
       setState(() {
         _isRecording = true;
         _recordStartVisualPending = false;
@@ -29383,6 +29396,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       // 7) UI state (UNCHANGED)
       setState(() {
         _recordingFilePath = filePath;
+        _dawPet.stopSpeaking();
         _isRecording = true;
         _recordStartVisualPending = false;
         _isMidiClipRecording = false;
@@ -47500,6 +47514,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                                 _buildCrossfadeModeSelector(),
                                 const SizedBox(height: 9),
                                 _buildTimelineBehaviorSettings(),
+                                if (isDesktop) ...[
+                                  const SizedBox(height: 12),
+                                  _buildDawPetSettings(),
+                                ],
                                 const SizedBox(height: 9),
                               ],
                               if (show(ProjectSettingsSection.audio)) ...[
@@ -47757,6 +47775,96 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildDawPetSettings() => ListenableBuilder(
+    listenable: _dawPet,
+    builder: (context, _) => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _buildProjectSettingsToggleRow(
+          key: const Key('project_settings_ai_companion_switch'),
+          label: 'AI companion',
+          description: 'Show your axolotl companion in the editor.',
+          value: _dawPet.enabled,
+          onChanged: (value) {
+            if (!_allowProjectMutation()) return;
+            _refreshProjectSettingsAndEditor(() {
+              _dawPet.configure(
+                enabled: value,
+                readRepliesAloud: _dawPet.readRepliesAloud,
+              );
+            });
+            _scheduleProjectAutosave();
+          },
+        ),
+        if (_dawPet.enabled) ...[
+          const SizedBox(height: 9),
+          if (_dawPet.voiceSupported)
+            _buildProjectSettingsToggleRow(
+              key: const Key('project_settings_pet_voice_switch'),
+              label: 'Read replies aloud',
+              description: 'Uses the macOS system voice.',
+              value: _dawPet.readRepliesAloud,
+              onChanged: (value) {
+                if (!_allowProjectMutation()) return;
+                _refreshProjectSettingsAndEditor(() {
+                  _dawPet.configure(
+                    enabled: _dawPet.enabled,
+                    readRepliesAloud: value,
+                  );
+                });
+                _scheduleProjectAutosave();
+              },
+            )
+          else
+            Text(
+              L10n.translate(context, 'Voice reading is available on macOS.'),
+              style: const TextStyle(color: Colors.white70, fontSize: 12),
+            ),
+        ],
+      ],
+    ),
+  );
+
+  Widget _buildDawPetOverlay(double topInset) {
+    if (!PlatformCapabilities.current.isDesktop ||
+        _isViewOnly ||
+        _showDawOnboarding ||
+        _sampleBrowserVisible ||
+        _showPianoRoll ||
+        _showPitchLab ||
+        _showAddActionsPanel ||
+        _isLoadingNextScreen ||
+        _isLoadingAudio ||
+        _isSyncing) {
+      return const SizedBox.shrink();
+    }
+    return Positioned.fill(
+      child: IgnorePointer(
+        ignoring: _v3ExecutionInProgress,
+        child: DawPetOverlay(
+          controller: _dawPet,
+          obstacles: [
+            _chatHistoryPanelKey,
+            _projectSettingsDialogKey,
+            _tempoRollDownPanelKey,
+            _masterRackKey,
+          ],
+          insets: EdgeInsets.fromLTRB(
+            12,
+            topInset + 12,
+            12,
+            _kChatBarStackHeight + 12,
+          ),
+          onOpenChat: () {
+            if (!_chatExpanded) {
+              _handleBottomChatBarTap(trackUiClick: false);
+            }
+          },
+        ),
       ),
     );
   }
@@ -74537,6 +74645,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     AiChatRequestFailure failure,
     String prompt,
   ) {
+    _dawPet.fail(_activeChatFlowId);
     _insertSystemChatText(
       '${L10n.translate(context, failure.title)}\n${L10n.translate(context, failure.message)}',
       metadata: <String, dynamic>{
@@ -74550,8 +74659,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     );
     _handleBottomChatBarTap(trackUiClick: false);
   }
-  int _beginChatFlow() {
+  int _beginChatFlow({String prompt = ''}) {
     final flowId = ++_chatFlowSequence;
+    _dawPet.begin(flowId, prompt);
     _chatWaitWorkingTimer?.cancel();
     _chatWaitWorking = false;
     if (mounted) {
@@ -74625,6 +74735,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     _chatResponseSlow = false;
     _chatKeepWaiting = false;
     _activeChatPrompt = null;
+    _dawPet.end(flowId);
     if (mounted) {
       setState(() {
         _activeChatFlowId = null;
@@ -74651,6 +74762,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     _chatAudioReadinessWaiter = null;
     _foregroundChatWaiter?.complete();
     _foregroundChatWaiter = null;
+    _dawPet.cancel(_activeChatFlowId!);
     _chatFocusNode.unfocus();
     if (mounted) {
       setState(() {
@@ -74974,6 +75086,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   void _insertAiFailureSystemText(String text) {
     final displayText = _centeredSystemChatText(text);
     if (displayText.isEmpty) return;
+    _dawPet.fail(_activeChatFlowId);
     _insertSystemChatText(
       displayText,
       metadata: const <String, dynamic>{'source': 'ai_chat_failure'},
@@ -75473,6 +75586,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       );
       return;
     }
+    if (chatFlowId != null) _dawPet.working(chatFlowId);
     final rawBundle = handoff['prepared_bundle'];
     if (rawBundle is! Map) {
       const summary =
@@ -83411,7 +83525,13 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     } else if (!retry && clarificationIdAtSubmission == null) {
       _chatCommentContext = null;
     }
-    final chatFlowId = _beginChatFlow();
+    final knownPetReplyIds = <String>{
+      for (final message in <Message>[
+        ..._chatController.messages,
+        ..._pendingChatInsertions,
+      ]) message.id,
+    };
+    final chatFlowId = _beginChatFlow(prompt: trimmed);
     _activeChatPrompt = trimmed;
     _activeChatDisplayText = displayText;
     _activeChatRetryContext = _chatRetryContext();
@@ -83763,6 +83883,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
               'mix_action_count': replyMix.actions.length,
             },
           );
+          _dawPet.working(chatFlowId);
           final mix = replyMix;
           LocalAiMonitor.event('apply_started', <String, Object?>{
             'decision': 'mix',
@@ -83966,6 +84087,30 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       }
 
       final visibleReplyMessage = _completedAssistantReplyText(reply.message);
+      final petReply = <Message>[
+        ..._chatController.messages,
+        ..._pendingChatInsertions,
+      ].whereType<TextMessage>().where((message) =>
+          message.authorId == 'assistant' &&
+          !knownPetReplyIds.contains(message.id))
+          .map((message) => message.text.trim())
+          .where((text) => text.isNotEmpty)
+          .join('\n\n');
+      final petDecision = reply.aiV3Handoff?['decision']?.toString();
+      if (petDecision == 'canceled') {
+        _dawPet.cancel(chatFlowId);
+      } else {
+        _dawPet.complete(
+          chatFlowId,
+          text: petReply,
+          language: L10n.getDeviceLocale(context).toLanguageTag(),
+          needsInput: petDecision == 'clarify' || petDecision == 'ask_confirmation',
+          failed: petReply.isEmpty || _aiSoftErrorCodeFromMeta(reply.meta) != null ||
+              (petDecision != null &&
+                  !const {'respond', 'execute_now', 'clarify', 'ask_confirmation'}
+                      .contains(petDecision)),
+        );
+      }
       if (onSuggestionResult == null && !_chatExpanded && mounted && visibleReplyMessage.isNotEmpty) {
         ScaffoldMessenger.of(context).showSnackBar(
           buildAppSnackBar(
@@ -94175,6 +94320,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                             ),
                     ),
                   ),
+                if (!showProducerCapture)
+                  _buildDawPetOverlay(topBarReservedHeight),
                 if (_showDawOnboarding) _buildDawOnboardingOverlay(),
                 if (_aiUiGuide != null &&
                     _aiUiGuideSteps.isNotEmpty &&

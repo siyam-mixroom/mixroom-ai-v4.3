@@ -792,3 +792,9 @@ PRO-11 private saved suggestions (2026-10-17): Private suggestion retention reus
 
 PRO-11 Use suggestion (2026-10-17): Comment suggestions now enter V3 only through a per-attempt private preparation fork. Explicit preview/Apply uses the shared transactional executor; no second executor, normal-chat handoff, legacy fallback or durable executable plan is introduced.
 [Evidence](../evidence/pro11_suggestion_v3_20261017/README.md).
+
+## PRO-128 presentation observer
+
+The [desktop companion](../pro128_daw_pet.md) observes request/execution status
+and delivered replies. The planner boundary, confirmation, command contracts,
+transaction semantics and evaluation gates in this ADR continue to apply.

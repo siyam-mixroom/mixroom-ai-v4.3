@@ -9,6 +9,7 @@ fi
 
 app_path="$1"
 frameworks_path="$app_path/Contents/Frameworks"
+fallback_frameworks_path="${MIXROOM_DYLIB_FALLBACK_DIR:-}"
 
 if [[ ! -d "$frameworks_path" ]]; then
   echo "App framework directory not found: $frameworks_path" >&2
@@ -49,25 +50,68 @@ record_dependencies() {
   done < <(otool -L "$binary_path" 2>/dev/null | awk 'NR > 1 { print $1 }')
 }
 
+resolve_dependency_source() {
+  local dependency_path="$1"
+  local fallback_path
+
+  if [[ -f "$dependency_path" ]]; then
+    printf '%s\n' "$dependency_path"
+    return
+  fi
+
+  fallback_path="$fallback_frameworks_path/$(basename "$dependency_path")"
+  if [[ -n "$fallback_frameworks_path" && -f "$fallback_path" ]]; then
+    printf '%s\n' "$fallback_path"
+    return
+  fi
+
+  echo "Required Homebrew library is missing on the build machine: $dependency_path" >&2
+  if [[ -n "$fallback_frameworks_path" ]]; then
+    echo "Fallback library was not found: $fallback_path" >&2
+  fi
+  exit 1
+}
+
 collect_dependency() {
   local dependency_path="$1"
   local child_path
+  local existing_source
+  local library_name
+  local source_path
 
   if grep -Fqx "$dependency_path" "$seen_path"; then
     return
   fi
-  if [[ ! -f "$dependency_path" ]]; then
-    echo "Required Homebrew library is missing on the build machine: $dependency_path" >&2
+
+  source_path="$(resolve_dependency_source "$dependency_path")"
+  library_name="$(basename "$dependency_path")"
+  existing_source="$(awk -F '\t' -v name="$library_name" '$1 == name { print $2; exit }' "$library_sources_path")"
+
+  if [[ -n "$existing_source" ]] && ! cmp -s "$source_path" "$existing_source"; then
+    echo "Conflicting dependency sources share the name $library_name:" >&2
+    echo "  $existing_source" >&2
+    echo "  $source_path" >&2
     exit 1
   fi
 
+  if [[ -z "$existing_source" ]]; then
+    printf '%s\t%s\n' "$library_name" "$source_path" >> "$library_sources_path"
+  fi
   printf '%s\n' "$dependency_path" >> "$seen_path"
   while IFS= read -r child_path; do
     if is_homebrew_dependency "$child_path"; then
       collect_dependency "$child_path"
     fi
-  done < <(otool -L "$dependency_path" | awk 'NR > 1 { print $1 }')
+  done < <(otool -L "$source_path" | awk 'NR > 1 { print $1 }')
 }
+
+if [[ -n "$fallback_frameworks_path" && -d "$fallback_frameworks_path" ]]; then
+  for fallback_library in "$fallback_frameworks_path"/*.dylib; do
+    [[ -f "$fallback_library" ]] || continue
+    cp -L "$fallback_library" "$frameworks_path/$(basename "$fallback_library")"
+    chmod u+w "$frameworks_path/$(basename "$fallback_library")"
+  done
+fi
 
 find "$app_path/Contents" -type f -print0 | while IFS= read -r -d '' candidate_path; do
   if file "$candidate_path" | grep -q 'Mach-O'; then
@@ -81,30 +125,13 @@ while IFS= read -r dependency_path; do
 done < "$dependencies_path"
 
 sort -u "$seen_path" -o "$seen_path"
-while IFS= read -r dependency_path; do
-  library_name="$(basename "$dependency_path")"
-  existing_source="$(awk -F '\t' -v name="$library_name" '$1 == name { print $2; exit }' "$library_sources_path")"
-
-  if [[ -n "$existing_source" ]] && ! cmp -s "$dependency_path" "$existing_source"; then
-    echo "Conflicting dependency sources share the name $library_name:" >&2
-    echo "  $existing_source" >&2
-    echo "  $dependency_path" >&2
-    exit 1
-  fi
-
-  if [[ -z "$existing_source" ]]; then
-    printf '%s\t%s\n' "$library_name" "$dependency_path" >> "$library_sources_path"
-  fi
-done < "$seen_path"
-
-while IFS= read -r dependency_path; do
-  library_name="$(basename "$dependency_path")"
+while IFS=$'\t' read -r library_name dependency_path; do
   bundled_path="$frameworks_path/$library_name"
 
   [[ ! -f "$bundled_path" ]] || chmod u+w "$bundled_path"
   cp -L "$dependency_path" "$bundled_path"
   chmod u+w "$bundled_path"
-done < "$seen_path"
+done < "$library_sources_path"
 
 find "$app_path/Contents" -type f -print0 | while IFS= read -r -d '' candidate_path; do
   if ! file "$candidate_path" | grep -q 'Mach-O'; then

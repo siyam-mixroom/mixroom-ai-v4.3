@@ -438,3 +438,10 @@ PRO-11 private saved suggestions (2026-10-17): The private assistance view now r
 
 PRO-11 Use suggestion (2026-10-17): Comment Use suggestion is available to source-writable projects through existing V3 capabilities. Every plan requires private confirmation; readable Viewers keep text assistance and existing access/copy actions. Missing comment targets cannot borrow the current selection. Unsupported/clarification results do not execute.
 [Evidence](evidence/pro11_suggestion_v3_20261017/README.md).
+
+## PRO-128 presentation observer
+
+The [desktop companion](pro128_daw_pet.md) reflects existing request,
+clarification, confirmation and verified completion outcomes. The command
+inventory and execution evidence requirements in this matrix still apply;
+pet speech is a presentation feature.

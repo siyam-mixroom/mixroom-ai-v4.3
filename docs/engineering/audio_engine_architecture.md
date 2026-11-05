@@ -282,3 +282,10 @@ Forced route teardown during private comment application awaits that transaction
 inside `_shutdownAudioEngineV2Aware`. The existing process shutdown future already
 fences the next editor startup, so the outgoing graph cannot be replaced while an
 old action is still settling. The held-action native acceptance case covers this.
+
+## PRO-128 system speech boundary
+
+The [desktop companion](pro128_daw_pet.md) reads replies using the macOS system
+voice/output. The existing JUCE playback, routing, rendering and capture model
+still applies. Starting recording stops speech; replies delivered during
+recording are retained without queued playback.

@@ -236,3 +236,9 @@ The optional native comments completion journey uses owned loopback handlers for
 assistance/V3 and capture, temporary DynamoDB Local usage tables, synthetic account
 profiles and conditional in-memory object storage. It sends no project/account data
 to deployed services. See [recorded commands and cleanup](evidence/pro11_translation_profiles_ingestion_20261017/README.md); restore the ordinary debug build afterward.
+
+## PRO-128 desktop companion
+
+The [axolotl companion](pro128_daw_pet.md) uses existing Flutter drawing and the
+macOS AVFoundation framework. Existing SDK, dependency and local setup commands
+still apply; rebuilding the macOS host includes its optional system TTS bridge.

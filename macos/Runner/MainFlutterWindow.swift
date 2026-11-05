@@ -1,7 +1,107 @@
 import Cocoa
 import FlutterMacOS
 import QuartzCore
+import AVFoundation
 import juce_audio_engine
+
+/// Optional system TTS for the DAW companion. No audio-engine routing or
+/// recording session is changed. A pending Flutter call completes on finish,
+/// replacement, cancellation or an unavailable voice.
+// Flutter delivers method calls on the main thread. Delegate callbacks hop to
+// main before accessing state, so this legacy Objective-C delegate is confined
+// to that thread even though the protocol is declared Sendable by the SDK.
+private final class MixroomPetSpeechBridge: NSObject, AVSpeechSynthesizerDelegate, @unchecked Sendable {
+  private let channel: FlutterMethodChannel
+  private let synthesizer = AVSpeechSynthesizer()
+  private var utterance: AVSpeechUtterance?
+  private var pendingResult: FlutterResult?
+  private var startWatchdog: DispatchWorkItem?
+
+  init(messenger: FlutterBinaryMessenger) {
+    channel = FlutterMethodChannel(name: "mixroom/daw_pet_speech", binaryMessenger: messenger)
+    super.init()
+    synthesizer.delegate = self
+    channel.setMethodCallHandler { [weak self] call, result in
+      guard let self = self else { result(false); return }
+      switch call.method {
+      case "speak":
+        self.stop()
+        guard let args = call.arguments as? [String: Any],
+              let text = args["text"] as? String,
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !AVSpeechSynthesisVoice.speechVoices().isEmpty else {
+          result(false)
+          return
+        }
+        let speech = AVSpeechUtterance(string: text)
+        if let language = args["language"] as? String {
+          speech.voice = AVSpeechSynthesisVoice(language: language)
+        }
+        speech.rate = AVSpeechUtteranceDefaultSpeechRate
+        self.utterance = speech
+        self.pendingResult = result
+        let watchdog = DispatchWorkItem { [weak self, weak speech] in
+          guard let self = self, let speech = speech,
+                self.utterance === speech else { return }
+          self.stop()
+        }
+        self.startWatchdog = watchdog
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8, execute: watchdog)
+        self.synthesizer.speak(speech)
+      case "stop":
+        self.stop()
+        result(nil)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+  }
+
+  private func finish(_ speech: AVSpeechUtterance, success: Bool) {
+    guard utterance === speech else { return }
+    startWatchdog?.cancel()
+    startWatchdog = nil
+    utterance = nil
+    let result = pendingResult
+    pendingResult = nil
+    result?(success)
+  }
+
+  func stop() {
+    startWatchdog?.cancel()
+    startWatchdog = nil
+    let result = pendingResult
+    pendingResult = nil
+    utterance = nil
+    synthesizer.stopSpeaking(at: .immediate)
+    result?(false)
+  }
+
+  func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer,
+                        didStart speech: AVSpeechUtterance) {
+    DispatchQueue.main.async { [weak self] in
+      guard self?.utterance === speech else { return }
+      self?.startWatchdog?.cancel()
+      self?.startWatchdog = nil
+    }
+  }
+
+  func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer,
+                        didFinish speech: AVSpeechUtterance) {
+    DispatchQueue.main.async { [weak self] in self?.finish(speech, success: true) }
+  }
+
+  func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer,
+                        didCancel speech: AVSpeechUtterance) {
+    DispatchQueue.main.async { [weak self] in self?.finish(speech, success: false) }
+  }
+
+  deinit {
+    startWatchdog?.cancel()
+    synthesizer.stopSpeaking(at: .immediate)
+    channel.setMethodCallHandler(nil)
+  }
+}
 
 /// Flutter supplies top-left logical bounds for its toolbar hit targets.
 struct MixroomTitleBarDragPolicy {
@@ -111,6 +211,7 @@ private final class MixroomFlutterViewController: FlutterViewController {
 }
 
 class MainFlutterWindow: NSWindow {
+  private var petSpeechBridge: MixroomPetSpeechBridge?
   private var editorWindowControlsChannel: FlutterMethodChannel?
   private var editorControlsCenterFromTop: CGFloat?
   private var editorControlsLeftInset: CGFloat = 12
@@ -179,6 +280,9 @@ class MainFlutterWindow: NSWindow {
     RegisterGeneratedPlugins(registry: flutterViewController)
 
     super.awakeFromNib()
+    petSpeechBridge = MixroomPetSpeechBridge(
+      messenger: flutterViewController.engine.binaryMessenger
+    )
     bindEditorWindowControls(flutterViewController: flutterViewController)
     bindFinderDropChannelIfNeeded(flutterViewController: flutterViewController)
     bindTrackpadTouchesChannelIfNeeded(flutterViewController: flutterViewController)

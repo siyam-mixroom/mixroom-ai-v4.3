@@ -1413,3 +1413,10 @@ supported tracks; a full master-reference replacement still clears source solos.
 ## Workspace sharing (PRO-214)
 
 PRO-214 shared Studio/Education projects retain their project ID, actual owner, workspace and organization throughout Original/Frozen publication, receipts, downloads, caches and saves. Workspace quota accounts for family bytes and pending reservations separately from personal owner ledgers. First sharing preserves the Original canonical comments ID and workspace discussion binding; family cleanup retains discussion while its authoritative family survives. Historical personal-only milestone restrictions below describe earlier implementations.
+
+## Desktop companion preferences
+
+[PRO-128](pro128_daw_pet.md) adds `ui.aiCompanion` with `enabled` (default true)
+and `readRepliesAloud` (default false). Older projects use those defaults. Request
+status and drag position belong to the open editor; existing clip, chat history,
+archive and recovery formats still apply.

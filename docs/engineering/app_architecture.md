@@ -747,3 +747,10 @@ acceptance remains separate.
 ## Workspace sharing (PRO-214)
 
 PRO-214 extends the existing Share, publication, authenticated delivery and managed-cache paths to Studio/Education projects. Workspace authority comes from server project, organization, workspace and membership records. Access management remains separate from project ownership and music editing; no new sharing service or website route is introduced.
+
+## Desktop AI companion
+
+[PRO-128](pro128_daw_pet.md) adds a desktop editor overlay owned by
+`DawPetController` and `DawPetOverlay`. It observes project-chat lifecycle and
+visible assistant replies. Optional macOS system speech lives in
+MainFlutterWindow; UI observation preserves the existing AI execution boundary.

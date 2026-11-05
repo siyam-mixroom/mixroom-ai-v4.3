@@ -94,3 +94,10 @@ it. Bookmark restoration can fail while the directory still exists. AI context
 building skips inaccessible roots, including roots with unreadable descendants;
 the saved reference remains available for reselection. Automatic native bookmark
 renewal and bookmark formats are unchanged.
+
+## Desktop companion voice availability
+
+The [PRO-128 companion](pro128_daw_pet.md) uses macOS system TTS and the system
+output device. An unavailable voice keeps the reply visible and exposes a
+voice-unavailable hint. Windows/Linux provide the visual companion with the
+voice setting unavailable. Mobile surfaces keep their existing layout.
