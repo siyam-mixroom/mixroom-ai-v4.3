@@ -96711,7 +96711,7 @@ class _DeletedRowUiState {
     'automationSnapshot': automationSnapshot
         .map((point) => point.toJson())
         .toList(),
-    if (peakHoldDb != null) 'peakHoldDb': peakHoldDb,
+    if (peakHoldDb?.isFinite == true) 'peakHoldDb': peakHoldDb,
     if (peakHoldLastUpdate != null)
       'peakHoldLastUpdateMs': peakHoldLastUpdate!.millisecondsSinceEpoch,
     if (peakHoldFreezeUntil != null)
@@ -97258,8 +97258,13 @@ class EditorUndoManager extends ChangeNotifier {
   ProjectUndoSnapshotRecord _recordForAction(EditorUndoAction action) {
     var command = action.toPersistedUndoCommand();
     if (command != null) {
-      final sizeBytes = utf8.encode(jsonEncode(command)).length;
-      if (sizeBytes > _kMaxPersistedUndoCommandJsonBytes) {
+      try {
+        final sizeBytes = utf8.encode(jsonEncode(command)).length;
+        if (sizeBytes > _kMaxPersistedUndoCommandJsonBytes) {
+          command = null;
+        }
+      } on JsonUnsupportedObjectError {
+        // Keep in-memory undo even when a command cannot be persisted.
         command = null;
       }
     }
