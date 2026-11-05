@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
@@ -31,6 +32,7 @@ class RemoteMixingMagnitudePredictor implements MixingMagnitudePredictor {
   final ProxyAuthTokenProvider? authTokenProvider;
   final ProxyAuthTokenProvider? refreshAuthTokenProvider;
   final http.Client _httpClient;
+  bool _disposed = false;
 
   Map<String, dynamic> _observabilityContext = const <String, dynamic>{
     'mix_magnitude_model_source': 'remote',
@@ -53,6 +55,7 @@ class RemoteMixingMagnitudePredictor implements MixingMagnitudePredictor {
 
   @override
   Future<void> dispose() async {
+    _disposed = true;
     _httpClient.close();
   }
 
@@ -66,6 +69,13 @@ class RemoteMixingMagnitudePredictor implements MixingMagnitudePredictor {
   }) async {
     if (actions.isEmpty) {
       return const MagnitudeRefineResult(actions: [], fallbackUsed: false);
+    }
+    if (_disposed) {
+      return MagnitudeRefineResult(
+        actions: actions,
+        fallbackUsed: true,
+        fallbackReason: 'predictor_disposed',
+      );
     }
     if (!enabled) {
       return MagnitudeRefineResult(
@@ -108,20 +118,55 @@ class RemoteMixingMagnitudePredictor implements MixingMagnitudePredictor {
     final requestBody = <String, dynamic>{
       'project_state': project.toMagnitudeResolverJson(),
       'goal': goal.toJson(),
-      'actions': actions.map((action) => action.toJson()).toList(growable: false),
+      'actions': actions
+          .map((action) => action.toJson())
+          .toList(growable: false),
       'strict': strict,
       'mix_feature_contract_version': _kRemoteMixResolveContractVersion,
       if ((projectId ?? '').trim().isNotEmpty) 'project_id': projectId!.trim(),
       ...AnalyticsService.instance.buildRequestContext(),
     };
 
-    var response = await _postResolve(token: token, body: requestBody);
-    if ((response.statusCode == 401 || response.statusCode == 403) &&
-        refreshAuthTokenProvider != null) {
-      final refreshedToken = await _resolveProxyAuthToken(forceRefresh: true);
-      if (refreshedToken != null && refreshedToken.isNotEmpty) {
-        response = await _postResolve(token: refreshedToken, body: requestBody);
+    late http.Response response;
+    try {
+      if (_disposed) {
+        return MagnitudeRefineResult(
+          actions: actions,
+          fallbackUsed: true,
+          fallbackReason: 'predictor_disposed',
+        );
       }
+      response = await _postResolve(token: token, body: requestBody);
+      if ((response.statusCode == 401 || response.statusCode == 403) &&
+          refreshAuthTokenProvider != null) {
+        final refreshedToken = await _resolveProxyAuthToken(forceRefresh: true);
+        if (_disposed) {
+          return MagnitudeRefineResult(
+            actions: actions,
+            fallbackUsed: true,
+            fallbackReason: 'predictor_disposed',
+          );
+        }
+        if (refreshedToken != null && refreshedToken.isNotEmpty) {
+          response = await _postResolve(
+            token: refreshedToken,
+            body: requestBody,
+          );
+        }
+      }
+    } on http.ClientException catch (error) {
+      aiDebugLog('onnx-mag-remote', 'resolve request failed: $error');
+      return MagnitudeRefineResult(
+        actions: actions,
+        fallbackUsed: true,
+        fallbackReason: 'remote_refine_failed',
+      );
+    } on TimeoutException {
+      return MagnitudeRefineResult(
+        actions: actions,
+        fallbackUsed: true,
+        fallbackReason: 'remote_refine_failed',
+      );
     }
 
     final payload = _decodeJsonObject(response.body);
@@ -153,20 +198,21 @@ class RemoteMixingMagnitudePredictor implements MixingMagnitudePredictor {
     final rawDebugEntries = payload['debug_entries'];
     final debugEntries = rawDebugEntries is List
         ? rawDebugEntries
-            .whereType<Map>()
-            .map(
-              (entry) =>
-                  MagnitudeActionDebugEntry.fromJson(Map<String, dynamic>.from(entry)),
-            )
-            .toList(growable: false)
+              .whereType<Map>()
+              .map(
+                (entry) => MagnitudeActionDebugEntry.fromJson(
+                  Map<String, dynamic>.from(entry),
+                ),
+              )
+              .toList(growable: false)
         : const <MagnitudeActionDebugEntry>[];
 
     final rawObservability = payload['observability'];
     _observabilityContext = rawObservability is Map<String, dynamic>
         ? Map<String, dynamic>.from(rawObservability)
         : (rawObservability is Map
-            ? Map<String, dynamic>.from(rawObservability)
-            : <String, dynamic>{});
+              ? Map<String, dynamic>.from(rawObservability)
+              : <String, dynamic>{});
     _observabilityContext.putIfAbsent(
       'mix_magnitude_model_source',
       () => 'remote',
@@ -186,8 +232,9 @@ class RemoteMixingMagnitudePredictor implements MixingMagnitudePredictor {
   }
 
   Future<String?> _resolveProxyAuthToken({bool forceRefresh = false}) async {
-    final primaryProvider =
-        forceRefresh ? refreshAuthTokenProvider : authTokenProvider;
+    final primaryProvider = forceRefresh
+        ? refreshAuthTokenProvider
+        : authTokenProvider;
     final primaryToken = await primaryProvider?.call();
     final safePrimaryToken = primaryToken?.trim() ?? '';
     if (safePrimaryToken.isNotEmpty) return safePrimaryToken;
