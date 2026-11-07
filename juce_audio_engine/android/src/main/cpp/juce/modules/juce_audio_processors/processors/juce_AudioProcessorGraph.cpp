@@ -430,6 +430,7 @@ public:
     */
     std::optional<PrepareSettings> applySettings (const Nodes& n)
     {
+        jassert (MessageManager::getInstance()->isThisTheMessageThread());
         const auto settingsChanged = [this]
         {
             const std::lock_guard<std::mutex> lock (mutex);
@@ -456,6 +457,17 @@ public:
         // impossible to receive new PrepareSettings and to start a new RenderSequence rebuild while
         // a processBlock call is in progress.
 
+        // Only the message thread touches preparedNodes. Retain each prepared
+        // instance until the next snapshot, including when a worker removes it
+        // or replaces it with a different processor using the same NodeID.
+        for (auto it = preparedNodes.begin(); it != preparedNodes.end();)
+        {
+            if (n.getNodeForId (it->first) != it->second)
+                it = preparedNodes.erase (it);
+            else
+                ++it;
+        }
+
         if (settingsChanged)
         {
             for (const auto& node : n.getNodes())
@@ -471,7 +483,7 @@ public:
                 if (preparedNodes.find (node->nodeID) != preparedNodes.cend())
                     continue;
 
-                preparedNodes.insert (node->nodeID);
+                preparedNodes.emplace (node->nodeID, node);
 
                 node->getProcessor()->setProcessingPrecision (node->getProcessor()->supportsDoublePrecisionProcessing() ? current->precision
                                                                                                                         : AudioProcessor::singlePrecision);
@@ -483,23 +495,16 @@ public:
         return current;
     }
 
-    /*  Call from the main thread to indicate that a node has been removed from the graph.
-    */
-    void removeNode (const NodeID n)
-    {
-        preparedNodes.erase (n);
-    }
-
-    /*  Call from the main thread to indicate that all nodes have been removed from the graph.
-    */
+    /*  Call from the main thread after the stopped graph has been cleared. */
     void clear()
     {
+        jassert (MessageManager::getInstance()->isThisTheMessageThread());
         preparedNodes.clear();
     }
 
 private:
     std::mutex mutex;
-    std::set<NodeID> preparedNodes;
+    std::map<NodeID, Node::Ptr> preparedNodes;
     std::optional<PrepareSettings> current, next;
 };
 
@@ -1701,11 +1706,12 @@ private:
 */
 class NodeAttributes
 {
-    auto tie() const { return std::tie (layout, latencySamples); }
+    auto tie() const { return std::tie (layout, latencySamples, identity); }
 
 public:
     AudioProcessor::BusesLayout layout;
     int latencySamples = 0;
+    const AudioProcessorGraph::Node* identity = nullptr;
 
     bool operator== (const NodeAttributes& other) const { return tie() == other.tie(); }
     bool operator!= (const NodeAttributes& other) const { return tie() != other.tie(); }
@@ -1740,7 +1746,7 @@ private:
             auto* proc = node->getProcessor();
             result.emplace (node->nodeID,
                             NodeAttributes { proc->getBusesLayout(),
-                                             proc->getLatencySamples() });
+                                             proc->getLatencySamples(), node });
         }
 
         return result;
@@ -1852,21 +1858,29 @@ class AudioProcessorGraph::Pimpl
 public:
     explicit Pimpl (AudioProcessorGraph& o) : owner (&o) {}
 
+    // This borrowed reference still requires callers to serialize their own
+    // traversal with edits. Internal rebuilds use an owning snapshot instead.
     const auto& getNodes() const { return nodes.getNodes(); }
 
     void clear (UpdateKind updateKind)
     {
-        if (getNodes().isEmpty())
-            return;
+        Nodes retired;
+        {
+            const std::lock_guard<std::mutex> lock (topologyMutex);
+            if (nodes.getNodes().isEmpty())
+                return;
 
-        nodes = Nodes{};
-        connections = Connections{};
-        nodeStates.clear();
+            std::swap (nodes, retired);
+            connections = Connections{};
+        }
+        // Processor destruction and updater notification must not hold the
+        // topology lock: either can require work on the message thread.
         topologyChanged (updateKind);
     }
 
     auto getNodeForId (NodeID nodeID) const
     {
+        const std::lock_guard<std::mutex> lock (topologyMutex);
         return nodes.getNodeForId (nodeID);
     }
 
@@ -1880,17 +1894,29 @@ public:
             return nullptr;
         }
 
-        const auto idToUse = nodeID.value_or (NodeID { lastNodeID.uid + 1 });
+        // IO bus setup can notify processor listeners. Complete it before
+        // publishing the node, without holding the topology lock.
+        setParentGraph (newProcessor.get());
+        Node::Ptr added;
+        {
+            const std::lock_guard<std::mutex> lock (topologyMutex);
+            const auto idToUse = nodeID.value_or (NodeID { lastNodeID.uid + 1 });
 
-        auto added = nodes.addNode (std::move (newProcessor), idToUse);
+            // Validate before transferring ownership so a rejected processor
+            // is destroyed after unlocking.
+            if (nodes.getNodeForId (idToUse) != nullptr
+                || std::any_of (nodes.getNodes().begin(), nodes.getNodes().end(),
+                                [&] (auto* n) { return n->getProcessor() == newProcessor.get(); }))
+                return nullptr;
 
-        if (added == nullptr)
-            return nullptr;
+            added = nodes.addNode (std::move (newProcessor), idToUse);
+            if (added == nullptr)
+                return nullptr;
 
-        if (lastNodeID < idToUse)
-            lastNodeID = idToUse;
+            if (lastNodeID < idToUse)
+                lastNodeID = idToUse;
 
-        setParentGraph (added->getProcessor());
+        }
 
         topologyChanged (updateKind);
         return added;
@@ -1898,25 +1924,31 @@ public:
 
     Node::Ptr removeNode (NodeID nodeID, UpdateKind updateKind)
     {
-        connections.disconnectNode (nodeID);
-        auto result = nodes.removeNode (nodeID);
-        nodeStates.removeNode (nodeID);
+        Node::Ptr result;
+        {
+            const std::lock_guard<std::mutex> lock (topologyMutex);
+            connections.disconnectNode (nodeID);
+            result = nodes.removeNode (nodeID);
+        }
         topologyChanged (updateKind);
         return result;
     }
 
     std::vector<Connection> getConnections() const
     {
+        const std::lock_guard<std::mutex> lock (topologyMutex);
         return connections.getConnections();
     }
 
     bool isConnected (const Connection& c) const
     {
+        const std::lock_guard<std::mutex> lock (topologyMutex);
         return connections.isConnected (c);
     }
 
     bool isConnected (NodeID srcID, NodeID destID) const
     {
+        const std::lock_guard<std::mutex> lock (topologyMutex);
         return connections.isConnected (srcID, destID);
     }
 
@@ -1927,28 +1959,36 @@ public:
 
     bool isAnInputTo (NodeID src, NodeID dst) const
     {
+        const std::lock_guard<std::mutex> lock (topologyMutex);
         return connections.isAnInputTo (src, dst);
     }
 
     bool canConnect (const Connection& c) const
     {
+        const std::lock_guard<std::mutex> lock (topologyMutex);
         return connections.canConnect (nodes, c);
     }
 
     bool addConnection (const Connection& c, UpdateKind updateKind)
     {
-        if (! connections.addConnection (nodes, c))
-            return false;
+        {
+            const std::lock_guard<std::mutex> lock (topologyMutex);
+            if (! connections.addConnection (nodes, c))
+                return false;
 
-        jassert (isConnected (c));
+            jassert (connections.isConnected (c));
+        }
         topologyChanged (updateKind);
         return true;
     }
 
     bool removeConnection (const Connection& c, UpdateKind updateKind)
     {
-        if (! connections.removeConnection (c))
-            return false;
+        {
+            const std::lock_guard<std::mutex> lock (topologyMutex);
+            if (! connections.removeConnection (c))
+                return false;
+        }
 
         topologyChanged (updateKind);
         return true;
@@ -1956,8 +1996,11 @@ public:
 
     bool disconnectNode (NodeID nodeID, UpdateKind updateKind)
     {
-        if (! connections.disconnectNode (nodeID))
-            return false;
+        {
+            const std::lock_guard<std::mutex> lock (topologyMutex);
+            if (! connections.disconnectNode (nodeID))
+                return false;
+        }
 
         topologyChanged (updateKind);
         return true;
@@ -1965,12 +2008,17 @@ public:
 
     bool isConnectionLegal (const Connection& c) const
     {
+        const std::lock_guard<std::mutex> lock (topologyMutex);
         return connections.isConnectionLegal (nodes, c);
     }
 
     bool removeIllegalConnections (UpdateKind updateKind)
     {
-        const auto result = connections.removeIllegalConnections (nodes);
+        const auto result = [this]
+        {
+            const std::lock_guard<std::mutex> lock (topologyMutex);
+            return connections.removeIllegalConnections (nodes);
+        }();
         topologyChanged (updateKind);
         return result;
     }
@@ -2002,6 +2050,7 @@ public:
         jassert (getNodes().isEmpty());
         jassert (! nodeStates.getLastRequestedSettings().has_value());
         updater.cancelPendingUpdate();
+        nodeStates.clear();
         lastBuiltSequence.reset();
         renderSequenceExchange.releaseAfterStop();
     }
@@ -2019,13 +2068,15 @@ public:
 
     void reset()
     {
-        for (auto* n : getNodes())
+        const auto snapshot = getNodesSnapshot();
+        for (auto* n : snapshot.getNodes())
             n->getProcessor()->reset();
     }
 
     void setNonRealtime (bool isProcessingNonRealtime)
     {
-        for (auto* n : getNodes())
+        const auto snapshot = getNodesSnapshot();
+        for (auto* n : snapshot.getNodes())
             n->getProcessor()->setNonRealtime (isProcessingNonRealtime);
     }
 
@@ -2064,6 +2115,12 @@ public:
     auto* getAudioThreadState() const { return renderSequenceExchange.getAudioThreadState(); }
 
 private:
+    Nodes getNodesSnapshot() const
+    {
+        const std::lock_guard<std::mutex> lock (topologyMutex);
+        return nodes;
+    }
+
     void setParentGraph (AudioProcessor* p) const
     {
         if (auto* ioProc = dynamic_cast<AudioGraphIOProcessor*> (p))
@@ -2078,16 +2135,26 @@ private:
 
     void handleAsyncUpdate()
     {
-        if (const auto newSettings = nodeStates.applySettings (nodes))
+        // Retain nodes and copy connections together. Never hold this lock
+        // while preparing plugins, building, or publishing a render sequence.
+        const auto snapshot = [this]
         {
-            for (const auto node : nodes.getNodes())
+            const std::lock_guard<std::mutex> lock (topologyMutex);
+            return std::make_pair (nodes, connections);
+        }();
+        const auto& snapshotNodes = snapshot.first;
+        const auto& snapshotConnections = snapshot.second;
+
+        if (const auto newSettings = nodeStates.applySettings (snapshotNodes))
+        {
+            for (const auto node : snapshotNodes.getNodes())
                 setParentGraph (node->getProcessor());
 
-            const RenderSequenceSignature newSignature (*newSettings, nodes, connections);
+            const RenderSequenceSignature newSignature (*newSettings, snapshotNodes, snapshotConnections);
 
             if (std::exchange (lastBuiltSequence, newSignature) != newSignature)
             {
-                auto sequence = std::make_unique<RenderSequence> (*newSettings, nodes, connections);
+                auto sequence = std::make_unique<RenderSequence> (*newSettings, snapshotNodes, snapshotConnections);
                 owner->setLatencySamples (sequence->getLatencySamples());
                 renderSequenceExchange.set (std::move (sequence));
             }
@@ -2100,6 +2167,7 @@ private:
     }
 
     AudioProcessorGraph* owner = nullptr;
+    mutable std::mutex topologyMutex;
     Nodes nodes;
     Connections connections;
     NodeStates nodeStates;
