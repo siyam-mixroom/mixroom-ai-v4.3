@@ -114,6 +114,8 @@
 		<true/>
 		<key>NSMicrophoneUsageDescription</key>
 		<string>We need access to the microphone for audio processing.</string>
+		<key>NSUserTrackingUsageDescription</key>
+		<string>We use this permission to measure the effectiveness of our marketing campaigns and improve Mixroom.</string>
 		<key>NSLocationWhenInUseUsageDescription</key>
 		<string>Mixroom uses location access only to read location metadata from media you choose to import.</string>
 		<key>NSCameraUsageDescription</key>

@@ -2,6 +2,7 @@ import Flutter
 import UIKit
 import AVFAudio
 import AudioToolbox
+import AppTrackingTransparency
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate,
@@ -14,6 +15,7 @@ import AudioToolbox
   private var edgeGesturesChannel: FlutterMethodChannel?
   private var savedExportsChannel: FlutterMethodChannel?
   private var sampleBrowserAccessChannel: FlutterMethodChannel?
+  private var trackingTransparencyChannel: FlutterMethodChannel?
   private var activeSampleBookmarks: [String: URL] = [:]
   private var savedExportDocumentController: UIDocumentInteractionController?
   private var savedExportScopedURL: URL?
@@ -236,6 +238,10 @@ import AudioToolbox
       name: "mixroom/saved_exports",
       binaryMessenger: messenger
     )
+    trackingTransparencyChannel = FlutterMethodChannel(
+      name: "mixroom/tracking_transparency",
+      binaryMessenger: messenger
+    )
 
     channel?.setMethodCallHandler { [weak self] call, result in
       guard let self = self else { return }
@@ -308,6 +314,18 @@ import AudioToolbox
       }
     }
 
+    trackingTransparencyChannel?.setMethodCallHandler { [weak self] call, result in
+      guard let self = self else {
+        result(FlutterError(code: "UNAVAILABLE", message: "App delegate released", details: nil))
+        return
+      }
+      guard call.method == "requestAuthorization" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      self.requestTrackingAuthorization(result: result)
+    }
+
     sampleBrowserAccessChannel = FlutterMethodChannel(
       name: "mixroom/sample_browser_access", binaryMessenger: messenger)
     sampleBrowserAccessChannel?.setMethodCallHandler { [weak self] call, result in
@@ -361,6 +379,43 @@ import AudioToolbox
     }
 
     channelsInitialized = true
+  }
+
+  private func requestTrackingAuthorization(result: @escaping FlutterResult) {
+    guard #available(iOS 14.5, *) else {
+      result("unavailable")
+      return
+    }
+
+    let status = ATTrackingManager.trackingAuthorizationStatus
+    guard status == .notDetermined else {
+      result(trackingAuthorizationStatusName(status))
+      return
+    }
+
+    ATTrackingManager.requestTrackingAuthorization { status in
+      DispatchQueue.main.async {
+        result(self.trackingAuthorizationStatusName(status))
+      }
+    }
+  }
+
+  @available(iOS 14.5, *)
+  private func trackingAuthorizationStatusName(
+    _ status: ATTrackingManager.AuthorizationStatus
+  ) -> String {
+    switch status {
+    case .authorized:
+      return "authorized"
+    case .denied:
+      return "denied"
+    case .restricted:
+      return "restricted"
+    case .notDetermined:
+      return "notDetermined"
+    @unknown default:
+      return "unknown"
+    }
   }
 
   private func openSavedExport(path: String, result: @escaping FlutterResult) {

@@ -1,11 +1,19 @@
+import 'dart:async';
+
 import 'package:facebook_app_events/facebook_app_events.dart';
 import 'package:firebase_analytics/firebase_analytics.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Campaign measurement follows the existing analytics preference.
 class MarketingService {
+  static const MethodChannel _trackingTransparencyChannel = MethodChannel(
+    'mixroom/tracking_transparency',
+  );
+
   MarketingService._()
     : _testMobile = false,
       _testFirebase = null,
@@ -30,6 +38,7 @@ class MarketingService {
   bool _enabled = false;
   bool _metaReady = false;
   bool _firebaseReady = false;
+  bool _trackingAuthorizationRequestScheduled = false;
   final Set<String> _subscriptionInFlight = <String>{};
 
   bool get _mobile =>
@@ -74,10 +83,51 @@ class MarketingService {
         // Keep automatic purchase events off until paid conversions can be
         // distinguished from trials, restores, and deferred changes.
         await _meta.setAutoLogAppEventsEnabled(false);
+        await _updateAdvertiserIdCollection(enabled);
         if (enabled) await _meta.activateApp();
       }
     } catch (error) {
       debugPrint('Campaign Meta initialization failed: $error');
+    }
+  }
+
+  Future<void> _updateAdvertiserIdCollection(bool enabled) async {
+    if (!enabled) {
+      await _meta.setAdvertiserIdCollectionEnabled(false);
+      return;
+    }
+
+    if (defaultTargetPlatform != TargetPlatform.iOS) {
+      await _meta.setAdvertiserIdCollectionEnabled(true);
+      return;
+    }
+
+    // ATT must be requested only after the first frame. At this point the app
+    // has a visible UI and iOS can present its system consent prompt.
+    if (_trackingAuthorizationRequestScheduled) return;
+    _trackingAuthorizationRequestScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _trackingAuthorizationRequestScheduled = false;
+      unawaited(_requestAndApplyIosTrackingAuthorization());
+    });
+  }
+
+  Future<void> _requestAndApplyIosTrackingAuthorization() async {
+    if (!_enabled ||
+        !_metaReady ||
+        defaultTargetPlatform != TargetPlatform.iOS) {
+      return;
+    }
+    try {
+      final status = await _trackingTransparencyChannel.invokeMethod<String>(
+        'requestAuthorization',
+      );
+      await _meta.setAdvertiserIdCollectionEnabled(status == 'authorized');
+    } catch (error) {
+      // Measurement still works without IDFA. Keep advertiser-ID collection
+      // disabled if the native authorization request cannot complete.
+      await _meta.setAdvertiserIdCollectionEnabled(false);
+      debugPrint('Campaign ATT authorization failed: $error');
     }
   }
 
