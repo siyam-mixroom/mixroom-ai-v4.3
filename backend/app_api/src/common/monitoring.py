@@ -76,8 +76,11 @@ def _production_lambda() -> bool:
 
 
 def _release_name(service_name: str) -> str:
+    # The stack name (mixroom-app-api-<stage>), derived here rather than set on every function: the Lambda
+    # environment limit is 4 KB and the largest functions are at it. SENTRY_RELEASE still overrides it.
     configured = os.environ.get("SENTRY_RELEASE", "").strip()
-    return (configured or service_name)[:200]
+    stack = f"mixroom-app-api-{config.ENVIRONMENT}" if config.ENVIRONMENT else ""
+    return (configured or stack or service_name)[:200]
 
 
 def init_sentry(service_name: str) -> None:

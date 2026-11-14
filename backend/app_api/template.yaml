@@ -469,7 +469,6 @@ Globals:
         POSTHOG_API_KEY: !Ref PostHogApiKey
         POSTHOG_HOST: !Ref PostHogHost
         SENTRY_DSN: !Ref SentryDsn
-        SENTRY_RELEASE: !Sub "${AWS::StackName}"
         ENVIRONMENT: !Ref StageName
         CLOUD_PROJECT_DOCUMENTS_BUCKET: !If
           - IsCloudProjectR2Storage
@@ -1525,16 +1524,6 @@ Resources:
       Policies:
         - Statement:
             - Effect: Allow
-              Action: s3:ListBucket
-              Resource: !GetAtt TelemetryProjectSnapshotsBucket.Arn
-              Condition:
-                StringLike:
-                  s3:prefix: 'comment-events/v1/*'
-            - Effect: Allow
-              Action: [s3:GetObject, s3:PutObject, s3:DeleteObject]
-              Resource: !Sub '${TelemetryProjectSnapshotsBucket.Arn}/comment-events/v1/*'
-        - Statement:
-            - Effect: Allow
               Action:
                 - ssm:GetParameter
               Resource:
@@ -1587,6 +1576,16 @@ Resources:
                   - secretsmanager:GetSecretValue
                 Resource: !Ref StibeeAccessTokenSecretArn
           - !Ref AWS::NoValue
+        - Statement:
+            - Effect: Allow
+              Action: s3:ListBucket
+              Resource: !GetAtt TelemetryProjectSnapshotsBucket.Arn
+              Condition:
+                StringLike:
+                  s3:prefix: 'comment-events/v1/*'
+            - Effect: Allow
+              Action: [s3:GetObject, s3:PutObject, s3:DeleteObject]
+              Resource: !Sub '${TelemetryProjectSnapshotsBucket.Arn}/comment-events/v1/*'
       Events:
         UsernameAvailability:
           Type: Api
@@ -1788,6 +1787,8 @@ Resources:
                 StringEquals:
                   kms:ViaService: !Sub ssm.${AWS::Region}.amazonaws.com
                   kms:CallerAccount: !Ref AWS::AccountId
+        - DynamoDBReadPolicy:
+            TableName: !Ref AuthAccountsTable
         - DynamoDBCrudPolicy:
             TableName: !Ref AuthSessionsTable
         - DynamoDBCrudPolicy:

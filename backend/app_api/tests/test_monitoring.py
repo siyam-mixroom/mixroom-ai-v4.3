@@ -132,6 +132,16 @@ class AppApiMonitoringTests(unittest.TestCase):
             {"user_id": "user-9", "endpoint": "/v1/billing/web/checkout-session"},
         )
 
+    def test_release_defaults_to_the_stack_name(self) -> None:
+        with mock.patch.object(monitoring.config, "ENVIRONMENT", "prod"), mock.patch.dict(os.environ, clear=False):
+            os.environ.pop("SENTRY_RELEASE", None)
+            self.assertEqual(monitoring._release_name("mixroom-app-api-auth"), "mixroom-app-api-prod")
+            os.environ["SENTRY_RELEASE"] = "custom"
+            self.assertEqual(monitoring._release_name("mixroom-app-api-auth"), "custom")
+        with mock.patch.object(monitoring.config, "ENVIRONMENT", ""), mock.patch.dict(os.environ, clear=False):
+            os.environ.pop("SENTRY_RELEASE", None)
+            self.assertEqual(monitoring._release_name("mixroom-app-api-auth"), "mixroom-app-api-auth")
+
 
 if __name__ == "__main__":
     unittest.main()

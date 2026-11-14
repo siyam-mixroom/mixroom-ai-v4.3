@@ -377,5 +377,82 @@ class CompleteSocialSignInTests(unittest.TestCase):
         self.assertEqual(raised.exception.code, "SOCIAL_REAUTH_MISMATCH")
 
 
+class DesktopOAuthTests(unittest.TestCase):
+    def setUp(self):
+        from src.common import desktop_oauth
+        self.oauth = desktop_oauth
+        self.payload = {
+            'desktop_authorization_code': 'one-use-code',
+            'desktop_redirect_uri': 'http://127.0.0.1:43819/oauth/google',
+            'desktop_code_verifier': 'v' * 43,
+            'desktop_nonce': 'n' * 43,
+        }
+
+    def test_google_exchange_sends_pkce_and_keeps_secret_server_side(self):
+        import json
+        import urllib.parse
+        response = mock.MagicMock()
+        response.__enter__.return_value.read.return_value = json.dumps({'id_token': 'jwt'}).encode()
+        with mock.patch.object(self.oauth, 'provider_config', return_value={
+            'client_id': 'desktop-id', 'client_secret': 'server-secret',
+        }), mock.patch.object(self.oauth.urllib.request, 'urlopen', return_value=response) as send:
+            tokens, client = self.oauth.exchange_code('google', self.payload)
+        request = send.call_args.args[0]
+        form = urllib.parse.parse_qs(request.data.decode())
+        self.assertEqual(request.full_url, 'https://oauth2.googleapis.com/token')
+        self.assertEqual(form['code_verifier'], ['v' * 43])
+        self.assertEqual(form['client_secret'], ['server-secret'])
+        self.assertEqual((tokens, client), ({'id_token': 'jwt'}, 'desktop-id'))
+
+    def test_unregistered_redirects_fail_before_network_or_secret_access(self):
+        for redirect in [
+            'https://evil.example/oauth/google',
+            'http://localhost:43819/oauth/google',
+            'http://127.0.0.1:43819/oauth/google?next=evil',
+            'http://127.0.0.1:43819/oauth/google#fragment',
+            'http://user@127.0.0.1:43819/oauth/google',
+            'http://127.0.0.1:80/oauth/google',
+            'http://127.0.0.1:bad/oauth/google',
+        ]:
+            with self.subTest(redirect=redirect), mock.patch.object(self.oauth, 'provider_config') as read:
+                with self.assertRaises(ValueError):
+                    self.oauth.exchange_code('google', dict(self.payload, desktop_redirect_uri=redirect))
+                read.assert_not_called()
+
+    def test_kakao_accepts_only_registered_callback_and_never_uses_google_endpoint(self):
+        import json
+        response = mock.MagicMock()
+        response.__enter__.return_value.read.return_value = json.dumps({'access_token': 'kakao-token'}).encode()
+        payload = dict(self.payload, desktop_redirect_uri='http://127.0.0.1:43819/oauth/kakao')
+        with mock.patch.object(self.oauth, 'provider_config', return_value={'client_id': 'rest-key'}), mock.patch.object(self.oauth.urllib.request, 'urlopen', return_value=response) as send:
+            self.assertEqual(self.oauth.exchange_code('kakao', payload)[0], {'access_token': 'kakao-token'})
+            self.assertEqual(send.call_args.args[0].full_url, 'https://kauth.kakao.com/oauth/token')
+        with self.assertRaises(ValueError):
+            self.oauth.exchange_code('kakao', dict(payload, desktop_redirect_uri='http://127.0.0.1:43820/oauth/kakao'))
+
+    def test_provider_error_does_not_expose_code_or_secret(self):
+        import urllib.error
+        with mock.patch.object(self.oauth, 'provider_config', return_value={'client_id': 'desktop-id'}), mock.patch.object(self.oauth.urllib.request, 'urlopen', side_effect=urllib.error.URLError('SECRET_CODE_AND_TOKEN')):
+            with self.assertRaisesRegex(ValueError, '^Desktop sign-in could not be completed') as raised:
+                self.oauth.exchange_code('google', self.payload)
+        self.assertNotIn('SECRET_CODE_AND_TOKEN', str(raised.exception))
+
+    def test_google_desktop_identity_rejects_wrong_audience_or_nonce(self):
+        for audience, nonce in [('wrong-id', 'nonce'), ('desktop-id', 'wrong-nonce')]:
+            with mock.patch.object(social_auth.google_id_token, 'verify_oauth2_token', return_value={
+                'aud': audience, 'nonce': nonce,
+            }):
+                with self.assertRaisesRegex(ValueError, 'does not match'):
+                    social_auth._verify_google_identity({'id_token': 'jwt'}, desktop_client_id='desktop-id', desktop_nonce='nonce')
+
+    def test_google_desktop_identity_requires_signed_token_and_verified_email(self):
+        with mock.patch.object(social_auth.google_id_token, 'verify_oauth2_token', return_value={
+            'aud': 'desktop-id', 'nonce': 'nonce', 'sub': 'subject',
+            'email': 'test@example.com', 'email_verified': True,
+        }):
+            result = social_auth._verify_google_identity({'id_token': 'jwt'}, desktop_client_id='desktop-id', desktop_nonce='nonce')
+            self.assertEqual(result.subject, 'subject')
+
+
 if __name__ == "__main__":
     unittest.main()

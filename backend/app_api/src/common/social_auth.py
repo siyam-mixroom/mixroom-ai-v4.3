@@ -20,6 +20,7 @@ from .native_auth import (
 )
 from .repository import BillingRepository
 from .secrets import load_social_auth_secret
+from .desktop_oauth import exchange_code
 
 _repo = BillingRepository()
 _google_request = Request()
@@ -117,6 +118,14 @@ def verify_social_reauthentication(
 
 def _verify_social_identity(provider: str, payload: Dict[str, Any]) -> SocialIdentity:
     normalized_provider = str(provider or "").strip().lower()
+    if 'desktop_authorization_code' in payload:
+        tokens, client_id = exchange_code(normalized_provider, payload)
+        if normalized_provider == 'google':
+            return _verify_google_identity(
+                tokens, desktop_client_id=client_id,
+                desktop_nonce=payload['desktop_nonce'],
+            )
+        return _verify_kakao_identity(tokens)
     if normalized_provider == "google":
         return _verify_google_identity(payload)
     if normalized_provider == "apple":
@@ -130,11 +139,13 @@ def _verify_social_identity(provider: str, payload: Dict[str, Any]) -> SocialIde
     )
 
 
-def _verify_google_identity(payload: Dict[str, Any]) -> SocialIdentity:
+def _verify_google_identity(
+    payload: Dict[str, Any], *, desktop_client_id: str = '', desktop_nonce: str = '',
+) -> SocialIdentity:
     token = str(payload.get("id_token") or "").strip()
     if not token:
         raise ValueError("Google sign-in did not return an ID token.")
-    if not config.GOOGLE_OAUTH_CLIENT_IDS:
+    if not config.GOOGLE_OAUTH_CLIENT_IDS and not desktop_client_id:
         raise ValueError("Google sign-in is not configured on the backend.")
 
     try:
@@ -149,7 +160,10 @@ def _verify_google_identity(payload: Dict[str, Any]) -> SocialIdentity:
     audience = str(claims.get("aud") or "").strip()
     authorized_party = str(claims.get("azp") or "").strip()
     allowed_client_ids = set(config.GOOGLE_OAUTH_CLIENT_IDS)
-    if audience not in allowed_client_ids and authorized_party not in allowed_client_ids:
+    if desktop_client_id:
+        if audience != desktop_client_id or claims.get('nonce') != desktop_nonce:
+            raise ValueError('Google desktop sign-in token does not match this request.')
+    elif audience not in allowed_client_ids and authorized_party not in allowed_client_ids:
         raise ValueError("Google sign-in token audience is not allowed.")
 
     subject = str(claims.get("sub") or "").strip()
