@@ -1,0 +1,16 @@
+# Per-plan AI limits (PLAN.md §3.9). Prompt limits keep the values from
+# backend/llm_proxy/src/config/ai_limits.ts; ai_goal_runs_daily and
+# goal_budget_usd are new. `null` means unlimited (enterprise: custom).
+plans:
+  free:       { ai_prompts_daily: 100,  ai_prompts_weekly: 400,  ai_goal_runs_daily: 3,  goal_budget_usd: 0.50, ai_model_tier: standard }
+  starter:    { ai_prompts_daily: 400,  ai_prompts_weekly: 1500, ai_goal_runs_daily: 10, goal_budget_usd: 1.00, ai_model_tier: standard }
+  producer:   { ai_prompts_daily: 1000, ai_prompts_weekly: 4000, ai_goal_runs_daily: 30, goal_budget_usd: 2.00, ai_model_tier: advanced }
+  studio:     { ai_prompts_daily: 1000, ai_prompts_weekly: 4000, ai_goal_runs_daily: 30, goal_budget_usd: 2.00, ai_model_tier: advanced }
+  education:  { ai_prompts_daily: 400,  ai_prompts_weekly: 1500, ai_goal_runs_daily: 10, goal_budget_usd: 1.00, ai_model_tier: standard }
+  enterprise: { ai_prompts_daily: null, ai_prompts_weekly: null, ai_goal_runs_daily: null, goal_budget_usd: 5.00, ai_model_tier: custom }
+
+# Which kind a mode consumes.
+mode_kinds:
+  conversation: prompts
+  quick_action: prompts
+  goal: goal_runs

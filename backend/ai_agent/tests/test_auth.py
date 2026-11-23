@@ -1,0 +1,70 @@
+"""App API token verification (stdlib only)."""
+from __future__ import annotations
+
+import asyncio
+import time
+import unittest
+
+from ai_agent.auth import AuthError, StaticSessionStore, TokenVerifier, mint_token
+
+SECRET = "test-secret"
+
+
+class RejectingStore:
+    async def session_is_valid(self, user_id: str, session_id: str) -> bool:
+        return False
+
+
+def verifier(store=None, now=None) -> TokenVerifier:
+    return TokenVerifier(SECRET, "mixroom-native-auth", "mixroom-app", store or StaticSessionStore(), now=now or time.time)
+
+
+class TokenTests(unittest.TestCase):
+    def test_roundtrip(self):
+        tok = mint_token(SECRET, sub="user-1", sid="sess-1", extra={"email": "a@b.c"})
+        p = asyncio.run(verifier().verify(tok))
+        self.assertEqual((p.user_id, p.session_id, p.email, p.token_use), ("user-1", "sess-1", "a@b.c", "access"))
+
+    def test_wrong_secret(self):
+        tok = mint_token("other", sub="u", sid="s")
+        with self.assertRaises(AuthError) as cm:
+            asyncio.run(verifier().verify(tok))
+        self.assertEqual(cm.exception.code, "unauthorized")
+
+    def test_tampered_payload(self):
+        tok = mint_token(SECRET, sub="u", sid="s")
+        h, p, s = tok.split(".")
+        with self.assertRaises(AuthError):
+            asyncio.run(verifier().verify(f"{h}.{p[:-2]}xx.{s}"))
+
+    def test_expired(self):
+        tok = mint_token(SECRET, sub="u", sid="s", ttl_seconds=60)
+        with self.assertRaises(AuthError) as cm:
+            asyncio.run(verifier(now=lambda: time.time() + 3600).verify(tok))
+        self.assertEqual(cm.exception.code, "token_expired")
+
+    def test_wrong_audience_and_issuer(self):
+        for kw in ({"audience": "other-app"}, {"issuer": "someone-else"}):
+            tok = mint_token(SECRET, sub="u", sid="s", **kw)
+            with self.assertRaises(AuthError):
+                asyncio.run(verifier().verify(tok))
+
+    def test_refresh_token_use_rejected(self):
+        tok = mint_token(SECRET, sub="u", sid="s", token_use="refresh")
+        with self.assertRaises(AuthError):
+            asyncio.run(verifier().verify(tok))
+
+    def test_session_store_consulted(self):
+        tok = mint_token(SECRET, sub="u", sid="s")
+        with self.assertRaises(AuthError) as cm:
+            asyncio.run(verifier(store=RejectingStore()).verify(tok))
+        self.assertIn("Session", cm.exception.message)
+
+    def test_malformed(self):
+        for bad in ("", "abc", "a.b", "a.b.c.d"):
+            with self.assertRaises(AuthError):
+                asyncio.run(verifier().verify(bad))
+
+
+if __name__ == "__main__":
+    unittest.main()
