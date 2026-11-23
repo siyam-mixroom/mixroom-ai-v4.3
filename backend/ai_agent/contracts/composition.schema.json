@@ -1,0 +1,242 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mixroom.ai/schemas/ai_v4/composition.schema.json",
+  "title": "Composition contracts",
+  "description": "CompositionBrief (main agent -> Composer) and CompositionSpec (Composer -> client renderer). Field names follow the MusicSpecV3 design in docs/engineering/ai_v3_adaptive_planner.md. Units are beats; velocities 0..1; the model never writes raw note arrays.",
+  "$defs": {
+    "Role": { "type": "string", "enum": ["drums", "bass", "chords", "pad", "melody", "lead", "arp", "fx", "samples"] },
+    "Density": { "type": "string", "enum": ["low", "med", "high"] },
+    "Tonic": { "type": "string", "enum": ["C", "C#", "Db", "D", "D#", "Eb", "E", "F", "F#", "Gb", "G", "G#", "Ab", "A", "A#", "Bb", "B"] },
+    "Scale": { "type": "string", "enum": ["major", "minor", "dorian", "mixolydian", "lydian", "phrygian", "harmonic_minor", "melodic_minor", "pentatonic_major", "pentatonic_minor", "blues"] },
+    "Meter": { "type": "object", "required": ["numerator", "denominator"], "additionalProperties": false, "properties": { "numerator": { "type": "integer", "minimum": 1, "maximum": 32 }, "denominator": { "type": "integer", "enum": [1, 2, 4, 8, 16] } } },
+
+    "Harmony": {
+      "type": "object",
+      "description": "Chord plan for the brief's bars. Either chord symbols (absolute) or scale degrees (relative to key).",
+      "required": ["harmonic_rhythm_beats", "progression"],
+      "additionalProperties": false,
+      "properties": {
+        "harmonic_rhythm_beats": { "type": "number", "exclusiveMinimum": 0, "description": "Beats per chord by default; individual entries may override with duration_beats." },
+        "progression": {
+          "type": "array", "minItems": 1, "maxItems": 64,
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "properties": {
+              "chord": { "type": "string", "description": "Chord symbol such as Am7, F, G/B, Csus4; or a degree like ii, V7, bVII." },
+              "duration_beats": { "type": "number", "exclusiveMinimum": 0 }
+            },
+            "required": ["chord"]
+          }
+        }
+      }
+    },
+
+    "Groove": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "swing": { "type": "number", "minimum": 0, "maximum": 1, "description": "0 straight, ~0.55-0.67 typical swing." },
+        "syncopation": { "type": "number", "minimum": 0, "maximum": 1 },
+        "humanize": { "type": "number", "minimum": 0, "maximum": 1, "description": "Timing/velocity randomization amount." },
+        "density": { "$ref": "#/$defs/Density" }
+      }
+    },
+
+    "Relationship": {
+      "type": "object",
+      "required": ["target", "relation"],
+      "additionalProperties": false,
+      "properties": {
+        "target": { "oneOf": [ { "type": "object", "required": ["row_id"], "additionalProperties": false, "properties": { "row_id": { "type": "integer", "minimum": 0 } } }, { "type": "object", "required": ["clip_id"], "additionalProperties": false, "properties": { "clip_id": { "type": "string" } } } ] },
+        "relation": { "type": "string", "enum": ["follow_harmony", "lock_to_groove", "complement", "avoid_range", "call_response", "double"] },
+        "summary": { "type": "string", "maxLength": 400, "description": "Compact notation or description of that material so the Composer can fit against it." }
+      }
+    },
+
+    "CompositionBrief": {
+      "type": "object",
+      "required": ["brief_id", "project_digest", "project", "target", "role", "style_tags", "mood_tags", "energy", "density", "user_text"],
+      "additionalProperties": false,
+      "properties": {
+        "brief_id": { "type": "string" },
+        "project_digest": { "type": "string", "description": "state_digest the brief was built from; the renderer refuses when the digest has changed." },
+        "project": {
+          "type": "object", "required": ["key", "scale", "meter", "tempo_bpm"], "additionalProperties": false,
+          "properties": { "key": { "$ref": "#/$defs/Tonic" }, "scale": { "$ref": "#/$defs/Scale" }, "meter": { "$ref": "#/$defs/Meter" }, "tempo_bpm": { "type": "number", "minimum": 20, "maximum": 400 } }
+        },
+        "target": {
+          "type": "object", "required": ["destination", "start_beat", "length_bars"], "additionalProperties": false,
+          "properties": {
+            "destination": { "oneOf": [
+              { "type": "object", "required": ["row_id"], "additionalProperties": false, "properties": { "row_id": { "type": "integer", "minimum": 0 } } },
+              { "type": "object", "required": ["new_row"], "additionalProperties": false, "properties": { "new_row": { "type": "object", "required": ["name"], "additionalProperties": false, "properties": { "name": { "type": "string", "minLength": 1, "maxLength": 80 }, "instrument_hint": { "type": "string", "description": "Free text like 'warm pad' or an instrument_id; the Composer picks the final instrument." } } } } }
+            ] },
+            "start_beat": { "type": "number", "minimum": 0 },
+            "length_bars": { "type": "integer", "minimum": 1, "maximum": 32, "description": "8-16 typical; keeps each brief within the 512-note budget and the per-phase time target." }
+          }
+        },
+        "role": { "$ref": "#/$defs/Role" },
+        "section": { "type": "object", "additionalProperties": false, "properties": { "name": { "type": "string" }, "index": { "type": "integer", "minimum": 0 }, "function": { "type": "string", "enum": ["intro", "verse", "pre_chorus", "chorus", "bridge", "drop", "breakdown", "outro", "loop", "other"] } } },
+        "style_tags": { "type": "array", "maxItems": 8, "items": { "type": "string", "minLength": 1, "maxLength": 40 } },
+        "mood_tags": { "type": "array", "maxItems": 8, "items": { "type": "string", "minLength": 1, "maxLength": 40 } },
+        "energy": { "type": "number", "minimum": 0, "maximum": 1 },
+        "density": { "$ref": "#/$defs/Density" },
+        "harmony": { "anyOf": [ { "$ref": "#/$defs/Harmony" }, { "type": "null" } ], "description": "Given when another part already defines the harmony; otherwise the Composer writes it." },
+        "groove": { "anyOf": [ { "$ref": "#/$defs/Groove" }, { "type": "null" } ], "description": "Given when drums already exist." },
+        "relationships": { "type": "array", "maxItems": 8, "items": { "$ref": "#/$defs/Relationship" } },
+        "constraints": {
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "pitch_range": { "type": "array", "items": { "type": "integer", "minimum": 0, "maximum": 127 }, "minItems": 2, "maxItems": 2 },
+            "avoid_pitch_classes": { "type": "array", "items": { "type": "integer", "minimum": 0, "maximum": 11 } },
+            "max_notes": { "type": "integer", "minimum": 1, "maximum": 512, "default": 512 },
+            "instrument_id": { "type": "string", "description": "Force a specific instrument." },
+            "sample_only": { "type": "boolean" }
+          }
+        },
+        "user_text": { "type": "string", "maxLength": 2000, "description": "The user's original wording, verbatim." },
+        "n_candidates": { "type": "integer", "minimum": 1, "maximum": 3, "default": 1 },
+        "seed": { "anyOf": [ { "type": "integer", "minimum": 0 }, { "type": "null" } ] }
+      }
+    },
+
+    "DrumGrid": {
+      "type": "object",
+      "description": "Step grid per lane. Each string has steps_per_bar * bars characters: 'x' hit, 'X' accent, 'g' ghost, '.' rest. Lanes map to the kit's note_names (kick, snare, hat_closed, hat_open, clap, rim, tom_lo, tom_mid, tom_hi, crash, ride, perc1, perc2).",
+      "required": ["steps_per_bar", "lanes"],
+      "additionalProperties": false,
+      "properties": {
+        "steps_per_bar": { "type": "integer", "enum": [8, 12, 16, 24, 32] },
+        "lanes": { "type": "object", "minProperties": 1, "maxProperties": 13, "additionalProperties": { "type": "string", "pattern": "^[xXg.]+$" } },
+        "fills": {
+          "type": "array", "maxItems": 8,
+          "items": { "type": "object", "required": ["bar", "kind"], "additionalProperties": false, "properties": { "bar": { "type": "integer", "minimum": 1 }, "kind": { "type": "string", "enum": ["snare_roll", "tom_run", "crash_in", "stutter", "drop_out"] }, "length_beats": { "type": "number", "exclusiveMinimum": 0, "maximum": 4 } } }
+        }
+      }
+    },
+
+    "ChordNotation": {
+      "type": "object",
+      "required": ["harmony", "voicing", "rhythm"],
+      "additionalProperties": false,
+      "properties": {
+        "harmony": { "$ref": "#/$defs/Harmony" },
+        "voicing": { "type": "string", "enum": ["pad", "piano", "stab", "spread", "close", "power"] },
+        "inversion_policy": { "type": "string", "enum": ["smooth", "root", "random"], "default": "smooth" },
+        "rhythm": {
+          "type": "string",
+          "description": "Rhythm pattern per bar in steps of 1/16: 'x' = chord hit, '-' = sustain, '.' = rest. Length 16 (4/4). Example whole-note pad: 'x---------------'. Example off-beat stabs: '..x...x...x...x.'",
+          "pattern": "^[x\\-.]+$"
+        },
+        "octave_center": { "type": "integer", "minimum": 2, "maximum": 6, "default": 4 }
+      }
+    },
+
+    "LineNotation": {
+      "type": "object",
+      "description": "Bass and melody lines in a compact ABC-like form. Each token is pitch[octave][/duration] where pitch is a note name (C, F#, Bb), a scale degree (1..7 with optional # or b, relative to the key), or 'r' for rest; octave is optional (defaults to octave_center); duration is in 1/16ths (default 4 = quarter). Bars separated by '|'. Example: '1/4 1/4 5/8 | b7/4 5/4 1/8'. Ties: '~'.",
+      "required": ["tokens"],
+      "additionalProperties": false,
+      "properties": {
+        "tokens": { "type": "string", "minLength": 1, "maxLength": 4000 },
+        "octave_center": { "type": "integer", "minimum": 1, "maximum": 7 },
+        "articulation": { "type": "string", "enum": ["legato", "normal", "staccato"], "default": "normal" }
+      }
+    },
+
+    "ArpNotation": {
+      "type": "object",
+      "required": ["harmony", "pattern", "rate"],
+      "additionalProperties": false,
+      "properties": {
+        "harmony": { "$ref": "#/$defs/Harmony" },
+        "pattern": { "type": "string", "enum": ["up", "down", "up_down", "random", "as_played"] },
+        "rate": { "type": "string", "enum": ["1/4", "1/8", "1/8T", "1/16", "1/16T", "1/32"] },
+        "octaves": { "type": "integer", "minimum": 1, "maximum": 4, "default": 1 },
+        "gate": { "type": "number", "minimum": 0.1, "maximum": 1, "default": 0.8 }
+      }
+    },
+
+    "SamplePlacement": {
+      "type": "object",
+      "required": ["asset_id", "start_beat"],
+      "additionalProperties": false,
+      "properties": {
+        "asset_id": { "type": "string", "minLength": 1 },
+        "start_beat": { "type": "number", "minimum": 0, "description": "Relative to the brief's start_beat." },
+        "repeat_every_beats": { "anyOf": [ { "type": "number", "exclusiveMinimum": 0 }, { "type": "null" } ] },
+        "gain_db": { "type": "number", "minimum": -24, "maximum": 12, "default": 0 },
+        "tempo_follow": { "type": "boolean", "default": true }
+      }
+    },
+
+    "Performance": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "swing": { "type": "number", "minimum": 0, "maximum": 1 },
+        "velocity": { "type": "string", "enum": ["soft", "med", "hard"] },
+        "velocity_curve": { "type": "string", "enum": ["flat", "accent_downbeats", "crescendo", "decrescendo"] },
+        "humanize": { "type": "number", "minimum": 0, "maximum": 1 },
+        "timing_offset_ms": { "type": "number", "minimum": -40, "maximum": 40, "description": "Push/pull feel." }
+      }
+    },
+
+    "CompositionSpec": {
+      "type": "object",
+      "required": ["spec_id", "brief_id", "role", "instrument", "notation", "performance", "summary"],
+      "additionalProperties": false,
+      "properties": {
+        "spec_id": { "type": "string" },
+        "brief_id": { "type": "string" },
+        "role": { "$ref": "#/$defs/Role" },
+        "instrument": {
+          "type": "object", "required": ["instrument_id", "reason"], "additionalProperties": false,
+          "properties": { "instrument_id": { "type": "string", "minLength": 1, "description": "From the manifest; for role=samples use the audio-row sentinel 'audio'." }, "preset": { "type": "string" }, "reason": { "type": "string", "maxLength": 200 } }
+        },
+        "notation": {
+          "oneOf": [
+            { "type": "object", "required": ["kind", "drums"], "additionalProperties": false, "properties": { "kind": { "const": "drums" }, "drums": { "$ref": "#/$defs/DrumGrid" } } },
+            { "type": "object", "required": ["kind", "chords"], "additionalProperties": false, "properties": { "kind": { "const": "chords" }, "chords": { "$ref": "#/$defs/ChordNotation" } } },
+            { "type": "object", "required": ["kind", "line"], "additionalProperties": false, "properties": { "kind": { "const": "line" }, "line": { "$ref": "#/$defs/LineNotation" } } },
+            { "type": "object", "required": ["kind", "arp"], "additionalProperties": false, "properties": { "kind": { "const": "arp" }, "arp": { "$ref": "#/$defs/ArpNotation" } } },
+            { "type": "object", "required": ["kind", "samples"], "additionalProperties": false, "properties": { "kind": { "const": "samples" }, "samples": { "type": "array", "minItems": 1, "maxItems": 64, "items": { "$ref": "#/$defs/SamplePlacement" } } } }
+          ]
+        },
+        "performance": { "$ref": "#/$defs/Performance" },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "seed": { "anyOf": [ { "type": "integer", "minimum": 0 }, { "type": "null" } ] }
+      }
+    },
+
+    "MidiNote": {
+      "type": "object",
+      "required": ["pitch", "start_beat", "length_beats", "velocity"],
+      "additionalProperties": false,
+      "properties": {
+        "pitch": { "type": "integer", "minimum": 0, "maximum": 127 },
+        "start_beat": { "type": "number", "minimum": 0 },
+        "length_beats": { "type": "number", "exclusiveMinimum": 0 },
+        "velocity": { "type": "number", "minimum": 0, "maximum": 1 }
+      }
+    },
+
+    "GeneratedMusicBundle": {
+      "type": "object",
+      "description": "What a renderer produces from a CompositionSpec before insertion; used by the validator, candidate scoring and previews.",
+      "required": ["spec_id", "notes", "placements", "length_beats"],
+      "additionalProperties": false,
+      "properties": {
+        "spec_id": { "type": "string" },
+        "notes": { "type": "array", "maxItems": 2048, "items": { "$ref": "#/$defs/MidiNote" } },
+        "placements": { "type": "array", "items": { "$ref": "#/$defs/SamplePlacement" } },
+        "length_beats": { "type": "number", "exclusiveMinimum": 0 },
+        "renderer": { "type": "string", "description": "e.g. 'rules_v1', 'neural_midi_v1'" },
+        "renderer_version": { "type": "string" },
+        "seed": { "type": "integer" },
+        "warnings": { "type": "array", "items": { "type": "string" } },
+        "preview_ref": { "type": "string" }
+      }
+    }
+  }
+}

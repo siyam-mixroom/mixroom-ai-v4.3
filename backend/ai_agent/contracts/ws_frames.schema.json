@@ -1,0 +1,1124 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mixroom.ai/schemas/ai_v4/ws_frames.schema.json",
+  "title": "AiV4WebSocketFrame",
+  "description": "Every message on /v1/ai/ws is one JSON object with a `type` and a `v` (protocol version). Frames are validated against the matching $defs entry by type. Client->server and server->client frames share one namespace. All ids are UUID strings unless noted.",
+  "type": "object",
+  "required": [
+    "type",
+    "v"
+  ],
+  "properties": {
+    "type": {
+      "type": "string"
+    },
+    "v": {
+      "type": "integer",
+      "const": 1
+    }
+  },
+  "oneOf": [
+    {
+      "$ref": "#/$defs/hello"
+    },
+    {
+      "$ref": "#/$defs/session_ready"
+    },
+    {
+      "$ref": "#/$defs/user_message"
+    },
+    {
+      "$ref": "#/$defs/user_choice"
+    },
+    {
+      "$ref": "#/$defs/assistant_delta"
+    },
+    {
+      "$ref": "#/$defs/assistant_done"
+    },
+    {
+      "$ref": "#/$defs/command_exec_batch"
+    },
+    {
+      "$ref": "#/$defs/command_result"
+    },
+    {
+      "$ref": "#/$defs/query_exec"
+    },
+    {
+      "$ref": "#/$defs/query_result"
+    },
+    {
+      "$ref": "#/$defs/job_status"
+    },
+    {
+      "$ref": "#/$defs/ask_user"
+    },
+    {
+      "$ref": "#/$defs/run_status"
+    },
+    {
+      "$ref": "#/$defs/run_cancel"
+    },
+    {
+      "$ref": "#/$defs/resume"
+    },
+    {
+      "$ref": "#/$defs/project_changed"
+    },
+    {
+      "$ref": "#/$defs/ping"
+    },
+    {
+      "$ref": "#/$defs/pong"
+    },
+    {
+      "$ref": "#/$defs/error"
+    }
+  ],
+  "$defs": {
+    "hello": {
+      "description": "client -> server. First frame on a connection. The access token is an App API JWT (not a header, so all ws clients can send it).",
+      "properties": {
+        "type": {
+          "const": "hello"
+        },
+        "v": {
+          "const": 1
+        },
+        "access_token": {
+          "type": "string",
+          "minLength": 1
+        },
+        "project_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "locale": {
+          "type": "string",
+          "enum": [
+            "en",
+            "ko",
+            "ja"
+          ]
+        },
+        "capability_manifest": {
+          "$ref": "capability_manifest.schema.json"
+        },
+        "resume": {
+          "description": "Present when reconnecting to continue a run.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "required": [
+                "run_id",
+                "last_applied_command_id"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "run_id": {
+                  "type": "string"
+                },
+                "last_applied_command_id": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "v",
+        "access_token",
+        "project_id",
+        "locale",
+        "capability_manifest"
+      ],
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "session_ready": {
+      "description": "server -> client. Reply to hello.",
+      "properties": {
+        "type": {
+          "const": "session.ready"
+        },
+        "v": {
+          "const": 1
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "user_id": {
+          "type": "string"
+        },
+        "limits": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "prompts_remaining_today": {
+              "type": "integer"
+            },
+            "goal_runs_remaining_today": {
+              "type": "integer"
+            },
+            "can_submit": {
+              "type": "boolean"
+            },
+            "blocked_by": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        },
+        "token_expires_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "resumed_run": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/run_status"
+            }
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "v",
+        "session_id",
+        "user_id",
+        "limits",
+        "token_expires_at"
+      ],
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "user_message": {
+      "description": "client -> server. A user turn in one of the three modes. conversation_id groups Mode 1 turns; omit to start a new conversation.",
+      "properties": {
+        "type": {
+          "const": "user.message"
+        },
+        "v": {
+          "const": 1
+        },
+        "message_id": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "conversation",
+            "quick_action",
+            "goal"
+          ]
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8000
+        },
+        "conversation_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "attachments": {
+          "type": "array",
+          "maxItems": 4,
+          "items": {
+            "type": "object",
+            "required": [
+              "kind",
+              "ref"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "reference_audio",
+                  "midi_file",
+                  "image"
+                ]
+              },
+              "ref": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "selection": {
+          "description": "Current editor selection so 'this clip' resolves. Stable ids only.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "row_ids": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              }
+            },
+            "clip_ids": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "playhead_beat": {
+              "type": "number"
+            }
+          }
+        }
+      },
+      "required": [
+        "type",
+        "v",
+        "message_id",
+        "mode",
+        "text"
+      ],
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "user_choice": {
+      "description": "client -> server. Answer to an ask.user frame (clarifying question, plan approval, candidate pick, confirmation).",
+      "properties": {
+        "type": {
+          "const": "user.choice"
+        },
+        "v": {
+          "const": 1
+        },
+        "run_id": {
+          "type": "string"
+        },
+        "question_id": {
+          "type": "string"
+        },
+        "answer": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": [
+                "kind",
+                "option_id"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "option"
+                },
+                "option_id": {
+                  "type": "string"
+                }
+              }
+            },
+            {
+              "type": "object",
+              "required": [
+                "kind",
+                "text"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "text"
+                },
+                "text": {
+                  "type": "string",
+                  "maxLength": 4000
+                }
+              }
+            },
+            {
+              "type": "object",
+              "required": [
+                "kind",
+                "approved"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "approval"
+                },
+                "approved": {
+                  "type": "boolean"
+                },
+                "edits": {
+                  "type": "string",
+                  "maxLength": 4000
+                }
+              }
+            },
+            {
+              "type": "object",
+              "required": [
+                "kind"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "cancel"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "v",
+        "run_id",
+        "question_id",
+        "answer"
+      ],
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "assistant_delta": {
+      "description": "server -> client. Streamed text tokens.",
+      "properties": {
+        "type": {
+          "const": "assistant.delta"
+        },
+        "v": {
+          "const": 1
+        },
+        "run_id": {
+          "type": "string"
+        },
+        "message_id": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "v",
+        "run_id",
+        "message_id",
+        "text"
+      ],
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "assistant_done": {
+      "description": "server -> client. Final assistant message for a turn. For mutations, `receipts` are the verified client receipts, not model claims.",
+      "properties": {
+        "type": {
+          "const": "assistant.done"
+        },
+        "v": {
+          "const": 1
+        },
+        "run_id": {
+          "type": "string"
+        },
+        "message_id": {
+          "type": "string"
+        },
+        "conversation_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "text": {
+          "type": "string"
+        },
+        "receipts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/receipt"
+          }
+        },
+        "usage": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "input_tokens": {
+              "type": "integer"
+            },
+            "output_tokens": {
+              "type": "integer"
+            },
+            "cached_tokens": {
+              "type": "integer"
+            },
+            "cost_usd": {
+              "type": "number"
+            }
+          }
+        },
+        "limits": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "type",
+        "v",
+        "run_id",
+        "message_id",
+        "text"
+      ],
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "command": {
+      "type": "object",
+      "required": [
+        "command_id",
+        "name",
+        "args"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "command_id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z_]+\\.[a-z_]+$"
+        },
+        "args": {
+          "type": "object",
+          "description": "Validated against command_catalog.json[name].params"
+        }
+      }
+    },
+    "command_exec_batch": {
+      "description": "server -> client. Execute these commands as one atomic transaction: prepare all against state_digest, apply captured, verify, read back, commit one undo entry; or roll back all. A batch of one is the single-command case. `transaction_id` groups batches of one Goal phase for UI/undo labelling.",
+      "properties": {
+        "type": {
+          "const": "command.exec_batch"
+        },
+        "v": {
+          "const": 1
+        },
+        "batch_id": {
+          "type": "string"
+        },
+        "run_id": {
+          "type": "string"
+        },
+        "transaction_id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Undo-entry label, e.g. 'AI: add drums (verse)'."
+        },
+        "expected_state_digest": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "If set, the client must refuse the batch when its current digest differs (stale plan)."
+        },
+        "commands": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "items": {
+            "$ref": "#/$defs/command"
+          }
+        },
+        "requires_confirmation": {
+          "type": "boolean",
+          "description": "True when the batch contains a destructive command; the client shows a confirm sheet before applying."
+        }
+      },
+      "required": [
+        "type",
+        "v",
+        "batch_id",
+        "run_id",
+        "transaction_id",
+        "commands",
+        "requires_confirmation"
+      ],
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "receipt": {
+      "type": "object",
+      "required": [
+        "command_id",
+        "ok"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "command_id": {
+          "type": "string"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "outputs": {
+          "type": "object",
+          "description": "Produced resources, e.g. { \"row\": 12 } or { \"midi_clip\": \"clip_...\" }"
+        },
+        "readback": {
+          "type": "object",
+          "description": "Observed state after apply, handler-specific."
+        },
+        "before": {
+          "type": "object"
+        },
+        "error": {
+          "$ref": "#/$defs/error_body"
+        }
+      }
+    },
+    "command_result": {
+      "description": "client -> server. Result of a batch. On failure, `failed_command_id` identifies the first failing command and `rolled_back` must be true unless rollback itself failed.",
+      "properties": {
+        "type": {
+          "const": "command.result"
+        },
+        "v": {
+          "const": 1
+        },
+        "batch_id": {
+          "type": "string"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "receipts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/receipt"
+          }
+        },
+        "state_digest": {
+          "type": "string"
+        },
+        "failed_command_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rolled_back": {
+          "type": "boolean"
+        },
+        "rollback_incomplete": {
+          "type": "boolean"
+        },
+        "user_declined": {
+          "type": "boolean",
+          "description": "True when requires_confirmation was set and the user said no."
+        },
+        "error": {
+          "$ref": "#/$defs/error_body"
+        },
+        "duplicate": {
+          "type": "boolean",
+          "description": "True when this batch_id was already applied (idempotent replay); receipts are the original ones."
+        }
+      },
+      "required": [
+        "type",
+        "v",
+        "batch_id",
+        "ok",
+        "receipts",
+        "state_digest"
+      ],
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "query_exec": {
+      "description": "server -> client. Read-only query from contracts/queries.json.",
+      "properties": {
+        "type": {
+          "const": "query.exec"
+        },
+        "v": {
+          "const": 1
+        },
+        "query_id": {
+          "type": "string"
+        },
+        "run_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z_]+\\.[a-z_]+$"
+        },
+        "args": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "type",
+        "v",
+        "query_id",
+        "name",
+        "args"
+      ],
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "query_result": {
+      "description": "client -> server.",
+      "properties": {
+        "type": {
+          "const": "query.result"
+        },
+        "v": {
+          "const": 1
+        },
+        "query_id": {
+          "type": "string"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {},
+        "error": {
+          "$ref": "#/$defs/error_body"
+        }
+      },
+      "required": [
+        "type",
+        "v",
+        "query_id",
+        "ok"
+      ],
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "job_status": {
+      "description": "client -> server. Progress of a staged-job command (export, stems, audio-to-MIDI). The command's receipt arrives in a later command.result when the job finishes.",
+      "properties": {
+        "type": {
+          "const": "job.status"
+        },
+        "v": {
+          "const": 1
+        },
+        "job_id": {
+          "type": "string"
+        },
+        "command_id": {
+          "type": "string"
+        },
+        "batch_id": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "queued",
+            "running",
+            "done",
+            "failed",
+            "cancelled"
+          ]
+        },
+        "progress": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "v",
+        "job_id",
+        "command_id",
+        "batch_id",
+        "state",
+        "progress"
+      ],
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "ask_user": {
+      "description": "server -> client. The run is paused (LangGraph interrupt) until a user.choice with this question_id arrives.",
+      "properties": {
+        "type": {
+          "const": "ask.user"
+        },
+        "v": {
+          "const": 1
+        },
+        "run_id": {
+          "type": "string"
+        },
+        "question_id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "clarify",
+            "approve_plan",
+            "confirm_destructive",
+            "pick_candidate"
+          ]
+        },
+        "prompt": {
+          "type": "string",
+          "minLength": 1
+        },
+        "options": {
+          "type": "array",
+          "maxItems": 6,
+          "items": {
+            "type": "object",
+            "required": [
+              "option_id",
+              "label"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "option_id": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "preview_ref": {
+                "type": "string",
+                "description": "For pick_candidate: a rendered preview the client can audition."
+              }
+            }
+          }
+        },
+        "allow_free_text": {
+          "type": "boolean"
+        },
+        "plan": {
+          "description": "For approve_plan: the structured SongPlan or DiffPlan to render as a card.",
+          "type": "object"
+        }
+      },
+      "required": [
+        "type",
+        "v",
+        "run_id",
+        "question_id",
+        "kind",
+        "prompt",
+        "options",
+        "allow_free_text"
+      ],
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "run_status": {
+      "description": "server -> client. Progress of a run; drives the per-phase UI.",
+      "properties": {
+        "type": {
+          "const": "run.status"
+        },
+        "v": {
+          "const": 1
+        },
+        "run_id": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "conversation",
+            "quick_action",
+            "goal"
+          ]
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "queued",
+            "running",
+            "waiting_user",
+            "done",
+            "failed",
+            "cancelled",
+            "abandoned"
+          ]
+        },
+        "phase": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "progress": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "message": {
+          "type": "string"
+        },
+        "cost_usd": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "type",
+        "v",
+        "run_id",
+        "mode",
+        "state",
+        "progress"
+      ],
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "run_cancel": {
+      "description": "client -> server.",
+      "properties": {
+        "type": {
+          "const": "run.cancel"
+        },
+        "v": {
+          "const": 1
+        },
+        "run_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "v",
+        "run_id"
+      ],
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "resume": {
+      "description": "client -> server. After reconnect (hello.resume) or app foreground: ask the server to re-send any unacknowledged command.exec_batch / ask.user for this run.",
+      "properties": {
+        "type": {
+          "const": "run.resume"
+        },
+        "v": {
+          "const": 1
+        },
+        "run_id": {
+          "type": "string"
+        },
+        "last_applied_batch_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "v",
+        "run_id",
+        "last_applied_batch_id"
+      ],
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "project_changed": {
+      "description": "client -> server. The user edited the project outside the AI; invalidates cached snapshots. Carries only the new digest.",
+      "properties": {
+        "type": {
+          "const": "project.changed"
+        },
+        "v": {
+          "const": 1
+        },
+        "state_digest": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "v",
+        "state_digest"
+      ],
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "ping": {
+      "properties": {
+        "type": {
+          "const": "ping"
+        },
+        "v": {
+          "const": 1
+        },
+        "t": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "type",
+        "v"
+      ],
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "pong": {
+      "properties": {
+        "type": {
+          "const": "pong"
+        },
+        "v": {
+          "const": 1
+        },
+        "t": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "type",
+        "v"
+      ],
+      "additionalProperties": false,
+      "type": "object"
+    },
+    "error_body": {
+      "type": "object",
+      "required": [
+        "code",
+        "message"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "unauthorized",
+            "token_expired",
+            "reauth_required",
+            "forbidden_viewer",
+            "quota_exceeded",
+            "manifest_invalid",
+            "unknown_command",
+            "invalid_args",
+            "stale_state",
+            "prepare_failed",
+            "apply_failed",
+            "verify_failed",
+            "rollback_failed",
+            "user_declined",
+            "query_failed",
+            "job_failed",
+            "run_not_found",
+            "provider_unavailable",
+            "budget_exceeded",
+            "internal"
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "retryable": {
+          "type": "boolean"
+        },
+        "details": {
+          "type": "object"
+        }
+      }
+    },
+    "error": {
+      "description": "either direction. A session-level error (not tied to a specific batch/query).",
+      "properties": {
+        "type": {
+          "const": "error"
+        },
+        "v": {
+          "const": 1
+        },
+        "run_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "error": {
+          "$ref": "#/$defs/error_body"
+        }
+      },
+      "required": [
+        "type",
+        "v",
+        "error"
+      ],
+      "additionalProperties": false,
+      "type": "object"
+    }
+  }
+}

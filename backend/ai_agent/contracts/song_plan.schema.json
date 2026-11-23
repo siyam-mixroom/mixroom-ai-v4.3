@@ -1,0 +1,128 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mixroom.ai/schemas/ai_v4/song_plan.schema.json",
+  "title": "Song plans",
+  "description": "SongPlan is produced by the Goal agent's build_plan node and shown to the user for approval (ask.user kind=approve_plan). DiffPlan is the improve-existing variant. Both are the contract between planning and the execution phases.",
+  "$defs": {
+    "Section": {
+      "type": "object",
+      "required": ["name", "function", "start_bar", "length_bars", "energy", "parts"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "function": { "type": "string", "enum": ["intro", "verse", "pre_chorus", "chorus", "bridge", "drop", "breakdown", "outro", "loop", "other"] },
+        "start_bar": { "type": "integer", "minimum": 1 },
+        "length_bars": { "type": "integer", "minimum": 1, "maximum": 64 },
+        "energy": { "type": "number", "minimum": 0, "maximum": 1 },
+        "density": { "type": "string", "enum": ["low", "med", "high"] },
+        "harmony": { "$ref": "composition.schema.json#/$defs/Harmony" },
+        "parts": {
+          "type": "array", "minItems": 1, "maxItems": 12,
+          "description": "Which roles play in this section and how; each becomes one CompositionBrief.",
+          "items": {
+            "type": "object",
+            "required": ["role", "row_name"],
+            "additionalProperties": false,
+            "properties": {
+              "role": { "$ref": "composition.schema.json#/$defs/Role" },
+              "row_name": { "type": "string", "minLength": 1, "maxLength": 80, "description": "Rows are shared across sections by name." },
+              "instrument_hint": { "type": "string" },
+              "density": { "type": "string", "enum": ["low", "med", "high"] },
+              "notes_for_composer": { "type": "string", "maxLength": 300 },
+              "reuse_from_section": { "type": "string", "description": "Copy this role's material from another section (e.g. chorus 2 = chorus 1) instead of composing anew." }
+            }
+          }
+        },
+        "transitions": { "type": "array", "items": { "type": "string", "enum": ["fill", "riser", "crash", "drop_out", "filter_sweep", "none"] } }
+      }
+    },
+
+    "MixIntent": {
+      "type": "object",
+      "required": ["profile", "targets"],
+      "additionalProperties": false,
+      "properties": {
+        "profile": { "type": "string", "enum": ["mixroom_producer", "warm_spacious", "punchy_energetic"], "description": "OneButtonMixProfiles" },
+        "targets": {
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "integrated_lufs": { "type": "number", "minimum": -30, "maximum": -5 },
+            "true_peak_dbtp": { "type": "number", "minimum": -6, "maximum": 0 },
+            "low_end_balance": { "type": "string", "enum": ["lean", "balanced", "heavy"] },
+            "stereo_width": { "type": "string", "enum": ["narrow", "balanced", "wide"] },
+            "brightness": { "type": "string", "enum": ["dark", "balanced", "bright"] }
+          }
+        },
+        "priorities": { "type": "array", "maxItems": 4, "items": { "type": "string", "description": "e.g. 'vocal clarity', 'kick/bass separation'" } },
+        "reference": { "anyOf": [ { "type": "null" }, { "type": "object", "required": ["row_id", "mode", "closeness"], "additionalProperties": false, "properties": { "row_id": { "type": "integer" }, "mode": { "type": "string", "enum": ["tone", "loudness", "width", "glue", "full_mix"] }, "closeness": { "type": "string", "enum": ["loose", "balanced", "close"] } } } ] }
+      }
+    },
+
+    "SongPlan": {
+      "type": "object",
+      "required": ["plan_id", "kind", "title", "project", "sections", "mix", "summary", "feasibility"],
+      "additionalProperties": false,
+      "properties": {
+        "plan_id": { "type": "string" },
+        "kind": { "const": "song" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "project": {
+          "type": "object", "required": ["key", "scale", "meter", "tempo_bpm", "length_bars"], "additionalProperties": false,
+          "properties": {
+            "key": { "$ref": "composition.schema.json#/$defs/Tonic" },
+            "scale": { "$ref": "composition.schema.json#/$defs/Scale" },
+            "meter": { "$ref": "composition.schema.json#/$defs/Meter" },
+            "tempo_bpm": { "type": "number", "minimum": 20, "maximum": 400 },
+            "length_bars": { "type": "integer", "minimum": 1, "maximum": 512 }
+          }
+        },
+        "style_tags": { "type": "array", "maxItems": 8, "items": { "type": "string" } },
+        "mood_tags": { "type": "array", "maxItems": 8, "items": { "type": "string" } },
+        "sections": { "type": "array", "minItems": 1, "maxItems": 24, "items": { "$ref": "#/$defs/Section" } },
+        "rows": {
+          "type": "array", "maxItems": 32,
+          "description": "Rows the setup phase will create, in order.",
+          "items": { "type": "object", "required": ["row_name", "role"], "additionalProperties": false, "properties": { "row_name": { "type": "string" }, "role": { "$ref": "composition.schema.json#/$defs/Role" }, "instrument_hint": { "type": "string" }, "kind": { "type": "string", "enum": ["midi", "audio"] } } }
+        },
+        "mix": { "$ref": "#/$defs/MixIntent" },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 600, "description": "User-facing description of what will be built." },
+        "feasibility": {
+          "type": "object", "required": ["ok", "notes"], "additionalProperties": false,
+          "properties": { "ok": { "type": "boolean" }, "notes": { "type": "array", "items": { "type": "string" }, "description": "What cannot be done on this device and what will be substituted." } }
+        },
+        "estimated_cost_usd": { "type": "number", "minimum": 0 }
+      }
+    },
+
+    "DiffPlan": {
+      "type": "object",
+      "description": "For improve / convert-style requests on an existing project.",
+      "required": ["plan_id", "kind", "analysis_summary", "changes", "mix", "summary", "feasibility", "work_on_copy"],
+      "additionalProperties": false,
+      "properties": {
+        "plan_id": { "type": "string" },
+        "kind": { "const": "diff" },
+        "analysis_summary": { "type": "string", "maxLength": 800, "description": "What was detected: key, tempo, sections, roles, mix issues." },
+        "changes": {
+          "type": "array", "minItems": 1, "maxItems": 32,
+          "items": {
+            "type": "object", "required": ["change_id", "kind", "description"], "additionalProperties": false,
+            "properties": {
+              "change_id": { "type": "string" },
+              "kind": { "type": "string", "enum": ["add_part", "replace_part", "remove_part", "rearrange", "reharmonize", "tempo", "key", "mix", "master", "sound_design", "stems", "audio_to_midi"] },
+              "description": { "type": "string", "maxLength": 300 },
+              "targets": { "type": "array", "items": { "oneOf": [ { "type": "object", "required": ["row_id"], "properties": { "row_id": { "type": "integer" } }, "additionalProperties": false }, { "type": "object", "required": ["clip_id"], "properties": { "clip_id": { "type": "string" } }, "additionalProperties": false } ] } },
+              "section": { "$ref": "#/$defs/Section" },
+              "optional": { "type": "boolean", "default": false }
+            }
+          }
+        },
+        "mix": { "$ref": "#/$defs/MixIntent" },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "feasibility": { "type": "object", "required": ["ok", "notes"], "additionalProperties": false, "properties": { "ok": { "type": "boolean" }, "notes": { "type": "array", "items": { "type": "string" } } } },
+        "work_on_copy": { "type": "boolean", "description": "Execute on a duplicated project so the user can A/B." },
+        "estimated_cost_usd": { "type": "number", "minimum": 0 }
+      }
+    }
+  }
+}

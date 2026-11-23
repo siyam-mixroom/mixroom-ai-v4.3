@@ -1,0 +1,136 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mixroom.ai/schemas/ai_v4/capability_manifest.schema.json",
+  "title": "CapabilityManifest",
+  "description": "Sent by the Mixroom client in the `hello` frame. The source of truth for what the agent can do on this device: which commands and queries the client implements, which instruments, effects and hosted plugins exist, and the client's limits. The backend builds the model's tools from it. Instrument and effect entry shapes match AiV3CoreContextBuilder (lib/ai/v3/ai_v3_context.dart).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "app_version", "platform", "commands", "queries", "instruments", "effects", "limits"],
+  "properties": {
+    "schema_version": { "type": "string", "const": "ai_v4_capability_manifest_1" },
+    "app_version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(\\+[0-9]+)?$", "description": "pubspec version x.y.z[+build]" },
+    "platform": { "type": "string", "enum": ["ios", "android", "macos", "windows", "linux", "fake"] },
+    "device_id": { "type": "string", "minLength": 1, "maxLength": 128, "description": "Stable per-install id for debugging and platform stats; not an identity." },
+    "commands": {
+      "type": "array",
+      "description": "Command names this client implements, from contracts/command_catalog.json. The backend only exposes tools for names listed here (intersection, as V3's supported_command_types).",
+      "items": { "type": "string", "pattern": "^[a-z_]+\\.[a-z_]+$" },
+      "uniqueItems": true,
+      "minItems": 1
+    },
+    "queries": {
+      "type": "array",
+      "description": "Query names this client implements, from contracts/queries.json.",
+      "items": { "type": "string", "pattern": "^[a-z_]+\\.[a-z_]+$" },
+      "uniqueItems": true,
+      "minItems": 1
+    },
+    "renderers": {
+      "type": "array",
+      "description": "Music-engine renderers available for CompositionSpec realization.",
+      "items": { "type": "string", "enum": ["chords", "drums", "bass", "melody", "lead", "arp", "pad", "fx", "samples"] },
+      "uniqueItems": true,
+      "default": []
+    },
+    "instruments": {
+      "type": "array",
+      "description": "Instruments available on this device (36 built-in mixroom.* + 21 sfz.* presets on every platform).",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["instrument_id", "name", "kind"],
+        "properties": {
+          "instrument_id": { "type": "string", "minLength": 1 },
+          "name": { "type": "string", "minLength": 1 },
+          "kind": { "type": "string", "enum": ["builtin", "sfz", "hosted"] },
+          "description": { "type": "string" },
+          "categories": { "type": "array", "items": { "type": "string" }, "uniqueItems": true },
+          "playable_pitch_ranges": {
+            "type": "array",
+            "description": "Inclusive MIDI pitch ranges the instrument can play, e.g. [[36, 96]].",
+            "items": { "type": "array", "items": { "type": "integer", "minimum": 0, "maximum": 127 }, "minItems": 2, "maxItems": 2 }
+          },
+          "note_names": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Optional pitch -> name map for kits (e.g. '36': 'kick')." }
+        }
+      }
+    },
+    "effects": {
+      "type": "array",
+      "description": "Built-in effects with their exposed normalized parameters (range 0..1), as in the V3 effect catalog.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["effect_id", "parameters"],
+        "properties": {
+          "effect_id": { "type": "string", "minLength": 1 },
+          "name": { "type": "string" },
+          "parameters": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["parameter_id", "range"],
+              "properties": {
+                "parameter_id": { "type": "string", "minLength": 1 },
+                "range": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
+                "description": { "type": "string" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "hosted_plugins": {
+      "type": "array",
+      "description": "Third-party plugins scanned on this device. Desktop only (AU/VST3 on macOS, VST3 on Windows); empty on iOS/Android.",
+      "default": [],
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["plugin_id", "name", "format", "kind"],
+        "properties": {
+          "plugin_id": { "type": "string", "minLength": 1 },
+          "name": { "type": "string", "minLength": 1 },
+          "vendor": { "type": "string" },
+          "format": { "type": "string", "enum": ["au", "vst3"] },
+          "kind": { "type": "string", "enum": ["effect", "instrument"] },
+          "parameters": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["parameter_id", "name"],
+              "properties": {
+                "parameter_id": { "type": "string" },
+                "name": { "type": "string" },
+                "range": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 }
+              }
+            }
+          }
+        }
+      }
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["max_rows", "max_notes_per_command", "max_commands_per_batch"],
+      "properties": {
+        "max_rows": { "type": "integer", "minimum": 1 },
+        "max_notes_per_command": { "type": "integer", "minimum": 1, "description": "V3: 256 per create/replace/append call, 512 generated per plan." },
+        "max_commands_per_batch": { "type": "integer", "minimum": 1 },
+        "max_project_minutes": { "type": "number", "exclusiveMinimum": 0 },
+        "max_snapshot_bytes": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "access": {
+      "type": "object",
+      "description": "What the current user may do with the open project (from DawProjectAccessPolicy).",
+      "additionalProperties": false,
+      "properties": {
+        "can_mutate": { "type": "boolean" },
+        "can_export": { "type": "boolean" },
+        "role": { "type": "string", "enum": ["owner", "editor", "viewer"] }
+      }
+    }
+  }
+}
