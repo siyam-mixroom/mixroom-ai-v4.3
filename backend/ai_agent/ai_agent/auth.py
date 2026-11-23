@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import binascii
 import hashlib
 import hmac
 import json
@@ -110,10 +111,15 @@ class TokenVerifier:
         if len(parts) != 3:
             raise AuthError("unauthorized", "Token format is invalid.")
         header_segment, payload_segment, signature_segment = parts
-        signing_input = f"{header_segment}.{payload_segment}".encode("ascii")
-        if not hmac.compare_digest(signature_segment, _sign(self.secret, signing_input)):
-            raise AuthError("unauthorized", "Token signature is invalid.")
-        payload = _decode_segment(payload_segment)
+        try:
+            signing_input = f"{header_segment}.{payload_segment}".encode("ascii")
+            if not hmac.compare_digest(signature_segment, _sign(self.secret, signing_input)):
+                raise AuthError("unauthorized", "Token signature is invalid.")
+            payload = _decode_segment(payload_segment)
+        except AuthError:
+            raise
+        except (ValueError, UnicodeError, binascii.Error) as e:  # malformed base64 / json / non-ascii
+            raise AuthError("unauthorized", "Token format is invalid.") from e
         if not isinstance(payload, dict):
             raise AuthError("unauthorized", "Token payload is invalid.")
         return payload
@@ -123,7 +129,11 @@ class TokenVerifier:
             raise AuthError("unauthorized", "Token issuer is invalid.")
         if str(payload.get("aud") or "").strip() != self.audience:
             raise AuthError("unauthorized", "Token audience is invalid.")
-        if int(payload.get("exp") or 0) <= int(self._now()):
+        try:
+            exp = int(payload.get("exp") or 0)
+        except (TypeError, ValueError) as e:
+            raise AuthError("unauthorized", "Token expiry is invalid.") from e
+        if exp <= int(self._now()):
             raise AuthError("token_expired", "Token has expired.")
         if str(payload.get("token_use") or "").strip() not in ("access", "id"):
             raise AuthError("unauthorized", "Token use is invalid.")
@@ -156,16 +166,15 @@ def mint_token(secret: str, *, sub: str, sid: str, issuer: str = "mixroom-native
 
 
 def build_verifier_from_env() -> TokenVerifier:
-    """Used by the gateway; reads the same env names as the Settings object (kept import-light)."""
-    secret = os.environ.get("APP_AUTH_SECRET", "dev-app-auth-secret-change-me")
-    issuer = os.environ.get("APP_AUTH_ISSUER", "mixroom-native-auth")
-    audience = os.environ.get("APP_AUTH_AUDIENCE", "mixroom-app")
-    if os.environ.get("SESSION_STORE", "static") == "dynamo":
-        store: SessionStore = DynamoSessionStore(
-            os.environ["AUTH_SESSIONS_TABLE"], os.environ["AUTH_ACCOUNTS_TABLE"], os.environ.get("AWS_REGION", "ap-northeast-2"))
+    """Used by the gateway. Reads the Settings object (env + .env) so configuration has one source."""
+    from .config import get_settings
+
+    s = get_settings()
+    if s.session_store == "dynamo":
+        store: SessionStore = DynamoSessionStore(s.auth_sessions_table, s.auth_accounts_table, s.aws_region)
     else:
         store = StaticSessionStore()
-    return TokenVerifier(secret, issuer, audience, store)
+    return TokenVerifier(s.app_auth_secret, s.app_auth_issuer, s.app_auth_audience, store)
 
 
 def _cli(argv: list[str] | None = None) -> int:

@@ -9,7 +9,7 @@ import asyncio
 import json
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import WebSocket, WebSocketDisconnect
@@ -86,8 +86,8 @@ class WsSession:
                 manifest=manifest, command_count=len(manifest["commands"])).on_conflict_do_nothing())
             if manifest.get("device_id"):
                 await s.execute(insert(Device).values(device_id=manifest["device_id"], user_id=self.principal.user_id, platform=manifest["platform"],
-                                                      app_version=manifest["app_version"], last_seen_at=datetime.now(timezone.utc))
-                                .on_conflict_do_update(index_elements=["device_id"], set_={"last_seen_at": datetime.now(timezone.utc), "app_version": manifest["app_version"]}))
+                                                      app_version=manifest["app_version"], last_seen_at=datetime.now(UTC))
+                                .on_conflict_do_update(index_elements=["device_id"], set_={"last_seen_at": datetime.now(UTC), "app_version": manifest["app_version"]}))
             s.add(Session(session_id=self.session_id, user_id=self.principal.user_id, device_id=manifest.get("device_id"), project_id=self.project_id,
                           manifest_hash=self.manifest_hash, locale=self.locale, gateway_instance=self.rt.instance_id))
             quota = await self.rt.quota.status(s, self.principal.user_id)
@@ -101,19 +101,30 @@ class WsSession:
             resumed = await self._resume(hello["resume"]["run_id"], hello["resume"].get("last_applied_command_id"))
         await self.send({
             "type": "session.ready", "v": 1, "session_id": self.session_id, "user_id": self.principal.user_id,
-            "limits": quota.compact(), "token_expires_at": datetime.fromtimestamp(self.token_expires_at, tz=timezone.utc).isoformat(),
+            "limits": quota.compact(), "token_expires_at": datetime.fromtimestamp(self.token_expires_at, tz=UTC).isoformat(),
             "resumed_run": resumed,
         })
         log.info("session.ready", platform=manifest["platform"], commands=len(manifest["commands"]), tier=tier)
         return True
 
-    async def _resume(self, run_id: str, last_applied: str | None) -> dict[str, Any] | None:
+    async def _owned_run(self, run_id: str) -> Run | None:
+        """Load a run only if it belongs to this session's user (never trust a client-supplied run_id)."""
         async with database.session() as s:
             run = await s.get(Run, run_id)
-            if run is None or run.user_id != self.principal.user_id:  # type: ignore[union-attr]
+            if run is None or self.principal is None or run.user_id != self.principal.user_id:
                 return None
-            run.session_id = self.session_id
-            status = {"type": "run.status", "v": 1, "run_id": run_id, "mode": run.mode, "state": run.status, "phase": run.current_node, "progress": 0.0, "message": "resumed"}
+            return run
+
+    async def _resume(self, run_id: str, last_applied: str | None) -> dict[str, Any] | None:
+        run = await self._owned_run(run_id)
+        if run is None:
+            return None
+        async with database.session() as s:
+            r = await s.get(Run, run_id)
+            if r:
+                r.session_id = self.session_id
+        await relay.set_run_session(self.rt.redis, run_id, self.session_id)
+        status = {"type": "run.status", "v": 1, "run_id": run_id, "mode": run.mode, "state": run.status, "phase": run.current_node, "progress": 0.0, "message": "resumed"}
         for frame in await relay.pending_outbox(self.rt.redis, run_id):
             await self.send(frame)  # re-deliver unacknowledged batches / questions
         return status
@@ -133,7 +144,7 @@ class WsSession:
             async with database.session() as s:
                 sess = await s.get(Session, self.session_id)
                 if sess:
-                    sess.ended_at = datetime.now(timezone.utc)
+                    sess.ended_at = datetime.now(UTC)
             unbind("user_id", "session_id", "project_id")
 
     async def _forward_outbound(self) -> None:
@@ -185,17 +196,29 @@ class WsSession:
         elif t in ("command.result", "query.result", "job.status"):
             if t == "command.result" and frame.get("state_digest"):
                 await relay.set_digest(self.rt.redis, self.session_id, frame["state_digest"])
-            await relay.publish_reply(self.rt.redis, self.session_id, frame)
+            if not await relay.publish_reply(self.rt.redis, frame):
+                log.warning("ws.reply_unroutable", frame_type=t)
         elif t == "user.choice":
+            if await self._owned_run(frame["run_id"]) is None:
+                await self.send(_err("run_not_found", "no such run", run_id=frame["run_id"]))
+                return
             await relay.acknowledge(self.rt.redis, frame["run_id"], "question_id", frame["question_id"])
             await self._enqueue("resume", frame["run_id"], {"question_id": frame["question_id"], "answer": frame["answer"]})
         elif t == "run.cancel":
+            run = await self._owned_run(frame["run_id"])
+            if run is None:
+                await self.send(_err("run_not_found", "no such run", run_id=frame["run_id"]))
+                return
             await relay.set_cancel(self.rt.redis, frame["run_id"])
             async with database.session() as s:
-                run = await s.get(Run, frame["run_id"])
-                if run and run.user_id == self.principal.user_id and run.status in ("queued", "running", "waiting_user"):  # type: ignore[union-attr]
-                    run.status, run.finished_at = "cancelled", datetime.now(timezone.utc)
+                r = await s.get(Run, frame["run_id"])
+                if r and r.status in ("queued", "running", "waiting_user"):
+                    r.status, r.finished_at = "cancelled", datetime.now(UTC)
         elif t == "run.resume":
+            if await self._owned_run(frame["run_id"]) is None:
+                await self.send(_err("run_not_found", "no such run", run_id=frame["run_id"]))
+                return
+            await relay.set_run_session(self.rt.redis, frame["run_id"], self.session_id)
             for pending in await relay.pending_outbox(self.rt.redis, frame["run_id"]):
                 await self.send(pending)
         elif t == "project.changed":
@@ -217,6 +240,7 @@ class WsSession:
         except QuotaExceeded as e:
             await self.send(_err("quota_exceeded", f"limit reached: {e.blocked_by}"))
             return
+        await relay.set_run_session(self.rt.redis, run_id, self.session_id)
         await self._enqueue("user_message", run_id, {
             "mode": mode, "text": frame["text"], "message_id": frame["message_id"], "conversation_id": conversation_id,
             "selection": frame.get("selection"), "attachments": frame.get("attachments", []), "locale": self.locale,
@@ -241,6 +265,6 @@ async def websocket_endpoint(ws: WebSocket) -> None:
         if not await session.handshake():
             await ws.close(code=4400)
             return
-    except (asyncio.TimeoutError, WebSocketDisconnect):
+    except (TimeoutError, WebSocketDisconnect):
         return
     await session.run()

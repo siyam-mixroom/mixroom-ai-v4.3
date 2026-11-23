@@ -4,7 +4,7 @@ as llm_proxy's AiUsageRepository but in Postgres (PLAN.md §3.9).
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -53,7 +53,7 @@ class QuotaExceeded(Exception):
 
 
 def _periods(now: datetime | None = None) -> tuple[str, str]:
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     iso = now.isocalendar()
     return f"d:{now:%Y-%m-%d}", f"w:{iso.year}-{iso.week:02d}"
 
@@ -114,11 +114,12 @@ class QuotaService:
         kind = self.mode_kinds[mode]
         st = await self.status(db, user_id)
         day, week = _periods()
+        funded_by = "counter"
         if kind == "prompts":
             if st.daily["remaining"] == 0 or st.weekly["remaining"] == 0:
                 if st.extra_prompts_remaining > 0:
-                    grant = (await db.execute(select(AdminOverride).where(AdminOverride.key == f"grant:{user_id}").with_for_update())).scalar_one()
-                    grant.value = {**grant.value, "remaining": int(grant.value.get("remaining", 0)) - 1}
+                    await self._adjust_grant(db, user_id, -1)
+                    funded_by = "grant"
                 else:
                     raise QuotaExceeded("daily_prompt_limit" if st.daily["remaining"] == 0 else "weekly_prompt_limit", st)
             else:
@@ -130,26 +131,42 @@ class QuotaService:
                 raise QuotaExceeded("daily_goal_run_limit", st)
             c = await self._counter(db, user_id, day, "goal_runs")
             c.reserved += 1
-        db.add(UsageEvent(user_id=user_id, run_id=run_id, project_id=project_id, kind=kind, mode=mode, status="reserved"))
+        db.add(UsageEvent(user_id=user_id, run_id=run_id, project_id=project_id, kind=kind, mode=mode, status=f"reserved_{funded_by}"))
         await db.flush()
         return await self.status(db, user_id)
 
+    async def _adjust_grant(self, db: AsyncSession, user_id: str, delta: int) -> None:
+        row = (await db.execute(select(AdminOverride).where(AdminOverride.key == f"grant:{user_id}").with_for_update())).scalar_one_or_none()
+        if row is None:
+            if delta > 0:
+                db.add(AdminOverride(key=f"grant:{user_id}", value={"remaining": delta}))
+            return
+        row.value = {**row.value, "remaining": max(0, int(row.value.get("remaining", 0)) + delta)}  # new dict so JSON change is detected
+
+    async def _reservation_source(self, db: AsyncSession, run_id: str) -> str:
+        ev = (await db.execute(select(UsageEvent).where(UsageEvent.run_id == run_id, UsageEvent.status.like("reserved_%"))
+                               .order_by(UsageEvent.id.desc()).limit(1))).scalar_one_or_none()
+        return "grant" if ev and ev.status == "reserved_grant" else "counter"
+
     async def finalize(self, db: AsyncSession, user_id: str, mode: str, run_id: str, *, tokens: int = 0, cost_usd: float = 0.0) -> None:
         kind = self.mode_kinds[mode]
-        day, week = _periods()
-        periods = (day, week) if kind == "prompts" else (day,)
-        for period in periods:
-            c = await self._counter(db, user_id, period, kind)
-            c.reserved = max(0, c.reserved - 1)
-            c.used += 1
+        if await self._reservation_source(db, run_id) == "counter":
+            day, week = _periods()
+            for period in (day, week) if kind == "prompts" else (day,):
+                c = await self._counter(db, user_id, period, kind)
+                c.reserved = max(0, c.reserved - 1)
+                c.used += 1
         db.add(UsageEvent(user_id=user_id, run_id=run_id, kind=kind, mode=mode, status="finalized", tokens=tokens, cost_usd=cost_usd))
 
     async def release(self, db: AsyncSession, user_id: str, mode: str, run_id: str) -> None:
         kind = self.mode_kinds[mode]
-        day, week = _periods()
-        for period in ((day, week) if kind == "prompts" else (day,)):
-            c = await self._counter(db, user_id, period, kind)
-            c.reserved = max(0, c.reserved - 1)
+        if await self._reservation_source(db, run_id) == "grant":
+            await self._adjust_grant(db, user_id, +1)
+        else:
+            day, week = _periods()
+            for period in (day, week) if kind == "prompts" else (day,):
+                c = await self._counter(db, user_id, period, kind)
+                c.reserved = max(0, c.reserved - 1)
         db.add(UsageEvent(user_id=user_id, run_id=run_id, kind=kind, mode=mode, status="released"))
 
     def goal_budget_usd(self, tier: str) -> float:

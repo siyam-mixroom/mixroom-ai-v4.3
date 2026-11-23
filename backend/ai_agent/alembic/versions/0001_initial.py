@@ -27,7 +27,8 @@ def upgrade() -> None:
     try:
         from langgraph.checkpoint.postgres import PostgresSaver
 
-        url = os.environ.get("DATABASE_URL_SYNC") or str(bind.engine.url)
+        url = os.environ.get("DATABASE_URL_SYNC") or bind.engine.url.render_as_string(hide_password=False)
+        url = url.replace("postgresql+psycopg://", "postgresql://", 1)  # LangGraph wants a plain libpq URI
         with PostgresSaver.from_conn_string(url) as saver:
             saver.setup()
     except ImportError:  # pragma: no cover

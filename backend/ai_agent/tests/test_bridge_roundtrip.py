@@ -35,7 +35,7 @@ async def gateway_sim(redis, daw: FakeDaw, stop: asyncio.Event) -> None:
             if reply is not None:
                 if reply.get("type") == "command.result":
                     await relay.set_digest(redis, SID, reply["state_digest"])
-                await relay.publish_reply(redis, SID, reply)
+                assert await relay.publish_reply(redis, reply), "reply must be routable to its run"
     finally:
         await pubsub.unsubscribe(relay.session_channel(SID))
         await pubsub.aclose()
@@ -52,6 +52,7 @@ async def env():
     async def on_step(kind, payload, result, ok, duration_ms):
         steps.append((kind, ok))
 
+    await relay.set_run_session(redis, RID, SID)  # what the gateway does on user.message / resume
     bridge = DawBridge(redis, SID, RID, get_contracts(), command_timeout=2, query_timeout=2, job_timeout=2, on_step=on_step)
     async with bridge:
         yield redis, daw, bridge, steps
@@ -107,11 +108,39 @@ async def test_cancel_blocks_new_batches(env):
 
 async def test_timeout_when_client_silent(env):
     redis, daw, bridge, _ = env
-    bridge.session_id = "nobody"  # publish where no gateway listens
+    await relay.set_run_session(redis, RID, "nobody")  # client reconnected elsewhere; no gateway listens there
     bridge.query_timeout = 0.2
     with pytest.raises(BridgeError) as ei:
         await bridge.query("analysis.key_tempo", {"clip_id": None})
     assert ei.value.retryable
+
+
+async def test_reconnect_follows_run_session(env):
+    """After the client reconnects with a new session id, frames for the run go to the new session."""
+    redis, daw, bridge, _ = env
+    new_sid = "sess-2"
+    stop = asyncio.Event()
+
+    async def gateway2():
+        pubsub = redis.pubsub()
+        await pubsub.subscribe(relay.session_channel(new_sid))
+        try:
+            while not stop.is_set():
+                msg = await pubsub.get_message(ignore_subscribe_messages=True, timeout=0.05)
+                if msg:
+                    reply = daw.handle_frame(json.loads(msg["data"]))
+                    if reply:
+                        await relay.publish_reply(redis, reply)
+                await asyncio.sleep(0.005)
+        finally:
+            await pubsub.aclose()
+
+    task = asyncio.create_task(gateway2())
+    await relay.set_run_session(redis, RID, new_sid)
+    snap = await bridge.snapshot("essential")
+    assert snap["project"]["tempo_bpm"] == 90
+    stop.set()
+    await task
 
 
 async def test_outbox_tracks_unacknowledged_questions(env):

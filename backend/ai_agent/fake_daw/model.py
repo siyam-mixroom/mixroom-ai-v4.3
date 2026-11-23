@@ -221,5 +221,5 @@ class Project:
             out["effects"] = effect_catalog
         return out
 
-    def clone(self) -> "Project":
+    def clone(self) -> Project:
         return copy.deepcopy(self)

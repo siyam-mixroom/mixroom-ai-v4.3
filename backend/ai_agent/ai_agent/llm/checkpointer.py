@@ -11,5 +11,6 @@ async def checkpointer():
     """Async context manager yielding an AsyncPostgresSaver bound to DATABASE_URL_SYNC."""
     from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 
-    async with AsyncPostgresSaver.from_conn_string(get_settings().database_url_sync) as saver:
+    url = get_settings().database_url_sync.replace("postgresql+psycopg://", "postgresql://", 1)
+    async with AsyncPostgresSaver.from_conn_string(url) as saver:
         yield saver

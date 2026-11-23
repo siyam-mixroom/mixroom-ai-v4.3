@@ -34,8 +34,9 @@ class UsageTotals:
     by_model: dict[str, int] = field(default_factory=dict)
 
     def to_json(self) -> dict[str, Any]:
+        """Shape of `assistant.done.usage` (ws_frames.schema.json); `calls` is kept out on purpose."""
         return {"input_tokens": self.input_tokens, "output_tokens": self.output_tokens, "cached_tokens": self.cached_tokens,
-                "cost_usd": round(self.cost_usd, 6), "calls": self.calls}
+                "cost_usd": round(self.cost_usd, 6)}
 
 
 def _model_ref_from(serialized: dict[str, Any] | None, kwargs: dict[str, Any]) -> str:
@@ -48,12 +49,32 @@ def _model_ref_from(serialized: dict[str, Any] | None, kwargs: dict[str, Any]) -
 
 
 class UsageCallback(AsyncCallbackHandler):
-    """Attach one instance per run: `model.with_config(callbacks=[usage])`."""
+    """Attach one instance per run: `resolved.runnable(callbacks=[usage])`.
+
+    The budget guard raises BudgetExceeded from on_llm_end; `raise_error = True` makes
+    LangChain propagate it instead of logging it. Graph nodes should additionally check
+    `usage.over_budget()` between calls, since an exception inside a retry/fallback chain
+    may be retried."""
+
+    raise_error = True
 
     def __init__(self, registry, *, run_id: str | None, user_id: str | None, role: str, budget_usd: float | None = None, persist: bool = True):
         self.registry, self.run_id, self.user_id, self.role, self.budget_usd, self.persist = registry, run_id, user_id, role, budget_usd, persist
         self.totals = UsageTotals()
         self._starts: dict[UUID, tuple[float, str]] = {}
+        self._tasks: set[asyncio.Task] = set()
+
+    def over_budget(self) -> bool:
+        return self.budget_usd is not None and self.totals.cost_usd > self.budget_usd
+
+    def _spawn(self, coro) -> None:
+        task = asyncio.create_task(coro)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    async def flush(self) -> None:
+        if self._tasks:
+            await asyncio.gather(*self._tasks, return_exceptions=True)
 
     async def on_chat_model_start(self, serialized, messages, *, run_id: UUID, **kwargs) -> None:
         self._starts[run_id] = (time.monotonic(), _model_ref_from(serialized, kwargs))
@@ -68,18 +89,22 @@ class UsageCallback(AsyncCallbackHandler):
         model_ref = _refine_model_ref(response, model_ref)
         cost = self.registry.cost_usd(model_ref, usage["input"], usage["output"], usage["cached"])
         t = self.totals
-        t.input_tokens += usage["input"]; t.output_tokens += usage["output"]; t.cached_tokens += usage["cached"]
-        t.cost_usd += cost; t.calls += 1; t.by_model[model_ref] = t.by_model.get(model_ref, 0) + 1
+        t.input_tokens += usage["input"]
+        t.output_tokens += usage["output"]
+        t.cached_tokens += usage["cached"]
+        t.cost_usd += cost
+        t.calls += 1
+        t.by_model[model_ref] = t.by_model.get(model_ref, 0) + 1
         log.info("llm.call", model=model_ref, role=self.role, latency_ms=latency_ms, **{f"tokens_{k}": v for k, v in usage.items()}, cost_usd=round(cost, 6))
         if self.persist:
-            asyncio.create_task(self._persist(model_ref, usage, latency_ms, cost, None))
-        if self.budget_usd is not None and t.cost_usd > self.budget_usd:
-            raise BudgetExceeded(t.cost_usd, self.budget_usd)
+            self._spawn(self._persist(model_ref, usage, latency_ms, cost, None))
+        if self.over_budget():
+            raise BudgetExceeded(t.cost_usd, self.budget_usd)  # type: ignore[arg-type]
 
     async def on_llm_error(self, error: BaseException, *, run_id: UUID, **kwargs) -> None:
         started, model_ref = self._starts.pop(run_id, (time.monotonic(), "unknown:unknown"))
         if self.persist:
-            asyncio.create_task(self._persist(model_ref, {"input": 0, "output": 0, "cached": 0}, int((time.monotonic() - started) * 1000), 0.0, str(error)[:500]))
+            self._spawn(self._persist(model_ref, {"input": 0, "output": 0, "cached": 0}, int((time.monotonic() - started) * 1000), 0.0, str(error)[:500]))
 
     async def _persist(self, model_ref: str, usage: dict[str, int], latency_ms: int, cost: float, error: str | None) -> None:
         provider, model = model_ref.split(":", 1) if ":" in model_ref else ("unknown", model_ref)

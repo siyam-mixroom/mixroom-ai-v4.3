@@ -34,7 +34,7 @@ jobs:
         with: { python-version: "3.12" }
       - run: uv sync --extra dev
       - run: uv run ruff check .
-      - run: python3 tools/check_contracts.py
-      - run: python3 tools/extract_v3_catalog.py && git diff --exit-code contracts/command_catalog.json
+      - run: uv run python tools/check_contracts.py
+      - run: uv run python tools/extract_v3_catalog.py && git diff --exit-code contracts/command_catalog.json
       - run: uv run alembic upgrade head
       - run: uv run pytest -q

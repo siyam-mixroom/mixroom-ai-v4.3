@@ -18,7 +18,10 @@ test-local:    ## unit tests with a local uv venv (no Docker)
 	uv run pytest -q
 
 lint:
-	uv run ruff check . && uv run ruff format --check .
+	uv run ruff check .
+
+format:
+	uv run ruff format .
 
 typecheck:
 	uv run pyright ai_agent

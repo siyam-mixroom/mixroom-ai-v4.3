@@ -46,7 +46,7 @@ class DeviceContext:
     platform: str = "unknown"
 
     @classmethod
-    def from_manifest(cls, manifest: dict[str, Any]) -> "DeviceContext":
+    def from_manifest(cls, manifest: dict[str, Any]) -> DeviceContext:
         return cls(
             manifest=manifest,
             instrument_ids=[i["instrument_id"] for i in manifest.get("instruments", [])],

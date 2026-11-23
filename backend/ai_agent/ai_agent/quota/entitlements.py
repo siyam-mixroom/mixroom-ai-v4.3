@@ -1,7 +1,7 @@
 """Resolve a user's plan tier from App API's GET /v1/entitlements/me, cached in the users table."""
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,7 +15,7 @@ KNOWN_TIERS = {"free", "starter", "producer", "studio", "education", "enterprise
 
 async def resolve_tier(db: AsyncSession, user_id: str, access_token: str) -> str:
     settings = get_settings()
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     user = await db.get(User, user_id)
     if user and user.tier_cached_at and now - user.tier_cached_at < CACHE_TTL:
         return user.entitlement_tier

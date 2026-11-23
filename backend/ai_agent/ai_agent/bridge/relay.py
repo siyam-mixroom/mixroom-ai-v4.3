@@ -2,7 +2,9 @@
 
 Channels / keys
   session:{session_id}        pub/sub, worker -> gateway: frames to forward to the client
-  reply:{session_id}          pub/sub, gateway -> worker: client replies (command.result, query.result, job.status)
+  reply:run:{run_id}          pub/sub, gateway -> worker: client replies (command.result, query.result) for a run
+  run_session:{run_id}        current session for a run (updated on reconnect so workers follow the client)
+  frame_run:{batch|query_id}  which run a pending batch/query belongs to (gateway routes replies by it)
   outbox:{run_id}             list, unacknowledged outbound frames for resume replay (TTL 24h)
   cancel:{run_id}             string flag set by the gateway on run.cancel
   digest:{session_id}         latest state_digest reported by the client
@@ -24,8 +26,16 @@ def session_channel(session_id: str) -> str:
     return f"session:{session_id}"
 
 
-def reply_channel(session_id: str) -> str:
-    return f"reply:{session_id}"
+def reply_channel(run_id: str) -> str:
+    return f"reply:run:{run_id}"
+
+
+def run_session_key(run_id: str) -> str:
+    return f"run_session:{run_id}"
+
+
+def frame_run_key(frame_id: str) -> str:
+    return f"frame_run:{frame_id}"
 
 
 def outbox_key(run_id: str) -> str:
@@ -44,16 +54,42 @@ def session_meta_key(session_id: str) -> str:
     return f"session_meta:{session_id}"
 
 
-async def publish_to_client(redis: Redis, session_id: str, frame: dict[str, Any], *, run_id: str | None = None, track: bool = False) -> None:
-    """Worker side: send a frame to whichever gateway holds the socket. `track` keeps it in the
-    run's outbox until the client acknowledges (used for command.exec_batch and ask.user)."""
+async def publish_to_client(redis: Redis, session_id: str, frame: dict[str, Any] | None = None, *, run_id: str | None = None, track: bool = False) -> None:
+    """Worker side: send a frame to whichever gateway holds the client's socket. When `run_id` is
+    given the current session for that run is looked up first, so a client that reconnected (new
+    session id) still receives the frame. `track` keeps it in the run's outbox until the client
+    acknowledges (used for command.exec_batch and ask.user); batch/query ids are mapped to the run
+    so the gateway can route the reply."""
+    assert frame is not None
     data = json.dumps(frame, separators=(",", ":"))
+    target = session_id
+    if run_id:
+        current = await get_run_session(redis, run_id)
+        if current:
+            target = current
+        frame_id = frame.get("batch_id") or frame.get("query_id")
+        if frame_id:
+            await redis.set(frame_run_key(frame_id), run_id, ex=OUTBOX_TTL_SECONDS)
     if track and run_id:
         pipe = redis.pipeline()
         pipe.rpush(outbox_key(run_id), data)
         pipe.expire(outbox_key(run_id), OUTBOX_TTL_SECONDS)
         await pipe.execute()
-    await redis.publish(session_channel(session_id), data)
+    await redis.publish(session_channel(target), data)
+
+
+async def set_run_session(redis: Redis, run_id: str, session_id: str) -> None:
+    await redis.set(run_session_key(run_id), session_id, ex=SESSION_TTL_SECONDS)
+
+
+async def get_run_session(redis: Redis, run_id: str) -> str | None:
+    value = await redis.get(run_session_key(run_id))
+    return value.decode() if isinstance(value, bytes) else value
+
+
+async def run_for_frame(redis: Redis, frame_id: str) -> str | None:
+    value = await redis.get(frame_run_key(frame_id))
+    return value.decode() if isinstance(value, bytes) else value
 
 
 async def acknowledge(redis: Redis, run_id: str, frame_id_field: str, frame_id: str) -> None:
@@ -73,9 +109,15 @@ async def pending_outbox(redis: Redis, run_id: str) -> list[dict[str, Any]]:
     return [json.loads(raw) for raw in await redis.lrange(outbox_key(run_id), 0, -1)]
 
 
-async def publish_reply(redis: Redis, session_id: str, frame: dict[str, Any]) -> None:
-    """Gateway side: forward a client reply to the worker waiting on it."""
-    await redis.publish(reply_channel(session_id), json.dumps(frame, separators=(",", ":")))
+async def publish_reply(redis: Redis, frame: dict[str, Any]) -> bool:
+    """Gateway side: forward a client reply to the worker waiting on it. Returns False when the
+    batch/query is unknown (expired or never issued)."""
+    frame_id = frame.get("batch_id") or frame.get("query_id")
+    run_id = await run_for_frame(redis, frame_id) if frame_id else None
+    if not run_id:
+        return False
+    await redis.publish(reply_channel(run_id), json.dumps(frame, separators=(",", ":")))
+    return True
 
 
 async def set_cancel(redis: Redis, run_id: str) -> None:

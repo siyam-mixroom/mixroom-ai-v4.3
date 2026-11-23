@@ -14,7 +14,10 @@ if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
 url = os.environ.get("DATABASE_URL_SYNC") or config.get_main_option("sqlalchemy.url")
-config.set_main_option("sqlalchemy.url", url)
+# SQLAlchemy maps plain postgresql:// to psycopg2; we ship psycopg v3.
+if url.startswith("postgresql://"):
+    url = url.replace("postgresql://", "postgresql+psycopg://", 1)
+config.set_main_option("sqlalchemy.url", url.replace("%", "%%"))
 target_metadata = Base.metadata
 
 

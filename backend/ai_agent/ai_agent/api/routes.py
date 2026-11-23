@@ -1,7 +1,7 @@
 """REST endpoints (PLAN.md §3.1). All under /v1/ai and bearer-authenticated."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -46,7 +46,7 @@ async def cancel_run(run_id: str, principal: Principal = Depends(current_princip
             raise HTTPException(404, detail={"code": "run_not_found", "message": "No such run."})
         if run.status in ("queued", "running", "waiting_user"):
             run.status = "cancelled"
-            run.finished_at = datetime.now(timezone.utc)
+            run.finished_at = datetime.now(UTC)
     await relay.set_cancel(rt.redis, run_id)
     return {"run_id": run_id, "status": "cancelled"}
 

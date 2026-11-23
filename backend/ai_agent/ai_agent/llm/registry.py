@@ -1,13 +1,20 @@
 """Model registry: role -> LangChain chat model with fallbacks, caching hooks and cost accounting.
 
     registry = ModelRegistry.from_settings()
-    model = registry.model("composer", tier="advanced", callbacks=[usage])
-    structured = registry.structured("quick_action", CommandBatch)
+    resolved = registry.model("composer", tier="advanced")
+    runnable = resolved.runnable(tools=[...], callbacks=[usage])             # tool-calling chain with retry + fallbacks
+    structured = resolved.runnable(structured_output=CommandBatch)           # structured-output chain
+
+Binding (tools / structured output) is applied to each candidate model *before*
+the retry and fallback wrappers, because RunnableRetry / RunnableWithFallbacks
+do not expose bind_tools().
 
 Provider-specific cost features are applied here so graphs stay neutral:
 - Anthropic: `cache_control` on the system prompt / tools via `prepare_messages`.
 - Gemini: context caching hook (not enabled by default; large static prefixes only).
 - OpenAI: automatic prompt caching; nothing to do except stable prefixes.
+
+LangChain is imported lazily so routing and cost logic stay testable without it.
 """
 from __future__ import annotations
 
@@ -17,10 +24,6 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-
-if False:  # typing only; keep LangChain imports lazy so routing/cost logic is testable without them
-    from langchain_core.language_models import BaseChatModel  # noqa: F401
-    from langchain_core.messages import BaseMessage  # noqa: F401
 
 PROVIDER_ENV = {"anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY", "google_genai": "GOOGLE_API_KEY"}
 
@@ -37,11 +40,33 @@ class ResolvedModel:
     role: str
     primary: str
     fallbacks: list[str]
-    model: Any
+    models: list[Any]  # raw chat models, primary first
 
     @property
     def provider(self) -> str:
         return self.primary.split(":", 1)[0]
+
+    @property
+    def model(self) -> Any:
+        """Plain chain (no tools): primary with retry, then fallbacks."""
+        return self.runnable()
+
+    def runnable(self, *, tools: list | None = None, structured_output: Any = None, callbacks: list | None = None, tool_choice: Any = None) -> Any:
+        """Build the retry + fallback chain after binding tools / structured output to every candidate."""
+        bound = []
+        for m in self.models:
+            b = m
+            if tools:
+                b = b.bind_tools(tools, tool_choice=tool_choice) if tool_choice is not None else b.bind_tools(tools)
+            if structured_output is not None:
+                b = b.with_structured_output(structured_output)
+            bound.append(b)
+        chain = bound[0].with_retry(stop_after_attempt=2)
+        if len(bound) > 1:
+            chain = chain.with_fallbacks(bound[1:])
+        if callbacks:
+            chain = chain.with_config(callbacks=callbacks)
+        return chain
 
 
 class RegistryError(RuntimeError):
@@ -60,7 +85,7 @@ class ModelRegistry:
 
     # ---- construction ---------------------------------------------------------
     @classmethod
-    def from_settings(cls, path: str | Path | None = None) -> "ModelRegistry":
+    def from_settings(cls, path: str | Path | None = None) -> ModelRegistry:
         from ..config import get_settings
 
         settings = get_settings()
@@ -77,7 +102,7 @@ class ModelRegistry:
         return cls(cfg, available)
 
     @classmethod
-    def from_file(cls, path: str | Path, available_providers: set[str] | None = None) -> "ModelRegistry":
+    def from_file(cls, path: str | Path, available_providers: set[str] | None = None) -> ModelRegistry:
         cfg = yaml.safe_load(Path(path).read_text())
         return cls(cfg, available_providers if available_providers is not None else set(PROVIDER_ENV))
 
@@ -102,19 +127,15 @@ class ModelRegistry:
         base.update({k: v for k, v in self.overrides.get(role, {}).items() if k in ("temperature", "max_tokens")})
         return base
 
-    def model(self, role: str, *, tier: str = "advanced", callbacks: list | None = None, **extra) -> ResolvedModel:
+    def model(self, role: str, *, tier: str = "advanced", **extra) -> ResolvedModel:
         chain = self.candidates_for(role, tier)
-        key = (role, tier, tuple(chain), tuple(sorted(extra.items())))
+        params = {**self.params_for(role), **extra}
+        key = (role, tier, tuple(chain), tuple(sorted(params.items())))
         resolved = self._cache.get(key)
         if resolved is None:
-            params = {**self.params_for(role), **extra}
             built = [self._build(ref, params) for ref in chain]
-            primary = built[0].with_retry(stop_after_attempt=2)
-            model = primary.with_fallbacks(built[1:]) if len(built) > 1 else primary
-            resolved = ResolvedModel(role=role, primary=chain[0], fallbacks=chain[1:], model=model)
+            resolved = ResolvedModel(role=role, primary=chain[0], fallbacks=chain[1:], models=built)
             self._cache[key] = resolved
-        if callbacks:
-            return ResolvedModel(role, resolved.primary, resolved.fallbacks, resolved.model.with_config(callbacks=callbacks))
         return resolved
 
     def raw(self, model_ref: str, **params) -> Any:
@@ -126,12 +147,14 @@ class ModelRegistry:
 
         provider, name = model_ref.split(":", 1)
         kwargs = dict(params)
-        if provider == "anthropic" and "max_tokens" in kwargs:
-            kwargs["max_tokens"] = kwargs.pop("max_tokens")
-        elif provider == "openai" and "max_tokens" in kwargs:
-            kwargs["max_completion_tokens"] = kwargs.pop("max_tokens")
+        if provider == "openai":
+            if "max_tokens" in kwargs:
+                kwargs["max_completion_tokens"] = kwargs.pop("max_tokens")
+            if name.startswith(("gpt-5", "o1", "o3", "o4")):
+                kwargs.pop("temperature", None)  # reasoning models reject non-default temperature
         elif provider == "google_genai" and "max_tokens" in kwargs:
             kwargs["max_output_tokens"] = kwargs.pop("max_tokens")
+        # anthropic takes max_tokens as-is
         return init_chat_model(name, model_provider=provider, **kwargs)
 
     # ---- provider-specific prompt shaping --------------------------------------

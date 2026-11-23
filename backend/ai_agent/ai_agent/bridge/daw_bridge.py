@@ -20,7 +20,10 @@ from typing import Any
 from redis.asyncio import Redis
 
 from ..contracts import Contracts
+from ..observability.logging import get_logger
 from . import relay
+
+log = get_logger("bridge")
 
 
 class BridgeError(Exception):
@@ -76,17 +79,17 @@ class DawBridge:
         self.last_state_digest: str | None = None
 
     # ---- lifecycle --------------------------------------------------------------
-    async def __aenter__(self) -> "DawBridge":
+    async def __aenter__(self) -> DawBridge:
         self._pubsub = self.redis.pubsub()
-        await self._pubsub.subscribe(relay.reply_channel(self.session_id))
-        self._listener = asyncio.create_task(self._listen())
+        await self._pubsub.subscribe(relay.reply_channel(self.run_id))
+        self._listener = asyncio.create_task(self._listen(), name=f"bridge-listen-{self.run_id[:8]}")
         return self
 
     async def __aexit__(self, *exc) -> None:
         if self._listener:
             self._listener.cancel()
         if self._pubsub:
-            await self._pubsub.unsubscribe(relay.reply_channel(self.session_id))
+            await self._pubsub.unsubscribe(relay.reply_channel(self.run_id))
             await self._pubsub.aclose()
         for fut in self._pending.values():
             if not fut.done():
@@ -94,28 +97,38 @@ class DawBridge:
 
     async def _listen(self) -> None:
         assert self._pubsub is not None
-        async for message in self._pubsub.listen():
-            if message.get("type") != "message":
-                continue
-            try:
-                frame = json.loads(message["data"])
-            except (TypeError, json.JSONDecodeError):
-                continue
-            key = frame.get("batch_id") or frame.get("query_id") or frame.get("job_id")
-            if frame.get("type") == "job.status" and frame.get("state") not in ("done", "failed", "cancelled"):
-                continue  # progress only; the final receipt arrives as command.result
-            fut = self._pending.get(key) if key else None
-            if fut and not fut.done():
-                fut.set_result(frame)
-
-    async def _await(self, key: str, timeout: float) -> dict[str, Any]:
-        loop = asyncio.get_running_loop()
-        fut: asyncio.Future = loop.create_future()
-        self._pending[key] = fut
         try:
-            return await asyncio.wait_for(fut, timeout=timeout)
-        except asyncio.TimeoutError as e:
-            raise BridgeError("internal", f"client did not answer within {timeout:.0f}s", retryable=True) from e
+            async for message in self._pubsub.listen():
+                if message.get("type") != "message":
+                    continue
+                try:
+                    frame = json.loads(message["data"])
+                except (TypeError, json.JSONDecodeError):
+                    continue
+                if frame.get("type") == "job.status":
+                    continue  # progress only; the final receipt arrives as command.result
+                key = frame.get("batch_id") or frame.get("query_id")
+                fut = self._pending.get(key) if key else None
+                if fut and not fut.done():
+                    fut.set_result(frame)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # pragma: no cover - surfaces as timeouts otherwise
+            log.exception("bridge.listener_failed", error=str(e))
+            for fut in self._pending.values():
+                if not fut.done():
+                    fut.set_exception(BridgeError("internal", f"reply listener failed: {e}", retryable=True))
+
+    def _register(self, key: str) -> asyncio.Future:
+        fut: asyncio.Future = asyncio.get_running_loop().create_future()
+        self._pending[key] = fut
+        return fut
+
+    async def _await(self, key: str, fut: asyncio.Future, timeout_s: float) -> dict[str, Any]:
+        try:
+            return await asyncio.wait_for(fut, timeout=timeout_s)
+        except TimeoutError as e:
+            raise BridgeError("internal", f"client did not answer within {timeout_s:.0f}s", retryable=True) from e
         finally:
             self._pending.pop(key, None)
 
@@ -136,7 +149,7 @@ class DawBridge:
         return any(self.contracts.commands[c.name].destructive for c in commands)
 
     async def batch(self, commands: list[Command], *, label: str = "AI changes", transaction_id: str | None = None,
-                    expected_state_digest: str | None = None, timeout: float | None = None) -> BatchResult:
+                    expected_state_digest: str | None = None, timeout_s: float | None = None) -> BatchResult:
         if not commands:
             raise BridgeError("invalid_args", "empty batch")
         self._validate(commands)
@@ -151,9 +164,10 @@ class DawBridge:
             "requires_confirmation": self.requires_confirmation(commands),
         }
         started = time.monotonic()
+        fut = self._register(batch_id)
         await relay.publish_to_client(self.redis, self.session_id, frame, run_id=self.run_id, track=True)
         try:
-            reply = await self._await(batch_id, timeout or (self.job_timeout if has_job else self.command_timeout))
+            reply = await self._await(batch_id, fut, timeout_s or (self.job_timeout if has_job else self.command_timeout))
         finally:
             await relay.acknowledge(self.redis, self.run_id, "batch_id", batch_id)
         result = BatchResult(
@@ -170,7 +184,7 @@ class DawBridge:
         return await self.batch([Command(name, args)], **kw)
 
     # ---- queries -----------------------------------------------------------------
-    async def query(self, name: str, args: dict[str, Any] | None = None, *, timeout: float | None = None) -> Any:
+    async def query(self, name: str, args: dict[str, Any] | None = None, *, timeout_s: float | None = None) -> Any:
         args = args or {}
         if name not in self.contracts.queries:
             raise BridgeError("query_failed", f"unknown query {name}")
@@ -180,8 +194,9 @@ class DawBridge:
         query_id = str(uuid.uuid4())
         frame = {"type": "query.exec", "v": 1, "query_id": query_id, "run_id": self.run_id, "name": name, "args": args}
         started = time.monotonic()
-        await relay.publish_to_client(self.redis, self.session_id, frame)
-        reply = await self._await(query_id, timeout or (self.job_timeout if name == "analysis.master" else self.query_timeout))
+        fut = self._register(query_id)
+        await relay.publish_to_client(self.redis, self.session_id, frame, run_id=self.run_id)
+        reply = await self._await(query_id, fut, timeout_s or (self.job_timeout if name == "analysis.master" else self.query_timeout))
         ok = bool(reply.get("ok"))
         await self._record("query", {"name": name, "args": args}, {"ok": ok, "bytes": len(json.dumps(reply.get("result", {})))}, ok, started)
         if not ok:
@@ -197,13 +212,13 @@ class DawBridge:
 
     # ---- status to the client -------------------------------------------------
     async def status(self, state: str, *, mode: str, phase: str | None = None, progress: float = 0.0, message: str = "", cost_usd: float = 0.0) -> None:
-        await relay.publish_to_client(self.redis, self.session_id, {
+        await relay.publish_to_client(self.redis, self.session_id, run_id=self.run_id, frame={
             "type": "run.status", "v": 1, "run_id": self.run_id, "mode": mode, "state": state,
             "phase": phase, "progress": max(0.0, min(1.0, progress)), "message": message, "cost_usd": cost_usd,
         })
 
     async def delta(self, message_id: str, text: str) -> None:
-        await relay.publish_to_client(self.redis, self.session_id, {"type": "assistant.delta", "v": 1, "run_id": self.run_id, "message_id": message_id, "text": text})
+        await relay.publish_to_client(self.redis, self.session_id, run_id=self.run_id, frame={"type": "assistant.delta", "v": 1, "run_id": self.run_id, "message_id": message_id, "text": text})
 
     async def done(self, message_id: str, text: str, *, conversation_id: str | None = None, receipts: list | None = None,
                    usage: dict | None = None, limits: dict | None = None) -> None:
@@ -214,7 +229,7 @@ class DawBridge:
             frame["usage"] = usage
         if limits is not None:
             frame["limits"] = limits
-        await relay.publish_to_client(self.redis, self.session_id, frame)
+        await relay.publish_to_client(self.redis, self.session_id, frame, run_id=self.run_id)
 
     async def ask(self, question_id: str, kind: str, prompt: str, options: list[dict[str, Any]], *, allow_free_text: bool = True, plan: dict | None = None) -> None:
         frame = {"type": "ask.user", "v": 1, "run_id": self.run_id, "question_id": question_id, "kind": kind, "prompt": prompt,
@@ -224,4 +239,4 @@ class DawBridge:
         await relay.publish_to_client(self.redis, self.session_id, frame, run_id=self.run_id, track=True)
 
     async def error(self, code: str, message: str, *, retryable: bool = False) -> None:
-        await relay.publish_to_client(self.redis, self.session_id, {"type": "error", "v": 1, "run_id": self.run_id, "error": {"code": code, "message": message, "retryable": retryable}})
+        await relay.publish_to_client(self.redis, self.session_id, run_id=self.run_id, frame={"type": "error", "v": 1, "run_id": self.run_id, "error": {"code": code, "message": message, "retryable": retryable}})

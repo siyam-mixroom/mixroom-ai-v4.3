@@ -51,7 +51,7 @@ class FakeDaw:
 
     # ---- construction --------------------------------------------------------
     @classmethod
-    def demo_project(cls, **kw) -> "FakeDaw":
+    def demo_project(cls, **kw) -> FakeDaw:
         p = Project(project_id="proj_demo", tempo_bpm=90.0, key_tonic="A", key_mode="minor")
         drums = Row(p.new_row_id(), "Drums", "midi", "mixroom.drum_kit_lofi")
         bass = Row(p.new_row_id(), "Bass", "midi", "mixroom.sub_bass")
@@ -67,7 +67,7 @@ class FakeDaw:
         p.clips["clip_bass_1"] = Clip("clip_bass_1", bass.row_id, "midi", 0.0, 8.0, "Bass", instrument_id=bass.instrument_id,
                                       notes=[MidiNote(45, 0, 2, 0.8), MidiNote(41, 2, 2, 0.8), MidiNote(48, 4, 2, 0.8), MidiNote(43, 6, 2, 0.8)])
         p.clips["clip_keys_1"] = Clip("clip_keys_1", keys.row_id, "midi", 0.0, 8.0, "Chords", instrument_id=keys.instrument_id,
-                                      notes=[MidiNote(pch, b, 2, 0.6) for b, chord in zip((0, 2, 4, 6), ((57, 60, 64), (53, 57, 60), (55, 60, 64), (55, 59, 62))) for pch in chord])
+                                      notes=[MidiNote(pch, b, 2, 0.6) for b, chord in zip((0, 2, 4, 6), ((57, 60, 64), (53, 57, 60), (55, 60, 64), (55, 59, 62)), strict=True) for pch in chord])
         p.clips["clip_vox_1"] = Clip("clip_vox_1", vox.row_id, "audio", 0.0, 16.0, "Vocal take", asset_id="recording:vox_take_1", source_tempo_bpm=90.0)
         return cls(p, **kw)
 

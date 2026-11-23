@@ -31,6 +31,8 @@ services:
     command: python -m ai_agent.workers.worker
     deploy:
       replicas: 2
+    healthcheck:
+      disable: true   # the image healthcheck probes :8000, which only the gateway serves
     environment:
       ROLE: worker
 
