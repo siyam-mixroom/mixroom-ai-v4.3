@@ -52,5 +52,5 @@ tools/          catalog extractor, contract checker
 |---|---|---|
 | 0 | done | contracts, catalog, fake client, ADR 0003 draft |
 | 1 | done | Docker stack, gateway, auth, relay, worker, storage, quotas (skeleton handler, no model) |
-| 2 | in progress | model registry, provider smoke test, Langfuse |
+| 2 | done | model registry (`llm/models.yaml`, roles → LangChain models with fallbacks, tier downgrade, admin overrides), usage/cost callback with budget guard, Anthropic cache hook, checkpointer factory, Langfuse callbacks, `make smoke` cross-provider check, LangChain tool wrappers, backend CI workflow |
 | 3+ | planned | Quick Action, Conversational + docs, skills, Composer, Goal, … (see PLAN.md §11) |

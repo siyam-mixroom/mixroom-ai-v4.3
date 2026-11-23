@@ -32,6 +32,9 @@ catalog:       ## regenerate command_catalog.json from the V3 assets
 migrate:
 	docker compose run --rm -T gateway alembic upgrade head
 
+smoke:         ## same tool-calling/structured/streaming prompt on every provider with a key (real API calls)
+	docker compose run --rm -T gateway python -m ai_agent.llm.smoke
+
 dev-token:     ## mint a local App-API-compatible token (SESSION_STORE=static)
 	docker compose run --rm -T gateway python -m ai_agent.auth mint --sub dev-user --sid dev-session
 

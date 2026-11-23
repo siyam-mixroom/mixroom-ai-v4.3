@@ -1,0 +1,40 @@
+name: ai-agent-backend
+
+on:
+  push:
+    paths: ["backend/ai_agent/**", ".github/workflows/ai-agent-backend.yml"]
+  pull_request:
+    paths: ["backend/ai_agent/**", ".github/workflows/ai-agent-backend.yml"]
+
+defaults:
+  run:
+    working-directory: backend/ai_agent
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env: { POSTGRES_USER: ai, POSTGRES_PASSWORD: ai, POSTGRES_DB: ai_agent }
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U ai -d ai_agent" --health-interval 5s --health-timeout 3s --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+    env:
+      DATABASE_URL: postgresql+asyncpg://ai:ai@localhost:5432/ai_agent
+      DATABASE_URL_SYNC: postgresql://ai:ai@localhost:5432/ai_agent
+      REDIS_URL: redis://localhost:6379/0
+      APP_AUTH_SECRET: ci-secret
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with: { python-version: "3.12" }
+      - run: uv sync --extra dev
+      - run: uv run ruff check .
+      - run: python3 tools/check_contracts.py
+      - run: python3 tools/extract_v3_catalog.py && git diff --exit-code contracts/command_catalog.json
+      - run: uv run alembic upgrade head
+      - run: uv run pytest -q
