@@ -35,6 +35,8 @@ class Settings(BaseSettings):
     anthropic_api_key: str | None = None
     openai_api_key: str | None = None
     google_api_key: str | None = None
+    # Resource name of a Gemini context cache. Empty leaves Gemini messages unchanged.
+    gemini_context_cache: str = ""
     model_registry_path: str = "ai_agent/llm/models.yaml"
 
     langfuse_host: str | None = None
@@ -46,8 +48,19 @@ class Settings(BaseSettings):
     command_timeout_seconds: float = 30.0
     query_timeout_seconds: float = 20.0
     job_timeout_seconds: float = 600.0
-    job_streams: dict[str, str] = Field(default_factory=lambda: {"conversation": "jobs:chat", "quick_action": "jobs:quick", "goal": "jobs:goal"})
+    job_streams: dict[str, str] = Field(default_factory=lambda: {"agent": "jobs:agent"})
     stream_claim_idle_ms: int = 60_000
+    # Must match the embedding_model written by `python -m ai_agent.docs.ingest`.
+    doc_embedding_model: str = "lexical-v1"
+    example_embedding_model: str = "lexical-v1"
+    pattern_embedding_model: str = "lexical-v1"
+    skill_token_budget: int = 2000
+    # The agent thread keeps tool calls and their results.
+    agent_history_tokens: int = 12000
+    # Chat content and run history follow the App API retention default.
+    retention_days: int = 90
+    # Comma-separated emails allowed to edit limits, grants, and runtime outside local dev.
+    admin_editor_emails: str = ""
 
     @property
     def is_local(self) -> bool:

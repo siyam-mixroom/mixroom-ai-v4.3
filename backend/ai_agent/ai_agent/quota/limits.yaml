@@ -11,6 +11,4 @@ plans:
 
 # Which kind a mode consumes.
 mode_kinds:
-  conversation: prompts
-  quick_action: prompts
-  goal: goal_runs
+  agent: prompts

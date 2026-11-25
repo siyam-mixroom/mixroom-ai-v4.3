@@ -2,6 +2,20 @@
   "$comment": "Commands added by V4 on top of the 55 V3 command types. Argument schemas follow the V3 style: strict objects, stable IDs as targets. Merged into command_catalog.json by tools/extract_v3_catalog.py.",
   "commands": [
     {
+      "name": "project.duplicate",
+      "description": "Duplicate the project so later changes can be compared with the original. The live project becomes the copy and the previous state stays on the undo stack.",
+      "destructive": false,
+      "execution": "transactional",
+      "params": {
+        "type": "object",
+        "properties": {
+          "label": { "type": "string", "minLength": 1, "maxLength": 80 }
+        },
+        "required": ["label"],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "project.export",
       "description": "Render the project (or a bar range) offline to an audio file via the engine's exportMix. Runs as a staged job with progress; the result is a file path and an optional upload URL for previews.",
       "destructive": true,

@@ -65,6 +65,13 @@
       "backed_by": "InstrumentClassifier"
     },
     {
+      "name": "analysis.overlap",
+      "description": "Pairwise row overlap from the current project. A 1 means those rows share time.",
+      "params": { "type": "object", "properties": {}, "required": [], "additionalProperties": false },
+      "returns": "{ rows: [ { row_id, overlap: [0|1] } ], overlap_matrix }",
+      "backed_by": "ProjectState.overlapMatrix"
+    },
+    {
       "name": "instruments.catalog",
       "description": "Instruments on this device with playable pitch ranges and note names (also in the manifest; query when the manifest was trimmed).",
       "params": { "type": "object", "properties": {}, "required": [], "additionalProperties": false },

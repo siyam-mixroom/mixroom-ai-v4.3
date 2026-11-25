@@ -1,7 +1,7 @@
 """WebSocket session: one connection per open project (PLAN.md §3.1).
 
-Gateway responsibilities only: authenticate, validate the manifest, enqueue
-jobs, relay frames between the socket and Redis. No agent logic here.
+The gateway authenticates, validates the manifest, enqueues agent jobs, and
+relays frames. A user message uses mode auto, which runs the agent.
 """
 from __future__ import annotations
 
@@ -199,11 +199,13 @@ class WsSession:
             if not await relay.publish_reply(self.rt.redis, frame):
                 log.warning("ws.reply_unroutable", frame_type=t)
         elif t == "user.choice":
-            if await self._owned_run(frame["run_id"]) is None:
+            run = await self._owned_run(frame["run_id"])
+            if run is None:
                 await self.send(_err("run_not_found", "no such run", run_id=frame["run_id"]))
                 return
             await relay.acknowledge(self.rt.redis, frame["run_id"], "question_id", frame["question_id"])
-            await self._enqueue("resume", frame["run_id"], {"question_id": frame["question_id"], "answer": frame["answer"]})
+            payload = {"question_id": frame["question_id"], "answer": frame["answer"]}
+            await self._enqueue("resume", frame["run_id"], payload)
         elif t == "run.cancel":
             run = await self._owned_run(frame["run_id"])
             if run is None:
@@ -214,6 +216,7 @@ class WsSession:
                 r = await s.get(Run, frame["run_id"])
                 if r and r.status in ("queued", "running", "waiting_user"):
                     r.status, r.finished_at = "cancelled", datetime.now(UTC)
+            await relay.release_turn(self.rt.redis, run.user_id, run.conversation_id, run.run_id)
         elif t == "run.resume":
             if await self._owned_run(frame["run_id"]) is None:
                 await self.send(_err("run_not_found", "no such run", run_id=frame["run_id"]))
@@ -228,31 +231,60 @@ class WsSession:
 
     async def _on_user_message(self, frame: dict[str, Any]) -> None:
         assert self.principal is not None
-        mode = frame["mode"]
+        if frame["mode"] != "auto":
+            await self.send(_err("invalid_args", "Send mode auto. The assistant decides what the message needs."))
+            return
+        mode = "agent"
         run_id = str(uuid.uuid4())
-        conversation_id = frame.get("conversation_id") or (str(uuid.uuid4()) if mode == "conversation" else None)
+        conversation_id = frame.get("conversation_id") or str(uuid.uuid4())
+        if not await self._take_turn(conversation_id, run_id):
+            return
         try:
             async with database.session() as s:
-                quota = await self.rt.quota.reserve(s, self.principal.user_id, mode, run_id, self.project_id)
-                budget = self.rt.quota.goal_budget_usd(quota.tier) if mode == "goal" else None
+                await self.rt.quota.reserve(s, self.principal.user_id, mode, run_id, self.project_id)
+                budget = None
                 s.add(Run(run_id=run_id, user_id=self.principal.user_id, session_id=self.session_id, project_id=self.project_id,
                           conversation_id=conversation_id, mode=mode, status="queued", user_text=frame["text"], budget_usd=budget))
         except QuotaExceeded as e:
+            await relay.release_turn(self.rt.redis, self.principal.user_id, conversation_id, run_id)
             await self.send(_err("quota_exceeded", f"limit reached: {e.blocked_by}"))
             return
         await relay.set_run_session(self.rt.redis, run_id, self.session_id)
-        await self._enqueue("user_message", run_id, {
+        payload = {
             "mode": mode, "text": frame["text"], "message_id": frame["message_id"], "conversation_id": conversation_id,
             "selection": frame.get("selection"), "attachments": frame.get("attachments", []), "locale": self.locale,
-        }, stream_mode=mode)
+        }
+        await self._enqueue("user_message", run_id, payload, stream_mode=mode)
         await self.send({"type": "run.status", "v": 1, "run_id": run_id, "mode": mode, "state": "queued", "phase": None, "progress": 0.0, "message": "queued"})
+
+    async def _take_turn(self, conversation_id: str, run_id: str) -> bool:
+        """One running turn per user and chat. A turn that only waits on a question gives way."""
+        assert self.principal is not None
+        user_id = self.principal.user_id
+        ttl = int(self.rt_settings().job_timeout_seconds) + 120
+        holder = await relay.claim_turn(self.rt.redis, user_id, conversation_id, run_id, ttl_seconds=ttl)
+        if holder is None:
+            return True
+        async with database.session() as s:
+            run = await s.get(Run, holder)
+            if run is not None and run.status in ("queued", "running"):
+                await self.send(_err("busy", "The assistant is still working on this chat.", run_id=holder, retryable=True))
+                return False
+            if run is not None and run.status == "waiting_user":
+                run.status, run.finished_at = "cancelled", datetime.now(UTC)
+                run.summary = "Replaced by a new message."
+                await self.rt.quota.release(s, run.user_id, run.mode, run.run_id)
+        if run is not None and run.status == "cancelled":
+            await relay.set_cancel(self.rt.redis, holder)
+        await relay.take_turn(self.rt.redis, user_id, conversation_id, run_id, ttl_seconds=ttl)
+        return True
 
     async def _enqueue(self, kind: str, run_id: str, payload: dict[str, Any], *, stream_mode: str | None = None) -> None:
         settings = self.rt_settings()
         if stream_mode is None:
             async with database.session() as s:
                 run = await s.get(Run, run_id)
-                stream_mode = run.mode if run else "goal"
+                stream_mode = run.mode if run and run.mode in settings.job_streams else "agent"
         stream = settings.job_streams[stream_mode]
         await relay.enqueue_job(self.rt.redis, stream, {"kind": kind, "run_id": run_id, "session_id": self.session_id, "payload": payload})
 

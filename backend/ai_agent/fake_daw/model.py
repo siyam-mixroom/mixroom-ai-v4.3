@@ -9,7 +9,7 @@ import copy
 import hashlib
 import json
 import time
-from dataclasses import dataclass, field, asdict
+from dataclasses import asdict, dataclass, field
 from typing import Any, Literal
 
 RowKind = Literal["audio", "midi"]
@@ -136,6 +136,7 @@ class Project:
     master: Master = field(default_factory=Master)
     transport: Transport = field(default_factory=Transport)
     selection: dict[str, Any] = field(default_factory=lambda: {"row_ids": [], "clip_ids": []})
+    ab_label: str = ""
     _next_row_id: int = 0
     _next_counter: int = 0
 

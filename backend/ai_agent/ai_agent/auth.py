@@ -165,6 +165,20 @@ def mint_token(secret: str, *, sub: str, sid: str, issuer: str = "mixroom-native
     return f"{signing_input}.{_sign(secret, signing_input.encode('ascii'))}"
 
 
+def local_dev_token(settings: Any) -> str | None:
+    """Mint a token for a loopback debug app. Static local sessions only."""
+    if getattr(settings, "session_store", "") != "static" or not getattr(settings, "is_local", False):
+        return None
+    return mint_token(
+        settings.app_auth_secret,
+        sub="dev-user",
+        sid="dev-session",
+        issuer=settings.app_auth_issuer,
+        audience=settings.app_auth_audience,
+        ttl_seconds=12 * 60 * 60,
+    )
+
+
 def build_verifier_from_env() -> TokenVerifier:
     """Used by the gateway. Reads the Settings object (env + .env) so configuration has one source."""
     from .config import get_settings

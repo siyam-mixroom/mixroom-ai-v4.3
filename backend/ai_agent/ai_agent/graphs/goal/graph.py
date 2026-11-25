@@ -1,0 +1,823 @@
+"""Goal graph (PLAN.md §3.5).
+
+    START → load_context → feasibility → build_plan → approve
+          → setup → composition → arrangement → mix → master → review → finalize → END
+
+Composition writes one part per section and role, drums before bass before
+chords. Each new row is created by one clip; later clips on that row are
+applied after the row exists. A section marked reuse_from_section is copied
+in the arrangement step. Mix and master then measure the project and
+apply one mix goal toward the genre targets. The review compares that preview
+with the targets.
+"""
+from __future__ import annotations
+
+import asyncio
+import inspect
+import json
+import time
+from dataclasses import dataclass, field
+from typing import Any, TypedDict
+
+from langgraph.config import get_config
+from langgraph.graph import END, START, StateGraph
+from langgraph.types import Command as GraphCommand
+from langgraph.types import interrupt
+from pydantic import BaseModel, Field
+
+from ...bridge.daw_bridge import Command
+from ...composer.graph import realize_commands
+from ...observability.logging import get_logger
+from .. import dispatch
+from ..common import interrupt_value, merge_usage, stable_id, stream_text
+from .mix import (
+    MAX_MASTER_PASSES,
+    MAX_MIX_PASSES,
+    judge,
+    level_commands,
+    loudness_delta_db,
+    master_commands,
+    measure_window,
+    mix_commands,
+)
+from .plan import (
+    COMPOSABLE,
+    arrangement_commands,
+    assess,
+    batch_byte_limit,
+    bind_embedded_rows,
+    composition_jobs,
+    diff_plan,
+    improve_request,
+    infer_genre,
+    normalize_plan,
+    partition_embedded_rows,
+    plan_decision,
+    remember_parts,
+    setup_commands,
+    split_batches,
+)
+from .prompt import human_prompt, system_prompt
+
+log = get_logger("goal")
+MAX_REVISIONS = 3
+MAX_PARALLEL_PARTS = 6
+_DONE_WORDS = {"setup": "setup", "composition": "parts", "arrangement": "arrangement", "mix": "mix"}
+_APPROVE_OPTIONS = [
+    {"option_id": "approve", "label": "Build it"},
+    {"option_id": "edit", "label": "Change it"},
+    {"option_id": "cancel", "label": "Cancel"},
+]
+
+
+class GoalState(TypedDict, total=False):
+    user_text: str
+    kind: str
+    genre: str
+    answers: list[Any]
+    plan: dict[str, Any]
+    revision_note: str
+    revisions: int
+    approved: bool
+    rejected: bool
+    stop: bool
+    result_text: str
+    summary: str
+    receipts: list[dict[str, Any]]
+    applied: list[str]
+    made: dict[str, Any]
+    review: str
+    phase: str
+    length_seconds: float
+    created_rows: list[int]
+    skipped: list[str]
+
+
+@dataclass
+class PlanRequest:
+    user_text: str
+    genre: str
+    snapshot: dict[str, Any]
+    manifest: dict[str, Any]
+    revision: str = ""
+    errors: list[str] = field(default_factory=list)
+    tier: str = "producer"
+    run_id: str = ""
+    user_id: str = ""
+    length_seconds: float | None = None
+
+
+class PlanDraft(BaseModel):
+    """Lowest-common-denominator structured output. The plan itself is a JSON string."""
+
+    plan_json: str = Field(description="JSON object with title, project, sections, and summary.")
+    summary: str = Field(max_length=600)
+
+
+def _cfg() -> dict[str, Any]:
+    return get_config()["configurable"]
+
+
+async def load_context(state: GoalState) -> dict[str, Any]:
+    cfg = _cfg()
+    ctx: dispatch.JobContext = cfg["ctx"]
+    bridge = cfg["bridge"]
+    await bridge.status("running", mode="goal", phase="load_context", progress=0.1, message="Looking at the project")
+    if "preferences" in ctx.meta:
+        preferences = ctx.meta.get("preferences") or {}
+    else:
+        from ...knowledge.preferences import load_preferences
+
+        preferences = await load_preferences(ctx.user_id) or {}
+    text = state.get("user_text") or ctx.payload.get("text") or ""
+    produce = ctx.payload.get("produce") if isinstance(ctx.payload.get("produce"), dict) else {}
+    kind = produce.get("kind") if produce.get("kind") in ("new_song", "improve") else ""
+    style = str(produce.get("genre") or "").strip().lower()[:40]
+    genre = infer_genre(style) or infer_genre(text, preferences) or style
+    update: dict[str, Any] = {"user_text": text, "kind": kind, "genre": genre, "phase": "load_context"}
+    length = produce.get("length_seconds")
+    if isinstance(length, (int, float)) and not isinstance(length, bool) and 0 < length <= 1200:
+        update["length_seconds"] = float(length)
+    return update
+
+
+def _improving(state: GoalState) -> bool:
+    """The agent's produce call says new_song or improve. A direct goal run reads the words."""
+    kind = state.get("kind")
+    if kind:
+        return kind == "improve"
+    return improve_request(state.get("user_text") or "")
+
+
+async def feasibility(state: GoalState) -> dict[str, Any]:
+    ctx: dispatch.JobContext = _cfg()["ctx"]
+    commands = set(ctx.manifest.get("commands") or [])
+    if _improving(state):
+        if "mix.apply_goal" not in commands:
+            message = "This device cannot apply a mix goal, so I didn't change the project."
+            return {"stop": True, "result_text": message, "summary": message, "phase": "feasibility"}
+        return {"phase": "feasibility"}
+    if "midi.create_clip" not in commands:
+        message = "This device cannot insert MIDI, so I didn't build the song."
+        return {"stop": True, "result_text": message, "summary": message, "phase": "feasibility"}
+    return {"phase": "feasibility"}
+
+
+async def build_plan(state: GoalState) -> dict[str, Any]:
+    cfg = _cfg()
+    ctx: dispatch.JobContext = cfg["ctx"]
+    bridge = cfg["bridge"]
+    await bridge.status("running", mode="goal", phase="build_plan", progress=0.3, message="Planning")
+    snapshot = await bridge.snapshot("essential")
+    if _improving(state):
+        plan = await _diff(state, ctx, snapshot)
+        plan["feasibility"] = assess(plan, ctx.manifest)
+        if not plan["feasibility"]["ok"]:
+            text = " ".join(plan["feasibility"]["notes"]) or "I can't build that on this device, so I didn't change the project."
+            return {"stop": True, "plan": plan, "result_text": text, "summary": text[:200], "phase": "build_plan"}
+        return {"plan": plan, "approved": False, "rejected": False, "stop": False, "summary": plan["summary"][:200], "phase": "build_plan"}
+    planner = cfg.get("planner") or model_planner
+    errors: list[str] = []
+    plan = None
+    genre = state.get("genre") or ""
+    for _ in range(2):
+        request = PlanRequest(
+            user_text=state.get("user_text") or "",
+            genre=state.get("genre") or "",
+            snapshot=snapshot,
+            manifest=ctx.manifest,
+            revision=state.get("revision_note") or "",
+            errors=errors,
+            tier=ctx.tier,
+            run_id=ctx.run_id,
+            user_id=ctx.user_id,
+            length_seconds=state.get("length_seconds"),
+        )
+        try:
+            raw = planner(request)
+            if inspect.isawaitable(raw):
+                raw = await raw
+            parsed = _parse_plan(raw)
+            genre = request.genre or _planned_genre(parsed)
+            plan, errors = normalize_plan(parsed, snapshot=snapshot, genre=genre, run_id=ctx.run_id, length_seconds=request.length_seconds)
+        except (TypeError, ValueError, json.JSONDecodeError) as exc:
+            plan, errors = None, [str(exc)[:300]]
+        if plan is not None and not errors:
+            break
+    if plan is None:
+        text = "I couldn't make a plan safely, so I didn't change the project."
+        return {"stop": True, "plan": None, "result_text": text, "summary": text, "phase": "build_plan"}
+    plan["feasibility"] = assess(plan, ctx.manifest)
+    if not plan["feasibility"]["ok"]:
+        text = " ".join(plan["feasibility"]["notes"]) or "I can't build that on this device, so I didn't change the project."
+        return {"stop": True, "plan": plan, "genre": genre, "result_text": text, "summary": text[:200], "phase": "build_plan"}
+    return {"plan": plan, "genre": genre, "approved": False, "rejected": False, "stop": False, "summary": plan["summary"][:200], "phase": "build_plan"}
+
+
+def _planned_genre(parsed: dict[str, Any]) -> str:
+    """No style was given, so the planner chose one. Its first style tag names it."""
+    tags = [str(tag) for tag in parsed.get("style_tags") or [] if str(tag).strip()]
+    return infer_genre(" ".join([*tags, str(parsed.get("title") or "")])) or (tags[0].strip().lower()[:40] if tags else "pop")
+
+
+async def approve(state: GoalState) -> dict[str, Any]:
+    plan = state.get("plan") or {}
+    answer = interrupt({
+        "question_id": f"plan:{_cfg()['ctx'].run_id}:{int(state.get('revisions') or 0)}",
+        "kind": "approve_plan",
+        "phase": "approve",
+        "prompt": plan.get("summary") or "Build this?",
+        "options": _APPROVE_OPTIONS,
+        "allow_free_text": True,
+        "plan": plan,
+    })
+    decision, note = plan_decision(answer)
+    if decision == "approved":
+        return {"approved": True, "rejected": False, "phase": "approve"}
+    if decision == "edited" and int(state.get("revisions") or 0) < MAX_REVISIONS:
+        return {"approved": False, "rejected": False, "revisions": int(state.get("revisions") or 0) + 1, "revision_note": note, "phase": "approve"}
+    text = "Cancelled. I didn't change the project." if decision == "rejected" else f"I can revise a plan {MAX_REVISIONS} times, so I didn't build this one."
+    return {"approved": False, "rejected": True, "stop": True, "result_text": text, "summary": text, "phase": "approve"}
+
+
+def route_after_feasibility(state: GoalState) -> str:
+    return "finalize" if state.get("stop") else "build_plan"
+
+
+def route_after_plan(state: GoalState) -> str:
+    return "finalize" if state.get("stop") or not state.get("plan") else "approve"
+
+
+def route_after_approve(state: GoalState) -> str:
+    if state.get("approved"):
+        return "setup"
+    if state.get("rejected") or state.get("stop"):
+        return "finalize"
+    return "build_plan"
+
+
+async def setup(state: GoalState) -> dict[str, Any]:
+    return await _phase(state, "setup", _setup_batch)
+
+
+async def composition(state: GoalState) -> dict[str, Any]:
+    return await _phase(state, "composition", _compose_batch)
+
+
+async def arrangement(state: GoalState) -> dict[str, Any]:
+    return await _phase(state, "arrangement", _arrange_batch)
+
+
+async def mix(state: GoalState) -> dict[str, Any]:
+    return await _phase(state, "mix", _mix_batch)
+
+
+async def master(state: GoalState) -> dict[str, Any]:
+    return await _phase(state, "master", _master_batch)
+
+
+async def review(state: GoalState) -> dict[str, Any]:
+    ctx: dispatch.JobContext = _cfg()["ctx"]
+    review_text = (state.get("review") or "").strip()
+    if review_text:
+        await ctx.bridge.status("running", mode="goal", phase="review", progress=0.98, message="Reviewing the preview")
+    return {"phase": "review", "review": review_text}
+
+
+async def _phase(state: GoalState, name: str, build) -> dict[str, Any]:
+    cfg = _cfg()
+    ctx: dispatch.JobContext = cfg["ctx"]
+    if await _cancelled(ctx):
+        text = "Cancelled. I didn't finish the song."
+        return {"stop": True, "result_text": text, "summary": text, "phase": name}
+    if _over_budget(cfg.get("usage")):
+        text = "I stopped here so this run stays inside its budget."
+        return {"stop": True, "result_text": text, "summary": text, "phase": name}
+    try:
+        extra = await build(state, ctx)
+    except Exception as exc:
+        log.warning("goal.phase_failed", phase=name, error=str(exc))
+        if await _cancelled(ctx):
+            done = [step for step in state.get("applied") or [] if step in _DONE_WORDS]
+            kept = f" What I finished stays in the project: {', '.join(_DONE_WORDS[step] for step in done)}." if done else ""
+            text = f"Stopped before the {name} step.{kept}"
+            return {"stop": True, "result_text": text, "summary": text[:200], "phase": name}
+        text = _sentence(f"I couldn't finish the {name} step, so I stopped. {exc}"[:400])
+        text += await _remove_empty_rows(state, ctx)
+        return {"stop": True, "result_text": text, "summary": text[:200], "phase": name}
+    if extra.get("error"):
+        text = _sentence(extra["error"]) + await _remove_empty_rows(state, ctx)
+        return {"stop": True, "result_text": text, "summary": text[:200], "phase": name, "receipts": _join(state, extra.get("receipts"))}
+    applied = list(state.get("applied") or [])
+    if extra.get("receipts"):
+        applied.append(name)
+    result = {"applied": applied, "receipts": _join(state, extra.get("receipts")), "made": extra.get("made", state.get("made")), "stop": False, "phase": name}
+    if extra.get("review"):
+        result["review"] = extra["review"]
+    for key in ("created_rows", "skipped"):
+        if key in extra:
+            result[key] = extra[key]
+    return result
+
+
+def _sentence(text: str) -> str:
+    text = text.strip()
+    return text if text.endswith((".", "!", "?")) else f"{text}."
+
+
+async def _remove_empty_rows(state: GoalState, ctx: dispatch.JobContext) -> str:
+    """After a failed step, delete the rows this run added that never got a clip."""
+    created = set(state.get("created_rows") or [])
+    if not created or "row.delete" not in set(ctx.manifest.get("commands") or []):
+        return ""
+    try:
+        snapshot = await ctx.bridge.snapshot("essential")
+        used = {clip.get("row_id") for clip in snapshot.get("clips") or [] if isinstance(clip, dict)}
+        empty = [row["row_id"] for row in snapshot.get("rows") or [] if isinstance(row, dict) and row.get("row_id") in created and row["row_id"] not in used]
+        if not empty:
+            return ""
+        commands = [{"name": "row.delete", "args": {"row_id": row_id}} for row_id in empty]
+        _receipts, error = await _apply(ctx, commands, "Remove the empty rows", snapshot.get("state_digest"), "cleanup")
+    except Exception as exc:
+        log.warning("goal.cleanup_failed", error=str(exc))
+        return ""
+    return "" if error else " I removed the empty rows I had added."
+
+
+async def _setup_batch(state: GoalState, ctx: dispatch.JobContext) -> dict[str, Any]:
+    snapshot = await ctx.bridge.snapshot("essential")
+    commands = setup_commands(state["plan"], snapshot, ctx.manifest)
+    if commands:
+        await ctx.bridge.status("running", mode="goal", phase="setup", progress=0.45, message="Setting up")
+    receipts, error = await _apply(ctx, commands, "Set up the song", snapshot.get("state_digest"), "setup")
+    if error or not any(command["name"] == "row.create" for command in commands):
+        return {"receipts": receipts, "error": error}
+    fresh = await ctx.bridge.snapshot("essential")
+    return {"receipts": receipts, "error": None, "created_rows": sorted(_row_ids(fresh) - _row_ids(snapshot))}
+
+
+def _row_ids(snapshot: dict[str, Any]) -> set[int]:
+    return {row["row_id"] for row in snapshot.get("rows") or [] if isinstance(row, dict) and isinstance(row.get("row_id"), int)}
+
+
+async def _compose_batch(state: GoalState, ctx: dispatch.JobContext) -> dict[str, Any]:
+    snapshot = await ctx.bridge.snapshot("essential")
+    jobs = composition_jobs(state["plan"], snapshot)
+    if not jobs:
+        return {"receipts": []}
+    total = len(jobs)
+    await ctx.bridge.status("running", mode="goal", phase="composition", progress=0.6, message=f"Writing {total} parts")
+    writer = _cfg().get("spec_writer") or ctx.meta.get("spec_writer")
+    # Every part is written against the same snapshot, so none waits for another.
+    gate = asyncio.Semaphore(MAX_PARALLEL_PARTS)
+    finished = 0
+
+    async def write(job: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]], str | None]:
+        nonlocal finished
+        async with gate:
+            result = await _one_part(job, snapshot, ctx, writer)
+        finished += 1
+        await ctx.bridge.status("running", mode="goal", phase="composition", progress=0.6 + 0.15 * finished / total,
+                                message=f"Wrote {finished} of {total} parts")
+        return result
+
+    by_role = {role: index for index, role in enumerate(COMPOSABLE)}
+    written = await asyncio.gather(*(write(job) for job in sorted(jobs, key=lambda job: by_role.get(job["role"], len(by_role)))))
+    ordered: list[tuple[dict[str, Any], dict[str, Any]]] = []
+    skipped: list[str] = []
+    first_error = None
+    for job, commands, error in written:
+        if error:
+            # One part the composer can't write safely shouldn't cost the whole song.
+            log.warning("goal.part_skipped", section=job["section"], role=job["role"], error=error)
+            skipped.append(f"the {job['role']} in {job['section']}")
+            first_error = first_error or error
+            continue
+        if commands:
+            ordered.append((job, commands[0]))
+    if not ordered:
+        return {"error": first_error or "I couldn't write any of the parts, so I stopped."}
+    receipts, error, placed = await _apply_parts(ctx, ordered, snapshot)
+    made = dict(state.get("made") or {})
+    if not error:
+        for job, receipt in placed:
+            clip_id = (receipt.get("outputs") or {}).get("midi_clip")
+            row_id = (job["args"].get("destination") or {}).get("row_id")
+            if row_id is None:
+                row_id = (receipt.get("outputs") or {}).get("row") or (receipt.get("outputs") or {}).get("midi_row")
+            if clip_id:
+                made[_made_key(job["section"], job["role"])] = {"clip_id": clip_id, "row_id": row_id}
+        fresh = await ctx.bridge.snapshot("essential")
+        before = {str(clip.get("clip_id")) for clip in snapshot.get("clips") or [] if isinstance(clip, dict) and clip.get("clip_id")}
+        remember_parts(made, [job for job, _command in ordered], fresh, ignore=before)
+        # A role the composer skipped, or the part cap dropped, leaves its new row empty.
+        await _remove_empty_rows(state, ctx)
+    return {"receipts": receipts, "error": error, "made": made, "skipped": skipped}
+
+
+async def _apply_parts(ctx: dispatch.JobContext, ordered: list[tuple[dict[str, Any], dict[str, Any]]], snapshot: dict[str, Any]) -> tuple[list[dict[str, Any]], str | None, list[tuple[dict[str, Any], dict[str, Any]]]]:
+    """Apply clips without asking one batch to create the same row twice."""
+    pending = list(ordered)
+    receipts: list[dict[str, Any]] = []
+    placed: list[tuple[dict[str, Any], dict[str, Any]]] = []
+    current = snapshot
+    wave = 0
+    while pending:
+        jobs = [job for job, _command in pending]
+        commands = bind_embedded_rows([command for _job, command in pending], current)
+        now, later = partition_embedded_rows(list(zip(jobs, commands, strict=True)))
+        if not now:
+            return receipts, "I didn't finish the song. the parts still need the same new row", placed
+        chunk, error = await _apply(ctx, [command for _job, command in now], "Write the parts", current.get("state_digest"), f"composition:{wave}")
+        receipts.extend(chunk)
+        for (job, _command), receipt in zip(now, chunk, strict=False):
+            placed.append((job, receipt))
+        if error:
+            return receipts, error, placed
+        wave += 1
+        pending = later
+        if pending:
+            current = await ctx.bridge.snapshot("essential")
+    return receipts, None, placed
+
+
+async def _one_part(job: dict[str, Any], snapshot: dict[str, Any], ctx: dispatch.JobContext, writer: Any) -> tuple[dict[str, Any], list[dict[str, Any]], str | None]:
+    commands, error = await realize_commands(
+        [{"name": "compose", "args": job["args"]}],
+        snapshot=snapshot,
+        manifest=ctx.manifest,
+        user_text=job["user_text"],
+        digest=snapshot.get("state_digest"),
+        run_id=ctx.run_id,
+        writer=writer,
+    )
+    return job, commands, error
+
+
+async def _arrange_batch(state: GoalState, ctx: dispatch.JobContext) -> dict[str, Any]:
+    snapshot = await ctx.bridge.snapshot("essential")
+    commands = arrangement_commands(state["plan"], dict(state.get("made") or {}), ctx.manifest)
+    if commands:
+        await ctx.bridge.status("running", mode="goal", phase="arrangement", progress=0.8, message="Arranging")
+    receipts, error = await _apply(ctx, commands, "Arrange the sections", snapshot.get("state_digest"), "arrangement")
+    return {"receipts": receipts, "error": error}
+
+
+async def _mix_batch(state: GoalState, ctx: dispatch.JobContext) -> dict[str, Any]:
+    if "mix.apply_goal" not in set(ctx.manifest.get("commands") or []):
+        return {"receipts": []}
+    receipts: list[dict[str, Any]] = []
+    for index in range(MAX_MIX_PASSES):
+        if await _cancelled(ctx):
+            return {"receipts": receipts, "error": "Cancelled. I didn't finish the song."}
+        analysis = await ctx.bridge.query("analysis.rows", {})
+        commands = mix_commands(analysis, state["plan"], index)
+        if not commands:
+            break
+        if index == 0:
+            await ctx.bridge.status("running", mode="goal", phase="mix", progress=0.9, message="Mixing")
+        snapshot = await ctx.bridge.snapshot("essential")
+        chunk, error = await _apply(ctx, commands, "Mix the song", snapshot.get("state_digest"), f"mix:{index}")
+        receipts.extend(chunk)
+        if error:
+            return {"receipts": receipts, "error": error}
+    return {"receipts": receipts}
+
+
+async def _master_batch(state: GoalState, ctx: dispatch.JobContext) -> dict[str, Any]:
+    can_mix = "mix.apply_goal" in set(ctx.manifest.get("commands") or [])
+    plan = state.get("plan") or {}
+    targets = plan.get("mix", {}).get("targets") or {}
+    if plan.get("work_on_copy"):
+        lead = "I worked on a copy, so the original is still there."
+    elif plan.get("kind") == "diff":
+        lead = "I mixed what's already here."
+    else:
+        lead = "I built and mixed the song."
+    receipts: list[dict[str, Any]] = []
+    measured: dict[str, Any] = {}
+    window = measure_window(plan, await ctx.bridge.snapshot("essential"))
+    for index in range(MAX_MASTER_PASSES):
+        if await _cancelled(ctx):
+            return {"receipts": receipts, "error": "Cancelled. I didn't finish the song."}
+        measured = await ctx.bridge.query("analysis.master", {"range": window, "upload_preview": True})
+        analysis = measured.get("analysis") or {}
+        commands = master_commands(analysis, targets) if can_mix else []
+        delta = loudness_delta_db(analysis, targets)
+        if delta is not None and "row.adjust_gain_db" in set(ctx.manifest.get("commands") or []):
+            rows = await ctx.bridge.query("analysis.rows", {})
+            commands.extend(level_commands(rows, delta))
+        if not commands:
+            break
+        if index == 0:
+            message = "Mastering" if delta is None else f"Moving the faders by {delta:+.1f} dB"
+            await ctx.bridge.status("running", mode="goal", phase="master", progress=0.95, message=message)
+        snapshot = await ctx.bridge.snapshot("essential")
+        chunk, error = await _apply(ctx, commands, "Master the song", snapshot.get("state_digest"), f"master:{index}")
+        receipts.extend(chunk)
+        if error:
+            return {"receipts": receipts, "error": error, "review": judge(measured, targets, can_mix=can_mix, lead=lead)}
+    if receipts:
+        measured = await ctx.bridge.query("analysis.master", {"range": window, "upload_preview": True})
+    return {"receipts": receipts, "review": judge(measured, targets, can_mix=can_mix, lead=lead)}
+
+
+async def _diff(state: GoalState, ctx: dispatch.JobContext, snapshot: dict[str, Any]) -> dict[str, Any]:
+    try:
+        key_tempo = await ctx.bridge.query("analysis.key_tempo", {"clip_id": None})
+        roles = await ctx.bridge.query("analysis.roles", {})
+    except Exception as exc:
+        log.warning("goal.analysis_failed", error=str(exc))
+        key_tempo, roles = {}, {}
+    return diff_plan(
+        state.get("user_text") or "",
+        genre=state.get("genre") or "",
+        snapshot=snapshot,
+        key_tempo=key_tempo,
+        roles=roles,
+        manifest=ctx.manifest,
+        run_id=ctx.run_id,
+    )
+
+
+async def _apply(ctx: dispatch.JobContext, commands: list[dict[str, Any]], label: str, digest: str | None, phase: str) -> tuple[list[dict[str, Any]], str | None]:
+    if not commands:
+        return [], None
+    limit = int((ctx.manifest.get("limits") or {}).get("max_commands_per_batch") or 16)
+    receipts: list[dict[str, Any]] = []
+    index = 0
+    for chunk in split_batches(commands, max_commands=limit, max_bytes=batch_byte_limit(ctx.manifest)):
+        sent = [Command(command["name"], command["args"], command_id=stable_id(ctx.run_id, f"{phase}:{index}:{offset}:{command['name']}")) for offset, command in enumerate(chunk)]
+        result = None
+        for attempt in range(2):
+            # The digest from the start of composition is minutes old. Read it
+            # again immediately before the editor checks it.
+            if digest is not None:
+                fresh = await ctx.bridge.snapshot("essential")
+                digest = fresh.get("state_digest") or digest
+            suffix = "" if attempt == 0 else ":retry"
+            result = await ctx.bridge.batch(sent, label=label, expected_state_digest=digest, batch_id=stable_id(ctx.run_id, f"{phase}:{index}{suffix}"), already_confirmed=True)
+            if result.ok or (result.error or {}).get("code") != "stale_state" or not (result.error or {}).get("retryable"):
+                break
+        if result is None or not result.ok:
+            error = (result.error if result else {}) or {}
+            log.warning("goal.batch_failed", phase=phase, commands=len(sent), code=error.get("code"), message=error.get("message"))
+            return receipts, f"I didn't finish the song. {_failure_text(error)}"
+        receipts.extend(result.receipts)
+        digest = result.state_digest or None
+        index += len(chunk)
+    return receipts, None
+
+
+def _failure_text(error: dict[str, Any]) -> str:
+    detail = error.get("message") or "the project rejected the change"
+    if detail == "v3_provider_plan_too_large":
+        return "The parts were too big for the editor to take in one step."
+    if isinstance(detail, str) and detail.startswith("v3_"):
+        return f"The editor couldn't apply that part ({detail})."
+    return _sentence(str(detail))
+
+
+def _made_key(section: str, role: str) -> str:
+    return f"{section}\n{role}"
+
+
+def _join(state: GoalState, receipts: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    return list(state.get("receipts") or []) + list(receipts or [])
+
+
+async def finalize(state: GoalState) -> dict[str, Any]:
+    if state.get("result_text"):
+        text = state["result_text"]
+    elif state.get("rejected"):
+        text = "Cancelled. I didn't change the project."
+    else:
+        review = (state.get("review") or "").strip()
+        if review:
+            # The plan summary is the proposal shown before Build it.
+            # After the work, report the result instead of repeating "I'll...".
+            text = review
+        else:
+            summary = (state.get("plan") or {}).get("summary") or "Done."
+            text = summary if summary.endswith((".", "!", "?")) else f"{summary}."
+        notes = list((state.get("plan") or {}).get("feasibility", {}).get("notes") or [])
+        skipped = state.get("skipped") or []
+        if skipped:
+            notes.append(f"I left out {', '.join(skipped)} because I couldn't write {'it' if len(skipped) == 1 else 'them'} safely.")
+        if notes:
+            text = text + " " + " ".join(notes)
+    return {"stop": True, "result_text": text, "summary": text.split("\n", 1)[0][:200], "phase": "finalize"}
+
+
+def route_after_setup(state: GoalState) -> str:
+    return "finalize" if state.get("stop") else "composition"
+
+
+def route_after_composition(state: GoalState) -> str:
+    return "finalize" if state.get("stop") else "arrangement"
+
+
+def route_after_arrangement(state: GoalState) -> str:
+    return "finalize" if state.get("stop") else "mix"
+
+
+def route_after_mix(state: GoalState) -> str:
+    return "finalize" if state.get("stop") else "master"
+
+
+def route_after_master(state: GoalState) -> str:
+    return "finalize" if state.get("stop") else "review"
+
+
+def compile_graph(checkpointer: Any):
+    builder = StateGraph(GoalState)
+    for name, node in (
+        ("load_context", load_context), ("feasibility", feasibility), ("build_plan", build_plan),
+        ("approve", approve), ("setup", setup), ("composition", composition), ("arrangement", arrangement),
+        ("mix", mix), ("master", master), ("review", review), ("finalize", finalize),
+    ):
+        builder.add_node(name, node)
+    builder.add_edge(START, "load_context")
+    builder.add_edge("load_context", "feasibility")
+    builder.add_conditional_edges("feasibility", route_after_feasibility, {"build_plan": "build_plan", "finalize": "finalize"})
+    builder.add_conditional_edges("build_plan", route_after_plan, {"approve": "approve", "finalize": "finalize"})
+    builder.add_conditional_edges("approve", route_after_approve, {"setup": "setup", "build_plan": "build_plan", "finalize": "finalize"})
+    builder.add_conditional_edges("setup", route_after_setup, {"composition": "composition", "finalize": "finalize"})
+    builder.add_conditional_edges("composition", route_after_composition, {"arrangement": "arrangement", "finalize": "finalize"})
+    builder.add_conditional_edges("arrangement", route_after_arrangement, {"mix": "mix", "finalize": "finalize"})
+    builder.add_conditional_edges("mix", route_after_mix, {"master": "master", "finalize": "finalize"})
+    builder.add_conditional_edges("master", route_after_master, {"review": "review", "finalize": "finalize"})
+    builder.add_edge("review", "finalize")
+    builder.add_edge("finalize", END)
+    return builder.compile(checkpointer=checkpointer)
+
+
+def register_goal() -> None:
+    dispatch.register("goal", run_goal, resume=resume_goal)
+
+
+async def run_goal(ctx: dispatch.JobContext) -> dispatch.JobOutcome:
+    return await invoke_goal(ctx, resume_value=None)
+
+
+async def resume_goal(ctx: dispatch.JobContext) -> dispatch.JobOutcome:
+    return await invoke_goal(ctx, resume_value=ctx.payload.get("answer"))
+
+
+async def invoke_goal(ctx: dispatch.JobContext, *, resume_value: Any) -> dispatch.JobOutcome:
+    supplied = ctx.meta.get("checkpointer")
+    if supplied is not None:
+        return await _invoke(ctx, resume_value, supplied)
+    from ...llm.checkpointer import checkpointer as open_checkpointer
+
+    async with open_checkpointer() as saver:
+        return await _invoke(ctx, resume_value, saver)
+
+
+async def _invoke(ctx: dispatch.JobContext, resume_value: Any, saver: Any) -> dispatch.JobOutcome:
+    from ...llm.registry import get_registry
+    from ...llm.usage import UsageCallback
+
+    started = time.monotonic()
+    usage = ctx.meta.get("usage")
+    if usage is None:
+        usage = UsageCallback(get_registry(), run_id=ctx.run_id, user_id=ctx.user_id, role="goal_planner", budget_usd=ctx.budget_usd, persist=bool(ctx.meta.get("persist_usage", True)))
+    app = compile_graph(saver)
+    config: dict[str, Any] = {
+        "configurable": {
+            "thread_id": ctx.payload.get("goal_thread_id") or ctx.run_id,
+            "bridge": ctx.bridge,
+            "planner": ctx.meta.get("planner") or model_planner,
+            "spec_writer": ctx.meta.get("spec_writer"),
+            "ctx": ctx,
+            "usage": usage,
+        },
+        "recursion_limit": 30,
+    }
+    graph_input: Any = {"user_text": ctx.payload.get("text") or ""} if resume_value is None else GraphCommand(resume=resume_value)
+    try:
+        result = await _ainvoke(app, graph_input, config)
+    finally:
+        flush = getattr(usage, "flush", None)
+        if flush is not None:
+            await flush()
+    result = await _with_checkpoint(app, config, result)
+    paused = interrupt_value(result)
+    totals = getattr(usage, "totals", None)
+    merged = merge_usage(result.get("usage"), totals.to_json() if totals is not None and hasattr(totals, "to_json") else None)
+    if paused and ctx.payload.get("ask_via_agent"):
+        # The agent writes the question card from this plan and answers it with produce_decide.
+        question = {"question_id": paused.get("question_id"), "kind": paused.get("kind"), "plan": paused.get("plan")}
+        return dispatch.JobOutcome(text="", summary=result.get("summary"), usage=merged, waiting_user=True, phase=paused.get("phase") or paused.get("kind"),
+                                   latency_ms=_latency(started), details={"question": question})
+    if paused:
+        await ctx.bridge.ask(
+            paused.get("question_id") or f"goal:{ctx.run_id}",
+            paused.get("kind") or "clarify",
+            paused.get("prompt") or "Continue?",
+            paused.get("options") or [],
+            allow_free_text=bool(paused.get("allow_free_text", True)),
+            plan=paused.get("plan") if paused.get("kind") == "approve_plan" else None,
+        )
+        return dispatch.JobOutcome(text="", summary=result.get("summary"), usage=merged, waiting_user=True, phase=paused.get("phase") or paused.get("kind"), latency_ms=_latency(started))
+    text = result.get("result_text") or "Done."
+    already = str(ctx.meta.get("streamed_reply") or "").strip()
+    if text.strip() and not already.endswith(text.strip()):
+        await stream_text(ctx.bridge, ctx.payload.get("message_id") or ctx.run_id, text)
+    return dispatch.JobOutcome(
+        text=text, receipts=list(result.get("receipts") or []), summary=result.get("summary") or text[:200],
+        usage=merged, phase=result.get("phase") or "finalize", latency_ms=_latency(started), details=_details(result),
+    )
+
+
+def _details(result: dict[str, Any]) -> dict[str, Any]:
+    plan = result.get("plan") or {}
+    return {
+        "kind": result.get("kind") or ("improve" if plan.get("kind") == "diff" else "new_song"),
+        "genre": result.get("genre") or None,
+        "plan_title": plan.get("title"),
+        "plan_summary": plan.get("summary"),
+        "approved": bool(result.get("approved")),
+        "cancelled": bool(result.get("rejected")),
+        "applied": list(result.get("applied") or []),
+        "stopped_at": result.get("phase"),
+        "review": result.get("review") or None,
+    }
+
+
+async def model_planner(request: PlanRequest) -> PlanDraft:
+    from langchain_core.messages import HumanMessage, SystemMessage
+
+    from ...llm.registry import get_registry
+
+    registry = get_registry()
+    resolved = registry.model("goal_planner", tier=request.tier)
+    chain = resolved.runnable(structured_output=PlanDraft)
+    messages = [
+        SystemMessage(content=system_prompt(request.genre)),
+        HumanMessage(content=human_prompt(user_text=request.user_text, genre=request.genre, snapshot=request.snapshot, revision=request.revision, errors=request.errors, length_seconds=request.length_seconds)),
+    ]
+    return await chain.ainvoke(registry.prepare_messages(resolved.provider, messages))
+
+
+def _parse_plan(raw: Any) -> dict[str, Any]:
+    if isinstance(raw, PlanDraft):
+        parsed = json.loads(raw.plan_json or "{}")
+    elif isinstance(raw, dict) and "plan_json" in raw and "sections" not in raw:
+        parsed = json.loads(raw.get("plan_json") or "{}")
+    elif isinstance(raw, dict):
+        parsed = raw
+    elif hasattr(raw, "model_dump"):
+        return _parse_plan(raw.model_dump())
+    else:
+        raise TypeError("planner returned an unexpected plan")
+    if not isinstance(parsed, dict):
+        raise ValueError("plan_json must be an object")
+    if isinstance(raw, PlanDraft) and raw.summary and not parsed.get("summary"):
+        parsed["summary"] = raw.summary
+    return parsed
+
+
+def _over_budget(usage: Any) -> bool:
+    check = getattr(usage, "over_budget", None)
+    return bool(check()) if callable(check) else False
+
+
+async def _cancelled(ctx: dispatch.JobContext) -> bool:
+    from ...bridge import relay
+
+    return await relay.is_cancelled(ctx.bridge.redis, ctx.run_id)
+
+
+async def _ainvoke(app: Any, graph_input: Any, config: dict[str, Any]) -> dict[str, Any]:
+    try:
+        result = await app.ainvoke(graph_input, config)
+    except Exception as exc:
+        if exc.__class__.__name__ != "GraphInterrupt":
+            raise
+        raw = exc.args[0] if exc.args else ()
+        interrupts = list(raw) if isinstance(raw, (list, tuple)) else [raw]
+        return {"__interrupt__": interrupts}
+    return result if isinstance(result, dict) else {}
+
+
+async def _with_checkpoint(app: Any, config: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
+    interrupts = result.get("__interrupt__")
+    snap = None
+    try:
+        snap = await app.aget_state(config)
+        values = dict(getattr(snap, "values", None) or {})
+    except Exception:
+        values = {}
+    merged = {**values, **{key: value for key, value in result.items() if key != "__interrupt__"}}
+    if interrupts:
+        merged["__interrupt__"] = interrupts
+    elif snap is not None and not merged.get("result_text"):
+        pending = tuple(getattr(snap, "interrupts", ()) or ())
+        if pending:
+            merged["__interrupt__"] = pending
+    return merged
+
+
+def _latency(started: float) -> dict[str, int]:
+    return {"total_ms": int((time.monotonic() - started) * 1000)}

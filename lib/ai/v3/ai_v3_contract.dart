@@ -373,6 +373,7 @@ class AiV3Plan {
     Map<String, dynamic> raw, {
     bool allowResourceRefs = false,
     Set<String>? resourceRefCommandTypes,
+    int maxSerializedBytes = aiV3MaxSerializedPlanBytes,
   }) {
     int serializedBytes;
     try {
@@ -380,7 +381,7 @@ class AiV3Plan {
     } on Object {
       throw const AiV3ContractException('v3_plan_serialization_invalid');
     }
-    if (serializedBytes > aiV3MaxSerializedPlanBytes) {
+    if (serializedBytes > maxSerializedBytes) {
       throw const AiV3ContractException('v3_provider_plan_too_large');
     }
     final enabledResourceRefCommandTypes = allowResourceRefs

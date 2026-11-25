@@ -16,8 +16,10 @@ class ContractTests(unittest.TestCase):
         cls.manifest = FakeDaw.demo_project().manifest()
 
     def test_catalog_loaded(self):
-        self.assertEqual(len(self.c.commands), 60)
-        self.assertEqual(len(self.c.queries), 11)
+        self.assertEqual(len(self.c.commands), 61)
+        self.assertEqual(self.c.commands["project.duplicate"].execution, "transactional")
+        self.assertEqual(len(self.c.queries), 12)
+        self.assertIn("analysis.overlap", self.c.queries)
         self.assertTrue(self.c.commands["row.delete"].destructive)
         self.assertEqual(self.c.commands["clip.separate_stems"].execution, "staged_job")
         self.assertEqual(self.c.commands["row.create"].output, "row")

@@ -1,8 +1,7 @@
 """Mode -> handler registry used by the worker.
 
-Milestones 3-6 register the real LangGraph graphs here. Until then the
-`skeleton` handler proves the full path: queue -> worker -> client query ->
-reply -> streamed answer, without any model call.
+The agent registers itself when a job runs. A mode with no handler gets the
+skeleton: a short streamed reply and a project snapshot, and no model call.
 """
 from __future__ import annotations
 
@@ -37,6 +36,9 @@ class JobOutcome:
     summary: str | None = None
     usage: dict[str, Any] = field(default_factory=lambda: {"input_tokens": 0, "output_tokens": 0, "cached_tokens": 0, "cost_usd": 0.0})
     waiting_user: bool = False  # True when the graph paused on an interrupt
+    phase: str | None = None
+    latency_ms: dict[str, int] = field(default_factory=dict)
+    details: dict[str, Any] = field(default_factory=dict)  # what a caller graph records about this run
 
 
 Handler = Callable[[JobContext], Awaitable[JobOutcome]]
@@ -58,7 +60,7 @@ def handler_for(mode: str, *, resume: bool = False) -> Handler:
 
 
 async def skeleton(ctx: JobContext) -> JobOutcome:
-    """No-model placeholder. Streams a short reply and, for quick_action, does a snapshot query."""
+    """No-model placeholder. Streams a short reply after reading the project snapshot."""
     b = ctx.bridge
     message_id = ctx.payload.get("message_id", ctx.run_id)
     await b.status("running", mode=ctx.mode, phase="skeleton", progress=0.2, message="skeleton handler")

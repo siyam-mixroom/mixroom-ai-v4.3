@@ -9,11 +9,13 @@ Channels / keys
   cancel:{run_id}             string flag set by the gateway on run.cancel
   digest:{session_id}         latest state_digest reported by the client
   session_meta:{session_id}   hash: user_id, project_id, manifest_hash, locale
-  jobs:chat | jobs:quick | jobs:goal   streams consumed by workers (consumer group "workers")
+  turn:{user_id}:{conversation_id}  run_id of the turn that owns this chat right now
+  jobs:agent                  stream consumed by workers (consumer group "workers")
 """
 from __future__ import annotations
 
 import json
+import time
 from typing import Any
 
 from redis.asyncio import Redis
@@ -52,6 +54,33 @@ def digest_key(session_id: str) -> str:
 
 def session_meta_key(session_id: str) -> str:
     return f"session_meta:{session_id}"
+
+
+def turn_key(user_id: str, conversation_id: str) -> str:
+    return f"turn:{user_id}:{conversation_id}"
+
+
+async def claim_turn(redis: Redis, user_id: str, conversation_id: str, run_id: str, *, ttl_seconds: int) -> str | None:
+    """Take the chat for run_id. Returns the run that already holds it, or None when it was free."""
+    key = turn_key(user_id, conversation_id)
+    if await redis.set(key, run_id, nx=True, ex=ttl_seconds):
+        return None
+    value = await redis.get(key)
+    return value.decode() if isinstance(value, bytes) else value
+
+
+async def take_turn(redis: Redis, user_id: str, conversation_id: str, run_id: str, *, ttl_seconds: int) -> None:
+    await redis.set(turn_key(user_id, conversation_id), run_id, ex=ttl_seconds)
+
+
+async def release_turn(redis: Redis, user_id: str, conversation_id: str | None, run_id: str) -> None:
+    if not conversation_id:
+        return
+    key = turn_key(user_id, conversation_id)
+    value = await redis.get(key)
+    held = value.decode() if isinstance(value, bytes) else value
+    if held == run_id:
+        await redis.delete(key)
 
 
 async def publish_to_client(redis: Redis, session_id: str, frame: dict[str, Any] | None = None, *, run_id: str | None = None, track: bool = False) -> None:
@@ -151,7 +180,10 @@ async def get_session_meta(redis: Redis, session_id: str) -> dict[str, str]:
 
 async def enqueue_job(redis: Redis, stream: str, job: dict[str, Any]) -> str:
     """Append a job to a stream. Jobs are flat string maps; nested data is JSON-encoded under 'payload'."""
-    entry = {"kind": job["kind"], "run_id": job["run_id"], "session_id": job["session_id"], "payload": json.dumps(job.get("payload", {}))}
+    entry = {
+        "kind": job["kind"], "run_id": job["run_id"], "session_id": job["session_id"],
+        "payload": json.dumps(job.get("payload", {})), "enqueued_at": f"{time.time():.3f}",
+    }
     msg_id = await redis.xadd(stream, entry, maxlen=100_000, approximate=True)
     return msg_id.decode() if isinstance(msg_id, bytes) else msg_id
 

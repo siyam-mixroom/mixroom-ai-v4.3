@@ -2,7 +2,7 @@
   "schema_version": "ai_v4_command_catalog_1",
   "generated_by": "backend/ai_agent/tools/extract_v3_catalog.py",
   "v3_plan_schema_version": "plan_v3_prototype_2",
-  "command_count": 60,
+  "command_count": 61,
   "commands": [
     {
       "name": "automation.clear",
@@ -2152,6 +2152,30 @@
       "output": null,
       "family": "mix_goal",
       "v1_statuses": []
+    },
+    {
+      "name": "project.duplicate",
+      "domain": "project",
+      "description": "Duplicate the project so later changes can be compared with the original. The live project becomes the copy and the previous state stays on the undo stack.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          }
+        },
+        "required": [
+          "label"
+        ],
+        "additionalProperties": false
+      },
+      "source": "v4",
+      "destructive": false,
+      "mutating": true,
+      "execution": "transactional",
+      "output": null
     },
     {
       "name": "project.export",

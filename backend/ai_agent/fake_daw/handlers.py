@@ -10,7 +10,6 @@ Semantics follow the V3 Flutter handlers where they exist; staged jobs
 """
 from __future__ import annotations
 
-import math
 import random
 from collections.abc import Callable
 from typing import Any
@@ -167,6 +166,15 @@ def _(p, a, o):
 def _(p, a, o):
     p.meter_numerator, p.meter_denominator = a["numerator"], a["denominator"]
     return {"readback": {"meter": [p.meter_numerator, p.meter_denominator]}}
+
+
+@handler("project.duplicate")
+def _(p, a, o):
+    """The batch snapshot is the original. The live project is the copy."""
+    p.ab_label = str(a["label"])[:80]
+    if not str(p.project_id).endswith("_b"):
+        p.project_id = f"{p.project_id}_b"
+    return {"readback": {"project_id": p.project_id, "label": p.ab_label}}
 
 
 @handler("project.export")

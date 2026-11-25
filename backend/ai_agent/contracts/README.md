@@ -4,7 +4,7 @@ Single source of truth shared by `backend/ai_agent` (Python) and `lib/ai_agent` 
 
 | File | What | Owner |
 |---|---|---|
-| `command_catalog.json` | The 60 commands the agent may issue: 55 V3 types (strict argument schemas extracted from `backend/llm_proxy/src/common/v3_contract_assets/`) + 5 new ones. Each has `destructive`, `mutating`, `execution` (`transactional` / `staged_job` / `immediate`) and an optional `output` port. **Generated** by `tools/extract_v3_catalog.py`; edit `new_commands.json` or `command_descriptions.json` and re-run. | backend |
+| `command_catalog.json` | The 61 commands the agent may issue: 55 V3 types (strict argument schemas extracted from `backend/llm_proxy/src/common/v3_contract_assets/`) + 6 new ones. Each has `destructive`, `mutating`, `execution` (`transactional` / `staged_job` / `immediate`) and an optional `output` port. **Generated** by `tools/extract_v3_catalog.py`; edit `new_commands.json` or `command_descriptions.json` and re-run. | backend |
 | `new_commands.json` | Hand-written definitions of the V4-only commands. | backend |
 | `command_descriptions.json` | One-line tool descriptions for the V3 commands (V3 kept this in its system prompt). | backend + DAW |
 | `queries.json` | Read-only queries the client answers (`project.snapshot`, `analysis.*`, `library.search`, …) with strict param schemas and the client code that backs each. | DAW |

@@ -27,13 +27,26 @@ except Exception:  # pragma: no cover
     Draft7Validator = None  # type: ignore
 
 
+def _plan_bytes(frame: dict[str, Any]) -> int:
+    """Size of the V3 plan the editor builds from a batch (aiAgentPlan), with a velocity on every note."""
+    commands = []
+    for cmd in frame.get("commands") or []:
+        args = dict(cmd.get("args") or {})
+        if isinstance(args.get("notes"), list):
+            args["notes"] = [{"velocity": 0.8, **note} for note in args["notes"] if isinstance(note, dict)]
+        commands.append({"command_id": cmd.get("command_id"), "type": cmd.get("name"), "arguments": args})
+    plan = {"schema_version": "ai_v3_plan_1", "outcome": "plan", "user_message": frame.get("label") or "", "commands": commands, "question_options": []}
+    return len(json.dumps(plan, separators=(",", ":")).encode())
+
+
 class FakeDaw:
     def __init__(self, project: Project | None = None, *, platform: str = "fake", auto_confirm: bool = True,
-                 validate_args: bool = True, hosted_plugins: bool = False):
+                 validate_args: bool = True, hosted_plugins: bool = False, max_batch_bytes: int | None = None):
         self.project = project or Project()
         self.platform = platform
         self.auto_confirm = auto_confirm
         self.hosted_plugins = hosted_plugins
+        self.max_batch_bytes = max_batch_bytes
         self.undo_stack: list[tuple[str, Project]] = []
         self.redo_stack: list[tuple[str, Project]] = []
         self.applied_batches: dict[str, dict[str, Any]] = {}
@@ -85,7 +98,10 @@ class FakeDaw:
             "instruments": catalog.INSTRUMENTS,
             "effects": catalog.EFFECTS,
             "hosted_plugins": [],
-            "limits": {"max_rows": 64, "max_notes_per_command": 256, "max_commands_per_batch": 16, "max_project_minutes": 20},
+            "limits": {
+                "max_rows": 64, "max_notes_per_command": 256, "max_commands_per_batch": 16, "max_project_minutes": 20,
+                **({"max_batch_bytes": self.max_batch_bytes} if self.max_batch_bytes else {}),
+            },
             "access": {"can_mutate": True, "can_export": True, "role": "owner"},
         }
 
@@ -120,6 +136,12 @@ class FakeDaw:
         if frame.get("requires_confirmation") and not self.auto_confirm:
             return result(False, [], failed_command_id=None, rolled_back=True, user_declined=True,
                           error={"code": "user_declined", "message": "user declined the destructive batch", "retryable": False})
+
+        # The editor serializes the batch as a V3 plan and refuses one over its byte cap.
+        if _plan_bytes(frame) > (self.max_batch_bytes or 64000):
+            first = frame["commands"][0]["command_id"] if frame["commands"] else None
+            return result(False, [], failed_command_id=first, rolled_back=True,
+                          error={"code": "prepare_failed", "message": "v3_provider_plan_too_large", "retryable": False})
 
         # prepare: validate every command before touching the project
         for cmd in frame["commands"]:

@@ -31,9 +31,11 @@ dependencies = [
   "opentelemetry-sdk>=1.25",
   "opentelemetry-instrumentation-fastapi>=0.46b0",
   "psycopg[binary,pool]>=3.2",
+  "pgvector>=0.3.6",
 ]
 
 [project.optional-dependencies]
+mix = ["numpy>=2.2.4", "onnxruntime>=1.22.0"]
 dev = [
   "pytest>=8.2",
   "pytest-asyncio>=0.23",
@@ -62,8 +64,13 @@ target-version = "py312"
 select = ["E", "F", "I", "B", "UP", "ASYNC"]
 ignore = ["E501"]
 
+[tool.ruff.lint.flake8-bugbear]
+# FastAPI's Depends() is the framework's default-argument pattern.
+extend-immutable-calls = ["fastapi.Depends", "fastapi.params.Depends"]
+
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 
 [tool.pyright]

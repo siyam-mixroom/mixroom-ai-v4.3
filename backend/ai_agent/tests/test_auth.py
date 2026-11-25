@@ -5,7 +5,13 @@ import asyncio
 import time
 import unittest
 
-from ai_agent.auth import AuthError, StaticSessionStore, TokenVerifier, mint_token
+from ai_agent.auth import (
+    AuthError,
+    StaticSessionStore,
+    TokenVerifier,
+    local_dev_token,
+    mint_token,
+)
 
 SECRET = "test-secret"
 
@@ -64,6 +70,27 @@ class TokenTests(unittest.TestCase):
         for bad in ("", "abc", "a.b", "a.b.c.d"):
             with self.assertRaises(AuthError):
                 asyncio.run(verifier().verify(bad))
+
+
+class _Settings:
+    def __init__(self, store: str, local: bool):
+        self.session_store = store
+        self.is_local = local
+        self.app_auth_secret = SECRET
+        self.app_auth_issuer = "mixroom-native-auth"
+        self.app_auth_audience = "mixroom-app"
+
+
+class LocalDevTokenTests(unittest.TestCase):
+    def test_static_local_token_verifies(self):
+        token = local_dev_token(_Settings("static", True))
+        self.assertIsNotNone(token)
+        principal = asyncio.run(verifier().verify(token or ""))
+        self.assertEqual(principal.user_id, "dev-user")
+
+    def test_hidden_outside_local_static(self):
+        self.assertIsNone(local_dev_token(_Settings("dynamo", True)))
+        self.assertIsNone(local_dev_token(_Settings("static", False)))
 
 
 if __name__ == "__main__":

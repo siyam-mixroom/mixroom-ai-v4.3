@@ -150,8 +150,19 @@ class ModelRegistry:
         if provider == "openai":
             if "max_tokens" in kwargs:
                 kwargs["max_completion_tokens"] = kwargs.pop("max_tokens")
-            if name.startswith(("gpt-5", "o1", "o3", "o4")):
+            if name.startswith(("gpt-5", "gpt-6", "o1", "o3", "o4")):
                 kwargs.pop("temperature", None)  # reasoning models reject non-default temperature
+            if name.startswith("gpt-6"):
+                # Fast mode is the serving tier. reasoning_effort is set per role.
+                # The Responses API is required so tool calls still work when
+                # effort is above "none" (Chat Completions rejects that pair).
+                kwargs.setdefault("service_tier", "fast")
+                kwargs.setdefault("reasoning_effort", "low")
+                kwargs.setdefault("use_responses_api", True)
+            elif name.startswith(("gpt-5", "o1", "o3", "o4")):
+                # Reasoning tokens come out of max_completion_tokens. Leave the
+                # budget for the JSON instead of spending it all on reasoning.
+                kwargs.setdefault("reasoning_effort", "low")
         elif provider == "google_genai" and "max_tokens" in kwargs:
             kwargs["max_output_tokens"] = kwargs.pop("max_tokens")
         # anthropic takes max_tokens as-is
@@ -159,23 +170,18 @@ class ModelRegistry:
 
     # ---- provider-specific prompt shaping --------------------------------------
     @staticmethod
-    def prepare_messages(provider: str, messages: list[Any]) -> list[Any]:
-        """Mark the stable prefix cacheable for Anthropic. Other providers pass through."""
-        if provider != "anthropic" or not messages:
-            return messages
-        from langchain_core.messages import SystemMessage
-
-        out = list(messages)
-        first = out[0]
-        if isinstance(first, SystemMessage):
-            content = first.content
-            if isinstance(content, str):
-                out[0] = SystemMessage(content=[{"type": "text", "text": content, "cache_control": {"type": "ephemeral"}}])
-            elif isinstance(content, list) and content and isinstance(content[-1], dict) and "cache_control" not in content[-1]:
-                blocks = list(content)
-                blocks[-1] = {**blocks[-1], "cache_control": {"type": "ephemeral"}}
-                out[0] = SystemMessage(content=blocks)
-        return out
+    def prepare_messages(provider: str, messages: list[Any], *, cache_name: str | None = None) -> list[Any]:
+        """Mark a stable prefix cacheable. Unconfigured providers pass through."""
+        if not messages:
+            return list(messages)
+        if provider == "anthropic":
+            return _anthropic_cache(messages)
+        if provider == "google_genai":
+            name = cache_name if cache_name is not None else os.environ.get("GEMINI_CONTEXT_CACHE", "")
+            name = (name or "").strip()
+            if name:
+                return _gemini_cache(messages, name)
+        return list(messages)
 
     # ---- cost -------------------------------------------------------------------
     def cost_usd(self, model_ref: str, input_tokens: int, output_tokens: int, cached_tokens: int = 0) -> float:
@@ -185,6 +191,36 @@ class ModelRegistry:
         inp, outp, cached = (price + [0.0, 0.0, 0.0])[:3]
         uncached = max(0, input_tokens - cached_tokens)
         return (uncached * inp + cached_tokens * cached + output_tokens * outp) / 1_000_000
+
+
+def _anthropic_cache(messages: list[Any]) -> list[Any]:
+    from langchain_core.messages import SystemMessage
+
+    out = list(messages)
+    first = out[0]
+    if isinstance(first, SystemMessage):
+        content = first.content
+        if isinstance(content, str):
+            out[0] = SystemMessage(content=[{"type": "text", "text": content, "cache_control": {"type": "ephemeral"}}])
+        elif isinstance(content, list) and content and isinstance(content[-1], dict) and "cache_control" not in content[-1]:
+            blocks = list(content)
+            blocks[-1] = {**blocks[-1], "cache_control": {"type": "ephemeral"}}
+            out[0] = SystemMessage(content=blocks)
+    return out
+
+
+def _gemini_cache(messages: list[Any], cache_name: str) -> list[Any]:
+    """Attach a configured Gemini context-cache name to the stable system prefix."""
+    from langchain_core.messages import SystemMessage
+
+    out = list(messages)
+    first = out[0]
+    if not isinstance(first, SystemMessage):
+        return out
+    kwargs = dict(getattr(first, "additional_kwargs", {}) or {})
+    kwargs["cached_content"] = cache_name
+    out[0] = SystemMessage(content=first.content, additional_kwargs=kwargs)
+    return out
 
 
 _registry: ModelRegistry | None = None

@@ -8,5 +8,5 @@ in-memory project. Pure standard library except the optional WebSocket runner.
     daw = FakeDaw.demo_project()
     frame = daw.handle_frame({"type": "command.exec_batch", ...})
 """
-from .model import Project, Row, Clip, MidiNote  # noqa: F401
 from .engine import FakeDaw  # noqa: F401
+from .model import Clip, MidiNote, Project, Row  # noqa: F401

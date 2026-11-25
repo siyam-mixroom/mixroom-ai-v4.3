@@ -1,4 +1,4 @@
-"""Agent worker: consumes jobs:chat / jobs:quick / jobs:goal and runs the mode handlers.
+"""Agent worker: consumes jobs:agent and runs the agent graph.
 
     python -m ai_agent.workers.worker
 
@@ -15,22 +15,18 @@ import signal
 import socket
 import time
 import uuid
-from datetime import UTC, datetime
 from typing import Any
 
 from redis.asyncio import Redis
-from sqlalchemy import select
 
 from .. import __version__
 from ..bridge import relay
-from ..bridge.daw_bridge import BridgeError, DawBridge
 from ..config import get_settings
 from ..contracts import get_contracts
-from ..graphs import dispatch
-from ..observability.logging import bind, configure_logging, get_logger, unbind
+from ..observability.logging import configure_logging, get_logger
 from ..quota.service import QuotaService
 from ..storage import db as database
-from ..storage.models import CapabilityManifest, Run, RunStep
+from .runner import execute_job
 
 log = get_logger("worker")
 GROUP = "workers"
@@ -46,6 +42,7 @@ class Worker:
         self.streams = list(self.settings.job_streams.values())
         self._stop = asyncio.Event()
         self._inflight: set[asyncio.Task] = set()
+        self._next_retention = time.time()
 
     async def start(self) -> None:
         configure_logging(self.settings.log_level, json_output=not self.settings.is_local)
@@ -75,8 +72,7 @@ class Worker:
             log.info("worker.stop")
 
     async def _poll_once(self) -> None:
-        # jobs:quick first so quick actions are never starved by goal runs
-        ordered = {s: ">" for s in sorted(self.streams, key=lambda s: 0 if s.endswith("quick") else 1)}
+        ordered = {s: ">" for s in self.streams}
         try:
             batches = await self.redis.xreadgroup(GROUP, self.consumer, ordered, count=4, block=1000)
         except Exception as e:  # pragma: no cover
@@ -99,6 +95,20 @@ class Worker:
             for msg_id, fields in messages:
                 log.info("worker.reclaim", stream=stream, msg_id=msg_id)
                 self._spawn(stream, msg_id, fields)
+        try:
+            from ..graphs.goal.sweeper import abandon_idle_runs
+
+            await abandon_idle_runs(quota=self.quota)
+        except Exception as exc:
+            log.warning("worker.sweep_error", error=str(exc))
+        if time.time() >= self._next_retention:
+            self._next_retention = time.time() + 3600
+            try:
+                from ..retention import purge_expired
+
+                await purge_expired()
+            except Exception as exc:
+                log.warning("worker.retention_error", error=str(exc))
 
     async def _keepalive(self, stream: str, msg_id: str) -> None:
         """Re-claim our own in-flight message every 20 s so its idle time never reaches
@@ -118,12 +128,11 @@ class Worker:
         self._inflight.add(task)
         task.add_done_callback(self._inflight.discard)
 
-    # ---- one job -------------------------------------------------------------------
     async def _handle(self, stream: str, msg_id: str, job: dict[str, Any]) -> None:
         keepalive = asyncio.create_task(self._keepalive(stream, msg_id))
         ack = True
         try:
-            await self._handle_job(job)
+            await execute_job(self.redis, job, quota=self.quota, contracts=self.contracts)
         except Exception as e:
             # Infrastructure failure before/around the handler (DB or Redis down): leave the message
             # pending so another worker reclaims it instead of silently losing the job.
@@ -136,91 +145,6 @@ class Worker:
                     await self.redis.xack(stream, GROUP, msg_id)
                 except Exception as e:  # pragma: no cover
                     log.warning("worker.xack_error", error=str(e))
-
-    async def _handle_job(self, job: dict[str, Any]) -> None:
-        run_id, session_id, kind, payload = job["run_id"], job["session_id"], job["kind"], job["payload"]
-        bind(run_id=run_id, session_id=session_id)
-        try:
-            meta = await relay.get_session_meta(self.redis, session_id)
-            if not meta:
-                log.warning("worker.no_session_meta")
-                return
-            async with database.session() as s:
-                run = await s.get(Run, run_id)
-                if run is None:
-                    log.warning("worker.run_missing")
-                    return
-                if run.status in ("cancelled", "done", "failed"):
-                    return
-                run.status, run.started_at = "running", run.started_at or datetime.now(UTC)
-                run.last_heartbeat_at = datetime.now(UTC)
-                mode, user_id, project_id, budget = run.mode, run.user_id, run.project_id, run.budget_usd
-                cm = await s.get(CapabilityManifest, meta["manifest_hash"])
-                manifest = cm.manifest if cm else {"commands": [], "queries": []}
-                seq_start = (await s.execute(select(RunStep.seq).where(RunStep.run_id == run_id).order_by(RunStep.seq.desc()).limit(1))).scalar() or 0
-            bind(user_id=user_id, mode=mode)
-            seq = {"n": seq_start}
-
-            async def on_step(step_kind: str, step_payload: dict, result: dict | None, ok: bool, duration_ms: int) -> None:
-                seq["n"] += 1
-                async with database.session() as s2:
-                    s2.add(RunStep(run_id=run_id, seq=seq["n"], kind=step_kind, payload=step_payload, result=result, ok=ok, duration_ms=duration_ms))
-                    r2 = await s2.get(Run, run_id)
-                    if r2:
-                        r2.last_heartbeat_at = datetime.now(UTC)
-
-            bridge = DawBridge(self.redis, session_id, run_id, self.contracts, command_timeout=self.settings.command_timeout_seconds,
-                               query_timeout=self.settings.query_timeout_seconds, job_timeout=self.settings.job_timeout_seconds, on_step=on_step)
-            ctx = dispatch.JobContext(run_id=run_id, session_id=session_id, user_id=user_id, project_id=project_id, mode=mode,
-                                      locale=meta.get("locale", "en"), tier=meta.get("tier", "free"), manifest=manifest, payload=payload,
-                                      bridge=bridge, budget_usd=budget)
-            handler = dispatch.handler_for(mode, resume=(kind == "resume"))
-            started = time.monotonic()
-            async with bridge:
-                try:
-                    outcome = await handler(ctx)
-                except BridgeError as e:
-                    await self._fail(run_id, user_id, mode, bridge, e.code, e.message, retryable=e.retryable)
-                    return
-                except Exception as e:
-                    log.exception("worker.handler_error")
-                    await self._fail(run_id, user_id, mode, bridge, "internal", str(e)[:300])
-                    return
-                await self._complete(run_id, user_id, mode, bridge, outcome, payload, int((time.monotonic() - started) * 1000))
-        finally:
-            unbind("run_id", "session_id", "user_id", "mode")
-
-    async def _complete(self, run_id: str, user_id: str, mode: str, bridge: DawBridge, outcome: dispatch.JobOutcome, payload: dict, duration_ms: int) -> None:
-        async with database.session() as s:
-            run = await s.get(Run, run_id)
-            if run is None:
-                return
-            if outcome.waiting_user:
-                run.status = "waiting_user"
-                await bridge.status("waiting_user", mode=mode, phase=run.current_node, progress=0.5, message="waiting for your answer")
-                return
-            run.status, run.finished_at, run.summary = "done", datetime.now(UTC), outcome.summary
-            u = outcome.usage
-            run.input_tokens += int(u.get("input_tokens", 0))
-            run.output_tokens += int(u.get("output_tokens", 0))
-            run.cached_tokens += int(u.get("cached_tokens", 0))
-            run.cost_usd += float(u.get("cost_usd", 0.0))
-            await self.quota.finalize(s, user_id, mode, run_id, tokens=run.input_tokens + run.output_tokens, cost_usd=run.cost_usd)
-            limits = (await self.quota.status(s, user_id)).compact()
-        await bridge.done(payload.get("message_id", run_id), outcome.text, conversation_id=payload.get("conversation_id"),
-                          receipts=outcome.receipts, usage=outcome.usage, limits=limits)
-        await bridge.status("done", mode=mode, progress=1.0, message="done", cost_usd=float(outcome.usage.get("cost_usd", 0.0)))
-        log.info("worker.done", duration_ms=duration_ms, cost_usd=outcome.usage.get("cost_usd", 0.0))
-
-    async def _fail(self, run_id: str, user_id: str, mode: str, bridge: DawBridge, code: str, message: str, *, retryable: bool = False) -> None:
-        async with database.session() as s:
-            run = await s.get(Run, run_id)
-            if run:
-                run.status, run.finished_at, run.error = "failed", datetime.now(UTC), {"code": code, "message": message}
-            await self.quota.release(s, user_id, mode, run_id)
-        await bridge.error(code, message, retryable=retryable)
-        await bridge.status("failed", mode=mode, progress=1.0, message=message)
-        log.warning("worker.failed", code=code, message=message)
 
 
 def main() -> None:

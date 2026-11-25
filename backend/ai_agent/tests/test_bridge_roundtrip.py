@@ -136,6 +136,7 @@ async def test_reconnect_follows_run_session(env):
             await pubsub.aclose()
 
     task = asyncio.create_task(gateway2())
+    await asyncio.sleep(0.05)
     await relay.set_run_session(redis, RID, new_sid)
     snap = await bridge.snapshot("essential")
     assert snap["project"]["tempo_bpm"] == 90
@@ -154,9 +155,9 @@ async def test_outbox_tracks_unacknowledged_questions(env):
 
 async def test_job_queue_roundtrip(env):
     redis, _, _, _ = env
-    await relay.ensure_group(redis, "jobs:quick")
-    await relay.enqueue_job(redis, "jobs:quick", {"kind": "user_message", "run_id": RID, "session_id": SID, "payload": {"text": "hi", "mode": "quick_action"}})
-    batches = await redis.xreadgroup("workers", "c1", {"jobs:quick": ">"}, count=1)
+    await relay.ensure_group(redis, "jobs:agent")
+    await relay.enqueue_job(redis, "jobs:agent", {"kind": "user_message", "run_id": RID, "session_id": SID, "payload": {"text": "hi", "mode": "auto"}})
+    batches = await redis.xreadgroup("workers", "c1", {"jobs:agent": ">"}, count=1)
     _, messages = batches[0]
     job = relay.decode_job(messages[0][1])
     assert job["payload"]["text"] == "hi" and job["run_id"] == RID

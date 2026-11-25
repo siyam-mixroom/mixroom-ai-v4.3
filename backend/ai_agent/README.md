@@ -21,6 +21,8 @@ To connect a real Mixroom build on this Mac: `--dart-define=AI_AGENT_BASE_URL=ws
 ```bash
 make test               # inside the image (pytest, includes fakeredis-based bridge tests)
 make test-local         # uv run pytest -q
+make evals              # live Quick Action score; needs a provider key and is not part of pytest
+make evals-conversation # live Conversational grounding score; same requirement
 python3 -m unittest discover -s tests -p 'test_*.py'   # stdlib-only subset (auth, contracts, tools, fake client)
 make contracts          # schema + sample validation
 make lint && make typecheck
@@ -37,12 +39,18 @@ ai_agent/
   contracts.py  loads catalog/queries/schemas, validators
   tools/        manifest -> tool specs (pure) and LangChain wrappers
   llm/          model registry over LangChain chat models (milestone 2)
-  graphs/       LangGraph graphs per mode + dispatch registry (milestones 3-6)
+  context/      history trimming and the prompt assembly shared by the graphs
+  graphs/       LangGraph graphs per mode (Conversation, Quick Action, Goal)
+  docs/         manual chunking, FAQ extraction, pgvector ingest (`python -m ai_agent.docs.ingest`)
+  skills/       Markdown modules selected by agent, genre, role, and platform
+  knowledge/    genre profiles, action examples, user preferences (`python -m ai_agent.knowledge.ingest`)
+  composer/     brief, rules renderer, validator, pattern library (`python -m ai_agent.composer.ingest_patterns`), and the compose expansion
+  evals/        Quick Action cases, Conversational grounding cases, and the Composer listening rubric
   quota/        per-plan limits (limits.yaml), reserve/finalize/release, entitlement lookup
   storage/      SQLAlchemy models, async engine; alembic/ migrations
   workers/      stream consumer running the mode handlers
   observability/ structlog config (Langfuse callback in milestone 2)
-fake_daw/       stdlib fake Mixroom client: 60 commands, 11 queries, atomic batches, undo
+fake_daw/       stdlib fake Mixroom client: 61 commands, 11 queries, atomic batches, undo
 tools/          catalog extractor, contract checker
 ```
 
@@ -53,4 +61,11 @@ tools/          catalog extractor, contract checker
 | 0 | done | contracts, catalog, fake client, ADR 0003 draft |
 | 1 | done | Docker stack, gateway, auth, relay, worker, storage, quotas (skeleton handler, no model) |
 | 2 | done | model registry (`llm/models.yaml`, roles → LangChain models with fallbacks, tier downgrade, admin overrides), usage/cost callback with budget guard, Anthropic cache hook, checkpointer factory, Langfuse callbacks, `make smoke` cross-provider check, LangChain tool wrappers, backend CI workflow |
-| 3+ | planned | Quick Action, Conversational + docs, skills, Composer, Goal, … (see PLAN.md §11) |
+| 3 | done | Quick Action graph: one `CommandBatch`, manifest checks, destructive `ask.user` confirm, one client transaction, `mix.apply_goal`. Eval set seeded from `tools/live_chatbar_prompts.json` and the V3 state-contract cases. `QUICK_ACTION_INLINE` stays off; `queue_ms` / `quick_action.queue_hop` are the measurement |
+| 4 | done | Conversational graph on `conversation_id`: snapshot, history trim, `docs_search` plus query tools, streamed answer. Manuals chunked into `doc_chunks` / `faq_entries` (sections 21–27). Until ingest, `docs_search` falls back to the manifest. Grounding cases run with no model |
+| 4b | done | Skill loader (`skills/`, pinned `v3_rules` and `language`), per-agent modules, `action_examples` seeded from the Quick Action gold plans, six `genre_profiles`, `user_preferences` at `/v1/ai/me/preferences` |
+| 5 | done | Composer v1: `compose` in Quick Action expands through a brief, a rules renderer, and a validator into one `midi.create_clip`. Samples and fx stay unavailable. Flutter renderers are not in this backend |
+| 6 | done | Goal graph: one genre question, plan approval, setup, composition through the composer, arrangement copies, budget stop, and a sweeper for runs left waiting. Mix and master stay in milestone 8 |
+| 7 | done | Pattern library: original Mixroom patterns, `patterns` table, ingest with a license check, search in the Composer prompt, and a listening rubric. No listening session has been scored |
+| 8 | done | Goal mix and master: measured mix.apply_goal passes, a master preview check, a review against the genre targets, diff plans for an open project, and an A/B copy for a wide rewrite |
+| 9+ | planned | Local hardening, mix-resolve, … (see PLAN.md §11) |

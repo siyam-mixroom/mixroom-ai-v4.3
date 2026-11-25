@@ -149,19 +149,22 @@ class DawBridge:
         return any(self.contracts.commands[c.name].destructive for c in commands)
 
     async def batch(self, commands: list[Command], *, label: str = "AI changes", transaction_id: str | None = None,
-                    expected_state_digest: str | None = None, timeout_s: float | None = None) -> BatchResult:
+                    expected_state_digest: str | None = None, timeout_s: float | None = None,
+                    batch_id: str | None = None, already_confirmed: bool = False) -> BatchResult:
         if not commands:
             raise BridgeError("invalid_args", "empty batch")
         self._validate(commands)
         if await relay.is_cancelled(self.redis, self.run_id):
             raise BridgeError("internal", "run cancelled")
-        batch_id = str(uuid.uuid4())
+        batch_id = batch_id or str(uuid.uuid4())
         has_job = any(self.contracts.commands[c.name].execution == "staged_job" for c in commands)
+        # already_confirmed: Quick Action asked in the chat. The client sheet is the
+        # safety net for callers that did not confirm yet, so it is not shown twice.
         frame = {
             "type": "command.exec_batch", "v": 1, "batch_id": batch_id, "run_id": self.run_id,
             "transaction_id": transaction_id or self.run_id, "label": label[:80],
             "expected_state_digest": expected_state_digest, "commands": [c.to_frame() for c in commands],
-            "requires_confirmation": self.requires_confirmation(commands),
+            "requires_confirmation": self.requires_confirmation(commands) and not already_confirmed,
         }
         started = time.monotonic()
         fut = self._register(batch_id)

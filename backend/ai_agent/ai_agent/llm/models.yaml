@@ -2,38 +2,29 @@
 # Model refs use LangChain's init_chat_model form "<provider>:<model>".
 # Providers whose API key is missing are skipped; a role falls through to the next candidate.
 #
-# IDs below are placeholders for the current generation — pin the exact IDs you have
-# access to before the first real run (see `make smoke`).
+# Every chat role is GPT-6 Luna on Fast mode (service_tier: fast). Reasoning effort
+# is separate from that speed tier:
+#   none — one-shot calls where extra thinking only adds latency
+#   high — live chat, the song plan, and the musical part
+# Luna ignores a custom temperature, so these params do not set one.
 
 roles:
-  quick_action:
-    candidates: ["anthropic:claude-haiku-4-5", "openai:gpt-5-mini", "google_genai:gemini-2.5-flash"]
-    params: { temperature: 0.1, max_tokens: 2048 }
+  agent:
+    candidates: ["openai:gpt-6-luna"]
+    params: { max_tokens: 4096, service_tier: fast, reasoning_effort: high }
     tier: standard
-  conversation:
-    candidates: ["anthropic:claude-sonnet-4-5", "google_genai:gemini-2.5-flash", "openai:gpt-5-mini"]
-    params: { temperature: 0.4, max_tokens: 2048 }
+  summarizer:
+    candidates: ["openai:gpt-6-luna"]
+    params: { max_tokens: 1024, service_tier: fast, reasoning_effort: "none" }
     tier: standard
   goal_planner:
-    candidates: ["anthropic:claude-opus-4-5", "openai:gpt-5", "google_genai:gemini-2.5-pro"]
-    params: { temperature: 0.5, max_tokens: 8192 }
-    tier: advanced
-  goal_executor:
-    candidates: ["anthropic:claude-sonnet-4-5", "google_genai:gemini-2.5-pro", "openai:gpt-5-mini"]
-    params: { temperature: 0.2, max_tokens: 4096 }
+    candidates: ["openai:gpt-6-luna"]
+    params: { max_tokens: 8192, service_tier: fast, reasoning_effort: high }
     tier: advanced
   composer:
-    candidates: ["anthropic:claude-opus-4-5", "openai:gpt-5", "google_genai:gemini-2.5-pro"]
-    params: { temperature: 0.8, max_tokens: 4096 }
+    candidates: ["openai:gpt-6-luna"]
+    params: { max_tokens: 16384, service_tier: fast, reasoning_effort: high }
     tier: advanced
-  judge:
-    candidates: ["google_genai:gemini-2.5-pro", "anthropic:claude-sonnet-4-5"]
-    params: { temperature: 0.0, max_tokens: 2048 }
-    tier: advanced
-  summarizer:
-    candidates: ["anthropic:claude-haiku-4-5", "openai:gpt-5-mini", "google_genai:gemini-2.5-flash"]
-    params: { temperature: 0.0, max_tokens: 1024 }
-    tier: standard
 
 embeddings:
   candidates: ["openai:text-embedding-3-small", "google_genai:gemini-embedding-001"]
@@ -45,6 +36,8 @@ pricing:
   "anthropic:claude-opus-4-5":    [15.00, 75.00, 1.50]
   "openai:gpt-5-mini":            [0.25, 2.00, 0.03]
   "openai:gpt-5":                 [1.25, 10.00, 0.13]
+  # Fast-mode short-context rates. Standard would be [0.10, 0.50, 0.01].
+  "openai:gpt-6-luna":            [0.20, 1.00, 0.02]
   "google_genai:gemini-2.5-flash": [0.30, 2.50, 0.03]
   "google_genai:gemini-2.5-pro":   [1.25, 10.00, 0.31]
   "openai:text-embedding-3-small": [0.02, 0.0, 0.0]
@@ -52,8 +45,7 @@ pricing:
 
 # Plans on the 'standard' tier may not use roles marked 'advanced'; the registry
 # downgrades them to the role's standard-tier fallback.
+# Standard plans stay on Luna. There is no cheaper sibling to downgrade to.
 tier_fallbacks:
-  goal_planner: "anthropic:claude-sonnet-4-5"
-  goal_executor: "anthropic:claude-haiku-4-5"
-  composer: "anthropic:claude-sonnet-4-5"
-  judge: "google_genai:gemini-2.5-flash"
+  goal_planner: "openai:gpt-6-luna"
+  composer: "openai:gpt-6-luna"

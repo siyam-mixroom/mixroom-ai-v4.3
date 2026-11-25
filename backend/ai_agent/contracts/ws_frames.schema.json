@@ -215,7 +215,7 @@
       "type": "object"
     },
     "user_message": {
-      "description": "client -> server. A user turn in one of the three modes. conversation_id groups Mode 1 turns; omit to start a new conversation.",
+      "description": "client -> server. A user turn. auto runs the agent loop, which answers, edits, or builds. conversation_id is the chat: every turn on it shares one thread. Omit to start a new conversation.",
       "properties": {
         "type": {
           "const": "user.message"
@@ -229,9 +229,7 @@
         "mode": {
           "type": "string",
           "enum": [
-            "conversation",
-            "quick_action",
-            "goal"
+            "auto"
           ]
         },
         "text": {
@@ -883,8 +881,7 @@
         "mode": {
           "type": "string",
           "enum": [
-            "conversation",
-            "quick_action",
+            "agent",
             "goal"
           ]
         },
@@ -1073,6 +1070,7 @@
             "query_failed",
             "job_failed",
             "run_not_found",
+            "busy",
             "provider_unavailable",
             "budget_exceeded",
             "internal"

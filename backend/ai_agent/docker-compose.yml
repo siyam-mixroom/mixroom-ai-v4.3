@@ -2,11 +2,21 @@
 name: mixroom-ai-agent
 
 x-app: &app
-  build: .
+  build:
+    context: ../..
+    dockerfile: backend/ai_agent/Dockerfile
   env_file: .env
+  # Root so the first boot can fill the Linux venv volume. The entrypoint
+  # execs the service command after that.
+  user: "0:0"
+  entrypoint: ["sh", "/app/docker/entrypoint.sh"]
   volumes:
     - .:/app
     - venv:/app/.venv
+    # llm_proxy mix resolver. The image copies the same modules under this path.
+    - ../llm_proxy/src:/opt/mixroom/llm_proxy/src:ro
+  environment:
+    PYTHONPATH: /opt/mixroom/llm_proxy/src
   depends_on:
     postgres:
       condition: service_healthy
@@ -25,6 +35,7 @@ services:
     ports: ["${GATEWAY_BIND:-127.0.0.1}:8000:8000"]
     environment:
       ROLE: gateway
+      PYTHONPATH: /opt/mixroom/llm_proxy/src
 
   worker:
     <<: *app
@@ -35,6 +46,7 @@ services:
       disable: true   # the image healthcheck probes :8000, which only the gateway serves
     environment:
       ROLE: worker
+      PYTHONPATH: /opt/mixroom/llm_proxy/src
 
   postgres:
     image: pgvector/pgvector:pg16
@@ -63,7 +75,10 @@ services:
       retries: 20
 
   minio:
-    image: minio/minio
+    # Docker Hub dropped minio/minio. Chainguard publishes a maintained build.
+    # The image defaults to uid 65532, which cannot write a fresh named volume.
+    image: chainguard/minio:latest
+    user: "0:0"
     command: server /data --console-address ":9001"
     environment:
       MINIO_ROOT_USER: minio
@@ -82,7 +97,8 @@ services:
       NEXTAUTH_URL: http://127.0.0.1:3000
       NEXTAUTH_SECRET: dev-nextauth-secret
       SALT: dev-salt
-      ENCRYPTION_KEY: 0000000000000000000000000000000000000000000000000000000000000000
+      # Quoted: an unquoted all-zero value is a YAML integer, so Langfuse sees "0".
+      ENCRYPTION_KEY: "0000000000000000000000000000000000000000000000000000000000000000"
       TELEMETRY_ENABLED: "false"
       LANGFUSE_INIT_ORG_ID: mixroom
       LANGFUSE_INIT_PROJECT_ID: ai-agent

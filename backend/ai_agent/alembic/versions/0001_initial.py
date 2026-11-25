@@ -8,10 +8,10 @@ from __future__ import annotations
 
 import os
 
-from alembic import op
 from sqlalchemy import text
 
 from ai_agent.storage.models import Base
+from alembic import op
 
 revision = "0001"
 down_revision = None

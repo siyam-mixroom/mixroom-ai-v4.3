@@ -63,7 +63,8 @@ async def run(url: str, token: str, project_id: str, say: list[str], mode: str, 
                     answer = {"kind": "option", "option_id": frame["options"][0]["option_id"]}
                 else:
                     answer = {"kind": "text", "text": "whatever you think is best"}
-                print(f"[ask.user {frame['kind']}] {frame['prompt']} -> {answer}")
+                labels = [option.get("label") for option in frame.get("options") or []]
+                print(f"[ask.user {frame['kind']}] {frame['prompt']} {labels} -> {answer}")
                 await ws.send(json.dumps({"type": "user.choice", "v": 1, "run_id": frame["run_id"], "question_id": frame["question_id"], "answer": answer}))
             elif t == "run.status":
                 print(f"[run {frame['state']} {frame.get('phase') or ''} {int(frame['progress'] * 100)}%] {frame.get('message', '')}")
@@ -79,8 +80,15 @@ def flame_usage(frame: dict[str, Any]) -> str:
     return f"tokens in/out {u.get('input_tokens', 0)}/{u.get('output_tokens', 0)} cost ${u.get('cost_usd', 0):.4f}" if u else ""
 
 
+_CONVERSATION_ID = str(uuid.uuid4())
+
+
 async def _send_user_message(ws, text: str, mode: str) -> None:
-    await ws.send(json.dumps({"type": "user.message", "v": 1, "message_id": str(uuid.uuid4()), "mode": mode, "text": text}))
+    # One chat per run, so later --say messages are follow-ups.
+    await ws.send(json.dumps({
+        "type": "user.message", "v": 1, "message_id": str(uuid.uuid4()), "mode": mode,
+        "conversation_id": _CONVERSATION_ID, "text": text,
+    }))
     print(f">> [{mode}] {text}")
 
 
@@ -89,7 +97,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--url", default="ws://127.0.0.1:8000/v1/ai/ws")
     ap.add_argument("--token", required=True, help="App API access token (or a dev token minted by `make dev-token`)")
     ap.add_argument("--project-id", default="proj_demo")
-    ap.add_argument("--mode", default="quick_action", choices=["conversation", "quick_action", "goal"])
+    ap.add_argument("--mode", default="auto", choices=["auto"])
     ap.add_argument("--locale", default="en", choices=["en", "ko", "ja"])
     ap.add_argument("--say", action="append", default=[], help="user message(s) to send in order")
     ap.add_argument("-v", "--verbose", action="store_true")

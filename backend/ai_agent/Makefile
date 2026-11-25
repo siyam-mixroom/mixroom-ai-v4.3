@@ -1,4 +1,4 @@
-.PHONY: up down logs test lint typecheck evals contracts catalog dev-token sim shell migrate
+.PHONY: up down logs test lint typecheck evals evals-conversation docs-check knowledge-check patterns-check contracts catalog dev-token sim shell migrate
 
 up:            ## start the local stack
 	@test -f .env || cp .env.example .env
@@ -37,6 +37,21 @@ migrate:
 
 smoke:         ## same tool-calling/structured/streaming prompt on every provider with a key (real API calls)
 	docker compose run --rm -T gateway python -m ai_agent.llm.smoke
+
+evals:         ## score Quick Action on a live model (needs a provider key; not part of pytest)
+	uv run python -m ai_agent.evals.quick_action
+
+evals-conversation: ## score Conversational grounding on a live model (not part of pytest)
+	uv run python -m ai_agent.evals.conversation
+
+docs-check:    ## chunk the manuals and confirm FAQ sections 21–27; does not write to Postgres
+	uv run python -m ai_agent.docs.ingest --check
+
+knowledge-check: ## validate skill modules, genre profiles, and curated examples; does not write
+	uv run python -m ai_agent.knowledge.ingest --check
+
+patterns-check: ## validate the pattern library and licenses; does not write
+	uv run python -m ai_agent.composer.ingest_patterns --check
 
 dev-token:     ## mint a local App-API-compatible token (SESSION_STORE=static)
 	docker compose run --rm -T gateway python -m ai_agent.auth mint --sub dev-user --sid dev-session

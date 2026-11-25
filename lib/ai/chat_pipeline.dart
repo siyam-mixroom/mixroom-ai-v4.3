@@ -360,9 +360,9 @@ _AiV3PreparationFailureResponse _aiV3EnglishPreparationFailureResponse(
       ),
     'v3_clip_first_sound_negative_start' =>
       const _AiV3PreparationFailureResponse(
-      decision: 'clarify',
+        decision: 'clarify',
         message: 'That first sound cannot reach the requested position without moving the clip before the project start. Choose a later position or trim the leading silence first.',
-    ),
+      ),
     'v3_clip_move_row_unavailable' => const _AiV3PreparationFailureResponse(
       decision: 'blocked',
       message: 'That clip can’t move to another track in that direction. MIDI clips need an instrument track and audio clips need an audio track, and there isn’t one there. Nothing was changed.',
@@ -430,41 +430,41 @@ _AiV3PreparationFailureResponse _aiV3EnglishPreparationFailureResponse(
 
 _AiV3PreparationFailureResponse _aiV3PlannerFailureResponse(String code) =>
     switch (code) {
-  'v3_context_request_limit' => const _AiV3PreparationFailureResponse(
-    decision: 'blocked',
+      'v3_context_request_limit' => const _AiV3PreparationFailureResponse(
+        decision: 'blocked',
         message: 'This project or request exceeds the AI context capacity. Nothing was changed. Try a smaller project or shorter request.',
-  ),
-  'v3_planner_timeout' => const _AiV3PreparationFailureResponse(
-    decision: 'blocked',
+      ),
+      'v3_planner_timeout' => const _AiV3PreparationFailureResponse(
+        decision: 'blocked',
         message: 'The AI service did not finish this request in time. Nothing was changed. Try again.',
-  ),
-  'v3_proxy_auth_token_missing' => const _AiV3PreparationFailureResponse(
-    decision: 'blocked',
+      ),
+      'v3_proxy_auth_token_missing' => const _AiV3PreparationFailureResponse(
+        decision: 'blocked',
         message: 'Your session could not be verified for AI editing. Nothing was changed. Sign in again, then retry the request.',
-  ),
-  'v3_planner_contract_invalid' ||
-  'v3_planner_tool_call_missing' ||
-  'v3_planner_tool_call_count_invalid' ||
-  'v3_planner_tool_call_invalid' ||
+      ),
+      'v3_planner_contract_invalid' ||
+      'v3_planner_tool_call_missing' ||
+      'v3_planner_tool_call_count_invalid' ||
+      'v3_planner_tool_call_invalid' ||
       'v3_planner_arguments_invalid_json' =>
         const _AiV3PreparationFailureResponse(
-    decision: 'blocked',
+          decision: 'blocked',
           message: 'That request did not finish correctly. Nothing was changed. Please try again.',
-  ),
+        ),
       'v3_planner_http_error' || 'v3_planner_response_invalid_json' =>
         const _AiV3PreparationFailureResponse(
-    decision: 'blocked',
+          decision: 'blocked',
           message: 'That request did not finish correctly. Nothing was changed. Please try again.',
-  ),
+        ),
       'v3_planner_plan_invalid' => const _AiV3PreparationFailureResponse(
-    decision: 'blocked',
+        decision: 'blocked',
         message: 'I couldn’t build a change that fits this project. Nothing was changed. Try rewording the request, or name the track you want me to use.',
-  ),
-  _ => const _AiV3PreparationFailureResponse(
-    decision: 'blocked',
-    message: 'That request did not finish correctly. Nothing was changed.',
-  ),
-};
+      ),
+      _ => const _AiV3PreparationFailureResponse(
+        decision: 'blocked',
+        message: 'That request did not finish correctly. Nothing was changed.',
+      ),
+    };
 
 class ChatPipeline {
   static const int _kMaxConversationMessages = 24;
@@ -614,6 +614,116 @@ class ChatPipeline {
     return merged;
   }
 
+  Future<({AiV3CoreContext context, ProjectState project})> loadAgentContext({
+    required List<AudioTrack> audioTracks,
+    required List<double> rowGain,
+    required List<double> rowPan,
+    required List<List<AutomationPoint>> rowAutomation,
+    required double bpmFallback,
+    required String projectKey,
+    required List<String> rowNames,
+    required List<TimelineRow> timelineRows,
+    required List<TrackGroup> trackGroups,
+    required double masterGain0to3,
+    required double masterPan0to1,
+    required List<int> selectedClipIndices,
+    required int primarySelectedClipIndex,
+    required int? selectedRowIndex,
+    required int beatsPerBar,
+    required int beatUnit,
+    required Map<int, List<Map<String, dynamic>>> validationAutomationTargets,
+    required List<Map<String, dynamic>> validationMasterAutomationTargets,
+    required List<Map<String, dynamic>> validationAutomationClips,
+    required String? projectId,
+    required String? clientStateDigest,
+    required Map<String, dynamic> clientContext,
+    AiFileMetadataResolution? fileMetadata,
+  }) async {
+    final project = await projectBuilder.build(
+      audioTracks: audioTracks,
+      bpmFallback: bpmFallback,
+      rowGain: rowGain,
+      rowPan: rowPan,
+      rowAutomation: rowAutomation,
+      projectKey: projectKey,
+      masterGain0to3: masterGain0to3,
+      masterPan0to1: masterPan0to1,
+      roleOverrides: _roleOverrides,
+      timelineRows: timelineRows,
+      trackGroups: trackGroups,
+      fileMetadata: fileMetadata,
+    );
+    final validationState = _validationStateSnapshot(
+      project: project,
+      audioTracks: audioTracks,
+      rowNames: rowNames,
+      selectedClipIndices: selectedClipIndices,
+      primarySelectedClipIndex: primarySelectedClipIndex,
+      selectedRowIndex: selectedRowIndex,
+      beatsPerBar: beatsPerBar,
+      beatUnit: beatUnit,
+      automationTargetsByRow: validationAutomationTargets,
+      masterAutomationTargets: validationMasterAutomationTargets,
+      automationClips: validationAutomationClips,
+      clientStateDigest: clientStateDigest,
+    );
+    final context = const AiV3CoreContextBuilder().build(
+      profile: aiV3ContextProfile,
+      userRequest: 'snapshot',
+      conversation: const <Map<String, String>>[],
+      validationState: validationState,
+      audioTracks: audioTracks,
+      clientContext: clientContext,
+      bpm: project.bpm,
+      beatsPerBar: beatsPerBar,
+      beatUnit: beatUnit,
+      projectId: projectId,
+    );
+    return (context: context, project: project);
+  }
+
+  Future<AiV3PreparedBundle> prepareAgentBatch({
+    required AiV3Plan plan,
+    required AiV3CoreContext context,
+    required ProjectState project,
+    required String? projectId,
+  }) async {
+    final prepared = _aiV3Preparer.prepare(plan: plan, context: context);
+    final materialized = await _aiV3MixMaterializer.materialize(
+      bundle: prepared,
+      project: project,
+      roleOverrides: _roleOverrides,
+      bypassLearnedMagnitudes: false,
+      allowedEffectIds: _aiV3AllowedEffectIds(context),
+      projectId: projectId,
+    );
+    final bundle = materialized.bundle;
+    final creates = bundle.plan.commands
+        .where((command) => command.type == 'midi.create_clip')
+        .toList(growable: false);
+    var index = 0;
+    AssistantAction? previous;
+    for (final action in bundle.actions) {
+      if (action.type == 'midi_compose' &&
+          action.data['operation'] == 'create_clip' &&
+          index < creates.length) {
+        final command = creates[index];
+        action.data['command_id'] = command.commandId;
+        final destination = command.arguments['destination'];
+        final rowCommandId = previous?.data['command_id']?.toString().trim();
+        if (previous?.type == 'row_create' &&
+            (rowCommandId == null || rowCommandId.isEmpty) &&
+            destination is Map &&
+            destination['new_row'] is Map) {
+          previous!.data['command_id'] = command.commandId;
+        }
+        index += 1;
+      }
+      previous = action;
+    }
+    return bundle;
+  }
+
   Future<ChatPipelineResult> handleUserText({
     required String text,
     required List<AudioTrack> audioTracks,
@@ -667,10 +777,7 @@ class ChatPipeline {
     //   return ChatPipelineResult.message(msg);
     // }
 
-    LocalAiMonitor.beginRun(
-      userText: userText,
-      promptTraceId: promptTraceId,
-    );
+    LocalAiMonitor.beginRun(userText: userText, promptTraceId: promptTraceId);
     onThinkingChanged?.call(true);
     try {
       ChatPipelineResult report(ChatPipelineResult result) {
@@ -706,23 +813,23 @@ class ChatPipeline {
       late final ProjectState project;
       try {
         project = await projectBuilder.build(
-        audioTracks: audioTracks,
-        bpmFallback: bpmFallback,
-        rowGain: rowGain,
-        rowPan: rowPan,
-        rowAutomation: rowAutomation,
-        projectKey: projectKey,
-        masterGain0to3: masterGain0to3,
-        masterPan0to1: masterPan0to1,
-        roleOverrides: _roleOverrides,
-        timelineRows: timelineRows,
-        trackGroups: trackGroups,
+          audioTracks: audioTracks,
+          bpmFallback: bpmFallback,
+          rowGain: rowGain,
+          rowPan: rowPan,
+          rowAutomation: rowAutomation,
+          projectKey: projectKey,
+          masterGain0to3: masterGain0to3,
+          masterPan0to1: masterPan0to1,
+          roleOverrides: _roleOverrides,
+          timelineRows: timelineRows,
+          trackGroups: trackGroups,
           fileMetadata: fileMetadata,
           buildMetrics: projectBuildMetrics,
-      );
+        );
       } finally {
-      projectBuildStopwatch.stop();
-      projectStatsMs = projectBuildStopwatch.elapsedMilliseconds;
+        projectBuildStopwatch.stop();
+        projectStatsMs = projectBuildStopwatch.elapsedMilliseconds;
       }
       requireCurrent?.call();
       final projectBuildObservability = projectBuildMetrics.toObservability(
@@ -1468,7 +1575,8 @@ class ChatPipeline {
         pendingPlan: pending?.plan.toJson(),
         requestMode: isModification ? 'modify_pending_plan' : 'new_request',
         modificationRequest: isModification ? modificationRequest : null,
-        commentAssistance: clientContext['comment_assistance'] as Map<String, dynamic>?,
+        commentAssistance:
+            clientContext['comment_assistance'] as Map<String, dynamic>?,
       );
     } on AiV3ContextException catch (error) {
       _pendingAiV3Bundle = null;
@@ -1552,7 +1660,8 @@ class ChatPipeline {
         message,
         handoff,
         meta: <String, dynamic>{
-          'tool': 'ai_v3_planner', 'error_code': code,
+          'tool': 'ai_v3_planner',
+          'error_code': code,
           if (error is AiV3PlannerException)
             'http_status': error.diagnostic['http_status'],
         },

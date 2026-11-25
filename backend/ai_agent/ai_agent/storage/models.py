@@ -1,15 +1,19 @@
 """SQLAlchemy models (PLAN.md §5). LangGraph's checkpoint tables are created by
 langgraph-checkpoint-postgres' `setup()` in the first migration, not here.
-Retrieval tables (doc_chunks, patterns, faq_entries, action_examples,
-genre_profiles) are added in their own milestones with pgvector columns.
+`doc_chunks` and `faq_entries` are the milestone 4 retrieval tables.
+`action_examples` and `genre_profiles` are the milestone 4b knowledge tables.
+`patterns` is the milestone 7 library. Every row is Mixroom-owned, licensed, or public domain.
 """
 from __future__ import annotations
 
 import uuid
 from datetime import datetime
 
+from pgvector.sqlalchemy import Vector
 from sqlalchemy import JSON, BigInteger, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+EMBEDDING_DIM = 1536
 
 
 def _uuid() -> str:
@@ -180,6 +184,93 @@ class UserPreferences(TimestampMixin, Base):
     mix_profile: Mapped[str | None] = mapped_column(String(32))
     language: Mapped[str | None] = mapped_column(String(8))
     notes: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+
+
+class DocChunk(Base):
+    """One manual or engineering-doc section. `embedding` matches `embedding_model`."""
+
+    __tablename__ = "doc_chunks"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    source: Mapped[str] = mapped_column(String(240), nullable=False)
+    heading: Mapped[str] = mapped_column(String(300), nullable=False)
+    language: Mapped[str] = mapped_column(String(8), nullable=False)
+    audience: Mapped[str] = mapped_column(String(16), nullable=False)  # user | engineering
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    section: Mapped[int | None] = mapped_column(Integer)
+    ordinal: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    embedding: Mapped[list] = mapped_column(Vector(EMBEDDING_DIM), nullable=False)
+    embedding_model: Mapped[str] = mapped_column(String(64), nullable=False)
+    app_version_min: Mapped[str | None] = mapped_column(String(32))
+    app_version_max: Mapped[str | None] = mapped_column(String(32))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    __table_args__ = (Index("ix_doc_chunks_audience_lang", "audience", "language"),)
+
+
+class FaqEntry(Base):
+    """Seeded from user-manual sections 21–27. Same embedding space as doc_chunks."""
+
+    __tablename__ = "faq_entries"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    question: Mapped[str] = mapped_column(String(300), nullable=False)
+    answer: Mapped[str] = mapped_column(Text, nullable=False)
+    tags: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    language: Mapped[str] = mapped_column(String(8), nullable=False)
+    section: Mapped[int | None] = mapped_column(Integer)
+    source: Mapped[str] = mapped_column(String(240), nullable=False)
+    embedding: Mapped[list] = mapped_column(Vector(EMBEDDING_DIM), nullable=False)
+    embedding_model: Mapped[str] = mapped_column(String(64), nullable=False)
+    app_version_min: Mapped[str | None] = mapped_column(String(32))
+    app_version_max: Mapped[str | None] = mapped_column(String(32))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    __table_args__ = (Index("ix_faq_entries_language", "language"),)
+
+
+class ActionExample(Base):
+    """Curated or accepted request → command batch. Same embedding width as the manuals."""
+
+    __tablename__ = "action_examples"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    request: Mapped[str] = mapped_column(Text, nullable=False)
+    snapshot_summary: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    commands: Mapped[list] = mapped_column(JSON, nullable=False)
+    embedding: Mapped[list] = mapped_column(Vector(EMBEDDING_DIM), nullable=False)
+    embedding_model: Mapped[str] = mapped_column(String(64), nullable=False)
+    source: Mapped[str] = mapped_column(String(16), nullable=False)  # curated | accepted_run
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class GenreProfile(TimestampMixin, Base):
+    """Shared genre meaning for Goal and the Composer (PLAN.md §3.11)."""
+
+    __tablename__ = "genre_profiles"
+    genre: Mapped[str] = mapped_column(String(32), primary_key=True)
+    structure_templates: Mapped[list] = mapped_column(JSON, nullable=False)
+    tempo_min: Mapped[float] = mapped_column(Float, nullable=False)
+    tempo_max: Mapped[float] = mapped_column(Float, nullable=False)
+    instrumentation: Mapped[list] = mapped_column(JSON, nullable=False)
+    mix_targets: Mapped[dict] = mapped_column(JSON, nullable=False)
+
+
+class Pattern(Base):
+    """One reusable groove. `license` is mixroom-original, licensed, or public-domain."""
+
+    __tablename__ = "patterns"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    role: Mapped[str] = mapped_column(String(16), nullable=False)
+    genres: Mapped[list] = mapped_column(JSON, nullable=False)
+    tempo_min: Mapped[float] = mapped_column(Float, nullable=False)
+    tempo_max: Mapped[float] = mapped_column(Float, nullable=False)
+    meter_numerator: Mapped[int] = mapped_column(Integer, nullable=False)
+    meter_denominator: Mapped[int] = mapped_column(Integer, nullable=False)
+    energy: Mapped[float] = mapped_column(Float, nullable=False)
+    notation: Mapped[dict] = mapped_column(JSON, nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    embedding: Mapped[list] = mapped_column(Vector(EMBEDDING_DIM), nullable=False)
+    embedding_model: Mapped[str] = mapped_column(String(64), nullable=False)
+    license: Mapped[str] = mapped_column(String(32), nullable=False)
+    source: Mapped[str] = mapped_column(String(32), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    __table_args__ = (Index("ix_patterns_role", "role"),)
 
 
 class Feedback(Base):

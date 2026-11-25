@@ -75,10 +75,12 @@ def main() -> int:
     for cmd in catalog["commands"]:
         Draft7Validator.check_schema(cmd["params"])
         if not cmd["description"]:
-            print(f"FAIL {cmd['name']}: missing description"); failures += 1
+            print(f"FAIL {cmd['name']}: missing description")
+            failures += 1
         names.add(cmd["name"])
     if len(names) != catalog["command_count"]:
-        print("FAIL catalog count mismatch"); failures += 1
+        print("FAIL catalog count mismatch")
+        failures += 1
     print(f"ok command_catalog.json ({len(names)} commands)")
 
     queries = json.loads((CONTRACTS / "queries.json").read_text())
@@ -89,7 +91,8 @@ def main() -> int:
     for (file, defn), sample in SAMPLES.items():
         errors = [e.message for e in validator_for(schemas, store, file, defn).iter_errors(sample)]
         if errors:
-            print(f"FAIL {file}#{defn}: {errors[:2]}"); failures += 1
+            print(f"FAIL {file}#{defn}: {errors[:2]}")
+            failures += 1
         else:
             print(f"ok {file}#{defn} sample")
 
@@ -97,11 +100,13 @@ def main() -> int:
     for sample in FRAME_SAMPLES:
         errors = [e.message for e in frames.iter_errors(sample)]
         if errors:
-            print(f"FAIL frame {sample['type']}: {errors[:1]}"); failures += 1
+            print(f"FAIL frame {sample['type']}: {errors[:1]}")
+            failures += 1
         else:
             print(f"ok frame {sample['type']}")
     if not list(frames.iter_errors({"type": "hello", "v": 1})):
-        print("FAIL frames: incomplete hello accepted"); failures += 1
+        print("FAIL frames: incomplete hello accepted")
+        failures += 1
 
     print("contracts OK" if not failures else f"{failures} failure(s)")
     return 1 if failures else 0

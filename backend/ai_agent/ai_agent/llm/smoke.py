@@ -2,7 +2,7 @@
 every configured provider (PLAN.md milestone 2).
 
     uv run python -m ai_agent.llm.smoke            # all providers with keys
-    uv run python -m ai_agent.llm.smoke --role quick_action
+    uv run python -m ai_agent.llm.smoke --role agent
 
 Exit code 1 if any provider fails. Uses the real APIs; costs a few cents.
 """
