@@ -68,11 +68,37 @@ class ScriptedTempo:
 
 
 class ScriptedNative(ScriptedTempo):
+    def __init__(self, manifest):
+        self.instruments = manifest.get("instruments") or []
+
     async def ainvoke(self, messages):
         for index, message in reversed(list(enumerate(messages))):
             if message.type == "human":
                 if message.content == "What does tempo mean?":
                     return AIMessage(content="Tempo is the speed of the beat.")
+                tools = {item.name: item for item in messages[index:] if item.type == "tool"}
+                if "midi_create_clip" in tools:
+                    result = json.loads(tools["midi_create_clip"].content)
+                    return AIMessage(content="Verified tempo and MIDI." if result["ok"] else f"MIDI was not created: {result}")
+                if "project_set_tempo" in tools:
+                    instrument = next((
+                        item["instrument_id"] for item in self.instruments
+                        if all(any(
+                            span["low"] <= pitch <= span["high"]
+                            for span in item.get("playable_pitch_ranges") or [{"low": 0, "high": 127}]
+                        ) for pitch in (60, 64))
+                    ), None)
+                    if instrument is None:
+                        return AIMessage(content="No instrument on this device can play the fixture notes.")
+                    return AIMessage(content="", tool_calls=[{
+                        "name": "midi_create_clip", "id": "native-clip", "args": {
+                            "destination": {"new_row": {"name": "Fixture Keys", "instrument_id": instrument}},
+                            "start_beat": 0, "length_beats": 4, "notes": [
+                                {"pitch": 60, "start_beat": 0, "length_beats": 1, "velocity": 0.75},
+                                {"pitch": 64, "start_beat": 2, "length_beats": 1, "velocity": 0.7},
+                            ],
+                        },
+                    }])
                 return await super().ainvoke(messages[index:])
         raise AssertionError("The native fixture expected a user request.")
 
@@ -250,7 +276,7 @@ async def test_redis_postgres_socket_recovers_a_lost_verified_receipt(monkeypatc
         listener.close()
 
 
-@pytest.mark.skipif(os.environ.get("AI_AGENT_NATIVE_E2E") != "1", reason="requires the Flutter macOS build toolchain")
+@pytest.mark.skipif(os.environ.get("AI_AGENT_NATIVE_E2E") != "1", reason="requires a native Flutter build target")
 async def test_real_native_editor_gateway_worker_and_storage(monkeypatch, tmp_path):
     settings = get_settings()
     hosts = {"localhost", "127.0.0.1", "::1"}
@@ -265,7 +291,7 @@ async def test_real_native_editor_gateway_worker_and_storage(monkeypatch, tmp_pa
     saver = MemorySaver()
 
     async def scripted(ctx):
-        ctx.meta.update(chat_model=ScriptedNative(), checkpointer=saver, doc_store=MemoryDocStore([]),
+        ctx.meta.update(chat_model=ScriptedNative(ctx.manifest), checkpointer=saver, doc_store=MemoryDocStore([]),
                         disable_tracing=True, preferences={}, persist_usage=False, summarizer=None)
         return await run_agent(ctx)
 
@@ -285,7 +311,7 @@ async def test_real_native_editor_gateway_worker_and_storage(monkeypatch, tmp_pa
 
     monkeypatch.setattr(WsSession, "_on_frame", drop_first_receipt)
     listener = socket.socket()
-    listener.bind(("127.0.0.1", 0))
+    listener.bind(("127.0.0.1", int(os.environ.get("AI_AGENT_NATIVE_PORT", "0"))))
     listener.listen()
     endpoint = f"ws://127.0.0.1:{listener.getsockname()[1]}/v1/ai/ws"
     gateway = TestGateway()
@@ -299,24 +325,26 @@ async def test_real_native_editor_gateway_worker_and_storage(monkeypatch, tmp_pa
 
     poll = asyncio.create_task(poll_worker())
     app = None
+    device = os.environ.get("AI_AGENT_NATIVE_DEVICE", "macos")
     capture = Path(os.environ.get("AI_AGENT_NATIVE_LOG", str(tmp_path / "flutter.log")))
     try:
         await asyncio.wait_for(gateway.listening.wait(), timeout=10)
         assert gateway.started
         with await asyncio.to_thread(capture.open, "wb") as output:
             app = await asyncio.create_subprocess_exec(
-                "flutter", "test", "--no-pub", "-d", "macos", "--timeout", "2m",
+                "flutter", "test", "--no-pub", "-d", device, "--timeout", "2m",
                 "--dart-define=AI_AGENT_NATIVE_E2E=true", f"--dart-define=AI_AGENT_BASE_URL={endpoint}",
                 "integration_test/ai_agent_full_stack_test.dart", cwd=_REPO_ROOT, stdout=output, stderr=asyncio.subprocess.STDOUT,
             )
             assert await asyncio.wait_for(app.wait(), timeout=480) == 0, (await asyncio.to_thread(capture.read_text))[-7000:]
-        assert len(command_receipts) == 2
-        first, replayed = command_receipts
+        assert len(command_receipts) == 3
+        first, replayed, midi = command_receipts
         assert first["ok"] and replayed["ok"]
         assert (first["batch_id"], first["state_digest"]) == (replayed["batch_id"], replayed["state_digest"])
+        assert midi["ok"] and midi["batch_id"] != first["batch_id"]
         async with db.session() as session:
             modified = await session.get(Run, first["run_id"])
-            assert modified and modified.terminal_frame and len(modified.terminal_frame["receipts"]) == 1
+            assert modified and modified.terminal_frame and len(modified.terminal_frame["receipts"]) == 2
             answer = await session.scalar(select(Run).where(
                 Run.project_id == modified.project_id, Run.user_text == "What does tempo mean?",
             ))

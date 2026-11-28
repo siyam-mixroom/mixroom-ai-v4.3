@@ -2,9 +2,31 @@ name: ai-agent-backend
 
 on:
   push:
-    paths: ["backend/ai_agent/**", "lib/ai_agent/**", "docs/MIXROOM_DAW_USER_MANUAL_*.md", "docs/engineering/**", ".github/workflows/ai-agent-backend.yml"]
+    paths:
+      - "backend/ai_agent/**"
+      - "lib/ai/**"
+      - "lib/ai_agent/**"
+      - "lib/screens/audio_editor.dart"
+      - "lib/widgets/ai_agent_task_progress.dart"
+      - "test/ai_agent_*_test.dart"
+      - "test/ai_v3_*_test.dart"
+      - "test/ai_chat_draft_while_thinking_contract_test.dart"
+      - "docs/MIXROOM_DAW_USER_MANUAL_*.md"
+      - "docs/engineering/**"
+      - ".github/workflows/ai-agent-backend.yml"
   pull_request:
-    paths: ["backend/ai_agent/**", "lib/ai_agent/**", "docs/MIXROOM_DAW_USER_MANUAL_*.md", "docs/engineering/**", ".github/workflows/ai-agent-backend.yml"]
+    paths:
+      - "backend/ai_agent/**"
+      - "lib/ai/**"
+      - "lib/ai_agent/**"
+      - "lib/screens/audio_editor.dart"
+      - "lib/widgets/ai_agent_task_progress.dart"
+      - "test/ai_agent_*_test.dart"
+      - "test/ai_v3_*_test.dart"
+      - "test/ai_chat_draft_while_thinking_contract_test.dart"
+      - "docs/MIXROOM_DAW_USER_MANUAL_*.md"
+      - "docs/engineering/**"
+      - ".github/workflows/ai-agent-backend.yml"
 
 defaults:
   run:
@@ -35,6 +57,7 @@ jobs:
         with: { python-version: "3.12" }
       - run: uv sync --extra dev
       - run: uv run ruff check .
+      - run: uv run pyright ai_agent
       - run: uv run python tools/check_contracts.py
       - run: uv run python -m ai_agent.docs.ingest --check
       - run: uv run python -m ai_agent.knowledge.ingest --check
@@ -56,7 +79,7 @@ jobs:
           flutter-version: 3.47.4
           cache: true
       - run: flutter pub get
-      - run: flutter test --no-pub test/ai_agent_*_test.dart test/ai_v3_*_test.dart
+      - run: flutter test --no-pub test/ai_agent_*_test.dart test/ai_v3_*_test.dart test/ai_chat_draft_while_thinking_contract_test.dart
 
   customer-knowledge:
     runs-on: ubuntu-latest

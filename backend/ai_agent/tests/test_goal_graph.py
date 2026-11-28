@@ -404,12 +404,15 @@ async def test_parts_are_written_at_the_same_time_and_report_progress(world):
     saver = MemorySaver()
     running = 0
     most = 0
+    wave_ready = asyncio.Event()
 
     async def writer(brief, errors):
         nonlocal running, most
         running += 1
         most = max(most, running)
-        await asyncio.sleep(0.02)
+        if running == 6:
+            wave_ready.set()
+        await asyncio.wait_for(wave_ready.wait(), timeout=2)
         running -= 1
         return _rock_spec(brief, errors)
 

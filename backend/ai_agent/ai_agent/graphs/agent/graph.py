@@ -34,10 +34,22 @@ from .check import COMPOSE_NAMES, VIEW_ONLY, can_mutate, check_batch
 from .confirm import CONFIRM_OPTIONS, confirmation_prompt, is_confirmed
 from .notes_check import note_problems
 from .planning import PlanUpdate
+from .project_checkpoints import MAX_CHECKPOINTS, MAX_NOTE_CLIPS, capture, compare
 from .prompt import SUMMARY_RULES, summary_input, system_prompt
 from .receipts import command_receipts, snapshot_changes
 from .snapshot import compact_snapshot
-from .tools import ASK, COMPOSE, DECIDE, PLAN_READ, PLAN_UPDATE, PRODUCE, AgentTools, agent_tools
+from .tools import (
+    ASK,
+    COMPOSE,
+    DECIDE,
+    PLAN_READ,
+    PLAN_UPDATE,
+    PRODUCE,
+    PROJECT_CHECKPOINT,
+    PROJECT_COMPARE,
+    AgentTools,
+    agent_tools,
+)
 
 log = get_logger("agent")
 NO_ANSWER = "I couldn't answer that."
@@ -61,6 +73,7 @@ class AgentState(TypedDict, total=False):
     production_approval: str | None
     budget_reason: str
     task_plan: dict[str, Any] | None
+    project_checkpoints: list[dict[str, Any]]
     pending: dict[str, Any] | None
     plan_pending: dict[str, Any] | None
     result_text: str
@@ -285,6 +298,7 @@ async def tools(state: AgentState) -> dict[str, Any]:
     out: list[BaseMessage] = []
     command_calls: list[dict[str, Any]] = []
     task = state.get("task_plan")
+    checkpoints = list(state.get("project_checkpoints") or [])
     for call in calls:
         kind = kit.kind_of(call["name"])
         if call["name"] == PLAN_READ:
@@ -295,6 +309,10 @@ async def tools(state: AgentState) -> dict[str, Any]:
                 task = result["plan"]
                 update["task_plan"] = task
                 await ctx.bridge.status("running", mode=ctx.mode, phase="task_plan", message=task["objective"], task_plan=task)
+            out.append(_tool_message(call, result))
+        elif call["name"] in {PROJECT_CHECKPOINT, PROJECT_COMPARE} and "project.snapshot" in (ctx.manifest.get("queries") or []):
+            result = await _project_checkpoint_tool(ctx, call, checkpoints)
+            update["project_checkpoints"] = checkpoints
             out.append(_tool_message(call, result))
         elif kind == "read":
             out.append(ToolMessage(content=await _read(kit, call), tool_call_id=call["id"], name=call["name"]))
@@ -319,6 +337,30 @@ async def tools(state: AgentState) -> dict[str, Any]:
     if applied.get("snapshot_text") is not None:
         update["snapshot_text"] = applied["snapshot_text"]
     return update
+
+
+async def _project_checkpoint_tool(ctx: dispatch.JobContext, call: dict[str, Any], checkpoints: list[dict[str, Any]]) -> dict[str, Any]:
+    args = call.get("args") or {}
+    try:
+        if call["name"] == PROJECT_COMPARE:
+            saved = next((item for item in checkpoints if item["id"] == args.get("checkpoint_id")), None)
+            if saved is None:
+                return {"ok": False, "error": "unknown_checkpoint"}
+            current = await capture(ctx.bridge, saved["clip_ids"], preview=saved["measure_preview"])
+            return {"ok": True, **compare(saved["capture"], current)}
+        raw_ids = args.get("clip_ids")
+        clip_ids = [value for value in raw_ids[:MAX_NOTE_CLIPS] if isinstance(value, str) and 0 < len(value) <= 128] if isinstance(raw_ids, list) else []
+        measure = args.get("measure_preview") is True
+        saved = await capture(ctx.bridge, clip_ids, preview=measure)
+        checkpoint_id = stable_id(ctx.run_id, f"checkpoint:{call['id']}")
+        checkpoints.append({"id": checkpoint_id, "capture": saved, "clip_ids": clip_ids, "measure_preview": measure})
+        del checkpoints[:-MAX_CHECKPOINTS]
+        return {"ok": True, "checkpoint_id": checkpoint_id, "revision": saved["snapshot"]["state_digest"],
+                "note_clips": list(saved["notes"]), "unmeasured_clips": saved["unmeasured_clips"], "preview": saved["preview"]}
+    except BridgeError as exc:
+        if await _cancelled(ctx):
+            raise
+        return {"ok": False, "error": exc.code, "message": exc.message}
 
 
 def _failed_rounds(messages: list[BaseMessage]) -> int:

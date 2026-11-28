@@ -397,6 +397,46 @@ async def test_two_commands_in_one_message_are_one_undo_step(world):
     assert len(daw.undo_stack) == 1
 
 
+async def test_checkpoint_compares_verified_preview_and_targeted_midi_refinement(world):
+    daw, frames, open_bridge, _ = world
+    clip = next(item for item in daw.project.clips.values() if item.notes)
+    original = min(note.pitch for note in clip.notes)
+    captured = None
+    bridge = await open_bridge("run-refine")
+
+    def adjust(messages):
+        nonlocal captured
+        before = _result(messages, "capture")
+        assert before["ok"] and before["note_clips"] == [clip.clip_id] and before["preview"]
+        captured = before["checkpoint_id"]
+        return AIMessage(content="", tool_calls=[
+            {"name": "midi_transpose", "args": {"clip_id": clip.clip_id, "semitones": 1}, "id": "adjust"},
+            {"name": "effect_ensure_configured", "args": {
+                "row_id": clip.row_id, "effect_id": "mixroom.eq", "parameters": [],
+            }, "id": "effect"},
+        ])
+
+    def verify(messages):
+        assert _result(messages, "adjust")["ok"]
+        return tool_call("project_compare", {"checkpoint_id": captured}, "difference")
+
+    def finish(messages):
+        change = _result(messages, "difference")
+        assert change["revision_after"] != change["revision_before"]
+        midi = change["midi"][clip.clip_id]
+        assert len(change["effects"][str(clip.row_id)]["added"]) == 1
+        assert midi["added_count"] and midi["removed_count"]
+        assert min(note[0] for note in midi["added"]) == original + 1
+        assert change["preview_before"] and change["preview_after"]
+        return AIMessage(content="Verified the selected MIDI edit and compared both rendered previews.")
+
+    script = Scripted([tool_call("project_checkpoint", {"clip_ids": [clip.clip_id], "measure_preview": True}, "capture"),
+                       adjust, verify, finish])
+    result = await run_agent(make_ctx(bridge, daw, script, "run-refine", MemorySaver(), text="Compare the mix after a semitone up."))
+    assert "Verified" in result.text and len(daw.undo_stack) == 1
+    assert sum(frame.get("name") == "analysis.master" for frame in frames) == 2
+
+
 async def test_a_destructive_call_asks_and_yes_applies(world):
     daw, frames, open_bridge, _ = world
     daw.auto_confirm = False
@@ -497,16 +537,33 @@ async def test_produce_hands_the_plan_to_the_model_which_writes_the_question(wor
         assert daw.project.tempo_bpm == 80
         return tool_call("query_project_snapshot", {"profile": "essential"}, "c-inspect")
 
-    def refine(messages):
+    bass_clip = None
+
+    def checkpoint(messages):
+        nonlocal bass_clip
         assert _result(messages, "c-inspect")
-        return tool_call("project_set_tempo", {"bpm": 82, "time_stretch_audio": False, "preserve_pitch": True}, "c-refine")
+        bass_row = next(row.row_id for row in daw.project.rows.values() if row.name == "Bass")
+        bass_clip = next(clip.clip_id for clip in daw.project.clips.values() if clip.row_id == bass_row)
+        return tool_call("project_checkpoint", {"clip_ids": [bass_clip], "measure_preview": True}, "c-before")
+
+    def refine(messages):
+        before = _result(messages, "c-before")
+        assert before["preview"] and before["note_clips"] == [bass_clip]
+        return tool_call("midi_transpose", {"clip_id": bass_clip, "semitones": 1}, "c-refine",
+                         "Raise the generated bass a semitone and check the new notes and preview.")
+
+    def verify(messages):
+        assert _result(messages, "c-refine")["ok"] is True
+        return tool_call("project_compare", {"checkpoint_id": _result(messages, "c-before")["checkpoint_id"]}, "c-verify")
 
     def finish(messages):
-        assert _result(messages, "c-refine")["ok"] is True
-        return AIMessage(content="Finished. I checked the updated project and adjusted the tempo to 82 BPM.")
+        verified = _result(messages, "c-verify")
+        assert verified["ok"] and verified["preview_after"]
+        assert verified["midi"][bass_clip]["added_count"] > 0
+        return AIMessage(content="Finished. I verified the bass adjustment and compared both rendered measurements.")
 
     model = Scripted([tool_call("produce", {"request": "make a beat", "kind": "new_song"}, "c-produce"),
-                      show_plan, build, inspect_result, refine, finish])
+                      show_plan, build, inspect_result, checkpoint, refine, verify, finish])
     bridge = await open_bridge("run-build")
     paused = await run_agent(make_ctx(bridge, daw, model, "run-build", saver, text="make a beat", planner=planner))
     assert paused.waiting_user
@@ -521,7 +578,7 @@ async def test_produce_hands_the_plan_to_the_model_which_writes_the_question(wor
     done = await resume_agent(answer(make_ctx(bridge, daw, model, "run-build", saver, planner=planner), {"kind": "approval", "approved": True}))
     assert done.waiting_user is False
     assert done.text.startswith("Finished.")
-    assert daw.project.tempo_bpm == 82
+    assert daw.project.tempo_bpm == 80
     assert len([frame for frame in frames if frame.get("type") == "ask.user"]) == 1
 
     def follow_up(messages):
@@ -529,12 +586,12 @@ async def test_produce_hands_the_plan_to_the_model_which_writes_the_question(wor
         assert body["ok"] is True and body["genre"] == "lofi" and body["changes_applied"] > 0
         assert any(isinstance(m, HumanMessage) and m.content == "make a beat" for m in messages)
         assert _result(messages, "c-refine")["ok"] is True
-        return AIMessage(content="It was the lo-fi loop at 82 BPM.")
+        return AIMessage(content="It was the lo-fi loop at 80 BPM with the adjusted bass.")
 
     model.steps = [follow_up]
     bridge2 = await open_bridge("run-follow")
     again = await run_agent(make_ctx(bridge2, daw, model, "run-follow", saver, text="what did you just make?"))
-    assert again.text == "It was the lo-fi loop at 82 BPM."
+    assert again.text == "It was the lo-fi loop at 80 BPM with the adjusted bass."
 
 
 async def test_produce_passes_the_requested_length_to_the_plan(world):

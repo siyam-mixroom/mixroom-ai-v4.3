@@ -21,7 +21,7 @@ def expired_ids(rows: list[tuple[str, datetime | None]], *, now: datetime, max_a
 
 async def purge_expired(*, now: datetime | None = None, max_age: timedelta | None = None) -> int:
     """Delete finished history past the retention window. Returns the run count."""
-    from sqlalchemy import delete, select
+    from sqlalchemy import delete, func, select
 
     from .config import get_settings
     from .storage import db as database
@@ -31,7 +31,10 @@ async def purge_expired(*, now: datetime | None = None, max_age: timedelta | Non
     max_age = max_age or timedelta(days=get_settings().retention_days)
     cutoff = now - max_age
     async with database.session() as session:
-        run_ids = list((await session.execute(select(Run.run_id).where(Run.created_at <= cutoff))).scalars().all())
+        run_ids = list((await session.scalars(select(Run.run_id).where(
+            Run.status.in_(("done", "failed", "cancelled", "abandoned")),
+            func.coalesce(Run.finished_at, Run.created_at) <= cutoff,
+        ))).all())
         if not run_ids:
             return 0
         await session.execute(delete(RunStep).where(RunStep.run_id.in_(run_ids)))

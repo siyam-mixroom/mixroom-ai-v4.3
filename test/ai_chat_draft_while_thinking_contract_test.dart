@@ -54,21 +54,40 @@ void main() {
     expect(bottomTap, contains('_chatInputActive = Platform.isMacOS;'));
   });
 
-  test('thinking still blocks a second submission and exposes Stop', () {
+  test('thinking exposes Stop and only V4 can send a follow-up', () {
     // Return adds a line on touch devices; desktop Enter is gated by this.
-    expect(editor, contains('canSubmit: !isThinking && !readOnly && hasText,'));
     expect(
-      RegExp(r'onTap: enabled\s+\? \(isThinking\s+\? onStop\s+: onSubmit\)')
-          .hasMatch(editor),
-      isTrue,
+      editor,
+      matches(
+        r'canSubmit:\s*\(!isThinking \|\| sendsFollowUps\)\s*&&\s*!readOnly\s*&&\s*hasText,',
+      ),
     );
+    expect(
+      editor,
+      contains(
+        'sendsFollowUps: LlmConfig.aiAgentEnabled && _aiAgentTurnRunning,',
+      ),
+    );
+    expect(
+      editor,
+      contains('final stops = isThinking && !(sendsFollowUps && hasText);'),
+    );
+    expect(editor, contains('onTap: enabled ? (stops ? onStop : onSubmit)'));
 
-    final submitStart = editor.indexOf(
-      'Future<bool> _submitChatPrompt(String userText',
-    );
+    final submitStart = editor.indexOf('Future<bool> _submitChatPrompt(');
     expect(submitStart, greaterThanOrEqualTo(0));
     final submitGuard = editor.substring(submitStart, submitStart + 1000);
     expect(submitGuard, contains('if (_isThinking) {'));
+    final followUpStart = editor.indexOf(
+      'Future<void> _submitBottomChatPrompt()',
+    );
+    final followUpEnd = editor.indexOf(
+      '\n  Future<void> _openLocalComments',
+      followUpStart,
+    );
+    final followUp = editor.substring(followUpStart, followUpEnd);
+    expect(followUp, contains('_aiAgentSession?.steer(text)'));
+    expect(followUp, contains('_queueAiAgentFollowUp(text)'));
   });
 
   test('finishing or stopping a request does not erase a typed draft', () {

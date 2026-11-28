@@ -19,6 +19,7 @@ from ai_agent.bridge import relay
 from ai_agent.bridge.daw_bridge import BridgeError, DawBridge
 from ai_agent.contracts import get_contracts
 from ai_agent.quota.service import QuotaService
+from ai_agent.retention import purge_expired
 from ai_agent.storage import db, delivery
 from ai_agent.storage.models import Base, Run, UsageEvent
 from ai_agent.workers.runner import execute_job
@@ -246,6 +247,23 @@ async def test_durable_receipt_checks_command_identity_and_keeps_first_result(ru
     await gateway._on_frame(json.dumps(reply))
     await gateway._on_frame(json.dumps({**reply, "state_digest": "conflict"}))
     assert await delivery.receipt(run_id, "edit") == reply
+
+
+async def test_retention_preserves_active_run_journals(runtime):
+    gateway, socket = await connect(runtime)
+    await gateway._on_frame(json.dumps(message()))
+    active_id = socket.frames[-1]["run_id"]
+    now = datetime.now(UTC)
+    old = now - timedelta(days=100)
+    async with db.session() as session:
+        active = await session.get(Run, active_id)
+        active.status, active.created_at = "waiting_user", old
+        session.add(Run(run_id="old-terminal", user_id=active.user_id, project_id=active.project_id,
+                        mode="agent", status="done", user_text="old", created_at=old, finished_at=old))
+    assert await purge_expired(now=now, max_age=timedelta(days=90)) == 1
+    async with db.session() as session:
+        assert await session.get(Run, active_id) is not None
+        assert await session.get(Run, "old-terminal") is None
 
 
 async def test_lost_worker_fails_closed_and_terminal_reply_can_be_resumed(runtime):

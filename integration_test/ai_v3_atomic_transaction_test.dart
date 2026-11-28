@@ -12752,11 +12752,13 @@ Future<({AudioEditorEvaluationController controller, Directory directory})>
       ),
     ),
   );
-  await _pumpUntil(
-    tester,
-    () => controller.isAttached && controller.snapshot()['rows'] is List,
-  );
-  await _pumpFor(tester, const Duration(seconds: 2));
+  await tester.runAsync(() async {
+    final deadline = DateTime.now().add(const Duration(minutes: 2));
+    while (!controller.isAttached || controller.snapshot()['project_ready'] != true) {
+      if (DateTime.now().isAfter(deadline)) fail('The native project did not finish opening.');
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+  });
   return (controller: controller, directory: fixture.directory);
 }
 

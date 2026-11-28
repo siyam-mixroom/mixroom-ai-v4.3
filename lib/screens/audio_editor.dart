@@ -72204,15 +72204,17 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       return;
     }
 
-    if (clipIndex == null ||
-        clipIndex < 0 ||
-        clipIndex >= _audioTracks.length ||
-        const <String>{
-          'create_clip',
-          'compose_bassline',
-          'compose_pattern',
-          'append_notes',
-        }.contains(operation)) {
+    final exactNotes = _toActionBool(data['exact_notes'], fallback: false);
+    if (!exactNotes &&
+        (clipIndex == null ||
+            clipIndex < 0 ||
+            clipIndex >= _audioTracks.length ||
+            const <String>{
+              'create_clip',
+              'compose_bassline',
+              'compose_pattern',
+              'append_notes',
+            }.contains(operation))) {
       notes = _withDefaultAiInsertedVelocity(notes);
     }
 
@@ -72220,7 +72222,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if (targetLengthBeats != null &&
         targetLengthBeats.isFinite &&
         targetLengthBeats > 0.0 &&
-        !_toActionBool(data['exact_notes'], fallback: false)) {
+        !exactNotes) {
       final currentSpan = notes
           .map((n) => n.startBeat + n.lengthBeats)
           .fold<double>(0.0, math.max);
