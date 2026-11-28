@@ -16,17 +16,18 @@ jobs:
     services:
       postgres:
         image: pgvector/pgvector:pg16
-        env: { POSTGRES_USER: ai, POSTGRES_PASSWORD: ai, POSTGRES_DB: ai_agent }
+        env: { POSTGRES_USER: ai, POSTGRES_PASSWORD: ai, POSTGRES_DB: ai_agent_test }
         ports: ["5432:5432"]
         options: >-
-          --health-cmd "pg_isready -U ai -d ai_agent" --health-interval 5s --health-timeout 3s --health-retries 20
+          --health-cmd "pg_isready -U ai -d ai_agent_test" --health-interval 5s --health-timeout 3s --health-retries 20
       redis:
         image: redis:7-alpine
         ports: ["6379:6379"]
     env:
-      DATABASE_URL: postgresql+asyncpg://ai:ai@localhost:5432/ai_agent
-      DATABASE_URL_SYNC: postgresql://ai:ai@localhost:5432/ai_agent
+      DATABASE_URL: postgresql+asyncpg://ai:ai@localhost:5432/ai_agent_test
+      DATABASE_URL_SYNC: postgresql://ai:ai@localhost:5432/ai_agent_test
       REDIS_URL: redis://localhost:6379/0
+      AI_AGENT_WS_STORAGE_TESTS: "1"
       APP_AUTH_SECRET: ci-secret
     steps:
       - uses: actions/checkout@v4

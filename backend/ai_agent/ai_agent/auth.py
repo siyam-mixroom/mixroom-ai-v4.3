@@ -184,7 +184,11 @@ def build_verifier_from_env() -> TokenVerifier:
     from .config import get_settings
 
     s = get_settings()
+    if not s.is_local and (s.session_store != "dynamo" or s.app_auth_secret == "dev-app-auth-secret-change-me"):
+        raise RuntimeError("Non-local AI environments require App API session verification and a configured signing secret.")
     if s.session_store == "dynamo":
+        if not s.auth_sessions_table or not s.auth_accounts_table:
+            raise RuntimeError("App API session verification requires both DynamoDB table names.")
         store: SessionStore = DynamoSessionStore(s.auth_sessions_table, s.auth_accounts_table, s.aws_region)
     else:
         store = StaticSessionStore()

@@ -453,37 +453,53 @@ async def test_produce_hands_the_plan_to_the_model_which_writes_the_question(wor
                                       "options": ["Build it", "Make it slower", "Cancel"]}, "c-ask")
 
     def build(messages):
-        assert _result(messages, "c-ask") == {"answer": "Build it"}
+        assert _result(messages, "c-ask") == {"answer": "Build it", "approved": True}
         return tool_call("produce_decide", {"decision": "build"}, "c-decide")
 
-    model = Scripted([tool_call("produce", {"request": "make a beat", "kind": "new_song"}, "c-produce"), show_plan, build])
+    def inspect_result(messages):
+        result = _result(messages, "c-decide")
+        assert result["status"] == "completed" and result["changes_applied"] > 0
+        assert daw.project.tempo_bpm == 80
+        return tool_call("query_project_snapshot", {"profile": "essential"}, "c-inspect")
+
+    def refine(messages):
+        assert _result(messages, "c-inspect")
+        return tool_call("project_set_tempo", {"bpm": 82, "time_stretch_audio": False, "preserve_pitch": True}, "c-refine")
+
+    def finish(messages):
+        assert _result(messages, "c-refine")["ok"] is True
+        return AIMessage(content="Finished. I checked the updated project and adjusted the tempo to 82 BPM.")
+
+    model = Scripted([tool_call("produce", {"request": "make a beat", "kind": "new_song"}, "c-produce"),
+                      show_plan, build, inspect_result, refine, finish])
     bridge = await open_bridge("run-build")
     paused = await run_agent(make_ctx(bridge, daw, model, "run-build", saver, text="make a beat", planner=planner))
     assert paused.waiting_user
     assert genres == [""]
     asked = await wait_for(frames, "ask.user")
-    assert asked["kind"] == "clarify"
+    assert asked["kind"] == "approve_plan"
     assert asked["prompt"] == "A dusty lo-fi loop at 80 BPM in A minor. Build it?"
-    assert [option["label"] for option in asked["options"]] == ["Build it", "Make it slower", "Cancel"]
+    assert [option["option_id"] for option in asked["options"]] == ["approve", "cancel"]
     assert asked["allow_free_text"] is True
-    assert not asked.get("plan")
+    assert asked["plan"]["title"] == "Lo-fi loop"
     assert daw.project.tempo_bpm == 90
-    done = await resume_agent(answer(make_ctx(bridge, daw, model, "run-build", saver, planner=planner), {"kind": "option", "option_id": "o1"}))
+    done = await resume_agent(answer(make_ctx(bridge, daw, model, "run-build", saver, planner=planner), {"kind": "approval", "approved": True}))
     assert done.waiting_user is False
     assert done.text.startswith("Finished.")
-    assert daw.project.tempo_bpm == 80
+    assert daw.project.tempo_bpm == 82
     assert len([frame for frame in frames if frame.get("type") == "ask.user"]) == 1
 
     def follow_up(messages):
         body = _result(messages, "c-decide")
         assert body["ok"] is True and body["genre"] == "lofi" and body["changes_applied"] > 0
         assert any(isinstance(m, HumanMessage) and m.content == "make a beat" for m in messages)
-        return AIMessage(content="It was the lo-fi loop at 80 BPM.")
+        assert _result(messages, "c-refine")["ok"] is True
+        return AIMessage(content="It was the lo-fi loop at 82 BPM.")
 
     model.steps = [follow_up]
     bridge2 = await open_bridge("run-follow")
     again = await run_agent(make_ctx(bridge2, daw, model, "run-follow", saver, text="what did you just make?"))
-    assert again.text == "It was the lo-fi loop at 80 BPM."
+    assert again.text == "It was the lo-fi loop at 82 BPM."
 
 
 async def test_produce_passes_the_requested_length_to_the_plan(world):
@@ -531,7 +547,7 @@ async def test_a_typed_change_revises_the_plan_and_closing_the_question_cancels(
         return tool_call("produce_decide", {"decision": "cancel"}, "c-cancel")
 
     model = Scripted([tool_call("produce", {"request": "a lofi beat", "kind": "new_song", "genre": "lofi"}, "c-produce"),
-                      ask_first, revise, ask_again, cancel])
+                      ask_first, revise, ask_again, cancel, AIMessage(content="Cancelled.")])
     bridge = await open_bridge("run-revise")
     await run_agent(make_ctx(bridge, daw, model, "run-revise", saver, text="a lofi beat", planner=planner))
     await resume_agent(answer(make_ctx(bridge, daw, model, "run-revise", saver, planner=planner), {"kind": "text", "text": "add a piano"}))
@@ -701,6 +717,122 @@ async def test_one_turn_per_chat():
     assert await relay.claim_turn(redis, "u", "c", "run-4", ttl_seconds=60) == "run-1"
     await relay.release_turn(redis, "u", "c", "run-1")
     assert await relay.claim_turn(redis, "u", "c", "run-5", ttl_seconds=60) is None
-    await relay.take_turn(redis, "u", "c", "run-6", ttl_seconds=60)
+    assert not await relay.take_turn(redis, "u", "c", "run-6", holder="run-1", ttl_seconds=60)
+    assert await relay.take_turn(redis, "u", "c", "run-6", holder="run-5", ttl_seconds=60)
     assert await relay.claim_turn(redis, "u", "c", "run-7", ttl_seconds=60) == "run-6"
     await redis.aclose()
+
+
+async def test_task_plan_is_checkpointed_and_revision_checked(world):
+    daw, frames, open_bridge, _ = world
+    saver = MemorySaver()
+    plan = {
+        "objective": "Build a beat",
+        "expected_revision": 0,
+        "acceptance_criteria": ["Tempo reads back at 105 BPM"],
+        "steps": [{"id": "tempo", "description": "Set tempo"}],
+    }
+    bridge = await open_bridge("run-plan")
+    model = Scripted([tool_call("plan_update", plan, "create-plan"), AIMessage(content="Plan recorded.")])
+    await run_agent(make_ctx(bridge, daw, model, "run-plan", saver, text="Make a production plan"))
+    await wait_for(frames, "run.status", count=2)
+    progress = next(frame for frame in frames if "task_plan" in frame)
+    assert progress["task_plan"]["revision"] == 1
+
+    def inspect_stale(messages):
+        assert _result(messages, "stale") == {"ok": False, "error": "stale_plan", "revision": 1}
+        return tool_call("plan_read", {}, "read")
+
+    def inspect_persisted(messages):
+        assert _result(messages, "read")["plan"]["steps"][0]["id"] == "tempo"
+        return AIMessage(content="The tempo step is pending.")
+
+    model.steps = [tool_call("plan_update", plan, "stale"), inspect_stale, inspect_persisted]
+    bridge = await open_bridge("run-plan-next")
+    result = await run_agent(make_ctx(bridge, daw, model, "run-plan-next", saver, text="Read back the plan"))
+    assert result.text == "The tempo step is pending."
+    assert not daw.undo_stack
+
+
+async def test_a_model_cannot_approve_its_own_production_plan(world):
+    daw, frames, open_bridge, _ = world
+    bridge = await open_bridge("no-model-approval")
+
+    def rejected(messages):
+        assert _result(messages, "fabricated-approval")["error"] == "approval_required"
+        return AIMessage(content="Waiting for you to approve the plan.")
+
+    model = Scripted([
+        tool_call("produce", {"request": "make a beat", "kind": "new_song"}, "production"),
+        tool_call("produce_decide", {"decision": "build"}, "fabricated-approval"),
+        rejected,
+    ])
+    result = await run_agent(make_ctx(bridge, daw, model, "no-model-approval", MemorySaver(), text="make a beat", planner=lambda _: _plan()))
+    assert "approve the plan" in result.text
+    assert daw.project.tempo_bpm == 90 and not daw.undo_stack
+    assert not any(frame["type"] == "command.exec_batch" for frame in frames)
+
+
+async def test_repeated_identical_calls_stop_before_a_third_mutation(world):
+    daw, frames, open_bridge, _ = world
+    bridge = await open_bridge("repeated")
+    model = Scripted([tool_call("project_set_tempo", {"bpm": 101, "time_stretch_audio": False, "preserve_pitch": True}, f"t{index}")
+                      for index in range(3)])
+    result = await run_agent(make_ctx(bridge, daw, model, "repeated", MemorySaver(), text="set the tempo"))
+    assert "repeatedly" in result.text
+    assert len([frame for frame in frames if frame["type"] == "command.exec_batch"]) <= 2
+
+
+async def test_production_approval_rejects_a_changed_daw_revision(world):
+    daw, frames, open_bridge, _ = world
+    bridge = await open_bridge("stale-approved-plan")
+    saver = MemorySaver()
+
+    def report(messages):
+        result = _result(messages, "apply")
+        assert not result["ok"]
+        assert "project changed" in result["result"]
+        return AIMessage(content="Review the updated project before building.")
+
+    model = Scripted([
+        tool_call("produce", {"request": "make a loop", "kind": "new_song"}, "plan"),
+        tool_call("ask_user", {"question": "Build the loop?", "options": ["Build it", "Cancel"]}, "question"),
+        tool_call("produce_decide", {"decision": "build"}, "apply"),
+        report,
+    ])
+    ctx = make_ctx(bridge, daw, model, "stale-approved-plan", saver, text="make a loop", planner=lambda _: _plan())
+    paused = await run_agent(ctx)
+    assert paused.waiting_user
+    daw.project.tempo_bpm = 95
+    done = await resume_agent(answer(ctx, {"kind": "approval", "approved": True}))
+    assert done.text.startswith("Review the updated project")
+    assert daw.project.tempo_bpm == 95 and not daw.undo_stack
+    assert not any(frame["type"] == "command.exec_batch" for frame in frames)
+
+
+async def test_failed_rollback_stops_the_agent_before_another_edit(world):
+    from ai_agent.bridge.daw_bridge import BridgeError
+
+    daw, frames, open_bridge, _ = world
+    handle = daw.handle_frame
+
+    def incomplete(frame):
+        if frame["type"] != "command.exec_batch":
+            return handle(frame)
+        daw.project.tempo_bpm = 101
+        return {"type": "command.result", "v": 1, "batch_id": frame["batch_id"], "ok": False,
+                "receipts": [], "state_digest": daw.project.state_digest(),
+                "rolled_back": False, "error": {"code": "apply_failed", "message": "Rollback incomplete."}}
+
+    daw.handle_frame = incomplete
+    bridge = await open_bridge("incomplete-rollback")
+    model = Scripted([
+        tool_call("project_set_tempo", {"bpm": 101, "time_stretch_audio": False, "preserve_pitch": True}, "first"),
+        tool_call("project_set_tempo", {"bpm": 102, "time_stretch_audio": False, "preserve_pitch": True}, "retry"),
+    ])
+    ctx = make_ctx(bridge, daw, model, "incomplete-rollback", MemorySaver(), text="set tempo")
+    with pytest.raises(BridgeError, match="Check the project") as raised:
+        await run_agent(ctx)
+    assert raised.value.code == "unknown_outcome"
+    assert daw.project.tempo_bpm == 101 and len(model.steps) == 1
+    assert len([frame for frame in frames if frame["type"] == "command.exec_batch"]) == 1

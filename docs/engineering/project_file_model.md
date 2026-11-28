@@ -9,6 +9,8 @@ file behavior changes.
 
 ## Purpose
 
+The V4 assistant stores its delivery journal in app-support storage. A journal records a scoped run or batch and its receipt. Project JSON and the live DAW remain authoritative for project state. [Assistant delivery](ai_agent_refactor/COMMUNICATION_ARCHITECTURE.md)
+
 Mixroom projects combine timeline state, audio assets, generated data,
 preferences, undo/recovery metadata, and optional cloud-facing state. This page
 points to the code that owns those concerns and records the invariants that

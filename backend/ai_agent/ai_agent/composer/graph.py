@@ -10,6 +10,7 @@ from __future__ import annotations
 import inspect
 import json
 from collections.abc import Awaitable, Callable
+from functools import partial
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -48,6 +49,7 @@ async def realize_commands(
     writer: Any | None = None,
     pattern_store: Any | None = None,
     read_notes: Callable[[str], Awaitable[Any]] | None = None,
+    usage: Any = None,
 ) -> tuple[list[dict[str, Any]], str | None]:
     """Replace compose commands with midi.create_clip, or midi.replace_notes for a rewrite. Leave every other command as it is."""
     from ..graphs.agent.check import COMPOSE_NAMES
@@ -68,8 +70,8 @@ async def realize_commands(
             source_notes = await _source_notes(clip, read_notes)
         brief = build_brief(args, snapshot, manifest, user_text=user_text, digest=digest, run_id=run_id, source_notes=source_notes)
         brief = await _attach_patterns(brief, pattern_store)
-        spec, validation = await _write_until_valid(brief, manifest, writer)
-        if validation is None or not validation.ok or spec is None:
+        spec, validation = await _write_until_valid(brief, manifest, writer, usage=usage)
+        if validation is None or isinstance(validation, _Rejected) or not validation.ok or spec is None:
             detail = "; ".join((validation.errors if validation else ["the part could not be written"])[:3])
             return [], f"I couldn't write that part safely, so I didn't change the project. {detail}"
         expanded.extend(insertion_commands(brief, spec, validation.notes))
@@ -122,13 +124,15 @@ def _short_write_error(exc: Exception) -> str:
     return (text[:240] or "the part could not be written").rstrip(" -")
 
 
-async def _write_until_valid(brief: dict[str, Any], manifest: dict[str, Any], writer: Any | None):
+async def _write_until_valid(brief: dict[str, Any], manifest: dict[str, Any], writer: Any | None, *, usage: Any = None):
     errors: list[str] = []
     spec = None
     validation = None
     for _ in range(_ATTEMPTS):
+        if usage is not None and usage.over_budget():
+            return None, _Rejected(["The run reached its model usage limit."])
         try:
-            spec = await _call(writer or _model_writer, brief, errors, manifest)
+            spec = await _call(writer or partial(_model_writer, usage=usage), brief, errors, manifest)
         except (TypeError, ValueError, json.JSONDecodeError) as exc:
             errors = [_short_write_error(exc)]
             continue
@@ -186,14 +190,14 @@ def _force_instrument(spec: dict[str, Any], brief: dict[str, Any]) -> None:
         spec.setdefault("instrument", {})["instrument_id"] = forced
 
 
-async def _model_writer(brief: dict[str, Any], errors: list[str], manifest: dict[str, Any]) -> SpecDraft:
+async def _model_writer(brief: dict[str, Any], errors: list[str], manifest: dict[str, Any], *, usage: Any = None) -> SpecDraft:
     from langchain_core.messages import HumanMessage, SystemMessage
 
     from ..llm.registry import get_registry
 
     registry = get_registry()
     resolved = registry.model("composer")
-    chain = resolved.runnable(structured_output=SpecDraft)
+    chain = resolved.runnable(structured_output=SpecDraft, callbacks=[usage] if usage is not None else None)
     messages = [
         SystemMessage(content=system_prompt(brief, manifest)),
         HumanMessage(content=human_prompt(brief, errors)),

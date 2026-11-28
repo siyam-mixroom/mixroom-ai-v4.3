@@ -438,6 +438,17 @@ void main() {
     },
   );
 
+  test('a master estimate has no rendered preview', () {
+    final result = aiAgentQueryResult(
+      <String, dynamic>{'state_digest': 'test-project-digest'},
+      'analysis.master',
+      <String, dynamic>{'upload_preview': true},
+    ) as Map<String, dynamic>;
+    expect((result['analysis'] as Map)['source'], 'estimate');
+    expect(result, isNot(contains('preview_path')));
+    expect(result, isNot(contains('preview_upload_id')));
+  });
+
   test('a loudness check renders only its window', () {
     final snapshot = jsonEncode(<Map<String, dynamic>>[
       <String, dynamic>{

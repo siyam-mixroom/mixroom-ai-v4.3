@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 import httpx
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..config import get_settings
@@ -17,12 +18,13 @@ async def resolve_tier(db: AsyncSession, user_id: str, access_token: str) -> str
     settings = get_settings()
     now = datetime.now(UTC)
     user = await db.get(User, user_id)
-    if user and user.tier_cached_at and now - user.tier_cached_at < CACHE_TTL:
+    cached_at = user.tier_cached_at if user else None
+    if user is not None and cached_at is not None and now - cached_at.replace(tzinfo=cached_at.tzinfo or UTC) < CACHE_TTL:
         return user.entitlement_tier
-    tier = "producer" if not settings.entitlements_base_url else await _fetch_tier(settings.entitlements_base_url, access_token)
+    tier = ("producer" if settings.is_local else "free") if not settings.entitlements_base_url else await _fetch_tier(settings.entitlements_base_url, access_token)
     if user is None:
-        user = User(user_id=user_id, entitlement_tier=tier)
-        db.add(user)
+        await db.execute(insert(User).values(user_id=user_id, entitlement_tier=tier).on_conflict_do_nothing())
+        user = await db.get_one(User, user_id)
     user.entitlement_tier = tier
     user.tier_cached_at = now
     user.last_seen_at = now

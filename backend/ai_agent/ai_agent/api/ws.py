@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import WebSocket, WebSocketDisconnect
+from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 
 from ..auth import AuthError, Principal
@@ -21,10 +22,16 @@ from ..observability.logging import bind, get_logger, unbind
 from ..quota.entitlements import resolve_tier
 from ..quota.service import QuotaExceeded
 from ..storage import db as database
-from ..storage.models import CapabilityManifest, Device, Run, Session
+from ..storage.models import CapabilityManifest, Device, Run, Session, User
 from .deps import Runtime
 
 log = get_logger("ws")
+TERMINAL = {"cancelled", "done", "failed", "abandoned"}
+MAX_FRAME_BYTES = 1024 * 1024
+
+
+def _invalid_number(_value: str) -> None:
+    raise ValueError("Expected a finite JSON number.")
 
 
 def _err(code: str, message: str, *, run_id: str | None = None, retryable: bool = False) -> dict[str, Any]:
@@ -40,27 +47,36 @@ class WsSession:
         self.locale = "en"
         self.manifest_hash = ""
         self.token_expires_at = 0
-        self._forwarder: asyncio.Task | None = None
+        self.device_id: str | None = None
+        self.replay = False
+        self.active_run: str | None = None
+        self.cursor = "0-0"
+        self._terminal: dict[str, Any] | None = None
+        self._replay_pending = False
+        self._events_ready = False
         self._send_lock = asyncio.Lock()
 
     async def send(self, frame: dict[str, Any]) -> None:
         async with self._send_lock:
-            await self.ws.send_text(json.dumps(frame, separators=(",", ":")))
+            async with asyncio.timeout(10):
+                await self.ws.send_text(json.dumps(frame, separators=(",", ":")))
 
     # ---- handshake -------------------------------------------------------------
     async def handshake(self) -> bool:
         raw = await asyncio.wait_for(self.ws.receive_text(), timeout=15)
+        if len(raw.encode()) > MAX_FRAME_BYTES:
+            return False
         try:
-            hello = json.loads(raw)
-        except json.JSONDecodeError:
+            hello = json.loads(raw, parse_constant=_invalid_number)
+        except (ValueError, RecursionError):
             await self.send(_err("manifest_invalid", "hello is not JSON"))
             return False
-        if hello.get("type") != "hello":
+        if not isinstance(hello, dict) or hello.get("type") != "hello":
             await self.send(_err("manifest_invalid", "first frame must be hello"))
             return False
         errors = self.rt.contracts.validate_frame(hello)
         if errors:
-            await self.send(_err("manifest_invalid", f"hello invalid: {errors[0]}"))
+            await self.send(_err("manifest_invalid", "The hello frame does not match the protocol."))
             return False
         try:
             self.principal = await self.rt.verifier.verify(hello["access_token"])
@@ -75,6 +91,8 @@ class WsSession:
 
         self.project_id = hello["project_id"]
         self.locale = hello.get("locale", "en")
+        self.device_id = manifest.get("device_id")
+        self.replay = hello.get("replay") is True and bool(self.device_id)
         self.token_expires_at = self.principal.expires_at
         self.manifest_hash = self.rt.contracts.manifest_hash(manifest)
         bind(user_id=self.principal.user_id, session_id=self.session_id, project_id=self.project_id)
@@ -87,87 +105,152 @@ class WsSession:
             if manifest.get("device_id"):
                 await s.execute(insert(Device).values(device_id=manifest["device_id"], user_id=self.principal.user_id, platform=manifest["platform"],
                                                       app_version=manifest["app_version"], last_seen_at=datetime.now(UTC))
-                                .on_conflict_do_update(index_elements=["device_id"], set_={"last_seen_at": datetime.now(UTC), "app_version": manifest["app_version"]}))
+                                .on_conflict_do_update(index_elements=["device_id"], set_={"last_seen_at": datetime.now(UTC), "app_version": manifest["app_version"]},
+                                                       where=Device.user_id == self.principal.user_id))
             s.add(Session(session_id=self.session_id, user_id=self.principal.user_id, device_id=manifest.get("device_id"), project_id=self.project_id,
                           manifest_hash=self.manifest_hash, locale=self.locale, gateway_instance=self.rt.instance_id))
             quota = await self.rt.quota.status(s, self.principal.user_id)
 
-        await relay.set_session_meta(self.rt.redis, self.session_id, {
-            "user_id": self.principal.user_id, "project_id": self.project_id, "manifest_hash": self.manifest_hash,
-            "locale": self.locale, "tier": tier, "gateway": self.rt.instance_id,
-        })
         resumed = None
         if hello.get("resume"):
-            resumed = await self._resume(hello["resume"]["run_id"], hello["resume"].get("last_applied_command_id"))
+            resumed = await self._resume(hello["resume"]["run_id"], hello["resume"].get("cursor", "0-0"))
         await self.send({
             "type": "session.ready", "v": 1, "session_id": self.session_id, "user_id": self.principal.user_id,
             "limits": quota.compact(), "token_expires_at": datetime.fromtimestamp(self.token_expires_at, tz=UTC).isoformat(),
-            "resumed_run": resumed,
+            "resumed_run": resumed, "replay": self.replay,
         })
+        self._events_ready = True
         log.info("session.ready", platform=manifest["platform"], commands=len(manifest["commands"]), tier=tier)
+        if resumed and not self.replay:
+            await self._legacy_replay(resumed["run_id"])
         return True
 
+    def _matches(self, run: Run) -> bool:
+        return bool(
+            self.principal and run.user_id == self.principal.user_id and run.project_id == self.project_id
+            and (run.auth_session_id == self.principal.session_id if run.auth_session_id else run.session_id == self.session_id)
+            and run.device_id == self.device_id
+        )
+
     async def _owned_run(self, run_id: str) -> Run | None:
-        """Load a run only if it belongs to this session's user (never trust a client-supplied run_id)."""
         async with database.session() as s:
             run = await s.get(Run, run_id)
-            if run is None or self.principal is None or run.user_id != self.principal.user_id:
-                return None
-            return run
+            return run if run is not None and self._matches(run) else None
 
-    async def _resume(self, run_id: str, last_applied: str | None) -> dict[str, Any] | None:
-        run = await self._owned_run(run_id)
-        if run is None:
-            return None
+    async def _resume(self, run_id: str, cursor: str) -> dict[str, Any] | None:
         async with database.session() as s:
-            r = await s.get(Run, run_id)
-            if r:
-                r.session_id = self.session_id
-        await relay.set_run_session(self.rt.redis, run_id, self.session_id)
-        status = {"type": "run.status", "v": 1, "run_id": run_id, "mode": run.mode, "state": run.status, "phase": run.current_node, "progress": 0.0, "message": "resumed"}
-        for frame in await relay.pending_outbox(self.rt.redis, run_id):
-            await self.send(frame)  # re-deliver unacknowledged batches / questions
-        return status
+            run = await s.get(Run, run_id, with_for_update=True)
+            if run is None or not self._matches(run):
+                return None
+            original = await s.get(Session, run.session_id) if run.session_id else None
+            if original and original.manifest_hash != self.manifest_hash:
+                return None
+            run.session_id = self.session_id
+            await relay.set_run_session(self.rt.redis, run_id, self.session_id)
+        self._events_ready = False
+        self.cursor, self._terminal, self.active_run = cursor, run.terminal_frame, run_id
+        if run.status == "abandoned" and not self._terminal:
+            self._terminal = {"type": "run.status", "v": 1, "run_id": run_id, "mode": run.mode,
+                              "state": run.status, "progress": 1.0, "message": "The approval expired."}
+        self._replay_pending = self.replay and cursor != "0-0" and run.status not in TERMINAL
+        return {"type": "run.status", "v": 1, "run_id": run_id, "mode": run.mode, "state": run.status,
+                "phase": run.current_node, "progress": 0.0, "message": "resumed", "request_id": run.message_id or run_id}
 
-    # ---- main loop -------------------------------------------------------------
+    async def _legacy_replay(self, run_id: str) -> None:
+        if self._terminal:
+            terminal, self._terminal = self._terminal, None
+            await self.send(terminal)
+            return
+        for frame in await relay.pending_outbox(self.rt.redis, run_id):
+            if await relay.deliverable(self.rt.redis, run_id, frame):
+                await self.send(frame)
+
+    async def _receive(self) -> None:
+        while True:
+            raw = await self.ws.receive_text()
+            if len(raw.encode()) > MAX_FRAME_BYTES:
+                await self.ws.close(code=1009)
+                return
+            await self._on_frame(raw)
+
     async def run(self) -> None:
-        self._forwarder = asyncio.create_task(self._forward_outbound())
+        tasks = (asyncio.create_task(self._receive()), asyncio.create_task(self._forward_outbound()))
         try:
-            while True:
-                raw = await self.ws.receive_text()
-                await self._on_frame(raw)
-        except WebSocketDisconnect:
+            done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            for task in done:
+                task.result()
+        except (TimeoutError, WebSocketDisconnect):
             pass
         finally:
-            if self._forwarder:
-                self._forwarder.cancel()
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
             async with database.session() as s:
                 sess = await s.get(Session, self.session_id)
                 if sess:
                     sess.ended_at = datetime.now(UTC)
             unbind("user_id", "session_id", "project_id")
 
+    async def _flush_events(self) -> None:
+        run_id, cursor = self.active_run, self.cursor
+        if not self._events_ready or not run_id or await relay.get_run_session(self.rt.redis, run_id) != self.session_id:
+            return
+        if self._terminal:
+            terminal, self._terminal = self._terminal, None
+            self._events_ready = False
+            await self.send({**terminal, "project_id": self.project_id})
+            return
+        if self._replay_pending:
+            self._replay_pending = False
+            for frame in await relay.pending_outbox(self.rt.redis, run_id):
+                if self.active_run == run_id:
+                    await self._send_event(run_id, frame)
+        events = await relay.read_events(self.rt.redis, run_id, cursor)
+        for cursor, frame in events:
+            if self.active_run != run_id:
+                return
+            await self._send_event(run_id, frame, cursor)
+            if self.active_run == run_id:
+                self.cursor = cursor
+
+    async def _send_event(self, run_id: str, frame: dict[str, Any], cursor: str | None = None) -> None:
+        allowed, remaining = await relay.delivery_window(self.rt.redis, run_id, frame)
+        if not allowed or self.active_run != run_id:
+            return
+        delivery = {**frame, "project_id": self.project_id}
+        if cursor is not None:
+            delivery["cursor"] = cursor
+        if remaining is not None and frame["type"] == "command.exec_batch":
+            delivery["delivery_ttl_ms"] = remaining
+        await self.send(delivery)
+
     async def _forward_outbound(self) -> None:
-        pubsub = self.rt.redis.pubsub()
-        await pubsub.subscribe(relay.session_channel(self.session_id))
-        try:
-            recheck = self.rt_settings().ws_token_recheck_seconds
-            next_check = time.time() + recheck
+        async with self.rt.redis.pubsub() as pubsub:
+            await pubsub.subscribe(relay.session_channel(self.session_id))
+            recheck = max(1, self.rt_settings().ws_token_recheck_seconds)
+            next_check = time.monotonic() + recheck
             while True:
-                message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
-                if message and message.get("type") == "message":
-                    data = message["data"]
-                    async with self._send_lock:
-                        await self.ws.send_text(data.decode() if isinstance(data, bytes) else data)
-                if time.time() >= next_check:
-                    next_check = time.time() + recheck
-                    if time.time() >= self.token_expires_at:
-                        await self.send(_err("reauth_required", "access token expired; reconnect with a fresh token"))
-                        await self.ws.close(code=4401)
-                        return
-        finally:
-            await pubsub.unsubscribe(relay.session_channel(self.session_id))
-            await pubsub.aclose()
+                expired = time.time() >= self.token_expires_at
+                if not expired and self.principal and time.monotonic() >= next_check:
+                    expired = not await self.rt.verifier.store.session_is_valid(self.principal.user_id, self.principal.session_id)
+                    next_check = time.monotonic() + recheck
+                if expired:
+                    await self.send(_err("reauth_required", "Access token expired. Reconnect with a fresh token."))
+                    await self.ws.close(code=4401)
+                    return
+                if self.replay:
+                    await self._flush_events()
+                message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=0.15 if self.replay else 0.5)
+                if not message or message.get("type") != "message":
+                    continue
+                frame = json.loads(message["data"])
+                run_id = frame.get("run_id")
+                if not self._events_ready or not run_id or run_id != self.active_run or await relay.get_run_session(self.rt.redis, run_id) != self.session_id:
+                    continue
+                if self.replay and relay.replayable(frame):
+                    continue
+                if not relay.replayable(frame) or await relay.deliverable(self.rt.redis, run_id, frame):
+                    await self.send(frame)
 
     def rt_settings(self):
         from ..config import get_settings
@@ -175,118 +258,189 @@ class WsSession:
 
     async def _on_frame(self, raw: str) -> None:
         try:
-            frame = json.loads(raw)
-        except json.JSONDecodeError:
+            frame = json.loads(raw, parse_constant=_invalid_number)
+        except (ValueError, RecursionError):
             await self.send(_err("invalid_args", "frame is not JSON"))
             return
-        t = frame.get("type")
-        if t == "ping":
-            await self.send({"type": "pong", "v": 1, "t": frame.get("t", 0)})
+        if not isinstance(frame, dict):
+            await self.send(_err("invalid_args", "Frame must be an object."))
             return
+        t = frame.get("type")
         errors = self.rt.contracts.validate_frame(frame)
         if errors:
-            await self.send(_err("invalid_args", f"invalid {t} frame: {errors[0]}", run_id=frame.get("run_id")))
+            await self.send(_err("invalid_args", "The frame does not match the protocol.", run_id=frame.get("run_id")))
             return
         if time.time() >= self.token_expires_at:
-            await self.send(_err("token_expired", "access token expired", run_id=frame.get("run_id")))
+            await self.send(_err("reauth_required", "Access token expired."))
+            await self.ws.close(code=4401)
             return
-
-        if t == "user.message":
+        if t == "ping":
+            await self.send({"type": "pong", "v": 1, "t": frame.get("t", 0)})
+        elif t == "user.message":
             await self._on_user_message(frame)
-        elif t in ("command.result", "query.result", "job.status"):
-            if t == "command.result" and frame.get("state_digest"):
-                await relay.set_digest(self.rt.redis, self.session_id, frame["state_digest"])
-            if not await relay.publish_reply(self.rt.redis, frame):
+        elif t in ("command.result", "query.result", "job.status", "user.choice"):
+            run_id = frame.get("run_id") or self.active_run
+            if not run_id or (self.replay and (frame.get("project_id") != self.project_id or frame.get("run_id") != run_id)):
+                return
+            if run_id != self.active_run:
+                if t not in ("command.result", "query.result") or await self._owned_run(run_id) is None:
+                    return
+            stream = self.rt_settings().job_streams["agent"] if t == "user.choice" else None
+            try:
+                accepted = await relay.publish_reply(self.rt.redis, frame, session_id=self.session_id, expected_run_id=run_id, resume_stream=stream)
+            except relay.QueueFull:
+                await self.send(_err("busy", "The assistant queue is full. Retrying the approval.", run_id=run_id, retryable=True))
+                return
+            if not accepted:
                 log.warning("ws.reply_unroutable", frame_type=t)
-        elif t == "user.choice":
-            run = await self._owned_run(frame["run_id"])
-            if run is None:
-                await self.send(_err("run_not_found", "no such run", run_id=frame["run_id"]))
                 return
-            await relay.acknowledge(self.rt.redis, frame["run_id"], "question_id", frame["question_id"])
-            payload = {"question_id": frame["question_id"], "answer": frame["answer"]}
-            await self._enqueue("resume", frame["run_id"], payload)
+            if t == "command.result" and run_id == self.active_run and frame.get("state_digest"):
+                await relay.set_digest(self.rt.redis, self.session_id, frame["state_digest"])
+            if t == "user.choice":
+                await relay.acknowledge(self.rt.redis, run_id, "question_id", frame["question_id"])
         elif t == "run.cancel":
-            run = await self._owned_run(frame["run_id"])
-            if run is None:
-                await self.send(_err("run_not_found", "no such run", run_id=frame["run_id"]))
-                return
-            await relay.set_cancel(self.rt.redis, frame["run_id"])
-            async with database.session() as s:
-                r = await s.get(Run, frame["run_id"])
-                if r and r.status in ("queued", "running", "waiting_user"):
-                    r.status, r.finished_at = "cancelled", datetime.now(UTC)
-            await relay.release_turn(self.rt.redis, run.user_id, run.conversation_id, run.run_id)
+            await self._cancel(frame["run_id"])
         elif t == "run.resume":
-            if await self._owned_run(frame["run_id"]) is None:
-                await self.send(_err("run_not_found", "no such run", run_id=frame["run_id"]))
+            resumed = await self._resume(frame["run_id"], frame.get("cursor", "0-0"))
+            if resumed is None:
+                await self.send(_err("run_not_found", "No such run.", run_id=frame["run_id"]))
                 return
-            await relay.set_run_session(self.rt.redis, frame["run_id"], self.session_id)
-            for pending in await relay.pending_outbox(self.rt.redis, frame["run_id"]):
-                await self.send(pending)
+            await self.send(resumed)
+            self._events_ready = True
+            if not self.replay:
+                await self._legacy_replay(frame["run_id"])
         elif t == "project.changed":
             await relay.set_digest(self.rt.redis, self.session_id, frame["state_digest"])
         else:
             await self.send(_err("invalid_args", f"unexpected frame type {t}"))
 
+    async def _cancel(self, run_id: str) -> None:
+        async with database.session() as s:
+            run = await s.get(Run, run_id, with_for_update=True)
+            if run is None or not self._matches(run) or run.session_id != self.session_id:
+                return
+            if run.status in TERMINAL:
+                return
+            await relay.set_cancel(self.rt.redis, run_id)
+            frame = {"type": "run.status", "v": 1, "run_id": run_id, "mode": run.mode, "state": "cancelled",
+                     "progress": 1.0, "message": "Stopped. Check the project for any changes already applied."}
+            run.status, run.finished_at, run.terminal_frame = "cancelled", datetime.now(UTC), frame
+            await self.rt.quota.release(s, run.user_id, run.mode, run.run_id)
+        await relay.release_turn(self.rt.redis, run.user_id, relay.conversation_scope(run.project_id, run.conversation_id), run_id)
+        await relay.publish_to_client(self.rt.redis, self.session_id, frame, run_id=run_id)
+
     async def _on_user_message(self, frame: dict[str, Any]) -> None:
         assert self.principal is not None
-        if frame["mode"] != "auto":
-            await self.send(_err("invalid_args", "Send mode auto. The assistant decides what the message needs."))
-            return
-        mode = "agent"
+        user_id, message_id = self.principal.user_id, frame["message_id"]
         run_id = str(uuid.uuid4())
         conversation_id = frame.get("conversation_id") or str(uuid.uuid4())
-        if not await self._take_turn(conversation_id, run_id):
-            return
-        try:
-            async with database.session() as s:
-                await self.rt.quota.reserve(s, self.principal.user_id, mode, run_id, self.project_id)
-                budget = None
-                s.add(Run(run_id=run_id, user_id=self.principal.user_id, session_id=self.session_id, project_id=self.project_id,
-                          conversation_id=conversation_id, mode=mode, status="queued", user_text=frame["text"], budget_usd=budget))
-        except QuotaExceeded as e:
-            await relay.release_turn(self.rt.redis, self.principal.user_id, conversation_id, run_id)
-            await self.send(_err("quota_exceeded", f"limit reached: {e.blocked_by}"))
-            return
-        await relay.set_run_session(self.rt.redis, run_id, self.session_id)
+        scope = relay.conversation_scope(self.project_id, conversation_id)
         payload = {
-            "mode": mode, "text": frame["text"], "message_id": frame["message_id"], "conversation_id": conversation_id,
+            "mode": "agent", "text": frame["text"], "message_id": message_id, "conversation_id": conversation_id,
             "selection": frame.get("selection"), "attachments": frame.get("attachments", []), "locale": self.locale,
         }
-        await self._enqueue("user_message", run_id, payload, stream_mode=mode)
-        await self.send({"type": "run.status", "v": 1, "run_id": run_id, "mode": mode, "state": "queued", "phase": None, "progress": 0.0, "message": "queued"})
+        held = False
+        replaced: Run | None = None
+        previous_waiter: str | None = None
+        try:
+            async with database.session() as s:
+                await s.get(User, user_id, with_for_update=True)
+                existing = (await s.execute(select(Run).where(
+                    Run.user_id == user_id, Run.project_id == self.project_id, Run.message_id == message_id,
+                ))).scalar_one_or_none()
+                if existing is None:
+                    stream = self.rt_settings().job_streams["agent"]
+                    if await self.rt.redis.xlen(stream) >= relay.MAX_QUEUED_JOBS:
+                        await self.send(_err("busy", "The assistant queue is full. Try again shortly.", retryable=True))
+                        return
+                    held, replaced = await self._take_turn(s, conversation_id, scope, run_id)
+                    if not held:
+                        await self.send(_err("busy", "The assistant is still working on this chat.", retryable=True))
+                        return
+                    if replaced is not None:
+                        previous_waiter = replaced.run_id
+                        await self.rt.quota.release(s, replaced.user_id, replaced.mode, replaced.run_id)
+                    await self.rt.quota.reserve(s, user_id, "agent", run_id, self.project_id)
+                    s.add(Run(run_id=run_id, user_id=user_id, session_id=self.session_id, project_id=self.project_id,
+                              conversation_id=conversation_id, mode="agent", status="queued", user_text=frame["text"],
+                              message_id=message_id, request_payload=payload, device_id=self.device_id,
+                              auth_session_id=self.principal.session_id))
+        except QuotaExceeded as exc:
+            await self._release_uncommitted_turn(user_id, scope, run_id, previous_waiter)
+            await self.send(_err("quota_exceeded", f"Limit reached: {exc.blocked_by}"))
+            return
+        except Exception:
+            if held:
+                await self._release_uncommitted_turn(user_id, scope, run_id, previous_waiter)
+            raise
 
-    async def _take_turn(self, conversation_id: str, run_id: str) -> bool:
-        """One running turn per user and chat. A turn that only waits on a question gives way."""
+        if existing is not None:
+            prior = existing.request_payload or {}
+            keys = ["text", "selection", "attachments"] + (["conversation_id"] if frame.get("conversation_id") else [])
+            if not self._matches(existing) or any(prior.get(key) != payload[key] for key in keys):
+                await self.send(_err("invalid_args", "Message ID already belongs to a different request."))
+                return
+            status = await self._resume(existing.run_id, "0-0")
+            if status is None:
+                await self.send(_err("run_not_found", "No such run."))
+                return
+            await self.send(status)
+            self._events_ready = True
+            if existing.status == "queued":
+                await self._enqueue_turn(existing.run_id, prior)
+            if not self.replay:
+                await self._legacy_replay(existing.run_id)
+            return
+
+        if replaced is not None and replaced.terminal_frame is not None:
+            await relay.set_cancel(self.rt.redis, replaced.run_id)
+            await relay.publish_to_client(
+                self.rt.redis, replaced.session_id or self.session_id, replaced.terminal_frame, run_id=replaced.run_id,
+            )
+        await relay.set_run_session(self.rt.redis, run_id, self.session_id)
+        self._events_ready = False
+        self.cursor, self._terminal, self.active_run = "0-0", None, run_id
+        await self.send({"type": "run.status", "v": 1, "run_id": run_id, "mode": "agent", "state": "queued",
+                         "phase": None, "progress": 0.0, "message": "queued", "request_id": message_id})
+        self._events_ready = True
+        await self._enqueue_turn(run_id, payload)
+
+    async def _take_turn(self, s: Any, conversation_id: str, scope: str, run_id: str) -> tuple[bool, Run | None]:
         assert self.principal is not None
         user_id = self.principal.user_id
-        ttl = int(self.rt_settings().job_timeout_seconds) + 120
-        holder = await relay.claim_turn(self.rt.redis, user_id, conversation_id, run_id, ttl_seconds=ttl)
-        if holder is None:
-            return True
-        async with database.session() as s:
-            run = await s.get(Run, holder)
-            if run is not None and run.status in ("queued", "running"):
-                await self.send(_err("busy", "The assistant is still working on this chat.", run_id=holder, retryable=True))
-                return False
-            if run is not None and run.status == "waiting_user":
-                run.status, run.finished_at = "cancelled", datetime.now(UTC)
-                run.summary = "Replaced by a new message."
-                await self.rt.quota.release(s, run.user_id, run.mode, run.run_id)
-        if run is not None and run.status == "cancelled":
-            await relay.set_cancel(self.rt.redis, holder)
-        await relay.take_turn(self.rt.redis, user_id, conversation_id, run_id, ttl_seconds=ttl)
-        return True
-
-    async def _enqueue(self, kind: str, run_id: str, payload: dict[str, Any], *, stream_mode: str | None = None) -> None:
+        # The already-locked user row serializes admission. The durable run
+        # state still protects the conversation if Redis has lost its lock.
+        active = (await s.scalars(select(Run).where(
+            Run.user_id == user_id, Run.project_id == self.project_id, Run.conversation_id == conversation_id,
+            Run.status.in_(("queued", "running", "waiting_user")),
+        ).order_by(Run.created_at.desc(), Run.run_id).with_for_update())).all()
+        if any(run.status in ("queued", "running") for run in active):
+            return False, None
+        waiting = active[0] if active else None
         settings = self.rt_settings()
-        if stream_mode is None:
-            async with database.session() as s:
-                run = await s.get(Run, run_id)
-                stream_mode = run.mode if run and run.mode in settings.job_streams else "agent"
-        stream = settings.job_streams[stream_mode]
-        await relay.enqueue_job(self.rt.redis, stream, {"kind": kind, "run_id": run_id, "session_id": self.session_id, "payload": payload})
+        ttl = int(max(settings.agent_production_timeout_seconds, settings.job_timeout_seconds)) + 120
+        holder = await relay.claim_turn(self.rt.redis, user_id, scope, run_id, ttl_seconds=ttl)
+        if holder is not None and not await relay.take_turn(self.rt.redis, user_id, scope, run_id, holder=holder, ttl_seconds=ttl):
+            return False, None
+        if waiting is not None:
+            waiting.status, waiting.finished_at = "cancelled", datetime.now(UTC)
+            waiting.summary = "Replaced by a new message."
+            waiting.terminal_frame = {
+                "type": "run.status", "v": 1, "run_id": waiting.run_id, "mode": waiting.mode,
+                "state": "cancelled", "progress": 1.0, "message": waiting.summary,
+            }
+        return True, waiting
+
+    async def _release_uncommitted_turn(self, user_id: str, scope: str, run_id: str, previous_waiter: str | None) -> None:
+        if previous_waiter is None:
+            await relay.release_turn(self.rt.redis, user_id, scope, run_id)
+        else:
+            await relay.take_turn(
+                self.rt.redis, user_id, scope, previous_waiter, holder=run_id, ttl_seconds=relay.OUTBOX_TTL_SECONDS,
+            )
+
+    async def _enqueue_turn(self, run_id: str, payload: dict[str, Any]) -> None:
+        await relay.enqueue_turn(self.rt.redis, self.rt_settings().job_streams["agent"], run_id, self.session_id, payload)
 
 
 async def websocket_endpoint(ws: WebSocket) -> None:

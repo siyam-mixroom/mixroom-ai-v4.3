@@ -1,7 +1,7 @@
 """Worker-side bridge: the DAW as awaitable Python calls (PLAN.md §3.2).
 
     bridge = DawBridge(redis, session_id, run_id, contracts)
-    async with bridge:                      # starts the reply listener
+    async with bridge:
         res = await bridge.batch([Command("project.set_tempo", {"bpm": 120})], label="AI: tempo")
         snap = await bridge.query("project.snapshot", {"profile": "essential"})
 
@@ -72,68 +72,37 @@ class BatchResult:
 class DawBridge:
     def __init__(self, redis: Redis, session_id: str, run_id: str, contracts: Contracts, *,
                  command_timeout: float = 30.0, query_timeout: float = 20.0, job_timeout: float = 600.0,
-                 on_step: Any = None):
+                 on_step: Any = None, lease: str | None = None, manifest: dict[str, Any] | None = None):
         self.redis, self.session_id, self.run_id, self.contracts = redis, session_id, run_id, contracts
         self.command_timeout, self.query_timeout, self.job_timeout = command_timeout, query_timeout, job_timeout
         self.on_step = on_step  # async callable(kind, payload, result, ok, duration_ms) for the audit trail
-        self._pending: dict[str, asyncio.Future] = {}
-        self._pubsub = None
-        self._listener: asyncio.Task | None = None
+        self.lease = lease
+        self.manifest = manifest
         self.last_state_digest: str | None = None
 
-    # ---- lifecycle --------------------------------------------------------------
     async def __aenter__(self) -> DawBridge:
-        self._pubsub = self.redis.pubsub()
-        await self._pubsub.subscribe(relay.reply_channel(self.run_id))
-        self._listener = asyncio.create_task(self._listen(), name=f"bridge-listen-{self.run_id[:8]}")
         return self
 
     async def __aexit__(self, *exc) -> None:
-        if self._listener:
-            self._listener.cancel()
-        if self._pubsub:
-            await self._pubsub.unsubscribe(relay.reply_channel(self.run_id))
-            await self._pubsub.aclose()
-        for fut in self._pending.values():
-            if not fut.done():
-                fut.set_exception(BridgeError("internal", "bridge closed"))
+        pass
 
-    async def _listen(self) -> None:
-        assert self._pubsub is not None
+    async def _await(self, key: str, timeout_s: float, *, mutation: bool = False) -> dict[str, Any]:
         try:
-            async for message in self._pubsub.listen():
-                if message.get("type") != "message":
-                    continue
-                try:
-                    frame = json.loads(message["data"])
-                except (TypeError, json.JSONDecodeError):
-                    continue
-                if frame.get("type") == "job.status":
-                    continue  # progress only; the final receipt arrives as command.result
-                key = frame.get("batch_id") or frame.get("query_id")
-                fut = self._pending.get(key) if key else None
-                if fut and not fut.done():
-                    fut.set_result(frame)
-        except asyncio.CancelledError:
-            raise
-        except Exception as e:  # pragma: no cover - surfaces as timeouts otherwise
-            log.exception("bridge.listener_failed", error=str(e))
-            for fut in self._pending.values():
-                if not fut.done():
-                    fut.set_exception(BridgeError("internal", f"reply listener failed: {e}", retryable=True))
-
-    def _register(self, key: str) -> asyncio.Future:
-        fut: asyncio.Future = asyncio.get_running_loop().create_future()
-        self._pending[key] = fut
-        return fut
-
-    async def _await(self, key: str, fut: asyncio.Future, timeout_s: float) -> dict[str, Any]:
-        try:
-            return await asyncio.wait_for(fut, timeout=timeout_s)
-        except TimeoutError as e:
-            raise BridgeError("internal", f"client did not answer within {timeout_s:.0f}s", retryable=True) from e
-        finally:
-            self._pending.pop(key, None)
+            async with asyncio.timeout(timeout_s):
+                while True:
+                    if reply := await relay.operation_result(self.redis, self.run_id, key):
+                        return reply
+                    if await relay.is_cancelled(self.redis, self.run_id):
+                        raise BridgeError("cancelled", "Run cancelled.")
+                    await relay.wait_for_receipt(self.redis, self.run_id, key)
+        except TimeoutError as exc:
+            if mutation:
+                raise BridgeError(
+                    "unknown_outcome",
+                    "The DAW did not confirm this edit. It may have applied. Check the project before retrying.",
+                    details={"batch_id": key},
+                ) from exc
+            raise BridgeError("query_failed", f"The DAW did not answer within {timeout_s:g}s.", retryable=True) from exc
 
     async def _record(self, kind: str, payload: dict, result: dict | None, ok: bool, started: float) -> None:
         if self.on_step:
@@ -144,6 +113,11 @@ class DawBridge:
         for c in commands:
             if c.name not in self.contracts.commands:
                 raise BridgeError("unknown_command", f"unknown command {c.name}")
+            if self.manifest is not None:
+                if c.name not in (self.manifest.get("commands") or []):
+                    raise BridgeError("unknown_command", f"The connected DAW does not support {c.name}.")
+                if self.contracts.commands[c.name].mutating and not (self.manifest.get("access") or {}).get("can_mutate", True):
+                    raise BridgeError("forbidden_viewer", "The active project is view-only.")
             errors = self.contracts.validate_args(c.name, c.args)
             if errors:
                 raise BridgeError("invalid_args", f"{c.name}: {errors[0]}", details={"command": c.name, "errors": errors})
@@ -170,12 +144,11 @@ class DawBridge:
             "requires_confirmation": self.requires_confirmation(commands) and not already_confirmed,
         }
         started = time.monotonic()
-        fut = self._register(batch_id)
-        await relay.publish_to_client(self.redis, self.session_id, frame, run_id=self.run_id, track=True)
-        try:
-            reply = await self._await(batch_id, fut, timeout_s or (self.job_timeout if has_job else self.command_timeout))
-        finally:
-            await relay.acknowledge(self.redis, self.run_id, "batch_id", batch_id)
+        timeout = timeout_s or (self.job_timeout if has_job else self.command_timeout)
+        if not await relay.publish_to_client(self.redis, self.session_id, frame, run_id=self.run_id, track=True, delivery_seconds=timeout, lease=self.lease):
+            raise BridgeError("operation_conflict", "The edit was cancelled or its operation ID already has different content.")
+        reply = await self._await(batch_id, timeout, mutation=True)
+        await relay.acknowledge(self.redis, self.run_id, "batch_id", batch_id)
         result = BatchResult(
             batch_id=batch_id, ok=bool(reply.get("ok")), receipts=reply.get("receipts", []), state_digest=reply.get("state_digest", ""),
             failed_command_id=reply.get("failed_command_id"), rolled_back=bool(reply.get("rolled_back")),
@@ -194,15 +167,19 @@ class DawBridge:
         args = args or {}
         if name not in self.contracts.queries:
             raise BridgeError("query_failed", f"unknown query {name}")
+        if self.manifest is not None and name not in (self.manifest.get("queries") or []):
+            raise BridgeError("query_failed", f"The connected DAW does not support {name}.")
         errors = self.contracts.validate_query_args(name, args)
         if errors:
             raise BridgeError("invalid_args", f"{name}: {errors[0]}")
         query_id = str(uuid.uuid4())
         frame = {"type": "query.exec", "v": 1, "query_id": query_id, "run_id": self.run_id, "name": name, "args": args}
         started = time.monotonic()
-        fut = self._register(query_id)
-        await relay.publish_to_client(self.redis, self.session_id, frame, run_id=self.run_id)
-        reply = await self._await(query_id, fut, timeout_s or (self.job_timeout if name in RENDERED_QUERIES else self.query_timeout))
+        timeout = timeout_s or (self.job_timeout if name in RENDERED_QUERIES else self.query_timeout)
+        if not await relay.publish_to_client(self.redis, self.session_id, frame, run_id=self.run_id, track=True, delivery_seconds=timeout, lease=self.lease):
+            raise BridgeError("cancelled", "Run cancelled.")
+        reply = await self._await(query_id, timeout)
+        await relay.acknowledge(self.redis, self.run_id, "query_id", query_id)
         ok = bool(reply.get("ok"))
         await self._record("query", {"name": name, "args": args}, {"ok": ok, "bytes": len(json.dumps(reply.get("result", {})))}, ok, started)
         if not ok:
@@ -217,10 +194,12 @@ class DawBridge:
         return await self.query("project.snapshot", {"profile": profile})
 
     # ---- status to the client -------------------------------------------------
-    async def status(self, state: str, *, mode: str, phase: str | None = None, progress: float = 0.0, message: str = "", cost_usd: float = 0.0) -> None:
+    async def status(self, state: str, *, mode: str, phase: str | None = None, progress: float = 0.0, message: str = "",
+                     cost_usd: float = 0.0, task_plan: dict[str, Any] | None = None) -> None:
         await relay.publish_to_client(self.redis, self.session_id, run_id=self.run_id, frame={
             "type": "run.status", "v": 1, "run_id": self.run_id, "mode": mode, "state": state,
             "phase": phase, "progress": max(0.0, min(1.0, progress)), "message": message, "cost_usd": cost_usd,
+            **({"task_plan": task_plan} if task_plan else {}),
         })
 
     async def delta(self, message_id: str, text: str) -> None:
@@ -242,7 +221,7 @@ class DawBridge:
                  "options": options, "allow_free_text": allow_free_text}
         if plan is not None:
             frame["plan"] = plan
-        await relay.publish_to_client(self.redis, self.session_id, frame, run_id=self.run_id, track=True)
+        await relay.publish_to_client(self.redis, self.session_id, frame, run_id=self.run_id, track=True, lease=self.lease)
 
     async def error(self, code: str, message: str, *, retryable: bool = False) -> None:
         await relay.publish_to_client(self.redis, self.session_id, run_id=self.run_id, frame={"type": "error", "v": 1, "run_id": self.run_id, "error": {"code": code, "message": message, "retryable": retryable}})

@@ -19,12 +19,15 @@ from ...docs.search import DocStore
 from ...tools.langchain_tools import make_tools
 from ...tools.specs import ToolSpec, build_tool_specs
 from .check import can_mutate
+from .planning import PlanUpdate
 from .readers import conversation_tools
 
 COMPOSE = "compose"
 PRODUCE = "produce"
 ASK = "ask_user"
 DECIDE = "produce_decide"
+PLAN_READ = "plan_read"
+PLAN_UPDATE = "plan_update"
 
 _COMPOSE_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -198,6 +201,12 @@ def agent_tools(manifest: dict[str, Any], contracts: Contracts, bridge: DawBridg
         if mutable or not contracts.commands[spec.target].mutating
     ]
     tools = list(readers) + make_tools(specs, bridge)
+    tools.extend([
+        StructuredTool(name=PLAN_READ, description="Read the current task plan and its revision.",
+                       args_schema={"type": "object", "properties": {}, "additionalProperties": False}, coroutine=_not_called, func=None),
+        StructuredTool(name=PLAN_UPDATE, description="Create or revise a multi-step task plan. Use revision 0 for a new plan. Include acceptance criteria, dependencies and evidence for completed or blocked steps.",
+                       args_schema=PlanUpdate, coroutine=_not_called, func=None),
+    ])
     available = set(manifest.get("commands") or [])
     if mutable and "midi.create_clip" in available:
         tools.append(StructuredTool(

@@ -40,7 +40,7 @@
     {
       "name": "analysis.master",
       "description": "How the whole mix sounds: renders the master offline (8 bars, or the beat range you give) and measures it with the same fields as query_analysis_clip. Takes a few seconds. Use it to judge overall loudness, peaks and brightness before and after mix or master changes. Check source: export means measured, estimate means the render failed and the numbers are guessed.",
-      "when_estimated": "On this app version the result may be an estimate from row faders when the render fails; check source.",
+      "when_estimated": "If the render fails, the app reports a row-fader estimate without a preview. Use source: export for mastering decisions and verified review.",
       "params": {
         "type": "object",
         "properties": {

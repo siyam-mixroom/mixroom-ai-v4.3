@@ -1,0 +1,549 @@
+path	classification	review_depth
+.github/workflows/ai-agent-backend.yml	ACTIVE	source or integration traced
+CLAUDE.md	See CODEBASE_AUDIT.md	source or integration traced
+README.md	See CODEBASE_AUDIT.md	source or integration traced
+admin_site/DEPLOY_ADMIN_MIXROOM_AI.md	UNCERTAIN	inventoried pending per-file review
+admin_site/EDUCATION_EMPLOYEE_GUIDE.md	UNCERTAIN	inventoried pending per-file review
+admin_site/README.md	UNCERTAIN	inventoried pending per-file review
+admin_site/access-duration.mjs	UNCERTAIN	inventoried pending per-file review
+admin_site/app.js	See CODEBASE_AUDIT.md	source or integration traced
+admin_site/config.js	UNCERTAIN	inventoried pending per-file review
+admin_site/education-invites.mjs	UNCERTAIN	inventoried pending per-file review
+admin_site/index.html	ACTIVE	AI administration path or integration traced
+admin_site/infrastructure/aws_static_site.template.yaml	UNCERTAIN	inventoried pending per-file review
+admin_site/scripts/deploy_prod_mixroom_admin_site.sh	UNCERTAIN	inventoried pending per-file review
+admin_site/scripts/deploy_site.sh	ACTIVE	AI administration path or integration traced
+admin_site/styles.css	UNCERTAIN	inventoried pending per-file review
+admin_site/tests/access-duration.test.mjs	UNCERTAIN	inventoried pending per-file review
+admin_site/tests/education-invites.test.mjs	UNCERTAIN	inventoried pending per-file review
+admin_site/tests/feedback-pagination.test.mjs	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/.dockerignore	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/.env.example	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/.gitignore	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/Dockerfile	ACTIVE	source or integration traced
+backend/ai_agent/Makefile	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/PLAN.md	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/README.md	See CODEBASE_AUDIT.md	source or integration traced
+backend/ai_agent/VALIDATION.md	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/__init__.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/admin_api.py	ACTIVE	source and runtime registration traced
+backend/ai_agent/ai_agent/api/__init__.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/api/app.py	ACTIVE	source or integration traced
+backend/ai_agent/ai_agent/api/deps.py	ACTIVE	source or integration traced
+backend/ai_agent/ai_agent/api/routes.py	ACTIVE	source and runtime registration traced
+backend/ai_agent/ai_agent/api/ws.py	ACTIVE	source or integration traced
+backend/ai_agent/ai_agent/auth.py	ACTIVE	source or integration traced
+backend/ai_agent/ai_agent/bridge/__init__.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/bridge/daw_bridge.py	ACTIVE	source or integration traced
+backend/ai_agent/ai_agent/bridge/relay.py	ACTIVE	source or integration traced
+backend/ai_agent/ai_agent/composer/__init__.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/composer/__main__.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/composer/brief.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/composer/graph.py	SHARED	source or integration traced
+backend/ai_agent/ai_agent/composer/ingest_patterns.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/composer/library.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/composer/midi_import.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/composer/patterns.py	SHARED	source or integration traced
+backend/ai_agent/ai_agent/composer/prompt.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/composer/render.py	SHARED	source or integration traced
+backend/ai_agent/ai_agent/composer/theory.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/composer/validate.py	SHARED	source or integration traced
+backend/ai_agent/ai_agent/config.py	ACTIVE	source or integration traced
+backend/ai_agent/ai_agent/context/__init__.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/context/builder.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/contracts.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/docs/__init__.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/docs/__main__.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/docs/catalog.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/docs/chunk.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/docs/embed.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/docs/ingest.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/docs/search.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/docs/store.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/evals/__init__.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/evals/agent/__init__.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/evals/agent/__main__.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/evals/agent/cases.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/evals/agent/harness.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/evals/agent/score.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/evals/composer/__init__.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/evals/composer/listening.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/evals/conversation/__init__.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/evals/conversation/__main__.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/evals/conversation/cases.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/evals/conversation/score.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/graphs/__init__.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/graphs/agent/__init__.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/graphs/agent/batch.py	See CODEBASE_AUDIT.md	source or integration traced
+backend/ai_agent/ai_agent/graphs/agent/check.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/graphs/agent/confirm.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/graphs/agent/graph.py	ACTIVE	source or integration traced
+backend/ai_agent/ai_agent/graphs/agent/notes_check.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/graphs/agent/prompt.py	ACTIVE	source or integration traced
+backend/ai_agent/ai_agent/graphs/agent/readers.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/graphs/agent/receipts.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/graphs/agent/snapshot.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/graphs/agent/tools.py	ACTIVE	source or integration traced
+backend/ai_agent/ai_agent/graphs/common.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/graphs/dispatch.py	SHARED	source or integration traced
+backend/ai_agent/ai_agent/graphs/goal/__init__.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/graphs/goal/graph.py	ACTIVE	source or integration traced
+backend/ai_agent/ai_agent/graphs/goal/mix.py	ACTIVE	source or integration traced
+backend/ai_agent/ai_agent/graphs/goal/plan.py	ACTIVE	source or integration traced
+backend/ai_agent/ai_agent/graphs/goal/prompt.py	ACTIVE	source or integration traced
+backend/ai_agent/ai_agent/graphs/goal/sweeper.py	ACTIVE	source or integration traced
+backend/ai_agent/ai_agent/knowledge/__init__.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/knowledge/__main__.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/knowledge/examples.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/knowledge/genres.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/knowledge/ingest.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/knowledge/preferences.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/llm/__init__.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/llm/checkpointer.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/llm/models.yaml	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/llm/registry.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/llm/smoke.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/llm/usage.py	ACTIVE	source or integration traced
+backend/ai_agent/ai_agent/mix/__init__.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/mix/resolve.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/observability/__init__.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/observability/logging.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/observability/tracing.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/quota/__init__.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/quota/entitlements.py	ACTIVE	source or integration traced
+backend/ai_agent/ai_agent/quota/limits.yaml	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/quota/service.py	ACTIVE	source or integration traced
+backend/ai_agent/ai_agent/retention.py	ACTIVE	source and runtime registration traced
+backend/ai_agent/ai_agent/skills/__init__.py	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/ai_agent/skills/agent/help.md	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/ai_agent/skills/agent/mixing.md	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/ai_agent/skills/agent/parts.md	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/ai_agent/skills/agent/platforms.md	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/ai_agent/skills/agent/project.md	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/ai_agent/skills/composer/arp.md	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/ai_agent/skills/composer/bass.md	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/ai_agent/skills/composer/chords.md	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/ai_agent/skills/composer/drums.md	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/ai_agent/skills/composer/hip_hop.md	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/ai_agent/skills/composer/house.md	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/ai_agent/skills/composer/lead.md	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/ai_agent/skills/composer/lofi.md	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/ai_agent/skills/composer/melody.md	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/ai_agent/skills/composer/overview.md	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/ai_agent/skills/composer/pad.md	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/ai_agent/skills/composer/pop.md	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/ai_agent/skills/composer/rnb.md	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/ai_agent/skills/composer/rock.md	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/ai_agent/skills/goal/arrangement/hip_hop.md	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/ai_agent/skills/goal/arrangement/house.md	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/ai_agent/skills/goal/arrangement/lofi.md	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/ai_agent/skills/goal/arrangement/pop.md	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/ai_agent/skills/goal/arrangement/rnb.md	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/ai_agent/skills/goal/arrangement/rock.md	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/ai_agent/skills/goal/feasibility.md	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/ai_agent/skills/goal/improve_existing.md	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/ai_agent/skills/goal/master_procedure.md	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/ai_agent/skills/goal/mix_procedure.md	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/ai_agent/skills/goal/reference_track.md	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/ai_agent/skills/loader.py	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/ai_agent/skills/shared/daw_identity.md	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/ai_agent/skills/shared/grounding_rules.md	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/ai_agent/skills/shared/language.md	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/ai_agent/skills/shared/safety.md	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/ai_agent/skills/shared/v3_rules.md	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/ai_agent/storage/__init__.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/storage/db.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/storage/models.py	ACTIVE	source or integration traced
+backend/ai_agent/ai_agent/tools/__init__.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/tools/langchain_tools.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/tools/results.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/tools/specs.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/workers/__init__.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/ai_agent/workers/runner.py	ACTIVE	source or integration traced
+backend/ai_agent/ai_agent/workers/worker.py	ACTIVE	source or integration traced
+backend/ai_agent/alembic.ini	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/alembic/env.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/alembic/script.py.mako	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/alembic/versions/0001_initial.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/alembic/versions/0002_docs.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/alembic/versions/0003_knowledge.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/alembic/versions/0004_patterns.py	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/contracts/README.md	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/contracts/capability_manifest.schema.json	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/contracts/command_catalog.json	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/contracts/command_descriptions.json	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/contracts/composition.schema.json	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/contracts/new_commands.json	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/contracts/queries.json	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/contracts/song_plan.schema.json	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/contracts/ws_frames.schema.json	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/docker-compose.yml	ACTIVE	source or integration traced
+backend/ai_agent/docker/entrypoint.sh	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/docker/postgres-init.sql	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/fake_daw/__init__.py	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/fake_daw/__main__.py	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/fake_daw/catalog.py	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/fake_daw/client.py	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/fake_daw/engine.py	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/fake_daw/handlers.py	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/fake_daw/model.py	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/knowledge_base/README.md	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/knowledge_base/catalog.yaml	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/knowledge_base/daw/ai-assistant.md	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/knowledge_base/daw/export.md	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/knowledge_base/daw/getting-started.md	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/knowledge_base/daw/midi-and-instruments.md	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/knowledge_base/daw/mixer-effects-and-automation.md	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/knowledge_base/daw/projects-and-sharing.md	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/knowledge_base/daw/recording-and-audio.md	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/knowledge_base/daw/timeline-and-clips.md	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/knowledge_base/help/troubleshooting.md	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/knowledge_base/music/arrangement-and-songwriting.md	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/knowledge_base/music/mixing-and-mastering.md	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/knowledge_base/music/music-fundamentals.md	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/pyproject.toml	UNCERTAIN	inventoried pending per-file review
+backend/ai_agent/tests/__init__.py	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/tests/test_agent_evals.py	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/tests/test_agent_graph.py	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/tests/test_agent_snapshot.py	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/tests/test_auth.py	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/tests/test_bridge_roundtrip.py	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/tests/test_composer.py	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/tests/test_contracts_and_tools.py	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/tests/test_conversation_docs.py	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/tests/test_docs_embeddings.py	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/tests/test_docs_postgres.py	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/tests/test_fake_daw.py	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/tests/test_goal_graph.py	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/tests/test_goal_mix.py	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/tests/test_goal_plan.py	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/tests/test_hardening.py	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/tests/test_notes_check.py	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/tests/test_patterns.py	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/tests/test_provider_smoke.py	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/tests/test_quick_action_validate.py	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/tests/test_quota.py	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/tests/test_registry.py	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/tests/test_results.py	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/tests/test_skills.py	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/tests/test_stream_text.py	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/tests/test_tool_cards.py	ACTIVE or SHARED	validated package or test boundary
+backend/ai_agent/tools/check_contracts.py	ACTIVE	source or integration traced
+backend/ai_agent/tools/extract_v3_catalog.py	ACTIVE	source or integration traced
+backend/ai_agent/uv.lock	UNCERTAIN	inventoried pending per-file review
+backend/app_api/openapi.yaml	See CODEBASE_AUDIT.md	source or integration traced
+backend/app_api/scripts/producer_training_live_smoke.py	UNCERTAIN	inventoried pending per-file review
+backend/app_api/src/common/__pycache__/admin_ai_prompt_limits_repository.cpython-312.pyc	UNCERTAIN	inventoried pending per-file review
+backend/app_api/src/common/__pycache__/producer_capture_whitelist_repository.cpython-312.pyc	UNCERTAIN	inventoried pending per-file review
+backend/app_api/src/common/admin_ai_prompt_limits_repository.py	ACTIVE	AI administration path or integration traced
+backend/app_api/src/common/admin_ai_runtime_repository.py	ACTIVE	AI administration path or integration traced
+backend/app_api/src/common/app_auth_tokens.py	See CODEBASE_AUDIT.md	source or integration traced
+backend/app_api/src/common/producer_capture_whitelist_repository.py	ACTIVE	AI administration path or integration traced
+backend/app_api/src/common/producer_training_repository.py	UNCERTAIN	inventoried pending per-file review
+backend/app_api/src/common/producer_training_stream.py	UNCERTAIN	inventoried pending per-file review
+backend/app_api/src/handlers/__pycache__/api_admin_ai_prompt_limits.cpython-312.pyc	UNCERTAIN	inventoried pending per-file review
+backend/app_api/src/handlers/__pycache__/api_admin_producer_capture_whitelist.cpython-312.pyc	UNCERTAIN	inventoried pending per-file review
+backend/app_api/src/handlers/api_admin_ai_prompt_limits.py	ACTIVE	AI administration path or integration traced
+backend/app_api/src/handlers/api_admin_ai_runtime.py	ACTIVE	AI administration path or integration traced
+backend/app_api/src/handlers/api_admin_producer_capture_whitelist.py	ACTIVE	AI administration path or integration traced
+backend/app_api/src/handlers/api_producer_training.py	UNCERTAIN	inventoried pending per-file review
+backend/app_api/template.yaml	ACTIVE	AI administration path or integration traced
+backend/app_api/tests/__pycache__/test_admin_ai_prompt_limits.cpython-312.pyc	UNCERTAIN	inventoried pending per-file review
+backend/app_api/tests/__pycache__/test_admin_producer_capture_whitelist.cpython-312.pyc	UNCERTAIN	inventoried pending per-file review
+backend/app_api/tests/test_admin_ai_prompt_limits.py	UNCERTAIN	inventoried pending per-file review
+backend/app_api/tests/test_admin_producer_capture_whitelist.py	UNCERTAIN	inventoried pending per-file review
+backend/app_api/tests/test_api_producer_training.py	UNCERTAIN	inventoried pending per-file review
+backend/app_api/tests/test_producer_training_multipart.py	UNCERTAIN	inventoried pending per-file review
+backend/app_api/tests/test_producer_training_repository.py	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/README.md	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/requirements.txt	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/samconfig.toml	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/src/common/__init__.py	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/src/common/ai_execution_guidance.py	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/src/common/ai_limits.py	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/src/common/ai_runtime_config.py	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/src/common/ai_runtime_defaults.py	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/src/common/ai_trace.py	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/src/common/analytics.py	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/src/common/auth.py	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/src/common/comment_assistance.py	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/src/common/config.py	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/src/common/llm_contract.py	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/src/common/llm_provider.py	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/src/common/llm_settings.py	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/src/common/logging_utils.py	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/src/common/midi_boundary.py	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/src/common/mix_magnitude_contract.py	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/src/common/mix_plugin_contract.py	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/src/common/mix_resolve.py	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/src/common/mix_selection_contract.py	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/src/common/monitoring.py	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/src/common/plugin_identity.py	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/src/common/request_replay.py	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/src/common/secrets.py	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/src/common/usage_repository.py	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/src/common/v3_contract_assets/v3_contract_metadata.json	COMPATIBILITY	direct or contract boundary review
+backend/llm_proxy/src/common/v3_contract_assets/v3_instructions.txt	COMPATIBILITY	direct or contract boundary review
+backend/llm_proxy/src/common/v3_contract_assets/v3_instructions_resource_refs.txt	COMPATIBILITY	direct or contract boundary review
+backend/llm_proxy/src/common/v3_contract_assets/v3_reply_validator_instructions.txt	COMPATIBILITY	direct or contract boundary review
+backend/llm_proxy/src/common/v3_contract_assets/v3_reply_validator_tool.json	COMPATIBILITY	direct or contract boundary review
+backend/llm_proxy/src/common/v3_contract_assets/v3_submit_plan_tool.json	COMPATIBILITY	direct or contract boundary review
+backend/llm_proxy/src/common/v3_contract_assets/v3_submit_plan_tool_resource_refs.json	COMPATIBILITY	direct or contract boundary review
+backend/llm_proxy/src/common/v3_contract_assets_v1/v3_contract_metadata.json	COMPATIBILITY	direct or contract boundary review
+backend/llm_proxy/src/common/v3_contract_assets_v1/v3_instructions.txt	COMPATIBILITY	direct or contract boundary review
+backend/llm_proxy/src/common/v3_contract_assets_v1/v3_instructions_resource_refs.txt	COMPATIBILITY	direct or contract boundary review
+backend/llm_proxy/src/common/v3_contract_assets_v1/v3_submit_plan_tool.json	COMPATIBILITY	direct or contract boundary review
+backend/llm_proxy/src/common/v3_contract_assets_v1/v3_submit_plan_tool_resource_refs.json	COMPATIBILITY	direct or contract boundary review
+backend/llm_proxy/src/common/v3_pitch_repair.py	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/src/common/v3_reply_validator.py	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/src/common/v3_server_contract.py	COMPATIBILITY	direct or contract boundary review
+backend/llm_proxy/src/common/v3_server_contract_v1.py	COMPATIBILITY	direct or contract boundary review
+backend/llm_proxy/src/common/video_llm_contract.py	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/src/config/ai_limits.ts	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/src/handlers/__init__.py	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/src/handlers/api_comment_assistance.py	ACTIVE	source or integration traced
+backend/llm_proxy/src/handlers/api_mix_resolve.py	ACTIVE	source or integration traced
+backend/llm_proxy/src/handlers/api_responses.py	COMPATIBILITY	direct or contract boundary review
+backend/llm_proxy/src/handlers/api_responses_v3_rest.py	COMPATIBILITY	direct or contract boundary review
+backend/llm_proxy/src/requirements.txt	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/template.yaml	ACTIVE	source or integration traced
+backend/llm_proxy/tests/fixtures/generated_midi_budget_v1.json	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/tests/fixtures/midi_boundary_v1.json	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/tests/fixtures/plan_command_budget_v1.json	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/tests/fixtures/row_rebuild_observed_v2.json	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/tests/fixtures/row_rebuild_v1.json	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/tests/fixtures/v3_context_v1_released_client.json	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/tests/fixtures/v3_private_context_message_escape.json	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/tests/test_ai_limits.py	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/tests/test_ai_runtime_config.py	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/tests/test_ai_trace.py	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/tests/test_api_mix_resolve.py	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/tests/test_api_responses.py	COMPATIBILITY	direct or contract boundary review
+backend/llm_proxy/tests/test_api_responses_v3_rest.py	COMPATIBILITY	direct or contract boundary review
+backend/llm_proxy/tests/test_auth.py	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/tests/test_bounded_pitch_repair.py	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/tests/test_comment_assistance.py	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/tests/test_generated_midi_budget.py	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/tests/test_generated_midi_local_fixture.py	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/tests/test_llm_contract_routing.py	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/tests/test_llm_provider.py	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/tests/test_midi_boundary.py	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/tests/test_mix_resolve.py	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/tests/test_monitoring.py	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/tests/test_pitch_eval.py	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/tests/test_pitch_repair_integration.py	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/tests/test_plan_command_budget.py	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/tests/test_plan_output_byte_budget.py	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/tests/test_request_replay.py	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/tests/test_request_weight_comparison.py	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/tests/test_row_rebuild.py	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/tests/test_row_rebuild_eval.py	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/tests/test_row_rebuild_revision.py	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/tests/test_usage_repository.py	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/tests/test_v3_contract_compatibility.py	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/tests/test_v3_local_bridge.py	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/tests/test_v3_long_rest_template.py	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/tests/test_v3_production_measurement.py	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/tests/test_v3_request_profiler.py	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/tests/test_v3_server_contract.py	COMPATIBILITY	direct or contract boundary review
+backend/llm_proxy/tests/test_v3_timeout_readiness.py	UNCERTAIN	inventoried pending per-file review
+backend/llm_proxy/tests/test_v3_ui_guide.py	UNCERTAIN	inventoried pending per-file review
+backend/training/PRO-20-compatibility.md	UNCERTAIN	inventoried pending per-file review
+backend/training/PRO-20-local-test.md	UNCERTAIN	inventoried pending per-file review
+backend/training/PRO-20-review-checklist.md	UNCERTAIN	inventoried pending per-file review
+backend/training/PRO-20-review-results.md	UNCERTAIN	inventoried pending per-file review
+backend/training/PRO-20-verification.md	UNCERTAIN	inventoried pending per-file review
+backend/training/README.md	UNCERTAIN	inventoried pending per-file review
+backend/training/evaluate_human_magnitude.py	UNCERTAIN	inventoried pending per-file review
+backend/training/evaluate_human_selection.py	UNCERTAIN	inventoried pending per-file review
+backend/training/evaluate_producer_models.py	UNCERTAIN	inventoried pending per-file review
+backend/training/human_magnitude_data.py	UNCERTAIN	inventoried pending per-file review
+backend/training/human_selection_data.py	UNCERTAIN	inventoried pending per-file review
+backend/training/import_legacy_training.py	UNCERTAIN	inventoried pending per-file review
+backend/training/improvement_assessment.py	UNCERTAIN	inventoried pending per-file review
+backend/training/prepare_native_model_test.py	UNCERTAIN	inventoried pending per-file review
+backend/training/producer_capture_converter.py	UNCERTAIN	inventoried pending per-file review
+backend/training/producer_training_status.py	UNCERTAIN	inventoried pending per-file review
+backend/training/requirements.txt	UNCERTAIN	inventoried pending per-file review
+backend/training/review_manual_capture.py	UNCERTAIN	inventoried pending per-file review
+backend/training/serve_local_refinement.py	UNCERTAIN	inventoried pending per-file review
+backend/training/tests/test_human_magnitude.py	UNCERTAIN	inventoried pending per-file review
+backend/training/tests/test_human_selection.py	UNCERTAIN	inventoried pending per-file review
+backend/training/tests/test_improvement_assessment.py	UNCERTAIN	inventoried pending per-file review
+backend/training/tests/test_plugin_training.py	UNCERTAIN	inventoried pending per-file review
+backend/training/tests/test_producer_capture_converter.py	UNCERTAIN	inventoried pending per-file review
+backend/training/tests/test_producer_model_export.py	UNCERTAIN	inventoried pending per-file review
+backend/training/tests/test_producer_training_status.py	UNCERTAIN	inventoried pending per-file review
+backend/training/tests/test_training_coverage.py	UNCERTAIN	inventoried pending per-file review
+backend/training/tests/test_verify_producer_capture.py	UNCERTAIN	inventoried pending per-file review
+backend/training/train_human_refinement.py	UNCERTAIN	inventoried pending per-file review
+backend/training/train_mix_refine_models.py	See CODEBASE_AUDIT.md	source or integration traced
+backend/training/verify_producer_capture.py	UNCERTAIN	inventoried pending per-file review
+docs/engineering/ai_v3_adaptive_planner.md	UNCERTAIN	inventoried pending per-file review
+docs/engineering/ai_v3_capability_matrix.md	UNCERTAIN	inventoried pending per-file review
+integration_test/ai_chat_network_feedback_test.dart	UNCERTAIN	inventoried pending per-file review
+integration_test/ai_v3_atomic_transaction_test.dart	UNCERTAIN	inventoried pending per-file review
+integration_test/ai_v3_eval_fixture.dart	UNCERTAIN	inventoried pending per-file review
+integration_test/ai_v3_generated_midi_budget_local_test.dart	UNCERTAIN	inventoried pending per-file review
+integration_test/ai_v3_language_live_acceptance_test.dart	UNCERTAIN	inventoried pending per-file review
+integration_test/ai_v3_midi_creation_identity_test.dart	UNCERTAIN	inventoried pending per-file review
+integration_test/ai_v3_pitch_live_acceptance_test.dart	UNCERTAIN	inventoried pending per-file review
+integration_test/ai_v3_pitch_repair_local_test.dart	UNCERTAIN	inventoried pending per-file review
+integration_test/ai_v3_row_rebuild_test.dart	UNCERTAIN	inventoried pending per-file review
+integration_test/llm_proxy_contract_integration_test.dart	UNCERTAIN	inventoried pending per-file review
+integration_test/producer_model_compatibility_test.dart	UNCERTAIN	inventoried pending per-file review
+juce_audio_engine/lib/juce_audio_engine.dart	SHARED	source or integration traced
+lib/ai/README_CHATBAR_COOKBOOK.md	UNCERTAIN	inventoried pending per-file review
+lib/ai/_old_action_executor_service.dart	DEAD	direct reachability review
+lib/ai/ai_chat_connection.dart	UNCERTAIN	inventoried pending per-file review
+lib/ai/ai_debug.dart	UNCERTAIN	inventoried pending per-file review
+lib/ai/ai_execution_guidance.dart	UNCERTAIN	inventoried pending per-file review
+lib/ai/ai_file_metadata.dart	UNCERTAIN	inventoried pending per-file review
+lib/ai/ai_gain_units.dart	UNCERTAIN	inventoried pending per-file review
+lib/ai/ai_library_scanner.dart	UNCERTAIN	inventoried pending per-file review
+lib/ai/ai_model_cost.dart	UNCERTAIN	inventoried pending per-file review
+lib/ai/assistant_action_timeline_reducer.dart	UNCERTAIN	inventoried pending per-file review
+lib/ai/assistant_action_utils.dart	UNCERTAIN	inventoried pending per-file review
+lib/ai/basic_pitch_transcriber.dart	UNCERTAIN	inventoried pending per-file review
+lib/ai/chat_pipeline.dart	SHARED	source or integration traced
+lib/ai/chat_wait_label.dart	UNCERTAIN	inventoried pending per-file review
+lib/ai/cloud_llm_service.dart	COMPATIBILITY	direct or contract boundary review
+lib/ai/debug_system_prompt.dart	See CODEBASE_AUDIT.md	source or integration traced
+lib/ai/effect_parameter_refinement.dart	UNCERTAIN	inventoried pending per-file review
+lib/ai/goal_vector_builder.dart	UNCERTAIN	inventoried pending per-file review
+lib/ai/instrument_classifier.dart	UNCERTAIN	inventoried pending per-file review
+lib/ai/local_ai_monitor.dart	UNCERTAIN	inventoried pending per-file review
+lib/ai/local_mixing_model.dart	UNCERTAIN	inventoried pending per-file review
+lib/ai/magnitude_predictor.dart	UNCERTAIN	inventoried pending per-file review
+lib/ai/magnitude_predictor_flags.dart	UNCERTAIN	inventoried pending per-file review
+lib/ai/one_button_mix_profiles.dart	UNCERTAIN	inventoried pending per-file review
+lib/ai/onnx_magnitude_predictor.dart	UNCERTAIN	inventoried pending per-file review
+lib/ai/producer_control_changes.dart	UNCERTAIN	inventoried pending per-file review
+lib/ai/producer_data_collector.dart	UNCERTAIN	inventoried pending per-file review
+lib/ai/producer_plugin_identity.dart	UNCERTAIN	inventoried pending per-file review
+lib/ai/project_state_builder.dart	SHARED	source or integration traced
+lib/ai/remote_magnitude_model_manager.dart	UNCERTAIN	inventoried pending per-file review
+lib/ai/remote_mixing_magnitude_predictor.dart	UNCERTAIN	inventoried pending per-file review
+lib/ai/spleeter_stem_separator.dart	UNCERTAIN	inventoried pending per-file review
+lib/ai/ui_guide/ai_ui_guide.dart	UNCERTAIN	inventoried pending per-file review
+lib/ai/ui_guide/ai_ui_guide_copy.dart	UNCERTAIN	inventoried pending per-file review
+lib/ai/ui_guide/ai_ui_guide_preferences.dart	UNCERTAIN	inventoried pending per-file review
+lib/ai/v3/ai_v3_audio_facts.dart	UNCERTAIN	inventoried pending per-file review
+lib/ai/v3/ai_v3_context.dart	SHARED	source or integration traced
+lib/ai/v3/ai_v3_contract.dart	SHARED	source or integration traced
+lib/ai/v3/ai_v3_execution_expectations.dart	UNCERTAIN	inventoried pending per-file review
+lib/ai/v3/ai_v3_execution_failure_message.dart	UNCERTAIN	inventoried pending per-file review
+lib/ai/v3/ai_v3_failure_localization.dart	UNCERTAIN	inventoried pending per-file review
+lib/ai/v3/ai_v3_library_index.dart	UNCERTAIN	inventoried pending per-file review
+lib/ai/v3/ai_v3_midi_boundary.dart	UNCERTAIN	inventoried pending per-file review
+lib/ai/v3/ai_v3_mix_materializer.dart	SHARED	source or integration traced
+lib/ai/v3/ai_v3_planner_service.dart	COMPATIBILITY	direct or contract boundary review
+lib/ai/v3/ai_v3_preparer.dart	SHARED	source or integration traced
+lib/ai/v3/ai_v3_resources.dart	UNCERTAIN	inventoried pending per-file review
+lib/ai/v3/ai_v3_runtime_resources.dart	UNCERTAIN	inventoried pending per-file review
+lib/ai/v3/ai_v3_transaction.dart	SHARED	source or integration traced
+lib/ai/video_editor_ai.dart	UNCERTAIN	inventoried pending per-file review
+lib/ai/yamnet_labels.dart	UNCERTAIN	inventoried pending per-file review
+lib/ai_agent/ai_agent_protocol.dart	SHARED	source or integration traced
+lib/ai_agent/ai_agent_session.dart	ACTIVE	source or integration traced
+lib/config/llm_config.dart	ACTIVE	source or integration traced
+lib/helpers/app_update_prompt_service.dart	UNCERTAIN	inventoried pending per-file review
+lib/helpers/microphone_permission_prompt.dart	UNCERTAIN	inventoried pending per-file review
+lib/helpers/producer_training_upload_service.dart	UNCERTAIN	inventoried pending per-file review
+lib/l10n/l10n.dart	UNCERTAIN	inventoried pending per-file review
+lib/screens/audio_editor.dart	ACTIVE	source or integration traced
+lib/widgets/ai_chat_request_feedback.dart	UNCERTAIN	inventoried pending per-file review
+lib/widgets/ai_v3_clarification_options.dart	SHARED	source or integration traced
+test/ai_agent_protocol_test.dart	UNCERTAIN	inventoried pending per-file review
+test/ai_chat_connection_test.dart	UNCERTAIN	inventoried pending per-file review
+test/ai_chat_draft_while_thinking_contract_test.dart	UNCERTAIN	inventoried pending per-file review
+test/ai_chat_request_feedback_test.dart	UNCERTAIN	inventoried pending per-file review
+test/ai_v3_audio_facts_test.dart	UNCERTAIN	inventoried pending per-file review
+test/ai_v3_audio_to_midi_action_test.dart	UNCERTAIN	inventoried pending per-file review
+test/ai_v3_byte_budget_local_integration_test.dart	UNCERTAIN	inventoried pending per-file review
+test/ai_v3_capability_inventory_test.dart	UNCERTAIN	inventoried pending per-file review
+test/ai_v3_clarification_options_test.dart	UNCERTAIN	inventoried pending per-file review
+test/ai_v3_clip_move_to_row_test.dart	UNCERTAIN	inventoried pending per-file review
+test/ai_v3_command_budget_test.dart	UNCERTAIN	inventoried pending per-file review
+test/ai_v3_config_test.dart	UNCERTAIN	inventoried pending per-file review
+test/ai_v3_context_test.dart	UNCERTAIN	inventoried pending per-file review
+test/ai_v3_contract_test.dart	UNCERTAIN	inventoried pending per-file review
+test/ai_v3_execution_expectations_test.dart	UNCERTAIN	inventoried pending per-file review
+test/ai_v3_execution_failure_message_test.dart	UNCERTAIN	inventoried pending per-file review
+test/ai_v3_extended_long_path_local_test.dart	UNCERTAIN	inventoried pending per-file review
+test/ai_v3_failure_localization_test.dart	UNCERTAIN	inventoried pending per-file review
+test/ai_v3_library_index_test.dart	UNCERTAIN	inventoried pending per-file review
+test/ai_v3_long_path_local_integration_test.dart	UNCERTAIN	inventoried pending per-file review
+test/ai_v3_midi_boundary_test.dart	UNCERTAIN	inventoried pending per-file review
+test/ai_v3_midi_edit_action_test.dart	UNCERTAIN	inventoried pending per-file review
+test/ai_v3_mix_materializer_test.dart	UNCERTAIN	inventoried pending per-file review
+test/ai_v3_phone_mic_cleanup_action_test.dart	UNCERTAIN	inventoried pending per-file review
+test/ai_v3_planner_service_test.dart	COMPATIBILITY	direct or contract boundary review
+test/ai_v3_row_rebuild_live_results_test.dart	UNCERTAIN	inventoried pending per-file review
+test/ai_v3_row_rebuild_test.dart	UNCERTAIN	inventoried pending per-file review
+test/ai_v3_runtime_resources_test.dart	UNCERTAIN	inventoried pending per-file review
+test/ai_v3_sample_replace_action_test.dart	UNCERTAIN	inventoried pending per-file review
+test/ai_v3_stem_separation_action_test.dart	UNCERTAIN	inventoried pending per-file review
+test/ai_v3_transaction_test.dart	UNCERTAIN	inventoried pending per-file review
+test/assistant_action_flow_test.dart	UNCERTAIN	inventoried pending per-file review
+test/assistant_action_timeline_reducer_test.dart	UNCERTAIN	inventoried pending per-file review
+test/assistant_action_utils_test.dart	UNCERTAIN	inventoried pending per-file review
+test/chat_prompt_e2e_mock_test.dart	UNCERTAIN	inventoried pending per-file review
+test/cloud_llm_service_test.dart	COMPATIBILITY	direct or contract boundary review
+test/comment_training_consent_test.dart	UNCERTAIN	inventoried pending per-file review
+test/editor_chat_prompt_field_test.dart	UNCERTAIN	inventoried pending per-file review
+test/fixtures/ai_v3_state_contract_cases.json	UNCERTAIN	inventoried pending per-file review
+test/fixtures/producer_plugin_identity.json	UNCERTAIN	inventoried pending per-file review
+test/microphone_permission_prompt_test.dart	UNCERTAIN	inventoried pending per-file review
+test/pro178_producer_exit_regression_test.dart	UNCERTAIN	inventoried pending per-file review
+test/producer_control_changes_test.dart	UNCERTAIN	inventoried pending per-file review
+test/producer_data_collector_test.dart	UNCERTAIN	inventoried pending per-file review
+test/producer_plugin_identity_test.dart	UNCERTAIN	inventoried pending per-file review
+test/producer_training_contract_test.dart	UNCERTAIN	inventoried pending per-file review
+test/producer_training_upload_service_test.dart	UNCERTAIN	inventoried pending per-file review
+tool/ai_v3_eval/BOUNDED_PITCH_REPAIR.md	UNCERTAIN	inventoried pending per-file review
+tool/ai_v3_eval/COMMAND_BUDGET.md	UNCERTAIN	inventoried pending per-file review
+tool/ai_v3_eval/GENERATED_MIDI_BUDGET.md	UNCERTAIN	inventoried pending per-file review
+tool/ai_v3_eval/INPUT_NOTE_CAPACITY.md	UNCERTAIN	inventoried pending per-file review
+tool/ai_v3_eval/LOCAL_V3_BRIDGE.md	UNCERTAIN	inventoried pending per-file review
+tool/ai_v3_eval/PITCH_FINDINGS.md	UNCERTAIN	inventoried pending per-file review
+tool/ai_v3_eval/PITCH_PRESENTATION_EVAL.md	UNCERTAIN	inventoried pending per-file review
+tool/ai_v3_eval/PITCH_REPAIR_LOCAL_INTEGRATION.md	UNCERTAIN	inventoried pending per-file review
+tool/ai_v3_eval/PRODUCTION_MEASUREMENT.md	UNCERTAIN	inventoried pending per-file review
+tool/ai_v3_eval/REQUEST_WEIGHT_COMPARISON.md	UNCERTAIN	inventoried pending per-file review
+tool/ai_v3_eval/ROW_REBUILD_FINDINGS.md	UNCERTAIN	inventoried pending per-file review
+tool/ai_v3_eval/ROW_REBUILD_REVISION.md	UNCERTAIN	inventoried pending per-file review
+tool/ai_v3_eval/ROW_REPAIR_RECOVERY.md	UNCERTAIN	inventoried pending per-file review
+tool/ai_v3_eval/TIMEOUT_READINESS_AUDIT.md	UNCERTAIN	inventoried pending per-file review
+tool/ai_v3_eval/V3_LONG_REST_READINESS.md	UNCERTAIN	inventoried pending per-file review
+tool/ai_v3_eval/analyze_v3_production_measurement.py	UNCERTAIN	inventoried pending per-file review
+tool/ai_v3_eval/bounded_pitch_repair.py	UNCERTAIN	inventoried pending per-file review
+tool/ai_v3_eval/check_note_limit.py	UNCERTAIN	inventoried pending per-file review
+tool/ai_v3_eval/check_pitch_repair.py	UNCERTAIN	inventoried pending per-file review
+tool/ai_v3_eval/check_plan_client.dart	UNCERTAIN	inventoried pending per-file review
+tool/ai_v3_eval/cloudwatch_v3_measurement.query	UNCERTAIN	inventoried pending per-file review
+tool/ai_v3_eval/compare_request_weight.py	UNCERTAIN	inventoried pending per-file review
+tool/ai_v3_eval/evaluate_pitch.py	UNCERTAIN	inventoried pending per-file review
+tool/ai_v3_eval/evaluate_pitch_presentation.py	UNCERTAIN	inventoried pending per-file review
+tool/ai_v3_eval/evaluate_row_rebuild.py	UNCERTAIN	inventoried pending per-file review
+tool/ai_v3_eval/evaluate_row_rebuild_revision.py	UNCERTAIN	inventoried pending per-file review
+tool/ai_v3_eval/generated_midi_local_fixture.py	UNCERTAIN	inventoried pending per-file review
+tool/ai_v3_eval/input_notes_local_fixture.py	UNCERTAIN	inventoried pending per-file review
+tool/ai_v3_eval/live_v3_bridge.py	UNCERTAIN	inventoried pending per-file review
+tool/ai_v3_eval/local_v3_bridge.py	UNCERTAIN	inventoried pending per-file review
+tool/ai_v3_eval/measure_v3_live_provider.py	UNCERTAIN	inventoried pending per-file review
+tool/ai_v3_eval/pitch_candidate.py	UNCERTAIN	inventoried pending per-file review
+tool/ai_v3_eval/pitch_repair_local_fixture.py	UNCERTAIN	inventoried pending per-file review
+tool/ai_v3_eval/profile_v3_requests.py	UNCERTAIN	inventoried pending per-file review
+tool/ai_v3_eval/row_rebuild_candidate.py	UNCERTAIN	inventoried pending per-file review
+tool/ai_v3_eval/row_rebuild_revision.py	UNCERTAIN	inventoried pending per-file review
+tool/ai_v3_eval/score_row_rebuild.py	UNCERTAIN	inventoried pending per-file review
+tool/ai_v3_eval/v3_adaptive_architecture.yaml	UNCERTAIN	inventoried pending per-file review
+tool/ai_v3_eval/v3_adaptive_parity_checklist.json	UNCERTAIN	inventoried pending per-file review
+tool/ai_v3_eval/v3_capabilities.yaml	UNCERTAIN	inventoried pending per-file review
+tool/ai_v3_eval/v3_request_profile_baseline.json	UNCERTAIN	inventoried pending per-file review
+tool/migrate_producer_sessions_v4.dart	UNCERTAIN	inventoried pending per-file review
+tool/test_producer_plugin_identity_cache.py	UNCERTAIN	inventoried pending per-file review
+tools/ai_mixing/ab_prompt_suite_checklist.md	UNCERTAIN	inventoried pending per-file review
+tools/ai_mixing/producer_SOP.md	UNCERTAIN	inventoried pending per-file review
+tools/live_chatbar_prompts.json	UNCERTAIN	inventoried pending per-file review

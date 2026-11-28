@@ -94,6 +94,11 @@ class Run(TimestampMixin, Base):
     status: Mapped[str] = mapped_column(String(16), default="queued", nullable=False, index=True)
     current_node: Mapped[str | None] = mapped_column(String(64))
     user_text: Mapped[str] = mapped_column(Text, nullable=False)
+    message_id: Mapped[str | None] = mapped_column(String(128))
+    request_payload: Mapped[dict | None] = mapped_column(JSON)
+    auth_session_id: Mapped[str | None] = mapped_column(String(128))
+    device_id: Mapped[str | None] = mapped_column(String(128))
+    terminal_frame: Mapped[dict | None] = mapped_column(JSON)
     summary: Mapped[str | None] = mapped_column(Text)
     error: Mapped[dict | None] = mapped_column(JSON)
     input_tokens: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
@@ -101,9 +106,11 @@ class Run(TimestampMixin, Base):
     cached_tokens: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
     cost_usd: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     budget_usd: Mapped[float | None] = mapped_column(Float)
+    active_ms: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (Index("ix_runs_message", "user_id", "project_id", "message_id", unique=True),)
 
 
 class RunStep(Base):

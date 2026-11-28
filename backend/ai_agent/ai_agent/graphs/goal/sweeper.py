@@ -41,7 +41,7 @@ async def abandon_idle_runs(*, now: datetime | None = None, max_idle: timedelta 
     for run_id, user_id, mode in rows:
         try:
             async with database.session() as session:
-                run = await session.get(Run, run_id)
+                run = await session.get(Run, run_id, with_for_update=True)
                 if run is None or run.status != "waiting_user":
                     continue
                 run.status = "abandoned"

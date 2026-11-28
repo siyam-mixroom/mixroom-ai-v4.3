@@ -5,6 +5,7 @@ JSON is not forwarded as assistant.delta; that text is a schema, not a reply.
 """
 from __future__ import annotations
 
+import time
 import uuid
 from typing import Any
 
@@ -71,7 +72,10 @@ async def stream_model(ctx: Any, runnable: Any, prompt: list[Any]) -> Any:
     announced: set[str] = set()
     shown = ""
     tool_started = False
+    started = time.monotonic()
+    latency = ctx.meta.setdefault("latency_ms", {})
     async for chunk in runnable.astream(prompt):
+        latency.setdefault("model_first_chunk", round((time.monotonic() - started) * 1000))
         assembled = chunk if assembled is None else assembled + chunk
         name = stream_tool_name(chunk)
         if getattr(chunk, "tool_call_chunks", None) or getattr(chunk, "tool_calls", None):
@@ -86,6 +90,7 @@ async def stream_model(ctx: Any, runnable: Any, prompt: list[Any]) -> Any:
         if name and name not in announced:
             announced.add(name)
             await ctx.bridge.status("running", mode=ctx.mode, phase=f"tool:{name}", progress=0.45, message=f"Using {name}")
+    latency["model_stream_total"] = latency.get("model_stream_total", 0) + round((time.monotonic() - started) * 1000)
     if isinstance(assembled, AIMessage):
         return assembled
     if assembled is None:

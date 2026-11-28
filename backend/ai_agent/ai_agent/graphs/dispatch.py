@@ -1,11 +1,6 @@
-"""Mode -> handler registry used by the worker.
-
-The agent registers itself when a job runs. A mode with no handler gets the
-skeleton: a short streamed reply and a project snapshot, and no model call.
-"""
+"""Job context and handler registration for the primary runtime."""
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -54,25 +49,7 @@ def register(mode: str, handler: Handler, resume: Handler | None = None) -> None
 
 def handler_for(mode: str, *, resume: bool = False) -> Handler:
     table = _RESUME if resume else _HANDLERS
-    if mode in table:
-        return table[mode]
-    return skeleton
-
-
-async def skeleton(ctx: JobContext) -> JobOutcome:
-    """No-model placeholder. Streams a short reply after reading the project snapshot."""
-    b = ctx.bridge
-    message_id = ctx.payload.get("message_id", ctx.run_id)
-    await b.status("running", mode=ctx.mode, phase="skeleton", progress=0.2, message="skeleton handler")
-    text = f"[skeleton] mode={ctx.mode} received: {ctx.payload.get('text', '')!r}. "
-    try:
-        snap = await b.snapshot("essential")
-        rows = snap.get("rows", [])
-        text += f"Project {snap['project'].get('project_id')} at {snap['project'].get('tempo_bpm')} BPM in {snap['project'].get('key')} with {len(rows)} row(s): " + ", ".join(r["name"] for r in rows[:6]) + "."
-    except BridgeError as e:
-        text += f"(snapshot failed: {e.code} {e.message})"
-    for i in range(0, len(text), 40):
-        await b.delta(message_id, text[i:i + 40])
-        await asyncio.sleep(0.02)
-    await b.status("running", mode=ctx.mode, phase="skeleton", progress=0.9, message="done")
-    return JobOutcome(text=text, summary="skeleton reply")
+    handler = table.get(mode)
+    if handler is None:
+        raise BridgeError("invalid_args", "The queued AI job uses an unsupported mode.")
+    return handler

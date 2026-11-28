@@ -29,7 +29,7 @@ from langgraph.types import Command as GraphCommand
 from langgraph.types import interrupt
 from pydantic import BaseModel, Field
 
-from ...bridge.daw_bridge import Command
+from ...bridge.daw_bridge import BridgeError, Command
 from ...composer.graph import realize_commands
 from ...observability.logging import get_logger
 from .. import dispatch
@@ -76,6 +76,9 @@ _APPROVE_OPTIONS = [
 
 
 class GoalState(TypedDict, total=False):
+    plan_digest: str | None
+    completion_status: str
+    stopped_at: str | None
     user_text: str
     kind: str
     scope: str
@@ -111,6 +114,7 @@ class PlanRequest:
     run_id: str = ""
     user_id: str = ""
     length_seconds: float | None = None
+    usage: Any = None
 
 
 @dataclass
@@ -127,6 +131,7 @@ class ImproveRequest:
     tier: str = "producer"
     run_id: str = ""
     user_id: str = ""
+    usage: Any = None
 
 
 class PlanDraft(BaseModel):
@@ -191,18 +196,21 @@ async def build_plan(state: GoalState) -> dict[str, Any]:
     bridge = cfg["bridge"]
     await bridge.status("running", mode="goal", phase="build_plan", progress=0.3, message="Planning")
     snapshot = await bridge.snapshot("essential")
+    revision = snapshot.get("state_digest")
     if _improving(state):
         plan = await _diff(state, ctx, snapshot, cfg.get("improver"))
         plan["feasibility"] = assess(plan, ctx.manifest)
         if not plan["feasibility"]["ok"]:
             text = " ".join(plan["feasibility"]["notes"]) or "I can't build that on this device, so I didn't change the project."
             return {"stop": True, "plan": plan, "result_text": text, "summary": text[:200], "phase": "build_plan"}
-        return {"plan": plan, "approved": False, "rejected": False, "stop": False, "summary": plan["summary"][:200], "phase": "build_plan"}
+        return {"plan": plan, "plan_digest": revision, "approved": False, "rejected": False, "stop": False, "summary": plan["summary"][:200], "phase": "build_plan"}
     planner = cfg.get("planner") or model_planner
     errors: list[str] = []
     plan = None
     genre = state.get("genre") or ""
     for _ in range(2):
+        if _over_budget(cfg.get("usage")):
+            break
         request = PlanRequest(
             user_text=state.get("user_text") or "",
             genre=state.get("genre") or "",
@@ -214,6 +222,7 @@ async def build_plan(state: GoalState) -> dict[str, Any]:
             run_id=ctx.run_id,
             user_id=ctx.user_id,
             length_seconds=state.get("length_seconds"),
+            usage=cfg.get("usage"),
         )
         try:
             raw = planner(request)
@@ -233,7 +242,7 @@ async def build_plan(state: GoalState) -> dict[str, Any]:
     if not plan["feasibility"]["ok"]:
         text = " ".join(plan["feasibility"]["notes"]) or "I can't build that on this device, so I didn't change the project."
         return {"stop": True, "plan": plan, "genre": genre, "result_text": text, "summary": text[:200], "phase": "build_plan"}
-    return {"plan": plan, "genre": genre, "approved": False, "rejected": False, "stop": False, "summary": plan["summary"][:200], "phase": "build_plan"}
+    return {"plan": plan, "plan_digest": revision, "genre": genre, "approved": False, "rejected": False, "stop": False, "summary": plan["summary"][:200], "phase": "build_plan"}
 
 
 def _planned_genre(parsed: dict[str, Any]) -> str:
@@ -255,6 +264,10 @@ async def approve(state: GoalState) -> dict[str, Any]:
     })
     decision, note = plan_decision(answer)
     if decision == "approved":
+        cfg = _cfg()
+        if state.get("plan_digest") != (await cfg["bridge"].snapshot("essential")).get("state_digest"):
+            text = "The project changed after this plan was prepared. The plan needs to be reviewed again."
+            return {"approved": False, "rejected": True, "stop": True, "result_text": text, "summary": text, "phase": "approve"}
         return {"approved": True, "rejected": False, "phase": "approve"}
     if decision == "edited" and int(state.get("revisions") or 0) < MAX_REVISIONS:
         return {"approved": False, "rejected": False, "revisions": int(state.get("revisions") or 0) + 1, "revision_note": note, "phase": "approve"}
@@ -318,6 +331,8 @@ async def _phase(state: GoalState, name: str, build) -> dict[str, Any]:
     try:
         extra = await build(state, ctx)
     except Exception as exc:
+        if isinstance(exc, BridgeError) and exc.code == "unknown_outcome":
+            raise
         log.warning("goal.phase_failed", phase=name, error=str(exc))
         if await _cancelled(ctx):
             done = [step for step in state.get("applied") or [] if step in _DONE_WORDS]
@@ -361,6 +376,8 @@ async def _remove_empty_rows(state: GoalState, ctx: dispatch.JobContext) -> str:
         commands = [{"name": "row.delete", "args": {"row_id": row_id}} for row_id in empty]
         _receipts, error = await _apply(ctx, commands, "Remove the empty rows", snapshot.get("state_digest"), "cleanup")
     except Exception as exc:
+        if isinstance(exc, BridgeError) and exc.code == "unknown_outcome":
+            raise
         log.warning("goal.cleanup_failed", error=str(exc))
         return ""
     return "" if error else " I removed the empty rows I had added."
@@ -368,6 +385,8 @@ async def _remove_empty_rows(state: GoalState, ctx: dispatch.JobContext) -> str:
 
 async def _setup_batch(state: GoalState, ctx: dispatch.JobContext) -> dict[str, Any]:
     snapshot = await ctx.bridge.snapshot("essential")
+    if snapshot.get("state_digest") != state.get("plan_digest"):
+        return {"error": "The project changed after approval. Review the production plan again before applying it."}
     commands = setup_commands(state["plan"], snapshot, ctx.manifest)
     if commands:
         await ctx.bridge.status("running", mode="goal", phase="setup", progress=0.45, message="Setting up")
@@ -475,6 +494,7 @@ async def _one_part(job: dict[str, Any], snapshot: dict[str, Any], ctx: dispatch
         digest=snapshot.get("state_digest"),
         run_id=ctx.run_id,
         writer=writer,
+        usage=_cfg().get("usage"),
         read_notes=read_notes if "clip.notes" in (ctx.manifest.get("queries") or []) else None,
     )
     return job, commands, error
@@ -515,14 +535,18 @@ async def _master_batch(state: GoalState, ctx: dispatch.JobContext) -> dict[str,
     plan = state.get("plan") or {}
     targets = plan.get("mix", {}).get("targets") or {}
     lead = _done_lead(plan, state)
+    preview_unavailable = f"{lead} I couldn't verify the master preview."
     receipts: list[dict[str, Any]] = []
     measured: dict[str, Any] = {}
     window = measure_window(plan, await ctx.bridge.snapshot("essential"))
+    query_args = {"range": window, "upload_preview": False}
     for index in range(MAX_MASTER_PASSES):
         if await _cancelled(ctx):
             return {"receipts": receipts, "error": "Cancelled. I didn't finish the song."}
-        measured = await ctx.bridge.query("analysis.master", {"range": window, "upload_preview": True})
+        measured = await ctx.bridge.query("analysis.master", query_args)
         analysis = measured.get("analysis") or {}
+        if analysis.get("source") != "export":
+            return {"receipts": receipts, "error": preview_unavailable}
         commands = master_commands(analysis, targets) if can_mix else []
         delta = loudness_delta_db(analysis, targets)
         if delta is not None and "row.adjust_gain_db" in set(ctx.manifest.get("commands") or []):
@@ -539,7 +563,9 @@ async def _master_batch(state: GoalState, ctx: dispatch.JobContext) -> dict[str,
         if error:
             return {"receipts": receipts, "error": error, "review": judge(measured, targets, can_mix=can_mix, lead=lead)}
     if receipts:
-        measured = await ctx.bridge.query("analysis.master", {"range": window, "upload_preview": True})
+        measured = await ctx.bridge.query("analysis.master", query_args)
+        if (measured.get("analysis") or {}).get("source") != "export":
+            return {"receipts": receipts, "error": preview_unavailable}
     return {"receipts": receipts, "review": judge(measured, targets, can_mix=can_mix, lead=lead)}
 
 
@@ -599,6 +625,8 @@ async def _diff(state: GoalState, ctx: dispatch.JobContext, snapshot: dict[str, 
         return fallback
     errors: list[str] = []
     for _ in range(2):
+        if _over_budget(_cfg().get("usage")):
+            break
         request = ImproveRequest(
             user_text=state.get("user_text") or "",
             genre=state.get("genre") or "",
@@ -612,6 +640,7 @@ async def _diff(state: GoalState, ctx: dispatch.JobContext, snapshot: dict[str, 
             tier=ctx.tier,
             run_id=ctx.run_id,
             user_id=ctx.user_id,
+            usage=_cfg().get("usage"),
         )
         try:
             raw = improver(request)
@@ -636,20 +665,14 @@ async def _apply(ctx: dispatch.JobContext, commands: list[dict[str, Any]], label
     receipts: list[dict[str, Any]] = []
     index = 0
     for chunk in split_batches(commands, max_commands=limit, max_bytes=batch_byte_limit(ctx.manifest)):
-        sent = [Command(command["name"], command["args"], command_id=stable_id(ctx.run_id, f"{phase}:{index}:{offset}:{command['name']}")) for offset, command in enumerate(chunk)]
-        result = None
-        for attempt in range(2):
-            # The digest from the start of composition is minutes old. Read it
-            # again immediately before the editor checks it.
-            if digest is not None:
-                fresh = await ctx.bridge.snapshot("essential")
-                digest = fresh.get("state_digest") or digest
-            suffix = "" if attempt == 0 else ":retry"
-            result = await ctx.bridge.batch(sent, label=label, expected_state_digest=digest, batch_id=stable_id(ctx.run_id, f"{phase}:{index}{suffix}"), already_confirmed=True)
-            if result.ok or (result.error or {}).get("code") != "stale_state" or not (result.error or {}).get("retryable"):
-                break
-        if result is None or not result.ok:
-            error = (result.error if result else {}) or {}
+        operation = f"{ctx.payload.get('goal_thread_id') or ctx.run_id}:{phase}:{index}"
+        sent = [Command(command["name"], command["args"], command_id=stable_id(ctx.run_id, f"{operation}:{offset}:{command['name']}")) for offset, command in enumerate(chunk)]
+        result = await ctx.bridge.batch(sent, label=label, expected_state_digest=digest,
+                                        batch_id=stable_id(ctx.run_id, operation), already_confirmed=True)
+        if not result.ok:
+            error = result.error or {}
+            if error.get("code") == "unknown_outcome" or (not result.rolled_back and not result.user_declined):
+                raise BridgeError("unknown_outcome", "The DAW could not verify the production edit. Check the project before retrying.")
             log.warning("goal.batch_failed", phase=phase, commands=len(sent), code=error.get("code"), message=error.get("message"))
             return receipts, f"I didn't finish the song. {_failure_text(error)}"
         receipts.extend(result.receipts)
@@ -695,7 +718,11 @@ async def finalize(state: GoalState) -> dict[str, Any]:
             notes.append(f"I left out {', '.join(skipped)} because I couldn't write {'it' if len(skipped) == 1 else 'them'} safely.")
         if notes:
             text = text + " " + " ".join(notes)
-    return {"stop": True, "result_text": text, "summary": text.split("\n", 1)[0][:200], "phase": "finalize"}
+    status = "cancelled" if state.get("rejected") else "partial" if state.get("skipped") or state.get("result_text") else "completed"
+    if status == "partial" and not state.get("receipts"):
+        status = "failed"
+    return {"stop": True, "result_text": text, "summary": text.split("\n", 1)[0][:200],
+            "phase": "finalize", "completion_status": status, "stopped_at": state.get("phase")}
 
 
 def route_after_setup(state: GoalState) -> str:
@@ -812,7 +839,7 @@ async def _invoke(ctx: dispatch.JobContext, resume_value: Any, saver: Any) -> di
         return dispatch.JobOutcome(text="", summary=result.get("summary"), usage=merged, waiting_user=True, phase=paused.get("phase") or paused.get("kind"), latency_ms=_latency(started))
     text = result.get("result_text") or "Done."
     already = str(ctx.meta.get("streamed_reply") or "").strip()
-    if text.strip() and not already.endswith(text.strip()):
+    if not ctx.payload.get("ask_via_agent") and text.strip() and not already.endswith(text.strip()):
         await stream_text(ctx.bridge, ctx.payload.get("message_id") or ctx.run_id, text)
     return dispatch.JobOutcome(
         text=text, receipts=list(result.get("receipts") or []), summary=result.get("summary") or text[:200],
@@ -830,7 +857,9 @@ def _details(result: dict[str, Any]) -> dict[str, Any]:
         "approved": bool(result.get("approved")),
         "cancelled": bool(result.get("rejected")),
         "applied": list(result.get("applied") or []),
-        "stopped_at": result.get("phase"),
+        "status": result.get("completion_status") or "failed",
+        "skipped": list(result.get("skipped") or []),
+        "stopped_at": result.get("stopped_at") or result.get("phase"),
         "review": result.get("review") or None,
     }
 
@@ -842,7 +871,7 @@ async def model_planner(request: PlanRequest) -> PlanDraft:
 
     registry = get_registry()
     resolved = registry.model("goal_planner", tier=request.tier)
-    chain = resolved.runnable(structured_output=PlanDraft)
+    chain = resolved.runnable(structured_output=PlanDraft, callbacks=[request.usage] if request.usage is not None else None)
     messages = [
         SystemMessage(content=system_prompt(request.genre)),
         HumanMessage(content=human_prompt(user_text=request.user_text, genre=request.genre, snapshot=request.snapshot, revision=request.revision, errors=request.errors, length_seconds=request.length_seconds)),
@@ -857,7 +886,7 @@ async def model_improver(request: ImproveRequest) -> ImproveDraft:
 
     registry = get_registry()
     resolved = registry.model("goal_planner", tier=request.tier)
-    chain = resolved.runnable(structured_output=ImproveDraft)
+    chain = resolved.runnable(structured_output=ImproveDraft, callbacks=[request.usage] if request.usage is not None else None)
     messages = [
         SystemMessage(content=improve_system_prompt(request.genre)),
         HumanMessage(content=improve_human_prompt(

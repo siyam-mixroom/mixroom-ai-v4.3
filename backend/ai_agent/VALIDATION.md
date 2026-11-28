@@ -1,5 +1,7 @@
 # PLAN.md Validation — against the Mixroom repo and current agentic practice
 
+> Historical design record. The current runtime and delivery decisions are in [ADR 0004](../../docs/engineering/adr/0004-unified-agent-runtime.md).
+
 Date: 2026-11-23. Scope: `backend/ai_agent/PLAN.md` (V4 agent backend) checked against the actual code in this repo (Flutter client, JUCE engine, `backend/llm_proxy`, `backend/app_api`, `docs/`, `tool/`) and against the patterns that production agent systems use today.
 
 **Verdict in one paragraph.** The plan's architecture is sound and matches current best practice: typed tools from a capability manifest, a plan → approve → execute loop with human checkpoints, an orchestrator (Goal) delegating to a specialist (Composer), durable checkpoints, retrieval for knowledge, evals and tracing from day one. The biggest problem is not the architecture but a wrong assumption about the repo: the plan treats `lib/ai/` as something to throw away, when about half of it (the transactional executor, undo grouping, the 55-command vocabulary, the context builder, the audio analysis, and a producer-trained mixing engine) is exactly what the new backend needs on the client side. Keeping those parts cuts months of Flutter work and makes the music output better. The sections below list what to correct, what to keep, and how to make the result more musical.

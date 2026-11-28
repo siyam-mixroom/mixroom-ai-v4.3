@@ -1,6 +1,8 @@
 # Mixroom AI Agent backend (V4)
 
-FastAPI + LangGraph service that runs the Conversational, Quick Action, Goal and Composer agents for the Mixroom DAW. Plan: [`PLAN.md`](PLAN.md). Validation against the repo: [`VALIDATION.md`](VALIDATION.md). Architecture decision: [`docs/engineering/adr/0003-ai-v4-agent-architecture.md`](../../docs/engineering/adr/0003-ai-v4-agent-architecture.md). Contracts shared with the Flutter client: [`contracts/`](contracts/README.md).
+FastAPI and LangGraph provide one primary assistant conversation for the DAW. The agent can answer, inspect, plan, and act through the same tools. The Composer and production workflow return structured results to that agent. Flutter applies atomic DAW commands and verifies their receipts.
+
+See [ADR 0004](../../docs/engineering/adr/0004-unified-agent-runtime.md), the [engineering report](../../docs/engineering/ai_agent_refactor/FINAL_REFACTOR_REPORT.md), and the [shared contracts](contracts/README.md). [PLAN.md](PLAN.md) and [VALIDATION.md](VALIDATION.md) preserve the original design history.
 
 ## Run locally
 
@@ -14,15 +16,15 @@ make logs
 
 Gateway: http://127.0.0.1:8000/healthz (OpenAPI at `/docs` locally). Langfuse: http://127.0.0.1:3000 (dev@mixroom.ai / devpassword1).
 
-To connect a real Mixroom build on this Mac: `--dart-define=AI_AGENT_BASE_URL=ws://127.0.0.1:8000/v1/ai/ws`. For a phone on the LAN set `GATEWAY_BIND=0.0.0.0` in `.env` (opt-in; the default is loopback-only like the repo's other local servers).
+To connect a real Mixroom build on this Mac: `--dart-define=AI_AGENT_BASE_URL=ws://127.0.0.1:8000/v1/ai/ws`. Use WSS and App API auth for network deployments. The loopback debug setup can mint a local fixture token.
 
 ## Tests
 
 ```bash
 make test               # inside the image (pytest, includes fakeredis-based bridge tests)
-make test-local         # uv run pytest -q
-make evals              # live Quick Action score; needs a provider key and is not part of pytest
-make evals-conversation # live Conversational grounding score; same requirement
+UV_PYTHON=3.12 make test-local  # deterministic pytest, clear provider keys for a cost-free run
+make evals              # live agent score, explicit provider call
+make evals-conversation # lexical grounding by default, --live uses a provider
 python3 -m unittest discover -s tests -p 'test_*.py'   # stdlib-only subset (auth, contracts, tools, fake client)
 make contracts          # schema + sample validation
 make lint && make typecheck
@@ -40,7 +42,7 @@ ai_agent/
   tools/        manifest -> tool specs (pure) and LangChain wrappers
   llm/          model registry over LangChain chat models (milestone 2)
   context/      history trimming and the prompt assembly shared by the graphs
-  graphs/       LangGraph graphs per mode (Conversation, Quick Action, Goal)
+  graphs/       Primary LangGraph agent and bounded production workflow
   docs/         approved customer knowledge validation, chunking, and pgvector ingestion
   skills/       Markdown modules selected by agent, genre, role, and platform
   knowledge/    genre profiles, action examples, user preferences (`python -m ai_agent.knowledge.ingest`)
@@ -48,27 +50,15 @@ ai_agent/
   evals/        Quick Action cases, Conversational grounding cases, and the Composer listening rubric
   quota/        per-plan limits (limits.yaml), reserve/finalize/release, entitlement lookup
   storage/      SQLAlchemy models, async engine; alembic/ migrations
-  workers/      stream consumer running the mode handlers
+  workers/      leased stream consumer running the primary agent
   observability/ structlog config (Langfuse callback in milestone 2)
 fake_daw/       stdlib fake Mixroom client: 61 commands, 11 queries, atomic batches, undo
 tools/          catalog extractor, contract checker
 ```
 
-## Milestones
+## Delivery and deployment
 
-| # | Status | Scope |
-|---|---|---|
-| 0 | done | contracts, catalog, fake client, ADR 0003 draft |
-| 1 | done | Docker stack, gateway, auth, relay, worker, storage, quotas (skeleton handler, no model) |
-| 2 | done | model registry (`llm/models.yaml`, roles → LangChain models with fallbacks, tier downgrade, admin overrides), usage/cost callback with budget guard, Anthropic cache hook, checkpointer factory, Langfuse callbacks, `make smoke` cross-provider check, LangChain tool wrappers, backend CI workflow |
-| 3 | done | Quick Action graph: one `CommandBatch`, manifest checks, destructive `ask.user` confirm, one client transaction, `mix.apply_goal`. Eval set seeded from `tools/live_chatbar_prompts.json` and the V3 state-contract cases. `QUICK_ACTION_INLINE` stays off; `queue_ms` / `quick_action.queue_hop` are the measurement |
-| 4 | done | Conversational graph on `conversation_id`: snapshot, history trim, `docs_search` plus query tools, streamed answer. Customer reference articles come only from `knowledge_base/catalog.yaml`; legacy manuals, engineering documents, and capability fallbacks are excluded. See the knowledge-base maintenance guide. Grounding cases run with no model |
-| 4b | done | Skill loader (`skills/`, pinned `v3_rules` and `language`), per-agent modules, `action_examples` seeded from the Quick Action gold plans, six `genre_profiles`, `user_preferences` at `/v1/ai/me/preferences` |
-| 5 | done | Composer v1: `compose` in Quick Action expands through a brief, a rules renderer, and a validator into one `midi.create_clip`. Samples and fx stay unavailable. Flutter renderers are not in this backend |
-| 6 | done | Goal graph: one genre question, plan approval, setup, composition through the composer, arrangement copies, budget stop, and a sweeper for runs left waiting. Mix and master stay in milestone 8 |
-| 7 | done | Pattern library: original Mixroom patterns, `patterns` table, ingest with a license check, search in the Composer prompt, and a listening rubric. No listening session has been scored |
-| 8 | done | Goal mix and master: measured mix.apply_goal passes, a master preview check, a review against the genre targets, diff plans for an open project, and an A/B copy for a wide rewrite |
-| 9+ | planned | Local hardening, mix-resolve, … (see PLAN.md §11) |
+Gateway and worker share Postgres and Redis. Run Alembic migrations before startup, including revision `0005` for request identity and terminal replay. Redis requires AOF or equivalent persistence and an eviction policy that protects job and operation records. The V4 client negotiates ordered replay. Deploy gateway and worker together after draining active V4 jobs. See the [migration and rollback procedure](../../docs/engineering/ai_agent_refactor/MIGRATION_AND_ROLLBACK.md).
 
 ## Customer reference knowledge
 

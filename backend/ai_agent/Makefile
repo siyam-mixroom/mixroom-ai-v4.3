@@ -27,10 +27,10 @@ typecheck:
 	uv run pyright ai_agent
 
 contracts:     ## validate contract schemas and samples
-	python3 tools/check_contracts.py
+	uv run python tools/check_contracts.py
 
 catalog:       ## regenerate command_catalog.json from the V3 assets
-	python3 tools/extract_v3_catalog.py && $(MAKE) contracts
+	uv run python tools/extract_v3_catalog.py && $(MAKE) contracts
 
 migrate:
 	docker compose run --rm -T gateway alembic upgrade head

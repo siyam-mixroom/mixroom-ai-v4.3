@@ -64,6 +64,7 @@ class AiAgentFollowUps {
 Map<String, dynamic> aiAgentManifest({
   required String appVersion,
   required String platform,
+  String? deviceId,
   required bool canMutate,
   required List<Map<String, dynamic>> instruments,
   required List<Map<String, dynamic>> effects,
@@ -73,7 +74,7 @@ Map<String, dynamic> aiAgentManifest({
     'schema_version': 'ai_v4_capability_manifest_1',
     'app_version': appVersion,
     'platform': platform,
-    'device_id': 'mixroom-$platform',
+    if (deviceId != null) 'device_id': deviceId,
     'commands': aiAgentCommands,
     'queries': aiAgentQueries,
     'measured_queries': measuredQueries,
@@ -442,9 +443,6 @@ Object aiAgentQueryResult(
           'true_peak_dbfs': lufs <= -70 ? -70 : math.min(-0.1, lufs + 10),
           'source': 'estimate',
         },
-        if (args['upload_preview'] == true)
-          'preview_upload_id':
-              'local_${(snapshot['state_digest'] as String).padRight(8, '0').substring(0, 8)}',
       };
     case 'analysis.clip':
       final clipId = args['clip_id']?.toString() ?? '';
@@ -909,17 +907,27 @@ class AiAgentIdleWatchdog {
 /// Serializes replies that the worker is waiting on, and lets live frames through.
 class AiAgentInboundQueue {
   Future<void> _chain = Future<void>.value();
+  int _pending = 0;
 
-  void add(
+  bool add(
     String type,
     Future<void> Function() handle, {
     void Function(Object error, StackTrace stack)? onError,
   }) {
     if (aiAgentFrameIsLive(type)) {
       unawaited(_run(handle, onError));
-      return;
+      return true;
     }
-    _chain = _chain.then((_) => _run(handle, onError));
+    if (_pending >= 64) return false;
+    _pending++;
+    _chain = _chain.then((_) async {
+      try {
+        await _run(handle, onError);
+      } finally {
+        _pending--;
+      }
+    });
+    return true;
   }
 
   Future<void> _run(

@@ -65,6 +65,16 @@ FRAME_SAMPLES = [
                              "limits": {"max_rows": 64, "max_notes_per_command": 256, "max_commands_per_batch": 16}}},
 ]
 
+FRAME_SAMPLES.extend([
+    {**FRAME_SAMPLES[2], "replay": True, "resume": {"run_id": "r", "last_applied_command_id": None, "cursor": "100-1"}},
+    {**FRAME_SAMPLES[1], "project_id": "p", "cursor": "100-2"},
+    {"type": "command.result", "v": 1, "batch_id": "b", "run_id": "r", "project_id": "p", "ok": True,
+     "state_digest": "revision", "receipts": [{"command_id": "c1", "ok": True}]},
+    {"type": "user.choice", "v": 1, "run_id": "r", "project_id": "p", "question_id": "q",
+     "answer": {"kind": "approval", "approved": True}},
+])
+
+
 
 def main() -> int:
     schemas, store = load_schemas()

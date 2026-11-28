@@ -3091,7 +3091,7 @@ void main() {
         (prepared.actions.first.data['notes'] as List).map(
           (note) => (note as Map)['velocity'],
         ),
-        <double>[0.8, 0.8, 0.8],
+        <double>[0.1, 0.5, 1.0],
       );
       expect(
         (prepared.actions.last.data['target'] as Map)['resource_ref'],
@@ -3102,6 +3102,12 @@ void main() {
           (note) => (note as Map)['pitch'],
         ),
         <int>[2, 62, 127],
+      );
+      expect(
+        (prepared.actions.last.data['expected_notes'] as List).map(
+          (note) => (note as Map)['velocity'],
+        ),
+        <double>[0.1, 0.5, 1.0],
       );
       expect(
         jsonEncode(prepared.actions.last.data),
@@ -8204,7 +8210,7 @@ void main() {
       expect(prepared.actions.last.data['preserve_clip_state'], isTrue);
     });
 
-    test('fixes inserted velocities while preserving replacement velocity', () {
+    test('preserves supplied velocity for replaced and appended notes', () {
       final plan = AiV3Plan.fromJson(
         _plan(<Map<String, dynamic>>[
           editCommand(
@@ -8232,7 +8238,7 @@ void main() {
       );
       final appendedNotes = prepared.actions.last.data['notes'] as List;
       expect(appendedNotes.first['velocity'], 0.35);
-      expect(appendedNotes.last['velocity'], 0.8);
+      expect(appendedNotes.last['velocity'], 0.1);
     });
 
     test('repeated appends use each preceding final clip length', () {

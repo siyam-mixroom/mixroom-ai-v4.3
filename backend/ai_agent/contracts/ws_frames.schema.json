@@ -88,11 +88,13 @@
         },
         "access_token": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "maxLength": 16384
         },
         "project_id": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "maxLength": 128
         },
         "locale": {
           "type": "string",
@@ -131,10 +133,17 @@
                       "type": "null"
                     }
                   ]
+                },
+                "cursor": {
+                  "type": "string",
+                  "pattern": "^[0-9]{1,20}-[0-9]{1,20}$"
                 }
               }
             }
           ]
+        },
+        "replay": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -201,6 +210,9 @@
               "$ref": "#/$defs/run_status"
             }
           ]
+        },
+        "replay": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -224,7 +236,9 @@
           "const": 1
         },
         "message_id": {
-          "type": "string"
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
         },
         "mode": {
           "type": "string",
@@ -240,7 +254,9 @@
         "conversation_id": {
           "anyOf": [
             {
-              "type": "string"
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 36
             },
             {
               "type": "null"
@@ -391,6 +407,10 @@
               }
             }
           ]
+        },
+        "project_id": {
+          "type": "string",
+          "maxLength": 128
         }
       },
       "required": [
@@ -486,6 +506,14 @@
         },
         "limits": {
           "type": "object"
+        },
+        "cursor": {
+          "type": "string",
+          "pattern": "^[0-9]{1,20}-[0-9]{1,20}$"
+        },
+        "project_id": {
+          "type": "string",
+          "maxLength": 128
         }
       },
       "required": [
@@ -565,6 +593,18 @@
         "requires_confirmation": {
           "type": "boolean",
           "description": "True when the batch contains a destructive command; the client shows a confirm sheet before applying."
+        },
+        "delivery_ttl_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cursor": {
+          "type": "string",
+          "pattern": "^[0-9]{1,20}-[0-9]{1,20}$"
+        },
+        "project_id": {
+          "type": "string",
+          "maxLength": 128
         }
       },
       "required": [
@@ -610,7 +650,7 @@
       }
     },
     "command_result": {
-      "description": "client -> server. Result of a batch. On failure, `failed_command_id` identifies the first failing command and `rolled_back` must be true unless rollback itself failed.",
+      "description": "client -> server. Result of a batch. On failure, `failed_command_id` identifies the first failing command and `rolled_back` is true only when rollback or no execution is known.",
       "properties": {
         "type": {
           "const": "command.result"
@@ -659,6 +699,14 @@
         "duplicate": {
           "type": "boolean",
           "description": "True when this batch_id was already applied (idempotent replay); receipts are the original ones."
+        },
+        "run_id": {
+          "type": "string",
+          "maxLength": 36
+        },
+        "project_id": {
+          "type": "string",
+          "maxLength": 128
         }
       },
       "required": [
@@ -700,6 +748,14 @@
         },
         "args": {
           "type": "object"
+        },
+        "cursor": {
+          "type": "string",
+          "pattern": "^[0-9]{1,20}-[0-9]{1,20}$"
+        },
+        "project_id": {
+          "type": "string",
+          "maxLength": 128
         }
       },
       "required": [
@@ -730,6 +786,14 @@
         "result": {},
         "error": {
           "$ref": "#/$defs/error_body"
+        },
+        "run_id": {
+          "type": "string",
+          "maxLength": 36
+        },
+        "project_id": {
+          "type": "string",
+          "maxLength": 128
         }
       },
       "required": [
@@ -776,6 +840,14 @@
         },
         "message": {
           "type": "string"
+        },
+        "run_id": {
+          "type": "string",
+          "maxLength": 36
+        },
+        "project_id": {
+          "type": "string",
+          "maxLength": 128
         }
       },
       "required": [
@@ -851,6 +923,14 @@
         "plan": {
           "description": "For approve_plan: the structured SongPlan or DiffPlan to render as a card.",
           "type": "object"
+        },
+        "cursor": {
+          "type": "string",
+          "pattern": "^[0-9]{1,20}-[0-9]{1,20}$"
+        },
+        "project_id": {
+          "type": "string",
+          "maxLength": 128
         }
       },
       "required": [
@@ -917,6 +997,21 @@
         },
         "cost_usd": {
           "type": "number"
+        },
+        "request_id": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "task_plan": {
+          "type": "object"
+        },
+        "cursor": {
+          "type": "string",
+          "pattern": "^[0-9]{1,20}-[0-9]{1,20}$"
+        },
+        "project_id": {
+          "type": "string",
+          "maxLength": 128
         }
       },
       "required": [
@@ -972,6 +1067,10 @@
               "type": "null"
             }
           ]
+        },
+        "cursor": {
+          "type": "string",
+          "pattern": "^[0-9]{1,20}-[0-9]{1,20}$"
         }
       },
       "required": [
@@ -1073,7 +1172,10 @@
             "busy",
             "provider_unavailable",
             "budget_exceeded",
-            "internal"
+            "internal",
+            "unknown_outcome",
+            "operation_conflict",
+            "cancelled"
           ]
         },
         "message": {
@@ -1108,6 +1210,14 @@
         },
         "error": {
           "$ref": "#/$defs/error_body"
+        },
+        "cursor": {
+          "type": "string",
+          "pattern": "^[0-9]{1,20}-[0-9]{1,20}$"
+        },
+        "project_id": {
+          "type": "string",
+          "maxLength": 128
         }
       },
       "required": [

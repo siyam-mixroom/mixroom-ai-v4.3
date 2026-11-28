@@ -1,0 +1,22 @@
+# Reliability test report
+
+The fault suites use synthetic projects, a scripted model, disposable storage and loopback sockets. No provider or customer project is involved.
+
+| Fault | Evidence |
+|---|---|
+| Socket lost before delivery | Gateway reconstruction reads the saved command by cursor. The fake DAW sees the original operation ID. |
+| Socket lost after apply and before receipt | A second gateway rejects the old socket, replays the original ID, and accepts the journaled receipt. The fake DAW keeps one undo entry. Flutter's loopback test also executes the handler once. |
+| Socket lost after receipt and before completion | The real macOS editor and JUCE apply one tempo edit through a scripted gateway. Replaying the batch returns the original digest. One undo entry restores the original tempo. |
+| Duplicate command or user message | First-result storage and client journal are exercised. The duplicate user request returns one run, one job and one quota reservation. |
+| Wrong project, install or login | Resume is denied. Frames from a different project, run or earlier socket do not advance the Flutter turn. |
+| Worker crash and redispatch | Reclaiming a run left running produces an explicit unknown outcome. An expired lease fences an issued but undelivered batch. The recovery sweep closes runs whose original Redis job delivery is gone, while live leases stay protected. |
+| Gateway restart and dropped final response | A fresh gateway rebuilds the socket and recovers the terminal frame from Postgres after the Redis event entry is removed. |
+| Access token expiry | Flutter's socket fixture expires the token after mutation. The reconnect obtains a fresh token and resumes the same run. |
+| Duplicate or stale user approval | Only one answer enqueues work. Unknown question IDs, model-fabricated approval and an approved plan with a changed DAW revision are refused. |
+| Parallel client or queue overload | Losing the Redis turn lock still leaves one active run in Postgres. The configured queue boundary returns busy before reserving another unit, and the Dart client retries a busy socket using a valid close code. |
+| Cancellation and delayed worker completion | A cancelled Postgres run stays cancelled after late completion. New commands are refused. The existing Flutter suspension tests cover rollback while waiting for verification. |
+| Incomplete transaction rollback | The scripted DAW leaves an edit applied and returns a failed receipt with incomplete rollback. The agent reports an unknown outcome and issues no follow-up edit. |
+| Process restart before run acknowledgement | A new Flutter session reads the saved request and resends its original ID, text and selection. Unscoped operations and acknowledgements from another project are ignored. |
+| Local restart during a mutation | Reopening the filesystem journal after an interrupted action retains the start marker. The handler cannot run the same ID again. |
+
+The verification scope includes SQLite and fake Redis fault injection, a Flutter loopback WebSocket fixture, and real Postgres and Redis smoke checks. Full native app kill and restart, end-to-end mobile suspension under a staged DAW operation, network reorder and large-scale failover remain open. The independent macOS native result is recorded in [TEST_REPORT.md](TEST_REPORT.md).

@@ -4,6 +4,8 @@ Mixroom is the world's first AI-assisted music production app
 
 ## Developer Notes
 
+The V4 assistant runs one backend agent against the Flutter and JUCE DAW. See the [backend setup](backend/ai_agent/README.md) and [architecture decision](docs/engineering/adr/0004-unified-agent-runtime.md).
+
 The app uses `ffmpeg_kit_flutter_new_full` for Android, iOS, and macOS.
 For Android Play releases, verify the final APK/AAB passes 16 KB native
 library alignment checks before submission.
