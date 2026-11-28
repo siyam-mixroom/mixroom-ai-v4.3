@@ -1,6 +1,8 @@
 # Test report
 
-PR #2's merge base is `c8584a968`. The GitHub base merge commit `6f441846` has the same file tree. The independently reviewed PR head was `282b4f35`. Local checks use Flutter 3.47.4, Dart 3.13.3 and the locked CI Python 3.12 environment.
+PR #2's merge base is `c8584a968`. The GitHub base merge commit `6f441846` has the same file tree. The final reliability review started from `072768e4`. Local checks use Flutter 3.47.4, Dart 3.13.3 and the locked CI Python 3.12 environment. See [final acceptance](#final-acceptance-fixture) for the latest results.
+
+## Earlier regression runs
 
 | Check | Baseline | Final local result |
 |---|---|---|
@@ -34,15 +36,6 @@ The opt-in `test_real_native_editor_gateway_worker_and_storage` launches `integr
 
 Run the fixture with `AI_AGENT_WS_STORAGE_TESTS=1 AI_AGENT_NATIVE_E2E=1 uv run pytest -q tests/test_ws_storage_integration.py -k real_native` using disposable migrated services and a native Flutter target. Set `AI_AGENT_NATIVE_DEVICE` to select a simulator or emulator. For Android, set `AI_AGENT_NATIVE_PORT` to an unused host port and forward the same port with `adb -s <device> reverse tcp:<port> tcp:<port>`. The mobile fixture sends app lifecycle events during the active edit.
 
-| Native or storage scenario | Evidence |
-|---|---|
-| Structured progress, steering, cancellation and approval | Covered by focused Flutter tests and backend graph/socket tests. Native coverage of all four together is open. |
-| Conversation reopening and app process restart | A Flutter session recovery test opens the same journal after receipt. End-to-end native process restart is open. |
-| Read-only access | Backend manifest gating and editor mutation checks are exercised outside the combined native fixture. |
-| Redis restart and failover | Redis AOF survived one container restart. Real socket tests cover missing queue entries and streams. Replica promotion is unverified. |
-| iOS lifecycle | The iPhone 17 simulator booted, but Flutter stopped before launch because `Runner.xcworkspace` was missing. In an isolated checkout, CocoaPods could not finish downloading `onnxruntime-c` because `download.onnxruntime.ai` presented a certificate with a hostname mismatch. |
-| Android lifecycle | No Android SDK, ADB or emulator target was available on the host. |
-
 Deterministic production coverage includes an agent that plans and builds a song, inspects the result, transposes the selected bass clip, and compares a second verified preview. A separate regression case supplies the fallback estimate after a render failure. The workflow keeps earlier receipts, skips mastering edits, and reports the unavailable preview. Flutter tests the estimate payload for the absence of a preview path or upload ID. Live models and producer listening were not used.
 
 Additional [fault scenarios](RELIABILITY_TEST_REPORT.md) and [timing measurements](PERFORMANCE_BASELINE.md) are recorded separately.
@@ -51,7 +44,7 @@ Additional [fault scenarios](RELIABILITY_TEST_REPORT.md) and [timing measurement
 
 The regression run at `795d53cc` passed 301 backend tests and 9 subtests with 5 opt-ins skipped, 506 V3 proxy tests and 547 subtests, and 428 focused Flutter tests with 4 skipped. Python type checking reported 0 errors and warnings. Contract generation, AI IP boundary, documentation, knowledge and pattern checks passed. A fresh database migrated to `0009`, downgraded to `0008`, and upgraded again. All six GitHub jobs passed on that commit.
 
-The repository-wide Flutter suite ran with the pinned toolchain and concurrency 6 on both `c8584a968` and `795d53cc`. The merge base had 4,583 passes, 28 skips, and 29 failures. The acceptance commit had 4,593 passes, 28 skips, and 26 failures. Every failing test on the acceptance commit was also a failing test on the merge base. An earlier concurrent run produced six additional failures that passed on both sides in isolated reruns of the three affected files.
+The repository-wide Flutter suite ran with the pinned toolchain and concurrency 6. The merge base had 4,583 passes, 28 skips, and 29 failures. The acceptance runtime at `795d53cc` and the report-only revision `76557bef` each had 4,593 passes, 28 skips, and 26 failures. Every failing test on those revisions also failed at the merge base. An earlier concurrent run produced six additional failures that passed on both sides in isolated reruns of the three affected files.
 
 Run the acceptance suites from the exact PR head. Use distinct PostgreSQL databases and Redis namespaces when running separate real-storage pytest processes concurrently. The worker intentionally scans all outstanding runs in its database.
 
