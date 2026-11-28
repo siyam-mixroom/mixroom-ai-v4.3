@@ -32,6 +32,12 @@ unchanged native/Auto evidence while no production scheduling code changes.
 
 ## Fast Local Checks
 
+Composer coverage includes the `segmented` macOS case in
+`integration_test/ai_agent_full_stack_test.dart`. It uses the local gateway,
+worker, PostgreSQL and Redis to verify same-row MIDI segments and atomic Undo.
+The separate native listening fixture builds disposable projects and exports
+blinded WAV pairs for producer review. [Composer test report](composer_v2/TEST_REPORT.md)
+
 For the [comment-control corrections](evidence/pro11_comment_controls_20261018/README.md),
 run `test/project_comments_ui_test.dart` for username/fallback, header spacing,
 reply-send contrast, resolve/reopen and localized layout checks. The isolated

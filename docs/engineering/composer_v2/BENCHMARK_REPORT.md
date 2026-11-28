@@ -25,3 +25,39 @@ UV_PYTHON=3.12 uv run python -m ai_agent.evals.composer.benchmarks \
 The benchmark uses the fake DAW's instrument IDs, with `COMPOSER_MIDI_LLM_PROGRAMS='{"0":"sfz.vsco_piano","33":"mixroom.sub_bass","drums":"mixroom.drum_kit_acoustic"}'` and a 36-second local timeout. The two observed 12-case runs used `--resume` for the second pass. The keys and example fixture map are separate from the real macOS upright piano catalog.
 
 [Local runtime and mapping](LOCAL_MIDI_LLM_SETUP.md) · [Evaluation method](EVALUATION_SPEC.md)
+
+## Completion increment
+
+The rerun kept the original 48 briefs, all 24 eligible cases, seeds, mapping, timeout and hard validation. It used the existing cached checkpoint on MPS in FP32.
+
+| Provider or comparison | Valid | Rejected | Unsupported | Median attempted latency |
+|---|---:|---:|---:|---:|
+| Legacy renderer with frozen notation | 36 | 0 | 12 | 1 ms |
+| V2 renderer with equivalent frozen notation | 36 | 0 | 12 | 14 ms |
+| Genre-aware deterministic rules | 48 | 0 | 0 | 1 ms |
+| MIDI-LLM, reviewed run | 5 | 19 | 24 | 25.469 s |
+| MIDI-LLM, adapted run | 7 | 17 | 24 | 25.868 s |
+| Hybrid with frozen writer and rules | 36 | 0 | 12 | 14 ms |
+
+The two additional local passes were hip-hop drums, which used the available named kick lane, and R&B bass, where a complete prefix fit the window and transposition by one octave preserved pitches relative to each other. The 17 remaining rejections were 10 density failures, 4 unplayable or unmapped drum pitches, 2 malformed durations, and 1 instrument/role mapping failure. A follow-up decoded the raw attacks for both malformed scores and reproduced both exclusions at the strict note-duration parser. They had 128 and 125 raw attacks and neither was adapted. The runtime reported 17.087 s to load and a peak RSS of approximately 8.0 GB in this run. This supports keeping MIDI-LLM opt-in.
+
+The hybrid row uses an injected writer that returns frozen notation and an actual rules candidate. Live hosted preference, latency and failure rates remain unmeasured. The local run, offline comparisons and malformed attack inventory are retained under `~/Desktop/MixRoom/composer-v2-evaluation/` in `adapter-benchmark.json`, `completion-benchmark.json` and `malformed-midi-inventory.json`. The reports contain rejection details, elapsed times, program and channel identity where decoded, raw and adapted note counts, and adaptation decisions.
+
+The optional `--extended-contexts` run adds six offline cases with different instruments, keys, densities and 3/4, 5/4, 6/8, 7/8 and 12/8 meters. It includes a 20-bar section and sparse, polyphonic and repeated patterns. The rules and hybrid comparators passed all six technically. Frozen V2 passed five and the legacy validator passed two. The supplemental run remains separate from the 24-case MIDI-LLM denominator.
+
+The native fixture rendered four pairs at 48 kHz stereo with the same presets, gain staging and beat range within each pair. The examples are a piano motif, rock drums, a three-part house section and an eligible local MIDI-LLM bass part compared with rules. Initial drum exports exceeded 0 dBTP. A verified rerun used a fixed −9 dB row gain for both sides of every pair. The audition copies match −23.0 LUFS and all measured below −3 dBTP. To reproduce the local bass variant, add `--resume --listening-local-case pop:bass` while the authenticated loopback runtime is up. Run the isolated JUCE fixture from the repository root.
+
+```sh
+flutter test --no-pub -d macos --timeout 3m \
+  --dart-define="COMPOSER_LISTENING_DIR=$LISTENING_DIRECTORY" \
+  integration_test/composer_native_listening_test.dart
+```
+
+Create loudness-matched playback files from `backend/ai_agent`.
+
+```sh
+UV_PYTHON=3.12 uv run --with numpy python -m ai_agent.evals.composer.technical_audio \
+  --listening-dir "$LISTENING_DIRECTORY"
+```
+
+Play the A and B WAVs in `level-matched/` and enter ratings in a copy of `native-listening-sheet.json` before opening `native-answer-key.json`. The original JUCE files and level-matched playback files have separate measurement reports. The sheet remains unscored.
