@@ -1,6 +1,6 @@
 # 0003: AI V4 Uses Server-Side Agents With A Client-Side Transactional Executor
 
-Status: Proposed (draft for review)
+Status: Superseded for primary-agent and delivery decisions by [ADR 0004](0004-unified-agent-runtime.md).
 Date: 2026-11-23
 Owner: AI Engineering
 Supersedes: [0002](0002-ai-v3-architecture.md) for planning, orchestration and

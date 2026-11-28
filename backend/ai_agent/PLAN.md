@@ -1,5 +1,7 @@
 # Mixroom AI Agent Backend (V4) — Implementation Plan
 
+> Historical design record. The current runtime and delivery decisions are in [ADR 0004](../../docs/engineering/adr/0004-unified-agent-runtime.md).
+
 **Stack:** Python 3.12 · FastAPI · **LangGraph + LangChain** · Postgres (pgvector) · Redis · Docker Compose locally → AWS later
 **Providers:** Claude (Anthropic), GPT (OpenAI), Gemini (Google), switchable per mode and per request via LangChain chat models
 **Decisions already made:** **reuse Mixroom App API auth (user JWTs) and entitlements** · **replace `backend/llm_proxy` and the V3 planner transport; keep and wrap the V3 Flutter executor, command handlers, context builder, analysis and mixing engine** (see §0) · **reuse the GoalVector + rule engine + producer-trained ONNX mixing pipeline as the mixing tool** · **V4 owns AI usage limits in Postgres with the existing per-plan semantics plus a new `ai_goal_runs_daily`** · **Composer writes MIDI and places library samples** · **local Docker Compose first, AWS (ap-northeast-2) only after the local checklist passes** · music engine lives inside the DAW (Flutter + JUCE) · backend keeps only transient project state · docs retrieval from the existing user manual in milestone 4 · production-ready from day one · **no workflow engine**: Goal runs are short (seconds to a couple of minutes); LangGraph's Postgres checkpointer gives resumability · **framework over hand-rolled loops**: all three modes are LangGraph graphs

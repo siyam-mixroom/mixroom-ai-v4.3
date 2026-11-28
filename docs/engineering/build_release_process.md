@@ -9,6 +9,8 @@ release ownership changes.
 
 ## Purpose
 
+V4 assistant builds configured with `AI_AGENT_BASE_URL` require a replay-enabled gateway. Apply the additive backend migration and roll gateway and worker together before enabling the build define. [Assistant rollout and rollback](ai_agent_refactor/MIGRATION_AND_ROLLBACK.md)
+
 PRO-11 current readiness (2026-10-18): ordinary app builds and the deployed
 comments endpoint are enabled, including Viewer/team collaboration. No special
 comments launch define is required. This supersedes the historical default-off

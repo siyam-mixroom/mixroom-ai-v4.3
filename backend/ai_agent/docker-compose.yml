@@ -29,7 +29,7 @@ services:
     <<: *app
     command: >
       sh -c "alembic upgrade head &&
-             uvicorn ai_agent.api.app:app --host 0.0.0.0 --port 8000 --reload"
+             uvicorn ai_agent.api.app:app --host 0.0.0.0 --port 8000 --reload --ws-max-size 1048576 --ws-max-queue 32"
     # Published on loopback only by default (repo convention for local servers).
     # For phone testing set GATEWAY_BIND=0.0.0.0 in .env and connect to the Mac's LAN IP.
     ports: ["${GATEWAY_BIND:-127.0.0.1}:8000:8000"]
@@ -66,7 +66,9 @@ services:
 
   redis:
     image: redis:7-alpine
-    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "always", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - redisdata:/data
     ports: ["127.0.0.1:6379:6379"]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
@@ -119,5 +121,6 @@ services:
 
 volumes:
   pgdata:
+  redisdata:
   minio:
   venv:

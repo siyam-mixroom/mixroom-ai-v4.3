@@ -59,8 +59,8 @@ def create_app() -> FastAPI:
             await request.app.state.runtime.redis.ping()
             async with database.session() as s:
                 await s.execute(__import__("sqlalchemy").text("SELECT 1"))
-        except Exception as e:  # pragma: no cover
-            return JSONResponse({"ok": False, "error": str(e)}, status_code=503)
+        except Exception:  # pragma: no cover
+            return JSONResponse({"ok": False, "error": "unavailable"}, status_code=503)
         return {"ok": True}
 
     return app
@@ -72,4 +72,5 @@ app = create_app()
 def main() -> None:
     import uvicorn
 
-    uvicorn.run("ai_agent.api.app:app", host="0.0.0.0", port=8000, reload=get_settings().is_local)
+    uvicorn.run("ai_agent.api.app:app", host="0.0.0.0", port=8000, reload=get_settings().is_local,
+                ws_max_size=1_048_576, ws_max_queue=32)

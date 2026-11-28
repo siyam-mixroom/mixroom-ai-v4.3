@@ -68,12 +68,14 @@ def note_problems(commands: list[dict[str, Any]], snapshot: dict[str, Any], mani
 def _destination_instrument(destination: dict[str, Any], rows: dict[int, dict[str, Any]], instruments: dict[str, dict[str, Any]]) -> tuple[dict[str, Any] | None, str | None]:
     if isinstance(destination.get("new_row"), dict):
         return instruments.get(destination["new_row"].get("instrument_id")), None
-    row = rows.get(destination.get("row_id"))
+    row_id = destination.get("row_id")
+    row = rows.get(row_id) if isinstance(row_id, int) else None
     if row is None:
         return None, None
     if row.get("kind") not in (None, "midi"):
         return None, f"row {row.get('row_id')} ({row.get('name')}) is an audio row; put MIDI on a MIDI row or use new_row"
-    return instruments.get(row.get("instrument_id")), None
+    instrument_id = row.get("instrument_id")
+    return (instruments.get(instrument_id) if isinstance(instrument_id, str) else None), None
 
 
 def _ranges(instrument: dict[str, Any] | None) -> list[tuple[int, int]]:
@@ -145,7 +147,8 @@ def _style(tool: str, notes: list[dict[str, Any]], key: tuple[str, set[int]] | N
 
 
 def _instrument_change(args: dict[str, Any], rows: dict[int, dict[str, Any]], clips: dict[str, dict[str, Any]], instruments: dict[str, dict[str, Any]]) -> list[str]:
-    instrument = instruments.get(args.get("instrument_id"))
+    instrument_id = args.get("instrument_id")
+    instrument = instruments.get(instrument_id) if isinstance(instrument_id, str) else None
     ranges = _ranges(instrument)
     if not ranges:
         return []

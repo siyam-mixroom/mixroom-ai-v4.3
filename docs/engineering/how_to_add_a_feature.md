@@ -8,6 +8,8 @@ expectations, test strategy, release gates, or code ownership changes.
 
 ## Purpose
 
+For AI tools, follow the command and query catalog, capability manifest, and verified execution workflow. [Adding DAW tools and music services](ai_agent_refactor/DEVELOPER_GUIDE.md)
+
 This is the default path for a new developer adding a small or medium Mixroom
 feature.
 

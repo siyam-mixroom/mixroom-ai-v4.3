@@ -196,8 +196,12 @@ import 'package:mixroom/helpers/audio_input_device_policy.dart';
 import 'package:mixroom/helpers/export_save_dialog.dart';
 import 'package:mixroom/l10n/l10n.dart';
 import 'package:mixroom/providers/locale_provider.dart';
+import 'package:mixroom/ai_agent/ai_agent_completion.dart';
+import 'package:mixroom/ai_agent/ai_agent_journal.dart';
 import 'package:mixroom/ai_agent/ai_agent_protocol.dart';
 import 'package:mixroom/ai_agent/ai_agent_session.dart';
+import 'package:mixroom/ai_agent/ai_agent_task_plan.dart';
+import 'package:mixroom/widgets/ai_agent_task_progress.dart';
 import 'package:mixroom/config/llm_config.dart';
 import 'package:mixroom/config/app_api_config.dart';
 import 'package:mixroom/helpers/audio_project_persistence.dart';
@@ -4246,10 +4250,19 @@ class AudioEditorScreen extends StatefulWidget {
 /// chat and transport controls without depending on platform accessibility
 /// semantics. Normal app construction never supplies this controller.
 class AudioEditorEvaluationController {
-  AudioEditorEvaluationController({this.libraryRootScanner, this.aiV3Planner});
+  AudioEditorEvaluationController({
+    this.libraryRootScanner,
+    this.aiV3Planner,
+    this.beforePresentAiCompletion,
+    this.beforeApplyAiBatch,
+    this.beforeVerifyAiBatch,
+  });
 
   final Future<AiLibraryRootScanResult> Function(String)? libraryRootScanner;
   final AiV3Planner? aiV3Planner;
+  final void Function(String text)? beforePresentAiCompletion;
+  final void Function(Map<String, dynamic> frame)? beforeApplyAiBatch;
+  final Future<void> Function()? beforeVerifyAiBatch;
   Future<Map<String, dynamic>> Function()? _libraryContext;
   Future<bool> Function(String)? _addSampleFolder;
   void Function(String)? _removeSampleFolder;
@@ -4273,6 +4286,9 @@ class AudioEditorEvaluationController {
   }
 
   Future<void> Function(String prompt)? _submit;
+  Future<void> Function(String prompt)? _sendChatInput;
+  VoidCallback? _stopChat;
+  VoidCallback? _freezeSourceWrites;
   Future<void> Function()? _undo;
   Future<void> Function()? _redo;
   Future<void> Function(Map<String, dynamic> handoff)? _executeV3Handoff;
@@ -4315,6 +4331,14 @@ class AudioEditorEvaluationController {
     if (callback == null) throw StateError('audio_editor_eval_not_attached');
     await callback(prompt);
   }
+  Future<void> sendChatInput(String prompt) async {
+    final callback = _sendChatInput;
+    if (callback == null) throw StateError('audio_editor_eval_not_attached');
+    await callback(prompt);
+  }
+
+  void stopChat() => _stopChat?.call();
+  void freezeSourceWrites() => _freezeSourceWrites?.call();
 
   Future<void> undo() async {
     final callback = _undo;
@@ -4375,6 +4399,9 @@ class AudioEditorEvaluationController {
     required Future<bool> Function(String) addSampleFolder,
     required void Function(String) removeSampleFolder,
     required Future<void> Function(String prompt) submit,
+    required Future<void> Function(String prompt) sendChatInput,
+    required VoidCallback stopChat,
+    required VoidCallback freezeSourceWrites,
     required Future<void> Function() undo,
     required Future<void> Function() redo,
     required Future<void> Function(Map<String, dynamic>) executeV3Handoff,
@@ -4395,6 +4422,9 @@ class AudioEditorEvaluationController {
     _addSampleFolder = addSampleFolder;
     _removeSampleFolder = removeSampleFolder;
     _submit = submit;
+    _sendChatInput = sendChatInput;
+    _stopChat = stopChat;
+    _freezeSourceWrites = freezeSourceWrites;
     _undo = undo;
     _redo = redo;
     _executeV3Handoff = executeV3Handoff;
@@ -4415,6 +4445,9 @@ class AudioEditorEvaluationController {
     _addSampleFolder = null;
     _removeSampleFolder = null;
     _submit = null;
+    _sendChatInput = null;
+    _stopChat = null;
+    _freezeSourceWrites = null;
     _undo = null;
     _redo = null;
     _executeV3Handoff = null;
@@ -8730,14 +8763,14 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   );
   late final ChatPipeline _chatPipeline;
   AiAgentSession? _aiAgentSession;
+  AiAgentJournal? _aiAgentJournal;
   final AiAgentFollowUps _aiAgentFollowUps = AiAgentFollowUps();
   bool _aiAgentTurnRunning = false;
   Completer<AiAgentUserReply>? _aiAgentChoice;
-  final Map<String, Map<String, dynamic>> _aiAgentBatches =
-      <String, Map<String, dynamic>>{};
   ({AiV3CoreContext context, ProjectState project})? _aiAgentFacts;
   String? _aiAgentFactsDigest;
   String? _aiAgentStatusPhase;
+  AiAgentTaskPlan? _aiAgentTaskPlan;
   String? _aiAgentLivePhase;
   TextMessage? _aiAgentActivityMessage;
   TextMessage? _aiAgentLiveReply;
@@ -9309,6 +9342,16 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if (existing.isNotEmpty) return existing;
     _assistantConversationSessionId = _newAssistantConversationSessionId();
     return _assistantConversationSessionId;
+  }
+
+  String _ensureAiAgentConversationSessionId() {
+    if (_assistantConversationSessionId.trim().isEmpty &&
+        _projectId.trim().isNotEmpty) {
+      // A first request can reach the gateway before chat autosave. Reopening
+      // the project must still find the same locally journaled conversation.
+      _assistantConversationSessionId = 'agent-project:${_projectId.trim()}';
+    }
+    return _ensureAssistantConversationSessionId();
   }
 
   void _rotateAssistantConversationSessionId() {
@@ -12577,6 +12620,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       removeSampleFolder: _removeSampleBrowserRoot,
       performanceAction: _runPerformanceTestAction,
       submit: _submitChatPrompt,
+      sendChatInput: (text) async {
+        _chatTextController.text = text;
+        await _submitBottomChatPrompt();
+      },
+      stopChat: _stopActiveChatFlow,
+      freezeSourceWrites: _projectAccessPolicy.freezeSourceWrites,
       undo: _performEditorUndo,
       redo: _performEditorRedo,
       executeV3Handoff: _presentAiV3Handoff,
@@ -13204,6 +13253,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       _scheduleEditorAutoSave();
     }
     setState(() => _isLoadingNextScreen = false);
+    // Durable replies are part of opening the project. Post-startup UI may
+    // wait for the user to dismiss onboarding or an initial-action dialog.
+    unawaited(_resumeSavedAiAgentRun());
     // Opening a project is not an edit. Real mutations schedule autosave.
     if (_playbackDeferredForCall) {
       _startCallAudioResumeWatch();
@@ -23012,6 +23064,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       projectState: json,
       mode: AudioProjectSaveMode.autosave,
     );
+    final agentJournal = _aiAgentJournal;
+    if (agentJournal != null && mounted) {
+      await _acknowledgeSavedAiAgentCompletions(agentJournal, json);
+    }
     await _refreshCompatibilityAudioStatus(project: json);
     if (_isPlaying) {
       // _scheduleCloudAutoSync intentionally does not run while playing.
@@ -72186,15 +72242,17 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       return;
     }
 
-    if (clipIndex == null ||
-        clipIndex < 0 ||
-        clipIndex >= _audioTracks.length ||
-        const <String>{
-          'create_clip',
-          'compose_bassline',
-          'compose_pattern',
-          'append_notes',
-        }.contains(operation)) {
+    final exactNotes = _toActionBool(data['exact_notes'], fallback: false);
+    if (!exactNotes &&
+        (clipIndex == null ||
+            clipIndex < 0 ||
+            clipIndex >= _audioTracks.length ||
+            const <String>{
+              'create_clip',
+              'compose_bassline',
+              'compose_pattern',
+              'append_notes',
+            }.contains(operation))) {
       notes = _withDefaultAiInsertedVelocity(notes);
     }
 
@@ -72202,7 +72260,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if (targetLengthBeats != null &&
         targetLengthBeats.isFinite &&
         targetLengthBeats > 0.0 &&
-        !_toActionBool(data['exact_notes'], fallback: false)) {
+        !exactNotes) {
       final currentSpan = notes
           .map((n) => n.startBeat + n.lengthBeats)
           .fold<double>(0.0, math.max);
@@ -77344,6 +77402,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   void _insertChatTextMessage({
     required String authorId,
     required String text,
+    String? messageId,
     DateTime? createdAt,
     Map<String, dynamic>? metadata,
     bool persist = true,
@@ -77358,7 +77417,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       ..._chatController.messages,
       ..._pendingChatInsertions,
     ];
-    if (existingMessages.isNotEmpty) {
+    if (messageId != null) {
+      if (existingMessages.any((message) => message.id == messageId)) return;
+    } else if (existingMessages.isNotEmpty) {
       final lastMessage = existingMessages.last;
       if (lastMessage is TextMessage &&
           lastMessage.authorId == authorId &&
@@ -77369,7 +77430,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
     _pendingChatInsertions.add(
       TextMessage(
-        id: const Uuid().v4(),
+        id: messageId ?? const Uuid().v4(),
         authorId: authorId,
         createdAt: (createdAt ?? DateTime.now()).toUtc(),
         text: cappedText,
@@ -77509,6 +77570,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         !_isProjectLoading &&
         !_isLoadingNextScreen,
     'tempo_bpm': _tempo,
+    'waiting_for_ai_choice': _aiAgentChoice != null && !_aiAgentChoice!.isCompleted,
+    'applying_ai_batch': _v3ExecutionInProgress,
     'rows': <Map<String, dynamic>>[
       for (var index = 0; index < _rows.length; index++)
         <String, dynamic>{
@@ -78019,6 +78082,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                   if (!applied) throw StateError('v3_action_not_fully_applied');
                 }),
                 verify: () async {
+                  final beforeVerify = widget.evaluationController?.beforeVerifyAiBatch;
+                  if (beforeVerify != null) await beforeVerify();
+                  if (chatFlowId != null) _throwIfChatFlowStopped(chatFlowId);
                   await _awaitChatAudioReady(chatFlowId);
                   final verified = await _verifyAiV3Expectations(expectations);
                   if (verified) {
@@ -78189,7 +78255,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         elapsedMs: executionStopwatch.elapsedMilliseconds,
         errorCode: error.causeCode,
       );
-      if ((error.rollbackIncomplete || !artifactCleanupComplete) &&
+      if (announce &&
+          (error.rollbackIncomplete || !artifactCleanupComplete) &&
           _activeChatPrompt != null &&
           chatFlowId != null &&
           _isChatFlowActive(chatFlowId)) {
@@ -83270,10 +83337,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           }),
           onStop: _stopActiveChatFlow,
         )
-      : _ChatThinkingBubble(
-          working: _chatWaitWorking,
-          label: _aiAgentLivePhase,
-        );
+      : switch (_aiAgentTaskPlan) {
+          final plan? => AiAgentTaskProgress(plan: plan, onStop: _stopActiveChatFlow),
+          null => _ChatThinkingBubble(working: _chatWaitWorking, label: _aiAgentLivePhase),
+        };
 
   void _showCopiedChatMessageFeedback(String messageId) {
     _copiedChatMessageTimer?.cancel();
@@ -85764,11 +85831,57 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     return true;
   }
 
+  Future<void> _resumeSavedAiAgentRun() async {
+    if (!LlmConfig.aiAgentEnabled || _projectId.trim().isEmpty || !mounted) return;
+    final conversation = _ensureAiAgentConversationSessionId();
+    final conversationId = aiAgentConversationId(conversation);
+    try {
+      final scope = _aiAgentJournalScope(conversationId);
+      final journal = await _openAiAgentJournal();
+      for (final completion in await _readAiAgentCompletions(journal, scope)) {
+        if (!mounted || _assistantConversationSessionId != conversation) return;
+        await _presentAiAgentCompletion(conversationId, completion);
+      }
+      if (await journal.readTurn(scope) != null &&
+          mounted &&
+          !_isThinking &&
+          !_aiAgentTurnRunning &&
+          _assistantConversationSessionId == conversation) {
+        final session = await _ensureAiAgentSession();
+        if (await session.hasSavedRun(conversationId) &&
+            mounted && !_isThinking && !_aiAgentTurnRunning &&
+            _assistantConversationSessionId == conversation) {
+          await _runAiAgentTurn('', bubbleShown: true, resumedConversation: conversationId);
+        }
+      }
+    } catch (error, stackTrace) {
+      _reportAiChatFailure(error, stackTrace, stage: 'ai_agent_recovery');
+    }
+  }
+
   Future<bool> _submitAiAgentPrompt(
     String userText, {
     String? displayText,
   }) async {
     if (_isThinking) return false;
+    final conversationId = aiAgentConversationId(_ensureAiAgentConversationSessionId());
+    try {
+      final session = await _ensureAiAgentSession();
+      if (!mounted || _isThinking) return false;
+      if (await session.hasSavedRun(conversationId)) {
+        if (!mounted || _isThinking) return false;
+        _queueAiAgentFollowUp(userText);
+        final ok = await _runAiAgentTurn('', bubbleShown: true, resumedConversation: conversationId);
+        if (ok) unawaited(_sendAiAgentFollowUps());
+        return ok;
+      }
+    } on AiAgentException catch (error) {
+      _insertAiFailureSystemText(error.message);
+      return false;
+    } catch (error, stackTrace) {
+      _reportAiChatFailure(error, stackTrace, stage: 'ai_agent_recovery');
+      return false;
+    }
     final ok = await _runAiAgentTurn(userText, displayText: displayText);
     unawaited(_sendAiAgentFollowUps());
     return ok;
@@ -85792,43 +85905,43 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     String userText, {
     String? displayText,
     bool bubbleShown = false,
+    String? resumedConversation,
   }) async {
     _aiAgentStatusPhase = null;
+    _aiAgentTaskPlan = null;
     _aiAgentLivePhase = null;
     _aiAgentActivityMessage = null;
     _aiAgentLiveReply = null;
     _aiAgentTurnRunning = true;
     final chatFlowId = _beginChatFlow(prompt: userText);
     if (!bubbleShown) _insertUserChatText(displayText ?? userText);
+    AiAgentSession? session;
+    final conversationId = resumedConversation ??
+        aiAgentConversationId(_ensureAiAgentConversationSessionId());
     try {
-      final session = await _ensureAiAgentSession();
+      session = await _ensureAiAgentSession();
       if (!_isChatFlowActive(chatFlowId)) return false;
-      final reply = await session.send(
-        userText,
-        conversationId: aiAgentConversationId(
-          _ensureAssistantConversationSessionId(),
-        ),
-        selection: _aiAgentSelection(),
-      );
-      final live = _aiAgentLiveReply;
-      if (live == null) {
-        if (reply.trim().isNotEmpty) {
-          _insertAssistantChatText(
-            reply,
-            modelAuthored: true,
-            metadata: const <String, dynamic>{'source': 'ai_agent'},
-          );
-        }
-      } else {
-        final finalText = reply.trim().isEmpty ? live.text : reply.trim();
-        if (finalText != live.text) {
-          _replaceAiAgentMessage(live, finalText);
-        }
-        _scheduleChatHistoryPersist();
+      final reply = resumedConversation != null
+          ? await session.resume(resumedConversation)
+          : await session.send(
+              userText,
+              conversationId: conversationId,
+              selection: _aiAgentSelection(),
+            );
+      final completion = session.lastCompletion;
+      if (completion != null) {
+        await _presentAiAgentCompletion(conversationId, completion);
+      } else if (reply.trim().isNotEmpty) {
+        _insertAssistantChatText(reply, modelAuthored: true);
       }
       return true;
     } on AiAgentException catch (error) {
-      _insertAiFailureSystemText(error.message);
+      final completion = session?.lastCompletion;
+      if (session != null && completion?.errorCode != null) {
+        await _presentAiAgentCompletion(conversationId, completion!);
+      } else {
+        _insertAiFailureSystemText(error.message);
+      }
       return false;
     } catch (error, stackTrace) {
       _reportAiChatFailure(error, stackTrace, stage: 'ai_agent');
@@ -85843,6 +85956,86 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       _endChatFlow(chatFlowId);
     }
   }
+
+  String _aiAgentCompletionText(AiAgentCompletion completion) =>
+      _truncateChatMessageText(completion.errorCode == null
+          ? completion.text.trim()
+          : _centeredSystemChatText(completion.text));
+
+  Future<void> _presentAiAgentCompletion(
+    String conversationId,
+    AiAgentCompletion completion,
+  ) async {
+    if (!mounted || aiAgentConversationId(_assistantConversationSessionId) != conversationId) return;
+    final text = _aiAgentCompletionText(completion);
+    widget.evaluationController?.beforePresentAiCompletion?.call(text);
+    if (text.isEmpty) {
+      final scope = _aiAgentJournalScope(conversationId);
+      await _aiAgentJournal?.clearTurn(scope, completion.deliveryId);
+      await _aiAgentJournal?.acknowledgeCompletion(scope, completion.deliveryId);
+      return;
+    }
+    await _chatMutationQueue;
+    if (!mounted || aiAgentConversationId(_assistantConversationSessionId) != conversationId) return;
+    final isError = completion.errorCode != null;
+    final matches = _chatController.messages.whereType<TextMessage>()
+        .where((message) => message.id == completion.messageId);
+    final current = matches.isEmpty ? null : matches.first;
+    if (current != null) {
+      if (current.text != text) {
+        await _enqueueChatMutation(() =>
+            _chatController.updateMessage(current, current.copyWith(text: text)));
+      }
+      _scheduleChatHistoryPersist();
+      return;
+    }
+    if (isError) _dawPet.fail(_activeChatFlowId);
+    _insertChatTextMessage(
+      authorId: isError ? 'system' : 'assistant',
+      text: text,
+      messageId: completion.messageId,
+      createdAt: completion.createdAt,
+      metadata: {'source': isError ? 'ai_chat_failure' : 'ai_agent'},
+    );
+  }
+
+  Future<void> _acknowledgeSavedAiAgentCompletions(
+    AiAgentJournal journal,
+    Map<String, dynamic> savedProject,
+  ) async {
+    final history = ProjectChatHistory.fromJson(savedProject['assistantChat']);
+    if (history.stateSessionId.isEmpty || history.messages.isEmpty) return;
+    final conversationId = aiAgentConversationId(history.stateSessionId);
+    final scope = _aiAgentJournalScope(conversationId);
+    final texts = {for (final message in history.messages) message.id: message.text};
+    try {
+      for (final completion in await _readAiAgentCompletions(journal, scope)) {
+        if (texts[completion.messageId] == _aiAgentCompletionText(completion)) {
+          await journal.clearTurn(scope, completion.deliveryId);
+          await journal.acknowledgeCompletion(scope, completion.deliveryId);
+        }
+      }
+    } catch (error) {
+      debugPrint('Assistant completion acknowledgement failed: $error');
+    }
+  }
+
+  Future<AiAgentJournal> _openAiAgentJournal() async =>
+      _aiAgentJournal ??= AiAgentJournal(await getApplicationSupportDirectory());
+
+  String _aiAgentJournalScope(String conversationId) =>
+      AiAgentSession.journalScope(
+        url: LlmConfig.aiAgentBaseUrl.trim(),
+        accountScope: context.read<AuthService>().signedInUser?.userId ?? '',
+        projectId: _projectId.trim().isEmpty ? 'local' : _projectId.trim(),
+        conversationId: conversationId,
+      );
+
+  Future<List<AiAgentCompletion>> _readAiAgentCompletions(
+    AiAgentJournal journal, String scope,
+  ) async => (await journal.pendingCompletions(scope))
+      .map(AiAgentCompletion.fromJson).toList()
+    ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
 
   Map<String, dynamic>? _aiAgentSelection() {
     final primary = _timelinePrimarySelectedClipIndex;
@@ -85870,16 +86063,30 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         'The editor closed before the assistant connected.',
       );
     }
+    final auth = context.read<AuthService>();
+    final journal = await _openAiAgentJournal();
+    final installationId = await journal.installationId();
+    if (!mounted) {
+      throw const AiAgentException('The editor closed before the assistant connected.');
+    }
     final catalog = facts.context.data['instrument_catalog'];
     final effects = facts.context.data['effects'];
+    final connected = _aiAgentSession;
+    if (connected != null) return connected;
+    unawaited(journal.prune().catchError((Object _) {}));
     final session = AiAgentSession(
       url: LlmConfig.aiAgentBaseUrl.trim(),
-      tokenProvider: context.read<AuthService>().getIdTokenOrNull,
+      tokenProvider: auth.getIdTokenOrNull,
+      refreshTokenProvider: auth.refreshIdTokenOrNull,
+      stateDigestProvider: _freshAiV3StateFingerprint,
+      accountScope: auth.signedInUser?.userId ?? '',
+      journal: journal,
       projectId: _projectId.trim().isEmpty ? 'local' : _projectId.trim(),
       locale: aiAgentLocale(Localizations.localeOf(context).languageCode),
       manifest: aiAgentManifest(
         appVersion: version,
         platform: aiAgentPlatform(),
+        deviceId: installationId,
         canMutate: _canMutateProject,
         instruments: catalog is List
             ? catalog
@@ -85899,6 +86106,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       onAsk: _askAiAgent,
       onStatus: _showAiAgentStatus,
       onDelta: _paintAiAgentDelta,
+      onSteeringRejected: (_, reason) => _insertSystemChatText(
+        reason == 'limit'
+            ? 'This task has reached its steering limit. Send a follow-up when it finishes.'
+            : 'The assistant could not apply that instruction to this task. Send it as a new request.',
+      ),
     );
     _aiAgentSession = session;
     return session;
@@ -86182,13 +86394,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         trimEndMs: lengthMs,
       );
       if (raw['integrated_lufs_est'] is! num) return null;
-      final digest = _freshAiV3StateFingerprint();
       return <String, dynamic>{
         'analysis': <String, dynamic>{...raw, 'source': 'export'},
         'preview_path': output.path,
-        if (args['upload_preview'] == true)
-          'preview_upload_id':
-              'local_${digest.padRight(8, '0').substring(0, 8)}',
       };
     } catch (error, stackTrace) {
       debugPrint('AI master export fell back to an estimate: $error');
@@ -86245,8 +86453,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   void _showAiAgentStatus(Map<String, dynamic> frame) {
+    final plan = AiAgentTaskPlan.fromFrame(frame['task_plan'], current: _aiAgentTaskPlan);
+    if (!identical(plan, _aiAgentTaskPlan) && mounted) {
+      setState(() => _aiAgentTaskPlan = plan);
+    }
     final phase = frame['phase']?.toString() ?? '';
-    if (phase.isEmpty) return;
+    if (phase.isEmpty || phase == 'task_plan') return;
     final raw = frame['message']?.toString().trim() ?? '';
     final label = raw.isEmpty ? phase : raw;
     if (_aiAgentStatusIsQuiet(label)) return;
@@ -86339,11 +86551,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   Future<Map<String, dynamic>> _executeAiAgentBatch(
     Map<String, dynamic> frame,
   ) async {
-    final batchId = frame['batch_id']?.toString() ?? '';
-    final cached = _aiAgentBatches[batchId];
-    if (batchId.isNotEmpty && cached != null) {
-      return <String, dynamic>{...cached, 'duplicate': true};
-    }
+    widget.evaluationController?.beforeApplyAiBatch?.call(frame);
     final commands = (frame['commands'] as List? ?? const <Object>[])
         .whereType<Map>()
         .map((command) => Map<String, dynamic>.from(command))
@@ -86356,9 +86564,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         'commands=${commands.length} code=${error?['code']} '
         'message=${error?['message']}',
       );
-    }
-    if (batchId.isNotEmpty) {
-      _aiAgentBatches[batchId] = result;
     }
     _aiAgentFacts = null;
     _aiAgentFactsDigest = null;
@@ -86529,6 +86734,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       _setV3ExecutionInProgress(false);
     }
     final succeeded = report?['status'] == 'succeeded';
+    final uncertain = report == null ||
+        report['status'] == 'failed_rollback_incomplete' ||
+        report['rollback'] == 'incomplete' ||
+        report['artifact_cleanup'] == 'incomplete';
     final observed =
         (report?['observed_mutations'] as List? ?? const <Object>[])
             .whereType<Map>()
@@ -86536,7 +86745,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             .toList(growable: false);
     final message = report?['message']?.toString().trim().isNotEmpty == true
         ? report!['message'].toString()
-        : 'the change was not applied';
+        : 'The DAW could not verify this edit. Check the project before retrying.';
     const knownErrors = <String>{
       'stale_state',
       'prepare_failed',
@@ -86545,9 +86754,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       'unknown_command',
     };
     final reported = report?['error']?.toString() ?? '';
-    final errorCode = knownErrors.contains(reported)
-        ? reported
-        : 'apply_failed';
+    final errorCode = uncertain
+        ? 'unknown_outcome'
+        : (knownErrors.contains(reported) ? reported : 'apply_failed');
     return aiAgentCommandResult(
       batchId: batchId,
       ok: succeeded,
@@ -86559,7 +86768,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         errorCode: errorCode,
         errorMessage: message,
       ),
-      rolledBack: !succeeded,
+      rolledBack: !succeeded && !uncertain,
       retryable: errorCode == 'stale_state',
       failedCommandId: succeeded || commands.isEmpty
           ? null
@@ -88527,7 +88736,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         _aiAgentTurnRunning &&
         (_aiAgentChoice == null || _aiAgentChoice!.isCompleted)) {
       _chatTextController.clear();
+      if (await _aiAgentSession?.steer(text) ?? false) {
+        _insertUserChatText(text);
+        return;
+      }
       _queueAiAgentFollowUp(text);
+      unawaited(_sendAiAgentFollowUps());
       return;
     }
     if (_isThinking) {

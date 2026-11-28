@@ -1,6 +1,5 @@
 {
   "schema_version": "ai_v4_command_catalog_1",
-  "generated_by": "backend/ai_agent/tools/extract_v3_catalog.py",
   "v3_plan_schema_version": "plan_v3_prototype_2",
   "command_count": 61,
   "commands": [
@@ -33,7 +32,8 @@
       "execution": "transactional",
       "output": null,
       "family": "automation_edit",
-      "v1_statuses": []
+      "v1_statuses": [],
+      "client_adapter": "prepared_action"
     },
     {
       "name": "automation.gain_fade",
@@ -92,7 +92,8 @@
       "execution": "transactional",
       "output": null,
       "family": "automation_edit",
-      "v1_statuses": []
+      "v1_statuses": [],
+      "client_adapter": "prepared_action"
     },
     {
       "name": "automation.set_points",
@@ -149,7 +150,8 @@
       "execution": "transactional",
       "output": null,
       "family": "automation_edit",
-      "v1_statuses": []
+      "v1_statuses": [],
+      "client_adapter": "prepared_action"
     },
     {
       "name": "clip.adjust_pitch_semitones",
@@ -181,7 +183,8 @@
       "execution": "transactional",
       "output": null,
       "family": "clip_edit",
-      "v1_statuses": []
+      "v1_statuses": [],
+      "client_adapter": "prepared_action"
     },
     {
       "name": "clip.align_first_sound",
@@ -282,7 +285,8 @@
       "execution": "transactional",
       "output": null,
       "family": "clip_edit",
-      "v1_statuses": []
+      "v1_statuses": [],
+      "client_adapter": "prepared_action"
     },
     {
       "name": "clip.align_tempo_to_project",
@@ -316,7 +320,8 @@
       "execution": "transactional",
       "output": null,
       "family": "clip_edit",
-      "v1_statuses": []
+      "v1_statuses": [],
+      "client_adapter": "prepared_action"
     },
     {
       "name": "clip.convert_to_midi",
@@ -350,7 +355,8 @@
       "family": "midi_compose",
       "v1_statuses": [
         "partial"
-      ]
+      ],
+      "client_adapter": "prepared_action"
     },
     {
       "name": "clip.delete",
@@ -375,7 +381,8 @@
       "execution": "transactional",
       "output": null,
       "family": "clip_edit",
-      "v1_statuses": []
+      "v1_statuses": [],
+      "client_adapter": "prepared_action"
     },
     {
       "name": "clip.duplicate_to",
@@ -411,7 +418,8 @@
       "execution": "transactional",
       "output": "clip",
       "family": "clip_edit",
-      "v1_statuses": []
+      "v1_statuses": [],
+      "client_adapter": "prepared_action"
     },
     {
       "name": "clip.glue",
@@ -456,7 +464,8 @@
       "execution": "transactional",
       "output": null,
       "family": "clip_edit",
-      "v1_statuses": []
+      "v1_statuses": [],
+      "client_adapter": "prepared_action"
     },
     {
       "name": "clip.move_by_beats",
@@ -486,7 +495,8 @@
       "execution": "transactional",
       "output": null,
       "family": "clip_edit",
-      "v1_statuses": []
+      "v1_statuses": [],
+      "client_adapter": "prepared_action"
     },
     {
       "name": "clip.move_to_row",
@@ -550,7 +560,8 @@
       "execution": "transactional",
       "output": null,
       "family": "clip_edit",
-      "v1_statuses": []
+      "v1_statuses": [],
+      "client_adapter": "prepared_action"
     },
     {
       "name": "clip.scale_timeline_length",
@@ -586,7 +597,8 @@
       "execution": "transactional",
       "output": null,
       "family": "clip_edit",
-      "v1_statuses": []
+      "v1_statuses": [],
+      "client_adapter": "prepared_action"
     },
     {
       "name": "clip.separate_stems",
@@ -612,7 +624,8 @@
       "execution": "staged_job",
       "output": "clips",
       "family": "stem_separate",
-      "v1_statuses": []
+      "v1_statuses": [],
+      "client_adapter": "prepared_action"
     },
     {
       "name": "clip.set_pitch_semitones",
@@ -644,7 +657,8 @@
       "execution": "transactional",
       "output": null,
       "family": "clip_edit",
-      "v1_statuses": []
+      "v1_statuses": [],
+      "client_adapter": "prepared_action"
     },
     {
       "name": "clip.set_source_tempo_bpm",
@@ -676,7 +690,8 @@
       "execution": "transactional",
       "output": null,
       "family": "clip_edit",
-      "v1_statuses": []
+      "v1_statuses": [],
+      "client_adapter": "prepared_action"
     },
     {
       "name": "clip.set_tempo_follow_mode",
@@ -711,7 +726,8 @@
       "execution": "transactional",
       "output": null,
       "family": "clip_edit",
-      "v1_statuses": []
+      "v1_statuses": [],
+      "client_adapter": "prepared_action"
     },
     {
       "name": "clip.set_timeline_length_beats",
@@ -747,7 +763,8 @@
       "execution": "transactional",
       "output": null,
       "family": "clip_edit",
-      "v1_statuses": []
+      "v1_statuses": [],
+      "client_adapter": "prepared_action"
     },
     {
       "name": "clip.split_at",
@@ -778,7 +795,8 @@
       "execution": "transactional",
       "output": "clips",
       "family": "clip_edit",
-      "v1_statuses": []
+      "v1_statuses": [],
+      "client_adapter": "prepared_action"
     },
     {
       "name": "clip.trim_silence",
@@ -820,7 +838,8 @@
       "execution": "transactional",
       "output": null,
       "family": "clip_edit",
-      "v1_statuses": []
+      "v1_statuses": [],
+      "client_adapter": "prepared_action"
     },
     {
       "name": "clip.trim_to_range",
@@ -857,7 +876,8 @@
       "execution": "transactional",
       "output": null,
       "family": "clip_edit",
-      "v1_statuses": []
+      "v1_statuses": [],
+      "client_adapter": "prepared_action"
     },
     {
       "name": "effect.ensure_configured",
@@ -913,7 +933,8 @@
       "execution": "transactional",
       "output": null,
       "family": "effect_edit",
-      "v1_statuses": []
+      "v1_statuses": [],
+      "client_adapter": "prepared_action"
     },
     {
       "name": "effect.ensure_hosted_plugin",
@@ -1056,7 +1077,8 @@
       "execution": "transactional",
       "output": null,
       "family": "effect_edit",
-      "v1_statuses": []
+      "v1_statuses": [],
+      "client_adapter": "prepared_action"
     },
     {
       "name": "effect.set_bypassed",
@@ -1087,7 +1109,8 @@
       "execution": "transactional",
       "output": null,
       "family": "effect_edit",
-      "v1_statuses": []
+      "v1_statuses": [],
+      "client_adapter": "prepared_action"
     },
     {
       "name": "group.create",
@@ -1132,7 +1155,8 @@
       "execution": "transactional",
       "output": "group",
       "family": "row_group_edit",
-      "v1_statuses": []
+      "v1_statuses": [],
+      "client_adapter": "prepared_action"
     },
     {
       "name": "group.remove_row",
@@ -1162,7 +1186,8 @@
       "execution": "transactional",
       "output": null,
       "family": "row_group_edit",
-      "v1_statuses": []
+      "v1_statuses": [],
+      "client_adapter": "prepared_action"
     },
     {
       "name": "group.set_collapsed",
@@ -1192,7 +1217,8 @@
       "execution": "transactional",
       "output": null,
       "family": "row_group_edit",
-      "v1_statuses": []
+      "v1_statuses": [],
+      "client_adapter": "prepared_action"
     },
     {
       "name": "midi.append_notes",
@@ -1255,7 +1281,8 @@
       "execution": "transactional",
       "output": null,
       "family": "midi_compose",
-      "v1_statuses": []
+      "v1_statuses": [],
+      "client_adapter": "prepared_action"
     },
     {
       "name": "midi.chop_notes",
@@ -1319,7 +1346,8 @@
       "execution": "transactional",
       "output": null,
       "family": "midi_compose",
-      "v1_statuses": []
+      "v1_statuses": [],
+      "client_adapter": "prepared_action"
     },
     {
       "name": "midi.create_clip",
@@ -1434,7 +1462,8 @@
       "execution": "transactional",
       "output": "midi_clip",
       "family": "midi_compose",
-      "v1_statuses": []
+      "v1_statuses": [],
+      "client_adapter": "prepared_action"
     },
     {
       "name": "midi.import_file",
@@ -1617,7 +1646,8 @@
       "execution": "transactional",
       "output": null,
       "family": "midi_compose",
-      "v1_statuses": []
+      "v1_statuses": [],
+      "client_adapter": "prepared_action"
     },
     {
       "name": "midi.transpose",
@@ -1649,7 +1679,8 @@
       "execution": "transactional",
       "output": null,
       "family": "midi_compose",
-      "v1_statuses": []
+      "v1_statuses": [],
+      "client_adapter": "prepared_action"
     },
     {
       "name": "mix.apply_goal",
@@ -1905,7 +1936,8 @@
       "execution": "transactional",
       "output": null,
       "family": "mix_goal",
-      "v1_statuses": []
+      "v1_statuses": [],
+      "client_adapter": "prepared_action"
     },
     {
       "name": "project.duplicate",
@@ -2095,7 +2127,8 @@
       "execution": "transactional",
       "output": null,
       "family": "project_edit",
-      "v1_statuses": []
+      "v1_statuses": [],
+      "client_adapter": "prepared_action"
     },
     {
       "name": "project.set_tempo_from_clip",
@@ -2129,7 +2162,8 @@
       "execution": "transactional",
       "output": null,
       "family": "clip_edit",
-      "v1_statuses": []
+      "v1_statuses": [],
+      "client_adapter": "prepared_action"
     },
     {
       "name": "project.set_time_signature",
@@ -2196,7 +2230,8 @@
       "execution": "transactional",
       "output": null,
       "family": "row_mix",
-      "v1_statuses": []
+      "v1_statuses": [],
+      "client_adapter": "prepared_action"
     },
     {
       "name": "row.adjust_pan",
@@ -2228,7 +2263,8 @@
       "execution": "transactional",
       "output": null,
       "family": "row_mix",
-      "v1_statuses": []
+      "v1_statuses": [],
+      "client_adapter": "prepared_action"
     },
     {
       "name": "row.apply_phone_mic_cleanup",
@@ -2254,7 +2290,8 @@
       "execution": "transactional",
       "output": null,
       "family": "audio_enhance",
-      "v1_statuses": []
+      "v1_statuses": [],
+      "client_adapter": "prepared_action"
     },
     {
       "name": "row.create",
@@ -2380,7 +2417,8 @@
       "execution": "transactional",
       "output": "row",
       "family": "row_create",
-      "v1_statuses": []
+      "v1_statuses": [],
+      "client_adapter": "prepared_action"
     },
     {
       "name": "row.delete",
@@ -2405,7 +2443,8 @@
       "execution": "transactional",
       "output": null,
       "family": "row_delete",
-      "v1_statuses": []
+      "v1_statuses": [],
+      "client_adapter": "prepared_action"
     },
     {
       "name": "row.rename",
@@ -2436,7 +2475,8 @@
       "execution": "transactional",
       "output": null,
       "family": "row_rename",
-      "v1_statuses": []
+      "v1_statuses": [],
+      "client_adapter": "prepared_action"
     },
     {
       "name": "row.select",
@@ -2461,7 +2501,8 @@
       "execution": "immediate",
       "output": null,
       "family": "row_select",
-      "v1_statuses": []
+      "v1_statuses": [],
+      "client_adapter": "prepared_action"
     },
     {
       "name": "row.set_color",
@@ -2502,7 +2543,8 @@
       "execution": "transactional",
       "output": null,
       "family": "row_color_edit",
-      "v1_statuses": []
+      "v1_statuses": [],
+      "client_adapter": "prepared_action"
     },
     {
       "name": "row.set_gain_db",
@@ -2534,7 +2576,8 @@
       "execution": "transactional",
       "output": null,
       "family": "row_mix",
-      "v1_statuses": []
+      "v1_statuses": [],
+      "client_adapter": "prepared_action"
     },
     {
       "name": "row.set_instrument",
@@ -2566,7 +2609,8 @@
       "execution": "transactional",
       "output": null,
       "family": "midi_compose",
-      "v1_statuses": []
+      "v1_statuses": [],
+      "client_adapter": "prepared_action"
     },
     {
       "name": "row.set_muted",
@@ -2596,7 +2640,8 @@
       "execution": "transactional",
       "output": null,
       "family": "row_mute",
-      "v1_statuses": []
+      "v1_statuses": [],
+      "client_adapter": "prepared_action"
     },
     {
       "name": "row.set_pan",
@@ -2628,7 +2673,8 @@
       "execution": "transactional",
       "output": null,
       "family": "row_mix",
-      "v1_statuses": []
+      "v1_statuses": [],
+      "client_adapter": "prepared_action"
     },
     {
       "name": "row.set_role_override",
@@ -2673,7 +2719,8 @@
       "execution": "transactional",
       "output": null,
       "family": "role_override",
-      "v1_statuses": []
+      "v1_statuses": [],
+      "client_adapter": "prepared_action"
     },
     {
       "name": "row.set_soloed",
@@ -2702,7 +2749,8 @@
       "execution": "transactional",
       "output": null,
       "family": "row_solo",
-      "v1_statuses": []
+      "v1_statuses": [],
+      "client_adapter": "prepared_action"
     },
     {
       "name": "sample.place",
@@ -2790,7 +2838,8 @@
       "execution": "transactional",
       "output": "clip",
       "family": "sample_insert",
-      "v1_statuses": []
+      "v1_statuses": [],
+      "client_adapter": "prepared_action"
     },
     {
       "name": "sample.replace",
@@ -2822,7 +2871,8 @@
       "execution": "transactional",
       "output": null,
       "family": "sample_insert",
-      "v1_statuses": []
+      "v1_statuses": [],
+      "client_adapter": "prepared_action"
     },
     {
       "name": "transport.restart",
@@ -2840,7 +2890,8 @@
       "execution": "immediate",
       "output": null,
       "family": "transport_control",
-      "v1_statuses": []
+      "v1_statuses": [],
+      "client_adapter": "prepared_action"
     },
     {
       "name": "transport.set_loop_enabled",
@@ -2865,7 +2916,8 @@
       "execution": "immediate",
       "output": null,
       "family": "transport_control",
-      "v1_statuses": []
+      "v1_statuses": [],
+      "client_adapter": "prepared_action"
     },
     {
       "name": "transport.set_metronome_enabled",
@@ -2890,7 +2942,8 @@
       "execution": "immediate",
       "output": null,
       "family": "transport_control",
-      "v1_statuses": []
+      "v1_statuses": [],
+      "client_adapter": "prepared_action"
     },
     {
       "name": "transport.set_playing",
@@ -2915,7 +2968,8 @@
       "execution": "immediate",
       "output": null,
       "family": "transport_control",
-      "v1_statuses": []
+      "v1_statuses": [],
+      "client_adapter": "prepared_action"
     }
   ]
 }

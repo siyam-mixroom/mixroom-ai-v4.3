@@ -5,6 +5,7 @@ JSON is not forwarded as assistant.delta; that text is a schema, not a reply.
 """
 from __future__ import annotations
 
+import time
 import uuid
 from typing import Any
 
@@ -62,7 +63,8 @@ def visible_stream_text(chunk: Any) -> str:
     return _content_text(getattr(chunk, "content", None))
 
 
-async def stream_model(ctx: Any, runnable: Any, prompt: list[Any]) -> Any:
+async def stream_model(ctx: Any, runnable: Any, prompt: list[Any], *, metadata: dict[str, Any] | None = None,
+                       stream_reply: bool = True) -> Any:
     """Stream text tokens. Tool JSON stays out of the bubble; the graph still sees the tool call."""
     from langchain_core.messages import AIMessage
 
@@ -71,12 +73,16 @@ async def stream_model(ctx: Any, runnable: Any, prompt: list[Any]) -> Any:
     announced: set[str] = set()
     shown = ""
     tool_started = False
-    async for chunk in runnable.astream(prompt):
+    started = time.monotonic()
+    latency = ctx.meta.setdefault("latency_ms", {})
+    stream = runnable.astream(prompt, config={"metadata": metadata}) if metadata else runnable.astream(prompt)
+    async for chunk in stream:
+        latency.setdefault("model_first_chunk", round((time.monotonic() - started) * 1000))
         assembled = chunk if assembled is None else assembled + chunk
         name = stream_tool_name(chunk)
         if getattr(chunk, "tool_call_chunks", None) or getattr(chunk, "tool_calls", None):
             tool_started = True
-        text = "" if tool_started else visible_stream_text(chunk)
+        text = visible_stream_text(chunk) if stream_reply and not tool_started else ""
         if shown and text.startswith(shown):
             text = text[len(shown):]
         if text:
@@ -86,6 +92,7 @@ async def stream_model(ctx: Any, runnable: Any, prompt: list[Any]) -> Any:
         if name and name not in announced:
             announced.add(name)
             await ctx.bridge.status("running", mode=ctx.mode, phase=f"tool:{name}", progress=0.45, message=f"Using {name}")
+    latency["model_stream_total"] = latency.get("model_stream_total", 0) + round((time.monotonic() - started) * 1000)
     if isinstance(assembled, AIMessage):
         return assembled
     if assembled is None:

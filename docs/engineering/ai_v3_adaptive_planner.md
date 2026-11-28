@@ -1,5 +1,7 @@
 # AI V3 Adaptive Planner Specification
 
+This document describes the V3 HTTP planner. The V4 agent uses the same execution boundary with an independent command catalog, WebSocket transport, and server checkpoint. [V4 architecture](adr/0004-unified-agent-runtime.md)
+
 Owner: AI Engineering
 Status: Accepted design; adaptive domain capabilities remain shadow-only
 Last reviewed: 2026-10-16

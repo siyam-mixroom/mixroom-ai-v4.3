@@ -2,6 +2,19 @@
   "version": 1,
   "docs": [
     {
+      "doc": "docs/engineering/adr/0004-unified-agent-runtime.md",
+      "owner": "AI Engineering",
+      "update_trigger": "Primary agent lifecycle, command ownership, delivery, recovery, or production tool boundaries change.",
+      "watch_paths": [
+        "backend/ai_agent/ai_agent/api/ws.py",
+        "backend/ai_agent/ai_agent/bridge/",
+        "backend/ai_agent/ai_agent/graphs/agent/",
+        "backend/ai_agent/ai_agent/workers/",
+        "backend/ai_agent/contracts/ws_frames.schema.json",
+        "lib/ai_agent/"
+      ]
+    },
+    {
       "doc": "docs/engineering/local_setup.md",
       "owner": "Engineering",
       "update_trigger": "Supported platforms, required SDK versions, native library selection, media dependencies, or backend local setup changes.",

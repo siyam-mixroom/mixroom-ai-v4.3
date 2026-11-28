@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+from importlib import import_module
 from typing import Any
 
 from ..config import get_settings
@@ -18,15 +19,11 @@ def langfuse_callbacks(*, run_id: str | None = None, user_id: str | None = None,
         os.environ.setdefault("LANGFUSE_PUBLIC_KEY", s.langfuse_public_key)
         os.environ.setdefault("LANGFUSE_SECRET_KEY", s.langfuse_secret_key)
         os.environ.setdefault("LANGFUSE_HOST", s.langfuse_host)
-        handler = V3Handler()
-        handler.metadata = {**(metadata or {}), "langfuse_user_id": user_id, "langfuse_session_id": session_id,
-                            "langfuse_tags": tags or [], "run_id": run_id}  # read by the graph config below
-        return [handler]
+        return [V3Handler()]
     except ImportError:
         pass
     try:  # langfuse 2.x
-        from langfuse.callback import CallbackHandler as V2Handler
-
+        V2Handler = import_module("langfuse.callback").CallbackHandler
         return [V2Handler(public_key=s.langfuse_public_key, secret_key=s.langfuse_secret_key, host=s.langfuse_host,
                           trace_name=f"run:{run_id}" if run_id else None, user_id=user_id, session_id=session_id,
                           tags=tags or [], metadata=metadata or {})]

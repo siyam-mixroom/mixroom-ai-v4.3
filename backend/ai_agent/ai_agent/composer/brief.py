@@ -115,8 +115,9 @@ def _note_rows(notes: list[dict[str, Any]]) -> list[list[float]]:
     rows = []
     for note in notes[:256]:
         if isinstance(note, dict) and isinstance(note.get("pitch"), int):
+            velocity = note.get("velocity")
             rows.append([note["pitch"], round(float(note.get("start_beat") or 0), 3), round(float(note.get("length_beats") or 0), 3),
-                         round(float(note.get("velocity") if isinstance(note.get("velocity"), (int, float)) else 0.8), 3)])
+                         round(float(velocity) if isinstance(velocity, (int, float)) else 0.8, 3)])
     return rows
 
 

@@ -123,7 +123,10 @@ class QuotaService:
 
     async def reserve(self, db: AsyncSession, user_id: str, mode: str, run_id: str, project_id: str | None) -> QuotaStatus:
         """Atomically reserve one unit for the mode; raises QuotaExceeded."""
+        await db.get(User, user_id, with_for_update=True)
         kind = self.mode_kinds[mode]
+        if await self._reservation(db, run_id):
+            return await self.status(db, user_id)
         st = await self.status(db, user_id)
         day, week = _periods()
         funded_by = "counter"
@@ -155,32 +158,31 @@ class QuotaService:
             return
         row.value = {**row.value, "remaining": max(0, int(row.value.get("remaining", 0)) + delta)}  # new dict so JSON change is detected
 
-    async def _reservation(self, db: AsyncSession, run_id: str, mode: str) -> tuple[str, str]:
-        """(source, kind) of the run's live reservation. An agent run that started a build holds a goal run."""
-        ev = (await db.execute(select(UsageEvent).where(UsageEvent.run_id == run_id, UsageEvent.status.like("reserved_%"))
-                               .order_by(UsageEvent.id.desc()).limit(1))).scalar_one_or_none()
-        source = "grant" if ev and ev.status == "reserved_grant" else "counter"
-        kind = ev.kind if ev and ev.kind in ("prompts", "goal_runs") else self.mode_kinds[mode]
-        return source, kind
+    async def _reservation(self, db: AsyncSession, run_id: str) -> UsageEvent | None:
+        latest = (await db.execute(select(UsageEvent).where(UsageEvent.run_id == run_id)
+                                   .order_by(UsageEvent.id.desc()).limit(1).with_for_update())).scalar_one_or_none()
+        return latest if latest is not None and latest.status.startswith("reserved_") else None
 
-    async def _return_unit(self, db: AsyncSession, user_id: str, source: str, kind: str) -> None:
-        if source == "grant":
+    async def _return_unit(self, db: AsyncSession, user_id: str, reservation: UsageEvent) -> None:
+        if reservation.status == "reserved_grant":
             await self._adjust_grant(db, user_id, +1)
             return
-        day, week = _periods()
-        for period in (day, week) if kind == "prompts" else (day,):
-            c = await self._counter(db, user_id, period, kind)
+        day, week = _periods(reservation.created_at)
+        for period in (day, week) if reservation.kind == "prompts" else (day,):
+            c = await self._counter(db, user_id, period, reservation.kind)
             c.reserved = max(0, c.reserved - 1)
 
     async def move_to_goal_run(self, db: AsyncSession, user_id: str, mode: str, run_id: str, project_id: str | None) -> QuotaStatus:
         """Swap a prompt reservation for a goal run when the agent starts a build. Raises QuotaExceeded."""
-        source, kind = await self._reservation(db, run_id, mode)
-        if kind == "goal_runs":
+        reservation = await self._reservation(db, run_id)
+        if reservation is None:
+            raise RuntimeError("Production requires an active quota reservation.")
+        if reservation.kind == "goal_runs":
             return await self.status(db, user_id)
         st = await self.status(db, user_id)
         if st.goal_runs["remaining"] == 0:
             raise QuotaExceeded("daily_goal_run_limit", st)
-        await self._return_unit(db, user_id, source, kind)
+        await self._return_unit(db, user_id, reservation)
         day, _week = _periods()
         c = await self._counter(db, user_id, day, "goal_runs")
         c.reserved += 1
@@ -189,9 +191,12 @@ class QuotaService:
         return await self.status(db, user_id)
 
     async def finalize(self, db: AsyncSession, user_id: str, mode: str, run_id: str, *, tokens: int = 0, cost_usd: float = 0.0) -> None:
-        source, kind = await self._reservation(db, run_id, mode)
-        if source == "counter":
-            day, week = _periods()
+        reservation = await self._reservation(db, run_id)
+        if reservation is None:
+            return
+        kind = reservation.kind
+        if reservation.status == "reserved_counter":
+            day, week = _periods(reservation.created_at)
             for period in (day, week) if kind == "prompts" else (day,):
                 c = await self._counter(db, user_id, period, kind)
                 c.reserved = max(0, c.reserved - 1)
@@ -199,9 +204,11 @@ class QuotaService:
         db.add(UsageEvent(user_id=user_id, run_id=run_id, kind=kind, mode=mode, status="finalized", tokens=tokens, cost_usd=cost_usd))
 
     async def release(self, db: AsyncSession, user_id: str, mode: str, run_id: str) -> None:
-        source, kind = await self._reservation(db, run_id, mode)
-        await self._return_unit(db, user_id, source, kind)
-        db.add(UsageEvent(user_id=user_id, run_id=run_id, kind=kind, mode=mode, status="released"))
+        reservation = await self._reservation(db, run_id)
+        if reservation is None:
+            return
+        await self._return_unit(db, user_id, reservation)
+        db.add(UsageEvent(user_id=user_id, run_id=run_id, kind=reservation.kind, mode=mode, status="released"))
 
     def goal_budget_usd(self, tier: str) -> float:
         return self.limits_for(tier).goal_budget_usd

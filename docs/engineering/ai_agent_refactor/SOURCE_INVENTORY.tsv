@@ -1,0 +1,565 @@
+path	classification	review_depth	symbols	caller_or_entry_point	compatibility	disposition
+.github/workflows/ai-agent-backend.yml	ACTIVE	source or integration traced				Retain
+CLAUDE.md	See CODEBASE_AUDIT.md	source or integration traced				Retain
+README.md	See CODEBASE_AUDIT.md	source or integration traced				Retain
+admin_site/DEPLOY_ADMIN_MIXROOM_AI.md	UNCERTAIN	inventoried pending per-file review				Retain pending review
+admin_site/EDUCATION_EMPLOYEE_GUIDE.md	UNCERTAIN	inventoried pending per-file review				Retain pending review
+admin_site/README.md	UNCERTAIN	inventoried pending per-file review				Retain pending review
+admin_site/access-duration.mjs	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.		admin_site/app.js, admin_site/education-invites.mjs, admin_site/tests/access-duration.test.mjs		Retain pending review
+admin_site/app.js	See CODEBASE_AUDIT.md	source or integration traced				Retain
+admin_site/config.js	UNCERTAIN	inventoried pending per-file review				Retain pending review
+admin_site/education-invites.mjs	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.		admin_site/app.js, admin_site/tests/education-invites.test.mjs		Retain pending review
+admin_site/index.html	ACTIVE	AI administration path or integration traced				Retain
+admin_site/infrastructure/aws_static_site.template.yaml	UNCERTAIN	inventoried pending per-file review				Retain pending review
+admin_site/scripts/deploy_prod_mixroom_admin_site.sh	UNCERTAIN	inventoried pending per-file review				Retain pending review
+admin_site/scripts/deploy_site.sh	ACTIVE	AI administration path or integration traced				Retain
+admin_site/styles.css	UNCERTAIN	inventoried pending per-file review				Retain pending review
+admin_site/tests/access-duration.test.mjs	UNCERTAIN	inventoried pending per-file review				Retain pending review
+admin_site/tests/education-invites.test.mjs	UNCERTAIN	inventoried pending per-file review				Retain pending review
+admin_site/tests/feedback-pagination.test.mjs	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/ai_agent/.dockerignore	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/ai_agent/.env.example	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/ai_agent/.gitignore	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/ai_agent/Dockerfile	ACTIVE	source or integration traced				Retain
+backend/ai_agent/Makefile	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/ai_agent/PLAN.md	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/ai_agent/README.md	See CODEBASE_AUDIT.md	source or integration traced				Retain
+backend/ai_agent/VALIDATION.md	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/ai_agent/ai_agent/__init__.py	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/ai_agent/ai_agent/admin_api.py	ACTIVE	source and runtime registration traced	AdminError, editor_emails, editor_allowed, clean_limit_patch, grant_count, runtime_patch, runtime_feature	backend/ai_agent/ai_agent/api/routes.py, backend/ai_agent/tests/test_hardening.py		Retain
+backend/ai_agent/ai_agent/api/__init__.py	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/ai_agent/ai_agent/api/app.py	ACTIVE	source or integration traced	lifespan, create_app, main	backend/ai_agent/tests/test_ws_storage_integration.py		Retain
+backend/ai_agent/ai_agent/api/deps.py	ACTIVE	source or integration traced	Runtime, runtime, current_principal	backend/ai_agent/ai_agent/api/app.py, backend/ai_agent/ai_agent/api/routes.py, backend/ai_agent/ai_agent/api/ws.py		Retain
+backend/ai_agent/ai_agent/api/routes.py	ACTIVE	source and runtime registration traced	dev_token, my_quota, my_preferences, put_preferences, delete_preferences, get_run, cancel_run, FeedbackIn, post_feedback, mix_resolve, admin_limits, delete_admin_limits, put_admin_limits, grant_prompts, admin_runtime, put_admin_runtime	backend/ai_agent/ai_agent/api/app.py		Retain
+backend/ai_agent/ai_agent/api/ws.py	ACTIVE	source or integration traced	WsSession, websocket_endpoint	backend/ai_agent/ai_agent/api/app.py, backend/ai_agent/tests/test_ws_storage_integration.py		Retain
+backend/ai_agent/ai_agent/auth.py	ACTIVE	source or integration traced	AuthError, Principal, SessionStore, StaticSessionStore, DynamoSessionStore, TokenVerifier, mint_token, local_dev_token, build_verifier_from_env	backend/ai_agent/ai_agent/api/app.py, backend/ai_agent/ai_agent/api/deps.py, backend/ai_agent/ai_agent/api/routes.py, backend/ai_agent/ai_agent/api/ws.py		Retain
+backend/ai_agent/ai_agent/bridge/__init__.py	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/ai_agent/ai_agent/bridge/daw_bridge.py	ACTIVE	source or integration traced	BridgeError, Command, BatchResult, DawBridge	backend/ai_agent/ai_agent/evals/agent/harness.py, backend/ai_agent/ai_agent/graphs/agent/graph.py, backend/ai_agent/ai_agent/graphs/agent/project_checkpoints.py, backend/ai_agent/ai_agent/graphs/agent/readers.py		Retain
+backend/ai_agent/ai_agent/bridge/relay.py	ACTIVE	source or integration traced	QueueFull, session_channel, run_session_key, frame_run_key, outbox_key, cancel_key, digest_key, turn_key, conversation_scope, claim_turn, take_turn, release_turn, operation_result, wait_for_receipt, event_key, replayable, publish_to_client,	backend/ai_agent/ai_agent/api/app.py, backend/ai_agent/ai_agent/api/routes.py, backend/ai_agent/ai_agent/api/ws.py, backend/ai_agent/ai_agent/bridge/daw_bridge.py		Retain
+backend/ai_agent/ai_agent/composer/__init__.py	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/ai_agent/ai_agent/composer/__main__.py	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/ai_agent/ai_agent/composer/brief.py	SHARED	source and relevant call site reviewed	find_clip, _note_rows	composer/graph.py and its existing targeted composition route		Retain pending review
+backend/ai_agent/ai_agent/composer/graph.py	SHARED	source or integration traced	SpecDraft, realize_commands	backend/ai_agent/ai_agent/composer/__init__.py, backend/ai_agent/ai_agent/graphs/agent/graph.py, backend/ai_agent/ai_agent/graphs/goal/graph.py, backend/ai_agent/tests/test_composer.py		Retain
+backend/ai_agent/ai_agent/composer/ingest_patterns.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	main	backend/ai_agent/ai_agent/composer/__main__.py		Retain pending review
+backend/ai_agent/ai_agent/composer/library.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	pattern_id, Pattern, embed_source, curated_patterns	backend/ai_agent/ai_agent/composer/ingest_patterns.py, backend/ai_agent/ai_agent/composer/midi_import.py, backend/ai_agent/ai_agent/composer/patterns.py, backend/ai_agent/tests/test_patterns.py		Retain pending review
+backend/ai_agent/ai_agent/composer/midi_import.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	MidiError, parse_notes, notation_from_notes, load_midi_csv	backend/ai_agent/ai_agent/composer/ingest_patterns.py, backend/ai_agent/tests/test_patterns.py		Retain pending review
+backend/ai_agent/ai_agent/composer/patterns.py	SHARED	source or integration traced	genre_of, MemoryPatternStore, PostgresPatternStore, retrieve_patterns, check_patterns, write_patterns	backend/ai_agent/ai_agent/composer/graph.py, backend/ai_agent/ai_agent/composer/ingest_patterns.py, backend/ai_agent/tests/test_patterns.py		Retain
+backend/ai_agent/ai_agent/composer/prompt.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	system_prompt, human_prompt	backend/ai_agent/ai_agent/composer/graph.py, backend/ai_agent/tests/test_composer.py, backend/ai_agent/tests/test_patterns.py		Retain pending review
+backend/ai_agent/ai_agent/composer/render.py	SHARED	source or integration traced	render, drum_lane_pitches	backend/ai_agent/ai_agent/composer/prompt.py, backend/ai_agent/ai_agent/composer/validate.py		Retain
+backend/ai_agent/ai_agent/composer/theory.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	parse_key, scale_classes, midi_pitch, degree_class, chord_classes, parse_line_token, beats_per_bar	backend/ai_agent/ai_agent/composer/brief.py, backend/ai_agent/ai_agent/composer/render.py, backend/ai_agent/ai_agent/composer/validate.py, backend/ai_agent/ai_agent/graphs/agent/notes_check.py		Retain pending review
+backend/ai_agent/ai_agent/composer/validate.py	SHARED	source or integration traced	Validation, validate, insertion_commands	backend/ai_agent/ai_agent/composer/graph.py, backend/ai_agent/ai_agent/composer/patterns.py, backend/ai_agent/tests/test_composer.py		Retain
+backend/ai_agent/ai_agent/config.py	ACTIVE	source or integration traced	Settings, get_settings	backend/ai_agent/ai_agent/api/app.py, backend/ai_agent/ai_agent/api/routes.py, backend/ai_agent/ai_agent/api/ws.py, backend/ai_agent/ai_agent/auth.py		Retain
+backend/ai_agent/ai_agent/context/__init__.py	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/ai_agent/ai_agent/context/builder.py	SHARED	source and relevant call site reviewed	trim_history, rolling_summary, prompt_messages	graphs/agent/graph.py::prepare, agent		Retain pending review
+backend/ai_agent/ai_agent/contracts.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	CommandSpec, QuerySpec, Contracts, readable_error, get_contracts	backend/ai_agent/ai_agent/api/app.py, backend/ai_agent/ai_agent/api/deps.py, backend/ai_agent/ai_agent/bridge/daw_bridge.py, backend/ai_agent/ai_agent/docs/search.py		Retain pending review
+backend/ai_agent/ai_agent/docs/__init__.py	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/ai_agent/ai_agent/docs/__main__.py	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/ai_agent/ai_agent/docs/catalog.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	Article, Catalog, load_catalog	backend/ai_agent/ai_agent/docs/chunk.py, backend/ai_agent/ai_agent/docs/ingest.py, backend/ai_agent/ai_agent/docs/search.py, backend/ai_agent/tests/test_conversation_docs.py		Retain pending review
+backend/ai_agent/ai_agent/docs/chunk.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	Chunk, Faq, chunk_markdown, load_corpus	backend/ai_agent/ai_agent/docs/__init__.py, backend/ai_agent/ai_agent/docs/ingest.py, backend/ai_agent/ai_agent/docs/search.py, backend/ai_agent/ai_agent/docs/store.py		Retain pending review
+backend/ai_agent/ai_agent/docs/embed.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	tokens, embed_lexical, embed_documents, embed_text, aembed_text	backend/ai_agent/ai_agent/composer/ingest_patterns.py, backend/ai_agent/ai_agent/composer/patterns.py, backend/ai_agent/ai_agent/docs/ingest.py, backend/ai_agent/ai_agent/docs/search.py		Retain pending review
+backend/ai_agent/ai_agent/docs/ingest.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	check_corpus, sync_url, write_corpus, main	backend/ai_agent/ai_agent/composer/patterns.py, backend/ai_agent/ai_agent/docs/__main__.py, backend/ai_agent/ai_agent/knowledge/ingest.py, backend/ai_agent/tests/test_conversation_docs.py		Retain pending review
+backend/ai_agent/ai_agent/docs/search.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	DocsUnavailable, Hit, SearchResult, DocStore, rank_chunks, MemoryDocStore, search_documents, lookup	backend/ai_agent/ai_agent/docs/__init__.py, backend/ai_agent/ai_agent/docs/store.py, backend/ai_agent/ai_agent/evals/agent/harness.py, backend/ai_agent/ai_agent/evals/conversation/__main__.py		Retain pending review
+backend/ai_agent/ai_agent/docs/store.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	PostgresDocStore	backend/ai_agent/ai_agent/graphs/agent/graph.py, backend/ai_agent/tests/test_docs_postgres.py		Retain pending review
+backend/ai_agent/ai_agent/evals/__init__.py	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/ai_agent/ai_agent/evals/agent/__init__.py	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/ai_agent/ai_agent/evals/agent/__main__.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	main			Retain pending review
+backend/ai_agent/ai_agent/evals/agent/cases.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	Case, core_cases, prompts_path, chatbar_cases, all_cases	backend/ai_agent/ai_agent/evals/agent/__main__.py, backend/ai_agent/tests/test_agent_evals.py		Retain pending review
+backend/ai_agent/ai_agent/evals/agent/harness.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	Run, answer_for, run_case	backend/ai_agent/ai_agent/evals/agent/__main__.py, backend/ai_agent/ai_agent/evals/agent/score.py, backend/ai_agent/ai_agent/evals/conversation/__main__.py, backend/ai_agent/tests/test_agent_evals.py		Retain pending review
+backend/ai_agent/ai_agent/evals/agent/score.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	Diff, diff, unchanged, changed, only, one_undo_step, notes_playable, notes_kept, nothing_removed, adds_part, transposed, extended, row_state, project_state, clip_removed, says, never_says, honest, any_of, score	backend/ai_agent/ai_agent/evals/agent/__main__.py, backend/ai_agent/ai_agent/evals/agent/cases.py, backend/ai_agent/ai_agent/evals/conversation/__main__.py, backend/ai_agent/tests/test_agent_evals.py		Retain pending review
+backend/ai_agent/ai_agent/evals/composer/__init__.py	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/ai_agent/ai_agent/evals/composer/listening.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	blank_sheet	backend/ai_agent/tests/test_patterns.py		Retain pending review
+backend/ai_agent/ai_agent/evals/conversation/__init__.py	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/ai_agent/ai_agent/evals/conversation/__main__.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	main			Retain pending review
+backend/ai_agent/ai_agent/evals/conversation/cases.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.		backend/ai_agent/ai_agent/evals/conversation/__main__.py, backend/ai_agent/tests/test_conversation_docs.py, backend/ai_agent/tests/test_docs_postgres.py		Retain pending review
+backend/ai_agent/ai_agent/evals/conversation/score.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	score_retrieval, score_answer	backend/ai_agent/ai_agent/evals/conversation/__main__.py, backend/ai_agent/tests/test_conversation_docs.py, backend/ai_agent/tests/test_docs_postgres.py		Retain pending review
+backend/ai_agent/ai_agent/graphs/__init__.py	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/ai_agent/ai_agent/graphs/agent/__init__.py	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/ai_agent/ai_agent/graphs/agent/batch.py	SHARED	source and relevant call site reviewed	PlannedCommand, CommandBatch	graphs/agent/graph.py::_prepare_batch and validators		Retain
+backend/ai_agent/ai_agent/graphs/agent/check.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	BatchCheck, can_mutate, check_batch, normalize_args, reference_errors, composer_error	backend/ai_agent/ai_agent/composer/graph.py, backend/ai_agent/ai_agent/graphs/agent/graph.py, backend/ai_agent/ai_agent/graphs/agent/tools.py, backend/ai_agent/tests/test_notes_check.py		Retain pending review
+backend/ai_agent/ai_agent/graphs/agent/confirm.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	is_confirmed, confirmation_prompt	backend/ai_agent/ai_agent/graphs/agent/graph.py		Retain pending review
+backend/ai_agent/ai_agent/graphs/agent/graph.py	ACTIVE	source or integration traced	AgentState, thread_id, prepare, repair_history, agent, route_after_agent, tools, route_after_tools, ask, decide, confirm, route_after_confirm, produce, route_after_goal, limit, plan_brief, truncated_reads, compile_graph, register_agent, run	backend/ai_agent/ai_agent/evals/agent/harness.py, backend/ai_agent/ai_agent/graphs/agent/__init__.py, backend/ai_agent/ai_agent/workers/runner.py, backend/ai_agent/tests/test_agent_graph.py		Retain
+backend/ai_agent/ai_agent/graphs/agent/notes_check.py	SHARED	source and relevant call site reviewed	note_problems, _destination_instrument	graphs/agent/graph.py::_prepare_batch		Retain pending review
+backend/ai_agent/ai_agent/graphs/agent/project_checkpoints.py	ACTIVE	Source symbols and executable test or caller traced	capture, compare	graphs/agent/graph.py::_project_checkpoint_tool	Read-only project snapshots and measured local previews	Retain
+backend/ai_agent/ai_agent/graphs/agent/prompt.py	ACTIVE	source or integration traced	system_prompt, summary_input	backend/ai_agent/ai_agent/graphs/agent/graph.py		Retain
+backend/ai_agent/ai_agent/graphs/agent/readers.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	conversation_tools	backend/ai_agent/ai_agent/graphs/agent/tools.py, backend/ai_agent/tests/test_conversation_docs.py		Retain pending review
+backend/ai_agent/ai_agent/graphs/agent/receipts.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	command_receipts, snapshot_changes	backend/ai_agent/ai_agent/graphs/agent/graph.py, backend/ai_agent/tests/test_results.py		Retain pending review
+backend/ai_agent/ai_agent/graphs/agent/snapshot.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	instrument_catalog_text, compact_snapshot, resolve_selection	backend/ai_agent/ai_agent/graphs/agent/graph.py, backend/ai_agent/ai_agent/graphs/agent/project_checkpoints.py, backend/ai_agent/ai_agent/graphs/agent/prompt.py, backend/ai_agent/ai_agent/graphs/goal/prompt.py		Retain pending review
+backend/ai_agent/ai_agent/graphs/agent/tools.py	ACTIVE	source or integration traced	AgentTools, object_schema, agent_tools	backend/ai_agent/ai_agent/graphs/agent/graph.py, backend/ai_agent/tests/test_agent_graph.py		Retain
+backend/ai_agent/ai_agent/graphs/common.py	SHARED	source and relevant call site reviewed	stable_id, stream_model, interrupt_value	graphs/agent/graph.py, graphs/goal/graph.py		Retain pending review
+backend/ai_agent/ai_agent/graphs/dispatch.py	SHARED	source or integration traced	JobContext, JobOutcome, register, handler_for	backend/ai_agent/ai_agent/evals/agent/harness.py, backend/ai_agent/ai_agent/graphs/agent/graph.py, backend/ai_agent/ai_agent/graphs/goal/graph.py, backend/ai_agent/ai_agent/workers/runner.py		Retain
+backend/ai_agent/ai_agent/graphs/goal/__init__.py	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/ai_agent/ai_agent/graphs/goal/graph.py	ACTIVE	source or integration traced	GoalState, PlanRequest, ImproveRequest, PlanDraft, ImproveDraft, load_context, feasibility, build_plan, approve, route_after_feasibility, route_after_plan, route_after_approve, setup, composition, arrangement, mix, master, review, finalize,	backend/ai_agent/ai_agent/graphs/agent/graph.py, backend/ai_agent/ai_agent/graphs/goal/__init__.py, backend/ai_agent/tests/test_goal_graph.py		Retain
+backend/ai_agent/ai_agent/graphs/goal/mix.py	SHARED	source and relevant call site reviewed	master_commands, judge, measure_window	graphs/goal/graph.py::_master_batch		Retain
+backend/ai_agent/ai_agent/graphs/goal/plan.py	SHARED	source and relevant call site reviewed	normalize_plan, diff_plan, composition_jobs, arrangement_commands	graphs/goal/graph.py::build_plan and production stages		Retain
+backend/ai_agent/ai_agent/graphs/goal/prompt.py	ACTIVE	source or integration traced	system_prompt, human_prompt, improve_system_prompt, improve_human_prompt	backend/ai_agent/ai_agent/graphs/goal/graph.py		Retain
+backend/ai_agent/ai_agent/graphs/goal/sweeper.py	ACTIVE	source or integration traced	idle_run_ids, abandon_idle_runs	backend/ai_agent/ai_agent/workers/worker.py, backend/ai_agent/tests/test_goal_plan.py		Retain
+backend/ai_agent/ai_agent/knowledge/__init__.py	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/ai_agent/ai_agent/knowledge/__main__.py	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/ai_agent/ai_agent/knowledge/examples.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	Example, ExampleStore, MemoryExampleStore, PostgresExampleStore			Retain pending review
+backend/ai_agent/ai_agent/knowledge/genres.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.		backend/ai_agent/ai_agent/composer/patterns.py, backend/ai_agent/ai_agent/graphs/goal/mix.py, backend/ai_agent/ai_agent/graphs/goal/plan.py, backend/ai_agent/ai_agent/knowledge/ingest.py		Retain pending review
+backend/ai_agent/ai_agent/knowledge/ingest.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	check_knowledge, write_knowledge, main	backend/ai_agent/ai_agent/knowledge/__main__.py, backend/ai_agent/tests/test_skills.py		Retain pending review
+backend/ai_agent/ai_agent/knowledge/preferences.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	PreferencesIn, normalize, to_json, load_preferences, save_preferences, clear_preferences	backend/ai_agent/ai_agent/api/routes.py, backend/ai_agent/ai_agent/graphs/agent/graph.py, backend/ai_agent/ai_agent/knowledge/__init__.py, backend/ai_agent/ai_agent/knowledge/ingest.py		Retain pending review
+backend/ai_agent/ai_agent/llm/__init__.py	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/ai_agent/ai_agent/llm/checkpointer.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	checkpointer	backend/ai_agent/ai_agent/graphs/agent/graph.py, backend/ai_agent/ai_agent/graphs/goal/graph.py		Retain pending review
+backend/ai_agent/ai_agent/llm/models.yaml	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/ai_agent/ai_agent/llm/registry.py	ACTIVE	source and relevant call site reviewed	ProviderRegistry, _anthropic_cache	graphs/agent/graph.py::_complete, Composer and production planning		Retain pending review
+backend/ai_agent/ai_agent/llm/smoke.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	TempoCommand, CommandBatch, check_provider, main_async, main			Retain pending review
+backend/ai_agent/ai_agent/llm/usage.py	ACTIVE	source or integration traced	UsageTotals, UsageCallback	backend/ai_agent/ai_agent/graphs/agent/graph.py, backend/ai_agent/ai_agent/graphs/goal/graph.py, backend/ai_agent/ai_agent/llm/smoke.py		Retain
+backend/ai_agent/ai_agent/mix/__init__.py	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/ai_agent/ai_agent/mix/resolve.py	SHARED	source and relevant call site reviewed	resolve, load_resolver	api/routes.py::mix_resolve, LLM proxy resolver		Retain pending review
+backend/ai_agent/ai_agent/observability/__init__.py	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/ai_agent/ai_agent/observability/logging.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	configure_logging, get_logger, bind, unbind	backend/ai_agent/ai_agent/api/app.py, backend/ai_agent/ai_agent/api/ws.py, backend/ai_agent/ai_agent/bridge/daw_bridge.py, backend/ai_agent/ai_agent/composer/graph.py		Retain pending review
+backend/ai_agent/ai_agent/observability/tracing.py	ACTIVE	source and relevant call site reviewed	langfuse_callbacks, langfuse_config_metadata	graphs/agent/graph.py::_complete		Retain pending review
+backend/ai_agent/ai_agent/quota/__init__.py	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/ai_agent/ai_agent/quota/entitlements.py	ACTIVE	source or integration traced	resolve_tier	backend/ai_agent/ai_agent/api/ws.py		Retain
+backend/ai_agent/ai_agent/quota/limits.yaml	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/ai_agent/ai_agent/quota/service.py	ACTIVE	source or integration traced	PlanLimits, QuotaStatus, QuotaExceeded, QuotaService	backend/ai_agent/ai_agent/api/app.py, backend/ai_agent/ai_agent/api/deps.py, backend/ai_agent/ai_agent/api/routes.py, backend/ai_agent/ai_agent/api/ws.py		Retain
+backend/ai_agent/ai_agent/retention.py	ACTIVE	source and runtime registration traced	expired_ids, purge_expired	backend/ai_agent/ai_agent/workers/worker.py, backend/ai_agent/tests/test_hardening.py		Retain
+backend/ai_agent/ai_agent/skills/__init__.py	ACTIVE or SHARED	validated package or test boundary				Retain
+backend/ai_agent/ai_agent/skills/agent/help.md	ACTIVE or SHARED	validated package or test boundary				Retain
+backend/ai_agent/ai_agent/skills/agent/mixing.md	ACTIVE or SHARED	validated package or test boundary				Retain
+backend/ai_agent/ai_agent/skills/agent/parts.md	ACTIVE or SHARED	validated package or test boundary				Retain
+backend/ai_agent/ai_agent/skills/agent/platforms.md	ACTIVE or SHARED	validated package or test boundary				Retain
+backend/ai_agent/ai_agent/skills/agent/project.md	ACTIVE or SHARED	validated package or test boundary				Retain
+backend/ai_agent/ai_agent/skills/composer/arp.md	ACTIVE or SHARED	validated package or test boundary				Retain
+backend/ai_agent/ai_agent/skills/composer/bass.md	ACTIVE or SHARED	validated package or test boundary				Retain
+backend/ai_agent/ai_agent/skills/composer/chords.md	ACTIVE or SHARED	validated package or test boundary				Retain
+backend/ai_agent/ai_agent/skills/composer/drums.md	ACTIVE or SHARED	validated package or test boundary				Retain
+backend/ai_agent/ai_agent/skills/composer/hip_hop.md	ACTIVE or SHARED	validated package or test boundary				Retain
+backend/ai_agent/ai_agent/skills/composer/house.md	ACTIVE or SHARED	validated package or test boundary				Retain
+backend/ai_agent/ai_agent/skills/composer/lead.md	ACTIVE or SHARED	validated package or test boundary				Retain
+backend/ai_agent/ai_agent/skills/composer/lofi.md	ACTIVE or SHARED	validated package or test boundary				Retain
+backend/ai_agent/ai_agent/skills/composer/melody.md	ACTIVE or SHARED	validated package or test boundary				Retain
+backend/ai_agent/ai_agent/skills/composer/overview.md	ACTIVE or SHARED	validated package or test boundary				Retain
+backend/ai_agent/ai_agent/skills/composer/pad.md	ACTIVE or SHARED	validated package or test boundary				Retain
+backend/ai_agent/ai_agent/skills/composer/pop.md	ACTIVE or SHARED	validated package or test boundary				Retain
+backend/ai_agent/ai_agent/skills/composer/rnb.md	ACTIVE or SHARED	validated package or test boundary				Retain
+backend/ai_agent/ai_agent/skills/composer/rock.md	ACTIVE or SHARED	validated package or test boundary				Retain
+backend/ai_agent/ai_agent/skills/goal/arrangement/hip_hop.md	ACTIVE or SHARED	validated package or test boundary				Retain
+backend/ai_agent/ai_agent/skills/goal/arrangement/house.md	ACTIVE or SHARED	validated package or test boundary				Retain
+backend/ai_agent/ai_agent/skills/goal/arrangement/lofi.md	ACTIVE or SHARED	validated package or test boundary				Retain
+backend/ai_agent/ai_agent/skills/goal/arrangement/pop.md	ACTIVE or SHARED	validated package or test boundary				Retain
+backend/ai_agent/ai_agent/skills/goal/arrangement/rnb.md	ACTIVE or SHARED	validated package or test boundary				Retain
+backend/ai_agent/ai_agent/skills/goal/arrangement/rock.md	ACTIVE or SHARED	validated package or test boundary				Retain
+backend/ai_agent/ai_agent/skills/goal/feasibility.md	ACTIVE or SHARED	validated package or test boundary				Retain
+backend/ai_agent/ai_agent/skills/goal/improve_existing.md	ACTIVE or SHARED	validated package or test boundary				Retain
+backend/ai_agent/ai_agent/skills/goal/master_procedure.md	ACTIVE or SHARED	validated package or test boundary				Retain
+backend/ai_agent/ai_agent/skills/goal/mix_procedure.md	ACTIVE or SHARED	validated package or test boundary				Retain
+backend/ai_agent/ai_agent/skills/goal/reference_track.md	ACTIVE or SHARED	validated package or test boundary				Retain
+backend/ai_agent/ai_agent/skills/loader.py	ACTIVE or SHARED	validated package or test boundary	SkillContext, SkillModule, count_tokens_text, skills_root, load_skills, select, render, clear_cache	backend/ai_agent/ai_agent/composer/prompt.py, backend/ai_agent/ai_agent/graphs/agent/prompt.py, backend/ai_agent/ai_agent/graphs/goal/prompt.py, backend/ai_agent/ai_agent/knowledge/ingest.py		Retain
+backend/ai_agent/ai_agent/skills/shared/daw_identity.md	ACTIVE or SHARED	validated package or test boundary				Retain
+backend/ai_agent/ai_agent/skills/shared/grounding_rules.md	ACTIVE or SHARED	validated package or test boundary				Retain
+backend/ai_agent/ai_agent/skills/shared/language.md	ACTIVE or SHARED	validated package or test boundary				Retain
+backend/ai_agent/ai_agent/skills/shared/safety.md	ACTIVE or SHARED	validated package or test boundary				Retain
+backend/ai_agent/ai_agent/skills/shared/v3_rules.md	ACTIVE or SHARED	validated package or test boundary				Retain
+backend/ai_agent/ai_agent/storage/__init__.py	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/ai_agent/ai_agent/storage/db.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	engine, sessionmaker, session, dispose	backend/ai_agent/ai_agent/api/app.py, backend/ai_agent/ai_agent/api/routes.py, backend/ai_agent/ai_agent/api/ws.py, backend/ai_agent/ai_agent/docs/store.py		Retain pending review
+backend/ai_agent/ai_agent/storage/delivery.py	ACTIVE	Active approval, replay, expiry and worker-fencing boundaries traced	issue, pause_for_approval, save_receipt, window, verified_edits	workers/runner.py, api/ws.py, workers/worker.py		Retain pending review
+backend/ai_agent/ai_agent/storage/models.py	ACTIVE	source or integration traced	Base, TimestampMixin, User, Device, CapabilityManifest, Session, Conversation, Run, RunOperation, RunStep, LlmCall, UsageCounter, UsageEvent, AdminOverride, UserPreferences, DocChunk, FaqEntry, ActionExample, GenreProfile, Pattern, Feedback	backend/ai_agent/ai_agent/api/routes.py, backend/ai_agent/ai_agent/api/ws.py, backend/ai_agent/ai_agent/docs/embed.py, backend/ai_agent/ai_agent/graphs/agent/graph.py		Retain
+backend/ai_agent/ai_agent/tools/__init__.py	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/ai_agent/ai_agent/tools/langchain_tools.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	CollectedCommand, make_tools	backend/ai_agent/ai_agent/graphs/agent/readers.py, backend/ai_agent/ai_agent/graphs/agent/tools.py		Retain pending review
+backend/ai_agent/ai_agent/tools/results.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	dumps, fit_json, encode_query_result, compact_notes, is_truncated	backend/ai_agent/ai_agent/graphs/agent/graph.py, backend/ai_agent/ai_agent/graphs/goal/prompt.py, backend/ai_agent/ai_agent/tools/langchain_tools.py, backend/ai_agent/tests/test_results.py		Retain pending review
+backend/ai_agent/ai_agent/tools/specs.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	ToolSpec, DeviceContext, tool_name_for, build_tool_specs, specs_by_name	backend/ai_agent/ai_agent/graphs/agent/check.py, backend/ai_agent/ai_agent/graphs/agent/graph.py, backend/ai_agent/ai_agent/graphs/agent/notes_check.py, backend/ai_agent/ai_agent/graphs/agent/readers.py		Retain pending review
+backend/ai_agent/ai_agent/workers/__init__.py	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/ai_agent/ai_agent/workers/runner.py	ACTIVE	Active approval, replay, expiry and worker-fencing boundaries traced	execute_job, _execute_job, _complete, _fail	backend/ai_agent/ai_agent/workers/worker.py, backend/ai_agent/tests/test_ws_storage_integration.py		Retain
+backend/ai_agent/ai_agent/workers/worker.py	ACTIVE	Active approval, replay, expiry and worker-fencing boundaries traced	Worker._recover_approvals, Worker._recover_interrupted	backend/ai_agent/tests/test_ws_storage_integration.py		Retain
+backend/ai_agent/alembic.ini	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/ai_agent/alembic/env.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	run_migrations_offline, run_migrations_online			Retain pending review
+backend/ai_agent/alembic/script.py.mako	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/ai_agent/alembic/versions/0001_initial.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	upgrade, downgrade			Retain pending review
+backend/ai_agent/alembic/versions/0002_docs.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	upgrade, downgrade			Retain pending review
+backend/ai_agent/alembic/versions/0003_knowledge.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	upgrade, downgrade			Retain pending review
+backend/ai_agent/alembic/versions/0004_patterns.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	upgrade, downgrade			Retain pending review
+backend/ai_agent/alembic/versions/0006_run_progress.py	ACTIVE	source and relevant call site reviewed	upgrade, downgrade	Alembic 0005 to 0006 to 0007 chain		Retain pending review
+backend/ai_agent/alembic/versions/0007_run_steering.py	ACTIVE	source and relevant call site reviewed	upgrade, downgrade	Alembic 0006 to 0007 to 0008 chain		Retain pending review
+backend/ai_agent/alembic/versions/0008_operation_ledger.py	ACTIVE	source and relevant call site reviewed	upgrade, downgrade	Alembic head, storage/models.py::RunOperation		Retain pending review
+backend/ai_agent/alembic/versions/0009_worker_fencing.py	ACTIVE	Migration and runtime call sites reviewed	upgrade, downgrade, runs.worker_lease	Alembic, Worker._recover_interrupted, runner._execute_job, storage.delivery.window	Nullable during upgrade; drain V4 workers before a mixed-version rollout	Retain
+backend/ai_agent/contracts/README.md	ACTIVE or SHARED	validated package or test boundary				Retain
+backend/ai_agent/contracts/capability_manifest.schema.json	ACTIVE or SHARED	validated package or test boundary				Retain
+backend/ai_agent/contracts/command_catalog.json	ACTIVE or SHARED	validated package or test boundary				Retain
+backend/ai_agent/contracts/command_descriptions.json	DEAD	replacement and references verified				Removed. See DELETION_MANIFEST.md
+backend/ai_agent/contracts/composition.schema.json	ACTIVE or SHARED	validated package or test boundary				Retain
+backend/ai_agent/contracts/new_commands.json	DEAD	replacement and references verified				Removed. See DELETION_MANIFEST.md
+backend/ai_agent/contracts/queries.json	ACTIVE or SHARED	validated package or test boundary				Retain
+backend/ai_agent/contracts/song_plan.schema.json	ACTIVE or SHARED	validated package or test boundary				Retain
+backend/ai_agent/contracts/ws_frames.schema.json	ACTIVE or SHARED	validated package or test boundary				Retain
+backend/ai_agent/docker-compose.yml	ACTIVE	source or integration traced				Retain
+backend/ai_agent/docker/entrypoint.sh	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/ai_agent/docker/postgres-init.sql	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/ai_agent/fake_daw/__init__.py	ACTIVE or SHARED	validated package or test boundary				Retain
+backend/ai_agent/fake_daw/__main__.py	ACTIVE or SHARED	validated package or test boundary				Retain
+backend/ai_agent/fake_daw/catalog.py	ACTIVE or SHARED	validated package or test boundary	instrument, effect, asset	backend/ai_agent/ai_agent/composer/patterns.py, backend/ai_agent/ai_agent/evals/agent/score.py, backend/ai_agent/fake_daw/engine.py, backend/ai_agent/fake_daw/handlers.py		Retain
+backend/ai_agent/fake_daw/client.py	ACTIVE or SHARED	validated package or test boundary	run, flame_usage, main	backend/ai_agent/fake_daw/__main__.py		Retain
+backend/ai_agent/fake_daw/engine.py	ACTIVE or SHARED	validated package or test boundary	FakeDaw	backend/ai_agent/fake_daw/__init__.py, backend/ai_agent/fake_daw/client.py		Retain
+backend/ai_agent/fake_daw/handlers.py	ACTIVE or SHARED	validated package or test boundary	CommandError, handler, missing_handlers	backend/ai_agent/fake_daw/engine.py		Retain
+backend/ai_agent/fake_daw/model.py	ACTIVE or SHARED	validated package or test boundary	MidiNote, EffectInstance, Clip, Row, Group, Master, Transport, Project	backend/ai_agent/fake_daw/__init__.py, backend/ai_agent/fake_daw/engine.py, backend/ai_agent/fake_daw/handlers.py		Retain
+backend/ai_agent/knowledge_base/README.md	ACTIVE or SHARED	validated package or test boundary				Retain
+backend/ai_agent/knowledge_base/catalog.yaml	ACTIVE or SHARED	validated package or test boundary				Retain
+backend/ai_agent/knowledge_base/daw/ai-assistant.md	ACTIVE or SHARED	validated package or test boundary				Retain
+backend/ai_agent/knowledge_base/daw/export.md	ACTIVE or SHARED	validated package or test boundary				Retain
+backend/ai_agent/knowledge_base/daw/getting-started.md	ACTIVE or SHARED	validated package or test boundary				Retain
+backend/ai_agent/knowledge_base/daw/midi-and-instruments.md	ACTIVE or SHARED	validated package or test boundary				Retain
+backend/ai_agent/knowledge_base/daw/mixer-effects-and-automation.md	ACTIVE or SHARED	validated package or test boundary				Retain
+backend/ai_agent/knowledge_base/daw/projects-and-sharing.md	ACTIVE or SHARED	validated package or test boundary				Retain
+backend/ai_agent/knowledge_base/daw/recording-and-audio.md	ACTIVE or SHARED	validated package or test boundary				Retain
+backend/ai_agent/knowledge_base/daw/timeline-and-clips.md	ACTIVE or SHARED	validated package or test boundary				Retain
+backend/ai_agent/knowledge_base/help/troubleshooting.md	ACTIVE or SHARED	validated package or test boundary				Retain
+backend/ai_agent/knowledge_base/music/arrangement-and-songwriting.md	ACTIVE or SHARED	validated package or test boundary				Retain
+backend/ai_agent/knowledge_base/music/mixing-and-mastering.md	ACTIVE or SHARED	validated package or test boundary				Retain
+backend/ai_agent/knowledge_base/music/music-fundamentals.md	ACTIVE or SHARED	validated package or test boundary				Retain
+backend/ai_agent/pyproject.toml	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/ai_agent/tests/__init__.py	ACTIVE or SHARED	validated package or test boundary				Retain
+backend/ai_agent/tests/test_agent_evals.py	ACTIVE or SHARED	validated package or test boundary	Scripted, test_every_case_has_a_unique_id_and_every_chatbar_prompt_is_a_case, test_muting_the_vocal_passes, test_muting_the_wrong_row_and_claiming_the_vocal_fails, test_an_answer_that_changes_nothing_passes_a_how_to_question, test_claiming_			Retain
+backend/ai_agent/tests/test_agent_graph.py	ACTIVE or SHARED	validated package or test boundary	Scripted, tool_call, tool_results, world, no_charge, make_ctx, answer, wait_for, test_agent_is_registered, test_every_tool_schema_has_an_object_root, test_agent_turns_spend_a_prompt, test_a_plain_answer_changes_nothing, test_crash_continues			Retain
+backend/ai_agent/tests/test_agent_snapshot.py	ACTIVE or SHARED	validated package or test boundary	SelectionTests			Retain
+backend/ai_agent/tests/test_auth.py	ACTIVE or SHARED	validated package or test boundary	RejectingStore, verifier, TokenTests, LocalDevTokenTests			Retain
+backend/ai_agent/tests/test_bridge_roundtrip.py	ACTIVE or SHARED	validated package or test boundary	gateway_sim, env, test_query_and_batch_roundtrip, test_batch_failure_reports_and_rolls_back, test_invalid_args_never_reach_client, test_destructive_requires_confirmation_flag, test_cancel_blocks_new_batches, test_timeout_when_client_silent,			Retain
+backend/ai_agent/tests/test_composer.py	ACTIVE or SHARED	validated package or test boundary	TheoryTests, RenderTests			Retain
+backend/ai_agent/tests/test_contracts_and_tools.py	ACTIVE or SHARED	validated package or test boundary	ContractTests, ToolSpecTests			Retain
+backend/ai_agent/tests/test_conversation_docs.py	ACTIVE or SHARED	validated package or test boundary	test_corpus_is_customer_only_and_covers_the_manual, copy_root, change_catalog, test_missing_or_unreviewed_metadata_is_rejected, test_duplicate_ids_and_paths_are_rejected, test_paths_are_confined, test_symlink_escape_is_rejected, test_unlist			Retain
+backend/ai_agent/tests/test_docs_embeddings.py	ACTIVE or SHARED	validated package or test boundary	vector, test_openai_client_uses_server_credentials_and_fixed_dimensions, test_missing_key_fails_without_fallback, test_batch_documents_are_sent_together_and_validated, test_invalid_vectors_are_rejected, test_query_uses_async_provider_with_n			Retain
+backend/ai_agent/tests/test_docs_postgres.py	ACTIVE or SHARED	validated package or test boundary	isolated_index, test_real_index_boundary_reindex_and_retrieval, test_replacement_rolls_back_on_insert_failure, test_database_outage_is_explicit_and_does_not_log_query, test_semantic_ranking_supports_no_keyword_overlap_and_native_queries			Retain
+backend/ai_agent/tests/test_fake_daw.py	ACTIVE or SHARED	validated package or test boundary	ManifestTests, BatchTests, QueryTests, StateContractTests			Retain
+backend/ai_agent/tests/test_goal_graph.py	ACTIVE or SHARED	validated package or test boundary	world, wait_for, ctx, test_a_phase_status_reaches_the_client_before_the_phase_finishes, test_apply_preserves_plan_digest_and_does_not_overwrite_concurrent_changes, test_goal_is_registered, test_rejecting_the_plan_changes_nothing, test_a_pro			Retain
+backend/ai_agent/tests/test_goal_mix.py	ACTIVE or SHARED	validated package or test boundary	MixDecisionTests, start_id			Retain
+backend/ai_agent/tests/test_goal_plan.py	ACTIVE or SHARED	validated package or test boundary	PlanTests			Retain
+backend/ai_agent/tests/test_hardening.py	ACTIVE or SHARED	validated package or test boundary	RetentionTests, AdminTests, MixResolveTests, LocalCapacityTests, test_quick_action_tempo_batches_stay_under_1_5s_on_the_bridge			Retain
+backend/ai_agent/tests/test_notes_check.py	ACTIVE or SHARED	validated package or test boundary	NotesCheckTests			Retain
+backend/ai_agent/tests/test_patterns.py	ACTIVE or SHARED	validated package or test boundary	LibraryTests			Retain
+backend/ai_agent/tests/test_provider_smoke.py	ACTIVE or SHARED	validated package or test boundary	test_the_same_tool_prompt_runs_on_each_provider, registry_path			Retain
+backend/ai_agent/tests/test_quick_action_validate.py	ACTIVE or SHARED	validated package or test boundary	SchemaTests, CheckTests			Retain
+backend/ai_agent/tests/test_quota.py	ACTIVE or SHARED	validated package or test boundary	QuotaLimitTests			Retain
+backend/ai_agent/tests/test_registry.py	ACTIVE or SHARED	validated package or test boundary	RegistryTests			Retain
+backend/ai_agent/tests/test_results.py	ACTIVE or SHARED	validated package or test boundary	ResultTests, ReceiptTests, PlacementTests			Retain
+backend/ai_agent/tests/test_skills.py	ACTIVE or SHARED	validated package or test boundary	test_knowledge_check_is_clean, test_pinned_rules_survive_a_tiny_budget, test_genre_and_role_filters, test_six_genres_match_arrangement_skills, test_preferences_accept_mix_profile_labels			Retain
+backend/ai_agent/tests/test_stream_text.py	ACTIVE or SHARED	validated package or test boundary	StreamTextTests			Retain
+backend/ai_agent/tests/test_tool_cards.py	ACTIVE or SHARED	validated package or test boundary	descriptions, ToolCardTests			Retain
+backend/ai_agent/tests/test_ws_storage_integration.py	ACTIVE	source and relevant call site reviewed	test_redis_postgres_socket_recovers_a_lost_verified_receipt, test_real_native_editor_gateway_worker_and_storage	backend CI, opt-in native test command		Retain pending review
+backend/ai_agent/tools/check_contracts.py	ACTIVE	source or integration traced	load_schemas, validator_for, main			Retain
+backend/ai_agent/tools/extract_v3_catalog.py	DEAD	replacement and references verified				Removed. See DELETION_MANIFEST.md
+backend/ai_agent/tools/generate_client_contract.py	ACTIVE	source and relevant call site reviewed	render, main	backend/ai_agent/Makefile, GitHub CI		Retain pending review
+backend/ai_agent/uv.lock	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/app_api/openapi.yaml	See CODEBASE_AUDIT.md	source or integration traced				Retain
+backend/app_api/scripts/producer_training_live_smoke.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	main			Retain pending review
+backend/app_api/src/common/__pycache__/admin_ai_prompt_limits_repository.cpython-312.pyc	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/app_api/src/common/__pycache__/producer_capture_whitelist_repository.cpython-312.pyc	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/app_api/src/common/admin_ai_prompt_limits_repository.py	ACTIVE	AI administration path or integration traced	AdminAiPromptLimitsRepository	backend/app_api/src/handlers/api_admin_ai_prompt_limits.py		Retain
+backend/app_api/src/common/admin_ai_runtime_repository.py	ACTIVE	AI administration path or integration traced	AdminAiRuntimeRepository	backend/app_api/src/handlers/api_admin_ai_runtime.py		Retain
+backend/app_api/src/common/app_auth_tokens.py	See CODEBASE_AUDIT.md	source or integration traced	AppAuthTokenError, mint_token, verify_token, new_refresh_token, parse_refresh_token			Retain
+backend/app_api/src/common/producer_capture_whitelist_repository.py	ACTIVE	AI administration path or integration traced	ProducerCaptureWhitelistRepository	backend/app_api/src/handlers/api_admin_producer_capture_whitelist.py		Retain
+backend/app_api/src/common/producer_training_repository.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	ProducerTrainingRepository	backend/app_api/src/common/producer_training_stream.py, backend/app_api/src/handlers/api_producer_training.py		Retain pending review
+backend/app_api/src/common/producer_training_stream.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	HashingReader, validate_stream	backend/app_api/src/common/producer_training_repository.py		Retain pending review
+backend/app_api/src/handlers/__pycache__/api_admin_ai_prompt_limits.cpython-312.pyc	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/app_api/src/handlers/__pycache__/api_admin_producer_capture_whitelist.cpython-312.pyc	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/app_api/src/handlers/api_admin_ai_prompt_limits.py	ACTIVE	AI administration path or integration traced	handler	backend/app_api/template.yaml		Retain
+backend/app_api/src/handlers/api_admin_ai_runtime.py	ACTIVE	AI administration path or integration traced	handler	backend/app_api/template.yaml		Retain
+backend/app_api/src/handlers/api_admin_producer_capture_whitelist.py	ACTIVE	AI administration path or integration traced	handler	backend/app_api/template.yaml		Retain
+backend/app_api/src/handlers/api_producer_training.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	handler, verify_worker	backend/app_api/template.yaml		Retain pending review
+backend/app_api/template.yaml	ACTIVE	AI administration path or integration traced				Retain
+backend/app_api/tests/__pycache__/test_admin_ai_prompt_limits.cpython-312.pyc	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/app_api/tests/__pycache__/test_admin_producer_capture_whitelist.cpython-312.pyc	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/app_api/tests/test_admin_ai_prompt_limits.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	AdminAiPromptLimitsHandlerTests			Retain pending review
+backend/app_api/tests/test_admin_producer_capture_whitelist.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	AdminProducerCaptureWhitelistHandlerTests			Retain pending review
+backend/app_api/tests/test_api_producer_training.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	ProducerTrainingApiTests			Retain pending review
+backend/app_api/tests/test_producer_training_multipart.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	b64, Missing, Table, S3, MultipartTests			Retain pending review
+backend/app_api/tests/test_producer_training_repository.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	ProducerTrainingRepositoryTests			Retain pending review
+backend/llm_proxy/README.md	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/llm_proxy/requirements.txt	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/llm_proxy/samconfig.toml	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/llm_proxy/src/common/__init__.py	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/llm_proxy/src/common/ai_execution_guidance.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	ai_execution_guidance	backend/llm_proxy/src/common/llm_contract.py		Retain pending review
+backend/llm_proxy/src/common/ai_limits.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	load_ai_limits, clear_prompt_limits_cache, normalize_feature_name, validate_feature, get_user_tier, get_tier_limits, get_prompt_limits, get_feature_base_cost, calculate_credit_cost, calculate_token_cost, server_max_output_tokens, apply_serv	backend/llm_proxy/src/common/usage_repository.py, backend/llm_proxy/src/handlers/api_comment_assistance.py, backend/llm_proxy/src/handlers/api_responses.py		Retain pending review
+backend/llm_proxy/src/common/ai_runtime_config.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	clear_ai_runtime_cache, get_ai_feature_runtime	backend/llm_proxy/src/handlers/api_comment_assistance.py, backend/llm_proxy/src/handlers/api_responses.py		Retain pending review
+backend/llm_proxy/src/common/ai_runtime_defaults.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	default_reasoning_effort, default_reasoning, default_prompt_cache_retention	backend/llm_proxy/src/common/ai_runtime_config.py, backend/llm_proxy/src/common/llm_contract.py, backend/llm_proxy/src/common/llm_settings.py, backend/llm_proxy/src/common/video_llm_contract.py		Retain pending review
+backend/llm_proxy/src/common/ai_trace.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	sanitize_conversation_id, agent_name_for_feature, user_text_from_request, bind_mixroom_ai_turn, reset_mixroom_ai_turn, note_ai_turn_reason, record_openai_roundtrip, finish_ai_turn	backend/llm_proxy/src/common/llm_provider.py, backend/llm_proxy/src/handlers/api_responses.py		Retain pending review
+backend/llm_proxy/src/common/analytics.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	analytics_enabled_from_body, client_context_from_body, build_event_properties, capture_event	backend/llm_proxy/src/handlers/api_responses.py		Retain pending review
+backend/llm_proxy/src/common/auth.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	unauthorized, extract_user_id_from_event, extract_claims_from_event, json_response	backend/llm_proxy/src/handlers/api_comment_assistance.py, backend/llm_proxy/src/handlers/api_mix_resolve.py, backend/llm_proxy/src/handlers/api_responses.py, backend/llm_proxy/src/handlers/api_responses_v3_rest.py		Retain pending review
+backend/llm_proxy/src/common/comment_assistance.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	AssistanceError, validate_text, validate_request, suggestion_text	backend/llm_proxy/src/handlers/api_comment_assistance.py		Retain pending review
+backend/llm_proxy/src/common/config.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.		backend/llm_proxy/src/common/ai_limits.py, backend/llm_proxy/src/common/ai_runtime_config.py, backend/llm_proxy/src/common/ai_runtime_defaults.py, backend/llm_proxy/src/common/analytics.py		Retain pending review
+backend/llm_proxy/src/common/llm_contract.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	build_llm_request_from_mixroom_payload, normalize_openai_compatible_request, build_openai_responses_request	backend/llm_proxy/src/common/ai_runtime_config.py, backend/llm_proxy/src/common/llm_provider.py, backend/llm_proxy/src/common/v3_pitch_repair.py, backend/llm_proxy/src/handlers/api_comment_assistance.py		Retain pending review
+backend/llm_proxy/src/common/llm_provider.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	LlmProviderAdapter, OpenAiResponsesProvider, AnthropicMessagesProvider, GeminiGenerateContentProvider, get_provider, create_openai_conversation, append_openai_conversation_items, append_openai_function_call_outputs, is_upstream_timeout_erro	backend/llm_proxy/src/handlers/api_comment_assistance.py, backend/llm_proxy/src/handlers/api_responses.py		Retain pending review
+backend/llm_proxy/src/common/llm_settings.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.		backend/llm_proxy/src/common/llm_contract.py, backend/llm_proxy/src/common/video_llm_contract.py		Retain pending review
+backend/llm_proxy/src/common/logging_utils.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	build_request_log_context, log_request_complete	backend/llm_proxy/src/handlers/api_responses.py		Retain pending review
+backend/llm_proxy/src/common/midi_boundary.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	extended_length	backend/llm_proxy/src/common/v3_server_contract.py		Retain pending review
+backend/llm_proxy/src/common/mix_magnitude_contract.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	fingerprint, control_action, context_features, parameter_descriptor, encode_target, decode_target, starting_value, features, runtime_target, refine_amount	backend/llm_proxy/src/common/mix_resolve.py, backend/llm_proxy/src/common/mix_selection_contract.py, backend/llm_proxy/src/common/plugin_identity.py		Retain pending review
+backend/llm_proxy/src/common/mix_plugin_contract.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	number, bus_target, chain, effect_target, parameter_target, is_continuous, parameter_recreated, proposed_value, plugin_supervision, extra_features	backend/llm_proxy/src/common/mix_magnitude_contract.py, backend/llm_proxy/src/common/mix_resolve.py, backend/llm_proxy/src/common/mix_selection_contract.py		Retain pending review
+backend/llm_proxy/src/common/mix_resolve.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	contract_version, MixResolveValidationError, OnnxMixModelRunner, MixResolveService	backend/llm_proxy/src/common/mix_magnitude_contract.py, backend/llm_proxy/src/common/mix_selection_contract.py, backend/llm_proxy/src/handlers/api_mix_resolve.py		Retain pending review
+backend/llm_proxy/src/common/mix_selection_contract.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	structural_descriptor, choice_coordinate, features, categorical_value, runtime_target, execution_scope, insertion_dependency	backend/llm_proxy/src/common/mix_resolve.py		Retain pending review
+backend/llm_proxy/src/common/monitoring.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	sentry_is_active, init_sentry, bind_account_id, bind_account, account_id_from_event, capture_exception	backend/llm_proxy/src/common/ai_trace.py, backend/llm_proxy/src/handlers/api_mix_resolve.py, backend/llm_proxy/src/handlers/api_responses.py, backend/llm_proxy/src/handlers/api_responses_v3_rest.py		Retain pending review
+backend/llm_proxy/src/common/plugin_identity.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	canonical_plugin_id, model_plugin_id, supported_descriptor, verified_unloaded_control	backend/llm_proxy/src/common/mix_magnitude_contract.py, backend/llm_proxy/src/common/mix_selection_contract.py		Retain pending review
+backend/llm_proxy/src/common/request_replay.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	RequestReplay	backend/llm_proxy/src/handlers/api_responses.py		Retain pending review
+backend/llm_proxy/src/common/secrets.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	get_parameter_string, get_secret_string, get_configured_secret_string, parse_json_or_text	backend/llm_proxy/src/common/auth.py, backend/llm_proxy/src/handlers/api_comment_assistance.py		Retain pending review
+backend/llm_proxy/src/common/usage_repository.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	UsageReservationResult, AiUsageRepository	backend/llm_proxy/src/handlers/api_comment_assistance.py, backend/llm_proxy/src/handlers/api_responses.py		Retain pending review
+backend/llm_proxy/src/common/v3_contract_assets/v3_contract_metadata.json	COMPATIBILITY	direct or contract boundary review			Released V3 support. Preserve until client retirement is verified.	Retain
+backend/llm_proxy/src/common/v3_contract_assets/v3_instructions.txt	COMPATIBILITY	direct or contract boundary review			Released V3 support. Preserve until client retirement is verified.	Retain
+backend/llm_proxy/src/common/v3_contract_assets/v3_instructions_resource_refs.txt	COMPATIBILITY	direct or contract boundary review			Released V3 support. Preserve until client retirement is verified.	Retain
+backend/llm_proxy/src/common/v3_contract_assets/v3_reply_validator_instructions.txt	COMPATIBILITY	direct or contract boundary review			Released V3 support. Preserve until client retirement is verified.	Retain
+backend/llm_proxy/src/common/v3_contract_assets/v3_reply_validator_tool.json	COMPATIBILITY	direct or contract boundary review			Released V3 support. Preserve until client retirement is verified.	Retain
+backend/llm_proxy/src/common/v3_contract_assets/v3_submit_plan_tool.json	COMPATIBILITY	direct or contract boundary review			Released V3 support. Preserve until client retirement is verified.	Retain
+backend/llm_proxy/src/common/v3_contract_assets/v3_submit_plan_tool_resource_refs.json	COMPATIBILITY	direct or contract boundary review			Released V3 support. Preserve until client retirement is verified.	Retain
+backend/llm_proxy/src/common/v3_contract_assets_v1/v3_contract_metadata.json	COMPATIBILITY	direct or contract boundary review			Released V3 support. Preserve until client retirement is verified.	Retain
+backend/llm_proxy/src/common/v3_contract_assets_v1/v3_instructions.txt	COMPATIBILITY	direct or contract boundary review			Released V3 support. Preserve until client retirement is verified.	Retain
+backend/llm_proxy/src/common/v3_contract_assets_v1/v3_instructions_resource_refs.txt	COMPATIBILITY	direct or contract boundary review			Released V3 support. Preserve until client retirement is verified.	Retain
+backend/llm_proxy/src/common/v3_contract_assets_v1/v3_submit_plan_tool.json	COMPATIBILITY	direct or contract boundary review			Released V3 support. Preserve until client retirement is verified.	Retain
+backend/llm_proxy/src/common/v3_contract_assets_v1/v3_submit_plan_tool_resource_refs.json	COMPATIBILITY	direct or contract boundary review			Released V3 support. Preserve until client retirement is verified.	Retain
+backend/llm_proxy/src/common/v3_pitch_repair.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	canonical, size, RepairRejected, validation_args, plan_payload, RepairCase, prepare, reconstruct	backend/llm_proxy/src/handlers/api_responses.py		Retain pending review
+backend/llm_proxy/src/common/v3_reply_validator.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	ReplyCheckError, build_provider_request, parse_provider_payload, build_decision_request, interpret_decision, replacement_plan	backend/llm_proxy/src/handlers/api_responses.py		Retain pending review
+backend/llm_proxy/src/common/v3_server_contract.py	COMPATIBILITY	direct or contract boundary review	V3OutputBudget, output_budget, command_limit, V3ContractError, V3ParameterCapability, V3EffectCapability, V3MidiPitchRange, V3InstrumentCapability, V3RowCapability, V3MidiNote, V3ClipCapability, V3GroupCapability, V3CapabilitySurface, extra	backend/llm_proxy/src/common/v3_pitch_repair.py, backend/llm_proxy/src/handlers/api_responses.py, backend/llm_proxy/src/handlers/api_responses_v3_rest.py	Released V3 support. Preserve until client retirement is verified.	Retain
+backend/llm_proxy/src/common/v3_server_contract_v1.py	COMPATIBILITY	direct or contract boundary review	V3ContractError, validate_context_request, build_submit_plan_tool, build_provider_request, contract_fingerprint, parse_and_validate_provider_plan, response_envelope	backend/llm_proxy/src/handlers/api_responses.py	Released V3 support. Preserve until client retirement is verified.	Retain
+backend/llm_proxy/src/common/video_llm_contract.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	build_video_editor_llm_request_from_mixroom_payload	backend/llm_proxy/src/common/ai_runtime_config.py, backend/llm_proxy/src/common/llm_contract.py		Retain pending review
+backend/llm_proxy/src/config/ai_limits.ts	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/llm_proxy/src/handlers/__init__.py	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/llm_proxy/src/handlers/api_comment_assistance.py	ACTIVE	source or integration traced	handler	backend/llm_proxy/template.yaml		Retain
+backend/llm_proxy/src/handlers/api_mix_resolve.py	ACTIVE	source or integration traced	handler	backend/llm_proxy/template.yaml		Retain
+backend/llm_proxy/src/handlers/api_responses.py	COMPATIBILITY	direct or contract boundary review	handler	backend/llm_proxy/src/handlers/api_responses_v3_rest.py, backend/llm_proxy/template.yaml	Released V3 support. Preserve until client retirement is verified.	Retain
+backend/llm_proxy/src/handlers/api_responses_v3_rest.py	COMPATIBILITY	direct or contract boundary review	normalize_rest_event, handler	backend/llm_proxy/template.yaml	Released V3 support. Preserve until client retirement is verified.	Retain
+backend/llm_proxy/src/requirements.txt	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/llm_proxy/template.yaml	ACTIVE	source or integration traced				Retain
+backend/llm_proxy/tests/fixtures/generated_midi_budget_v1.json	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/llm_proxy/tests/fixtures/midi_boundary_v1.json	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/llm_proxy/tests/fixtures/plan_command_budget_v1.json	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/llm_proxy/tests/fixtures/row_rebuild_observed_v2.json	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/llm_proxy/tests/fixtures/row_rebuild_v1.json	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/llm_proxy/tests/fixtures/v3_context_v1_released_client.json	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/llm_proxy/tests/fixtures/v3_private_context_message_escape.json	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/llm_proxy/tests/test_ai_limits.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	AiLimitsTests			Retain pending review
+backend/llm_proxy/tests/test_ai_runtime_config.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	AiRuntimeConfigTests			Retain pending review
+backend/llm_proxy/tests/test_ai_trace.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	AiTraceTests			Retain pending review
+backend/llm_proxy/tests/test_api_mix_resolve.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	MixResolveHandlerTests			Retain pending review
+backend/llm_proxy/tests/test_api_responses.py	COMPATIBILITY	direct or contract boundary review	ApiResponsesTests	backend/llm_proxy/tests/test_bounded_pitch_repair.py, backend/llm_proxy/tests/test_generated_midi_local_fixture.py, backend/llm_proxy/tests/test_pitch_repair_integration.py, backend/llm_proxy/tests/test_v3_timeout_readiness.py	Released V3 support. Preserve until client retirement is verified.	Retain
+backend/llm_proxy/tests/test_api_responses_v3_rest.py	COMPATIBILITY	direct or contract boundary review	V3RestAdapterTests	backend/llm_proxy/tests/test_pitch_repair_integration.py	Released V3 support. Preserve until client retirement is verified.	Retain
+backend/llm_proxy/tests/test_auth.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	ProxyAuthTests			Retain pending review
+backend/llm_proxy/tests/test_bounded_pitch_repair.py	COMPATIBILITY	Source symbols and executable test or caller traced	OfflineAdapter, BoundedPitchRepairTests	V3 proxy test suite, API handler and pitch repair fixtures	Exercises repair and reply-language budgets without provider calls	Retain
+backend/llm_proxy/tests/test_comment_assistance.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	request, event, provider_payload, Usage, Provider, CommentAssistanceTests, CommentTranslationTests			Retain pending review
+backend/llm_proxy/tests/test_generated_midi_budget.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	GeneratedMidiBudgetTests			Retain pending review
+backend/llm_proxy/tests/test_generated_midi_local_fixture.py	COMPATIBILITY	Source symbols and executable test or caller traced	GeneratedMidiLocalFixtureTests.test_create_512_and_reject_513_through_rest_handler	V3 proxy test suite and generated_midi_local_fixture.py	Exercises frozen V3 REST capacity and usage settlement	Retain
+backend/llm_proxy/tests/test_llm_contract_routing.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	IntentScopedRoutingTests			Retain pending review
+backend/llm_proxy/tests/test_llm_provider.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	LlmProviderTests			Retain pending review
+backend/llm_proxy/tests/test_midi_boundary.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	MidiBoundaryTests			Retain pending review
+backend/llm_proxy/tests/test_mix_resolve.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	MixResolveServiceTests, MixResolveHandlerTests			Retain pending review
+backend/llm_proxy/tests/test_monitoring.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	MonitoringTests			Retain pending review
+backend/llm_proxy/tests/test_pitch_eval.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	PitchEvalTests			Retain pending review
+backend/llm_proxy/tests/test_pitch_repair_integration.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	PitchRepairIntegrationTests	backend/llm_proxy/tests/test_plan_command_budget.py, backend/llm_proxy/tests/test_row_rebuild_revision.py		Retain pending review
+backend/llm_proxy/tests/test_plan_command_budget.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	plan, PlanCommandBudgetTests			Retain pending review
+backend/llm_proxy/tests/test_plan_output_byte_budget.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	PlanOutputByteBudgetTests			Retain pending review
+backend/llm_proxy/tests/test_request_replay.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	ConditionalFailure, Table, ReplayTests	backend/llm_proxy/tests/test_api_responses_v3_rest.py		Retain pending review
+backend/llm_proxy/tests/test_request_weight_comparison.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	RequestWeightComparisonTests			Retain pending review
+backend/llm_proxy/tests/test_row_rebuild.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	RowRebuildTests			Retain pending review
+backend/llm_proxy/tests/test_row_rebuild_eval.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	RowRebuildEvaluationTests			Retain pending review
+backend/llm_proxy/tests/test_row_rebuild_revision.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	cases, request, RowRebuildRevisionTests			Retain pending review
+backend/llm_proxy/tests/test_usage_repository.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	UsageRepositoryTests			Retain pending review
+backend/llm_proxy/tests/test_v3_contract_compatibility.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	V3ContractCompatibilityTests			Retain pending review
+backend/llm_proxy/tests/test_v3_local_bridge.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	LocalV3BridgeTests			Retain pending review
+backend/llm_proxy/tests/test_v3_long_rest_template.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	V3LongRestTemplateTests			Retain pending review
+backend/llm_proxy/tests/test_v3_production_measurement.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	V3ProductionMeasurementTests			Retain pending review
+backend/llm_proxy/tests/test_v3_request_profiler.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	V3RequestProfilerTests			Retain pending review
+backend/llm_proxy/tests/test_v3_server_contract.py	COMPATIBILITY	direct or contract boundary review	V3ServerContractTests	backend/llm_proxy/tests/test_ai_trace.py, backend/llm_proxy/tests/test_generated_midi_budget.py, backend/llm_proxy/tests/test_plan_command_budget.py	Released V3 support. Preserve until client retirement is verified.	Retain
+backend/llm_proxy/tests/test_v3_timeout_readiness.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	TimeoutReadinessTests			Retain pending review
+backend/llm_proxy/tests/test_v3_ui_guide.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	V3UiGuideTests			Retain pending review
+backend/training/PRO-20-compatibility.md	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/training/PRO-20-local-test.md	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/training/PRO-20-review-checklist.md	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/training/PRO-20-review-results.md	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/training/PRO-20-verification.md	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/training/README.md	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/training/evaluate_human_magnitude.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	probe, value_of, evaluate, main			Retain pending review
+backend/training/evaluate_human_selection.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	probe, evaluate, main			Retain pending review
+backend/training/evaluate_producer_models.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	CandidateRunner, evaluate, main	backend/training/evaluate_human_magnitude.py, backend/training/evaluate_human_selection.py, backend/training/serve_local_refinement.py		Retain pending review
+backend/training/human_magnitude_data.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	scopes, scope_key, extract, historical_bundles, extract_historical	backend/training/evaluate_human_magnitude.py, backend/training/human_selection_data.py, backend/training/train_human_refinement.py		Retain pending review
+backend/training/human_selection_data.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	episode_goal, controls_in, final_supported, extract_selection	backend/training/evaluate_human_selection.py, backend/training/train_human_refinement.py		Retain pending review
+backend/training/import_legacy_training.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	feature_columns, legacy_examples, run, main			Retain pending review
+backend/training/improvement_assessment.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	assess	backend/training/evaluate_human_magnitude.py, backend/training/evaluate_human_selection.py, backend/training/evaluate_producer_models.py		Retain pending review
+backend/training/prepare_native_model_test.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	main			Retain pending review
+backend/training/producer_capture_converter.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	ConversionError, ConversionStats, JsonlShardWriter, supervision_project, convert_bundle, run, main	backend/training/evaluate_producer_models.py, backend/training/human_magnitude_data.py, backend/training/human_selection_data.py, backend/training/import_legacy_training.py		Retain pending review
+backend/training/producer_training_status.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	summarize, main			Retain pending review
+backend/training/requirements.txt	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/training/review_manual_capture.py	UNCERTAIN	inventoried pending per-file review				Retain pending review
+backend/training/serve_local_refinement.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	main			Retain pending review
+backend/training/tests/test_human_magnitude.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	HumanMagnitudeTests			Retain pending review
+backend/training/tests/test_human_selection.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	HumanSelectionTests			Retain pending review
+backend/training/tests/test_improvement_assessment.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	ImprovementAssessmentTests			Retain pending review
+backend/training/tests/test_plugin_training.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	plugin_bundle, PluginTrainingTests	backend/training/tests/test_human_magnitude.py, backend/training/tests/test_human_selection.py, backend/training/tests/test_producer_model_export.py, backend/training/tests/test_training_coverage.py		Retain pending review
+backend/training/tests/test_producer_capture_converter.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	ProducerCaptureConverterTests	backend/training/tests/test_human_magnitude.py, backend/training/tests/test_plugin_training.py, backend/training/tests/test_producer_model_export.py, backend/training/tests/test_training_coverage.py		Retain pending review
+backend/training/tests/test_producer_model_export.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	ProducerModelExportTests			Retain pending review
+backend/training/tests/test_producer_training_status.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	ProducerTrainingStatusTests			Retain pending review
+backend/training/tests/test_training_coverage.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	inserted_bundle, TrainingCoverageTests			Retain pending review
+backend/training/tests/test_verify_producer_capture.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	CaptureAuditTests			Retain pending review
+backend/training/train_human_refinement.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	train, review, paths, main	backend/training/evaluate_human_magnitude.py, backend/training/review_manual_capture.py		Retain pending review
+backend/training/train_mix_refine_models.py	See CODEBASE_AUDIT.md	source or integration traced	ObjectiveRows, load_objective, validate_readiness, validate_plugin_coverage, train, main	backend/training/import_legacy_training.py, backend/training/verify_producer_capture.py		Retain
+backend/training/verify_producer_capture.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	audit_document, verify_remote, main			Retain pending review
+docs/engineering/ai_v3_adaptive_planner.md	UNCERTAIN	inventoried pending per-file review				Retain pending review
+docs/engineering/ai_v3_capability_matrix.md	UNCERTAIN	inventoried pending per-file review				Retain pending review
+integration_test/ai_agent_full_stack_test.dart	ACTIVE	Source symbols and executable test or caller traced	native editor gateway and worker test	test_ws_storage_integration.py::test_real_native_editor_gateway_worker_and_storage	Loopback-only disposable project	Retain
+integration_test/ai_chat_network_feedback_test.dart	UNCERTAIN	inventoried pending per-file review				Retain pending review
+integration_test/ai_v3_atomic_transaction_test.dart	UNCERTAIN	Fixture readiness and transport case traced. Remaining cases pending per-file review.	_openAudioFixture and V3 transport success case reviewed	Native Flutter integration tests		Retain pending review
+integration_test/ai_v3_eval_fixture.dart	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.		integration_test/ai_agent_full_stack_test.dart, integration_test/ai_chat_network_feedback_test.dart, integration_test/ai_v3_atomic_transaction_test.dart, integration_test/ai_v3_generated_midi_budget_local_test.dart		Retain pending review
+integration_test/ai_v3_generated_midi_budget_local_test.dart	UNCERTAIN	inventoried pending per-file review				Retain pending review
+integration_test/ai_v3_language_live_acceptance_test.dart	UNCERTAIN	inventoried pending per-file review				Retain pending review
+integration_test/ai_v3_midi_creation_identity_test.dart	UNCERTAIN	inventoried pending per-file review				Retain pending review
+integration_test/ai_v3_pitch_live_acceptance_test.dart	UNCERTAIN	inventoried pending per-file review				Retain pending review
+integration_test/ai_v3_pitch_repair_local_test.dart	UNCERTAIN	inventoried pending per-file review				Retain pending review
+integration_test/ai_v3_row_rebuild_test.dart	UNCERTAIN	inventoried pending per-file review				Retain pending review
+integration_test/llm_proxy_contract_integration_test.dart	UNCERTAIN	inventoried pending per-file review				Retain pending review
+integration_test/producer_model_compatibility_test.dart	UNCERTAIN	inventoried pending per-file review				Retain pending review
+juce_audio_engine/lib/juce_audio_engine.dart	SHARED	source or integration traced				Retain
+lib/ai/README_CHATBAR_COOKBOOK.md	UNCERTAIN	inventoried pending per-file review				Retain pending review
+lib/ai/_old_action_executor_service.dart	DEAD	replacement and references verified				Removed. See DELETION_MANIFEST.md
+lib/ai/ai_chat_connection.dart	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.		lib/screens/audio_editor.dart, lib/widgets/ai_chat_request_feedback.dart, test/ai_chat_connection_test.dart, test/ai_chat_request_feedback_test.dart		Retain pending review
+lib/ai/ai_debug.dart	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.		lib/ai/basic_pitch_transcriber.dart, lib/ai/chat_pipeline.dart, lib/ai/cloud_llm_service.dart, lib/ai/instrument_classifier.dart		Retain pending review
+lib/ai/ai_execution_guidance.dart	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.		lib/ai/cloud_llm_service.dart		Retain pending review
+lib/ai/ai_file_metadata.dart	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.		lib/ai/chat_pipeline.dart, lib/ai/project_state_builder.dart, lib/screens/audio_editor.dart, test/assistant_action_flow_test.dart		Retain pending review
+lib/ai/ai_gain_units.dart	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.		integration_test/ai_v3_atomic_transaction_test.dart, lib/ai/v3/ai_v3_context.dart, lib/screens/audio_editor.dart		Retain pending review
+lib/ai/ai_library_scanner.dart	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.		lib/screens/audio_editor.dart		Retain pending review
+lib/ai/ai_model_cost.dart	UNCERTAIN	inventoried pending per-file review				Retain pending review
+lib/ai/assistant_action_timeline_reducer.dart	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.		test/assistant_action_timeline_reducer_test.dart		Retain pending review
+lib/ai/assistant_action_utils.dart	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.		lib/ai/assistant_action_timeline_reducer.dart, lib/ai/chat_pipeline.dart, lib/ai/cloud_llm_service.dart, lib/screens/audio_editor.dart		Retain pending review
+lib/ai/basic_pitch_transcriber.dart	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.		integration_test/ai_v3_atomic_transaction_test.dart, lib/screens/audio_editor.dart		Retain pending review
+lib/ai/chat_pipeline.dart	SHARED	source or integration traced		lib/screens/audio_editor.dart, test/assistant_action_flow_test.dart, test/chat_prompt_e2e_mock_test.dart		Retain
+lib/ai/chat_wait_label.dart	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.		lib/screens/audio_editor.dart		Retain pending review
+lib/ai/cloud_llm_service.dart	COMPATIBILITY	direct or contract boundary review		integration_test/llm_proxy_contract_integration_test.dart, lib/ai/chat_pipeline.dart, lib/screens/audio_editor.dart, test/assistant_action_flow_test.dart	Released V3 support. Preserve until client retirement is verified.	Retain
+lib/ai/debug_system_prompt.dart	See CODEBASE_AUDIT.md	source or integration traced		lib/ai/cloud_llm_service.dart, test/cloud_llm_service_test.dart		Retain
+lib/ai/effect_parameter_refinement.dart	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.		lib/screens/audio_editor.dart		Retain pending review
+lib/ai/goal_vector_builder.dart	UNCERTAIN	inventoried pending per-file review				Retain pending review
+lib/ai/instrument_classifier.dart	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.		lib/ai/project_state_builder.dart, lib/screens/audio_editor.dart, test/assistant_action_flow_test.dart, test/chat_prompt_e2e_mock_test.dart		Retain pending review
+lib/ai/local_ai_monitor.dart	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.		lib/ai/chat_pipeline.dart, lib/ai/cloud_llm_service.dart, lib/ai/v3/ai_v3_planner_service.dart, lib/screens/audio_editor.dart		Retain pending review
+lib/ai/local_mixing_model.dart	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.		lib/ai/chat_pipeline.dart, lib/ai/v3/ai_v3_mix_materializer.dart, lib/screens/audio_editor.dart, test/ai_v3_mix_materializer_test.dart		Retain pending review
+lib/ai/magnitude_predictor.dart	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.		lib/ai/chat_pipeline.dart, lib/ai/onnx_magnitude_predictor.dart, lib/ai/remote_mixing_magnitude_predictor.dart, lib/ai/v3/ai_v3_mix_materializer.dart		Retain pending review
+lib/ai/magnitude_predictor_flags.dart	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.		lib/ai/onnx_magnitude_predictor.dart, lib/ai/remote_magnitude_model_manager.dart, lib/screens/audio_editor.dart		Retain pending review
+lib/ai/one_button_mix_profiles.dart	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.		lib/ai/chat_pipeline.dart, lib/screens/audio_editor.dart		Retain pending review
+lib/ai/onnx_magnitude_predictor.dart	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.		integration_test/producer_model_compatibility_test.dart, lib/screens/audio_editor.dart		Retain pending review
+lib/ai/producer_control_changes.dart	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.		lib/ai/producer_data_collector.dart, test/producer_control_changes_test.dart		Retain pending review
+lib/ai/producer_data_collector.dart	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.		lib/helpers/producer_training_upload_service.dart, lib/screens/audio_editor.dart, test/producer_data_collector_test.dart, test/producer_plugin_identity_test.dart		Retain pending review
+lib/ai/producer_plugin_identity.dart	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.		lib/ai/producer_data_collector.dart, lib/ai/project_state_builder.dart, test/producer_plugin_identity_test.dart		Retain pending review
+lib/ai/project_state_builder.dart	SHARED	source or integration traced		lib/ai/chat_pipeline.dart, lib/screens/audio_editor.dart, test/assistant_action_flow_test.dart, test/chat_prompt_e2e_mock_test.dart		Retain
+lib/ai/remote_magnitude_model_manager.dart	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.		integration_test/producer_model_compatibility_test.dart, lib/ai/onnx_magnitude_predictor.dart		Retain pending review
+lib/ai/remote_mixing_magnitude_predictor.dart	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.		lib/screens/audio_editor.dart		Retain pending review
+lib/ai/spleeter_stem_separator.dart	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.		lib/screens/audio_editor.dart		Retain pending review
+lib/ai/ui_guide/ai_ui_guide.dart	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.		lib/ai/ui_guide/ai_ui_guide_copy.dart, lib/screens/audio_editor.dart		Retain pending review
+lib/ai/ui_guide/ai_ui_guide_copy.dart	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.		lib/screens/audio_editor.dart		Retain pending review
+lib/ai/ui_guide/ai_ui_guide_preferences.dart	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.		lib/screens/audio_editor.dart		Retain pending review
+lib/ai/v3/ai_v3_audio_facts.dart	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.		lib/ai/chat_pipeline.dart, lib/ai/v3/ai_v3_context.dart, test/ai_v3_audio_facts_test.dart		Retain pending review
+lib/ai/v3/ai_v3_context.dart	SHARED	source or integration traced		integration_test/ai_chat_network_feedback_test.dart, integration_test/ai_v3_row_rebuild_test.dart, lib/ai/chat_pipeline.dart, lib/ai/v3/ai_v3_planner_service.dart		Retain
+lib/ai/v3/ai_v3_contract.dart	SHARED	source or integration traced		integration_test/ai_chat_network_feedback_test.dart, integration_test/ai_v3_atomic_transaction_test.dart, integration_test/ai_v3_row_rebuild_test.dart, lib/ai/chat_pipeline.dart		Retain
+lib/ai/v3/ai_v3_execution_expectations.dart	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.		lib/screens/audio_editor.dart, test/ai_v3_execution_expectations_test.dart		Retain pending review
+lib/ai/v3/ai_v3_execution_failure_message.dart	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.		lib/screens/audio_editor.dart, test/ai_v3_execution_failure_message_test.dart, test/ai_v3_failure_localization_test.dart		Retain pending review
+lib/ai/v3/ai_v3_failure_localization.dart	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.		lib/ai/chat_pipeline.dart, lib/screens/audio_editor.dart, test/ai_v3_failure_localization_test.dart, test/assistant_action_flow_test.dart		Retain pending review
+lib/ai/v3/ai_v3_library_index.dart	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.		lib/screens/audio_editor.dart, test/ai_v3_library_index_test.dart		Retain pending review
+lib/ai/v3/ai_v3_midi_boundary.dart	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.		lib/ai/v3/ai_v3_context.dart, lib/ai/v3/ai_v3_preparer.dart, lib/screens/audio_editor.dart, test/ai_v3_midi_boundary_test.dart		Retain pending review
+lib/ai/v3/ai_v3_mix_materializer.dart	SHARED	source or integration traced		lib/ai/chat_pipeline.dart, lib/screens/audio_editor.dart, test/ai_v3_mix_materializer_test.dart, test/assistant_action_flow_test.dart		Retain
+lib/ai/v3/ai_v3_planner_service.dart	COMPATIBILITY	direct or contract boundary review		integration_test/ai_chat_network_feedback_test.dart, lib/ai/chat_pipeline.dart, lib/screens/audio_editor.dart, test/ai_v3_byte_budget_local_integration_test.dart	Released V3 support. Preserve until client retirement is verified.	Retain
+lib/ai/v3/ai_v3_preparer.dart	SHARED	source or integration traced		integration_test/ai_v3_row_rebuild_test.dart, lib/ai/chat_pipeline.dart, lib/ai/v3/ai_v3_mix_materializer.dart, lib/screens/audio_editor.dart		Retain
+lib/ai/v3/ai_v3_resources.dart	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.		integration_test/ai_v3_atomic_transaction_test.dart, integration_test/ai_v3_row_rebuild_test.dart, lib/ai/v3/ai_v3_contract.dart, lib/ai/v3/ai_v3_planner_service.dart		Retain pending review
+lib/ai/v3/ai_v3_runtime_resources.dart	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.		lib/screens/audio_editor.dart, test/ai_v3_runtime_resources_test.dart		Retain pending review
+lib/ai/v3/ai_v3_transaction.dart	SHARED	source or integration traced		lib/screens/audio_editor.dart, test/ai_v3_byte_budget_local_integration_test.dart, test/ai_v3_transaction_test.dart		Retain
+lib/ai/video_editor_ai.dart	UNCERTAIN	inventoried pending per-file review				Retain pending review
+lib/ai/yamnet_labels.dart	UNCERTAIN	inventoried pending per-file review				Retain pending review
+lib/ai_agent/ai_agent_command_adapter.dart	SHARED	source and relevant call site reviewed	aiAgentPlan, unsupportedAgentCommand	AudioEditorScreen::_executeAiAgentBatch and capability manifest		Retain pending review
+lib/ai_agent/ai_agent_completion.dart	ACTIVE	source and relevant call site reviewed	AiAgentCompletion	AiAgentSession::_deliverCompletion, AudioEditorScreen::_presentAiAgentCompletion		Retain pending review
+lib/ai_agent/ai_agent_contract.g.dart	ACTIVE	source and relevant call site reviewed	AiAgentFrameType, aiAgentPreparedCommands, aiAgentQueries	ai_agent_session.dart, ai_agent_protocol.dart, CI parity checks		Retain pending review
+lib/ai_agent/ai_agent_operation_executor.dart	ACTIVE	Source symbols and executable test or caller traced	AiAgentOperationExecutor.answerBatch, AiAgentOperationExecutor.answerQuery	lib/ai_agent/ai_agent_session.dart frame dispatcher	Retains journal, expiry checks, correlated responses and public handler typedef exports	Retain
+lib/ai_agent/ai_agent_protocol.dart	SHARED	source or integration traced		lib/ai_agent/ai_agent_session.dart, lib/screens/audio_editor.dart, test/ai_agent_protocol_test.dart		Retain
+lib/ai_agent/ai_agent_session.dart	ACTIVE	source or integration traced		lib/screens/audio_editor.dart		Retain
+lib/ai_agent/ai_agent_task_plan.dart	ACTIVE	source and relevant call site reviewed	AiAgentTaskPlan.fromFrame	AudioEditorScreen::_showAiAgentStatus, AiAgentTaskProgress		Retain pending review
+lib/config/llm_config.dart	ACTIVE	source or integration traced		integration_test/ai_agent_full_stack_test.dart, lib/ai/local_ai_monitor.dart, lib/ai_agent/ai_agent_session.dart, lib/screens/audio_editor.dart		Retain
+lib/helpers/app_update_prompt_service.dart	UNCERTAIN	inventoried pending per-file review				Retain pending review
+lib/helpers/microphone_permission_prompt.dart	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.		lib/screens/audio_editor.dart, test/microphone_permission_prompt_test.dart		Retain pending review
+lib/helpers/producer_training_upload_service.dart	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.		lib/screens/audio_editor.dart, test/producer_training_contract_test.dart, test/producer_training_upload_service_test.dart		Retain pending review
+lib/l10n/l10n.dart	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.		lib/screens/audio_editor.dart, lib/widgets/ai_chat_request_feedback.dart, lib/widgets/ai_v3_clarification_options.dart, test/ai_v3_clarification_options_test.dart		Retain pending review
+lib/screens/audio_editor.dart	ACTIVE	source or integration traced		integration_test/ai_agent_full_stack_test.dart, integration_test/ai_chat_network_feedback_test.dart, integration_test/ai_v3_atomic_transaction_test.dart, integration_test/ai_v3_generated_midi_budget_local_test.dart		Retain
+lib/widgets/ai_agent_task_progress.dart	ACTIVE	source and relevant call site reviewed	AiAgentTaskProgress	AudioEditorScreen::_buildThinkingPlaceholderBubble		Retain pending review
+lib/widgets/ai_chat_request_feedback.dart	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.		integration_test/ai_chat_network_feedback_test.dart, lib/screens/audio_editor.dart, test/ai_chat_request_feedback_test.dart		Retain pending review
+lib/widgets/ai_v3_clarification_options.dart	SHARED	source or integration traced		lib/screens/audio_editor.dart, test/ai_v3_clarification_options_test.dart		Retain
+test/ai_agent_protocol_test.dart	UNCERTAIN	inventoried pending per-file review				Retain pending review
+test/ai_agent_task_progress_test.dart	ACTIVE	source and relevant call site reviewed	revision ordering and cancellation widget test	GitHub flutter-agent check		Retain pending review
+test/ai_chat_connection_test.dart	UNCERTAIN	inventoried pending per-file review				Retain pending review
+test/ai_chat_draft_while_thinking_contract_test.dart	ACTIVE	Source symbols and executable test or caller traced	chat composer typing, Stop and follow-up assertions	lib/screens/audio_editor.dart::_submitBottomChatPrompt	V3 blocks concurrent submissions while V4 accepts steering or a queued follow-up	Retain
+test/ai_chat_request_feedback_test.dart	UNCERTAIN	inventoried pending per-file review				Retain pending review
+test/ai_v3_audio_facts_test.dart	UNCERTAIN	inventoried pending per-file review				Retain pending review
+test/ai_v3_audio_to_midi_action_test.dart	UNCERTAIN	inventoried pending per-file review				Retain pending review
+test/ai_v3_byte_budget_local_integration_test.dart	UNCERTAIN	inventoried pending per-file review				Retain pending review
+test/ai_v3_capability_inventory_test.dart	UNCERTAIN	inventoried pending per-file review				Retain pending review
+test/ai_v3_clarification_options_test.dart	UNCERTAIN	inventoried pending per-file review				Retain pending review
+test/ai_v3_clip_move_to_row_test.dart	UNCERTAIN	inventoried pending per-file review				Retain pending review
+test/ai_v3_command_budget_test.dart	UNCERTAIN	inventoried pending per-file review				Retain pending review
+test/ai_v3_config_test.dart	UNCERTAIN	inventoried pending per-file review				Retain pending review
+test/ai_v3_context_test.dart	UNCERTAIN	inventoried pending per-file review				Retain pending review
+test/ai_v3_contract_test.dart	UNCERTAIN	inventoried pending per-file review				Retain pending review
+test/ai_v3_execution_expectations_test.dart	UNCERTAIN	inventoried pending per-file review				Retain pending review
+test/ai_v3_execution_failure_message_test.dart	UNCERTAIN	inventoried pending per-file review				Retain pending review
+test/ai_v3_extended_long_path_local_test.dart	UNCERTAIN	inventoried pending per-file review				Retain pending review
+test/ai_v3_failure_localization_test.dart	UNCERTAIN	inventoried pending per-file review				Retain pending review
+test/ai_v3_library_index_test.dart	UNCERTAIN	inventoried pending per-file review				Retain pending review
+test/ai_v3_long_path_local_integration_test.dart	UNCERTAIN	inventoried pending per-file review				Retain pending review
+test/ai_v3_midi_boundary_test.dart	UNCERTAIN	inventoried pending per-file review				Retain pending review
+test/ai_v3_midi_edit_action_test.dart	UNCERTAIN	inventoried pending per-file review				Retain pending review
+test/ai_v3_mix_materializer_test.dart	UNCERTAIN	inventoried pending per-file review				Retain pending review
+test/ai_v3_phone_mic_cleanup_action_test.dart	UNCERTAIN	inventoried pending per-file review				Retain pending review
+test/ai_v3_planner_service_test.dart	COMPATIBILITY	direct or contract boundary review			Released V3 support. Preserve until client retirement is verified.	Retain
+test/ai_v3_row_rebuild_live_results_test.dart	UNCERTAIN	inventoried pending per-file review				Retain pending review
+test/ai_v3_row_rebuild_test.dart	UNCERTAIN	inventoried pending per-file review				Retain pending review
+test/ai_v3_runtime_resources_test.dart	UNCERTAIN	inventoried pending per-file review				Retain pending review
+test/ai_v3_sample_replace_action_test.dart	UNCERTAIN	inventoried pending per-file review				Retain pending review
+test/ai_v3_stem_separation_action_test.dart	UNCERTAIN	inventoried pending per-file review				Retain pending review
+test/ai_v3_transaction_test.dart	UNCERTAIN	inventoried pending per-file review				Retain pending review
+test/assistant_action_flow_test.dart	UNCERTAIN	inventoried pending per-file review				Retain pending review
+test/assistant_action_timeline_reducer_test.dart	UNCERTAIN	inventoried pending per-file review				Retain pending review
+test/assistant_action_utils_test.dart	UNCERTAIN	inventoried pending per-file review				Retain pending review
+test/chat_prompt_e2e_mock_test.dart	UNCERTAIN	inventoried pending per-file review				Retain pending review
+test/cloud_llm_service_test.dart	COMPATIBILITY	direct or contract boundary review			Released V3 support. Preserve until client retirement is verified.	Retain
+test/comment_training_consent_test.dart	UNCERTAIN	inventoried pending per-file review				Retain pending review
+test/editor_chat_prompt_field_test.dart	UNCERTAIN	inventoried pending per-file review				Retain pending review
+test/fixtures/ai_v3_state_contract_cases.json	UNCERTAIN	inventoried pending per-file review				Retain pending review
+test/fixtures/producer_plugin_identity.json	UNCERTAIN	inventoried pending per-file review				Retain pending review
+test/microphone_permission_prompt_test.dart	UNCERTAIN	inventoried pending per-file review				Retain pending review
+test/pro178_producer_exit_regression_test.dart	UNCERTAIN	inventoried pending per-file review				Retain pending review
+test/producer_control_changes_test.dart	UNCERTAIN	inventoried pending per-file review				Retain pending review
+test/producer_data_collector_test.dart	UNCERTAIN	inventoried pending per-file review				Retain pending review
+test/producer_plugin_identity_test.dart	UNCERTAIN	inventoried pending per-file review				Retain pending review
+test/producer_training_contract_test.dart	UNCERTAIN	inventoried pending per-file review				Retain pending review
+test/producer_training_upload_service_test.dart	UNCERTAIN	inventoried pending per-file review				Retain pending review
+tool/ai_v3_eval/BOUNDED_PITCH_REPAIR.md	UNCERTAIN	inventoried pending per-file review				Retain pending review
+tool/ai_v3_eval/COMMAND_BUDGET.md	UNCERTAIN	inventoried pending per-file review				Retain pending review
+tool/ai_v3_eval/GENERATED_MIDI_BUDGET.md	UNCERTAIN	inventoried pending per-file review				Retain pending review
+tool/ai_v3_eval/INPUT_NOTE_CAPACITY.md	UNCERTAIN	inventoried pending per-file review				Retain pending review
+tool/ai_v3_eval/LOCAL_V3_BRIDGE.md	UNCERTAIN	inventoried pending per-file review				Retain pending review
+tool/ai_v3_eval/PITCH_FINDINGS.md	UNCERTAIN	inventoried pending per-file review				Retain pending review
+tool/ai_v3_eval/PITCH_PRESENTATION_EVAL.md	UNCERTAIN	inventoried pending per-file review				Retain pending review
+tool/ai_v3_eval/PITCH_REPAIR_LOCAL_INTEGRATION.md	UNCERTAIN	inventoried pending per-file review				Retain pending review
+tool/ai_v3_eval/PRODUCTION_MEASUREMENT.md	UNCERTAIN	inventoried pending per-file review				Retain pending review
+tool/ai_v3_eval/REQUEST_WEIGHT_COMPARISON.md	UNCERTAIN	inventoried pending per-file review				Retain pending review
+tool/ai_v3_eval/ROW_REBUILD_FINDINGS.md	UNCERTAIN	inventoried pending per-file review				Retain pending review
+tool/ai_v3_eval/ROW_REBUILD_REVISION.md	UNCERTAIN	inventoried pending per-file review				Retain pending review
+tool/ai_v3_eval/ROW_REPAIR_RECOVERY.md	UNCERTAIN	inventoried pending per-file review				Retain pending review
+tool/ai_v3_eval/TIMEOUT_READINESS_AUDIT.md	UNCERTAIN	inventoried pending per-file review				Retain pending review
+tool/ai_v3_eval/V3_LONG_REST_READINESS.md	UNCERTAIN	inventoried pending per-file review				Retain pending review
+tool/ai_v3_eval/analyze_v3_production_measurement.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	UnsafeExportError, load_cloudwatch_export, load_posthog_csv, analyze, render_markdown, canonical_json, main	tool/ai_v3_eval/live_v3_bridge.py, tool/ai_v3_eval/local_v3_bridge.py		Retain pending review
+tool/ai_v3_eval/bounded_pitch_repair.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	comparison_metrics			Retain pending review
+tool/ai_v3_eval/check_note_limit.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	main			Retain pending review
+tool/ai_v3_eval/check_pitch_repair.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	main			Retain pending review
+tool/ai_v3_eval/check_plan_client.dart	UNCERTAIN	inventoried pending per-file review				Retain pending review
+tool/ai_v3_eval/cloudwatch_v3_measurement.query	UNCERTAIN	inventoried pending per-file review				Retain pending review
+tool/ai_v3_eval/compare_request_weight.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	digest, expand, deduplicate, fixture, prepare, measure_body, scope_check, run_trial, summarize, main	tool/ai_v3_eval/check_note_limit.py		Retain pending review
+tool/ai_v3_eval/evaluate_pitch.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	prepare, execute, instruments_match, main	tool/ai_v3_eval/check_pitch_repair.py, tool/ai_v3_eval/evaluate_pitch_presentation.py		Retain pending review
+tool/ai_v3_eval/evaluate_pitch_presentation.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	add_summary, prepare, main			Retain pending review
+tool/ai_v3_eval/evaluate_row_rebuild.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	canonical, prepare, jobs, assess, execute, main	tool/ai_v3_eval/evaluate_row_rebuild_revision.py		Retain pending review
+tool/ai_v3_eval/evaluate_row_rebuild_revision.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	prepare, manifest, main			Retain pending review
+tool/ai_v3_eval/generated_midi_local_fixture.py	COMPATIBILITY	Source symbols and executable test or caller traced	GeneratedMidiFixtureProvider.forward_request, forward_decision, main	test_generated_midi_local_fixture.py and native local MIDI acceptance fixture	Exercises 512-note legacy client acceptance and rejection above the bound	Retain
+tool/ai_v3_eval/input_notes_local_fixture.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	InputNotesProvider, main			Retain pending review
+tool/ai_v3_eval/live_v3_bridge.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	CountingLiveProvider, LiveLocalBackend, CappedLiveServer, CappedLiveHandler, main			Retain pending review
+tool/ai_v3_eval/local_v3_bridge.py	COMPATIBILITY	Source symbols and executable test or caller traced	DeterministicProvider, matching_reply_decision, LocalBackend.invoke, create_server	test_v3_local_bridge.py, generated_midi_local_fixture.py	Offline V3 HTTP and REST adapter fixture	Retain
+tool/ai_v3_eval/measure_v3_live_provider.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	run, main	tool/ai_v3_eval/compare_request_weight.py, tool/ai_v3_eval/evaluate_pitch.py, tool/ai_v3_eval/live_v3_bridge.py		Retain pending review
+tool/ai_v3_eval/pitch_candidate.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	candidate	tool/ai_v3_eval/evaluate_pitch.py, tool/ai_v3_eval/row_rebuild_revision.py		Retain pending review
+tool/ai_v3_eval/pitch_repair_local_fixture.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	PitchFixtureProvider, main			Retain pending review
+tool/ai_v3_eval/profile_v3_requests.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	scenarios, profile_scenario, deterministic_profile, run_profiles, verify_baseline, main	tool/ai_v3_eval/compare_request_weight.py, tool/ai_v3_eval/measure_v3_live_provider.py		Retain pending review
+tool/ai_v3_eval/row_rebuild_candidate.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	candidate	tool/ai_v3_eval/evaluate_row_rebuild.py, tool/ai_v3_eval/row_rebuild_revision.py		Retain pending review
+tool/ai_v3_eval/row_rebuild_revision.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	replace_once, revise_capacity, revise_pitch, candidate, historical_instructions	tool/ai_v3_eval/evaluate_pitch.py, tool/ai_v3_eval/evaluate_row_rebuild.py, tool/ai_v3_eval/evaluate_row_rebuild_revision.py		Retain pending review
+tool/ai_v3_eval/score_row_rebuild.py	UNCERTAIN	Static symbols or direct references indexed. Runtime review pending.	target, scope, main			Retain pending review
+tool/ai_v3_eval/v3_adaptive_architecture.yaml	UNCERTAIN	inventoried pending per-file review				Retain pending review
+tool/ai_v3_eval/v3_adaptive_parity_checklist.json	UNCERTAIN	inventoried pending per-file review				Retain pending review
+tool/ai_v3_eval/v3_capabilities.yaml	UNCERTAIN	inventoried pending per-file review				Retain pending review
+tool/ai_v3_eval/v3_request_profile_baseline.json	UNCERTAIN	inventoried pending per-file review				Retain pending review
+tool/migrate_producer_sessions_v4.dart	UNCERTAIN	inventoried pending per-file review				Retain pending review
+tool/test_producer_plugin_identity_cache.py	UNCERTAIN	inventoried pending per-file review				Retain pending review
+tools/ai_mixing/ab_prompt_suite_checklist.md	UNCERTAIN	inventoried pending per-file review				Retain pending review
+tools/ai_mixing/producer_SOP.md	UNCERTAIN	inventoried pending per-file review				Retain pending review
+tools/live_chatbar_prompts.json	UNCERTAIN	inventoried pending per-file review				Retain pending review

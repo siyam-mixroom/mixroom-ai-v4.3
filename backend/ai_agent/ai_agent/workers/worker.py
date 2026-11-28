@@ -2,10 +2,8 @@
 
     python -m ai_agent.workers.worker
 
-At-least-once delivery: a message is acknowledged only after the handler
-finishes; stale pending messages (worker died) are reclaimed with XAUTOCLAIM
-and re-run. Handlers are idempotent because every client batch carries a UUID
-and LangGraph resumes from its checkpoint.
+Pending job deliveries can be reclaimed. A run whose worker died during
+execution closes with an unknown outcome, so an earlier edit cannot be retried.
 """
 from __future__ import annotations
 
@@ -15,9 +13,13 @@ import signal
 import socket
 import time
 import uuid
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from redis.asyncio import Redis
+from redis.exceptions import ResponseError
+from redis.typing import KeyT, StreamIdT
+from sqlalchemy import select
 
 from .. import __version__
 from ..bridge import relay
@@ -26,10 +28,13 @@ from ..contracts import get_contracts
 from ..observability.logging import configure_logging, get_logger
 from ..quota.service import QuotaService
 from ..storage import db as database
-from .runner import execute_job
+from ..storage import delivery
+from ..storage.models import Run, RunOperation
+from .runner import LEASE_SECONDS, LeaseBusy, execute_job
 
 log = get_logger("worker")
 GROUP = "workers"
+MAX_INFLIGHT = 8
 
 
 class Worker:
@@ -72,22 +77,40 @@ class Worker:
             log.info("worker.stop")
 
     async def _poll_once(self) -> None:
-        ordered = {s: ">" for s in self.streams}
+        capacity = MAX_INFLIGHT - len(self._inflight)
+        if capacity <= 0:
+            await asyncio.wait(self._inflight, return_when=asyncio.FIRST_COMPLETED, timeout=1)
+            return
+        ordered: dict[KeyT, StreamIdT] = {stream: ">" for stream in self.streams}
         try:
-            batches = await self.redis.xreadgroup(GROUP, self.consumer, ordered, count=4, block=1000)
+            batches = await self.redis.xreadgroup(GROUP, self.consumer, ordered, count=min(capacity, 4), block=1000)
         except Exception as e:  # pragma: no cover
             log.warning("worker.xread_error", error=str(e))
+            if isinstance(e, ResponseError) and "NOGROUP" in str(e):
+                await self._restore_groups()
             await asyncio.sleep(1)
             return
-        for stream, messages in batches or []:
+        for stream, messages in batches if isinstance(batches, list) else []:
             for msg_id, fields in messages:
                 self._spawn(stream, msg_id, fields)
 
+    async def _restore_groups(self) -> None:
+        try:
+            for stream in self.streams:
+                await relay.ensure_group(self.redis, stream, GROUP)
+            await self._recover_queued()
+            await self._recover_approvals()
+        except Exception:
+            log.exception("worker.stream_recovery_failed")
+
     async def _reclaim_stale(self) -> None:
-        """Take over messages whose consumer stopped refreshing them (see _keepalive)."""
+        """Reclaim idle jobs. The run lease still protects a live handler."""
         for stream in self.streams:
+            capacity = MAX_INFLIGHT - len(self._inflight)
+            if capacity <= 0:
+                break
             try:
-                res = await self.redis.xautoclaim(stream, GROUP, self.consumer, min_idle_time=self.settings.stream_claim_idle_ms, count=10)
+                res = await self.redis.xautoclaim(stream, GROUP, self.consumer, min_idle_time=self.settings.stream_claim_idle_ms, count=capacity)
             except Exception as e:
                 log.warning("worker.xautoclaim_error", stream=stream, error=str(e))
                 continue
@@ -95,6 +118,12 @@ class Worker:
             for msg_id, fields in messages:
                 log.info("worker.reclaim", stream=stream, msg_id=msg_id)
                 self._spawn(stream, msg_id, fields)
+        try:
+            await self._recover_queued()
+            await self._recover_approvals()
+            await self._recover_interrupted()
+        except Exception:
+            log.exception("worker.queued_recovery_failed")
         try:
             from ..graphs.goal.sweeper import abandon_idle_runs
 
@@ -110,16 +139,47 @@ class Worker:
             except Exception as exc:
                 log.warning("worker.retention_error", error=str(exc))
 
-    async def _keepalive(self, stream: str, msg_id: str) -> None:
-        """Re-claim our own in-flight message every 20 s so its idle time never reaches
-        stream_claim_idle_ms while a long run (goal phases, staged jobs) is still executing."""
-        interval = max(5, self.settings.stream_claim_idle_ms // 3000)
-        while True:
-            await asyncio.sleep(interval)
+    async def _recover_queued(self) -> None:
+        async with database.session() as db:
+            runs = (await db.scalars(select(Run).where(Run.status == "queued", Run.request_payload.is_not(None))
+                                     .order_by(Run.created_at).limit(100))).all()
+        for run in runs:
+            if run.session_id and run.request_payload and run.mode in self.settings.job_streams:
+                await relay.enqueue_turn(self.redis, self.settings.job_streams[run.mode], run.run_id, run.session_id, run.request_payload)
+
+    async def _recover_approvals(self) -> None:
+        now = datetime.now(UTC)
+        async with database.session() as db:
+            waiting = (await db.execute(select(Run, RunOperation).join(
+                RunOperation, (RunOperation.run_id == Run.run_id) & (RunOperation.operation_id == Run.pending_question_id),
+            ).where(Run.status == "waiting_user", RunOperation.expires_at > now)
+                .order_by(RunOperation.expires_at).limit(100))).all()
+        for run, operation in waiting:
+            remaining = delivery.remaining(operation)
+            if not run.session_id or run.mode not in self.settings.job_streams or remaining <= 0:
+                continue
+            if operation.receipt is not None:
+                await relay.enqueue_approval(self.redis, self.settings.job_streams[run.mode], run.run_id,
+                                             run.session_id, operation.operation_id, operation.receipt["answer"])
+            else:
+                await relay.publish_to_client(self.redis, run.session_id, operation.frame, run_id=run.run_id,
+                                              track=True, delivery_seconds=remaining)
+
+    async def _recover_interrupted(self) -> None:
+        """Resolve runs whose queue delivery disappeared along with Redis state."""
+        cutoff = datetime.now(UTC) - timedelta(seconds=LEASE_SECONDS)
+        async with database.session() as db:
+            runs = (await db.execute(select(Run.run_id, Run.session_id).where(
+                Run.status == "running", Run.last_heartbeat_at < cutoff,
+            ).order_by(Run.last_heartbeat_at).limit(100))).all()
+        for run_id, session_id in runs:
+            if await self.redis.exists(relay.lease_key(run_id)):
+                continue
             try:
-                await self.redis.xclaim(stream, GROUP, self.consumer, min_idle_time=0, message_ids=[msg_id], justid=True)
-            except Exception as e:  # pragma: no cover
-                log.warning("worker.keepalive_error", error=str(e))
+                await execute_job(self.redis, {"run_id": run_id, "session_id": session_id or "", "kind": "recovery", "payload": {}},
+                                  quota=self.quota, contracts=self.contracts)
+            except LeaseBusy:
+                continue
 
     def _spawn(self, stream: Any, msg_id: Any, fields: dict) -> None:
         stream_s = stream.decode() if isinstance(stream, bytes) else stream
@@ -129,20 +189,23 @@ class Worker:
         task.add_done_callback(self._inflight.discard)
 
     async def _handle(self, stream: str, msg_id: str, job: dict[str, Any]) -> None:
-        keepalive = asyncio.create_task(self._keepalive(stream, msg_id))
         ack = True
         try:
             await execute_job(self.redis, job, quota=self.quota, contracts=self.contracts)
+        except LeaseBusy:
+            ack = False
         except Exception as e:
             # Infrastructure failure before/around the handler (DB or Redis down): leave the message
             # pending so another worker reclaims it instead of silently losing the job.
             ack = False
             log.exception("worker.job_infra_error", error=str(e))
         finally:
-            keepalive.cancel()
             if ack:
                 try:
-                    await self.redis.xack(stream, GROUP, msg_id)
+                    async with self.redis.pipeline() as pipe:
+                        pipe.xack(stream, GROUP, msg_id)
+                        pipe.xdel(stream, msg_id)
+                        await pipe.execute()
                 except Exception as e:  # pragma: no cover
                     log.warning("worker.xack_error", error=str(e))
 

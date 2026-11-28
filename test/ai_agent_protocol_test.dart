@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mixroom/ai/v3/ai_v3_contract.dart';
+import 'package:mixroom/ai_agent/ai_agent_contract.g.dart';
 import 'package:mixroom/ai_agent/ai_agent_protocol.dart';
 
 void main() {
@@ -270,12 +271,14 @@ void main() {
       effects: const <Map<String, dynamic>>[],
     );
     expect(manifest['commands'], isNot(contains('project.set_key')));
+    expect(manifest['commands'], unorderedEquals(aiAgentPreparedCommands));
     expect(manifest['commands'], contains('project.set_tempo'));
     expect(manifest['commands'], contains('midi.create_clip'));
     expect(manifest['commands'], contains('mix.apply_goal'));
     expect(manifest['queries'], contains('analysis.overlap'));
     expect(manifest['queries'], contains('library.search'));
     expect(manifest['queries'], contains('effects.catalog'));
+    expect(manifest['queries'], isNot(contains('job.status')));
     expect(manifest['measured_queries'], contains('analysis.clip'));
     expect(
       (manifest['limits'] as Map)['max_batch_bytes'],
@@ -437,6 +440,17 @@ void main() {
       expect(fired, 1);
     },
   );
+
+  test('a master estimate has no rendered preview', () {
+    final result = aiAgentQueryResult(
+      <String, dynamic>{'state_digest': 'test-project-digest'},
+      'analysis.master',
+      <String, dynamic>{'upload_preview': true},
+    ) as Map<String, dynamic>;
+    expect((result['analysis'] as Map)['source'], 'estimate');
+    expect(result, isNot(contains('preview_path')));
+    expect(result, isNot(contains('preview_upload_id')));
+  });
 
   test('a loudness check renders only its window', () {
     final snapshot = jsonEncode(<Map<String, dynamic>>[

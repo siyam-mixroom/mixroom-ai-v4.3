@@ -7,7 +7,9 @@ the candidate actions unchanged so a missing ONNX bundle does not fail the mix.
 from __future__ import annotations
 
 import sys
+from importlib import import_module
 from pathlib import Path
+from types import EllipsisType
 from typing import Any, Protocol
 
 CONTRACT = "mix_refine_v1"
@@ -75,9 +77,7 @@ def llm_proxy_src() -> Path | None:
 
 def load_resolver() -> Resolver | None:
     try:
-        from common.mix_resolve import MixResolveService
-
-        return MixResolveService()
+        return import_module("common.mix_resolve").MixResolveService()
     except Exception:
         pass
     src = llm_proxy_src()
@@ -86,15 +86,15 @@ def load_resolver() -> Resolver | None:
     if str(src) not in sys.path:
         sys.path.insert(0, str(src))
     try:
-        from common.mix_resolve import MixResolveService
+        service = import_module("common.mix_resolve").MixResolveService
     except Exception:
         return None
-    return MixResolveService()
+    return service()
 
 
-def resolve(body: Any, resolver: Resolver | None | object = ...) -> dict[str, Any]:
+def resolve(body: Any, resolver: Resolver | None | EllipsisType = ...) -> dict[str, Any]:
     parsed = parse_request(body)
-    service = load_resolver() if resolver is ... else resolver
+    service = load_resolver() if isinstance(resolver, EllipsisType) else resolver
     if service is None:
         return fallback(parsed["actions"], "model_unavailable")
     try:

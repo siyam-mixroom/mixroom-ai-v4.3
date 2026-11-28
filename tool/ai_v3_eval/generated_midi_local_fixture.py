@@ -22,22 +22,13 @@ class GeneratedMidiFixtureProvider:
             raise RuntimeError('The two-request offline fixture is exhausted.')
         self.attempt_count = 0
 
+    def forward_decision(self, *, api_key, request_body, timeout_seconds):
+        assert api_key == 'local-test-key'
+        assert 0 < timeout_seconds <= 105
+        return bridge.matching_reply_decision(request_body)
+
     def forward_request(self, *, api_key, request_body, timeout_seconds):
         assert api_key == 'local-test-key'
-        if request_body['tools'][0]['name'] == 'submit_reply_check':
-            return {'statusCode': 200, 'body': json.dumps({
-                'output': [{
-                    'type': 'function_call',
-                    'name': 'submit_reply_check',
-                    'arguments': json.dumps({
-                        'satisfied': True,
-                        'outcome': 'plan',
-                        'user_message': 'Created the deterministic guitar arrangement.',
-                        'question_options': [],
-                    }),
-                }],
-                'usage': {'input_tokens': 1, 'output_tokens': 1, 'total_tokens': 2},
-            })}
         assert request_body['max_output_tokens'] == 16384, 'Output ceiling is still capped.'
         assert timeout_seconds <= 105
         self.attempt_count += 1
@@ -45,7 +36,7 @@ class GeneratedMidiFixtureProvider:
         content = request_body['messages'][0]['content']
         context = json.loads(next(item['text'].split('\n', 1)[1] for item in content
             if item.get('text', '').startswith('CORE_CONTEXT_V3_JSON:\n')))
-        assert context['project']['generated_midi_policy'] == 'notes_512_v1'
+        assert 'generated_midi_policy' not in context['project']
         row = next(row for row in context['rows']
             if row.get('instrument_id') == 'sfz.guitar.clean_electric')
         # Four-note chords over 128 eighth-beat positions. Exact binary fractions

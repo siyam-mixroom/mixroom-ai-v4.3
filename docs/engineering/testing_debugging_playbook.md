@@ -3399,3 +3399,13 @@ The [companion verification notes](pro128_daw_pet.md#verification) list the
 focused lifecycle, optional speech, placement, drag and chat regression tests,
 PNG preview generation and macOS build command. Audible system voice and real
 AI server replies remain manual acceptance checks.
+
+## Unified assistant verification
+
+Use the pinned Flutter toolchain and CI Python 3.12. Run the backend Makefile checks and the agent protocol and session tests. The socket tests use a loopback fixture and a temporary local execution journal. Use disposable Postgres and Redis for migration and gateway checks. [AI refactor test report](ai_agent_refactor/TEST_REPORT.md)
+
+Run the gateway receipt recovery test with `AI_AGENT_WS_STORAGE_TESTS=1` against disposable loopback PostgreSQL and Redis after `alembic upgrade head`. Give the database a name ending in `_test`. The test uses a scripted model.
+
+To run the macOS V4 transport fixture, set `AI_AGENT_BASE_URL` to a free `ws://127.0.0.1:<port>/v1/ai/ws` address using `--dart-define` and run `flutter test -d macos integration_test/ai_agent_native_delivery_test.dart`. The test binds the loopback address itself and opens a project in a temporary root.
+
+For the combined native test, start disposable loopback Postgres and Redis, migrate the database through Alembic `head`, and run `AI_AGENT_WS_STORAGE_TESTS=1 AI_AGENT_NATIVE_E2E=1 uv run pytest -q tests/test_ws_storage_integration.py -k real_native` from `backend/ai_agent`. The harness starts the FastAPI gateway, launches Flutter and injects a lost receipt. [Test prerequisites and results](ai_agent_refactor/TEST_REPORT.md)

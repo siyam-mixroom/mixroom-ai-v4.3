@@ -1,0 +1,252 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:integration_test/integration_test.dart';
+import 'package:mixroom/config/llm_config.dart';
+import 'package:mixroom/helpers/project_manager.dart';
+import 'package:mixroom/screens/audio_editor.dart';
+
+import 'ai_v3_eval_fixture.dart';
+import 'test_harness.dart';
+
+void main() {
+  final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  binding.framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.fullyLive;
+  final endpoint = Uri.tryParse(LlmConfig.aiAgentBaseUrl);
+  final enabled =
+      const bool.fromEnvironment('AI_AGENT_NATIVE_E2E') &&
+      endpoint?.scheme == 'ws' &&
+      endpoint?.host == '127.0.0.1';
+  const restartStage = String.fromEnvironment('AI_AGENT_RESTART_STAGE');
+  const restartRoot = String.fromEnvironment('AI_AGENT_RESTART_ROOT');
+  const scenario = String.fromEnvironment('AI_AGENT_NATIVE_SCENARIO');
+
+  testWidgets('native editor uses the real assistant gateway and worker', (
+    tester,
+  ) async {
+    final root = restartStage.isEmpty
+        ? await Directory.systemTemp.createTemp('mixroom-full-stack-')
+        : Directory(restartRoot);
+    ProjectManager.setRootDirectoryForTesting(root);
+    final location = File('${root.path}/fixture-path');
+    final directory = restartStage == 'reopen'
+        ? Directory(await location.readAsString())
+        : (await createDevelopmentEvalFixture('empty_one_row')).directory;
+    if (restartStage == 'terminate')
+      await location.writeAsString(directory.path);
+    final projectFile = File('${directory.path}/project.json');
+    final cancelBeforeVerification = Completer<void>();
+    final verificationPaused = Completer<void>();
+    late final AudioEditorEvaluationController editor;
+    editor = AudioEditorEvaluationController(
+      beforeVerifyAiBatch: () async {
+        if (editor.snapshot()['tempo_bpm'] != 99.0) return;
+        verificationPaused.complete();
+        await cancelBeforeVerification.future;
+      },
+      beforeApplyAiBatch: (frame) {
+        final commands = (frame['commands'] as List).whereType<Map>();
+        if (commands.any((command) => (command['args'] as Map)['bpm'] == 103)) {
+          editor.freezeSourceWrites();
+        }
+      },
+      beforePresentAiCompletion: (text) {
+        if (restartStage != 'terminate' ||
+            text != 'Recovered restart marker.') {
+          return;
+        }
+        expect(
+          _chatMessages(projectFile).where((item) => item['text'] == text),
+          isEmpty,
+        );
+        File('${root.path}/terminated-before-chat-save')
+            .writeAsStringSync('inbox written', flush: true);
+        exit(86);
+      },
+    );
+    try {
+      await tester.pumpWidget(
+        buildIntegrationTestApp(
+          home: AudioEditorScreen(
+            mode: 'edit',
+            projectDir: directory,
+            isProEntitled: true,
+            evaluationController: editor,
+          ),
+        ),
+      );
+      await tester.runAsync(() async {
+        final deadline = DateTime.now().add(const Duration(minutes: 2));
+        while (!editor.isAttached ||
+            editor.snapshot()['project_ready'] != true) {
+          if (DateTime.now().isAfter(deadline)) {
+            fail('The editor did not start.');
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+        }
+      });
+      final start = editor.snapshot();
+      if (restartStage == 'reopen') {
+        expect(start['tempo_bpm'], 115.0);
+        expect(start['clips'], hasLength(1));
+        await tester.runAsync(
+          () => _waitFor(
+            () =>
+                _chatMessages(projectFile)
+                    .where(
+                      (message) =>
+                          message['text'] == 'Recovered restart marker.',
+                    )
+                    .length ==
+                1,
+          ),
+        );
+        return;
+      }
+      final undoDepth = start['undo_depth'] as int;
+      await tester.runAsync(
+        () => editor
+            .submit('What does tempo mean?')
+            .timeout(const Duration(seconds: 30)),
+      );
+      expect(editor.snapshot()['tempo_bpm'], start['tempo_bpm']);
+      expect(editor.snapshot()['undo_depth'], undoDepth);
+
+      await tester.runAsync(() async {
+        final action = editor.submit(
+          'Set the tempo to 115 BPM and create a four-beat MIDI clip.',
+        );
+        if (Platform.isIOS || Platform.isAndroid) {
+          await Future<void>.delayed(const Duration(milliseconds: 250));
+          binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+          binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+          binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+          await Future<void>.delayed(const Duration(milliseconds: 300));
+          binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+          binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+          binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        }
+        await action.timeout(const Duration(seconds: 45));
+      });
+      expect(editor.snapshot()['tempo_bpm'], 115.0);
+      if (scenario == 'uncertain') {
+        expect(editor.snapshot()['undo_depth'], undoDepth + 1);
+        expect(editor.snapshot()['clips'], isEmpty);
+        await tester.runAsync(
+          () => _waitFor(
+            () => _chatMessages(projectFile).any(
+              (message) => message['text'].toString().contains(
+                'assistant was interrupted',
+              ),
+            ),
+          ),
+        );
+        return;
+      }
+      expect(editor.snapshot()['undo_depth'], undoDepth + 2);
+      final midi = (editor.snapshot()['clips'] as List).cast<Map>().single;
+      expect(midi['kind'], 'midi');
+      final notes = (midi['midi_notes'] as List).cast<Map>();
+      expect(notes.map((note) => note['pitch']), [60, 64]);
+      expect(notes.map((note) => note['velocity']), [0.75, 0.7]);
+      await tester.runAsync(() async {
+        final saveDeadline = DateTime.now().add(const Duration(seconds: 10));
+        while (DateTime.now().isBefore(saveDeadline)) {
+          final project = jsonDecode(await projectFile.readAsString()) as Map;
+          final chat = project['assistantChat'] as Map?;
+          final messages = (chat?['messages'] as List?)?.whereType<Map>() ?? [];
+          if (messages
+                      .where(
+                        (message) =>
+                            message['text'] == 'Verified tempo and MIDI.',
+                      )
+                      .length ==
+                  1 &&
+              messages.any(
+                (message) =>
+                    message['text'] == 'Tempo is the speed of the beat.',
+              )) {
+            return;
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+        }
+        fail('The completed assistant replies did not reach the project file.');
+      });
+      if (restartStage == 'terminate') {
+        await tester.runAsync(
+          () => editor.submit('Confirm the restart marker.'),
+        );
+        fail('The native process should have terminated before chat autosave.');
+      }
+      await editor.undo();
+      expect(editor.snapshot()['clips'], isEmpty);
+      expect(editor.snapshot()['tempo_bpm'], 115.0);
+      await editor.undo();
+      expect(editor.snapshot()['tempo_bpm'], start['tempo_bpm']);
+
+      await tester.runAsync(() async {
+        final production = editor.submit('Build the acceptance loop.');
+        await _waitFor(
+          () => editor.snapshot()['waiting_for_ai_choice'] == true,
+        );
+        expect(editor.snapshot()['tempo_bpm'], start['tempo_bpm']);
+        await editor.submit('Build it');
+        await _waitFor(() => editor.snapshot()['tempo_bpm'] == 86.0);
+        await editor.sendChatInput('Use 94 BPM for this build instead.');
+        await production.timeout(const Duration(seconds: 45));
+        expect(editor.snapshot()['tempo_bpm'], 94.0);
+        expect(editor.snapshot()['clips'], isEmpty);
+      });
+
+      await tester.runAsync(() async {
+        final undo = editor.snapshot()['undo_depth'];
+        final edit = editor.submit('Set the tempo to 99 BPM.');
+        await verificationPaused.future.timeout(const Duration(seconds: 15));
+        expect(editor.snapshot()['tempo_bpm'], 99.0);
+        editor.stopChat();
+        cancelBeforeVerification.complete();
+        await edit.timeout(const Duration(seconds: 15));
+        await _waitFor(() {
+          final snapshot = editor.snapshot();
+          return snapshot['tempo_bpm'] == 94.0 &&
+              snapshot['applying_ai_batch'] == false;
+        });
+        expect(editor.snapshot()['undo_depth'], undo);
+        expect(editor.snapshot()['clips'], isEmpty);
+      });
+      await tester.runAsync(() async {
+        final undo = editor.snapshot()['undo_depth'];
+        await editor
+            .submit('Set the tempo to 103 BPM.')
+            .timeout(const Duration(seconds: 15));
+        await editor.submit('This write must be blocked.');
+        expect(editor.snapshot()['tempo_bpm'], 94.0);
+        expect(editor.snapshot()['undo_depth'], undo);
+      });
+    } finally {
+      if (!cancelBeforeVerification.isCompleted)
+        cancelBeforeVerification.complete();
+      await tester.pumpWidget(const SizedBox.shrink());
+      ProjectManager.setRootDirectoryForTesting(null);
+      if (restartStage.isEmpty) await root.delete(recursive: true);
+    }
+  }, skip: !enabled);
+}
+
+List<Map> _chatMessages(File file) {
+  final project = jsonDecode(file.readAsStringSync()) as Map;
+  final chat = project['assistantChat'] as Map?;
+  return (chat?['messages'] as List? ?? []).whereType<Map>().toList();
+}
+
+Future<void> _waitFor(bool Function() check) async {
+  final deadline = DateTime.now().add(const Duration(seconds: 20));
+  while (!check()) {
+    if (DateTime.now().isAfter(deadline))
+      fail('Expected editor state did not arrive.');
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+  }
+}

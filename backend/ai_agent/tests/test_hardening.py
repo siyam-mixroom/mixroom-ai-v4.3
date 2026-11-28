@@ -113,9 +113,10 @@ class LocalCapacityTests(unittest.TestCase):
         self.assertLess(p95, 1.5)
 
 
-async def _bridge_gateway(redis, daw: FakeDaw, session_id: str, stop: asyncio.Event) -> None:
+async def _bridge_gateway(redis, daw: FakeDaw, session_id: str, stop: asyncio.Event, ready: asyncio.Event) -> None:
     pubsub = redis.pubsub()
     await pubsub.subscribe(relay.session_channel(session_id))
+    ready.set()
     try:
         while not stop.is_set():
             msg = await pubsub.get_message(ignore_subscribe_messages=True, timeout=0.05)
@@ -140,7 +141,9 @@ async def test_quick_action_tempo_batches_stay_under_1_5s_on_the_bridge():
     daw = FakeDaw.demo_project()
     stop = asyncio.Event()
     session_id, run_id = "sess-latency", "run-latency"
-    task = asyncio.create_task(_bridge_gateway(redis, daw, session_id, stop))
+    ready = asyncio.Event()
+    task = asyncio.create_task(_bridge_gateway(redis, daw, session_id, stop, ready))
+    await ready.wait()
     await relay.set_run_session(redis, run_id, session_id)
     bridge = DawBridge(redis, session_id, run_id, get_contracts(), command_timeout=2, query_timeout=2, job_timeout=2)
     samples: list[float] = []

@@ -58,6 +58,13 @@ class Settings(BaseSettings):
     skill_token_budget: int = 2000
     # The agent thread keeps tool calls and their results.
     agent_history_tokens: int = 12000
+    agent_standard_rounds: int = Field(default=8, ge=2, le=24)
+    agent_production_rounds: int = Field(default=18, ge=4, le=40)
+    agent_tool_operations: int = Field(default=64, ge=8, le=128)
+    agent_budget_usd: float = Field(default=0.50, gt=0, le=10)
+    agent_token_budget: int = Field(default=100_000, ge=10_000, le=500_000)
+    agent_turn_timeout_seconds: float = Field(default=180, gt=0, le=3600)
+    agent_production_timeout_seconds: float = Field(default=600, gt=0, le=3600)
     # Chat content and run history follow the App API retention default.
     retention_days: int = 90
     # Comma-separated emails allowed to edit limits, grants, and runtime outside local dev.

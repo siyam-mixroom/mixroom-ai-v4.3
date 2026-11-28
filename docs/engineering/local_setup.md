@@ -242,3 +242,7 @@ to deployed services. See [recorded commands and cleanup](evidence/pro11_transla
 The [axolotl companion](pro128_daw_pet.md) uses existing Flutter drawing and the
 macOS AVFoundation framework. Existing SDK, dependency and local setup commands
 still apply; rebuilding the macOS host includes its optional system TTS bridge.
+
+### V4 assistant
+
+Use the [AI agent local setup](../../backend/ai_agent/README.md) for the gateway, worker, disposable Postgres and persistent Redis. Run backend checks with Python 3.12 and the locked development dependencies.

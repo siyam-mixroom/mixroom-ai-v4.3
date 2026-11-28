@@ -141,7 +141,7 @@ async def test_a_phase_status_reaches_the_client_before_the_phase_finishes(world
     await build()
 
 
-async def test_apply_uses_a_fresh_digest_and_retries_once_when_stale():
+async def test_apply_preserves_plan_digest_and_does_not_overwrite_concurrent_changes():
     from ai_agent.bridge.daw_bridge import BatchResult
     from ai_agent.graphs.goal.graph import _apply
 
@@ -153,23 +153,28 @@ async def test_apply_uses_a_fresh_digest_and_retries_once_when_stale():
         async def snapshot(self, _profile: str) -> dict:
             return {"state_digest": self.digest}
 
+        async def steering(self, _seen):
+            return []
+
         async def batch(self, _commands, **kwargs):
             expected = kwargs["expected_state_digest"]
             self.sent.append(expected)
-            if expected == "mid":
+            if expected != self.digest:
                 self.digest = "final"
-                return BatchResult("b", False, [], "final", error={"code": "stale_state", "message": "project changed since the plan was made", "retryable": True})
+                return BatchResult("b", False, [], "final", rolled_back=True, error={"code": "stale_state", "message": "project changed since the plan was made", "retryable": True})
             return BatchResult(kwargs["batch_id"], True, [{"ok": True}], "final")
 
     class _Ctx:
         run_id = "run-stale"
+        payload = {}
+        meta = {}
         manifest = {"limits": {"max_commands_per_batch": 16}}
         bridge = _Bridge()
 
     receipts, error = await _apply(_Ctx(), [{"name": "project.set_tempo", "args": {"bpm": 100}}], "Set up the song", "old", "setup")
-    assert error is None
-    assert _Ctx.bridge.sent == ["mid", "final"]
-    assert receipts == [{"ok": True}]
+    assert "project changed" in (error or "")
+    assert _Ctx.bridge.sent == ["old"]
+    assert receipts == []
 
 
 def test_goal_is_registered():
@@ -260,6 +265,33 @@ async def test_approval_sets_tempo_writes_parts_and_copies_the_loop(world):
     assert "I'll " not in done.text
     assert "LUFS" in done.text
     assert "estimate" in done.text.lower()
+
+
+async def test_master_render_fallback_does_not_drive_edits_or_claim_a_preview(world, monkeypatch):
+    daw, frames, open_bridge = world
+    original_query = daw._run_query
+
+    def estimate(name, args):
+        if name == "analysis.master":
+            return {"analysis": {"source": "estimate", "integrated_lufs_est": -2, "true_peak_dbfs": 1},
+                    "preview_upload_id": "local_unrendered"}
+        return original_query(name, args)
+
+    monkeypatch.setattr(daw, "_run_query", estimate)
+    bridge = await open_bridge("run-preview-failed")
+    saver = MemorySaver()
+    planned = await run_goal(ctx(bridge, daw, lambda _request: _plan(), "run-preview-failed", saver, text="make a beat"))
+    assert planned.waiting_user
+    await wait_for(frames, "ask.user")
+    resume = ctx(bridge, daw, lambda _request: _plan(), "run-preview-failed", saver, text="make a beat")
+    resume.payload = {"answer": {"kind": "option", "option_id": "approve"}}
+    done = await resume_goal(resume)
+    assert done.receipts
+    master_queries = [frame for frame in frames if frame.get("name") == "analysis.master"]
+    assert master_queries and all(frame["args"]["upload_preview"] is False for frame in master_queries)
+    assert "Master the song" not in [label for label, _ in daw.undo_stack]
+    assert "I couldn't verify the master preview" in done.text
+    assert "LUFS" not in done.text and "local_unrendered" not in done.text
 
 
 async def test_two_parts_on_a_new_row_share_that_row(world):
@@ -372,12 +404,15 @@ async def test_parts_are_written_at_the_same_time_and_report_progress(world):
     saver = MemorySaver()
     running = 0
     most = 0
+    wave_ready = asyncio.Event()
 
     async def writer(brief, errors):
         nonlocal running, most
         running += 1
         most = max(most, running)
-        await asyncio.sleep(0.02)
+        if running == 6:
+            wave_ready.set()
+        await asyncio.wait_for(wave_ready.wait(), timeout=2)
         running -= 1
         return _rock_spec(brief, errors)
 
@@ -469,17 +504,21 @@ async def test_budget_stops_before_setup(world):
     saver = MemorySaver()
 
     class _Usage:
+        exhausted = False
+
         def over_budget(self):
-            return True
+            return self.exhausted
 
         class totals:
             @staticmethod
             def to_json():
                 return {"input_tokens": 0, "output_tokens": 0, "cached_tokens": 0, "cost_usd": 3.0}
 
-    paused = await run_goal(ctx(bridge, daw, lambda _request: _plan(), "run-budget", saver, text="make a lofi beat", usage=_Usage()))
+    usage = _Usage()
+    paused = await run_goal(ctx(bridge, daw, lambda _request: _plan(), "run-budget", saver, text="make a lofi beat", usage=usage))
     assert paused.waiting_user
-    resume = ctx(bridge, daw, lambda _request: _plan(), "run-budget", saver, text="make a lofi beat", usage=_Usage())
+    usage.exhausted = True
+    resume = ctx(bridge, daw, lambda _request: _plan(), "run-budget", saver, text="make a lofi beat", usage=usage)
     resume.payload = {"answer": {"kind": "approval", "approved": True}}
     done = await resume_goal(resume)
     assert "budget" in done.text

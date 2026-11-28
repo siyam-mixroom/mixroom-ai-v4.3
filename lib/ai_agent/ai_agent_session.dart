@@ -1,14 +1,22 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:uuid/uuid.dart';
 
+import 'package:mixroom/ai_agent/ai_agent_completion.dart';
+import 'package:mixroom/ai_agent/ai_agent_contract.g.dart';
+import 'package:mixroom/ai_agent/ai_agent_journal.dart';
+import 'package:mixroom/ai_agent/ai_agent_operation_executor.dart';
 import 'package:mixroom/ai_agent/ai_agent_protocol.dart';
 import 'package:mixroom/config/llm_config.dart';
+
+export 'ai_agent_operation_executor.dart'
+    show AiAgentBatchHandler, AiAgentQueryHandler;
 
 class AiAgentException implements Exception {
   const AiAgentException(this.message, {this.code = 'connection'});
@@ -27,13 +35,6 @@ class AiAgentUserReply {
   final bool cancelled;
 }
 
-typedef AiAgentQueryHandler = Future<Object> Function(
-  String name,
-  Map<String, dynamic> args,
-);
-typedef AiAgentBatchHandler = Future<Map<String, dynamic>> Function(
-  Map<String, dynamic> frame,
-);
 typedef AiAgentAskHandler = Future<AiAgentUserReply> Function(
   Map<String, dynamic> frame,
 );
@@ -50,13 +51,22 @@ class AiAgentSession {
     required this.onBatch,
     required this.onAsk,
     this.onStatus,
+    this.refreshTokenProvider,
+    this.stateDigestProvider,
+    this.journal,
+    this.accountScope = '',
     this.onDelta,
+    this.onSteeringRejected,
     this.idleLimit = const Duration(minutes: 3),
     http.Client? httpClient,
   }) : _http = httpClient ?? http.Client();
 
   final String url;
   final Future<String?> Function() tokenProvider;
+  final Future<String?> Function()? refreshTokenProvider;
+  final String Function()? stateDigestProvider;
+  final AiAgentJournal? journal;
+  final String accountScope;
   final String projectId;
   final String locale;
   final Map<String, dynamic> manifest;
@@ -65,11 +75,18 @@ class AiAgentSession {
   final AiAgentAskHandler onAsk;
   final void Function(Map<String, dynamic> frame)? onStatus;
   final void Function(String messageId, String text)? onDelta;
+  final void Function(String text, String reason)? onSteeringRejected;
 
   /// How long the server may stay silent during a turn before it is stopped.
   final Duration idleLimit;
   final http.Client _http;
 
+  late final _operations = AiAgentOperationExecutor(
+    onQuery: onQuery,
+    onBatch: onBatch,
+    journal: journal,
+    stateDigestProvider: stateDigestProvider,
+  );
   WebSocket? _socket;
   final AiAgentInboundQueue _inbound = AiAgentInboundQueue();
   late final AiAgentIdleWatchdog _watchdog = AiAgentIdleWatchdog(
@@ -79,8 +96,25 @@ class AiAgentSession {
   Completer<String>? _turn;
   Completer<Map<String, dynamic>>? _ready;
   String? _runId;
-  final Set<String> _stoppedRuns = <String>{};
+  String? _runState;
+  String _cursor = '0-0';
+  String? _scope;
+  Map<String, dynamic>? _request;
+  bool _cancelled = false;
+  bool _closed = false;
+  bool _finishing = false;
+  bool _authenticated = false;
+  bool _refresh = false;
+  bool _supportsSteering = false;
+  Future<void>? _reconnect;
+  Future<void> _journalWrites = Future<void>.value();
+  final _replies = <String, Map<String, dynamic>>{};
+  final _pendingSteering = <String, String>{};
+  final _random = Random();
   final StringBuffer _deltas = StringBuffer();
+  AiAgentCompletion? _lastCompletion;
+
+  AiAgentCompletion? get lastCompletion => _lastCompletion;
 
   /// One turn on the chat [conversationId]. The server picks what to do.
   /// [selection] is what was selected when the user sent it, so "this clip"
@@ -90,126 +124,400 @@ class AiAgentSession {
     required String conversationId,
     Map<String, dynamic>? selection,
   }) async {
+    _checkAvailable();
     final trimmed = text.trim();
     if (trimmed.isEmpty) {
       throw const AiAgentException('Say what you want changed.');
     }
-    await _ensureConnected();
-    if (_turn != null && !_turn!.isCompleted) {
-      throw const AiAgentException('The assistant is still working.');
-    }
-    final done = Completer<String>();
-    _turn = done;
-    _deltas.clear();
-    _socket!.add(
-      jsonEncode(<String, dynamic>{
-        'type': 'user.message',
-        'v': 1,
-        'message_id': const Uuid().v4(),
-        'mode': 'auto',
-        'conversation_id': conversationId,
-        'text': trimmed,
-        if (selection != null && selection.isNotEmpty) 'selection': selection,
-      }),
-    );
-    _watchdog.start();
+    final done = _startTurn(conversationId);
+    _request = <String, dynamic>{
+      'type': 'user.message',
+      'v': aiAgentWireVersion,
+      'message_id': const Uuid().v4(),
+      'mode': 'auto',
+      'conversation_id': conversationId,
+      'text': trimmed,
+      if (selection != null && selection.isNotEmpty) 'selection': selection,
+    };
+    unawaited(_submit());
     return done.future;
   }
 
+  static String journalScope({
+    required String url,
+    required String accountScope,
+    required String projectId,
+    required String conversationId,
+  }) => jsonEncode([url, accountScope, projectId, conversationId]);
+
+  String scopeFor(String conversationId) => journalScope(
+    url: url,
+    accountScope: accountScope,
+    projectId: projectId,
+    conversationId: conversationId,
+  );
+
+  Future<Map<String, dynamic>?> _savedRun(String conversationId) async {
+    final saved = await journal?.readTurn(scopeFor(conversationId));
+    final request = saved?['request'];
+    if (saved?['run_id'] is String ||
+        (request is Map &&
+            request['type'] == 'user.message' &&
+            request['message_id'] is String &&
+            request['conversation_id'] == conversationId &&
+            request['text'] is String)) {
+      return saved;
+    }
+    return null;
+  }
+
+  Future<bool> hasSavedRun(String conversationId) async =>
+      await _savedRun(conversationId) != null;
+
+  Future<List<AiAgentCompletion>> pendingCompletions(
+    String conversationId,
+  ) async {
+    final values = await journal?.pendingCompletions(scopeFor(conversationId));
+    return [for (final value in values ?? []) AiAgentCompletion.fromJson(value)]
+      ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+  }
+
+  Future<void> acknowledgeCompletion(
+    String conversationId,
+    AiAgentCompletion completion,
+  ) async {
+    final scope = scopeFor(conversationId);
+    await journal?.clearTurn(scope, completion.deliveryId);
+    await journal?.acknowledgeCompletion(scope, completion.deliveryId);
+  }
+
+  Future<String> resume(String conversationId) async {
+    _checkAvailable();
+    final saved = await _savedRun(conversationId);
+    _checkAvailable();
+    if (saved == null) {
+      throw const AiAgentException('The saved request is unavailable.');
+    }
+    final runId = saved['run_id'];
+    final pending = saved['request'];
+    final deliveryId =
+        runId ??
+        saved['request_id'] ??
+        (pending is Map ? pending['message_id'] : null);
+    final completion = deliveryId is String
+        ? await journal?.readCompletion(scopeFor(conversationId), deliveryId)
+        : null;
+    _checkAvailable();
+    final done = _startTurn(conversationId);
+    _runId = runId is String ? runId : null;
+    if (pending is Map) _request = Map<String, dynamic>.from(pending);
+    _cursor = saved['cursor'] as String? ?? '0-0';
+    _cancelled = saved['cancelled'] == true;
+    final steering = saved['pending_steering'];
+    if (steering is Map)
+      _pendingSteering.addAll(Map<String, String>.from(steering));
+    if (completion != null) {
+      final restored = AiAgentCompletion.fromJson(completion);
+      unawaited(_deliverCompletion(done, restored, alreadySaved: true));
+    } else {
+      unawaited(_submit(resume: true));
+    }
+    return done.future;
+  }
+
+  void _checkAvailable() {
+    if (_closed) {
+      throw const AiAgentException('The assistant connection closed.');
+    }
+    if (hasActiveTurn || _finishing) {
+      throw const AiAgentException('The assistant is still working.');
+    }
+  }
+
+  Completer<String> _startTurn(String conversationId) {
+    final done = Completer<String>();
+    _turn = done;
+    _scope = scopeFor(conversationId);
+    _runId = null;
+    _runState = null;
+    _cursor = '0-0';
+    _cancelled = false;
+    _request = null;
+    _lastCompletion = null;
+    _pendingSteering.clear();
+    _replies.clear();
+    _deltas.clear();
+    _watchdog.start();
+    return done;
+  }
+
+  Future<void> _submit({bool resume = false}) async {
+    final turn = _turn;
+    try {
+      await _saveRun(requireDurable: _runId == null);
+    } catch (_) {
+      if (_turn == turn) {
+        _failTurn(
+          const AiAgentException(
+            'The assistant could not save the request on this device.',
+            code: 'journal_unavailable',
+          ),
+        );
+      }
+      return;
+    }
+    if (_closed || _turn != turn || !hasActiveTurn) return;
+    try {
+      if (resume && _authenticated && _runId != null) {
+        _write({
+          'type': 'run.resume',
+          'v': aiAgentWireVersion,
+          'last_applied_batch_id': null,
+          'run_id': _runId,
+          'cursor': _cursor,
+        });
+        if (_cancelled) _sendCancellation();
+        _sendPendingSteering();
+      } else {
+        final alreadyConnected = _authenticated;
+        await _ensureConnected();
+        if (alreadyConnected && hasActiveTurn && _request != null) {
+          _write(_request!);
+        }
+      }
+    } catch (error) {
+      if (_turn != turn) return;
+      if (error is AiAgentException && error.code == 'unauthorized') {
+        _failTurn(error);
+      } else {
+        _scheduleReconnect();
+      }
+    }
+  }
+
   bool get hasActiveTurn => _turn != null && !_turn!.isCompleted;
+
+  bool get canSteerActiveRun => _runState == 'running' && _canSendSteering;
+
+  bool get _canSendSteering =>
+      hasActiveTurn &&
+      _runId != null &&
+      !_finishing &&
+      !_cancelled &&
+      _supportsSteering;
+
+  Future<bool> steer(String text) async {
+    final trimmed = text.trim();
+    if (!canSteerActiveRun || trimmed.isEmpty || trimmed.runes.length > 1000)
+      return false;
+    final turn = _turn;
+    final id = const Uuid().v4();
+    _pendingSteering[id] = trimmed;
+    try {
+      await _saveRun(requireDurable: true);
+    } catch (_) {
+      _pendingSteering.remove(id);
+      return false;
+    }
+    if (_turn != turn || !_canSendSteering) return false;
+    _sendPendingSteering();
+    return true;
+  }
+
+  void _sendPendingSteering() {
+    if (!_canSendSteering || !_authenticated) return;
+    for (final entry in _pendingSteering.entries) {
+      _write({
+        'type': AiAgentFrameType.userSteer.wireName,
+        'v': aiAgentWireVersion,
+        'run_id': _runId,
+        'project_id': projectId,
+        'steering_id': entry.key,
+        'text': entry.value,
+      });
+    }
+  }
 
   void _timedOut() {
     cancelActiveRun();
     _failTurn(
       const AiAgentException(
-        'The assistant stopped responding, so I stopped this request. Nothing else will be applied.',
+        'The assistant stopped responding. Check the project for any changes already applied.',
         code: 'timeout',
       ),
     );
   }
 
-  /// Stops the current run. Its later batches are refused, not applied.
   void cancelActiveRun() {
-    final runId = _runId;
-    final socket = _socket;
-    if (runId == null || socket == null) return;
-    _stoppedRuns.add(runId);
-    socket.add(
-      jsonEncode(<String, dynamic>{
-        'type': 'run.cancel',
-        'v': 1,
-        'run_id': runId,
-      }),
-    );
+    if (!hasActiveTurn || _finishing) return;
+    _cancelled = true;
+    unawaited(_saveRun());
+    _sendCancellation();
+  }
+
+  void _sendCancellation() {
+    if (_runId != null) {
+      _write({'type': 'run.cancel', 'v': aiAgentWireVersion, 'run_id': _runId});
+    }
   }
 
   Future<void> close() async {
-    final turn = _turn;
-    if (turn != null && !turn.isCompleted) {
-      turn.completeError(
-        const AiAgentException('The assistant connection closed.'),
-      );
-    }
+    _closed = true;
+    _failTurn(const AiAgentException('The assistant connection closed.'));
     final ready = _ready;
     if (ready != null && !ready.isCompleted) {
       ready.completeError(
         const AiAgentException('The assistant connection closed.'),
       );
     }
-    await _socket?.close();
+    final socket = _socket;
     _socket = null;
+    await socket?.close();
     _http.close();
   }
 
+  void _write(Map<String, dynamic> frame) {
+    final socket = _socket;
+    if (_authenticated && socket?.readyState == WebSocket.open) {
+      socket!.add(jsonEncode(frame));
+    }
+  }
+
   Future<void> _ensureConnected() async {
-    final existing = _socket;
-    if (existing != null && existing.readyState == WebSocket.open) return;
+    if (_authenticated && _socket?.readyState == WebSocket.open) return;
+    final turn = _turn;
+    final target = Uri.parse(url);
+    if (target.scheme != 'wss' && !(kDebugMode && target.scheme == 'ws')) {
+      throw const AiAgentException(
+        'The assistant requires a secure connection.',
+        code: 'unauthorized',
+      );
+    }
     final token = await _accessToken();
-    final socket = await WebSocket.connect(url).timeout(
-      const Duration(seconds: 8),
-      onTimeout: () => throw AiAgentException(
-        'Could not reach the local assistant at $url.',
-      ),
-    );
+    if (_closed || _turn != turn || !hasActiveTurn) return;
+    final socket = await WebSocket.connect(url)
+        .timeout(const Duration(seconds: 8));
+    if (_closed || _turn != turn || !hasActiveTurn) {
+      await socket.close();
+      return;
+    }
+    socket.pingInterval = const Duration(seconds: 20);
     _socket = socket;
-    socket.listen(
-      _enqueue,
-      onError: (Object error, StackTrace stack) => _failSocket(),
-      onDone: _failSocket,
-    );
     final ready = Completer<Map<String, dynamic>>();
     _ready = ready;
+    socket.listen(
+      (raw) => _enqueue(socket, raw),
+      onError: (Object error, StackTrace stack) => _socketLost(socket),
+      onDone: () => _socketLost(socket),
+    );
     socket.add(
       jsonEncode(<String, dynamic>{
         'type': 'hello',
-        'v': 1,
+        'v': aiAgentWireVersion,
         'access_token': token,
         'project_id': projectId,
         'locale': locale,
         'capability_manifest': manifest,
+        'replay': true,
+        if (_runId != null)
+          'resume': {
+            'run_id': _runId,
+            'last_applied_command_id': null,
+            'cursor': _cursor,
+          },
       }),
     );
-    final frame = await ready.future.timeout(const Duration(seconds: 15));
-    if (frame['type'] != 'session.ready') {
-      final error = frame['error'];
-      final message = error is Map
-          ? error['message']?.toString() ??
-                'The assistant rejected the connection.'
-          : 'The assistant rejected the connection.';
-      throw AiAgentException(message, code: 'unauthorized');
+    try {
+      final frame = await ready.future.timeout(const Duration(seconds: 15));
+      if (_socket != socket || _turn != turn) {
+        throw const AiAgentException('The connection closed during setup.');
+      }
+      if (frame['type'] != 'session.ready') {
+        final error = frame['error'];
+        if (error is Map &&
+            (error['code'] == 'token_expired' ||
+                error['code'] == 'reauth_required') &&
+            !_refresh) {
+          _refresh = true;
+          throw const AiAgentException(
+            'The assistant token expired.',
+            code: 'token_expired',
+          );
+        }
+        throw const AiAgentException(
+          'The assistant rejected the connection.',
+          code: 'unauthorized',
+        );
+      }
+      _refresh = false;
+      if (frame['replay'] != true) {
+        throw const AiAgentException(
+          'The assistant server needs a protocol update.',
+          code: 'unauthorized',
+        );
+      }
+      _authenticated = true;
+      _supportsSteering = frame['steering'] == true;
+      if (_runId != null) {
+        final restored = frame['resumed_run'];
+        if (restored is! Map<String, dynamic> || restored['run_id'] != _runId) {
+          await _finishTurn(
+            const AiAgentException(
+              'This request could not be resumed. Check the project for changes.',
+              code: 'run_not_found',
+            ),
+          );
+        } else {
+          _runState = restored['state'] as String?;
+          onStatus?.call(restored);
+          if (_cancelled) _sendCancellation();
+          _sendPendingSteering();
+        }
+      } else if (_request != null) {
+        _write(_request!);
+      }
+    } catch (_) {
+      if (_socket == socket) {
+        _socket = null;
+        _authenticated = false;
+      }
+      unawaited(socket.close());
+      rethrow;
+    } finally {
+      if (_ready == ready) _ready = null;
     }
   }
 
   Future<String> _accessToken() async {
-    final override = LlmConfig.aiAgentAccessToken.trim();
-    if (override.isNotEmpty) return override;
     if (kDebugMode) {
-      final minted = await _mintDevToken();
-      if (minted != null && minted.isNotEmpty) return minted;
+      final override = LlmConfig.aiAgentAccessToken.trim();
+      if (override.isNotEmpty) return override;
+      final host = Uri.parse(url).host;
+      if (host == 'localhost' || host == '127.0.0.1' || host == '::1') {
+        final minted = await _mintDevToken();
+        if (minted != null && minted.isNotEmpty) return minted;
+      }
     }
-    final appToken = (await tokenProvider())?.trim() ?? '';
+    final endpoint = Uri.parse(url);
+    final local =
+        endpoint.host == 'localhost' ||
+        endpoint.host == '127.0.0.1' ||
+        endpoint.host == '::1';
+    if (endpoint.scheme != 'wss' && !local) {
+      throw const AiAgentException(
+        'App authentication requires a secure assistant connection.',
+        code: 'unauthorized',
+      );
+    }
+    final provider = _refresh
+        ? refreshTokenProvider ?? tokenProvider
+        : tokenProvider;
+    final appToken = (await provider())?.trim() ?? '';
     if (appToken.isEmpty) {
-      throw const AiAgentException('Sign in before using the assistant.');
+      throw const AiAgentException(
+        'Sign in before using the assistant.',
+        code: 'unauthorized',
+      );
     }
     return appToken;
   }
@@ -230,202 +538,372 @@ class AiAgentSession {
     }
   }
 
-  void _enqueue(dynamic raw) {
-    _inbound.add(_frameType(raw), () => _handle(raw), onError: _failTurn);
-  }
-
-  String _frameType(dynamic raw) {
-    try {
-      final decoded = jsonDecode(
-        raw is String ? raw : utf8.decode(raw as List<int>),
-      );
-      if (decoded is Map) return decoded['type']?.toString() ?? '';
-    } catch (_) {}
-    return '';
-  }
-
-  Future<void> _handle(dynamic raw) async {
-    final decoded = jsonDecode(
-      raw is String ? raw : utf8.decode(raw as List<int>),
-    );
-    if (decoded is! Map) return;
-    final frame = Map<String, dynamic>.from(decoded);
-    final type = frame['type']?.toString() ?? '';
-    final runId = frame['run_id']?.toString();
-    final stopped = runId != null && _stoppedRuns.contains(runId);
-    if (runId != null && runId.isNotEmpty && !stopped) _runId = runId;
-    if (type == 'session.ready' ||
-        (type == 'error' && _ready != null && !_ready!.isCompleted)) {
-      _ready?.complete(frame);
-      _ready = null;
+  void _enqueue(WebSocket socket, dynamic raw) {
+    if (_socket != socket ||
+        _closed ||
+        raw is! String ||
+        raw.length > 1024 * 1024) {
       return;
     }
-    if (_turn != null) _watchdog.touch();
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(raw);
+    } on FormatException {
+      return;
+    }
+    if (decoded is! Map<String, dynamic>) return;
+    final frame = decoded;
+    final type = frame['type'];
+    final remaining = frame['delivery_ttl_ms'];
+    final deliveryClock = remaining is int ? (Stopwatch()..start()) : null;
+    final ready = _ready;
+    if (!_authenticated && ready != null && !ready.isCompleted) {
+      if (type == 'session.ready' || type == 'error') ready.complete(decoded);
+      // Frames already sent behind session.ready must survive its async wakeup.
+      if (type == 'session.ready' || type == 'error') return;
+    }
+    if (type == 'error' &&
+        decoded['error'] is Map &&
+        (decoded['error'] as Map)['code'] == 'reauth_required') {
+      _refresh = true;
+      _socketLost(socket);
+      unawaited(socket.close());
+      return;
+    }
+    if (type == 'error' &&
+        _runId != null &&
+        decoded['run_id'] == _runId &&
+        decoded['error'] is Map &&
+        (decoded['error'] as Map)['code'] == 'busy' &&
+        (decoded['error'] as Map)['retryable'] == true) {
+      _socketLost(socket);
+      unawaited(socket.close(WebSocketStatus.goingAway));
+      return;
+    }
+    if (type == 'run.status' &&
+        (frame['project_id'] == null || frame['project_id'] == projectId) &&
+        _request != null &&
+        decoded['request_id'] == _request?['message_id']) {
+      final runId = decoded['run_id'];
+      if (runId is String && _runId == null && hasActiveTurn) {
+        _runId = runId;
+        unawaited(_saveRun());
+        if (_cancelled) _sendCancellation();
+      }
+    }
+    final turn = _turn;
+    final accepted = _inbound.add(
+      decoded['cursor'] == null ? type.toString() : 'ordered-event',
+      () async {
+        if (_socket == socket && _turn == turn) {
+          await _handle(
+            frame,
+            expired: () =>
+                remaining is int &&
+                deliveryClock != null &&
+                deliveryClock.elapsedMilliseconds >= remaining,
+          );
+        }
+      },
+      onError: (error, stack) {
+        if (_turn == turn) _failTurn(error, stack);
+      },
+    );
+    if (!accepted) {
+      _socketLost(socket);
+      unawaited(socket.close(WebSocketStatus.goingAway));
+    }
+  }
+
+  Future<void> _handle(
+    Map<String, dynamic> frame, {
+    required bool Function() expired,
+  }) async {
+    if (!hasActiveTurn || _finishing) return;
+    final type = AiAgentFrameType.decode(frame['type']);
+    final runId = frame['run_id'];
+    if (runId != null && (runId != _runId || !_authenticated)) return;
+    if (frame['project_id'] != null && frame['project_id'] != projectId) return;
+    if ((type == AiAgentFrameType.commandExecBatch ||
+            type == AiAgentFrameType.queryExec ||
+            type == AiAgentFrameType.askUser ||
+            type == AiAgentFrameType.assistantDone) &&
+        (runId == null || frame['project_id'] != projectId)) {
+      return;
+    }
+    final cursor = frame['cursor'];
+    if (cursor is String && !_isAfter(cursor, _cursor)) return;
+    if (type != AiAgentFrameType.pong) _watchdog.touch();
     switch (type) {
-      case 'assistant.delta':
-        if (_turn == null) return;
+      case AiAgentFrameType.assistantDelta:
+        if (_cancelled) return;
         _deltas.write(frame['text']?.toString() ?? '');
         onDelta?.call(
           frame['message_id']?.toString() ?? '',
           _deltas.toString(),
         );
-      case 'assistant.done':
+      case AiAgentFrameType.assistantDone:
         final text = frame['text']?.toString().trim() ?? '';
-        _finish(text.isNotEmpty ? text : _deltas.toString().trim());
-      case 'run.status':
-        if (_turn == null) return;
+        await _finishTurn(
+          text.isNotEmpty ? text : _deltas.toString().trim(),
+          messageId: frame['message_id'] as String?,
+        );
+      case AiAgentFrameType.runStatus:
+        _runState = frame['state'] as String?;
         onStatus?.call(frame);
-      case 'ask.user':
-        final reply = stopped
-            ? const AiAgentUserReply.cancelled()
-            : await _watchdog.hold(() => onAsk(frame));
-        if (reply.cancelled && !stopped) cancelActiveRun();
-        _socket?.add(
-          jsonEncode(<String, dynamic>{
+        if (frame['state'] == 'cancelled' || frame['state'] == 'abandoned') {
+          await _finishTurn(
+            AiAgentException(
+              frame['message']?.toString() ?? 'Request stopped.',
+              code: 'cancelled',
+            ),
+          );
+        }
+      case AiAgentFrameType.steeringAck:
+        final id = frame['steering_id'];
+        final steered = id is String ? _pendingSteering.remove(id) : null;
+        if (steered != null) {
+          await _saveRun();
+          if (frame['accepted'] != true) {
+            onSteeringRejected?.call(
+              steered,
+              frame['reason']?.toString() ?? 'unavailable',
+            );
+          }
+        }
+      case AiAgentFrameType.askUser:
+        _runState = 'waiting_user';
+        await _respond(frame, 'question_id', () async {
+          final reply = _cancelled
+              ? const AiAgentUserReply.cancelled()
+              : await _watchdog.hold(() => onAsk(frame));
+          return {
             'type': 'user.choice',
-            'v': 1,
-            'run_id': frame['run_id'],
+            'v': aiAgentWireVersion,
             'question_id': frame['question_id'],
             'answer': aiAgentChoiceAnswer(
               frame,
               reply.text,
               cancelled: reply.cancelled,
             ),
-          }),
+          };
+        });
+      case AiAgentFrameType.queryExec:
+        _runState = 'running';
+        await _respond(
+          frame,
+          'query_id',
+          () => _watchdog.hold(
+            () =>
+                _operations.answerQuery(frame, stopped: _closed || _cancelled),
+          ),
         );
-      case 'query.exec':
-        await _watchdog.hold(() => _answerQuery(frame, stopped: stopped));
-      case 'command.exec_batch':
-        await _watchdog.hold(() => _answerBatch(frame, stopped: stopped));
-      case 'ping':
-        _socket?.add(
-          jsonEncode(<String, dynamic>{
-            'type': 'pong',
-            'v': 1,
-            if (frame['t'] is int) 't': frame['t'],
-          }),
+      case AiAgentFrameType.commandExecBatch:
+        _runState = 'running';
+        await _respond(
+          frame,
+          'batch_id',
+          () => _watchdog.hold(
+            () => _operations.answerBatch(
+              frame,
+              scope: jsonEncode([_scope, _runId]),
+              stopped: () => _closed || _cancelled,
+              expired: expired,
+            ),
+          ),
         );
-      case 'error':
+      case AiAgentFrameType.ping:
+        _write({
+          'type': 'pong',
+          'v': aiAgentWireVersion,
+          if (frame['t'] is int) 't': frame['t'],
+        });
+      case AiAgentFrameType.error:
         final error = frame['error'];
-        final message = error is Map
-            ? error['message']?.toString() ?? 'The assistant hit an error.'
-            : 'The assistant hit an error.';
+        final message = error is Map ? error['message']?.toString() : null;
         final code = error is Map ? error['code']?.toString() : null;
-        _failTurn(AiAgentException(message, code: code ?? 'job_failed'));
+        await _finishTurn(
+          AiAgentException(
+            message ?? 'The assistant hit an error.',
+            code: code ?? 'job_failed',
+          ),
+        );
+      default:
+        return;
+    }
+    if (hasActiveTurn && _runId == runId && cursor is String) {
+      _cursor = cursor;
+      await _saveRun();
     }
   }
 
-  Future<void> _answerBatch(
-    Map<String, dynamic> frame, {
-    required bool stopped,
-  }) async {
-    final batchId = frame['batch_id']?.toString() ?? '';
-    if (stopped) {
-      _socket?.add(
-        jsonEncode(
-          aiAgentCommandResult(
-            batchId: batchId,
-            ok: false,
-            stateDigest: '',
-            rolledBack: true,
-            userDeclined: true,
-            errorCode: 'user_declined',
-            errorMessage: 'The request was stopped.',
-          ),
-        ),
-      );
+  bool _isAfter(String candidate, String previous) {
+    final next = candidate.split('-');
+    final current = previous.split('-');
+    if (next.length != 2 || current.length != 2) return false;
+    final nextMs = BigInt.tryParse(next[0]);
+    final nextSerial = BigInt.tryParse(next[1]);
+    final currentMs = BigInt.tryParse(current[0]);
+    final currentSerial = BigInt.tryParse(current[1]);
+    if (nextMs == null ||
+        nextSerial == null ||
+        currentMs == null ||
+        currentSerial == null) {
+      return false;
+    }
+    return nextMs > currentMs ||
+        (nextMs == currentMs && nextSerial > currentSerial);
+  }
+
+  Future<void> _respond(
+    Map<String, dynamic> frame,
+    String idField,
+    Future<Map<String, dynamic>> Function() handle,
+  ) async {
+    final key = frame[idField];
+    final runId = frame['run_id'];
+    if (key is! String || runId != _runId) return;
+    final reply = _replies[key] ?? await handle();
+    if (_closed || !hasActiveTurn || runId != _runId) return;
+    if (_replies.length >= 128) _replies.remove(_replies.keys.first);
+    _replies[key] = reply;
+    _write({...reply, 'run_id': runId, 'project_id': projectId});
+  }
+
+  Future<void> _saveRun({bool requireDurable = false}) async {
+    final localJournal = journal;
+    final scope = _scope;
+    final runId = _runId;
+    final request = _request;
+    if (localJournal == null ||
+        (runId == null && request == null) ||
+        scope == null) {
       return;
     }
-    try {
-      final result = await onBatch(frame);
-      _socket?.add(jsonEncode(result));
-    } catch (error) {
-      _socket?.add(
-        jsonEncode(
-          aiAgentCommandResult(
-            batchId: batchId,
-            ok: false,
-            stateDigest: '',
-            rolledBack: true,
-            errorCode: 'apply_failed',
-            errorMessage: error.toString(),
-          ),
-        ),
-      );
-    }
+    final value = {
+      'run_id': runId,
+      'cursor': _cursor,
+      'cancelled': _cancelled,
+      if (request != null) 'request_id': request['message_id'],
+      if (runId == null) 'request': request,
+      if (_pendingSteering.isNotEmpty)
+        'pending_steering': Map.of(_pendingSteering),
+    };
+    final write = _journalWrites.then(
+      (_) => localJournal.saveTurn(scope, value),
+    );
+    _journalWrites = write.catchError((Object _) {});
+    // Only the initial send requires a write-ahead request record. The
+    // gateway can recover later progress using the original request ID.
+    await (requireDurable ? write : _journalWrites);
   }
 
-  Future<void> _answerQuery(
-    Map<String, dynamic> frame, {
-    required bool stopped,
+  Future<void> _finishTurn(Object result, {String? messageId}) async {
+    final turn = _turn;
+    if (turn == null || _finishing) return;
+    final requestId = _request?['message_id'] as String?;
+    final deliveryId = _runId ?? requestId ?? const Uuid().v4();
+    final error = result is AiAgentException ? result : null;
+    await _deliverCompletion(
+      turn,
+      AiAgentCompletion(
+        deliveryId: deliveryId,
+        messageId: error == null
+            ? messageId ?? requestId ?? deliveryId
+            : 'ai-agent-error-$deliveryId',
+        text: error?.message ?? result.toString(),
+        createdAt: DateTime.now().toUtc(),
+        errorCode: error?.code,
+      ),
+    );
+  }
+
+  Future<void> _deliverCompletion(
+    Completer<String> turn,
+    AiAgentCompletion completion, {
+    bool alreadySaved = false,
   }) async {
-    final queryId = frame['query_id']?.toString() ?? '';
-    if (stopped) {
-      _socket?.add(
-        jsonEncode(<String, dynamic>{
-          'type': 'query.result',
-          'v': 1,
-          'query_id': queryId,
-          'ok': false,
-          'error': <String, Object>{
-            'code': 'cancelled',
-            'message': 'The request was stopped.',
-            'retryable': false,
-          },
-        }),
-      );
-      return;
-    }
+    _finishing = true;
+    _watchdog.stop();
+    final scope = _scope;
     try {
-      final args = frame['args'] is Map
-          ? Map<String, dynamic>.from(frame['args'] as Map)
-          : const <String, dynamic>{};
-      final result = await onQuery(frame['name']?.toString() ?? '', args);
-      _socket?.add(
-        jsonEncode(<String, dynamic>{
-          'type': 'query.result',
-          'v': 1,
-          'query_id': queryId,
-          'ok': true,
-          'result': result,
-        }),
-      );
-    } catch (error) {
-      _socket?.add(
-        jsonEncode(<String, dynamic>{
-          'type': 'query.result',
-          'v': 1,
-          'query_id': queryId,
-          'ok': false,
-          'error': <String, Object>{
-            'code': 'query_failed',
-            'message': error is AiAgentQueryException
-                ? error.message
-                : 'The project could not answer that.',
-            'retryable': false,
-          },
-        }),
-      );
+      await _journalWrites;
+      if (scope != null && journal != null) {
+        if (!alreadySaved) {
+          await journal!.saveCompletion(
+            scope,
+            completion.deliveryId,
+            completion.toJson(),
+          );
+        }
+        await journal!.clearTurn(scope, completion.deliveryId);
+      }
+    } catch (_) {
+      // The original run remains recoverable unless the completion was saved.
+    }
+    _finishing = false;
+    if (_turn == turn) _turn = null;
+    if (turn.isCompleted) return;
+    _lastCompletion = completion;
+    final errorCode = completion.errorCode;
+    if (errorCode == null) {
+      turn.complete(completion.text);
+    } else {
+      turn.completeError(AiAgentException(completion.text, code: errorCode));
     }
   }
 
-  void _finish(String text) {
+  void _failTurn(Object error, [StackTrace? stack]) {
     final turn = _turn;
     _turn = null;
     _watchdog.stop();
-    if (turn != null && !turn.isCompleted) turn.complete(text);
+    if (turn != null && !turn.isCompleted) turn.completeError(error, stack);
   }
 
-  void _failTurn(Object error, [StackTrace? _]) {
-    final turn = _turn;
-    _turn = null;
-    _watchdog.stop();
-    if (turn != null && !turn.isCompleted) turn.completeError(error);
-  }
-
-  void _failSocket([Object? _]) {
+  void _socketLost(WebSocket socket) {
+    if (_socket != socket) return;
     _socket = null;
-    _failTurn(const AiAgentException('The assistant connection closed.'));
+    _authenticated = false;
+    final ready = _ready;
+    if (ready != null && !ready.isCompleted) {
+      ready.completeError(
+        const AiAgentException('The assistant connection closed.'),
+      );
+    }
+    if (ready == null) _scheduleReconnect();
+  }
+
+  void _scheduleReconnect() {
+    if (_closed || _finishing || !hasActiveTurn || _reconnect != null) return;
+    _reconnect = _retry().whenComplete(() => _reconnect = null);
+  }
+
+  Future<void> _retry() async {
+    final turn = _turn;
+    for (var attempt = 0; attempt < 7 && !_closed && hasActiveTurn; attempt++) {
+      final delay = min(8000, 250 * (1 << attempt)) + _random.nextInt(250);
+      await Future<void>.delayed(Duration(milliseconds: delay));
+      if (_closed || _turn != turn || !hasActiveTurn) return;
+      try {
+        await _ensureConnected();
+        return;
+      } on AiAgentException catch (error) {
+        if (_turn != turn) return;
+        if (error.code == 'unauthorized') {
+          _failTurn(error);
+          return;
+        }
+      } catch (_) {
+        // The next attempt uses a new socket and the same request ID.
+      }
+    }
+    if (_turn != turn) return;
+    _failTurn(
+      const AiAgentException(
+        'The assistant could not reconnect. Check the project for any changes already applied.',
+        code: 'connection',
+      ),
+    );
   }
 }
 

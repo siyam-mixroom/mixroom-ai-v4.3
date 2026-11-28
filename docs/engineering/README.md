@@ -22,6 +22,8 @@ page in the same commit or record why the doc still holds.
 
 ## Core Reference
 
+- [Unified AI agent and delivery](adr/0004-unified-agent-runtime.md)
+
 - [Auth and account flows](auth_account_flows.md)
 - [Project and file model](project_file_model.md)
 - [Build and release process](build_release_process.md)

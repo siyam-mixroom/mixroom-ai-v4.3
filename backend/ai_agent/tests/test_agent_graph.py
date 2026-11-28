@@ -14,11 +14,11 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage  # noqa
 from langgraph.checkpoint.memory import MemorySaver  # noqa: E402
 
 from ai_agent.bridge import relay  # noqa: E402
-from ai_agent.bridge.daw_bridge import DawBridge  # noqa: E402
+from ai_agent.bridge.daw_bridge import BridgeError, DawBridge  # noqa: E402
 from ai_agent.contracts import get_contracts  # noqa: E402
 from ai_agent.docs.chunk import load_corpus  # noqa: E402
 from ai_agent.docs.search import MemoryDocStore  # noqa: E402
-from ai_agent.graphs.agent.graph import register_agent, repair_history, resume_agent, run_agent  # noqa: E402
+from ai_agent.graphs.agent.graph import recover_agent, register_agent, repair_history, resume_agent, run_agent  # noqa: E402
 from ai_agent.graphs.dispatch import JobContext, handler_for  # noqa: E402
 from ai_agent.quota.service import QuotaExceeded, QuotaService  # noqa: E402
 from fake_daw import FakeDaw  # noqa: E402
@@ -196,6 +196,41 @@ async def test_a_plain_answer_changes_nothing(world):
     assert {"transport_set_playing", "row_delete", "compose", "produce", "docs_search"} <= set(model.tool_names)
 
 
+@pytest.mark.parametrize("project_changed", [False, True])
+async def test_crash_continues_only_from_a_verified_agent_checkpoint(world, project_changed):
+    daw, frames, open_bridge, _ = world
+    bridge = await open_bridge("crashed-turn")
+    saver = MemorySaver()
+    after_edit = asyncio.Event()
+
+    class CrashingModel:
+        async def ainvoke(self, messages):
+            if tool_results(messages):
+                after_edit.set()
+                await asyncio.Future()
+            return tool_call("project_set_tempo", {"bpm": 112, "time_stretch_audio": False, "preserve_pitch": True}, "tempo")
+
+    task = asyncio.create_task(run_agent(make_ctx(bridge, daw, CrashingModel(), "crashed-turn", saver, text="tempo 112")))
+    try:
+        await asyncio.wait_for(after_edit.wait(), timeout=4)
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    recorded, = daw.applied_batches.values()
+    assert recorded["ok"] and len(daw.undo_stack) == 1
+    if project_changed:
+        daw.project.tempo_bpm = 100
+    ctx = make_ctx(bridge, daw, Scripted([AIMessage(content="Verified 112 BPM.")]), "crashed-turn", saver, text="tempo 112")
+    if project_changed:
+        with pytest.raises(BridgeError) as failed:
+            await recover_agent(ctx, [recorded])
+        assert failed.value.code == "unknown_outcome"
+    else:
+        assert (await recover_agent(ctx, [recorded])).text == "Verified 112 BPM."
+    assert len([frame for frame in frames if frame["type"] == "command.exec_batch"]) == 1
+    assert len(daw.undo_stack) == 1
+
+
 async def test_can_you_play_calls_the_transport_tool(world):
     daw, frames, open_bridge, _ = world
 
@@ -362,6 +397,70 @@ async def test_two_commands_in_one_message_are_one_undo_step(world):
     assert len(daw.undo_stack) == 1
 
 
+async def test_checkpoint_compares_verified_preview_and_targeted_midi_refinement(world):
+    daw, frames, open_bridge, _ = world
+    clip = next(item for item in daw.project.clips.values() if item.notes)
+    original = min(note.pitch for note in clip.notes)
+    captured = None
+    bridge = await open_bridge("run-refine")
+
+    def adjust(messages):
+        nonlocal captured
+        before = _result(messages, "capture")
+        assert before["ok"] and before["note_clips"] == [clip.clip_id] and before["preview"]
+        captured = before["checkpoint_id"]
+        return AIMessage(content="", tool_calls=[
+            {"name": "midi_transpose", "args": {"clip_id": clip.clip_id, "semitones": 1}, "id": "adjust"},
+            {"name": "effect_ensure_configured", "args": {
+                "row_id": clip.row_id, "effect_id": "mixroom.eq", "parameters": [],
+            }, "id": "effect"},
+        ])
+
+    def verify(messages):
+        assert _result(messages, "adjust")["ok"]
+        return tool_call("project_compare", {"checkpoint_id": captured}, "difference")
+
+    def finish(messages):
+        change = _result(messages, "difference")
+        assert change["revision_after"] != change["revision_before"]
+        midi = change["midi"][clip.clip_id]
+        assert len(change["effects"][str(clip.row_id)]["added"]) == 1
+        assert midi["added_count"] and midi["removed_count"]
+        assert min(note[0] for note in midi["added"]) == original + 1
+        assert change["preview_before"] and change["preview_after"]
+        return AIMessage(content="Verified the selected MIDI edit and compared both rendered previews.")
+
+    script = Scripted([tool_call("project_checkpoint", {"clip_ids": [clip.clip_id], "measure_preview": True}, "capture"),
+                       adjust, verify, finish])
+    result = await run_agent(make_ctx(bridge, daw, script, "run-refine", MemorySaver(), text="Compare the mix after a semitone up."))
+    assert "Verified" in result.text and len(daw.undo_stack) == 1
+    assert sum(frame.get("name") == "analysis.master" for frame in frames) == 2
+
+
+async def test_project_comparison_reports_project_and_group_changes(world):
+    from ai_agent.graphs.agent.project_checkpoints import capture, compare
+
+    daw, _, open_bridge, _ = world
+    bridge = await open_bridge("project-comparison")
+    before = await capture(bridge, [], preview=False)
+    daw.project.tempo_bpm = 103
+    daw.project.key_tonic, daw.project.key_mode = "D", "minor"
+    daw.project.meter_numerator = 3
+    result = await bridge.command("group.create", {"name": "Rhythm", "row_ids": [1, 2]}, already_confirmed=True)
+    assert result.ok
+    after = await capture(bridge, [], preview=False)
+    difference = compare(before, after)
+    assert difference["project"]["changed"]["tempo_bpm"]["after"] == 103
+    assert difference["project"]["changed"]["key"]["after"] == "D minor"
+    assert difference["project"]["changed"]["meter"]["after"] == {"numerator": 3, "denominator": 4}
+    assert difference["groups"]["coverage"] == "complete"
+    assert len(difference["groups"]["added"]) == 1
+    after["snapshot"]["groups_coverage"] = "bounded"
+    assert compare(before, after)["groups"] == {"coverage": "bounded", "changed": [], "complete": False}
+    del before["snapshot"]["groups_coverage"]
+    assert compare(before, after)["groups"] == {"coverage": "unavailable"}
+
+
 async def test_a_destructive_call_asks_and_yes_applies(world):
     daw, frames, open_bridge, _ = world
     daw.auto_confirm = False
@@ -453,22 +552,54 @@ async def test_produce_hands_the_plan_to_the_model_which_writes_the_question(wor
                                       "options": ["Build it", "Make it slower", "Cancel"]}, "c-ask")
 
     def build(messages):
-        assert _result(messages, "c-ask") == {"answer": "Build it"}
+        assert _result(messages, "c-ask") == {"answer": "Build it", "approved": True}
         return tool_call("produce_decide", {"decision": "build"}, "c-decide")
 
-    model = Scripted([tool_call("produce", {"request": "make a beat", "kind": "new_song"}, "c-produce"), show_plan, build])
+    def inspect_result(messages):
+        result = _result(messages, "c-decide")
+        assert result["status"] == "completed" and result["changes_applied"] > 0
+        assert daw.project.tempo_bpm == 80
+        return tool_call("query_project_snapshot", {"profile": "essential"}, "c-inspect")
+
+    bass_clip = None
+
+    def checkpoint(messages):
+        nonlocal bass_clip
+        assert _result(messages, "c-inspect")
+        bass_row = next(row.row_id for row in daw.project.rows.values() if row.name == "Bass")
+        bass_clip = next(clip.clip_id for clip in daw.project.clips.values() if clip.row_id == bass_row)
+        return tool_call("project_checkpoint", {"clip_ids": [bass_clip], "measure_preview": True}, "c-before")
+
+    def refine(messages):
+        before = _result(messages, "c-before")
+        assert before["preview"] and before["note_clips"] == [bass_clip]
+        return tool_call("midi_transpose", {"clip_id": bass_clip, "semitones": 1}, "c-refine",
+                         "Raise the generated bass a semitone and check the new notes and preview.")
+
+    def verify(messages):
+        assert _result(messages, "c-refine")["ok"] is True
+        return tool_call("project_compare", {"checkpoint_id": _result(messages, "c-before")["checkpoint_id"]}, "c-verify")
+
+    def finish(messages):
+        verified = _result(messages, "c-verify")
+        assert verified["ok"] and verified["preview_after"]
+        assert verified["midi"][bass_clip]["added_count"] > 0
+        return AIMessage(content="Finished. I verified the bass adjustment and compared both rendered measurements.")
+
+    model = Scripted([tool_call("produce", {"request": "make a beat", "kind": "new_song"}, "c-produce"),
+                      show_plan, build, inspect_result, checkpoint, refine, verify, finish])
     bridge = await open_bridge("run-build")
     paused = await run_agent(make_ctx(bridge, daw, model, "run-build", saver, text="make a beat", planner=planner))
     assert paused.waiting_user
     assert genres == [""]
     asked = await wait_for(frames, "ask.user")
-    assert asked["kind"] == "clarify"
+    assert asked["kind"] == "approve_plan"
     assert asked["prompt"] == "A dusty lo-fi loop at 80 BPM in A minor. Build it?"
-    assert [option["label"] for option in asked["options"]] == ["Build it", "Make it slower", "Cancel"]
+    assert [option["option_id"] for option in asked["options"]] == ["approve", "cancel"]
     assert asked["allow_free_text"] is True
-    assert not asked.get("plan")
+    assert asked["plan"]["title"] == "Lo-fi loop"
     assert daw.project.tempo_bpm == 90
-    done = await resume_agent(answer(make_ctx(bridge, daw, model, "run-build", saver, planner=planner), {"kind": "option", "option_id": "o1"}))
+    done = await resume_agent(answer(make_ctx(bridge, daw, model, "run-build", saver, planner=planner), {"kind": "approval", "approved": True}))
     assert done.waiting_user is False
     assert done.text.startswith("Finished.")
     assert daw.project.tempo_bpm == 80
@@ -478,12 +609,13 @@ async def test_produce_hands_the_plan_to_the_model_which_writes_the_question(wor
         body = _result(messages, "c-decide")
         assert body["ok"] is True and body["genre"] == "lofi" and body["changes_applied"] > 0
         assert any(isinstance(m, HumanMessage) and m.content == "make a beat" for m in messages)
-        return AIMessage(content="It was the lo-fi loop at 80 BPM.")
+        assert _result(messages, "c-refine")["ok"] is True
+        return AIMessage(content="It was the lo-fi loop at 80 BPM with the adjusted bass.")
 
     model.steps = [follow_up]
     bridge2 = await open_bridge("run-follow")
     again = await run_agent(make_ctx(bridge2, daw, model, "run-follow", saver, text="what did you just make?"))
-    assert again.text == "It was the lo-fi loop at 80 BPM."
+    assert again.text == "It was the lo-fi loop at 80 BPM with the adjusted bass."
 
 
 async def test_produce_passes_the_requested_length_to_the_plan(world):
@@ -531,7 +663,7 @@ async def test_a_typed_change_revises_the_plan_and_closing_the_question_cancels(
         return tool_call("produce_decide", {"decision": "cancel"}, "c-cancel")
 
     model = Scripted([tool_call("produce", {"request": "a lofi beat", "kind": "new_song", "genre": "lofi"}, "c-produce"),
-                      ask_first, revise, ask_again, cancel])
+                      ask_first, revise, ask_again, cancel, AIMessage(content="Cancelled.")])
     bridge = await open_bridge("run-revise")
     await run_agent(make_ctx(bridge, daw, model, "run-revise", saver, text="a lofi beat", planner=planner))
     await resume_agent(answer(make_ctx(bridge, daw, model, "run-revise", saver, planner=planner), {"kind": "text", "text": "add a piano"}))
@@ -701,6 +833,145 @@ async def test_one_turn_per_chat():
     assert await relay.claim_turn(redis, "u", "c", "run-4", ttl_seconds=60) == "run-1"
     await relay.release_turn(redis, "u", "c", "run-1")
     assert await relay.claim_turn(redis, "u", "c", "run-5", ttl_seconds=60) is None
-    await relay.take_turn(redis, "u", "c", "run-6", ttl_seconds=60)
+    assert not await relay.take_turn(redis, "u", "c", "run-6", holder="run-1", ttl_seconds=60)
+    assert await relay.take_turn(redis, "u", "c", "run-6", holder="run-5", ttl_seconds=60)
     assert await relay.claim_turn(redis, "u", "c", "run-7", ttl_seconds=60) == "run-6"
     await redis.aclose()
+
+
+async def test_task_plan_is_checkpointed_and_revision_checked(world):
+    daw, frames, open_bridge, _ = world
+    saver = MemorySaver()
+    plan = {
+        "objective": "Build a beat",
+        "expected_revision": 0,
+        "acceptance_criteria": ["Tempo reads back at 105 BPM"],
+        "steps": [{"id": "tempo", "description": "Set tempo"}],
+    }
+    bridge = await open_bridge("run-plan")
+    done_step = {"id": "tempo", "description": "Set tempo", "status": "completed",
+                 "evidence": "Tempo readback", "criteria": [1]}
+    def reject_unverified(messages):
+        assert _result(messages, "invented")["error"] == "unverified_step"
+        return tool_call("project_set_tempo", {"bpm": 105, "time_stretch_audio": False, "preserve_pitch": True}, "verify-tempo")
+
+    def inspect_stale(messages):
+        assert _result(messages, "stale") == {"ok": False, "error": "stale_plan", "revision": 1}
+        return tool_call("plan_update", {**plan, "expected_revision": 1,
+                                        "steps": [{**done_step, "evidence_refs": ["verify-tempo"]}]}, "completed")
+
+    model = Scripted([tool_call("plan_update", plan, "create-plan"),
+                      tool_call("plan_update", {**plan, "expected_revision": 1,
+                                                "steps": [{**done_step, "evidence_refs": ["fake-receipt"]}]}, "invented"),
+                      reject_unverified, tool_call("plan_update", plan, "stale"), inspect_stale,
+                      AIMessage(content="Verified the tempo change.")])
+    first = await run_agent(make_ctx(bridge, daw, model, "run-plan", saver, text="Make a production plan"))
+    assert first.details["task_plan"]["outcome"] == "completed"
+    assert daw.project.tempo_bpm == 105 and len(daw.undo_stack) == 1
+    await wait_for(frames, "run.status", count=2)
+    progress = next(frame for frame in frames if "task_plan" in frame)
+    assert progress["task_plan"]["revision"] == 1
+
+    def inspect_new_turn(messages):
+        assert _result(messages, "read") == {"ok": True, "plan": None, "available_evidence": {}}
+        return AIMessage(content="This is a separate question.")
+
+    model.steps = [tool_call("plan_read", {}, "read"), inspect_new_turn]
+    bridge = await open_bridge("run-plan-next")
+    result = await run_agent(make_ctx(bridge, daw, model, "run-plan-next", saver, text="What is a beat?"))
+    assert result.text == "This is a separate question." and "task_plan" not in result.details
+    assert len(daw.undo_stack) == 1
+
+
+async def test_open_acceptance_criteria_override_an_unverified_completion_claim(world):
+    daw, _, open_bridge, _ = world
+    plan = {"objective": "Build a loop", "expected_revision": 0, "acceptance_criteria": ["A new MIDI clip exists"],
+            "steps": [{"id": "clip", "description": "Create a MIDI clip"}]}
+    script = Scripted([tool_call("plan_update", plan, "plan"), AIMessage(content="Everything is complete.")])
+    result = await run_agent(make_ctx(await open_bridge("not-finished"), daw, script, "not-finished", MemorySaver()))
+    assert result.details["task_plan"]["outcome"] == "blocked"
+    assert "A new MIDI clip exists" in result.text and "Everything is complete." not in result.text
+
+
+async def test_a_model_cannot_approve_its_own_production_plan(world):
+    daw, frames, open_bridge, _ = world
+    bridge = await open_bridge("no-model-approval")
+
+    def rejected(messages):
+        assert _result(messages, "fabricated-approval")["error"] == "approval_required"
+        return AIMessage(content="Waiting for you to approve the plan.")
+
+    model = Scripted([
+        tool_call("produce", {"request": "make a beat", "kind": "new_song"}, "production"),
+        tool_call("produce_decide", {"decision": "build"}, "fabricated-approval"),
+        rejected,
+    ])
+    result = await run_agent(make_ctx(bridge, daw, model, "no-model-approval", MemorySaver(), text="make a beat", planner=lambda _: _plan()))
+    assert "approve the plan" in result.text
+    assert daw.project.tempo_bpm == 90 and not daw.undo_stack
+    assert not any(frame["type"] == "command.exec_batch" for frame in frames)
+
+
+async def test_repeated_identical_calls_stop_before_a_third_mutation(world):
+    daw, frames, open_bridge, _ = world
+    bridge = await open_bridge("repeated")
+    model = Scripted([tool_call("project_set_tempo", {"bpm": 101, "time_stretch_audio": False, "preserve_pitch": True}, f"t{index}")
+                      for index in range(3)])
+    result = await run_agent(make_ctx(bridge, daw, model, "repeated", MemorySaver(), text="set the tempo"))
+    assert "repeatedly" in result.text
+    assert len([frame for frame in frames if frame["type"] == "command.exec_batch"]) <= 2
+
+
+async def test_production_approval_rejects_a_changed_daw_revision(world):
+    daw, frames, open_bridge, _ = world
+    bridge = await open_bridge("stale-approved-plan")
+    saver = MemorySaver()
+
+    def report(messages):
+        result = _result(messages, "apply")
+        assert not result["ok"]
+        assert "project changed" in result["result"]
+        return AIMessage(content="Review the updated project before building.")
+
+    model = Scripted([
+        tool_call("produce", {"request": "make a loop", "kind": "new_song"}, "plan"),
+        tool_call("ask_user", {"question": "Build the loop?", "options": ["Build it", "Cancel"]}, "question"),
+        tool_call("produce_decide", {"decision": "build"}, "apply"),
+        report,
+    ])
+    ctx = make_ctx(bridge, daw, model, "stale-approved-plan", saver, text="make a loop", planner=lambda _: _plan())
+    paused = await run_agent(ctx)
+    assert paused.waiting_user
+    daw.project.tempo_bpm = 95
+    done = await resume_agent(answer(ctx, {"kind": "approval", "approved": True}))
+    assert done.text.startswith("Review the updated project")
+    assert daw.project.tempo_bpm == 95 and not daw.undo_stack
+    assert not any(frame["type"] == "command.exec_batch" for frame in frames)
+
+
+async def test_failed_rollback_stops_the_agent_before_another_edit(world):
+    from ai_agent.bridge.daw_bridge import BridgeError
+
+    daw, frames, open_bridge, _ = world
+    handle = daw.handle_frame
+
+    def incomplete(frame):
+        if frame["type"] != "command.exec_batch":
+            return handle(frame)
+        daw.project.tempo_bpm = 101
+        return {"type": "command.result", "v": 1, "batch_id": frame["batch_id"], "ok": False,
+                "receipts": [], "state_digest": daw.project.state_digest(),
+                "rolled_back": False, "error": {"code": "apply_failed", "message": "Rollback incomplete."}}
+
+    daw.handle_frame = incomplete
+    bridge = await open_bridge("incomplete-rollback")
+    model = Scripted([
+        tool_call("project_set_tempo", {"bpm": 101, "time_stretch_audio": False, "preserve_pitch": True}, "first"),
+        tool_call("project_set_tempo", {"bpm": 102, "time_stretch_audio": False, "preserve_pitch": True}, "retry"),
+    ])
+    ctx = make_ctx(bridge, daw, model, "incomplete-rollback", MemorySaver(), text="set tempo")
+    with pytest.raises(BridgeError, match="Check the project") as raised:
+        await run_agent(ctx)
+    assert raised.value.code == "unknown_outcome"
+    assert daw.project.tempo_bpm == 101 and len(model.steps) == 1
+    assert len([frame for frame in frames if frame["type"] == "command.exec_batch"]) == 1

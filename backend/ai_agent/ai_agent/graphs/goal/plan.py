@@ -140,7 +140,8 @@ def normalize_plan(raw: dict[str, Any], *, snapshot: dict[str, Any], genre: str,
     if not any(not part.get("reuse_from_section") for section in sections for part in section["parts"]):
         return None, ["the plan only copies earlier parts and never writes a new one"]
     share_rows(sections)
-    project_in = raw.get("project") if isinstance(raw.get("project"), dict) else {}
+    supplied_project = raw.get("project")
+    project_in = supplied_project if isinstance(supplied_project, dict) else {}
     project, key_notes = _project(project_in, snapshot, genre, sections)
     warnings.extend(key_notes)
     if length_seconds:
@@ -151,7 +152,8 @@ def normalize_plan(raw: dict[str, Any], *, snapshot: dict[str, Any], genre: str,
     style = [str(tag)[:40] for tag in (raw.get("style_tags") or [genre]) if str(tag).strip()][:8]
     if genre and genre not in style:
         style = [genre, *style][:8]
-    mix_in = raw.get("mix") if isinstance(raw.get("mix"), dict) else {}
+    supplied_mix = raw.get("mix")
+    mix_in = supplied_mix if isinstance(supplied_mix, dict) else {}
     profile = mix_in.get("profile")
     summary = song_summary(project, sections, genre)
     plan = {
@@ -259,7 +261,7 @@ def normalize_improve(raw: Any, *, base: dict[str, Any], snapshot: dict[str, Any
     project["tempo_bpm"] = current
     changes: list[dict[str, Any]] = []
     rewrites: list[dict[str, Any]] = []
-    described = {"mix": None, "master": None}
+    described: dict[str, str | None] = {"mix": None, "master": None}
     tempo = raw.get("tempo_bpm")
     if tempo is not None:
         try:
@@ -643,7 +645,10 @@ def remember_parts(made: dict[str, dict[str, Any]], jobs: list[dict[str, Any]], 
             if clip.get("row_id") != row_id or clip.get("kind") not in {None, "midi"}:
                 continue
             try:
-                clip_start = float(clip.get("start_beat"))
+                raw_start = clip.get("start_beat")
+                if raw_start is None:
+                    continue
+                clip_start = float(raw_start)
             except (TypeError, ValueError):
                 continue
             if abs(clip_start - start) > 0.01:
@@ -705,8 +710,9 @@ def _restyle_tempo(snapshot: dict[str, Any], genre: str) -> float | None:
 
 def _detected(key_tempo: dict[str, Any], roles: dict[str, Any]) -> str:
     """What the analysis found, saying when a value is an estimate or missing."""
-    key = key_tempo.get("key") if isinstance(key_tempo.get("key"), dict) else {}
-    tempo = key_tempo.get("tempo") if isinstance(key_tempo.get("tempo"), dict) else {}
+    raw_key, raw_tempo = key_tempo.get("key"), key_tempo.get("tempo")
+    key = raw_key if isinstance(raw_key, dict) else {}
+    tempo = raw_tempo if isinstance(raw_tempo, dict) else {}
     if key.get("tonic") and key.get("mode"):
         named = f"{key['tonic']} {key['mode']}"
         key_text = f"The key looks like {named} (estimate)." if key.get("source") == "estimate" else f"The project is in {named}."
@@ -730,7 +736,8 @@ def _project(raw: dict[str, Any], snapshot: dict[str, Any], genre: str, sections
         scale = "minor" if "min" in scale else "major"
     if scale not in {"major", "minor"}:
         notes.append(f"The project stores major or minor, so the parts are written in {key} {'major' if scale == 'major' else 'minor'}.")
-    meter_in = raw.get("meter") if isinstance(raw.get("meter"), dict) else {}
+    raw_meter = raw.get("meter")
+    meter_in = raw_meter if isinstance(raw_meter, dict) else {}
     numerator = int(meter_in.get("numerator") or (snapshot.get("project") or {}).get("meter", {}).get("numerator") or 4)
     denominator = int(meter_in.get("denominator") or (snapshot.get("project") or {}).get("meter", {}).get("denominator") or 4)
     if denominator not in {1, 2, 4, 8, 16}:

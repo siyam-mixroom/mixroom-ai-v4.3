@@ -147,6 +147,11 @@ class OfflineAdapter:
             payload = self.result or mocked_patch(case)
         return {"statusCode": 200, "body": json.dumps(payload)}
 
+    def forward_decision(self, *, api_key, request_body, timeout_seconds):
+        self.bodies.append(copy.deepcopy(request_body))
+        self.timeouts.append(timeout_seconds)
+        return handler_tests._matching_decision_response()
+
 
 class BoundedPitchRepairTests(unittest.TestCase):
     def setUp(self):
@@ -423,9 +428,9 @@ class BoundedPitchRepairTests(unittest.TestCase):
 
     def test_actual_handler_deadline_attempts_and_settlement(self):
         for mode, status, attempts, success in [
-            ("success", 200, 2, True), ("invalid", 502, 2, False),
+            ("success", 200, 3, True), ("invalid", 502, 2, False),
             ("timeout", 504, 2, False), ("exhausted", 502, 1, False),
-            ("valid", 200, 2, True), ("long", 200, 2, True)]:
+            ("valid", 200, 2, True), ("long", 200, 3, True)]:
             with self.subTest(mode=mode):
                 helper = handler_tests.ApiResponsesTests()
                 helper.setUp()
@@ -438,6 +443,8 @@ class BoundedPitchRepairTests(unittest.TestCase):
                     result = (TimeoutError("synthetic timeout") if mode == "timeout" else
                               patch_payload({}) if mode == "invalid" else None)
                     provider = OfflineAdapter(request, repair.plan_payload(plan), result)
+                    start = iter([100.0])
+                    after_request = 200.0 if mode == "exhausted" else 110.0
                     with mock.patch.dict(os.environ, {"AI_V3_ENABLED": "true",
                         "AI_V3_SERVER_CONTRACT_ENABLED": "true",
                         "LLM_PROVIDER": "openai",
@@ -445,9 +452,8 @@ class BoundedPitchRepairTests(unittest.TestCase):
                         "AI_V3_TIMEOUT_SECONDS": "105" if mode == "long" else "27"}), mock.patch.object(
                         api_responses, "_load_api_key", return_value="synthetic"), mock.patch.object(
                         api_responses, "get_provider", return_value=provider), mock.patch.object(
-                        api_responses.time, "monotonic", side_effect=(
-                            [100., 200.] if mode == "exhausted" else [100., 110., 110.]
-                        )), redirect_stdout(StringIO()):
+                        api_responses.time, "monotonic", side_effect=lambda: next(start, after_request),
+                        ), redirect_stdout(StringIO()):
                         response = api_responses.handler(handler_tests._authed_event(
                             json.dumps(body), path="/v1/llm/v3/responses"),
                             handler_tests._LambdaContext(115_000 if mode == "long" else 30_000))
@@ -456,8 +462,8 @@ class BoundedPitchRepairTests(unittest.TestCase):
                     self.assertEqual(len(helper.fake_usage_repo.reserve_calls), 1)
                     self.assertEqual(len(helper.fake_usage_repo.finalize_calls), int(success))
                     self.assertEqual(len(helper.fake_usage_repo.release_calls), int(not success))
-                    if attempts == 2:
-                        self.assertEqual(provider.timeouts, [105, 95] if mode == "long" else [27, 17])
+                    limit = 105 if mode == "long" else 27
+                    self.assertEqual(provider.timeouts, [limit] + [limit - 10] * (attempts - 1))
                 finally:
                     helper.doCleanups()
 

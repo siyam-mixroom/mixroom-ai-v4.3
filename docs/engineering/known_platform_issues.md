@@ -8,6 +8,8 @@ behavior, audio routing, permissions, file access, or store requirements change.
 
 ## Purpose
 
+The macOS native integration build requires the bundled FFmpeg runtime dylibs. Set `MIXROOM_DYLIB_FALLBACK_DIR` to the matching bundled frameworks when the installed Mixroom app does not supply them. [AI refactor verification](ai_agent_refactor/TEST_REPORT.md)
+
 This page records platform differences that can surprise a new developer. Keep
 it factual and tied to current code or release requirements.
 
