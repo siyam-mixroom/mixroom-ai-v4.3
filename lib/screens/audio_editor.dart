@@ -13123,7 +13123,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       );
       if (!sessionReady) return;
       _showProjectLoadRecoveryNoticeIfNeeded();
-      unawaited(_resumeSavedAiAgentRun());
     } catch (error, stackTrace) {
       FlutterError.reportError(
         FlutterErrorDetails(
@@ -13252,6 +13251,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       _scheduleEditorAutoSave();
     }
     setState(() => _isLoadingNextScreen = false);
+    // Durable replies are part of opening the project. Post-startup UI may
+    // wait for the user to dismiss onboarding or an initial-action dialog.
+    unawaited(_resumeSavedAiAgentRun());
     // Opening a project is not an edit. Real mutations schedule autosave.
     if (_playbackDeferredForCall) {
       _startCallAudioResumeWatch();

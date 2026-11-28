@@ -597,6 +597,7 @@ async def test_real_native_editor_gateway_worker_and_storage(monkeypatch, tmp_pa
     interrupted_run = None
     recovered = False
     original_recovery = runner.recover_agent
+    native_requests = {}
 
     async def before_midi():
         if scenario == "standard" and not interrupted.is_set():
@@ -611,7 +612,9 @@ async def test_real_native_editor_gateway_worker_and_storage(monkeypatch, tmp_pa
 
     async def scripted(ctx):
         nonlocal interrupted_run
-        if "four-beat MIDI clip" in ctx.payload.get("text", ""):
+        text = ctx.payload.get("text", "")
+        native_requests[ctx.run_id] = text
+        if "four-beat MIDI clip" in text:
             interrupted_run = ctx.run_id
         return await configure(ctx, run_agent)
 
@@ -627,6 +630,8 @@ async def test_real_native_editor_gateway_worker_and_storage(monkeypatch, tmp_pa
     monkeypatch.setitem(dispatch._RESUME, "agent", scripted_resume)
     command_receipts = []
     held = {}
+    released = set()
+    received_batch = set()
     approval = []
     original = WsSession._on_frame
 
@@ -642,8 +647,12 @@ async def test_real_native_editor_gateway_worker_and_storage(monkeypatch, tmp_pa
                     return
                 await session.ws.close(code=1012)
                 raise WebSocketDisconnect(code=1012)
-            if scenario == "standard" and len(command_receipts) in {4, 6}:
-                held[frame["run_id"]] = raw
+            run_id = frame["run_id"]
+            first_for_run = run_id not in received_batch
+            received_batch.add(run_id)
+            if (scenario == "standard" and first_for_run and run_id not in released
+                    and native_requests.get(run_id) in {_BUILD, _CANCEL}):
+                held[run_id] = raw
                 return
         if frame.get("type") == "user.choice":
             await original(session, json.dumps({**frame, "question_id": "previous-question"}))
@@ -654,8 +663,10 @@ async def test_real_native_editor_gateway_worker_and_storage(monkeypatch, tmp_pa
             approval.append(frame)
             return
         await original(session, raw)
-        if frame.get("type") in {"user.steer", "run.cancel"} and (pending := held.pop(frame["run_id"], None)):
-            await original(session, pending)
+        if frame.get("type") in {"user.steer", "run.cancel"}:
+            released.add(frame["run_id"])
+            if pending := held.pop(frame["run_id"], None):
+                await original(session, pending)
 
     monkeypatch.setattr(WsSession, "_on_frame", drop_first_receipt)
     listener = socket.socket()
@@ -719,11 +730,11 @@ async def test_real_native_editor_gateway_worker_and_storage(monkeypatch, tmp_pa
                 assert stopped and stopped.status == "failed" and stopped.error and stopped.error["code"] == "unknown_outcome"
                 assert await delivery.receipt(stopped.run_id, command_receipts[0]["batch_id"]) is None
             return
-        assert len(command_receipts) == (7 if scenario == "standard" else 3)
         first, replayed, midi = command_receipts[:3]
         assert first["ok"] and replayed["ok"]
         assert (first["batch_id"], first["state_digest"]) == (replayed["batch_id"], replayed["state_digest"])
         assert midi["ok"] and midi["batch_id"] != first["batch_id"]
+        assert sum(frame["run_id"] == first["run_id"] for frame in command_receipts) == 3
         async with db.session() as session:
             modified = await session.get(Run, first["run_id"])
             assert modified and modified.terminal_frame and len(modified.terminal_frame["receipts"]) == 2
@@ -735,14 +746,19 @@ async def test_real_native_editor_gateway_worker_and_storage(monkeypatch, tmp_pa
                 assert recovered
                 assert len(approval) == 1
                 built = await session.get(Run, approval[0]["run_id"])
-                cancelled = await session.get(Run, command_receipts[5]["run_id"])
-                readonly = await session.get(Run, command_receipts[6]["run_id"])
+                cancelled_id, = [run_id for run_id, text in native_requests.items() if text == _CANCEL]
+                readonly_id, = [run_id for run_id, text in native_requests.items() if text == _REVOKE]
+                cancelled = await session.get(Run, cancelled_id)
+                readonly = await session.get(Run, readonly_id)
                 assert built and built.terminal_frame and len(built.terminal_frame["receipts"]) >= 2
+                assert sum(frame["run_id"] == built.run_id for frame in command_receipts) == 2
                 assert await delivery.receipt(built.run_id, approval[0]["question_id"]) == approval[0]
                 assert cancelled and cancelled.status == "cancelled"
-                assert await delivery.receipt(cancelled.run_id, command_receipts[5]["batch_id"]) is None
+                cancelled_ops = await delivery.pending(cancelled.run_id, None)
+                assert len(cancelled_ops) == 1 and cancelled_ops[0].receipt is None
                 assert readonly and readonly.terminal_frame and not readonly.terminal_frame["receipts"]
-                assert command_receipts[6]["ok"] is False and command_receipts[6]["rolled_back"]
+                refused, = [frame for frame in command_receipts if frame["run_id"] == readonly_id]
+                assert refused["ok"] is False and refused["rolled_back"]
                 assert await session.scalar(select(Run).where(Run.project_id == readonly.project_id,
                     Run.user_text == "This write must be blocked.")) is None
     finally:
