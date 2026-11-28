@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 
 from ..observability.logging import get_logger
 from .brief import build_brief, compose_problem, find_clip
+from .context import build_context, harmony_problem
 from .models import contract_problems
 from .patterns import retrieve_patterns
 from .prompt import human_prompt, system_prompt
@@ -86,6 +87,9 @@ async def realize_commands(
             return [], f"I couldn't write that part safely, so I didn't change the project. {_short_write_error(exc)}"
         if problems := contract_problems("CompositionBrief", brief):
             return [], f"I couldn't use that composition brief. {problems[0]}"
+        if brief.get("harmony") and (problem := harmony_problem(brief["harmony"], brief["project"])):
+            return [], f"I couldn't use the shared harmony. {problem}"
+        brief["musical_context"] = await build_context(brief, snapshot, read_notes, args.get("staged_parts"))
         brief = await _attach_patterns(brief, pattern_store)
         spec, validation = await _write_until_valid(brief, manifest, writer, usage=usage)
         if validation is None or isinstance(validation, _Rejected) or not validation.ok or spec is None:

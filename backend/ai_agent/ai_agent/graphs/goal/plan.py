@@ -12,6 +12,7 @@ import re
 from typing import Any
 
 from ...composer.brief import choose_instrument
+from ...composer.context import default_harmony, harmony_problem
 from ...composer.theory import SCALES, TONICS, beats_per_bar, parse_key
 from ...knowledge.genres import GENRES
 from ..common import stable_id
@@ -133,6 +134,7 @@ def normalize_plan(raw: dict[str, Any], *, snapshot: dict[str, Any], genre: str,
             "length_bars": length,
             "energy": _energy(section.get("energy")),
             "density": section.get("density") if section.get("density") in _DENSITY else "med",
+            **({"harmony": section["harmony"]} if section.get("harmony") is not None else {}),
             "parts": parts,
         })
     if not sections:
@@ -143,6 +145,9 @@ def normalize_plan(raw: dict[str, Any], *, snapshot: dict[str, Any], genre: str,
     supplied_project = raw.get("project")
     project_in = supplied_project if isinstance(supplied_project, dict) else {}
     project, key_notes = _project(project_in, snapshot, genre, sections)
+    for section in sections:
+        if "harmony" in section and (problem := harmony_problem(section["harmony"], project)):
+            return None, [f"{section['name']} harmony: {problem}"]
     warnings.extend(key_notes)
     if length_seconds:
         bar_seconds = beats_per_bar(project["meter"]) * 60.0 / project["tempo_bpm"]
@@ -517,8 +522,9 @@ def composition_jobs(plan: dict[str, Any], snapshot: dict[str, Any]) -> list[dic
     bar = beats_per_bar(plan["project"]["meter"])
     names = _names(snapshot)
     jobs = []
-    for section in plan["sections"]:
+    for section_index, section in enumerate(plan["sections"]):
         start = (int(section["start_bar"]) - 1) * bar
+        harmony = section.get("harmony") or default_harmony(plan["project"])
         for part in section["parts"]:
             if part.get("reuse_from_section") or part["role"] not in _COMPOSABLE:
                 continue
@@ -535,9 +541,12 @@ def composition_jobs(plan: dict[str, Any], snapshot: dict[str, Any]) -> list[dic
                     "role": part["role"],
                     "length_bars": int(section["length_bars"]),
                     "style_tags": list(plan.get("style_tags") or [])[:8],
+                    "mood_tags": list(plan.get("mood_tags") or [])[:8],
                     "density": part.get("density") or section.get("density") or "med",
                     "start_beat": start,
                     "energy": section.get("energy", 0.5),
+                    "section": {"name": section["name"], "index": section_index, "function": section["function"]},
+                    "harmony": harmony,
                     "destination": destination,
                 },
                 "user_text": " ".join(bit for bit in (plan.get("summary"), section["name"], note, follow) if bit),

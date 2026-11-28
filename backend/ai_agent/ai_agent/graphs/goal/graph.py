@@ -30,7 +30,9 @@ from langgraph.types import interrupt
 from pydantic import BaseModel, Field
 
 from ...bridge.daw_bridge import BridgeError, Command
+from ...composer.context import describe_part
 from ...composer.graph import realize_commands
+from ...composer.models import MidiNote
 from ...observability.logging import get_logger
 from .. import dispatch
 from ..common import interrupt_value, merge_usage, stable_id, stream_text
@@ -413,7 +415,6 @@ async def _compose_batch(state: GoalState, ctx: dispatch.JobContext) -> dict[str
     total = len(jobs)
     await ctx.bridge.status("running", mode="goal", phase="composition", progress=0.6, message=f"Writing {total} parts")
     writer = _cfg().get("spec_writer") or ctx.meta.get("spec_writer")
-    # Every part is written against the same snapshot, so none waits for another.
     gate = asyncio.Semaphore(MAX_PARALLEL_PARTS)
     finished = 0
 
@@ -426,8 +427,40 @@ async def _compose_batch(state: GoalState, ctx: dispatch.JobContext) -> dict[str
                                 message=f"Wrote {finished} of {total} parts")
         return result
 
-    by_role = {role: index for index, role in enumerate(COMPOSABLE)}
-    written = await asyncio.gather(*(write(job) for job in sorted(jobs, key=lambda job: by_role.get(job["role"], len(by_role)))))
+    sections: dict[object, list[dict[str, Any]]] = {}
+    for job in jobs:
+        section_index = (job["args"].get("section") or {}).get("index")
+        key = section_index if section_index is not None else job["args"].get("clip_id", job["section"])
+        sections.setdefault(key, []).append(job)
+
+    async def write_section(section_jobs: list[dict[str, Any]]) -> list[tuple[dict[str, Any], list[dict[str, Any]], str | None]]:
+        written = []
+        staged: list[dict[str, Any]] = []
+        for roles in ({"drums"}, {"bass"}, {"chords"}, {"melody"}, {"pad", "lead", "arp"}):
+            wave = []
+            for job in section_jobs:
+                if job["role"] not in roles:
+                    continue
+                args = {**job["args"], "staged_parts": list(staged)}
+                if any(part["role"] == "drums" for part in staged):
+                    args["groove"] = {"density": args.get("density", "med")}
+                wave.append({**job, "args": args})
+            results = await asyncio.gather(*(write(job) for job in wave))
+            written.extend(results)
+            for job, commands, error in results:
+                if error:
+                    continue
+                for command in commands:
+                    if command["name"] != "midi.create_clip":
+                        continue
+                    args = command["args"]
+                    start, length = args["start_beat"], args["length_beats"]
+                    staged.append(describe_part([MidiNote.model_validate(note) for note in args["notes"]], role=job["role"],
+                                                start_beat=start, length_beats=length, project_window=(job["start_beat"], start + length)))
+        return written
+
+    written = [part for section in await asyncio.gather(*(write_section(group) for group in sections.values())) for part in section]
+    written.sort(key=lambda item: (COMPOSABLE.index(item[0]["role"]), item[0]["start_beat"], item[0]["section"]))
     ordered: list[tuple[dict[str, Any], dict[str, Any]]] = []
     skipped: list[str] = []
     first_error = None
@@ -438,8 +471,7 @@ async def _compose_batch(state: GoalState, ctx: dispatch.JobContext) -> dict[str
             skipped.append(f"the {job['role']} in {job['section']}")
             first_error = first_error or error
             continue
-        if commands:
-            ordered.append((job, commands[0]))
+        ordered.extend((job, command) for command in commands)
     if not ordered:
         return {"error": first_error or "I couldn't write any of the parts, so I stopped."}
     receipts, error, placed = await _apply_parts(ctx, ordered, snapshot)
@@ -451,7 +483,7 @@ async def _compose_batch(state: GoalState, ctx: dispatch.JobContext) -> dict[str
             if row_id is None:
                 row_id = (receipt.get("outputs") or {}).get("row") or (receipt.get("outputs") or {}).get("midi_row")
             if clip_id:
-                made[_made_key(job["section"], job["role"])] = {"clip_id": clip_id, "row_id": row_id}
+                made.setdefault(_made_key(job["section"], job["role"]), {"clip_id": clip_id, "row_id": row_id})
         fresh = await ctx.bridge.snapshot("essential")
         before = {str(clip.get("clip_id")) for clip in snapshot.get("clips") or [] if isinstance(clip, dict) and clip.get("clip_id")}
         remember_parts(made, [job for job, _command in ordered], fresh, ignore=before)
@@ -482,7 +514,10 @@ async def _apply_parts(ctx: dispatch.JobContext, ordered: list[tuple[dict[str, A
         wave += 1
         pending = later
         if pending:
+            verified_digest = ctx.bridge.last_state_digest
             current = await ctx.bridge.snapshot("essential")
+            if not verified_digest or current.get("state_digest") != verified_digest:
+                return receipts, "The project changed between composition batches. Remaining generated parts were held.", placed
     return receipts, None, placed
 
 

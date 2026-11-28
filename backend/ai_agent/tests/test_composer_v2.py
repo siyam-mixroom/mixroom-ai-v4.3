@@ -89,3 +89,20 @@ def test_runtime_schema_distinguishes_unknown_key_and_rejects_nonfinite_values()
     assert not contract_problems("CompositionBrief", brief)
     brief["energy"] = float("nan")
     assert "nonfinite" in contract_problems("CompositionBrief", brief)[0]
+
+
+async def test_shared_harmony_uses_clip_local_beats_and_observed_inversions():
+    from ai_agent.composer.context import build_context
+
+    snapshot, manifest = world()
+    snapshot["clips"] = [{"clip_id": "existing-chords", "kind": "midi", "row_id": 1, "start_beat": 6,
+                          "length_beats": 4, "note_count": 3,
+                          "midi_notes": [[52, 0, 2, .7], [55, 0, 2, .7], [60, 0, 2, .7]]}]
+    brief = build_brief({"role": "melody", "length_bars": 2, "start_beat": 4}, snapshot, manifest,
+                        user_text="Accompany the chords", digest=None, run_id="observed")
+    context = await build_context(brief, snapshot, None)
+    assert context["harmony_source"] == "observed_triads"
+    assert context["harmony_spans"] == [{"start_beat": 2, "end_beat": 4, "chord": "C/E"}]
+    snapshot["clips"][0]["note_count"] += 1
+    bounded = await build_context(brief, snapshot, None)
+    assert bounded["coverage"] == "bounded" and not bounded["harmony_spans"]

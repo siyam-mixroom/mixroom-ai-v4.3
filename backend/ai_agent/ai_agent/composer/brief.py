@@ -99,7 +99,7 @@ def build_brief(args: dict[str, Any], snapshot: dict[str, Any], manifest: dict[s
         "target": {"destination": destination, "start_beat": start, "length_bars": bars},
         "role": role,
         "style_tags": tags,
-        "mood_tags": [],
+        "mood_tags": [str(tag).strip()[:40] for tag in (args.get("mood_tags") or []) if str(tag).strip()][:8],
         "energy": float(args.get("energy", 0.5)),
         "density": args.get("density") if args.get("density") in {"low", "med", "high"} else "med",
         "constraints": constraints,
@@ -108,6 +108,9 @@ def build_brief(args: dict[str, Any], snapshot: dict[str, Any], manifest: dict[s
     }
     if source is not None:
         brief["source"] = source
+    for field in ("harmony", "groove", "relationships", "section", "n_candidates"):
+        if args.get(field) is not None:
+            brief[field] = args[field]
     return brief
 
 

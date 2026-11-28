@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from .context import harmony_spans
 from .theory import beats_per_bar, chord_classes, midi_pitch, parse_line_token
 
 RENDERER = "rules_v1"
@@ -67,11 +68,13 @@ def render(spec: dict[str, Any], brief: dict[str, Any], instrument: dict[str, An
     if kind == "drums":
         notes = _drums(spec["notation"]["drums"], instrument or {}, length, project["meter"], spec.get("performance") or {})
     elif kind == "chords":
-        notes = _chords(spec["notation"]["chords"], project, length, instrument, spec.get("performance") or {})
+        chords = spec["notation"]["chords"]
+        notes = _chords({**chords, "harmony": brief.get("harmony") or chords["harmony"]}, project, length, instrument, spec.get("performance") or {})
     elif kind == "line":
         notes = _line(spec["notation"]["line"], project, length, spec.get("performance") or {})
     elif kind == "arp":
-        notes = _arp(spec["notation"]["arp"], project, length, instrument, spec.get("performance") or {})
+        arp = spec["notation"]["arp"]
+        notes = _arp({**arp, "harmony": brief.get("harmony") or arp["harmony"]}, project, length, instrument, spec.get("performance") or {})
     elif kind == "samples":
         notes = []
     else:
@@ -150,7 +153,7 @@ def _drums(grid: dict[str, Any], instrument: dict[str, Any], length: float, mete
 def _chords(chords: dict[str, Any], project: dict, length: float, instrument: dict | None, performance: dict) -> list[dict[str, Any]]:
     rhythm = chords["rhythm"]
     step = beats_per_bar(project["meter"]) / len(rhythm)
-    harmony = chords["harmony"]
+    spans = harmony_spans(chords["harmony"], length)
     ranges = _ranges(instrument)
     octave = int(chords.get("octave_center") or 4)
     velocity = _VELOCITY.get(performance.get("velocity") or "soft", 0.55)
@@ -167,10 +170,14 @@ def _chords(chords: dict[str, Any], project: dict, length: float, instrument: di
             while end < len(rhythm) and rhythm[end] == "-":
                 end += 1
             start = bar_start + index * step
-            span = (end - index) * step
-            classes = _chord_at(harmony, start, project)
-            for pitch in _voice(classes, octave, chords.get("voicing") or "pad", ranges):
-                notes.append(_note(pitch, start, span * 0.95, velocity))
+            finish = bar_start + end * step
+            for chord_start, chord_end, symbol in spans:
+                onset, offset = max(start, chord_start), min(finish, chord_end)
+                if offset <= onset:
+                    continue
+                classes = chord_classes(symbol, project["key"], project["scale"])
+                for pitch in _voice(classes, octave, chords.get("voicing") or "pad", ranges):
+                    notes.append(_note(pitch, onset, (offset - onset) * 0.95, velocity))
             index = end
         bar += 1
     return notes

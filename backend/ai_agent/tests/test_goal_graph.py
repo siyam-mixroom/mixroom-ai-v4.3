@@ -416,8 +416,12 @@ async def test_parts_are_written_at_the_same_time_and_report_progress(world):
         running -= 1
         return _rock_spec(brief, errors)
 
-    await run_goal(_rock_ctx(bridge, daw, "run-parallel", saver))
-    resume = _rock_ctx(bridge, daw, "run-parallel", saver)
+    plan = _rock_plan()
+    parts = [part for section in plan["sections"] for part in section["parts"]]
+    plan["sections"] = [{"name": f"Independent {index}", "start_bar": 1 + index * 4, "length_bars": 4,
+                         "parts": parts[index::6]} for index in range(6)]
+    await run_goal(ctx(bridge, daw, lambda _request: plan, "run-parallel", saver, text="Build independent sections"))
+    resume = ctx(bridge, daw, lambda _request: plan, "run-parallel", saver, text="Build independent sections")
     resume.meta["spec_writer"] = writer
     resume.payload["answer"] = {"kind": "option", "option_id": "approve"}
     done = await resume_goal(resume)
@@ -611,3 +615,47 @@ async def test_a_device_without_midi_insert_does_not_ask_for_approval(world):
     assert "MIDI" in outcome.text
     assert not any(frame.get("type") == "ask.user" for frame in frames)
     assert daw.project.tempo_bpm == 90
+
+
+async def test_production_passes_shared_half_bar_harmony_and_staged_parts_to_dependents(world):
+    daw, frames, open_bridge = world
+    bridge = await open_bridge("shared-harmony")
+    saver = MemorySaver()
+    harmony = {"harmonic_rhythm_beats": 2, "progression": [{"chord": "C"}, {"chord": "G/B"}]}
+    plan = _rock_plan()
+    plan["sections"] = [{"name": "Shared", "start_bar": 3, "length_bars": 1, "harmony": harmony,
+                         "parts": [{"role": role, "row_name": f"Shared {role}"} for role in ("drums", "bass", "chords", "melody")]}]
+    seen = {}
+
+    def writer(brief, errors):
+        role = brief["role"]
+        assert brief["harmony"] == harmony
+        assert brief["musical_context"]["harmony_spans"] == [
+            {"start_beat": 0, "end_beat": 2, "chord": "C"}, {"start_beat": 2, "end_beat": 4, "chord": "G/B"},
+        ]
+        seen[role] = {part["role"]: part for part in brief["musical_context"]["parts"] if part["role"]}
+        spec = _rock_spec(brief, errors)
+        if role == "bass":
+            assert seen[role]["drums"]["onsets"][0] == 0
+            spec["notation"]["line"]["tokens"] = "C2/8 G2/8"
+        elif role == "chords":
+            assert seen[role]["bass"]["pitch_classes"] == [0, 7]
+            spec["notation"]["chords"]["rhythm"] = "x---------------"
+        elif role == "melody":
+            assert {"drums", "bass", "chords"} <= seen[role].keys()
+            spec["notation"]["line"]["tokens"] = "E4/8 D4/8"
+        return spec
+
+    goal = ctx(bridge, daw, lambda _request: plan, "shared-harmony", saver, text="Build the shared section")
+    assert (await run_goal(goal)).waiting_user
+    assert (await wait_for(frames, "ask.user"))["plan"]["sections"][0]["harmony"] == harmony
+    goal.meta["spec_writer"] = writer
+    goal.payload["answer"] = {"kind": "option", "option_id": "approve"}
+    result = await resume_goal(goal)
+    assert result.text.startswith("Finished."), result.text
+    assert set(seen) == {"drums", "bass", "chords", "melody"}
+    chord_row = next(row.row_id for row in daw.project.rows.values() if row.name == "Shared chords")
+    clip = next(clip for clip in daw.project.clips.values() if clip.row_id == chord_row)
+    assert clip.start_beat == 8
+    assert {note.pitch % 12 for note in clip.notes if note.start_beat == 0} == {0, 4, 7}
+    assert {note.pitch % 12 for note in clip.notes if note.start_beat == 2} == {7, 11, 2}
