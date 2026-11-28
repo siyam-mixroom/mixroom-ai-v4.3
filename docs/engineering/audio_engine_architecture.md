@@ -291,3 +291,7 @@ The [desktop companion](pro128_daw_pet.md) reads replies using the macOS system
 voice/output. The existing JUCE playback, routing, rendering and capture model
 still applies. Starting recording stops speech; replies delivered during
 recording are retained without queued playback.
+
+## Composer V2 render evidence
+
+V4 analyzes bounded 16-bit PCM from the local JUCE preview and reports sample peak, full-scale fraction and internal silence alongside the native loudness and spectral estimates. [Measurement coverage](composer_v2/EVALUATION_SPEC.md)

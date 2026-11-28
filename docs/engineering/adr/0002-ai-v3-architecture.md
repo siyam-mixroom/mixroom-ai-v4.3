@@ -800,3 +800,5 @@ PRO-11 Use suggestion (2026-10-17): Comment suggestions now enter V3 only throug
 The [desktop companion](../pro128_daw_pet.md) observes request/execution status
 and delivered replies. The planner boundary, confirmation, command contracts,
 transaction semantics and evaluation gates in this ADR continue to apply.
+
+V3 MIDI transaction coverage also exercises the prepared executor used by V4. Composer V2 connects to that executor through V4 command delivery. [Composer V2 architecture](../composer_v2/COMPOSER_V2_ARCHITECTURE.md)

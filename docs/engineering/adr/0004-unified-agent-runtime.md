@@ -22,4 +22,6 @@ The existing V3 HTTP contracts and Flutter transaction components remain support
 
 Future music services should accept bounded structured requests and return evidence through a tool. Use [the developer guide](../ai_agent_refactor/DEVELOPER_GUIDE.md) and repeat [the local checks](../ai_agent_refactor/TEST_REPORT.md).
 
+Composer V2 uses the existing Compose and Produce tools. It selects in-memory MIDI candidates before the verified transaction and supplies symbolic findings with the resulting tool receipt. Its experimental local runtime does not own sessions or DAW state. [Composer V2 architecture](../composer_v2/COMPOSER_V2_ARCHITECTURE.md)
+
 Revisit when command schema ownership, the transaction boundary, provider cost controls or the resume protocol changes.

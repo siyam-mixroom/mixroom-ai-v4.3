@@ -884,3 +884,7 @@ The [desktop companion](pro128_daw_pet.md) observes the existing project-chat
 flow and visible completion messages. Adaptive planning, context/retrieval,
 provider boundaries, continuation and activation gates continue to follow this
 specification.
+
+## V4 composer verification
+
+Composer V2 uses the V4 Compose and Produce routes and verifies results through the shared native executor. The V3 planner's declared capability and regression checks continue to apply to its own route. [Composer V2 test report](composer_v2/TEST_REPORT.md)

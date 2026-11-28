@@ -447,3 +447,7 @@ The [desktop companion](pro128_daw_pet.md) reflects existing request,
 clarification, confirmation and verified completion outcomes. The command
 inventory and execution evidence requirements in this matrix still apply;
 pet speech is a presentation feature.
+
+## Composer V2 boundary
+
+The V4 Composer selects and evaluates candidates before invoking supported MIDI clip operations through the native executor. The V3 matrix describes command capability for V3 clients. [Provider capability matrix](composer_v2/PROVIDER_CAPABILITY_MATRIX.md)

@@ -1,0 +1,15 @@
+# Composer V2 evaluation
+
+Hard checks cover supported instruments and roles, the requested bounds, finite note values, explicit pitch restrictions, complete rewrite sources, advertised DAW command limits and project revision. A hard failure cannot reach a DAW command. Under explicit local generation, unusable instrument mappings, unsupported MIDI events or incompatible meter also cause rejection.
+
+Symbolic evaluation reports the observed note count and density by bar, phrase repetition, neighboring-bar onset agreement, polyphony, melodic leaps, velocity range and source pitch preservation. With available context it also reports strong-beat chord agreement, register overlap and the bass/drum onset relationship. These findings are evidence about a candidate. Genre, intention, stylistic tension, and producer listening can change the interpretation. Neighboring-bar groove consistency and density do not define a universal quality target. [MusPy metrics reference](https://muspy.readthedocs.io/en/latest/metrics.html)
+
+At most three candidates are generated and compared. The ranking prefers source preservation, fit to supported strong-beat harmony, and requested density. When explicitly requested, up to two of the candidate slots can be used to try a local strong-beat correction in memory. A correction survives only if it passes validation and improves the compared evidence. The existing revision-checked command receipt is needed before reporting the edit.
+
+For audio, the app measures a bounded local 16-bit JUCE WAV and keeps the sample peak, full-scale sample fraction, RMS-window spread and internal silence separate from its native loudness estimates and spectral features. Mono output omits stereo fields. Legacy row estimates remain identified as estimates. Preview upload is disabled in evaluation fixtures. Integrated loudness is still an estimate, and the PCM sample peak does not establish a dBTP ceiling.
+
+A future semantic evaluator can accept an explicitly permitted local render identified by its verified revision and analysis window. It would return structured findings with evaluator identity, prompt-alignment confidence and coverage, following the existing symbolic finding shape. Native audio remains local, and a future CLAP-style score would represent prompt alignment.
+
+Music21's Roman numeral and lead-sheet APIs were reviewed. The supported notation stays in the Composer's tested parser to keep one source of pitch, slash-bass and beat semantics. MusPy's metric definitions informed the selection of measurements, and the evaluator uses the internal MIDI model directly for project-specific relationships. Neither package was added to the runtime. [Music21 Roman numeral reference](https://music21.org/music21docs/moduleReference/moduleRoman.html)
+
+Blinded A/B assets and the rubric support a separate producer evaluation. Technical findings cannot establish professional musical quality or preference. [Benchmarks](BENCHMARK_REPORT.md) · [Listening rubric](../../../backend/ai_agent/ai_agent/evals/composer/listening.py)

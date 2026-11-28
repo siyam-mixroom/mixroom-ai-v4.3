@@ -3409,3 +3409,7 @@ Run the gateway receipt recovery test with `AI_AGENT_WS_STORAGE_TESTS=1` against
 To run the macOS V4 transport fixture, set `AI_AGENT_BASE_URL` to a free `ws://127.0.0.1:<port>/v1/ai/ws` address using `--dart-define` and run `flutter test -d macos integration_test/ai_agent_native_delivery_test.dart`. The test binds the loopback address itself and opens a project in a temporary root.
 
 For the combined native test, start disposable loopback Postgres and Redis, migrate the database through Alembic `head`, and run `AI_AGENT_WS_STORAGE_TESTS=1 AI_AGENT_NATIVE_E2E=1 uv run pytest -q tests/test_ws_storage_integration.py -k real_native` from `backend/ai_agent`. The harness starts the FastAPI gateway, launches Flutter and injects a lost receipt. [Test prerequisites and results](ai_agent_refactor/TEST_REPORT.md)
+
+## Composer V2 verification
+
+Run `test_composer_v2.py` for MIDI preservation, source safety, seeded rendering and candidate selection. The opt-in macOS full-stack case exercises the local MIDI-LLM provider and the native transaction. [Composer V2 fixtures and commands](composer_v2/TEST_REPORT.md)
