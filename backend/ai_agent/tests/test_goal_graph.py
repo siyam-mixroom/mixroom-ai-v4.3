@@ -659,3 +659,21 @@ async def test_production_passes_shared_half_bar_harmony_and_staged_parts_to_dep
     assert clip.start_beat == 8
     assert {note.pitch % 12 for note in clip.notes if note.start_beat == 0} == {0, 4, 7}
     assert {note.pitch % 12 for note in clip.notes if note.start_beat == 2} == {7, 11, 2}
+
+
+async def test_returning_section_changes_last_phrase_without_replacing_source(world):
+    daw, _, open_bridge = world
+    saver = MemorySaver()
+    bridge = await open_bridge("varied-return")
+    plan = _plan()
+    plan["sections"][1]["parts"][0]["reuse_variation"] = "phrase"
+    goal = ctx(bridge, daw, lambda _request: plan, "varied-return", saver, text="Return with a small drum variation")
+    assert (await run_goal(goal)).waiting_user
+    goal.payload["answer"] = {"kind": "option", "option_id": "approve"}
+    assert (await resume_goal(goal)).text.startswith("Finished.")
+    row = next(row.row_id for row in daw.project.rows.values() if row.name == "Drums")
+    source, returned = sorted((clip for clip in daw.project.clips.values() if clip.row_id == row and clip.instrument_id),
+                              key=lambda clip: clip.start_beat)[-2:]
+    assert (source.start_beat, returned.start_beat) == (0, 16)
+    assert [note.pitch for note in source.notes] == [note.pitch for note in returned.notes]
+    assert any(a.velocity != b.velocity for a, b in zip(source.notes, returned.notes, strict=True))

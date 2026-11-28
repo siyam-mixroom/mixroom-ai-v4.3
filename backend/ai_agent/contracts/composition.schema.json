@@ -187,6 +187,7 @@
         "velocity": { "type": "string", "enum": ["soft", "med", "hard"] },
         "velocity_curve": { "type": "string", "enum": ["flat", "accent_downbeats", "crescendo", "decrescendo"] },
         "humanize": { "type": "number", "minimum": 0, "maximum": 1 },
+        "strum_ms": { "type": "number", "minimum": -20, "maximum": 20, "description": "Offset per pitch in a chord onset." },
         "timing_offset_ms": { "type": "number", "minimum": -40, "maximum": 40, "description": "Push/pull feel." }
       }
     },

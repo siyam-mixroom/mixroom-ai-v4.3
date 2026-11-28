@@ -29,7 +29,8 @@
               "instrument_hint": { "type": "string" },
               "density": { "type": "string", "enum": ["low", "med", "high"] },
               "notes_for_composer": { "type": "string", "maxLength": 300 },
-              "reuse_from_section": { "type": "string", "description": "Copy this role's material from another section (e.g. chorus 2 = chorus 1) instead of composing anew." }
+              "reuse_from_section": { "type": "string", "description": "Copy this role's material from another section (e.g. chorus 2 = chorus 1) instead of composing anew." },
+              "reuse_variation": { "type": "string", "enum": ["phrase"], "description": "With reuse_from_section, vary the last phrase and preserve source pitches." }
             }
           }
         },

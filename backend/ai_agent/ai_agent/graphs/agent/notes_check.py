@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ...composer.theory import parse_key, scale_classes
+from ...composer.theory import project_key, scale_classes
 from ...tools.specs import tool_name_for
 
 NOTE_COMMANDS = frozenset({"midi.create_clip", "midi.replace_notes", "midi.append_notes", "midi.transpose", "midi.chop_notes"})
@@ -173,7 +173,9 @@ def _key(snapshot: dict[str, Any]) -> tuple[str, set[int]] | None:
     label = str(project.get("key") or "").strip()
     if not label or label.lower() in ("null", "none", "not_reported"):
         return None
-    tonic, scale = parse_key(label)
+    tonic, scale, known = project_key(project)
+    if not known:
+        return None
     return f"{tonic} {scale}", scale_classes(tonic, scale)
 
 

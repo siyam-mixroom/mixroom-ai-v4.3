@@ -13,7 +13,7 @@ from typing import Any
 
 from ...composer.brief import choose_instrument
 from ...composer.context import default_harmony, harmony_problem
-from ...composer.theory import SCALES, TONICS, beats_per_bar, parse_key
+from ...composer.theory import SCALES, TONICS, beats_per_bar, project_key
 from ...knowledge.genres import GENRES
 from ..common import stable_id
 from .mix import profile_for, targets_for
@@ -110,6 +110,8 @@ def normalize_plan(raw: dict[str, Any], *, snapshot: dict[str, Any], genre: str,
             reuse = part.get("reuse_from_section")
             if isinstance(reuse, str) and reuse.strip():
                 kept["reuse_from_section"] = reuse.strip()[:40]
+                if part.get("reuse_variation") == "phrase":
+                    kept["reuse_variation"] = "phrase"
             parts.append(kept)
         if not parts:
             continue
@@ -488,7 +490,8 @@ def setup_commands(plan: dict[str, Any], snapshot: dict[str, Any], manifest: dic
     if "project.set_tempo" in allowed and abs(float(project.get("tempo_bpm") or 0) - float(target["tempo_bpm"])) > 0.05:
         commands.append({"name": "project.set_tempo", "args": {"bpm": float(target["tempo_bpm"]), "time_stretch_audio": False, "preserve_pitch": True}})
     if "project.set_key" in allowed:
-        have = parse_key(str(project.get("key") or "C major"))
+        have_key, have_scale, known = project_key(project)
+        have = (have_key, have_scale) if known else None
         mode = "major" if target["scale"] == "major" else "minor"
         if have != (target["key"], mode):
             commands.append({"name": "project.set_key", "args": {"tonic": target["key"], "mode": mode}})
@@ -676,7 +679,7 @@ def arrangement_commands(plan: dict[str, Any], made: dict[str, dict[str, Any]], 
         start = (int(section["start_bar"]) - 1) * bar
         for part in section["parts"]:
             source = part.get("reuse_from_section")
-            if not source:
+            if not source or part.get("reuse_variation") == "phrase":
                 continue
             origin = made.get(f"{source}\n{part['role']}")
             if not origin or not origin.get("clip_id") or origin.get("row_id") is None:
@@ -690,7 +693,7 @@ def arrangement_commands(plan: dict[str, Any], made: dict[str, dict[str, Any]], 
 
 def _snapshot_project(snapshot: dict[str, Any], *, tempo: float | None) -> dict[str, Any]:
     project = snapshot.get("project") or {}
-    key, scale = parse_key(str(project.get("key") or "C major"))
+    key, scale, _known = project_key(project)
     if scale not in {"major", "minor"}:
         scale = "minor"
     meter = project.get("meter") or {}
@@ -736,7 +739,7 @@ def _detected(key_tempo: dict[str, Any], roles: dict[str, Any]) -> str:
 
 def _project(raw: dict[str, Any], snapshot: dict[str, Any], genre: str, sections: list[dict[str, Any]]) -> tuple[dict[str, Any], list[str]]:
     notes: list[str] = []
-    current_key, current_scale = parse_key(str((snapshot.get("project") or {}).get("key") or "C major"))
+    current_key, current_scale, _known = project_key(snapshot.get("project") or {})
     key = str(raw.get("key") or current_key)
     if key not in TONICS:
         key = current_key

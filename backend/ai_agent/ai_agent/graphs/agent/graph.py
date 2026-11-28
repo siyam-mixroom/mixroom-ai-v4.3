@@ -724,6 +724,7 @@ async def _prepare_batch(ctx: dispatch.JobContext, kit: AgentTools, calls: list[
     commands = checked.commands
     destructive = checked.destructive
     warnings = list(checked.warnings)
+    composition: list[dict[str, Any]] = []
 
     async def read_notes(clip_id: str) -> Any:
         return await ctx.bridge.query("clip.notes", {"clip_id": clip_id})
@@ -743,11 +744,14 @@ async def _prepare_batch(ctx: dispatch.JobContext, kit: AgentTools, calls: list[
             return {"error": {"ok": False, "applied": False, "code": "unsupported_replacement",
                               "message": "The original clip exceeds the editor's full-replacement note limit."}}
     if any(command["name"] in COMPOSE_NAMES for command in commands):
+        if not full.get("state_digest"):
+            return {"error": {"ok": False, "applied": False, "code": "missing_revision",
+                              "message": "A current project revision is required before placing generated MIDI."}}
         await ctx.bridge.status("running", mode=ctx.mode, phase="compose", progress=0.5, message="Writing the part")
         commands, error = await realize_commands(
             commands, snapshot=full, manifest=ctx.manifest, user_text=said,
             digest=full.get("state_digest"), run_id=ctx.run_id, writer=ctx.meta.get("spec_writer"), usage=ctx.meta.get("usage"),
-            read_notes=reader,
+            read_notes=reader, evidence=composition,
         )
         if error:
             code = error.partition(":")[0]
@@ -767,6 +771,7 @@ async def _prepare_batch(ctx: dispatch.JobContext, kit: AgentTools, calls: list[
         "before": await _compact_now(ctx, full),
         "label": label,
         "warnings": warnings[:6],
+        "composition": composition[:4],
         "destructive": destructive,
         "round": rounds,
         "question_id": f"confirm:{ctx.run_id}:{rounds}",
@@ -827,6 +832,8 @@ async def _apply(ctx: dispatch.JobContext, prepared: dict[str, Any], *, confirme
             payload["changes"] = changes or "No change shows in the snapshot (effect settings and automation shapes are not listed there)."
         if prepared.get("warnings"):
             payload["warnings"] = prepared["warnings"]
+        if prepared.get("composition"):
+            payload["composition"] = prepared["composition"]
         snapshot_text = json.dumps(after, ensure_ascii=False, sort_keys=True) if after is not None else ""
         return {"messages": _answer_calls(calls, payload), "receipts": list(result.receipts), "snapshot_text": snapshot_text}
     if (result.error or {}).get("code") == "unknown_outcome" or (not result.rolled_back and not result.user_declined):

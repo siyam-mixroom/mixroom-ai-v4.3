@@ -14,7 +14,8 @@ from langchain_core.tools import StructuredTool
 
 from ...bridge.daw_bridge import DawBridge
 from ...composer.brief import ROLES
-from ...contracts import Contracts
+from ...config import get_settings
+from ...contracts import Contracts, get_contracts
 from ...docs.search import DocStore
 from ...tools.langchain_tools import make_tools
 from ...tools.specs import ToolSpec, build_tool_specs
@@ -52,6 +53,22 @@ _COMPOSE_SCHEMA: dict[str, Any] = {
         "row_id": {"type": "integer", "description": "New clip only: an existing MIDI row from the snapshot to write on. It keeps that row's instrument."},
         "new_row_name": {"type": "string", "description": "New clip only: name for a new row. Without row_id a new row is always created."},
         "instrument_id": {"type": "string", "description": "New row only: the instrument for it, from this device's instruments."},
+        "n_candidates": {"type": "integer", "minimum": 1, "maximum": 3, "description": "In-memory alternatives for a creative brief. Default one."},
+        "refinement_cycles": {"type": "integer", "minimum": 0, "maximum": 2,
+                              "description": "Optional in-memory harmonic improvements for new parts, within n_candidates. Use only when the brief calls for refinement."},
+        "seed": {"type": "integer", "minimum": 0, "maximum": 4294967295, "description": "Optional reproducible generation seed."},
+        "operation": {"type": "string", "enum": ["humanize", "variation", "harmonize", "reharmonize"],
+                      "description": "Humanize or vary a complete clip_id while preserving pitches. Harmonize or reharmonize observed MIDI as new chords or pad on an overlapping target."},
+        "performance": {**get_contracts().schemas["composition.schema.json"]["$defs"]["Performance"],
+                        "description": "Optional controls for deterministic composition or humanization."},
+        "constraints": {
+            "type": "object", "additionalProperties": False,
+            "properties": {
+                key: value for key, value in get_contracts().schemas["composition.schema.json"]["$defs"]["CompositionBrief"]
+                ["properties"]["constraints"]["properties"].items()
+                if key in {"pitch_range", "avoid_pitch_classes", "max_notes", "diatonic_only"}
+            },
+        },
     },
     "required": ["role", "brief"],
     "additionalProperties": False,
@@ -70,10 +87,15 @@ _COMPOSE_DESCRIPTION = (
 
 def _compose_schema(manifest: dict[str, Any]) -> dict[str, Any]:
     ids = sorted({str(i["instrument_id"]) for i in manifest.get("instruments") or [] if isinstance(i, dict) and i.get("instrument_id")})
-    if not ids:
-        return _COMPOSE_SCHEMA
     properties = dict(_COMPOSE_SCHEMA["properties"])
-    properties["instrument_id"] = {**properties["instrument_id"], "enum": ids}
+    if ids:
+        properties["instrument_id"] = {**properties["instrument_id"], "enum": ids}
+    settings = get_settings()
+    choices = ["llm", "rules", "hybrid"]
+    if settings.is_local and settings.composer_midi_llm_enabled:
+        choices.append("midi_llm")
+    properties["provider"] = {"type": "string", "enum": choices,
+                              "description": "Optional provider when the user requests one. MIDI-LLM supports new short parts only."}
     return {**_COMPOSE_SCHEMA, "properties": properties}
 
 _PRODUCE_SCHEMA: dict[str, Any] = {

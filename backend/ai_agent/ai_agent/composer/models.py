@@ -27,6 +27,7 @@ class MidiTrack(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     track_id: str
+    name: str | None = None
     role: str | None = None
     instrument_id: str | None = None
     midi_track: int | None = Field(default=None, ge=0)
@@ -60,6 +61,7 @@ class Candidate(BaseModel):
     context_ref: str
     tempo_events: list[tuple[float, float]] = Field(default_factory=list)
     meter_events: list[tuple[float, int, int]] = Field(default_factory=list)
+    program_events: list[tuple[float, int, int, int]] = Field(default_factory=list)
     tracks: list[MidiTrack] = Field(min_length=1, max_length=64)
     findings: list[Finding] = Field(default_factory=list)
     generation_seconds: float = Field(default=0, ge=0)

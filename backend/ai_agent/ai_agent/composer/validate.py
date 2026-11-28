@@ -102,7 +102,9 @@ def validate_notes(notes: list[dict[str, Any]], brief: dict[str, Any], manifest:
     if per_bar > _DENSITY_MAX.get(density, 32):
         errors.append(f"density {density} but the part has {per_bar:.1f} notes per bar")
     in_key = 1.0
-    if pitched and project.get("key_known", True):
+    if pitched and constraints.get("diatonic_only") and not project.get("key_known", True):
+        errors.append("the explicitly requested diatonic restriction needs a known project key")
+    elif pitched and project.get("key_known", True):
         allowed = scale_classes(project["key"], project["scale"])
         in_key = sum(note.pitch % 12 in allowed for note in validated) / len(validated)
         if constraints.get("diatonic_only") and in_key < 1:

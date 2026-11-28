@@ -31,6 +31,37 @@ def _triad_suffix(pcs: list[int], degree: int) -> str:
     return next((suffix for suffix, intervals in _TRIADS.items() if intervals == shape), "m" if shape[1] == 3 else "")
 
 
+def harmonize_motif(brief: dict[str, Any], *, alternate: bool) -> list[tuple[float, float, str]]:
+    project = brief["project"]
+    bar = beats_per_bar(project["meter"])
+    length = brief_length(brief)
+    context = brief.get("musical_context") or {}
+    motif = [note for part in context.get("parts") or [] if part.get("role") not in {"bass", "drums", "chords", "pad"}
+             for note in part.get("motif") or []]
+    root, scale = project["key"], project["scale"]
+    pcs = [degree_class(degree, "", root, scale) for degree in range(1, 8)]
+    chords = [_NAMES[pcs[degree - 1]] + _triad_suffix(pcs, degree) for degree in (1, 4, 5, 6, 2, 3, 7)]
+    classes = {symbol: set(chord_classes(symbol, root, scale)) for symbol in chords}
+    spans = []
+    for index in range(brief["target"]["length_bars"]):
+        start = index * bar
+        end = min(length, start + bar)
+        points = [(pitch % 12, 2 if abs(onset - start) < .1 else 1) for pitch, onset, _ in motif if start <= onset < end]
+        if not points:
+            continue
+        existing = next((span["chord"] for span in context.get("harmony_spans") or []
+                         if span["start_beat"] <= start < span["end_beat"]), None)
+        existing_classes = set(chord_classes(existing, root, scale)) if existing else set()
+        ranked = sorted(chords, key=lambda chord: (
+            -sum(weight for pc, weight in points if pc in classes[chord]),
+            alternate and classes[chord] == existing_classes,
+            chords.index(chord),
+        ))
+        if any(pc in classes[ranked[0]] for pc, _ in points):
+            spans.append((start, end, ranked[0]))
+    return spans
+
+
 def harmony_problem(harmony: dict[str, Any], project: dict[str, Any]) -> str | None:
     problems = contract_problems("Harmony", harmony)
     if problems:
@@ -127,7 +158,9 @@ async def build_context(brief: dict[str, Any], snapshot: dict[str, Any], read_no
             unavailable += 1
             continue
         row = rows.get(clip.get("row_id"), {})
-        role = str(row.get("musical_role") or "") or None
+        role = str(row.get("musical_role") or row.get("role") or "").lower() or None
+        if role in {"kick", "snare", "hat", "hats", "percussion"}:
+            role = "drums"
         part = describe_part(notes, role=role, start_beat=clip["start_beat"], length_beats=clip["length_beats"],
                              project_window=(left, right), clip_id=clip["clip_id"])
         if len(parts) < 8:

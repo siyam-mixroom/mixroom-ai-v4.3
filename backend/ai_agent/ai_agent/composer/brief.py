@@ -12,7 +12,7 @@ import re
 from typing import Any
 
 from ..graphs.common import stable_id
-from .theory import beats_per_bar, parse_key
+from .theory import beats_per_bar, project_key
 
 ROLES = frozenset({"drums", "bass", "chords", "pad", "melody", "lead", "arp"})
 _ROLE_CATEGORY = {
@@ -48,6 +48,13 @@ def compose_problem(args: dict[str, Any]) -> str | None:
         return "compose clip_id must be the id of a MIDI clip from the snapshot"
     if args.get("brief") is not None and not isinstance(args["brief"], str):
         return "compose brief must be text"
+    if args.get("provider") not in (None, "llm", "rules", "midi_llm", "hybrid"):
+        return "compose provider is unavailable"
+    if args.get("operation") not in (None, "humanize", "variation", "harmonize", "reharmonize"):
+        return "compose source operation is unsupported"
+    cycles = args.get("refinement_cycles", 0)
+    if not isinstance(cycles, int) or isinstance(cycles, bool) or not 0 <= cycles <= 2:
+        return "compose refinement_cycles must be an integer from 0 to 2"
     for field in ("start_beat", "energy"):
         if field in args and (type(args[field]) not in (int, float) or not math.isfinite(args[field])):
             return f"compose {field} must be finite"
@@ -57,9 +64,7 @@ def compose_problem(args: dict[str, Any]) -> str | None:
 def build_brief(args: dict[str, Any], snapshot: dict[str, Any], manifest: dict[str, Any], *, user_text: str, digest: str | None, run_id: str,
                 source_notes: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     project = snapshot.get("project") or {}
-    raw_key = project.get("key")
-    key_known = bool(isinstance(raw_key, str) and raw_key.strip() and project.get("key_source") not in {"unknown", "unset"})
-    tonic, scale = parse_key(str(raw_key)) if key_known else ("C", "major")
+    tonic, scale, key_known = project_key(project)
     meter = project.get("meter") or {"numerator": 4, "denominator": 4}
     meter = {"numerator": int(meter.get("numerator") or 4), "denominator": int(meter.get("denominator") or 4)}
     role = str(args["role"])
@@ -87,7 +92,7 @@ def build_brief(args: dict[str, Any], snapshot: dict[str, Any], manifest: dict[s
     if isinstance(instrument_id, str) and instrument_id:
         constraints["instrument_id"] = instrument_id
     brief: dict[str, Any] = {
-        "brief_id": stable_id(run_id, f"brief:{role}:{bars}:{args.get('clip_id') or ''}"),
+        "brief_id": stable_id(run_id, f"brief:{role}:{bars}:{start}:{args.get('clip_id') or destination}"),
         "project_digest": digest or snapshot.get("state_digest") or "",
         "project": {
             "key": tonic,

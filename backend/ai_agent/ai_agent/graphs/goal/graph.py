@@ -30,9 +30,13 @@ from langgraph.types import interrupt
 from pydantic import BaseModel, Field
 
 from ...bridge.daw_bridge import BridgeError, Command
+from ...composer.brief import find_clip
 from ...composer.context import describe_part
 from ...composer.graph import realize_commands
 from ...composer.models import MidiNote
+from ...composer.rules_provider import vary
+from ...composer.source import IncompleteSource, note_limit, source_notes
+from ...composer.theory import beats_per_bar
 from ...observability.logging import get_logger
 from .. import dispatch
 from ..common import interrupt_value, merge_usage, stable_id, stream_text
@@ -409,6 +413,8 @@ def _row_ids(snapshot: dict[str, Any]) -> set[int]:
 
 async def _compose_batch(state: GoalState, ctx: dispatch.JobContext) -> dict[str, Any]:
     snapshot = await ctx.bridge.snapshot("essential")
+    if not snapshot.get("state_digest"):
+        return {"receipts": [], "error": "A current project revision is required before writing parts."}
     jobs = composition_jobs(state.get("plan") or {}, snapshot)
     if not jobs:
         return {"receipts": []}
@@ -541,11 +547,46 @@ async def _one_part(job: dict[str, Any], snapshot: dict[str, Any], ctx: dispatch
 
 async def _arrange_batch(state: GoalState, ctx: dispatch.JobContext) -> dict[str, Any]:
     snapshot = await ctx.bridge.snapshot("essential")
-    commands = arrangement_commands(state.get("plan") or {}, dict(state.get("made") or {}), ctx.manifest)
+    plan = state.get("plan") or {}
+    made = dict(state.get("made") or {})
+    commands = arrangement_commands(plan, made, ctx.manifest)
+    for section in plan.get("sections") or []:
+        for part in section["parts"]:
+            if part.get("reuse_variation") != "phrase":
+                continue
+            variation, error = await _arrangement_variation(ctx, snapshot, plan, made, section, part)
+            if error:
+                return {"receipts": [], "error": error}
+            if variation:
+                commands.append(variation)
     if commands:
         await ctx.bridge.status("running", mode="goal", phase="arrangement", progress=0.8, message="Arranging")
     receipts, error = await _apply(ctx, commands, "Arrange the sections", snapshot.get("state_digest"), "arrangement")
     return {"receipts": receipts, "error": error}
+
+
+async def _arrangement_variation(ctx, snapshot, plan, made, section, part) -> tuple[dict[str, Any] | None, str | None]:
+    origin = made.get(_made_key(part["reuse_from_section"], part["role"])) or {}
+    clip = find_clip(snapshot, origin.get("clip_id"))
+    label = f"{part['role']} variation in {section['name']}"
+    if clip is None or "midi.create_clip" not in (ctx.manifest.get("commands") or []):
+        return None, f"The source or MIDI insertion is unavailable for the {label}."
+
+    async def read(clip_id: str) -> Any:
+        return await ctx.bridge.query("clip.notes", {"clip_id": clip_id})
+
+    try:
+        notes = await source_notes(clip, read if "clip.notes" in (ctx.manifest.get("queries") or []) else None)
+    except IncompleteSource:
+        return None, f"The editor did not return all source notes for the {label}."
+    bar = beats_per_bar(plan["project"]["meter"])
+    length = clip["length_beats"]
+    if not notes or len(notes) > note_limit(ctx.manifest) or length > section["length_bars"] * bar:
+        return None, f"The {label} cannot fit in the requested section or command limit."
+    modified = vary(notes, length=length, bar=bar, seed=section["start_bar"], percussion=part["role"] == "drums")
+    return {"name": "midi.create_clip", "args": {"destination": {"row_id": clip["row_id"]},
+            "start_beat": (section["start_bar"] - 1) * bar, "length_beats": length,
+            "notes": [note.model_dump() for note in modified]}}, None
 
 
 async def _mix_batch(state: GoalState, ctx: dispatch.JobContext) -> dict[str, Any]:

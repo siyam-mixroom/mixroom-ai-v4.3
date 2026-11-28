@@ -975,3 +975,27 @@ async def test_failed_rollback_stops_the_agent_before_another_edit(world):
     assert raised.value.code == "unknown_outcome"
     assert daw.project.tempo_bpm == 101 and len(model.steps) == 1
     assert len([frame for frame in frames if frame["type"] == "command.exec_batch"]) == 1
+
+
+async def test_a_revision_changed_during_composition_refuses_generated_notes(world):
+    daw, _, open_bridge, _ = world
+    before = set(daw.project.clips)
+
+    def written(brief, _errors):
+        daw.project.tempo_bpm = 77
+        return {"role": "bass", "instrument": {"instrument_id": "mixroom.sub_bass", "reason": "fixture"},
+                "notation": {"kind": "line", "line": {"tokens": "A2/4 E2/4", "octave_center": 2}},
+                "performance": {}, "summary": "Verified source fixture."}
+
+    def respond(messages):
+        result = _result(messages, "generated")
+        assert not result["ok"] and result["error"] == "stale_state", result
+        return AIMessage(content="The project changed before placement.")
+
+    model = Scripted([tool_call("compose", {"role": "bass", "brief": "New bass", "length_bars": 1}, "generated"), respond])
+    bridge = await open_bridge("compose-stale")
+    job = make_ctx(bridge, daw, model, "compose-stale", MemorySaver(), text="Write bass")
+    job.meta["spec_writer"] = written
+    result = await run_agent(job)
+    assert result.text == "The project changed before placement."
+    assert set(daw.project.clips) == before and not daw.undo_stack
