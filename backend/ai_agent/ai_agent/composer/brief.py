@@ -48,17 +48,22 @@ def compose_problem(args: dict[str, Any]) -> str | None:
         return "compose clip_id must be the id of a MIDI clip from the snapshot"
     if args.get("brief") is not None and not isinstance(args["brief"], str):
         return "compose brief must be text"
+    for field in ("start_beat", "energy"):
+        if field in args and (type(args[field]) not in (int, float) or not math.isfinite(args[field])):
+            return f"compose {field} must be finite"
     return None
 
 
 def build_brief(args: dict[str, Any], snapshot: dict[str, Any], manifest: dict[str, Any], *, user_text: str, digest: str | None, run_id: str,
                 source_notes: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     project = snapshot.get("project") or {}
-    tonic, scale = parse_key(str(project.get("key") or "C major"))
+    raw_key = project.get("key")
+    key_known = bool(isinstance(raw_key, str) and raw_key.strip() and project.get("key_source") not in {"unknown", "unset"})
+    tonic, scale = parse_key(str(raw_key)) if key_known else ("C", "major")
     meter = project.get("meter") or {"numerator": 4, "denominator": 4}
     meter = {"numerator": int(meter.get("numerator") or 4), "denominator": int(meter.get("denominator") or 4)}
     role = str(args["role"])
-    tags = [str(tag)[:40] for tag in (args.get("style_tags") or [])][:8]
+    tags = [str(tag).strip()[:40] for tag in (args.get("style_tags") or []) if str(tag).strip()][:8]
     text = str(args.get("brief") or "").strip() or user_text
     clip = find_clip(snapshot, args.get("clip_id"))
     source: dict[str, Any] | None = None
@@ -78,7 +83,7 @@ def build_brief(args: dict[str, Any], snapshot: dict[str, Any], manifest: dict[s
             playhead = project.get("playhead_beat", (snapshot.get("selection") or {}).get("playhead_beat"))
             start = playhead if isinstance(playhead, (int, float)) else 0
         start = max(0.0, float(start))
-    constraints: dict[str, Any] = {"max_notes": 256}
+    constraints: dict[str, Any] = {"max_notes": 512, **(args.get("constraints") or {})}
     if isinstance(instrument_id, str) and instrument_id:
         constraints["instrument_id"] = instrument_id
     brief: dict[str, Any] = {
@@ -87,6 +92,7 @@ def build_brief(args: dict[str, Any], snapshot: dict[str, Any], manifest: dict[s
         "project": {
             "key": tonic,
             "scale": scale,
+            "key_known": key_known,
             "meter": meter,
             "tempo_bpm": float(project.get("tempo_bpm") or 120),
         },
@@ -94,7 +100,7 @@ def build_brief(args: dict[str, Any], snapshot: dict[str, Any], manifest: dict[s
         "role": role,
         "style_tags": tags,
         "mood_tags": [],
-        "energy": float(args.get("energy") or 0.5),
+        "energy": float(args.get("energy", 0.5)),
         "density": args.get("density") if args.get("density") in {"low", "med", "high"} else "med",
         "constraints": constraints,
         "user_text": text[:2000],
@@ -113,11 +119,11 @@ def find_clip(snapshot: dict[str, Any], clip_id: Any) -> dict[str, Any] | None:
 
 def _note_rows(notes: list[dict[str, Any]]) -> list[list[float]]:
     rows = []
-    for note in notes[:256]:
+    for note in notes:
         if isinstance(note, dict) and isinstance(note.get("pitch"), int):
             velocity = note.get("velocity")
-            rows.append([note["pitch"], round(float(note.get("start_beat") or 0), 3), round(float(note.get("length_beats") or 0), 3),
-                         round(float(velocity) if isinstance(velocity, (int, float)) else 0.8, 3)])
+            rows.append([note["pitch"], float(note.get("start_beat") or 0), float(note.get("length_beats") or 0),
+                         float(velocity) if isinstance(velocity, (int, float)) else 0.8])
     return rows
 
 
@@ -132,7 +138,7 @@ def _destination(requested: dict[str, Any] | None, role: str, snapshot: dict[str
     if isinstance(requested, dict) and isinstance(requested.get("new_row"), dict):
         hint = str(requested["new_row"].get("instrument_hint") or hint)
         name = str(requested["new_row"].get("name") or name)
-    chosen = choose_instrument(manifest, role, tags, hint)
+    chosen = str(instrument_id) if instrument_id else choose_instrument(manifest, role, tags, hint)
     return {"new_row": {"name": name[:80], "instrument_hint": (hint or chosen or role)[:80]}}, chosen
 
 

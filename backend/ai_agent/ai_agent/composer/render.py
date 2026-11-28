@@ -62,7 +62,7 @@ _LANE_ALIASES = {
 
 def render(spec: dict[str, Any], brief: dict[str, Any], instrument: dict[str, Any] | None) -> dict[str, Any]:
     project = brief["project"]
-    length = int(brief["target"]["length_bars"]) * beats_per_bar(project["meter"])
+    length = (brief.get("source") or {}).get("length_beats") or int(brief["target"]["length_bars"]) * beats_per_bar(project["meter"])
     kind = (spec.get("notation") or {}).get("kind")
     if kind == "drums":
         notes = _drums(spec["notation"]["drums"], instrument or {}, length, project["meter"], spec.get("performance") or {})

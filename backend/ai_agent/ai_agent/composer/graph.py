@@ -16,10 +16,13 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from ..observability.logging import get_logger
-from .brief import build_brief, find_clip
+from .brief import build_brief, compose_problem, find_clip
+from .models import contract_problems
 from .patterns import retrieve_patterns
 from .prompt import human_prompt, system_prompt
-from .validate import insertion_commands, validate
+from .source import IncompleteSource, note_limit
+from .source import source_notes as read_source_notes
+from .validate import Validation, insertion_commands, validate
 
 log = get_logger("composer")
 
@@ -60,6 +63,8 @@ async def realize_commands(
             expanded.append(command)
             continue
         args = command["args"]
+        if problem := compose_problem(args):
+            return [], f"I couldn't write that part safely, so I didn't change the project. {problem}"
         source_notes = None
         if args.get("clip_id"):
             clip = find_clip(snapshot, args["clip_id"])
@@ -67,38 +72,36 @@ async def realize_commands(
                 return [], f"I couldn't find clip {args['clip_id']}, so I didn't change the project."
             if clip.get("kind") not in (None, "midi"):
                 return [], f"compose rewrites MIDI clips only, and {clip.get('name') or args['clip_id']} is audio. I didn't change the project."
-            source_notes = await _source_notes(clip, read_notes)
-        brief = build_brief(args, snapshot, manifest, user_text=user_text, digest=digest, run_id=run_id, source_notes=source_notes)
+            try:
+                original = await read_source_notes(clip, read_notes)
+            except IncompleteSource as exc:
+                return [], f"incomplete_source: {exc}. The original MIDI clip was preserved."
+            limit = note_limit(manifest)
+            if len(original) > limit:
+                return [], f"unsupported_replacement: the source has {len(original)} notes, above the {limit}-note full-replacement limit."
+            source_notes = [note.model_dump() for note in original]
+        try:
+            brief = build_brief(args, snapshot, manifest, user_text=user_text, digest=digest, run_id=run_id, source_notes=source_notes)
+        except (KeyError, TypeError, ValueError) as exc:
+            return [], f"I couldn't write that part safely, so I didn't change the project. {_short_write_error(exc)}"
+        if problems := contract_problems("CompositionBrief", brief):
+            return [], f"I couldn't use that composition brief. {problems[0]}"
         brief = await _attach_patterns(brief, pattern_store)
         spec, validation = await _write_until_valid(brief, manifest, writer, usage=usage)
         if validation is None or isinstance(validation, _Rejected) or not validation.ok or spec is None:
             detail = "; ".join((validation.errors if validation else ["the part could not be written"])[:3])
             return [], f"I couldn't write that part safely, so I didn't change the project. {detail}"
-        expanded.extend(insertion_commands(brief, spec, validation.notes))
+        try:
+            expanded.extend(insertion_commands(brief, spec, validation.notes, manifest))
+        except ValueError as exc:
+            return [], f"I couldn't place that part safely. {exc}"
+    limits = manifest.get("limits") or {}
+    if len(expanded) > (limits.get("max_commands_per_batch") or 16):
+        return [], "The generated phrases exceed the editor's atomic command capacity."
+    added_rows = sum("new_row" in (item.get("args", {}).get("destination") or {}) for item in expanded)
+    if added_rows and len(snapshot.get("rows") or []) + added_rows > (limits.get("max_rows") or 64):
+        return [], "The generated phrases exceed the editor's row capacity."
     return expanded, None
-
-
-async def _source_notes(clip: dict[str, Any], read_notes: Callable[[str], Awaitable[Any]] | None) -> list[dict[str, Any]]:
-    notes = clip.get("midi_notes")
-    if isinstance(notes, list) and (notes or not clip.get("note_count")):
-        return [note for note in notes if isinstance(note, dict)]
-    if read_notes is None:
-        return []
-    try:
-        result = await read_notes(clip["clip_id"])
-    except Exception as exc:
-        log.warning("composer.source_notes_failed", error=str(exc))
-        return []
-    found = (result or {}).get("notes") if isinstance(result, dict) else None
-    if not isinstance(found, list):
-        return []
-    rows = []
-    for note in found:
-        if isinstance(note, dict):
-            rows.append(note)
-        elif isinstance(note, (list, tuple)) and len(note) >= 3:
-            rows.append({"pitch": note[0], "start_beat": note[1], "length_beats": note[2], "velocity": note[3] if len(note) > 3 else 0.8})
-    return rows
 
 
 async def _attach_patterns(brief: dict[str, Any], store: Any | None) -> dict[str, Any]:
@@ -142,8 +145,13 @@ async def _write_until_valid(brief: dict[str, Any], manifest: dict[str, Any], wr
             if "length limit" in errors[0]:
                 break
             continue
-        _force_instrument(spec, brief)
-        validation = validate(spec, brief, manifest)
+        spec = {"spec_id": brief["brief_id"], "brief_id": brief["brief_id"], **spec}
+        problems = contract_problems("CompositionSpec", spec)
+        if problems:
+            validation = Validation(False, problems)
+        else:
+            _force_instrument(spec, brief)
+            validation = validate(spec, brief, manifest)
         if validation.ok:
             return spec, validation
         errors = validation.errors

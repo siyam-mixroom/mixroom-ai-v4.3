@@ -9,7 +9,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from .models import contract_problems
 from .render import render
+from .source import IncompleteSource, note_limit, parse_notes
 from .theory import beats_per_bar, scale_classes
 
 _PITCHED = frozenset({"chords", "line", "arp"})
@@ -56,75 +58,108 @@ def validate(spec: dict[str, Any], brief: dict[str, Any], manifest: dict[str, An
         bundle = render(spec, brief, instrument)
     except (KeyError, TypeError, ValueError, ZeroDivisionError) as exc:
         return Validation(False, errors + [f"notation could not be rendered: {exc}"])
-    notes = bundle["notes"]
-    if not notes:
-        errors.append("the part rendered no notes")
-    limit = int((brief.get("constraints") or {}).get("max_notes") or 256)
-    limit = min(limit, int((manifest.get("limits") or {}).get("max_notes_per_command") or 256))
-    if len(notes) > limit:
-        errors.append(f"the part has {len(notes)} notes; the limit is {limit}")
-    ranges = (instrument or {}).get("playable_pitch_ranges") or []
-    for note in notes:
-        if ranges and not any(lo <= note["pitch"] <= hi for lo, hi in ranges):
-            errors.append(f"pitch {note['pitch']} is outside the instrument range")
+    checked = validate_notes(bundle["notes"], brief, manifest, instrument, pitched=kind in _PITCHED)
+    checked.errors[:0] = errors + contract_problems("GeneratedMusicBundle", bundle)
+    checked.ok = not checked.errors
+    return checked
+
+
+def validate_notes(notes: list[dict[str, Any]], brief: dict[str, Any], manifest: dict[str, Any],
+                   instrument: dict[str, Any] | None, *, pitched: bool = True) -> Validation:
+    errors = []
+    try:
+        validated = parse_notes(notes, _length(brief))
+    except IncompleteSource as exc:
+        return Validation(False, [str(exc).replace("source note", "generated note")])
+    if not validated:
+        return Validation(False, ["Silent phrases can contain rests, but the editor requires a note to create or replace a clip."])
+    constraints = brief.get("constraints") or {}
+    limit = int(constraints.get("max_notes") or 512)
+    if brief["target"]["destination"].get("clip_id"):
+        limit = min(limit, note_limit(manifest))
+    if len(validated) > limit:
+        errors.append(f"the part has {len(validated)} notes; the limit is {limit}")
+    ranges = []
+    for item in (instrument or {}).get("playable_pitch_ranges") or []:
+        low, high = (item.get("low"), item.get("high")) if isinstance(item, dict) else item
+        ranges.append((low, high))
+    requested_range = constraints.get("pitch_range")
+    excluded = set(constraints.get("avoid_pitch_classes") or [])
+    for note in validated:
+        if ranges and not any(low <= note.pitch <= high for low, high in ranges):
+            errors.append(f"pitch {note.pitch} is outside the instrument range")
             break
-        if note["start_beat"] + note["length_beats"] > bundle["length_beats"] + 1e-3:
-            errors.append("a note ends after the requested bars")
+        if requested_range and not requested_range[0] <= note.pitch <= requested_range[1]:
+            errors.append(f"pitch {note.pitch} is outside the requested range")
+            break
+        if note.pitch % 12 in excluded:
+            errors.append(f"pitch {note.pitch} violates a requested pitch-class restriction")
             break
     project = brief["project"]
-    bars = max(1, int(brief["target"]["length_bars"]))
-    per_bar = len(notes) / bars
+    bars = max(1.0, _length(brief) / beats_per_bar(project["meter"]))
+    per_bar = len(validated) / bars
     density = brief.get("density") or "med"
     if per_bar > _DENSITY_MAX.get(density, 32):
         errors.append(f"density {density} but the part has {per_bar:.1f} notes per bar")
-    allowed = scale_classes(project["key"], project["scale"])
-    pitched = [note for note in notes if kind in _PITCHED]
     in_key = 1.0
-    if pitched:
-        hits = sum(1 for note in pitched if note["pitch"] % 12 in allowed)
-        in_key = hits / len(pitched)
-        if in_key < 0.9:
-            errors.append(f"only {in_key:.0%} of the notes are in {project['key']} {project['scale']}")
-    length = bars * beats_per_bar(project["meter"])
-    if notes and max(note["start_beat"] for note in notes) < length * 0.5:
-        errors.append("the part covers less than half of the requested bars")
-    return Validation(not errors, list(dict.fromkeys(errors)), notes, in_key, per_bar)
+    if pitched and project.get("key_known", True):
+        allowed = scale_classes(project["key"], project["scale"])
+        in_key = sum(note.pitch % 12 in allowed for note in validated) / len(validated)
+        if constraints.get("diatonic_only") and in_key < 1:
+            errors.append(f"the part includes pitches outside the explicitly requested {project['key']} {project['scale']}")
+    return Validation(not errors, errors, [note.model_dump() for note in validated], in_key, per_bar)
 
 
-def insertion_commands(brief: dict[str, Any], spec: dict[str, Any], notes: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """One midi.create_clip, or one midi.replace_notes when the brief rewrites a clip. At most 256 notes."""
-    payload = [_payload_note(note) for note in notes[:256]]
-    source = brief.get("source") or {}
-    clip_id = (brief["target"]["destination"] or {}).get("clip_id")
+def insertion_commands(brief: dict[str, Any], spec: dict[str, Any], notes: list[dict[str, Any]],
+                       manifest: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    length = _length(brief)
+    payload = sorted(parse_notes(notes, length), key=lambda note: (note.start_beat, note.pitch))
+    limit = note_limit(manifest or {})
+    clip_id = brief["target"]["destination"].get("clip_id")
     if clip_id:
-        end = float(source.get("length_beats") or _length(brief))
-        fitted = []
-        for note in payload:
-            if note["start_beat"] >= end - 1e-6:
-                continue
-            fitted.append({**note, "length_beats": round(min(note["length_beats"], end - note["start_beat"]), 4)})
-        return [{"name": "midi.replace_notes", "args": {"clip_id": clip_id, "notes": fitted}}]
+        if len(payload) > limit:
+            raise ValueError(f"full-clip replacement supports at most {limit} notes")
+        return [{"name": "midi.replace_notes", "args": {"clip_id": clip_id, "notes": [note.model_dump() for note in payload]}}]
+    segments = []
+    start = 0.0
+    while payload:
+        if len(payload) <= limit:
+            end, split = length, len(payload)
+        else:
+            split = limit
+            while split and max(note.end_beat for note in payload[:split]) > payload[split].start_beat:
+                split -= 1
+            if not split:
+                raise ValueError("a phrase exceeds the note limit without a boundary that preserves held notes")
+            end = payload[split].start_beat
+            bar = beats_per_bar(brief["project"]["meter"])
+            preceding_bar = (end // bar) * bar
+            if preceding_bar >= max(note.end_beat for note in payload[:split]):
+                end = preceding_bar
+        segments.append((start, end, [
+            {**note.model_dump(), "start_beat": note.start_beat - start} for note in payload[:split]
+        ]))
+        payload = payload[split:]
+        start = end
     destination = _destination(brief, spec)
-    return [{
-        "name": "midi.create_clip",
-        "args": {
-            "destination": destination,
-            "start_beat": float(brief["target"]["start_beat"]),
-            "length_beats": _length(brief),
-            "notes": payload,
-        },
-    }]
-
-
-def _payload_note(note: dict[str, Any]) -> dict[str, Any]:
-    out = {"pitch": int(note["pitch"]), "start_beat": note["start_beat"], "length_beats": note["length_beats"]}
-    if isinstance(note.get("velocity"), (int, float)):
-        out["velocity"] = round(min(1.0, max(0.0, float(note["velocity"]))), 3)
-    return out
+    commands = []
+    for index, (start, end, segment_notes) in enumerate(segments, 1):
+        placed = destination
+        if "new_row" in destination and len(segments) > 1:
+            row = destination["new_row"]
+            suffix = f" ({index})"
+            placed = {"new_row": {**row, "name": row["name"][:80 - len(suffix)] + suffix}}
+        commands.append({"name": "midi.create_clip", "args": {
+            "destination": placed,
+            "start_beat": float(brief["target"]["start_beat"]) + start,
+            "length_beats": end - start,
+            "notes": segment_notes,
+        }})
+    return commands
 
 
 def _length(brief: dict[str, Any]) -> float:
-    return int(brief["target"]["length_bars"]) * beats_per_bar(brief["project"]["meter"])
+    return (brief.get("source") or {}).get("length_beats") or int(brief["target"]["length_bars"]) * beats_per_bar(brief["project"]["meter"])
 
 
 def _destination(brief: dict[str, Any], spec: dict[str, Any]) -> dict[str, Any]:

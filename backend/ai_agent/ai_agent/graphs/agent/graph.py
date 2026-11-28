@@ -697,7 +697,9 @@ def truncated_reads(messages: list[BaseMessage]) -> set[str]:
 
 async def _prepare_batch(ctx: dispatch.JobContext, kit: AgentTools, calls: list[dict[str, Any]], rounds: int, said: str,
                          truncated: set[str] | None = None) -> dict[str, Any]:
+    from ...composer.brief import find_clip
     from ...composer.graph import realize_commands
+    from ...composer.source import IncompleteSource, note_limit, source_notes
 
     planned = [_planned_command(kit, call) for call in calls]
     blind = sorted({
@@ -707,8 +709,8 @@ async def _prepare_batch(ctx: dispatch.JobContext, kit: AgentTools, calls: list[
     if blind:
         return {"error": {"ok": False, "applied": False, "message": (
             f"Nothing was applied. The last query_clip_notes for {', '.join(blind)} was truncated, so midi_replace_notes "
-            "would delete notes you haven't seen. Use compose with clip_id to rewrite the whole part, or keep the edit to notes you read."
-        )}}
+            "would delete notes you haven't seen. Use a clip-wide transformation supported by the editor, or keep the edit to the verified parts."
+        ), "code": "incomplete_source"}}
     full = await ctx.bridge.snapshot("essential")
     try:
         batch = CommandBatch.from_commands(planned, reason=said[:800] or "AI changes")
@@ -722,19 +724,35 @@ async def _prepare_batch(ctx: dispatch.JobContext, kit: AgentTools, calls: list[
     commands = checked.commands
     destructive = checked.destructive
     warnings = list(checked.warnings)
+
+    async def read_notes(clip_id: str) -> Any:
+        return await ctx.bridge.query("clip.notes", {"clip_id": clip_id})
+
+    reader = read_notes if "clip.notes" in (ctx.manifest.get("queries") or []) else None
+    for command in commands:
+        if command["name"] != "midi.replace_notes":
+            continue
+        clip = find_clip(full, command["args"]["clip_id"])
+        try:
+            if clip is None or clip.get("kind") not in (None, "midi"):
+                raise IncompleteSource("the original MIDI clip is unavailable")
+            original = await source_notes(clip, reader)
+        except IncompleteSource as exc:
+            return {"error": {"ok": False, "applied": False, "code": "incomplete_source", "message": str(exc)}}
+        if len(original) > note_limit(ctx.manifest):
+            return {"error": {"ok": False, "applied": False, "code": "unsupported_replacement",
+                              "message": "The original clip exceeds the editor's full-replacement note limit."}}
     if any(command["name"] in COMPOSE_NAMES for command in commands):
         await ctx.bridge.status("running", mode=ctx.mode, phase="compose", progress=0.5, message="Writing the part")
-
-        async def read_notes(clip_id: str) -> Any:
-            return await ctx.bridge.query("clip.notes", {"clip_id": clip_id})
-
         commands, error = await realize_commands(
             commands, snapshot=full, manifest=ctx.manifest, user_text=said,
             digest=full.get("state_digest"), run_id=ctx.run_id, writer=ctx.meta.get("spec_writer"), usage=ctx.meta.get("usage"),
-            read_notes=read_notes if "clip.notes" in (ctx.manifest.get("queries") or []) else None,
+            read_notes=reader,
         )
         if error:
-            return {"error": {"ok": False, "applied": False, "message": error}}
+            code = error.partition(":")[0]
+            return {"error": {"ok": False, "applied": False, "message": error,
+                              **({"code": code} if code in {"incomplete_source", "unsupported_replacement"} else {})}}
         composed_errors, composed_warnings = note_problems(commands, full, ctx.manifest)
         if composed_errors:
             return {"error": {"ok": False, "applied": False, "errors": composed_errors[:6], "message": "Nothing was applied. The composed part didn't fit."}}

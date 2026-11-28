@@ -62,13 +62,14 @@
         "project_digest": { "type": "string", "description": "state_digest the brief was built from; the renderer refuses when the digest has changed." },
         "project": {
           "type": "object", "required": ["key", "scale", "meter", "tempo_bpm"], "additionalProperties": false,
-          "properties": { "key": { "$ref": "#/$defs/Tonic" }, "scale": { "$ref": "#/$defs/Scale" }, "meter": { "$ref": "#/$defs/Meter" }, "tempo_bpm": { "type": "number", "minimum": 20, "maximum": 400 } }
+          "properties": { "key": { "$ref": "#/$defs/Tonic" }, "scale": { "$ref": "#/$defs/Scale" }, "key_known": { "type": "boolean", "description": "False when key and scale are a renderer fallback." }, "meter": { "$ref": "#/$defs/Meter" }, "tempo_bpm": { "type": "number", "minimum": 20, "maximum": 400 } }
         },
         "target": {
           "type": "object", "required": ["destination", "start_beat", "length_bars"], "additionalProperties": false,
           "properties": {
             "destination": { "oneOf": [
               { "type": "object", "required": ["row_id"], "additionalProperties": false, "properties": { "row_id": { "type": "integer", "minimum": 0 } } },
+              { "type": "object", "required": ["row_id", "clip_id"], "additionalProperties": false, "properties": { "row_id": { "type": "integer", "minimum": 0 }, "clip_id": { "type": "string", "minLength": 1 } } },
               { "type": "object", "required": ["new_row"], "additionalProperties": false, "properties": { "new_row": { "type": "object", "required": ["name"], "additionalProperties": false, "properties": { "name": { "type": "string", "minLength": 1, "maxLength": 80 }, "instrument_hint": { "type": "string", "description": "Free text like 'warm pad' or an instrument_id; the Composer picks the final instrument." } } } } }
             ] },
             "start_beat": { "type": "number", "minimum": 0 },
@@ -91,7 +92,15 @@
             "avoid_pitch_classes": { "type": "array", "items": { "type": "integer", "minimum": 0, "maximum": 11 } },
             "max_notes": { "type": "integer", "minimum": 1, "maximum": 512, "default": 512 },
             "instrument_id": { "type": "string", "description": "Force a specific instrument." },
-            "sample_only": { "type": "boolean" }
+            "sample_only": { "type": "boolean" },
+            "diatonic_only": { "type": "boolean" }
+          }
+        },
+        "source": { "type": "object", "required": ["clip_id", "length_beats", "notes"], "additionalProperties": false,
+          "properties": {
+            "clip_id": { "type": "string", "minLength": 1 },
+            "length_beats": { "type": "number", "exclusiveMinimum": 0 },
+            "notes": { "type": "array", "maxItems": 256, "items": { "type": "array", "minItems": 4, "maxItems": 4, "items": { "type": "number" } } }
           }
         },
         "user_text": { "type": "string", "maxLength": 2000, "description": "The user's original wording, verbatim." },
