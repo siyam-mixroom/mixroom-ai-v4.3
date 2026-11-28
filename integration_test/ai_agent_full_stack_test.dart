@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -37,8 +38,15 @@ void main() {
     if (restartStage == 'terminate')
       await location.writeAsString(directory.path);
     final projectFile = File('${directory.path}/project.json');
+    final cancelBeforeVerification = Completer<void>();
+    final verificationPaused = Completer<void>();
     late final AudioEditorEvaluationController editor;
     editor = AudioEditorEvaluationController(
+      beforeVerifyAiBatch: () async {
+        if (editor.snapshot()['tempo_bpm'] != 99.0) return;
+        verificationPaused.complete();
+        await cancelBeforeVerification.future;
+      },
       beforeApplyAiBatch: (frame) {
         final commands = (frame['commands'] as List).whereType<Map>();
         if (commands.any((command) => (command['args'] as Map)['bpm'] == 103)) {
@@ -194,11 +202,19 @@ void main() {
       });
 
       await tester.runAsync(() async {
+        final undo = editor.snapshot()['undo_depth'];
         final edit = editor.submit('Set the tempo to 99 BPM.');
-        await _waitFor(() => editor.snapshot()['tempo_bpm'] == 99.0);
-        editor.stopChat();
-        await edit.timeout(const Duration(seconds: 15));
+        await verificationPaused.future.timeout(const Duration(seconds: 15));
         expect(editor.snapshot()['tempo_bpm'], 99.0);
+        editor.stopChat();
+        cancelBeforeVerification.complete();
+        await edit.timeout(const Duration(seconds: 15));
+        await _waitFor(() {
+          final snapshot = editor.snapshot();
+          return snapshot['tempo_bpm'] == 94.0 &&
+              snapshot['applying_ai_batch'] == false;
+        });
+        expect(editor.snapshot()['undo_depth'], undo);
         expect(editor.snapshot()['clips'], isEmpty);
       });
       await tester.runAsync(() async {
@@ -207,10 +223,12 @@ void main() {
             .submit('Set the tempo to 103 BPM.')
             .timeout(const Duration(seconds: 15));
         await editor.submit('This write must be blocked.');
-        expect(editor.snapshot()['tempo_bpm'], 99.0);
+        expect(editor.snapshot()['tempo_bpm'], 94.0);
         expect(editor.snapshot()['undo_depth'], undo);
       });
     } finally {
+      if (!cancelBeforeVerification.isCompleted)
+        cancelBeforeVerification.complete();
       await tester.pumpWidget(const SizedBox.shrink());
       ProjectManager.setRootDirectoryForTesting(null);
       if (restartStage.isEmpty) await root.delete(recursive: true);

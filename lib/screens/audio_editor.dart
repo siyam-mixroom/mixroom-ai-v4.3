@@ -4255,12 +4255,14 @@ class AudioEditorEvaluationController {
     this.aiV3Planner,
     this.beforePresentAiCompletion,
     this.beforeApplyAiBatch,
+    this.beforeVerifyAiBatch,
   });
 
   final Future<AiLibraryRootScanResult> Function(String)? libraryRootScanner;
   final AiV3Planner? aiV3Planner;
   final void Function(String text)? beforePresentAiCompletion;
   final void Function(Map<String, dynamic> frame)? beforeApplyAiBatch;
+  final Future<void> Function()? beforeVerifyAiBatch;
   Future<Map<String, dynamic>> Function()? _libraryContext;
   Future<bool> Function(String)? _addSampleFolder;
   void Function(String)? _removeSampleFolder;
@@ -77569,6 +77571,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         !_isLoadingNextScreen,
     'tempo_bpm': _tempo,
     'waiting_for_ai_choice': _aiAgentChoice != null && !_aiAgentChoice!.isCompleted,
+    'applying_ai_batch': _v3ExecutionInProgress,
     'rows': <Map<String, dynamic>>[
       for (var index = 0; index < _rows.length; index++)
         <String, dynamic>{
@@ -78079,6 +78082,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                   if (!applied) throw StateError('v3_action_not_fully_applied');
                 }),
                 verify: () async {
+                  final beforeVerify = widget.evaluationController?.beforeVerifyAiBatch;
+                  if (beforeVerify != null) await beforeVerify();
+                  if (chatFlowId != null) _throwIfChatFlowStopped(chatFlowId);
                   await _awaitChatAudioReady(chatFlowId);
                   final verified = await _verifyAiV3Expectations(expectations);
                   if (verified) {
