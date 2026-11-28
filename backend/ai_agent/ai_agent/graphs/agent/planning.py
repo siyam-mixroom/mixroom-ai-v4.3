@@ -14,6 +14,8 @@ class PlanStep(BaseModel):
     depends_on: list[str] = Field(default_factory=list, max_length=10)
     status: Literal["pending", "in_progress", "completed", "blocked"] = "pending"
     evidence: str = Field(default="", max_length=400)
+    evidence_refs: list[str] = Field(default_factory=list, max_length=8)
+    criteria: list[int] = Field(default_factory=list, max_length=8)
 
 
 class PlanUpdate(BaseModel):
@@ -42,4 +44,6 @@ class PlanUpdate(BaseModel):
                 raise ValueError("Completed and blocked steps need evidence.")
             if step.status == "completed" and any(by_id[key].status != "completed" for key in step.depends_on):
                 raise ValueError("Complete dependencies before marking a step completed.")
+            if any(index < 1 or index > len(self.acceptance_criteria) for index in step.criteria):
+                raise ValueError("Criteria references are numbered from 1 and must exist in this plan.")
         return self

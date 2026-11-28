@@ -492,6 +492,9 @@ Map<String, dynamic> aiAgentChoiceAnswer(
   if (matched != null) {
     return <String, dynamic>{'kind': 'option', 'option_id': matched};
   }
+  if (frame['allow_free_text'] == false) {
+    return const <String, dynamic>{'kind': 'cancel'};
+  }
   return <String, dynamic>{'kind': 'text', 'text': text.trim()};
 }
 

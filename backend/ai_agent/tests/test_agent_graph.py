@@ -437,6 +437,30 @@ async def test_checkpoint_compares_verified_preview_and_targeted_midi_refinement
     assert sum(frame.get("name") == "analysis.master" for frame in frames) == 2
 
 
+async def test_project_comparison_reports_project_and_group_changes(world):
+    from ai_agent.graphs.agent.project_checkpoints import capture, compare
+
+    daw, _, open_bridge, _ = world
+    bridge = await open_bridge("project-comparison")
+    before = await capture(bridge, [], preview=False)
+    daw.project.tempo_bpm = 103
+    daw.project.key_tonic, daw.project.key_mode = "D", "minor"
+    daw.project.meter_numerator = 3
+    result = await bridge.command("group.create", {"name": "Rhythm", "row_ids": [1, 2]}, already_confirmed=True)
+    assert result.ok
+    after = await capture(bridge, [], preview=False)
+    difference = compare(before, after)
+    assert difference["project"]["changed"]["tempo_bpm"]["after"] == 103
+    assert difference["project"]["changed"]["key"]["after"] == "D minor"
+    assert difference["project"]["changed"]["meter"]["after"] == {"numerator": 3, "denominator": 4}
+    assert difference["groups"]["coverage"] == "complete"
+    assert len(difference["groups"]["added"]) == 1
+    after["snapshot"]["groups_coverage"] = "bounded"
+    assert compare(before, after)["groups"] == {"coverage": "bounded", "changed": [], "complete": False}
+    del before["snapshot"]["groups_coverage"]
+    assert compare(before, after)["groups"] == {"coverage": "unavailable"}
+
+
 async def test_a_destructive_call_asks_and_yes_applies(world):
     daw, frames, open_bridge, _ = world
     daw.auto_confirm = False
@@ -825,25 +849,48 @@ async def test_task_plan_is_checkpointed_and_revision_checked(world):
         "steps": [{"id": "tempo", "description": "Set tempo"}],
     }
     bridge = await open_bridge("run-plan")
-    model = Scripted([tool_call("plan_update", plan, "create-plan"), AIMessage(content="Plan recorded.")])
-    await run_agent(make_ctx(bridge, daw, model, "run-plan", saver, text="Make a production plan"))
+    done_step = {"id": "tempo", "description": "Set tempo", "status": "completed",
+                 "evidence": "Tempo readback", "criteria": [1]}
+    def reject_unverified(messages):
+        assert _result(messages, "invented")["error"] == "unverified_step"
+        return tool_call("project_set_tempo", {"bpm": 105, "time_stretch_audio": False, "preserve_pitch": True}, "verify-tempo")
+
+    def inspect_stale(messages):
+        assert _result(messages, "stale") == {"ok": False, "error": "stale_plan", "revision": 1}
+        return tool_call("plan_update", {**plan, "expected_revision": 1,
+                                        "steps": [{**done_step, "evidence_refs": ["verify-tempo"]}]}, "completed")
+
+    model = Scripted([tool_call("plan_update", plan, "create-plan"),
+                      tool_call("plan_update", {**plan, "expected_revision": 1,
+                                                "steps": [{**done_step, "evidence_refs": ["fake-receipt"]}]}, "invented"),
+                      reject_unverified, tool_call("plan_update", plan, "stale"), inspect_stale,
+                      AIMessage(content="Verified the tempo change.")])
+    first = await run_agent(make_ctx(bridge, daw, model, "run-plan", saver, text="Make a production plan"))
+    assert first.details["task_plan"]["outcome"] == "completed"
+    assert daw.project.tempo_bpm == 105 and len(daw.undo_stack) == 1
     await wait_for(frames, "run.status", count=2)
     progress = next(frame for frame in frames if "task_plan" in frame)
     assert progress["task_plan"]["revision"] == 1
 
-    def inspect_stale(messages):
-        assert _result(messages, "stale") == {"ok": False, "error": "stale_plan", "revision": 1}
-        return tool_call("plan_read", {}, "read")
+    def inspect_new_turn(messages):
+        assert _result(messages, "read") == {"ok": True, "plan": None, "available_evidence": {}}
+        return AIMessage(content="This is a separate question.")
 
-    def inspect_persisted(messages):
-        assert _result(messages, "read")["plan"]["steps"][0]["id"] == "tempo"
-        return AIMessage(content="The tempo step is pending.")
-
-    model.steps = [tool_call("plan_update", plan, "stale"), inspect_stale, inspect_persisted]
+    model.steps = [tool_call("plan_read", {}, "read"), inspect_new_turn]
     bridge = await open_bridge("run-plan-next")
-    result = await run_agent(make_ctx(bridge, daw, model, "run-plan-next", saver, text="Read back the plan"))
-    assert result.text == "The tempo step is pending."
-    assert not daw.undo_stack
+    result = await run_agent(make_ctx(bridge, daw, model, "run-plan-next", saver, text="What is a beat?"))
+    assert result.text == "This is a separate question." and "task_plan" not in result.details
+    assert len(daw.undo_stack) == 1
+
+
+async def test_open_acceptance_criteria_override_an_unverified_completion_claim(world):
+    daw, _, open_bridge, _ = world
+    plan = {"objective": "Build a loop", "expected_revision": 0, "acceptance_criteria": ["A new MIDI clip exists"],
+            "steps": [{"id": "clip", "description": "Create a MIDI clip"}]}
+    script = Scripted([tool_call("plan_update", plan, "plan"), AIMessage(content="Everything is complete.")])
+    result = await run_agent(make_ctx(await open_bridge("not-finished"), daw, script, "not-finished", MemorySaver()))
+    assert result.details["task_plan"]["outcome"] == "blocked"
+    assert "A new MIDI clip exists" in result.text and "Everything is complete." not in result.text
 
 
 async def test_a_model_cannot_approve_its_own_production_plan(world):

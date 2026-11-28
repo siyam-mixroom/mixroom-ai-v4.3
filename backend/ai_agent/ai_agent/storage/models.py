@@ -102,6 +102,7 @@ class Run(TimestampMixin, Base):
     task_plan: Mapped[dict | None] = mapped_column(JSON)
     steering: Mapped[dict | None] = mapped_column(JSON)
     pending_question_id: Mapped[str | None] = mapped_column(String(128))
+    worker_lease: Mapped[str | None] = mapped_column(String(64))
     summary: Mapped[str | None] = mapped_column(Text)
     error: Mapped[dict | None] = mapped_column(JSON)
     input_tokens: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)

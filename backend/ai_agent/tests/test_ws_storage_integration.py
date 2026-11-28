@@ -6,6 +6,7 @@ import json
 import os
 import socket
 import uuid
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -13,6 +14,7 @@ import pytest
 import uvicorn
 from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import MemorySaver
+from redis.asyncio import Redis
 from sqlalchemy import select
 from starlette.websockets import WebSocketDisconnect
 from websockets.asyncio.client import connect
@@ -24,8 +26,8 @@ from ai_agent.bridge import relay
 from ai_agent.config import get_settings
 from ai_agent.docs.search import MemoryDocStore
 from ai_agent.graphs import dispatch
-from ai_agent.graphs.agent.graph import run_agent
-from ai_agent.storage import db
+from ai_agent.graphs.agent.graph import resume_agent, run_agent
+from ai_agent.storage import db, delivery
 from ai_agent.storage.models import Run
 from ai_agent.workers import runner
 from ai_agent.workers.worker import Worker
@@ -38,13 +40,54 @@ pytestmark = pytest.mark.skipif(
 
 _TEMPO = 115
 _REPO_ROOT = Path(__file__).resolve().parents[3]
+_BUILD = "Build the acceptance loop."
+_STEER = "Use 94 BPM for this build instead."
+_CANCEL = "Set the tempo to 99 BPM."
+_REVOKE = "Set the tempo to 103 BPM."
+_RESTART = "Confirm the restart marker."
+
+
+def _native_plan(_request):
+    return {"title": "Acceptance loop", "project": {"key": "A", "scale": "minor",
+            "meter": {"numerator": 4, "denominator": 4}, "tempo_bpm": 86},
+            "style_tags": ["lofi"], "summary": "A four-bar acceptance loop.",
+            "sections": [{"name": "Loop", "function": "loop", "start_bar": 1, "length_bars": 4,
+                          "energy": 0.4, "density": "low", "parts": [{"role": "bass", "row_name": "Bass"}]}]}
+
+
+def _unexpected_composition(_brief, _errors):
+    raise AssertionError("Steering must pause this fixture before composition.")
+
+
+def _native_call(name, args, call_id):
+    return AIMessage(content="", tool_calls=[{"name": name, "args": args, "id": call_id}])
+
+
+def _native_tempo(bpm, call_id):
+    return _native_call("project_set_tempo",
+                        {"bpm": bpm, "time_stretch_audio": False, "preserve_pitch": True}, call_id)
 
 
 class ScriptedTempo:
+    @staticmethod
+    def complete_plan(refs):
+        return AIMessage(content="", tool_calls=[{
+            "name": "plan_update", "id": "verified-plan",
+            "args": {"expected_revision": 1, "objective": "Verify the tempo edit",
+                     "acceptance_criteria": ["The project reports the requested tempo."], "steps": [{
+                         "id": "tempo", "description": "Set tempo and verify the DAW receipt.",
+                         "status": "completed", "evidence": "The DAW confirmed the edit.",
+                         "evidence_refs": refs, "criteria": [1],
+                     }]},
+        }])
+
     async def ainvoke(self, messages):
         tools = [message.name for message in messages if message.type == "tool"]
+        ids = {getattr(message, "tool_call_id", None) for message in messages}
         if any(message.type == "human" and message.content == "Use 117 BPM instead." for message in messages):
-            if any(getattr(message, "tool_call_id", None) == "adjusted" for message in messages):
+            if "adjusted" in ids:
+                if "verified-plan" not in ids:
+                    return self.complete_plan(["adjusted"])
                 return AIMessage(content="Verified adjusted tempo.")
             return AIMessage(content="", tool_calls=[{
                 "name": "project_set_tempo",
@@ -52,6 +95,8 @@ class ScriptedTempo:
                 "id": "adjusted",
             }])
         if "project_set_tempo" in tools:
+            if "verified-plan" not in ids:
+                return self.complete_plan(["tempo"])
             return AIMessage(content="Verified tempo.")
         if "plan_update" not in tools:
             return AIMessage(content="", tool_calls=[{
@@ -68,19 +113,47 @@ class ScriptedTempo:
 
 
 class ScriptedNative(ScriptedTempo):
-    def __init__(self, manifest):
+    def __init__(self, manifest, before_midi):
         self.instruments = manifest.get("instruments") or []
+        self.before_midi = before_midi
 
     async def ainvoke(self, messages):
+        if messages[-1].type == "human" and messages[-1].content == _STEER:
+            result = next(item for item in reversed(messages) if getattr(item, "tool_call_id", None) == "native-build")
+            assert json.loads(result.content)["status"] == "partial"
+            return _native_tempo(94, "native-steered")
         for index, message in reversed(list(enumerate(messages))):
             if message.type == "human":
                 if message.content == "What does tempo mean?":
                     return AIMessage(content="Tempo is the speed of the beat.")
                 tools = {item.name: item for item in messages[index:] if item.type == "tool"}
+                if message.content == _STEER:
+                    assert json.loads(tools["project_set_tempo"].content)["ok"] is True
+                    return AIMessage(content="Applied the steering. The rest of the build is pending.")
+                if message.content == _BUILD:
+                    if "ask_user" in tools:
+                        assert json.loads(tools["ask_user"].content)["approved"] is True
+                        return _native_call("produce_decide", {"decision": "build"}, "native-build")
+                    if "produce" in tools:
+                        assert json.loads(tools["produce"].content)["status"] == "plan_ready"
+                        return _native_call("ask_user", {"question": "Build the acceptance loop?"}, "native-approval")
+                    return _native_call("produce", {"request": _BUILD, "kind": "new_song"}, "native-proposal")
+                if message.content == _CANCEL:
+                    return _native_tempo(99, "native-cancelled")
+                if message.content == _REVOKE:
+                    if "project_set_tempo" in tools:
+                        assert json.loads(tools["project_set_tempo"].content)["ok"] is False
+                        return AIMessage(content="The editor denied the edit.")
+                    return _native_tempo(103, "native-revoked")
+                if message.content == _RESTART:
+                    return AIMessage(content="Recovered restart marker.")
                 if "midi_create_clip" in tools:
                     result = json.loads(tools["midi_create_clip"].content)
+                    if result["ok"] and getattr(tools.get("plan_update"), "tool_call_id", None) != "verified-plan":
+                        return self.complete_plan(["tempo", "native-clip"])
                     return AIMessage(content="Verified tempo and MIDI." if result["ok"] else f"MIDI was not created: {result}")
                 if "project_set_tempo" in tools:
+                    await self.before_midi()
                     instrument = next((
                         item["instrument_id"] for item in self.instruments
                         if all(any(
@@ -135,6 +208,184 @@ async def _daw_reply(client, daw, frame, run_id, *, replay):
         if replay:
             reply.update(run_id=run_id, project_id=daw.project.project_id)
         await _send(client, reply)
+
+
+@pytest.mark.skipif(not os.environ.get("AI_AGENT_TEST_REDIS_REPLICA_URL"), reason="requires a disposable Redis replica")
+async def test_promoted_replica_recovers_a_durable_approval_and_fences_stale_owners(monkeypatch):
+    settings = get_settings()
+    replica_url = os.environ["AI_AGENT_TEST_REDIS_REPLICA_URL"]
+    assert all(urlsplit(url).hostname in {"127.0.0.1", "localhost"} for url in (settings.redis_url, replica_url, settings.database_url))
+    assert urlsplit(settings.database_url).path.endswith("_test") and replica_url != settings.redis_url
+    primary, replica = Redis.from_url(settings.redis_url), Redis.from_url(replica_url)
+    stream = f"jobs:promotion-test:{uuid.uuid4()}"
+    for field, value in {"env": "local", "session_store": "static", "entitlements_base_url": "",
+                         "job_streams": {"agent": stream}}.items():
+        monkeypatch.setattr(settings, field, value)
+    saved_choice = asyncio.Event()
+    checkpoint_created = asyncio.Event()
+    promoted = False
+    enqueue = relay.enqueue_approval
+    complete = runner._complete
+
+    async def interrupt_before_waiting_commit(quota, run_id, user_id, mode, bridge, outcome, payload, duration_ms, queue_ms):
+        if outcome.waiting_user and not checkpoint_created.is_set():
+            checkpoint_created.set()
+            raise RuntimeError("fixture stops after the checkpoint, before the SQL waiting commit")
+        await complete(quota, run_id, user_id, mode, bridge, outcome, payload, duration_ms, queue_ms)
+
+    async def fail_first_enqueue(*args, **kwargs):
+        if not promoted:
+            saved_choice.set()
+            raise relay.QueueFull
+        await enqueue(*args, **kwargs)
+
+    class ApproveDelete:
+        async def ainvoke(self, messages):
+            if any(getattr(message, "tool_call_id", None) == "delete" for message in messages):
+                return AIMessage(content="Deletion verified.")
+            return AIMessage(content="", tool_calls=[{"name": "row_delete", "args": {"row_id": 3}, "id": "delete"}])
+
+    async def scripted(ctx):
+        ctx.meta.update(chat_model=ApproveDelete(), doc_store=MemoryDocStore([]), disable_tracing=True, preferences={},
+                        persist_usage=False, summarizer=None)
+        return await run_agent(ctx)
+
+    async def scripted_resume(ctx):
+        ctx.meta.update(chat_model=ApproveDelete(), doc_store=MemoryDocStore([]), disable_tracing=True, preferences={},
+                        persist_usage=False, summarizer=None)
+        return await resume_agent(ctx)
+
+    monkeypatch.setattr(runner, "register_agent", lambda: None)
+    monkeypatch.setitem(dispatch._HANDLERS, "agent", scripted)
+    monkeypatch.setitem(dispatch._RESUME, "agent", scripted_resume)
+    monkeypatch.setattr(relay, "enqueue_approval", fail_first_enqueue)
+    monkeypatch.setattr(runner, "_complete", interrupt_before_waiting_commit)
+    servers = []
+    workers = []
+
+    async def launch():
+        listener = socket.socket()
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        port = listener.getsockname()[1]
+        gateway = TestGateway()
+        task = asyncio.create_task(gateway.serve(sockets=[listener]))
+        servers.append((gateway, task, listener))
+        await asyncio.wait_for(gateway.listening.wait(), timeout=8)
+        worker = Worker()
+        workers.append(worker)
+        await relay.ensure_group(worker.redis, stream)
+        return f"ws://127.0.0.1:{port}/v1/ai/ws", worker
+
+    async def wait_for_type(client, kind, run_id):
+        while (frame := await _receive(client))["type"] != kind:
+            assert frame["type"] not in {"assistant.done", "error"}, frame
+            await _daw_reply(client, daw, frame, run_id, replay=True)
+        return frame
+
+    try:
+        async with asyncio.timeout(35):
+            assert (await primary.info("replication"))["role"] == "master"
+            async with asyncio.timeout(8):
+                while True:
+                    replica_info = await replica.info("replication")
+                    assert replica_info["role"] == "slave"
+                    if replica_info["master_link_status"] == "up":
+                        break
+                    await asyncio.sleep(0.05)
+            url, worker = await launch()
+            daw = FakeDaw.demo_project()
+            user_id = f"redis-promotion-{uuid.uuid4()}"
+            token = mint_token(settings.app_auth_secret, sub=user_id, sid="promotion-test",
+                               issuer=settings.app_auth_issuer, audience=settings.app_auth_audience)
+            hello = {"type": "hello", "v": 1, "access_token": token, "project_id": daw.project.project_id, "locale": "en",
+                     "capability_manifest": {**daw.manifest(), "device_id": str(uuid.uuid4())}, "replay": True}
+            async with connect(url) as old:
+                await _send(old, hello)
+                old_session = (await _receive(old))["session_id"]
+                await _send(old, {"type": "user.message", "v": 1, "message_id": str(uuid.uuid4()), "mode": "auto",
+                                  "text": "Delete the vocal track."})
+                run_id = (await _receive(old))["run_id"]
+                await worker._poll_once()
+                # Answer the snapshot query while the worker reaches its
+                # checkpoint, then let the in-flight job lose its ownership.
+                while not checkpoint_created.is_set():
+                    receive = asyncio.create_task(_receive(old))
+                    checkpoint = asyncio.create_task(checkpoint_created.wait())
+                    done, pending = await asyncio.wait((receive, checkpoint), return_when=asyncio.FIRST_COMPLETED)
+                    for task in pending:
+                        task.cancel()
+                    await asyncio.gather(*pending, return_exceptions=True)
+                    if receive in done:
+                        await _daw_reply(old, daw, receive.result(), run_id, replay=True)
+                await asyncio.gather(*worker._inflight)
+                async with db.session() as session:
+                    interrupted = await session.get(Run, run_id)
+                    assert interrupted and interrupted.status == "running" and interrupted.pending_question_id is None
+                    interrupted.last_heartbeat_at = datetime.now(UTC) - timedelta(seconds=runner.LEASE_SECONDS + 1)
+                await worker._recover_interrupted()
+                question = await wait_for_type(old, "ask.user", run_id)
+                await asyncio.gather(*worker._inflight)
+                async with db.session() as session:
+                    waiting = await session.get(Run, run_id)
+                    assert waiting and waiting.status == "waiting_user" and waiting.pending_question_id == question["question_id"]
+                    old_lease = waiting.worker_lease
+                choice = {"type": "user.choice", "v": 1, "run_id": run_id, "project_id": daw.project.project_id,
+                          "question_id": question["question_id"], "answer": {"kind": "option", "option_id": "confirm"}}
+                await _send(old, {**choice, "question_id": "stale"})
+                await _send(old, choice)
+                await saved_choice.wait()
+                assert await delivery.receipt(run_id, choice["question_id"]) == choice
+                async with primary.pipeline(transaction=False) as pipe:
+                    pipe.set(f"fixture:{run_id}", "replication-barrier", ex=90)
+                    pipe.execute_command("WAIT", 1, 5000)
+                    assert (await pipe.execute())[-1] >= 1
+                assert await replica.get(f"fixture:{run_id}") == b"replication-barrier"
+                await replica.replicaof("NO", "ONE")
+                assert (await replica.info("replication"))["role"] == "master"
+                promoted = True
+                monkeypatch.setattr(settings, "redis_url", replica_url)
+                new_url, promoted_worker = await launch()
+                await promoted_worker._recover_approvals()
+                await promoted_worker._recover_approvals()
+                queued = [relay.decode_job(fields) for _, fields in await replica.xrange(stream)]
+                assert sum(job["run_id"] == run_id and job["kind"] == "resume" for job in queued) == 1
+                async with connect(new_url) as current:
+                    await _send(current, {**hello, "resume": {"run_id": run_id, "cursor": "0-0", "last_applied_command_id": None}})
+                    ready = await _receive(current)
+                    assert ready["type"] == "session.ready", ready
+                    assert ready["resumed_run"]["state"] == "waiting_user"
+                    await _send(current, {**choice, "answer": {"kind": "cancel"}})
+                    await _send(current, choice)
+                    await promoted_worker._poll_once()
+                    batch = await wait_for_type(current, "command.exec_batch", run_id)
+                    durable_batch = (await delivery.pending(run_id, None))[0]
+                    assert old_lease and durable_batch.lease != old_lease
+                    assert not await delivery.issue(run_id, {**durable_batch.frame, "batch_id": "old-worker"}, 60, old_lease)
+                    receipt = daw.handle_frame(batch)
+                    assert receipt and receipt["ok"]
+                    receipt.update(run_id=run_id, project_id=daw.project.project_id)
+                    assert await delivery.save_receipt(run_id, old_session, receipt) == (False, None)
+                    await _send(current, receipt)
+                    await _send(current, receipt)
+                    done = await wait_for_type(current, "assistant.done", run_id)
+                    assert len(done["receipts"]) == 1 and len(daw.undo_stack) == 1 and 3 not in daw.project.rows
+                    assert await delivery.receipt(run_id, choice["question_id"]) == choice
+                    assert await delivery.receipt(run_id, batch["batch_id"]) == receipt
+    finally:
+        for worker in workers:
+            tasks = list(worker._inflight)
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            await worker.redis.delete(stream)
+            await worker.redis.aclose()
+        for gateway, task, listener in servers:
+            gateway.should_exit = True
+            await task
+            listener.close()
+        await primary.aclose()
+        await replica.aclose()
 
 
 @pytest.mark.parametrize(("replay", "queue_loss", "steer"), [
@@ -277,7 +528,11 @@ async def test_redis_postgres_socket_recovers_a_lost_verified_receipt(monkeypatc
 
 
 @pytest.mark.skipif(os.environ.get("AI_AGENT_NATIVE_E2E") != "1", reason="requires a native Flutter build target")
-async def test_real_native_editor_gateway_worker_and_storage(monkeypatch, tmp_path):
+@pytest.mark.parametrize("scenario", ["standard", "restart", "uncertain"])
+async def test_real_native_editor_gateway_worker_and_storage(monkeypatch, tmp_path, scenario):
+    device = os.environ.get("AI_AGENT_NATIVE_DEVICE", "macos")
+    if scenario == "restart" and device != "macos":
+        pytest.skip("the OS-process restart fixture shares a disposable host directory on macOS")
     settings = get_settings()
     hosts = {"localhost", "127.0.0.1", "::1"}
     postgres = urlsplit(settings.database_url)
@@ -288,16 +543,41 @@ async def test_real_native_editor_gateway_worker_and_storage(monkeypatch, tmp_pa
         "env": "local", "session_store": "static", "entitlements_base_url": "", "job_streams": {"agent": stream},
     }.items():
         monkeypatch.setattr(settings, field, value)
-    saver = MemorySaver()
+    interrupted = asyncio.Event()
+    interrupted_run = None
+    recovered = False
+    original_recovery = runner.recover_agent
+
+    async def before_midi():
+        if scenario == "standard" and not interrupted.is_set():
+            interrupted.set()
+            raise asyncio.CancelledError
+
+    async def configure(ctx, handler):
+        ctx.meta.update(chat_model=ScriptedNative(ctx.manifest, before_midi), doc_store=MemoryDocStore([]),
+                        disable_tracing=True, preferences={}, persist_usage=False, summarizer=None, planner=_native_plan,
+                        spec_writer=_unexpected_composition)
+        return await handler(ctx)
 
     async def scripted(ctx):
-        ctx.meta.update(chat_model=ScriptedNative(ctx.manifest), checkpointer=saver, doc_store=MemoryDocStore([]),
-                        disable_tracing=True, preferences={}, persist_usage=False, summarizer=None)
-        return await run_agent(ctx)
+        nonlocal interrupted_run
+        if "four-beat MIDI clip" in ctx.payload.get("text", ""):
+            interrupted_run = ctx.run_id
+        return await configure(ctx, run_agent)
+
+    async def scripted_resume(ctx):
+        return await configure(ctx, resume_agent)
+
+    async def scripted_recovery(ctx, receipts):
+        return await configure(ctx, lambda job: original_recovery(job, receipts))
 
     monkeypatch.setattr(runner, "register_agent", lambda: None)
+    monkeypatch.setattr(runner, "recover_agent", scripted_recovery)
     monkeypatch.setitem(dispatch._HANDLERS, "agent", scripted)
+    monkeypatch.setitem(dispatch._RESUME, "agent", scripted_resume)
     command_receipts = []
+    held = {}
+    approval = []
     original = WsSession._on_frame
 
     async def drop_first_receipt(session, raw):
@@ -305,9 +585,27 @@ async def test_real_native_editor_gateway_worker_and_storage(monkeypatch, tmp_pa
         if frame.get("type") == "command.result":
             command_receipts.append(frame)
             if len(command_receipts) == 1:
+                if scenario == "uncertain":
+                    for task in list(worker._inflight):
+                        task.cancel()
+                    interrupted.set()
+                    return
                 await session.ws.close(code=1012)
                 raise WebSocketDisconnect(code=1012)
+            if scenario == "standard" and len(command_receipts) in {4, 6}:
+                held[frame["run_id"]] = raw
+                return
+        if frame.get("type") == "user.choice":
+            await original(session, json.dumps({**frame, "question_id": "previous-question"}))
+            assert await delivery.receipt(frame["run_id"], frame["question_id"]) is None
+            await original(session, raw)
+            await original(session, json.dumps({**frame, "answer": {"kind": "cancel"}}))
+            await original(session, raw)
+            approval.append(frame)
+            return
         await original(session, raw)
+        if frame.get("type") in {"user.steer", "run.cancel"} and (pending := held.pop(frame["run_id"], None)):
+            await original(session, pending)
 
     monkeypatch.setattr(WsSession, "_on_frame", drop_first_receipt)
     listener = socket.socket()
@@ -319,13 +617,22 @@ async def test_real_native_editor_gateway_worker_and_storage(monkeypatch, tmp_pa
     worker = Worker()
 
     async def poll_worker():
+        nonlocal recovered
         await relay.ensure_group(worker.redis, stream)
         while True:
             await worker._poll_once()
+            if interrupted.is_set() and not recovered:
+                await asyncio.gather(*worker._inflight, return_exceptions=True)
+                assert interrupted_run
+                async with db.session() as session:
+                    run = await session.get(Run, interrupted_run)
+                    assert run and run.status == "running"
+                    run.last_heartbeat_at = datetime.now(UTC) - timedelta(seconds=runner.LEASE_SECONDS + 1)
+                await worker._recover_interrupted()
+                recovered = True
 
     poll = asyncio.create_task(poll_worker())
     app = None
-    device = os.environ.get("AI_AGENT_NATIVE_DEVICE", "macos")
     capture = Path(os.environ.get("AI_AGENT_NATIVE_LOG", str(tmp_path / "flutter.log")))
     try:
         await asyncio.wait_for(gateway.listening.wait(), timeout=10)
@@ -334,11 +641,33 @@ async def test_real_native_editor_gateway_worker_and_storage(monkeypatch, tmp_pa
             app = await asyncio.create_subprocess_exec(
                 "flutter", "test", "--no-pub", "-d", device, "--timeout", "2m",
                 "--dart-define=AI_AGENT_NATIVE_E2E=true", f"--dart-define=AI_AGENT_BASE_URL={endpoint}",
+                f"--dart-define=AI_AGENT_NATIVE_SCENARIO={scenario}",
+                *([f"--dart-define=AI_AGENT_RESTART_ROOT={tmp_path}", "--dart-define=AI_AGENT_RESTART_STAGE=terminate"]
+                  if scenario == "restart" else []),
                 "integration_test/ai_agent_full_stack_test.dart", cwd=_REPO_ROOT, stdout=output, stderr=asyncio.subprocess.STDOUT,
             )
-            assert await asyncio.wait_for(app.wait(), timeout=480) == 0, (await asyncio.to_thread(capture.read_text))[-7000:]
-        assert len(command_receipts) == 3
-        first, replayed, midi = command_receipts
+            result = await asyncio.wait_for(app.wait(), timeout=480)
+            log = (await asyncio.to_thread(capture.read_text))[-7000:]
+            if scenario == "restart":
+                assert result != 0 and (tmp_path / "terminated-before-chat-save").exists(), log
+                app = await asyncio.create_subprocess_exec(
+                    "flutter", "test", "--no-pub", "-d", device, "--timeout", "2m",
+                    "--dart-define=AI_AGENT_NATIVE_E2E=true", f"--dart-define=AI_AGENT_BASE_URL={endpoint}",
+                    f"--dart-define=AI_AGENT_RESTART_ROOT={tmp_path}", "--dart-define=AI_AGENT_RESTART_STAGE=reopen",
+                    "integration_test/ai_agent_full_stack_test.dart", cwd=_REPO_ROOT, stdout=output, stderr=asyncio.subprocess.STDOUT,
+                )
+                assert await asyncio.wait_for(app.wait(), timeout=480) == 0, (await asyncio.to_thread(capture.read_text))[-7000:]
+            else:
+                assert result == 0, log
+        if scenario == "uncertain":
+            assert len(command_receipts) == 1 and command_receipts[0]["ok"]
+            async with db.session() as session:
+                stopped = await session.get(Run, command_receipts[0]["run_id"])
+                assert stopped and stopped.status == "failed" and stopped.error and stopped.error["code"] == "unknown_outcome"
+                assert await delivery.receipt(stopped.run_id, command_receipts[0]["batch_id"]) is None
+            return
+        assert len(command_receipts) == (7 if scenario == "standard" else 3)
+        first, replayed, midi = command_receipts[:3]
         assert first["ok"] and replayed["ok"]
         assert (first["batch_id"], first["state_digest"]) == (replayed["batch_id"], replayed["state_digest"])
         assert midi["ok"] and midi["batch_id"] != first["batch_id"]
@@ -349,6 +678,20 @@ async def test_real_native_editor_gateway_worker_and_storage(monkeypatch, tmp_pa
                 Run.project_id == modified.project_id, Run.user_text == "What does tempo mean?",
             ))
             assert answer and answer.terminal_frame and not answer.terminal_frame["receipts"]
+            if scenario == "standard":
+                assert recovered
+                assert len(approval) == 1
+                built = await session.get(Run, approval[0]["run_id"])
+                cancelled = await session.get(Run, command_receipts[5]["run_id"])
+                readonly = await session.get(Run, command_receipts[6]["run_id"])
+                assert built and built.terminal_frame and len(built.terminal_frame["receipts"]) >= 2
+                assert await delivery.receipt(built.run_id, approval[0]["question_id"]) == approval[0]
+                assert cancelled and cancelled.status == "cancelled"
+                assert await delivery.receipt(cancelled.run_id, command_receipts[5]["batch_id"]) is None
+                assert readonly and readonly.terminal_frame and not readonly.terminal_frame["receipts"]
+                assert command_receipts[6]["ok"] is False and command_receipts[6]["rolled_back"]
+                assert await session.scalar(select(Run).where(Run.project_id == readonly.project_id,
+                    Run.user_text == "This write must be blocked.")) is None
     finally:
         if app is not None and app.returncode is None:
             app.terminate()

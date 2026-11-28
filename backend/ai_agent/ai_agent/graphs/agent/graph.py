@@ -123,6 +123,7 @@ async def prepare(state: AgentState) -> dict[str, Any]:
         "previous_calls": "",
         "repeated_calls": 0,
         "productions": 0,
+        "task_plan": None,
         "plan_pending": None,
         "production_approval": None,
         "budget_reason": "",
@@ -187,7 +188,7 @@ async def agent(state: AgentState) -> dict[str, Any]:
         return await limit({**state, "budget_reason": "The run reached its time limit."})
     try:
         async with asyncio.timeout(remaining):
-            response = await _complete(cfg, prompt)
+            response = await _complete(cfg, prompt, stream_reply=not task)
     except TimeoutError:
         return await limit({**state, "budget_reason": "The model did not respond before the time limit."})
     if not isinstance(response, AIMessage):
@@ -208,14 +209,14 @@ async def _steering(ctx: dispatch.JobContext, seen: list[str], *, close: bool = 
             "production_approval": None}
 
 
-async def _complete(cfg: dict[str, Any], prompt: list[BaseMessage]) -> Any:
+async def _complete(cfg: dict[str, Any], prompt: list[BaseMessage], *, stream_reply: bool) -> Any:
     ctx: dispatch.JobContext = cfg["ctx"]
     tools = cfg["kit"].tools
     model = cfg.get("chat_model")
     if model is not None:
         bound = model.bind_tools(tools) if hasattr(model, "bind_tools") else model
         if hasattr(bound, "astream"):
-            return await stream_model(ctx, bound, prompt)
+            return await stream_model(ctx, bound, prompt, stream_reply=stream_reply)
         return await bound.ainvoke(prompt)
     from ...llm.registry import get_registry
     from ...observability.tracing import langfuse_callbacks, langfuse_config_metadata
@@ -235,7 +236,8 @@ async def _complete(cfg: dict[str, Any], prompt: list[BaseMessage]) -> Any:
             trace_metadata = {**langfuse_config_metadata(user_id=ctx.user_id, session_id=thread_id(ctx), tags=["agent"]),
                               "run_id": ctx.run_id}
     runnable = resolved.runnable(tools=tools, callbacks=callbacks or None)
-    return await stream_model(ctx, runnable, registry.prepare_messages(resolved.provider, prompt), metadata=trace_metadata)
+    return await stream_model(ctx, runnable, registry.prepare_messages(resolved.provider, prompt),
+                              metadata=trace_metadata, stream_reply=stream_reply)
 
 
 def route_after_agent(state: AgentState) -> str:
@@ -302,7 +304,7 @@ async def tools(state: AgentState) -> dict[str, Any]:
     for call in calls:
         kind = kit.kind_of(call["name"])
         if call["name"] == PLAN_READ:
-            out.append(_tool_message(call, {"ok": True, "plan": task}))
+            out.append(_tool_message(call, {"ok": True, "plan": task, "available_evidence": _plan_evidence(state)}))
         elif call["name"] == PLAN_UPDATE:
             result = _revise_plan(task, call.get("args") or {}, state)
             if result["ok"]:
@@ -383,6 +385,26 @@ def _failed_rounds(messages: list[BaseMessage]) -> int:
     return failed
 
 
+def _plan_evidence(state: AgentState) -> dict[str, str]:
+    available = {str(item["command_id"]): "verified command receipt" for item in state.get("receipts") or []
+                 if item.get("ok") is True and item.get("command_id")}
+    for message in reversed(state.get("messages") or []):
+        if message.id == f"user:{state.get('active_run_id')}":
+            break
+        if not isinstance(message, ToolMessage) or not isinstance(message.name, str) or not isinstance(message.content, str):
+            continue
+        try:
+            result = json.loads(message.content)
+        except ValueError:
+            continue
+        if not isinstance(result, dict) or result.get("ok") is False or result.get("error") or result.get("truncated"):
+            continue
+        if (result.get("applied") or message.name.startswith("query_")
+                or (message.name in {DECIDE, PROJECT_COMPARE} and result.get("ok") is True)):
+            available[message.tool_call_id] = message.name
+    return available
+
+
 def _revise_plan(current: dict[str, Any] | None, args: dict[str, Any], state: AgentState) -> dict[str, Any]:
     try:
         plan = PlanUpdate.model_validate(args)
@@ -391,10 +413,30 @@ def _revise_plan(current: dict[str, Any] | None, args: dict[str, Any], state: Ag
     revision = int((current or {}).get("revision", 0))
     if plan.expected_revision != revision:
         return {"ok": False, "error": "stale_plan", "revision": revision}
+    evidence = _plan_evidence(state)
+    for step in plan.steps:
+        if step.status == "completed" and (not step.evidence_refs or any(ref not in evidence for ref in step.evidence_refs)):
+            return {"ok": False, "error": "unverified_step", "step_id": step.id, "available_evidence": evidence}
     result = plan.model_dump(exclude={"expected_revision"})
     result.update(revision=revision + 1, verified_receipts=len(state.get("receipts") or []),
                   tool_operations=state.get("tool_operations", 0))
     return {"ok": True, "plan": result}
+
+
+def _plan_outcome(plan: dict[str, Any], text: str, *, has_receipts: bool, stopped: bool) -> tuple[str, str]:
+    if stopped and text in {"Stopped.", CANCELLED}:
+        return "cancelled", text
+    steps = plan.get("steps") or []
+    verified = [step for step in steps if step["status"] == "completed" and step.get("evidence_refs")]
+    covered = {index for step in verified for index in step.get("criteria", [])}
+    missing = [criterion for index, criterion in enumerate(plan["acceptance_criteria"], 1) if index not in covered]
+    if not missing and len(verified) == len(steps):
+        return "completed", text
+    partial = bool(verified or has_receipts)
+    heading = "Partially complete." if partial else "The task is blocked."
+    verified_text = f" Verified {len(verified)} of {len(steps)} plan steps."
+    missing_text = "\nStill to verify\n" + "\n".join(f"• {criterion}" for criterion in missing) if missing else ""
+    return ("partial" if partial else "blocked"), heading + verified_text + missing_text
 
 
 def route_after_tools(state: AgentState) -> str:
@@ -867,6 +909,31 @@ async def recover_agent(ctx: dispatch.JobContext, receipts: list[dict[str, Any]]
     return await invoke_agent(ctx, resume_value=None)
 
 
+async def recover_approval(ctx: dispatch.JobContext) -> dispatch.JobOutcome | None:
+    """Read a saved interrupt without advancing the graph or invoking a model."""
+    from ...llm.checkpointer import checkpointer
+
+    async with checkpointer() as saver:
+        checkpoint = await compile_graph(saver).aget_state({"configurable": {"thread_id": thread_id(ctx)}})
+    state = checkpoint.values or {}
+    if state.get("active_run_id") != ctx.run_id or tuple(checkpoint.next) not in {("ask",), ("confirm",)}:
+        return None
+    paused = interrupt_value({"__interrupt__": list(checkpoint.interrupts)})
+    return _approval_outcome(ctx, state, paused, {}) if paused else None
+
+
+def _approval_outcome(ctx: dispatch.JobContext, state: dict[str, Any], paused: dict[str, Any], usage: dict[str, Any]) -> dispatch.JobOutcome:
+    frame = {"type": "ask.user", "v": 1, "run_id": ctx.run_id,
+             "question_id": paused.get("question_id") or f"confirm:{ctx.run_id}",
+             "kind": paused.get("kind") or "confirm_destructive",
+             "prompt": paused.get("prompt") or "Apply this change?", "options": paused.get("options") or [],
+             "allow_free_text": bool(paused.get("allow_free_text", False))}
+    if paused.get("plan") is not None:
+        frame["plan"] = paused["plan"]
+    return dispatch.JobOutcome(text="", usage=usage, waiting_user=True, phase=state.get("phase") or "confirm",
+                               latency_ms=dict(ctx.meta.get("latency_ms") or {}), details={"question": frame})
+
+
 async def invoke_agent(ctx: dispatch.JobContext, *, resume_value: Any) -> dispatch.JobOutcome:
     supplied = ctx.meta.get("checkpointer")
     if supplied is not None:
@@ -928,23 +995,25 @@ async def _invoke(ctx: dispatch.JobContext, resume_value: Any, saver: Any) -> di
     paused = interrupt_value(result)
     merged = usage.totals.to_json()
     if paused:
-        await ctx.bridge.ask(
-            paused.get("question_id") or f"confirm:{ctx.run_id}",
-            paused.get("kind") or "confirm_destructive",
-            paused.get("prompt") or "Apply this change?",
-            paused.get("options") or [],
-            allow_free_text=bool(paused.get("allow_free_text", False)),
-            plan=paused.get("plan"),
-        )
-        return dispatch.JobOutcome(text="", usage=merged, waiting_user=True, phase=result.get("phase") or "confirm",
-                                   latency_ms=dict(ctx.meta.get("latency_ms") or {}))
+        waiting = _approval_outcome(ctx, result, paused, merged)
+        if not ctx.meta.get("defer_approval"):
+            frame = waiting.details["question"]
+            await ctx.bridge.ask(frame["question_id"], frame["kind"], frame["prompt"], frame["options"],
+                                 allow_free_text=frame["allow_free_text"], plan=frame.get("plan"))
+        return waiting
     text = (result.get("result_text") or _last_answer(result.get("messages") or []) or NO_ANSWER).strip()
+    final_plan = result.get("task_plan")
+    if final_plan:
+        outcome, text = _plan_outcome(final_plan, text, has_receipts=bool(result.get("receipts")), stopped=bool(result.get("stop")))
+        final_plan = {**final_plan, "revision": final_plan["revision"] + 1, "outcome": outcome}
+        await ctx.bridge.status("running", mode=ctx.mode, phase="task_plan", message=final_plan["objective"], task_plan=final_plan)
     already = str(ctx.meta.get("streamed_reply") or "").strip()
     if not already.endswith(text):
         await stream_text(ctx.bridge, ctx.payload.get("message_id") or ctx.run_id, text)
     return dispatch.JobOutcome(
         text=text, receipts=list(result.get("receipts") or []), summary=text.split("\n", 1)[0][:200],
         usage=merged, phase=result.get("phase") or "agent", latency_ms=dict(ctx.meta.get("latency_ms") or {}),
+        details={"task_plan": final_plan} if final_plan else {},
     )
 
 
@@ -1015,7 +1084,7 @@ async def charge_goal_run(ctx: dispatch.JobContext) -> float | None:
 
 async def _ainvoke(app: Any, graph_input: Any, config: dict[str, Any]) -> dict[str, Any]:
     try:
-        result = await app.ainvoke(graph_input, config)
+        result = await app.ainvoke(graph_input, config, durability="sync")
     except Exception as exc:
         if exc.__class__.__name__ != "GraphInterrupt":
             raise

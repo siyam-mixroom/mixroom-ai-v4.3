@@ -16,7 +16,7 @@ from ..config import get_settings
 from ..contracts import get_contracts
 from ..graphs import dispatch
 from ..graphs.agent import register_agent
-from ..graphs.agent.graph import recover_agent
+from ..graphs.agent.graph import recover_agent, recover_approval
 from ..observability.logging import bind, get_logger, unbind
 from ..quota.service import QuotaService
 from ..storage import db as database
@@ -82,7 +82,7 @@ async def _execute_job(redis: Redis, job: dict[str, Any], lease: str, *,
             if run is None:
                 log.warning("worker.run_missing")
                 return
-            if run.status in ("cancelled", "done", "failed"):
+            if run.status in ("cancelled", "done", "failed", "abandoned"):
                 return
             crashed = run.status == "running"
             if not crashed and (run.status != ("waiting_user" if kind == "resume" else "queued")):
@@ -90,9 +90,17 @@ async def _execute_job(redis: Redis, job: dict[str, Any], lease: str, *,
             owner = await s.get(Session, run.session_id) if run.session_id else None
             if not crashed and (owner is None or owner.user_id != run.user_id or owner.project_id != run.project_id):
                 raise RuntimeError("Run has no matching session metadata.")
+            if run.session_id:
+                session_id = run.session_id
+                await relay.set_run_session(redis, run_id, session_id)
             user = await s.get(User, run.user_id)
             mode, user_id, project_id, budget = run.mode, run.user_id, run.project_id, run.budget_usd
             recovery_receipts = None
+            can_recover_approval = (crashed and mode == "agent" and owner is not None
+                                    and owner.user_id == user_id and owner.project_id == project_id
+                                    and run.request_payload is not None)
+            if can_recover_approval and run.request_payload is not None:
+                payload = run.request_payload
             if (crashed and mode == "agent" and owner is not None and owner.user_id == user_id and owner.project_id == project_id
                     and run.request_payload and run.pending_question_id is None and run.started_at is not None):
                 recovery_receipts = await delivery.verified_edits(run_id)
@@ -129,6 +137,7 @@ async def _execute_job(redis: Redis, job: dict[str, Any], lease: str, *,
                 run.pending_question_id = None
             run.status, run.started_at = "running", run.started_at or datetime.now(UTC)
             run.last_heartbeat_at = datetime.now(UTC)
+            run.worker_lease = lease
             cm = await s.get(CapabilityManifest, owner.manifest_hash) if owner else None
             manifest = cm.manifest if cm else {"commands": [], "queries": []}
             locale = owner.locale if owner else "en"
@@ -140,17 +149,18 @@ async def _execute_job(redis: Redis, job: dict[str, Any], lease: str, *,
         seq = {"n": seq_start}
 
         async def on_step(step_kind: str, step_payload: dict, result: dict | None, ok: bool, duration_ms: int) -> None:
-            seq["n"] += 1
             async with database.session() as s2:
+                current = await s2.get(Run, run_id, with_for_update=True)
+                if current is None or current.status != "running" or current.worker_lease != lease:
+                    return
+                seq["n"] += 1
                 s2.add(RunStep(run_id=run_id, seq=seq["n"], kind=step_kind, payload=step_payload, result=result, ok=ok, duration_ms=duration_ms))
-                r2 = await s2.get(Run, run_id)
-                if r2:
-                    r2.last_heartbeat_at = datetime.now(UTC)
+                current.last_heartbeat_at = datetime.now(UTC)
 
         async def on_plan(plan: dict[str, Any]) -> bool:
             async with database.session() as db:
                 current = await db.get(Run, run_id, with_for_update=True)
-                if current is None or current.status != "running" or not await _owns_lease(bridge):
+                if current is None or current.status != "running" or current.worker_lease != lease or not await _owns_lease(bridge):
                     return False
                 if int((current.task_plan or {}).get("revision", 0)) >= int(plan["revision"]):
                     return False
@@ -160,7 +170,7 @@ async def _execute_job(redis: Redis, job: dict[str, Any], lease: str, *,
         async def read_steering(seen: list[str], close_if_empty: bool) -> list[dict[str, str]]:
             async with database.session() as db:
                 current = await db.get(Run, run_id, with_for_update=close_if_empty)
-                if current is None or current.status != "running":
+                if current is None or current.status != "running" or current.worker_lease != lease:
                     return []
                 steering = current.steering or {}
                 unread = [entry for entry in steering.get("entries", []) if entry["id"] not in seen]
@@ -182,19 +192,23 @@ async def _execute_job(redis: Redis, job: dict[str, Any], lease: str, *,
         ctx = dispatch.JobContext(
             run_id=run_id, session_id=session_id, user_id=user_id, project_id=project_id, mode=mode,
             locale=locale, tier=tier, manifest=manifest, payload=payload,
-            bridge=bridge, budget_usd=budget, meta={"prior_usage": prior_usage},
+            bridge=bridge, budget_usd=budget, meta={"prior_usage": prior_usage, "defer_approval": True},
         )
         started = time.monotonic()
         async with bridge:
             try:
-                if crashed and not recovery_receipts:
-                    raise BridgeError("unknown_outcome", "The assistant was interrupted. Check the project for any edits already applied.")
                 remaining = settings.agent_production_timeout_seconds - prior_usage["active_ms"] / 1000
                 if remaining <= 0:
                     raise BridgeError("budget_exceeded", "The assistant reached its time limit.")
                 async with asyncio.timeout(remaining):
-                    if recovery_receipts:
-                        outcome = await recover_agent(ctx, recovery_receipts)
+                    if crashed:
+                        paused = await recover_approval(ctx) if can_recover_approval else None
+                        if paused is not None:
+                            outcome = paused
+                        elif recovery_receipts:
+                            outcome = await recover_agent(ctx, recovery_receipts)
+                        else:
+                            raise BridgeError("unknown_outcome", "The assistant was interrupted. Check the project for any edits already applied.")
                     else:
                         handler = dispatch.handler_for(mode, resume=(kind == "resume"))
                         outcome = await handler(ctx)
@@ -207,7 +221,12 @@ async def _execute_job(redis: Redis, job: dict[str, Any], lease: str, *,
                 await _fail(quota, run_id, user_id, mode, bridge, "internal", "The assistant stopped. Check the project for any edits already applied.")
                 await relay.release_turn(redis, user_id, scope, run_id)
                 return
-            await _complete(quota, run_id, user_id, mode, bridge, outcome, payload, int((time.monotonic() - started) * 1000), queue_ms)
+            try:
+                await _complete(quota, run_id, user_id, mode, bridge, outcome, payload, int((time.monotonic() - started) * 1000), queue_ms)
+            except BridgeError as exc:
+                await _fail(quota, run_id, user_id, mode, bridge, exc.code, exc.message)
+                await relay.release_turn(redis, user_id, scope, run_id)
+                return
             if outcome.waiting_user:
                 await relay.take_turn(redis, user_id, scope, run_id, holder=run_id, ttl_seconds=relay.OUTBOX_TTL_SECONDS)
             else:
@@ -228,9 +247,12 @@ def _queue_ms(job: dict[str, Any]) -> int | None:
 
 async def _complete(quota: QuotaService, run_id: str, user_id: str, mode: str, bridge: DawBridge, outcome: dispatch.JobOutcome,
                     payload: dict, duration_ms: int, queue_ms: int | None) -> None:
+    question = outcome.details.get("question") if outcome.waiting_user else None
+    question_ttl = 0.0
+    frame = None
     async with database.session() as s:
         run = await s.get(Run, run_id, with_for_update=True)
-        if run is None or run.status != "running" or not await _owns_lease(bridge):
+        if run is None or run.status != "running" or run.worker_lease != bridge.lease or not await _owns_lease(bridge):
             return
         if outcome.phase:
             run.current_node = outcome.phase
@@ -241,17 +263,32 @@ async def _complete(quota: QuotaService, run_id: str, user_id: str, mode: str, b
         run.cost_usd += float(u.get("cost_usd", 0.0))
         run.active_ms += duration_ms
         if outcome.waiting_user:
-            run.status = "waiting_user"
-            return
-        run.status, run.finished_at, run.summary = "done", datetime.now(UTC), outcome.summary
-        await quota.finalize(s, user_id, mode, run_id, tokens=run.input_tokens + run.output_tokens, cost_usd=run.cost_usd)
-        limits = (await quota.status(s, user_id)).compact()
-        frame = {"type": "assistant.done", "v": 1, "run_id": run_id, "message_id": run.message_id or run_id,
-                 "conversation_id": run.conversation_id, "text": outcome.text, "receipts": outcome.receipts, "usage": {
-                     "input_tokens": run.input_tokens, "output_tokens": run.output_tokens,
-                     "cached_tokens": run.cached_tokens, "cost_usd": run.cost_usd,
-                 }, "limits": limits}
-        run.terminal_frame = frame
+            if question is None:
+                run.status = "waiting_user"
+                return
+            operation = await delivery.pause_for_approval(s, run, question, bridge.lease or "", relay.OUTBOX_TTL_SECONDS)
+            if operation is None:
+                raise BridgeError("unknown_outcome", "The waiting approval could not be reconciled. Check the project before retrying.")
+            if operation.receipt is None:
+                question_ttl = delivery.remaining(operation)
+        else:
+            run.status, run.finished_at, run.summary = "done", datetime.now(UTC), outcome.summary
+            if finished_plan := outcome.details.get("task_plan"):
+                run.task_plan = finished_plan
+            await quota.finalize(s, user_id, mode, run_id, tokens=run.input_tokens + run.output_tokens, cost_usd=run.cost_usd)
+            limits = (await quota.status(s, user_id)).compact()
+            frame = {"type": "assistant.done", "v": 1, "run_id": run_id, "message_id": run.message_id or run_id,
+                     "conversation_id": run.conversation_id, "text": outcome.text, "receipts": outcome.receipts, "usage": {
+                         "input_tokens": run.input_tokens, "output_tokens": run.output_tokens,
+                         "cached_tokens": run.cached_tokens, "cost_usd": run.cost_usd,
+                     }, "limits": limits}
+            run.terminal_frame = frame
+    if question is not None:
+        if question_ttl > 0:
+            await relay.publish_to_client(bridge.redis, bridge.session_id, question, run_id=run_id, track=True, delivery_seconds=question_ttl)
+        return
+    if frame is None:
+        return
     await relay.publish_to_client(bridge.redis, bridge.session_id, frame, run_id=run_id, lease=bridge.lease)
     await bridge.status("done", mode=mode, progress=1.0, message="done", cost_usd=float(outcome.usage.get("cost_usd", 0.0)))
     log.info("worker.done", duration_ms=duration_ms, queue_ms=queue_ms, cost_usd=outcome.usage.get("cost_usd", 0.0), latency=outcome.latency_ms)
@@ -266,7 +303,7 @@ async def _fail(quota: QuotaService, run_id: str, user_id: str, mode: str, bridg
     frame = {"type": "error", "v": 1, "run_id": run_id, "error": {"code": code, "message": message, "retryable": retryable}}
     async with database.session() as s:
         run = await s.get(Run, run_id, with_for_update=True)
-        if run is None or run.status != "running" or not await _owns_lease(bridge):
+        if run is None or run.status != "running" or run.worker_lease != bridge.lease or not await _owns_lease(bridge):
             return
         run.status, run.finished_at, run.error, run.terminal_frame = "failed", datetime.now(UTC), frame["error"], frame
         await quota.release(s, user_id, mode, run_id)

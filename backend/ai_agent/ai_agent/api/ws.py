@@ -186,8 +186,7 @@ class WsSession:
             await self.send(terminal)
             return
         for frame in await relay.pending_outbox(self.rt.redis, run_id):
-            if await relay.deliverable(self.rt.redis, run_id, frame):
-                await self.send(frame)
+            await self._send_event(run_id, frame)
 
     async def _receive(self) -> None:
         while True:
@@ -241,12 +240,21 @@ class WsSession:
         allowed, remaining = await relay.delivery_window(self.rt.redis, run_id, frame)
         if not allowed or self.active_run != run_id:
             return
-        delivery = {**frame, "project_id": self.project_id}
+        if frame["type"] in {"command.exec_batch", "ask.user"}:
+            allowed, durable_ms = await delivery.window(run_id, self.session_id, frame)
+            if not allowed:
+                return
+            if durable_ms is not None:
+                remaining = min(remaining, durable_ms) if remaining is not None else durable_ms
+        if not self.replay:
+            await self.send(frame)
+            return
+        outbound = {**frame, "project_id": self.project_id}
         if cursor is not None:
-            delivery["cursor"] = cursor
+            outbound["cursor"] = cursor
         if remaining is not None and frame["type"] == "command.exec_batch":
-            delivery["delivery_ttl_ms"] = remaining
-        await self.send(delivery)
+            outbound["delivery_ttl_ms"] = remaining
+        await self.send(outbound)
 
     async def _forward_outbound(self) -> None:
         async with self.rt.redis.pubsub() as pubsub:
@@ -273,7 +281,9 @@ class WsSession:
                     continue
                 if self.replay and relay.replayable(frame):
                     continue
-                if not relay.replayable(frame) or await relay.deliverable(self.rt.redis, run_id, frame):
+                if relay.replayable(frame):
+                    await self._send_event(run_id, frame)
+                else:
                     await self.send(frame)
 
     def rt_settings(self):
@@ -318,8 +328,11 @@ class WsSession:
                 if durable is False:
                     return
                 if durable and stream and operation is not None and operation.receipt is not None:
-                    await relay.publish_reply(self.rt.redis, operation.receipt, session_id=self.session_id, expected_run_id=run_id)
-                    await relay.enqueue_approval(self.rt.redis, stream, run_id, self.session_id, operation.operation_id, operation.receipt["answer"])
+                    try:
+                        await relay.publish_reply(self.rt.redis, operation.receipt, session_id=self.session_id, expected_run_id=run_id)
+                        await relay.enqueue_approval(self.rt.redis, stream, run_id, self.session_id, operation.operation_id, operation.receipt["answer"])
+                    except relay.QueueFull:
+                        log.info("ws.approval_waiting_for_queue", run_id=run_id)
                     await relay.acknowledge(self.rt.redis, run_id, "question_id", operation.operation_id)
                     return
             try:
@@ -384,6 +397,9 @@ class WsSession:
             await relay.set_cancel(self.rt.redis, run_id)
             frame = {"type": "run.status", "v": 1, "run_id": run_id, "mode": run.mode, "state": "cancelled",
                      "progress": 1.0, "message": "Stopped. Check the project for any changes already applied."}
+            if run.task_plan:
+                run.task_plan = {**run.task_plan, "revision": run.task_plan["revision"] + 1, "outcome": "cancelled"}
+                frame["task_plan"] = run.task_plan
             run.status, run.finished_at, run.terminal_frame = "cancelled", datetime.now(UTC), frame
             await self.rt.quota.release(s, run.user_id, run.mode, run.run_id)
         await relay.release_turn(self.rt.redis, run.user_id, relay.conversation_scope(run.project_id, run.conversation_id), run_id)

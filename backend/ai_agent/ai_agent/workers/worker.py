@@ -148,15 +148,22 @@ class Worker:
                 await relay.enqueue_turn(self.redis, self.settings.job_streams[run.mode], run.run_id, run.session_id, run.request_payload)
 
     async def _recover_approvals(self) -> None:
+        now = datetime.now(UTC)
         async with database.session() as db:
             waiting = (await db.execute(select(Run, RunOperation).join(
                 RunOperation, (RunOperation.run_id == Run.run_id) & (RunOperation.operation_id == Run.pending_question_id),
-            ).where(Run.status == "waiting_user", RunOperation.receipt.is_not(None))
+            ).where(Run.status == "waiting_user", RunOperation.expires_at > now)
                 .order_by(RunOperation.expires_at).limit(100))).all()
         for run, operation in waiting:
-            if run.session_id and run.mode in self.settings.job_streams and operation.receipt is not None and delivery.remaining(operation) > 0:
+            remaining = delivery.remaining(operation)
+            if not run.session_id or run.mode not in self.settings.job_streams or remaining <= 0:
+                continue
+            if operation.receipt is not None:
                 await relay.enqueue_approval(self.redis, self.settings.job_streams[run.mode], run.run_id,
                                              run.session_id, operation.operation_id, operation.receipt["answer"])
+            else:
+                await relay.publish_to_client(self.redis, run.session_id, operation.frame, run_id=run.run_id,
+                                              track=True, delivery_seconds=remaining)
 
     async def _recover_interrupted(self) -> None:
         """Resolve runs whose queue delivery disappeared along with Redis state."""

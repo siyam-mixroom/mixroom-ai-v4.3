@@ -213,6 +213,8 @@ async def test_postgres_approval_replays_and_recovers_its_lost_job(runtime):
               "answer": {"kind": "option", "option_id": "confirm"}}
     await gateway._on_frame(json.dumps(choice))
     assert await delivery.receipt(run_id, "current") is None
+    await resumed._on_frame(json.dumps({**choice, "answer": {"kind": "option", "option_id": "previous-choice"}}))
+    assert await delivery.receipt(run_id, "current") is None
     await resumed._on_frame(json.dumps(choice))
     await resumed._on_frame(json.dumps({**choice, "answer": {"kind": "cancel"}}))
     assert await delivery.receipt(run_id, "current") == choice
@@ -247,6 +249,33 @@ async def test_durable_receipt_checks_command_identity_and_keeps_first_result(ru
     await gateway._on_frame(json.dumps(reply))
     await gateway._on_frame(json.dumps({**reply, "state_digest": "conflict"}))
     assert await delivery.receipt(run_id, "edit") == reply
+
+
+async def test_fenced_and_expired_batches_are_not_delivered_or_accepted(runtime):
+    gateway, socket = await connect(runtime)
+    await gateway._on_frame(json.dumps(message()))
+    run_id = socket.frames[-1]["run_id"]
+    async with db.session() as session:
+        run = await session.get(Run, run_id)
+        run.status, run.worker_lease = "running", "original-worker"
+    command = {"type": "command.exec_batch", "run_id": run_id, "batch_id": "expired", "commands": [{"command_id": "tempo"}]}
+    assert await delivery.issue(run_id, command, -1, "original-worker")
+    assert await delivery.issue(run_id, {**command, "batch_id": "stale"}, 30, "original-worker")
+    frame_count = len(socket.frames)
+    for batch_id in ("expired", "stale"):
+        if batch_id == "stale":
+            async with db.session() as session:
+                run = await session.get(Run, run_id)
+                run.worker_lease = "replacement-worker"
+        await relay.publish_to_client(runtime.redis, gateway.session_id, {**command, "batch_id": batch_id},
+                                      run_id=run_id, track=True, delivery_seconds=30)
+        await gateway._send_event(run_id, {**command, "batch_id": batch_id})
+        reply = {"type": "command.result", "v": 1, "run_id": run_id, "project_id": "project-a",
+                 "batch_id": batch_id, "ok": True, "state_digest": "late",
+                 "receipts": [{"command_id": "tempo", "ok": True}]}
+        await gateway._on_frame(json.dumps(reply))
+        assert await delivery.receipt(run_id, batch_id) is None
+    assert len(socket.frames) == frame_count
 
 
 async def test_retention_preserves_active_run_journals(runtime):

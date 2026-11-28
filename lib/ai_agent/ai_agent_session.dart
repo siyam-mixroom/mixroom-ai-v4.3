@@ -96,6 +96,7 @@ class AiAgentSession {
   Completer<String>? _turn;
   Completer<Map<String, dynamic>>? _ready;
   String? _runId;
+  String? _runState;
   String _cursor = '0-0';
   String? _scope;
   Map<String, dynamic>? _request;
@@ -227,6 +228,7 @@ class AiAgentSession {
     _turn = done;
     _scope = scopeFor(conversationId);
     _runId = null;
+    _runState = null;
     _cursor = '0-0';
     _cancelled = false;
     _request = null;
@@ -284,7 +286,9 @@ class AiAgentSession {
 
   bool get hasActiveTurn => _turn != null && !_turn!.isCompleted;
 
-  bool get canSteerActiveRun =>
+  bool get canSteerActiveRun => _runState == 'running' && _canSendSteering;
+
+  bool get _canSendSteering =>
       hasActiveTurn &&
       _runId != null &&
       !_finishing &&
@@ -304,13 +308,13 @@ class AiAgentSession {
       _pendingSteering.remove(id);
       return false;
     }
-    if (_turn != turn || !canSteerActiveRun) return false;
+    if (_turn != turn || !_canSendSteering) return false;
     _sendPendingSteering();
     return true;
   }
 
   void _sendPendingSteering() {
-    if (!canSteerActiveRun || !_authenticated) return;
+    if (!_canSendSteering || !_authenticated) return;
     for (final entry in _pendingSteering.entries) {
       _write({
         'type': AiAgentFrameType.userSteer.wireName,
@@ -453,6 +457,7 @@ class AiAgentSession {
             ),
           );
         } else {
+          _runState = restored['state'] as String?;
           onStatus?.call(restored);
           if (_cancelled) _sendCancellation();
           _sendPendingSteering();
@@ -633,6 +638,7 @@ class AiAgentSession {
           messageId: frame['message_id'] as String?,
         );
       case AiAgentFrameType.runStatus:
+        _runState = frame['state'] as String?;
         onStatus?.call(frame);
         if (frame['state'] == 'cancelled' || frame['state'] == 'abandoned') {
           await _finishTurn(
@@ -655,6 +661,7 @@ class AiAgentSession {
           }
         }
       case AiAgentFrameType.askUser:
+        _runState = 'waiting_user';
         await _respond(frame, 'question_id', () async {
           final reply = _cancelled
               ? const AiAgentUserReply.cancelled()
@@ -671,6 +678,7 @@ class AiAgentSession {
           };
         });
       case AiAgentFrameType.queryExec:
+        _runState = 'running';
         await _respond(
           frame,
           'query_id',
@@ -680,6 +688,7 @@ class AiAgentSession {
           ),
         );
       case AiAgentFrameType.commandExecBatch:
+        _runState = 'running';
         await _respond(
           frame,
           'batch_id',

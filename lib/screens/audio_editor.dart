@@ -4250,10 +4250,17 @@ class AudioEditorScreen extends StatefulWidget {
 /// chat and transport controls without depending on platform accessibility
 /// semantics. Normal app construction never supplies this controller.
 class AudioEditorEvaluationController {
-  AudioEditorEvaluationController({this.libraryRootScanner, this.aiV3Planner});
+  AudioEditorEvaluationController({
+    this.libraryRootScanner,
+    this.aiV3Planner,
+    this.beforePresentAiCompletion,
+    this.beforeApplyAiBatch,
+  });
 
   final Future<AiLibraryRootScanResult> Function(String)? libraryRootScanner;
   final AiV3Planner? aiV3Planner;
+  final void Function(String text)? beforePresentAiCompletion;
+  final void Function(Map<String, dynamic> frame)? beforeApplyAiBatch;
   Future<Map<String, dynamic>> Function()? _libraryContext;
   Future<bool> Function(String)? _addSampleFolder;
   void Function(String)? _removeSampleFolder;
@@ -4277,6 +4284,9 @@ class AudioEditorEvaluationController {
   }
 
   Future<void> Function(String prompt)? _submit;
+  Future<void> Function(String prompt)? _sendChatInput;
+  VoidCallback? _stopChat;
+  VoidCallback? _freezeSourceWrites;
   Future<void> Function()? _undo;
   Future<void> Function()? _redo;
   Future<void> Function(Map<String, dynamic> handoff)? _executeV3Handoff;
@@ -4319,6 +4329,14 @@ class AudioEditorEvaluationController {
     if (callback == null) throw StateError('audio_editor_eval_not_attached');
     await callback(prompt);
   }
+  Future<void> sendChatInput(String prompt) async {
+    final callback = _sendChatInput;
+    if (callback == null) throw StateError('audio_editor_eval_not_attached');
+    await callback(prompt);
+  }
+
+  void stopChat() => _stopChat?.call();
+  void freezeSourceWrites() => _freezeSourceWrites?.call();
 
   Future<void> undo() async {
     final callback = _undo;
@@ -4379,6 +4397,9 @@ class AudioEditorEvaluationController {
     required Future<bool> Function(String) addSampleFolder,
     required void Function(String) removeSampleFolder,
     required Future<void> Function(String prompt) submit,
+    required Future<void> Function(String prompt) sendChatInput,
+    required VoidCallback stopChat,
+    required VoidCallback freezeSourceWrites,
     required Future<void> Function() undo,
     required Future<void> Function() redo,
     required Future<void> Function(Map<String, dynamic>) executeV3Handoff,
@@ -4399,6 +4420,9 @@ class AudioEditorEvaluationController {
     _addSampleFolder = addSampleFolder;
     _removeSampleFolder = removeSampleFolder;
     _submit = submit;
+    _sendChatInput = sendChatInput;
+    _stopChat = stopChat;
+    _freezeSourceWrites = freezeSourceWrites;
     _undo = undo;
     _redo = redo;
     _executeV3Handoff = executeV3Handoff;
@@ -4419,6 +4443,9 @@ class AudioEditorEvaluationController {
     _addSampleFolder = null;
     _removeSampleFolder = null;
     _submit = null;
+    _sendChatInput = null;
+    _stopChat = null;
+    _freezeSourceWrites = null;
     _undo = null;
     _redo = null;
     _executeV3Handoff = null;
@@ -12590,6 +12617,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       removeSampleFolder: _removeSampleBrowserRoot,
       performanceAction: _runPerformanceTestAction,
       submit: _submitChatPrompt,
+      sendChatInput: (text) async {
+        _chatTextController.text = text;
+        await _submitBottomChatPrompt();
+      },
+      stopChat: _stopActiveChatFlow,
+      freezeSourceWrites: _projectAccessPolicy.freezeSourceWrites,
       undo: _performEditorUndo,
       redo: _performEditorRedo,
       executeV3Handoff: _presentAiV3Handoff,
@@ -77532,6 +77565,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         !_isProjectLoading &&
         !_isLoadingNextScreen,
     'tempo_bpm': _tempo,
+    'waiting_for_ai_choice': _aiAgentChoice != null && !_aiAgentChoice!.isCompleted,
     'rows': <Map<String, dynamic>>[
       for (var index = 0; index < _rows.length; index++)
         <String, dynamic>{
@@ -85920,6 +85954,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   ) async {
     if (!mounted || aiAgentConversationId(_assistantConversationSessionId) != conversationId) return;
     final text = _aiAgentCompletionText(completion);
+    widget.evaluationController?.beforePresentAiCompletion?.call(text);
     if (text.isEmpty) {
       await session.acknowledgeCompletion(conversationId, completion);
       return;
@@ -86481,6 +86516,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   Future<Map<String, dynamic>> _executeAiAgentBatch(
     Map<String, dynamic> frame,
   ) async {
+    widget.evaluationController?.beforeApplyAiBatch?.call(frame);
     final commands = (frame['commands'] as List? ?? const <Object>[])
         .whereType<Map>()
         .map((command) => Map<String, dynamic>.from(command))
@@ -88665,7 +88701,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         _aiAgentTurnRunning &&
         (_aiAgentChoice == null || _aiAgentChoice!.isCompleted)) {
       _chatTextController.clear();
-      if (_aiAgentTaskPlan != null && (await _aiAgentSession?.steer(text) ?? false)) {
+      if (await _aiAgentSession?.steer(text) ?? false) {
         _insertUserChatText(text);
         return;
       }

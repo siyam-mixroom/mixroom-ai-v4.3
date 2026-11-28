@@ -19,20 +19,52 @@ void main() {
       const bool.fromEnvironment('AI_AGENT_NATIVE_E2E') &&
       endpoint?.scheme == 'ws' &&
       endpoint?.host == '127.0.0.1';
+  const restartStage = String.fromEnvironment('AI_AGENT_RESTART_STAGE');
+  const restartRoot = String.fromEnvironment('AI_AGENT_RESTART_ROOT');
+  const scenario = String.fromEnvironment('AI_AGENT_NATIVE_SCENARIO');
 
   testWidgets('native editor uses the real assistant gateway and worker', (
     tester,
   ) async {
-    final root = await Directory.systemTemp.createTemp('mixroom-full-stack-');
+    final root = restartStage.isEmpty
+        ? await Directory.systemTemp.createTemp('mixroom-full-stack-')
+        : Directory(restartRoot);
     ProjectManager.setRootDirectoryForTesting(root);
-    final fixture = await createDevelopmentEvalFixture('empty_one_row');
-    final editor = AudioEditorEvaluationController();
+    final location = File('${root.path}/fixture-path');
+    final directory = restartStage == 'reopen'
+        ? Directory(await location.readAsString())
+        : (await createDevelopmentEvalFixture('empty_one_row')).directory;
+    if (restartStage == 'terminate')
+      await location.writeAsString(directory.path);
+    final projectFile = File('${directory.path}/project.json');
+    late final AudioEditorEvaluationController editor;
+    editor = AudioEditorEvaluationController(
+      beforeApplyAiBatch: (frame) {
+        final commands = (frame['commands'] as List).whereType<Map>();
+        if (commands.any((command) => (command['args'] as Map)['bpm'] == 103)) {
+          editor.freezeSourceWrites();
+        }
+      },
+      beforePresentAiCompletion: (text) {
+        if (restartStage != 'terminate' ||
+            text != 'Recovered restart marker.') {
+          return;
+        }
+        expect(
+          _chatMessages(projectFile).where((item) => item['text'] == text),
+          isEmpty,
+        );
+        File('${root.path}/terminated-before-chat-save')
+            .writeAsStringSync('inbox written', flush: true);
+        exit(86);
+      },
+    );
     try {
       await tester.pumpWidget(
         buildIntegrationTestApp(
           home: AudioEditorScreen(
             mode: 'edit',
-            projectDir: fixture.directory,
+            projectDir: directory,
             isProEntitled: true,
             evaluationController: editor,
           ),
@@ -42,12 +74,30 @@ void main() {
         final deadline = DateTime.now().add(const Duration(minutes: 2));
         while (!editor.isAttached ||
             editor.snapshot()['project_ready'] != true) {
-          if (DateTime.now().isAfter(deadline))
+          if (DateTime.now().isAfter(deadline)) {
             fail('The editor did not start.');
+          }
           await Future<void>.delayed(const Duration(milliseconds: 100));
         }
       });
       final start = editor.snapshot();
+      if (restartStage == 'reopen') {
+        expect(start['tempo_bpm'], 115.0);
+        expect(start['clips'], hasLength(1));
+        await tester.runAsync(
+          () => _waitFor(
+            () =>
+                _chatMessages(projectFile)
+                    .where(
+                      (message) =>
+                          message['text'] == 'Recovered restart marker.',
+                    )
+                    .length ==
+                1,
+          ),
+        );
+        return;
+      }
       final undoDepth = start['undo_depth'] as int;
       await tester.runAsync(
         () => editor
@@ -74,13 +124,26 @@ void main() {
         await action.timeout(const Duration(seconds: 45));
       });
       expect(editor.snapshot()['tempo_bpm'], 115.0);
+      if (scenario == 'uncertain') {
+        expect(editor.snapshot()['undo_depth'], undoDepth + 1);
+        expect(editor.snapshot()['clips'], isEmpty);
+        await tester.runAsync(
+          () => _waitFor(
+            () => _chatMessages(projectFile).any(
+              (message) => message['text'].toString().contains(
+                'assistant was interrupted',
+              ),
+            ),
+          ),
+        );
+        return;
+      }
       expect(editor.snapshot()['undo_depth'], undoDepth + 2);
       final midi = (editor.snapshot()['clips'] as List).cast<Map>().single;
       expect(midi['kind'], 'midi');
       final notes = (midi['midi_notes'] as List).cast<Map>();
       expect(notes.map((note) => note['pitch']), [60, 64]);
       expect(notes.map((note) => note['velocity']), [0.75, 0.7]);
-      final projectFile = File('${fixture.directory.path}/project.json');
       await tester.runAsync(() async {
         final saveDeadline = DateTime.now().add(const Duration(seconds: 10));
         while (DateTime.now().isBefore(saveDeadline)) {
@@ -97,21 +160,75 @@ void main() {
               messages.any(
                 (message) =>
                     message['text'] == 'Tempo is the speed of the beat.',
-              ))
+              )) {
             return;
+          }
           await Future<void>.delayed(const Duration(milliseconds: 100));
         }
         fail('The completed assistant replies did not reach the project file.');
       });
+      if (restartStage == 'terminate') {
+        await tester.runAsync(
+          () => editor.submit('Confirm the restart marker.'),
+        );
+        fail('The native process should have terminated before chat autosave.');
+      }
       await editor.undo();
       expect(editor.snapshot()['clips'], isEmpty);
       expect(editor.snapshot()['tempo_bpm'], 115.0);
       await editor.undo();
       expect(editor.snapshot()['tempo_bpm'], start['tempo_bpm']);
+
+      await tester.runAsync(() async {
+        final production = editor.submit('Build the acceptance loop.');
+        await _waitFor(
+          () => editor.snapshot()['waiting_for_ai_choice'] == true,
+        );
+        expect(editor.snapshot()['tempo_bpm'], start['tempo_bpm']);
+        await editor.submit('Build it');
+        await _waitFor(() => editor.snapshot()['tempo_bpm'] == 86.0);
+        await editor.sendChatInput('Use 94 BPM for this build instead.');
+        await production.timeout(const Duration(seconds: 45));
+        expect(editor.snapshot()['tempo_bpm'], 94.0);
+        expect(editor.snapshot()['clips'], isEmpty);
+      });
+
+      await tester.runAsync(() async {
+        final edit = editor.submit('Set the tempo to 99 BPM.');
+        await _waitFor(() => editor.snapshot()['tempo_bpm'] == 99.0);
+        editor.stopChat();
+        await edit.timeout(const Duration(seconds: 15));
+        expect(editor.snapshot()['tempo_bpm'], 99.0);
+        expect(editor.snapshot()['clips'], isEmpty);
+      });
+      await tester.runAsync(() async {
+        final undo = editor.snapshot()['undo_depth'];
+        await editor
+            .submit('Set the tempo to 103 BPM.')
+            .timeout(const Duration(seconds: 15));
+        await editor.submit('This write must be blocked.');
+        expect(editor.snapshot()['tempo_bpm'], 99.0);
+        expect(editor.snapshot()['undo_depth'], undo);
+      });
     } finally {
       await tester.pumpWidget(const SizedBox.shrink());
       ProjectManager.setRootDirectoryForTesting(null);
-      await root.delete(recursive: true);
+      if (restartStage.isEmpty) await root.delete(recursive: true);
     }
   }, skip: !enabled);
+}
+
+List<Map> _chatMessages(File file) {
+  final project = jsonDecode(file.readAsStringSync()) as Map;
+  final chat = project['assistantChat'] as Map?;
+  return (chat?['messages'] as List? ?? []).whereType<Map>().toList();
+}
+
+Future<void> _waitFor(bool Function() check) async {
+  final deadline = DateTime.now().add(const Duration(seconds: 20));
+  while (!check()) {
+    if (DateTime.now().isAfter(deadline))
+      fail('Expected editor state did not arrive.');
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+  }
 }

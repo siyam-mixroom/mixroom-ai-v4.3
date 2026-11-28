@@ -46,3 +46,26 @@ Run the fixture with `AI_AGENT_WS_STORAGE_TESTS=1 AI_AGENT_NATIVE_E2E=1 uv run p
 Deterministic production coverage includes an agent that plans and builds a song, inspects the result, transposes the selected bass clip, and compares a second verified preview. A separate regression case supplies the fallback estimate after a render failure. The workflow keeps earlier receipts, skips mastering edits, and reports the unavailable preview. Flutter tests the estimate payload for the absence of a preview path or upload ID. Live models and producer listening were not used.
 
 Additional [fault scenarios](RELIABILITY_TEST_REPORT.md) and [timing measurements](PERFORMANCE_BASELINE.md) are recorded separately.
+
+## Final acceptance fixture
+
+Run the acceptance suites from the exact PR head. Use distinct PostgreSQL databases and Redis namespaces when running separate real-storage pytest processes concurrently. The worker intentionally scans all outstanding runs in its database.
+
+```sh
+cd backend/ai_agent
+uv sync --extra dev
+uv run alembic upgrade head
+AI_AGENT_WS_STORAGE_TESTS=1 uv run pytest -q
+AI_AGENT_WS_STORAGE_TESTS=1 AI_AGENT_NATIVE_E2E=1 \
+  uv run pytest -q tests/test_ws_storage_integration.py -k real_native
+AI_AGENT_WS_STORAGE_TESTS=1 AI_AGENT_TEST_REDIS_REPLICA_URL=redis://127.0.0.1:6380/0 \
+  uv run pytest -q tests/test_ws_storage_integration.py -k promoted_replica
+```
+
+Use a disposable loopback `*_test` PostgreSQL 16 database with pgvector and the matching `DATABASE_URL` and `DATABASE_URL_SYNC` settings. The promotion test requires a dedicated Redis 7 primary matching `REDIS_URL`, an online replica on the second loopback port, and access to the Redis replication commands. Expect the test to leave the replica promoted. It keeps the old primary online, forces loss of the resume job, and verifies a single accepted choice and verified edit on the new endpoint. The Postgres-backed approval checkpoint recovery and real role change passed in the fixture.
+
+The native fixture uses a scripted model and calls the actual production graph, Flutter editor, JUCE, WebSocket gateway and worker. It includes `standard`, `restart` and `uncertain` variants. The standard flow covers approval, stale and conflicting choices, steering during production setup without an explicit progress plan, cancellation while a receipt is pending, and a write-permission freeze at dispatch. The restart flow launches two native processes against the same disposable project directory and checks the completion inbox after terminating before the terminal message is saved. The uncertain flow drops the first verified local receipt and interrupts the worker without replaying the mutation. These variants must pass separately from the headless backend suite.
+
+For macOS use Flutter 3.47.4, Xcode and the checkout's configured FFmpeg library fallback via `MIXROOM_DYLIB_FALLBACK_DIR`. Set `AI_AGENT_NATIVE_DEVICE` for the mobile lifecycle path. On iOS the host uses Xcode 27.2, the iOS 27.2 simulator runtime and CocoaPods 1.17.0. Run `flutter pub get` and `pod install --project-directory=ios` to create `Runner.xcworkspace`. The checkout also requires a simulator architecture supported by its JUCE and FFmpeg binaries. CocoaPods remains blocked before workspace creation by TLS hostname validation on the pinned `onnxruntime-c` 1.22.0 archive. Retry with the same pinned dependencies when the vendor artifact is available from its verified origin.
+
+For Android install the Android SDK platforms 35 and 36, platform-tools, and NDK `28.2.13676358` used by the app and JUCE plugin. Boot a supported ABI emulator at API 29 or later, select it in `AI_AGENT_NATIVE_DEVICE`, and use the fixed-port `adb reverse` setup above. The Android host tooling and emulator are absent here. Both mobile targets remain unverified. Real desktop process termination tests are separate from the fixture's in-app mobile pause and resume events.

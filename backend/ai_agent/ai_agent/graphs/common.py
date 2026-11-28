@@ -63,7 +63,8 @@ def visible_stream_text(chunk: Any) -> str:
     return _content_text(getattr(chunk, "content", None))
 
 
-async def stream_model(ctx: Any, runnable: Any, prompt: list[Any], *, metadata: dict[str, Any] | None = None) -> Any:
+async def stream_model(ctx: Any, runnable: Any, prompt: list[Any], *, metadata: dict[str, Any] | None = None,
+                       stream_reply: bool = True) -> Any:
     """Stream text tokens. Tool JSON stays out of the bubble; the graph still sees the tool call."""
     from langchain_core.messages import AIMessage
 
@@ -81,7 +82,7 @@ async def stream_model(ctx: Any, runnable: Any, prompt: list[Any], *, metadata: 
         name = stream_tool_name(chunk)
         if getattr(chunk, "tool_call_chunks", None) or getattr(chunk, "tool_calls", None):
             tool_started = True
-        text = "" if tool_started else visible_stream_text(chunk)
+        text = visible_stream_text(chunk) if stream_reply and not tool_started else ""
         if shown and text.startswith(shown):
             text = text[len(shown):]
         if text:

@@ -5,11 +5,14 @@ from collections import Counter
 from typing import Any
 
 from ...bridge.daw_bridge import BridgeError, DawBridge
-from .snapshot import compact_snapshot
+from .snapshot import NOT_REPORTED, compact_snapshot
 
 MAX_CHECKPOINTS = 4
 MAX_NOTE_CLIPS = 6
 MAX_NOTES = 256
+MAX_GROUPS = 64
+_PROJECT_FIELDS = ("tempo_bpm", "key", "key_source", "meter")
+_GROUP_FIELDS = ("group_id", "name", "row_ids", "gain_db", "muted", "soloed")
 
 
 def _note_key(note: object) -> tuple[float, ...] | None:
@@ -31,6 +34,13 @@ async def capture(bridge: DawBridge, clip_ids: list[str], *, preview: bool) -> d
     digest = snapshot.get("state_digest")
     if not digest:
         raise BridgeError("unverified_state", "The editor did not report a project revision.")
+    groups = initial.get("groups")
+    if isinstance(groups, list):
+        items = [group for group in groups if isinstance(group, dict) and isinstance(group.get("group_id"), str)]
+        snapshot["groups"] = [{field: group[field] for field in _GROUP_FIELDS if field in group} for group in items[:MAX_GROUPS]]
+        snapshot["groups_coverage"] = "complete" if len(groups) == len(snapshot["groups"]) else "bounded"
+    else:
+        snapshot["groups_coverage"] = "unavailable"
     notes: dict[str, list] = {}
     unmeasured: list[str] = []
     for clip_id in dict.fromkeys(clip_ids[:MAX_NOTE_CLIPS]):
@@ -77,6 +87,19 @@ def _changes(old: list[dict], new: list[dict], key: str, *, complete: bool) -> d
 def compare(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:
     left, right = before["snapshot"], after["snapshot"]
     changes = {"revision_before": left["state_digest"], "revision_after": right["state_digest"]}
+    old_project, new_project = left["project"], right["project"]
+    reported = [field for field in _PROJECT_FIELDS
+                if old_project.get(field, NOT_REPORTED) != NOT_REPORTED and new_project.get(field, NOT_REPORTED) != NOT_REPORTED]
+    changes["project"] = {
+        "changed": {field: {"before": old_project[field], "after": new_project[field]}
+                    for field in reported if old_project[field] != new_project[field]},
+        "unavailable": [field for field in _PROJECT_FIELDS if field not in reported],
+    }
+    group_coverage = {snap.get("groups_coverage", "unavailable") for snap in (left, right)}
+    coverage = "unavailable" if "unavailable" in group_coverage else ("bounded" if "bounded" in group_coverage else "complete")
+    changes["groups"] = {"coverage": coverage}
+    if coverage != "unavailable":
+        changes["groups"].update(_changes(left["groups"], right["groups"], "group_id", complete=coverage == "complete"))
     for entity, key in (("rows", "row_id"), ("clips", "clip_id")):
         complete = left["totals"][entity] == len(left[entity]) and right["totals"][entity] == len(right[entity])
         changes[entity] = _changes(left[entity], right[entity], key, complete=complete)
@@ -99,5 +122,7 @@ def compare(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:
         if old != new:
             midi[clip] = {"removed": list((old - new).elements())[:12], "added": list((new - old).elements())[:12],
                           "removed_count": (old - new).total(), "added_count": (new - old).total()}
-    return {**changes, "effects": effects, "midi": midi, "unmeasured_clips": sorted(set(before["unmeasured_clips"] + after["unmeasured_clips"])),
+    return {**changes, "effects": effects, "effect_scope": "reported row effect identity, order and bypass state",
+            "midi": midi, "compared_note_clips": sorted(before["notes"].keys() & after["notes"].keys()),
+            "unmeasured_clips": sorted(set(before["unmeasured_clips"] + after["unmeasured_clips"])),
             "preview_before": before["preview"], "preview_after": after["preview"]}
