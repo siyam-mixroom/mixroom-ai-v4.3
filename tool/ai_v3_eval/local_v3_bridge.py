@@ -200,6 +200,19 @@ def _provider_payload(plan: dict[str, Any], attempt: int) -> dict[str, Any]:
     }
 
 
+def matching_reply_decision(request_body: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "statusCode": 200,
+        "body": json.dumps({
+            "answers": [
+                {"name": question["name"], "type": "choice", "choice": True}
+                for question in request_body["questions"]
+            ],
+            "usage": {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
+        }),
+    }
+
+
 class DeterministicProvider:
     name = "local-deterministic-provider"
 
@@ -214,13 +227,7 @@ class DeterministicProvider:
         self.timeout_seconds: list[int] = []
         self.request_body_bytes: list[int] = []
 
-    def forward_request(
-        self,
-        *,
-        api_key: str,
-        request_body: dict[str, Any],
-        timeout_seconds: int,
-    ) -> dict[str, Any]:
+    def _record_attempt(self, api_key: str, request_body: dict[str, Any], timeout_seconds: int) -> None:
         if api_key != "local-test-key":
             raise RuntimeError("The local bridge received an unexpected API key.")
         self.attempt_count += 1
@@ -243,6 +250,17 @@ class DeterministicProvider:
             raise TimeoutError("deterministic local provider timeout")
         if self.delay_ms:
             time.sleep(self.delay_ms / 1_000)
+
+    def forward_decision(
+        self, *, api_key: str, request_body: dict[str, Any], timeout_seconds: int,
+    ) -> dict[str, Any]:
+        self._record_attempt(api_key, request_body, timeout_seconds)
+        return matching_reply_decision(request_body)
+
+    def forward_request(
+        self, *, api_key: str, request_body: dict[str, Any], timeout_seconds: int,
+    ) -> dict[str, Any]:
+        self._record_attempt(api_key, request_body, timeout_seconds)
         if self.scenario == "upstream_error":
             return {
                 "statusCode": 500,
