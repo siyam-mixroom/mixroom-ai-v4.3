@@ -8761,6 +8761,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   );
   late final ChatPipeline _chatPipeline;
   AiAgentSession? _aiAgentSession;
+  AiAgentJournal? _aiAgentJournal;
   final AiAgentFollowUps _aiAgentFollowUps = AiAgentFollowUps();
   bool _aiAgentTurnRunning = false;
   Completer<AiAgentUserReply>? _aiAgentChoice;
@@ -23053,15 +23054,15 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     _syncEffectSnapshotCacheToCurrentRows();
     await _refreshHostedInstrumentStatesForPersistence(captureAll: false);
     final json = await _buildProjectJsonSnapshot();
-    final agentSession = _aiAgentSession;
     _attachPersistedUndoHistoryToProjectJson(json);
     await _projectPersistence.saveProjectState(
       projectDir: _projectDir,
       projectState: json,
       mode: AudioProjectSaveMode.autosave,
     );
-    if (agentSession != null) {
-      await _acknowledgeSavedAiAgentCompletions(agentSession, json);
+    final agentJournal = _aiAgentJournal;
+    if (agentJournal != null && mounted) {
+      await _acknowledgeSavedAiAgentCompletions(agentJournal, json);
     }
     await _refreshCompatibilityAudioStatus(project: json);
     if (_isPlaying) {
@@ -85827,17 +85828,23 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     final conversation = _ensureAiAgentConversationSessionId();
     final conversationId = aiAgentConversationId(conversation);
     try {
-      final session = await _ensureAiAgentSession();
-      for (final completion in await session.pendingCompletions(conversationId)) {
+      final scope = _aiAgentJournalScope(conversationId);
+      final journal = await _openAiAgentJournal();
+      for (final completion in await _readAiAgentCompletions(journal, scope)) {
         if (!mounted || _assistantConversationSessionId != conversation) return;
-        await _presentAiAgentCompletion(session, conversationId, completion);
+        await _presentAiAgentCompletion(conversationId, completion);
       }
-      if (await session.hasSavedRun(conversationId) &&
+      if (await journal.readTurn(scope) != null &&
           mounted &&
           !_isThinking &&
           !_aiAgentTurnRunning &&
           _assistantConversationSessionId == conversation) {
-        await _runAiAgentTurn('', bubbleShown: true, resumedConversation: conversationId);
+        final session = await _ensureAiAgentSession();
+        if (await session.hasSavedRun(conversationId) &&
+            mounted && !_isThinking && !_aiAgentTurnRunning &&
+            _assistantConversationSessionId == conversation) {
+          await _runAiAgentTurn('', bubbleShown: true, resumedConversation: conversationId);
+        }
       }
     } catch (error, stackTrace) {
       _reportAiChatFailure(error, stackTrace, stage: 'ai_agent_recovery');
@@ -85915,7 +85922,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             );
       final completion = session.lastCompletion;
       if (completion != null) {
-        await _presentAiAgentCompletion(session, conversationId, completion);
+        await _presentAiAgentCompletion(conversationId, completion);
       } else if (reply.trim().isNotEmpty) {
         _insertAssistantChatText(reply, modelAuthored: true);
       }
@@ -85923,7 +85930,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     } on AiAgentException catch (error) {
       final completion = session?.lastCompletion;
       if (session != null && completion?.errorCode != null) {
-        await _presentAiAgentCompletion(session, conversationId, completion!);
+        await _presentAiAgentCompletion(conversationId, completion!);
       } else {
         _insertAiFailureSystemText(error.message);
       }
@@ -85948,7 +85955,6 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           : _centeredSystemChatText(completion.text));
 
   Future<void> _presentAiAgentCompletion(
-    AiAgentSession session,
     String conversationId,
     AiAgentCompletion completion,
   ) async {
@@ -85956,7 +85962,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     final text = _aiAgentCompletionText(completion);
     widget.evaluationController?.beforePresentAiCompletion?.call(text);
     if (text.isEmpty) {
-      await session.acknowledgeCompletion(conversationId, completion);
+      final scope = _aiAgentJournalScope(conversationId);
+      await _aiAgentJournal?.clearTurn(scope, completion.deliveryId);
+      await _aiAgentJournal?.acknowledgeCompletion(scope, completion.deliveryId);
       return;
     }
     await _chatMutationQueue;
@@ -85984,23 +85992,42 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   }
 
   Future<void> _acknowledgeSavedAiAgentCompletions(
-    AiAgentSession session,
+    AiAgentJournal journal,
     Map<String, dynamic> savedProject,
   ) async {
     final history = ProjectChatHistory.fromJson(savedProject['assistantChat']);
     if (history.stateSessionId.isEmpty || history.messages.isEmpty) return;
     final conversationId = aiAgentConversationId(history.stateSessionId);
+    final scope = _aiAgentJournalScope(conversationId);
     final texts = {for (final message in history.messages) message.id: message.text};
     try {
-      for (final completion in await session.pendingCompletions(conversationId)) {
+      for (final completion in await _readAiAgentCompletions(journal, scope)) {
         if (texts[completion.messageId] == _aiAgentCompletionText(completion)) {
-          await session.acknowledgeCompletion(conversationId, completion);
+          await journal.clearTurn(scope, completion.deliveryId);
+          await journal.acknowledgeCompletion(scope, completion.deliveryId);
         }
       }
     } catch (error) {
       debugPrint('Assistant completion acknowledgement failed: $error');
     }
   }
+
+  Future<AiAgentJournal> _openAiAgentJournal() async =>
+      _aiAgentJournal ??= AiAgentJournal(await getApplicationSupportDirectory());
+
+  String _aiAgentJournalScope(String conversationId) =>
+      AiAgentSession.journalScope(
+        url: LlmConfig.aiAgentBaseUrl.trim(),
+        accountScope: context.read<AuthService>().signedInUser?.userId ?? '',
+        projectId: _projectId.trim().isEmpty ? 'local' : _projectId.trim(),
+        conversationId: conversationId,
+      );
+
+  Future<List<AiAgentCompletion>> _readAiAgentCompletions(
+    AiAgentJournal journal, String scope,
+  ) async => (await journal.pendingCompletions(scope))
+      .map(AiAgentCompletion.fromJson).toList()
+    ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
 
   Map<String, dynamic>? _aiAgentSelection() {
     final primary = _timelinePrimarySelectedClipIndex;
@@ -86029,7 +86056,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       );
     }
     final auth = context.read<AuthService>();
-    final journal = AiAgentJournal(await getApplicationSupportDirectory());
+    final journal = await _openAiAgentJournal();
     final installationId = await journal.installationId();
     if (!mounted) {
       throw const AiAgentException('The editor closed before the assistant connected.');

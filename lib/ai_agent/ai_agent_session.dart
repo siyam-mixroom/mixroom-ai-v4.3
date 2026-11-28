@@ -143,8 +143,19 @@ class AiAgentSession {
     return done.future;
   }
 
-  String scopeFor(String conversationId) =>
-      jsonEncode([url, accountScope, projectId, conversationId]);
+  static String journalScope({
+    required String url,
+    required String accountScope,
+    required String projectId,
+    required String conversationId,
+  }) => jsonEncode([url, accountScope, projectId, conversationId]);
+
+  String scopeFor(String conversationId) => journalScope(
+    url: url,
+    accountScope: accountScope,
+    projectId: projectId,
+    conversationId: conversationId,
+  );
 
   Future<Map<String, dynamic>?> _savedRun(String conversationId) async {
     final saved = await journal?.readTurn(scopeFor(conversationId));

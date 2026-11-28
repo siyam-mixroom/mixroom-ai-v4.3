@@ -388,14 +388,15 @@ async def test_promoted_replica_recovers_a_durable_approval_and_fences_stale_own
         await replica.aclose()
 
 
-@pytest.mark.parametrize(("replay", "queue_loss", "steer"), [
-    pytest.param(True, None, False, id="cursor"),
-    pytest.param(False, None, False, id="legacy"),
-    pytest.param(True, "entry", False, id="lost-queue-entry"),
-    pytest.param(True, "stream", False, id="lost-queue-stream"),
-    pytest.param(True, None, True, id="steering-during-edit"),
+@pytest.mark.parametrize(("replay", "queue_loss", "steer", "recover"), [
+    pytest.param(True, None, False, False, id="cursor"),
+    pytest.param(False, None, False, False, id="legacy"),
+    pytest.param(True, "entry", False, False, id="lost-queue-entry"),
+    pytest.param(True, "stream", False, False, id="lost-queue-stream"),
+    pytest.param(True, None, True, False, id="steering-during-edit"),
+    pytest.param(True, None, False, True, id="recover-real-postgres-checkpoint"),
 ])
-async def test_redis_postgres_socket_recovers_a_lost_verified_receipt(monkeypatch, replay, queue_loss, steer):
+async def test_redis_postgres_socket_recovers_a_lost_verified_receipt(monkeypatch, replay, queue_loss, steer, recover):
     settings = get_settings()
     hosts = {"localhost", "127.0.0.1", "::1"}
     postgres = urlsplit(settings.database_url)
@@ -409,6 +410,32 @@ async def test_redis_postgres_socket_recovers_a_lost_verified_receipt(monkeypatc
     monkeypatch.setattr(settings, "job_streams", {"agent": stream})
     monkeypatch.setattr(runner, "register_agent", lambda: None)
     monkeypatch.setitem(dispatch._HANDLERS, "agent", _scripted_agent)
+    interrupted = asyncio.Event()
+    recovery_task = None
+    if recover:
+        original_recover = runner.recover_agent
+
+        class InterruptAfterReceipt(ScriptedTempo):
+            async def ainvoke(self, messages):
+                if not interrupted.is_set() and any(item.type == "tool" and item.name == "project_set_tempo" for item in messages):
+                    interrupted.set()
+                    await asyncio.Event().wait()
+                return await super().ainvoke(messages)
+
+        def configure_model(ctx):
+            ctx.meta.update(chat_model=InterruptAfterReceipt(), doc_store=MemoryDocStore([]), disable_tracing=True,
+                            preferences={}, persist_usage=False, summarizer=None)
+
+        async def scripted_persistent(ctx):
+            configure_model(ctx)
+            return await run_agent(ctx)
+
+        async def recover_persistent(ctx, receipts):
+            configure_model(ctx)
+            return await original_recover(ctx, receipts)
+
+        monkeypatch.setitem(dispatch._HANDLERS, "agent", scripted_persistent)
+        monkeypatch.setattr(runner, "recover_agent", recover_persistent)
     enqueued = asyncio.Event()
     enqueue = relay.enqueue_turn
 
@@ -497,13 +524,34 @@ async def test_redis_postgres_socket_recovers_a_lost_verified_receipt(monkeypatc
                 if replay:
                     cached.update(run_id=run_id, project_id=daw.project.project_id)
                 await _send(client, cached)
+                if recover:
+                    while not interrupted.is_set():
+                        incoming = asyncio.create_task(_receive(client))
+                        interrupt = asyncio.create_task(interrupted.wait())
+                        done, pending = await asyncio.wait((incoming, interrupt), return_when=asyncio.FIRST_COMPLETED)
+                        for task in pending:
+                            task.cancel()
+                        await asyncio.gather(*pending, return_exceptions=True)
+                        if incoming in done:
+                            await _daw_reply(client, daw, incoming.result(), run_id, replay=True)
+                    for job in jobs:
+                        job.cancel()
+                    await asyncio.gather(*jobs, return_exceptions=True)
+                    async with db.session() as session:
+                        stopped = await session.get(Run, run_id)
+                        assert stopped and stopped.status == "running"
+                        stopped.last_heartbeat_at = datetime.now(UTC) - timedelta(seconds=runner.LEASE_SECONDS + 1)
+                    recovery_task = asyncio.create_task(worker._recover_interrupted())
                 while (frame := await _receive(client))["type"] != "assistant.done":
                     assert frame["type"] != "error", frame
                     await _daw_reply(client, daw, frame, run_id, replay=replay)
                 expected_text = "Verified adjusted tempo." if steer else "Verified tempo."
                 expected_edits = 2 if steer else 1
                 assert frame["text"] == expected_text and len(frame["receipts"]) == expected_edits
-                await jobs[0]
+                if recovery_task is not None:
+                    await recovery_task
+                else:
+                    await jobs[0]
             assert daw.project.tempo_bpm == (117 if steer else _TEMPO) and len(daw.undo_stack) == expected_edits
             async with db.session() as session:
                 run = await session.get(Run, run_id)
@@ -517,6 +565,8 @@ async def test_redis_postgres_socket_recovers_a_lost_verified_receipt(monkeypatc
                 assert final["type"] == "assistant.done" and final["text"] == expected_text
     finally:
         jobs = list(worker._inflight)
+        if recovery_task is not None:
+            jobs.append(recovery_task)
         for task in jobs:
             task.cancel()
         await asyncio.gather(*jobs, return_exceptions=True)
@@ -551,7 +601,7 @@ async def test_real_native_editor_gateway_worker_and_storage(monkeypatch, tmp_pa
     async def before_midi():
         if scenario == "standard" and not interrupted.is_set():
             interrupted.set()
-            raise asyncio.CancelledError
+            await asyncio.Event().wait()
 
     async def configure(ctx, handler):
         ctx.meta.update(chat_model=ScriptedNative(ctx.manifest, before_midi), doc_store=MemoryDocStore([]),
@@ -622,7 +672,10 @@ async def test_real_native_editor_gateway_worker_and_storage(monkeypatch, tmp_pa
         while True:
             await worker._poll_once()
             if interrupted.is_set() and not recovered:
-                await asyncio.gather(*worker._inflight, return_exceptions=True)
+                jobs = list(worker._inflight)
+                for job in jobs:
+                    job.cancel()
+                await asyncio.gather(*jobs, return_exceptions=True)
                 assert interrupted_run
                 async with db.session() as session:
                     run = await session.get(Run, interrupted_run)
