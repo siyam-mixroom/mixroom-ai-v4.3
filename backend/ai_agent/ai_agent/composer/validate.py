@@ -9,10 +9,12 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from ..graphs.common import stable_id
+from .context import harmony_spans
 from .models import contract_problems
 from .render import render
 from .source import IncompleteSource, note_limit, parse_notes
-from .theory import beats_per_bar, scale_classes
+from .theory import beats_per_bar, chord_classes, scale_classes
 
 _PITCHED = frozenset({"chords", "line", "arp"})
 _ROLE_KIND = {
@@ -109,11 +111,18 @@ def validate_notes(notes: list[dict[str, Any]], brief: dict[str, Any], manifest:
         in_key = sum(note.pitch % 12 in allowed for note in validated) / len(validated)
         if constraints.get("diatonic_only") and in_key < 1:
             errors.append(f"the part includes pitches outside the explicitly requested {project['key']} {project['scale']}")
+    if brief.get("harmony_origin") == "explicit" and brief["role"] == "bass":
+        for start, _, symbol in harmony_spans(brief["harmony"], _length(brief)):
+            tones = set(chord_classes(symbol, project["key"], project["scale"]))
+            accented = [note for note in validated if abs(note.start_beat - start) <= .12]
+            if any(note.pitch % 12 not in tones for note in accented):
+                errors.append(f"the bass at beat {start:g} does not fit the requested {symbol}")
+                break
     return Validation(not errors, errors, [note.model_dump() for note in validated], in_key, per_bar)
 
 
 def insertion_commands(brief: dict[str, Any], spec: dict[str, Any], notes: list[dict[str, Any]],
-                       manifest: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+                       manifest: dict[str, Any] | None = None, *, share_new_row: bool = False) -> list[dict[str, Any]]:
     length = _length(brief)
     payload = sorted(parse_notes(notes, length), key=lambda note: (note.start_beat, note.pitch))
     limit = note_limit(manifest or {})
@@ -145,9 +154,17 @@ def insertion_commands(brief: dict[str, Any], spec: dict[str, Any], notes: list[
         start = end
     destination = _destination(brief, spec)
     commands = []
+    supports_row_ref = (manifest or {}).get("midi_create_clip_row_ref") is True and "row.create" in (manifest or {}).get("commands", [])
+    if "new_row" in destination and len(segments) > 1 and not share_new_row and supports_row_ref:
+        row = destination["new_row"]
+        row_command = stable_id(brief["brief_id"], "create_composition_row")
+        commands.append({"name": "row.create", "command_id": row_command, "args": {
+            "name": row["name"], "lane": {"kind": "midi", "instrument_id": row["instrument_id"]}, "position": {"kind": "end"},
+        }})
+        destination = {"row_ref": {"command_id": row_command, "output": "row"}}
     for index, (start, end, segment_notes) in enumerate(segments, 1):
         placed = destination
-        if "new_row" in destination and len(segments) > 1:
+        if "new_row" in destination and len(segments) > 1 and not share_new_row:
             row = destination["new_row"]
             suffix = f" ({index})"
             placed = {"new_row": {**row, "name": row["name"][:80 - len(suffix)] + suffix}}

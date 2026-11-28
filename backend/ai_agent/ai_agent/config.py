@@ -60,6 +60,7 @@ class Settings(BaseSettings):
     composer_midi_llm_endpoint: str = "http://127.0.0.1:8788"
     composer_midi_llm_token: SecretStr = SecretStr("")
     composer_midi_llm_timeout: float = Field(default=45, ge=1, le=120)
+    composer_request_timeout: float = Field(default=60, ge=1, le=180)
     composer_midi_llm_programs: dict[str, str] = Field(default_factory=dict)
     skill_token_budget: int = 2000
     # The agent thread keeps tool calls and their results.

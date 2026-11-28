@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import inspect
 import json
 import time
@@ -20,8 +21,8 @@ from ..config import get_settings
 from ..graphs.common import stable_id
 from ..observability.logging import get_logger
 from .brief import build_brief, compose_problem, find_clip
-from .context import brief_length, build_context, harmony_problem
-from .evaluate import evaluate, rank
+from .context import brief_length, build_context, harmony_problem, harmony_spans, resolve_references
+from .evaluate import comparable_preferences, evaluate
 from .models import Candidate, MidiNote, MidiTrack, contract_problems
 from .patterns import retrieve_patterns
 from .prompt import human_prompt, system_prompt
@@ -62,11 +63,14 @@ async def realize_commands(
     read_notes: Callable[[str], Awaitable[Any]] | None = None,
     usage: Any = None,
     evidence: list[dict[str, Any]] | None = None,
+    share_new_row: bool = False,
+    provider_diagnostics: list[dict[str, Any]] | None = None,
 ) -> tuple[list[dict[str, Any]], str | None]:
     """Replace compose commands with midi.create_clip, or midi.replace_notes for a rewrite. Leave every other command as it is."""
     from ..graphs.agent.check import COMPOSE_NAMES
 
     expanded: list[dict[str, Any]] = []
+    deadline = time.monotonic() + get_settings().composer_request_timeout
     for command in commands:
         if command["name"] not in COMPOSE_NAMES:
             expanded.append(command)
@@ -97,27 +101,51 @@ async def realize_commands(
             return [], f"I couldn't use that composition brief. {problems[0]}"
         if brief.get("harmony") and (problem := harmony_problem(brief["harmony"], brief["project"])):
             return [], f"I couldn't use the shared harmony. {problem}"
+        if brief.get("harmony"):
+            spans = harmony_spans(brief["harmony"], brief_length(brief))
+            if not spans or spans[-1][1] < brief_length(brief) - 1e-6:
+                return [], "The chord changes exceed the supported harmonic span count."
+        try:
+            brief["relationships"] = resolve_references(brief, args, snapshot)
+        except ValueError as exc:
+            return [], f"I couldn't use the musical references. {exc}"
+        if brief.get("harmony"):
+            brief["harmony_origin"] = "plan" if share_new_row else "explicit"
         brief["musical_context"] = await build_context(brief, snapshot, read_notes, args.get("staged_parts"))
+        if missing := brief["musical_context"].get("missing_references"):
+            return [], f"I couldn't read the requested MIDI references within the project limits: {', '.join(missing)}."
+        if not brief.get("harmony") and any(item["relation"] == "follow_harmony" for item in brief["relationships"]):
+            if not brief["musical_context"]["harmony_spans"]:
+                return [], "I couldn't verify the requested reference harmony within the target section."
         provider = args.get("provider") or ("llm" if writer is not None else get_settings().composer_provider)
         if args.get("operation"):
             brief["operation"] = args["operation"]
             brief["variation_kind"] = args.get("variation_kind")
             brief["variation_amount"] = args.get("variation_amount")
             provider = "rules"
+        controls = {key: val for key, val in (brief.get("groove") or {}).items() if key in {"swing", "humanize"}}
         if args.get("performance") is not None:
             if problems := contract_problems("Performance", args["performance"]):
                 return [], f"Invalid performance controls. {problems[0]}"
-            brief["performance"] = args["performance"]
+            controls.update(args["performance"])
+        if controls:
+            brief["performance"] = controls
         brief["refinement_cycles"] = args.get("refinement_cycles", 0)
-        candidate, report, rejected = await _select_candidate(brief, manifest, provider, args.get("provider") is not None,
-                                                              writer, pattern_store, usage)
+        try:
+            async with asyncio.timeout(max(0., deadline - time.monotonic())):
+                candidate, report, rejected = await _select_candidate(
+                    brief, manifest, provider, args.get("provider") is not None, writer, pattern_store, usage, deadline, provider_diagnostics)
+            if time.monotonic() >= deadline:
+                raise TimeoutError
+        except TimeoutError:
+            return [], "Composition reached its deadline before the generated notes could be verified."
         if candidate is None:
             detail = "; ".join(item["message"] for item in rejected[:3])
             return [], f"I couldn't write that part safely, so I didn't change the project. {detail}"
         track = candidate.tracks[0]
         try:
             expanded.extend(insertion_commands(brief, {"instrument": {"instrument_id": track.instrument_id}},
-                                               [note.model_dump() for note in track.notes], manifest))
+                                               [note.model_dump() for note in track.notes], manifest, share_new_row=share_new_row))
         except ValueError as exc:
             return [], f"I couldn't place that part safely. {exc}"
         if evidence is not None:
@@ -128,13 +156,15 @@ async def realize_commands(
     limits = manifest.get("limits") or {}
     if len(expanded) > (limits.get("max_commands_per_batch") or 16):
         return [], "The generated phrases exceed the editor's atomic command capacity."
-    added_rows = sum("new_row" in (item.get("args", {}).get("destination") or {}) for item in expanded)
+    rows = [(item.get("args", {}).get("destination") or {}).get("new_row") for item in expanded]
+    added_rows = len({(row["name"], row["instrument_id"]) for row in rows if isinstance(row, dict)}) if share_new_row else sum(isinstance(row, dict) for row in rows)
+    added_rows += sum(item["name"] == "row.create" for item in expanded)
     if added_rows and len(snapshot.get("rows") or []) + added_rows > (limits.get("max_rows") or 64):
         return [], "The generated phrases exceed the editor's row capacity."
     return expanded, None
 
 
-async def _select_candidate(brief, manifest, provider, explicit, writer, pattern_store, usage):
+async def _select_candidate(brief, manifest, provider, explicit, writer, pattern_store, usage, deadline, provider_diagnostics):
     settings = get_settings()
     count = brief.get("n_candidates") or 1
     refinements = min(brief.get("refinement_cycles", 0), count - 1)
@@ -148,16 +178,32 @@ async def _select_candidate(brief, manifest, provider, explicit, writer, pattern
         order.extend(["rules"] * (count - 1))
     eligible = []
     rejected = []
+    attempts: list[str] = []
+    signatures = set()
     for index, kind in enumerate(order):
-        if len(eligible) == initial_count or (usage is not None and usage.over_budget()):
+        if (len(eligible) == initial_count or len(attempts) >= _ATTEMPTS - refinements or time.monotonic() >= deadline
+                or (usage is not None and usage.over_budget())):
             break
         variation = {**brief, "seed": (brief.get("seed") or 0) + index}
+        diagnostic = {} if kind == "midi_llm" else None
+        if diagnostic is not None and provider_diagnostics is not None:
+            provider_diagnostics.append(diagnostic)
         try:
             if kind == "llm":
-                candidate = await _llm_candidate(variation, manifest, writer, pattern_store, usage)
+                # Reserve an attempt for each candidate slot still ahead of this writer.
+                reserved = min(len(order) - index - 1, initial_count - len(eligible) - 1)
+                limit = _ATTEMPTS - refinements - len(attempts) - reserved
+                candidate = await _llm_candidate(variation, manifest, writer, pattern_store, usage, attempts, limit)
             else:
                 adapter = MidiLlmProvider(settings) if kind == "midi_llm" else RulesProvider()
-                candidate = await adapter.generate(variation, manifest, time_budget=settings.composer_midi_llm_timeout)
+                if isinstance(adapter, MidiLlmProvider):
+                    adapter.require_supported(variation)
+                attempts.append(kind)
+                remaining = max(0., deadline - time.monotonic())
+                if isinstance(adapter, MidiLlmProvider):
+                    candidate = await adapter.generate(variation, manifest, time_budget=remaining, diagnostic=diagnostic)
+                else:
+                    candidate = await adapter.generate(variation, manifest, time_budget=remaining)
                 track = candidate.tracks[0]
                 instrument = next((item for item in manifest.get("instruments") or [] if item.get("instrument_id") == track.instrument_id), None)
                 if instrument is None:
@@ -165,21 +211,36 @@ async def _select_candidate(brief, manifest, provider, explicit, writer, pattern
                 result = validate_notes([note.model_dump() for note in track.notes], brief, manifest, instrument, pitched=not track.percussion)
                 if not result.ok:
                     raise ProviderError("candidate_rejected", "; ".join(result.errors[:3]))
+            if diagnostic is not None:
+                diagnostic["validation"] = "valid"
+            track = candidate.tracks[0]
+            signature = (track.instrument_id, tuple((note.pitch, note.start_beat, note.length_beats, note.velocity)
+                                                    for note in sorted(track.notes, key=lambda note: (note.start_beat, note.pitch))))
+            if signature in signatures:
+                raise ProviderError("duplicate_candidate", "This alternative repeats a candidate already evaluated.")
+            signatures.add(signature)
             report = evaluate(candidate, brief)
             eligible.append((candidate, report))
         except (ProviderError, ValueError) as exc:
+            if diagnostic is not None:
+                diagnostic.update(validation="rejected", failure_code=exc.code if isinstance(exc, ProviderError) else "candidate_rejected",
+                                  failure_detail=_short_write_error(exc))
             rejected.append({"provider": kind, "code": exc.code if isinstance(exc, ProviderError) else "candidate_rejected",
                              "message": _short_write_error(exc)})
     if not eligible:
         return None, {}, rejected or [{"code": "budget", "message": "The run reached its model usage limit."}]
-    candidate, report = max(eligible, key=lambda item: rank(item[1], brief))
+    criteria, scores = comparable_preferences([item[1] for item in eligible], brief)
+    chosen = max(range(len(eligible)), key=lambda index: scores[index])
+    candidate, report = eligible[chosen]
+    reasons = criteria if len(eligible) > 1 else []
     for _ in range(refinements):
-        if usage is not None and usage.over_budget():
+        if time.monotonic() >= deadline or (usage is not None and usage.over_budget()):
             break
         track = candidate.tracks[0]
         instrument = next((item for item in manifest.get("instruments") or [] if item.get("instrument_id") == track.instrument_id), None)
         if instrument is None:
             break
+        attempts.append("refinement")
         improved = reduce_strong_beat_tension(candidate, report, brief, instrument)
         if improved is None:
             break
@@ -187,19 +248,23 @@ async def _select_candidate(brief, manifest, provider, explicit, writer, pattern
         if not corrected.ok:
             break
         measure = evaluate(improved, brief)
-        if rank(measure, brief) <= rank(report, brief):
+        criteria, scores = comparable_preferences([report, measure], brief)
+        if scores[1] <= scores[0]:
             break
+        reasons = criteria
         eligible.append((improved, measure))
         candidate, report = improved, measure
     report["alternatives"] = [{"provider": item.provider, "seed": item.seed, "metrics": other["metrics"]}
                               for item, other in eligible if item.candidate_id != candidate.candidate_id]
+    report["attempts"] = attempts
+    report["selection"] = {"compared": reasons, "valid_candidates": len(eligible)}
     return candidate, report, rejected
 
 
-async def _llm_candidate(brief, manifest, writer, pattern_store, usage) -> Candidate:
+async def _llm_candidate(brief, manifest, writer, pattern_store, usage, attempts, limit) -> Candidate:
     started = time.monotonic()
     brief = await _attach_patterns(brief, pattern_store)
-    spec, validation = await _write_until_valid(brief, manifest, writer, usage=usage)
+    spec, validation = await _write_until_valid(brief, manifest, writer, usage=usage, attempts=attempts, limit=limit)
     if spec is None or validation is None or isinstance(validation, _Rejected) or not validation.ok:
         raise ProviderError("candidate_rejected", "; ".join((validation.errors if validation else ["no usable notation"])[:3]))
     role, project = brief["role"], brief["project"]
@@ -244,14 +309,16 @@ def _short_write_error(exc: Exception) -> str:
     return (text[:240] or "the part could not be written").rstrip(" -")
 
 
-async def _write_until_valid(brief: dict[str, Any], manifest: dict[str, Any], writer: Any | None, *, usage: Any = None):
+async def _write_until_valid(brief: dict[str, Any], manifest: dict[str, Any], writer: Any | None, *,
+                             usage: Any, attempts: list[str], limit: int):
     errors: list[str] = []
     spec = None
     validation = None
-    for _ in range(_ATTEMPTS):
+    for _ in range(limit):
         if usage is not None and usage.over_budget():
             return None, _Rejected(["The run reached its model usage limit."])
         try:
+            attempts.append("llm")
             spec = await _call(writer or partial(_model_writer, usage=usage), brief, errors, manifest)
         except (TypeError, ValueError, json.JSONDecodeError) as exc:
             errors = [_short_write_error(exc)]
@@ -269,6 +336,8 @@ async def _write_until_valid(brief: dict[str, Any], manifest: dict[str, Any], wr
         if problems:
             validation = Validation(False, problems)
         else:
+            if brief.get("performance"):
+                spec["performance"] = {**(spec.get("performance") or {}), **brief["performance"]}
             _force_instrument(spec, brief)
             validation = validate(spec, brief, manifest)
         if validation.ok:

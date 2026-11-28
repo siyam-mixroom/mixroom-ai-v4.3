@@ -52,6 +52,7 @@ Map<String, dynamic> aiAgentManifest({
     'queries': aiAgentQueries,
     'measured_queries': measuredQueries,
     'renderers': const <String>[],
+    'midi_create_clip_row_ref': true,
     'instruments': instruments
         .map(aiAgentInstrument)
         .where((item) => (item['instrument_id'] as String).isNotEmpty)

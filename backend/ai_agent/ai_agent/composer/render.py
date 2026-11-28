@@ -145,6 +145,7 @@ def _drums(grid: dict[str, Any], instrument: dict[str, Any], length: float, mete
     steps = int(grid["steps_per_bar"])
     step = beats_per_bar(meter) / steps
     swing = float(performance.get("swing") or 0)
+    velocity_factor = {"soft": .78, "hard": 1.16}.get(performance.get("velocity") or "", 1.)
     notes: list[dict[str, Any]] = []
     for lane, pattern in (grid.get("lanes") or {}).items():
         pitch = _lane_pitch(str(lane), pitches)
@@ -157,7 +158,7 @@ def _drums(grid: dict[str, Any], instrument: dict[str, Any], length: float, mete
             start = index * step
             if index % 2 == 1:
                 start += swing * step * 0.5
-            notes.append(_note(pitch, start, step * 0.45, _DRUM_VELOCITY.get(mark, 0.8)))
+            notes.append(_note(pitch, start, step * 0.45, min(1., _DRUM_VELOCITY.get(mark, 0.8) * velocity_factor)))
     return _fill_drums(notes, grid.get("fills") or [], pitches, beats_per_bar(meter), length)
 
 

@@ -8,8 +8,9 @@ and which sections are copies of an earlier part.
 from __future__ import annotations
 
 import json
+import math
 import re
-from typing import Any
+from typing import Any, TypedDict
 
 from ...composer.brief import choose_instrument
 from ...composer.context import default_harmony, harmony_problem
@@ -600,18 +601,16 @@ def embedded_row_key(command: dict[str, Any]) -> tuple[str, str] | None:
 
 
 def bind_embedded_rows(commands: list[dict[str, Any]], snapshot: dict[str, Any]) -> list[dict[str, Any]]:
-    """Point a new_row clip at the row when that name already exists."""
-    names = _names(snapshot)
-    bound: list[dict[str, Any]] = []
+    """Bind a phrase only to a unique row with its exact name and instrument."""
+    bound = []
     for command in commands:
-        key = embedded_row_key(command)
-        row_id = names.get(key[0].lower()) if key else None
-        if row_id is None:
+        dest = (command.get("args") or {}).get("destination") or {}
+        request = dest.get("new_row") if embedded_row_key(command) else None
+        rows = [row["row_id"] for row in snapshot.get("rows") or [] if request and _matches_embedded_row(row, request)]
+        if len(rows) != 1:
             bound.append(command)
             continue
-        args = dict(command.get("args") or {})
-        args["destination"] = {"row_id": row_id}
-        bound.append({**command, "args": args})
+        bound.append({**command, "args": {**command["args"], "destination": {"row_id": rows[0]}}})
     return bound
 
 
@@ -631,63 +630,132 @@ def partition_embedded_rows(pairs: list[tuple[dict[str, Any], dict[str, Any]]]) 
     return now, later
 
 
-def remember_parts(made: dict[str, dict[str, Any]], jobs: list[dict[str, Any]], snapshot: dict[str, Any], *, ignore: set[str] | None = None) -> None:
-    """Fill clip ids from the project when the editor receipt omitted them."""
-    names = _names(snapshot)
-    previous = ignore or set()
-    clips = [clip for clip in snapshot.get("clips") or [] if isinstance(clip, dict)]
-    for job in jobs:
-        key = f"{job['section']}\n{job['role']}"
-        if made.get(key, {}).get("clip_id"):
-            continue
-        destination = (job.get("args") or {}).get("destination") or {}
-        row_id = destination.get("row_id") if isinstance(destination, dict) else None
-        if not isinstance(row_id, int):
-            row_id = names.get(str(job.get("row_name") or "").strip().lower())
-        if not isinstance(row_id, int):
-            continue
-        try:
-            start = float(job["start_beat"])
-        except (TypeError, ValueError, KeyError):
-            continue
-        for clip in clips:
-            clip_id = str(clip.get("clip_id") or "")
-            if not clip_id or clip_id in previous:
-                continue
-            if clip.get("row_id") != row_id or clip.get("kind") not in {None, "midi"}:
-                continue
-            try:
-                raw_start = clip.get("start_beat")
-                if raw_start is None:
-                    continue
-                clip_start = float(raw_start)
-            except (TypeError, ValueError):
-                continue
-            if abs(clip_start - start) > 0.01:
-                continue
-            made[key] = {"clip_id": clip_id, "row_id": row_id}
-            break
+class PhysicalClip(TypedDict):
+    clip_id: str
+    row_id: int
+    offset_beats: float
+    length_beats: float
 
 
-def arrangement_commands(plan: dict[str, Any], made: dict[str, dict[str, Any]], manifest: dict[str, Any]) -> list[dict[str, Any]]:
-    """Copy a part into a later section when the plan says to reuse it."""
-    if "clip.duplicate_to" not in set(manifest.get("commands") or []):
+class LogicalPart(TypedDict):
+    clips: list[PhysicalClip]
+    length_beats: float
+    expected_clips: int
+
+
+def part_key(section: str, role: str) -> str:
+    return f"{section}\n{role}"
+
+
+def record_part_clips(
+    planned: list[tuple[dict[str, Any], dict[str, Any]]],
+    placed: list[tuple[dict[str, Any], dict[str, Any], dict[str, Any]]],
+    snapshot: dict[str, Any] | None,
+    *, previous: set[str],
+) -> dict[str, LogicalPart]:
+    """Associate verified commands with every physical clip in a logical part."""
+    parts: dict[str, LogicalPart] = {}
+    for job, command in planned:
+        if command["name"] != "midi.create_clip":
+            continue
+        args = command["args"]
+        record = parts.setdefault(part_key(job["section"], job["role"]), {"clips": [], "length_beats": 0., "expected_clips": 0})
+        record["length_beats"] = max(record["length_beats"], args["start_beat"] - job["start_beat"] + args["length_beats"])
+        record["expected_clips"] += 1
+    for job, command, receipt in placed:
+        if command["name"] != "midi.create_clip" or not receipt.get("ok"):
+            continue
+        args = command["args"]
+        outputs = receipt.get("outputs") or {}
+        readback = receipt.get("readback") or {}
+        destination = args["destination"]
+        clip_id = outputs.get("midi_clip") or readback.get("clip_id")
+        row_id = next((row for row in (outputs.get("midi_row"), outputs.get("row"), readback.get("row_id"), destination.get("row_id"))
+                       if type(row) is int), None)
+        if snapshot is not None and (not isinstance(clip_id, str) or row_id is None):
+            row_ids = {row_id} if row_id is not None else {
+                row["row_id"] for row in snapshot.get("rows") or [] if _matches_embedded_row(row, destination.get("new_row") or {})
+            }
+            found = [clip for clip in snapshot.get("clips") or [] if isinstance(clip, dict) and clip.get("kind") == "midi"
+                     and isinstance(clip.get("clip_id"), str) and clip["clip_id"] not in previous and clip.get("row_id") in row_ids
+                     and (not clip_id or clip["clip_id"] == clip_id)
+                     and _same_beat(clip.get("start_beat"), args["start_beat"])
+                     and _same_beat(clip.get("length_beats"), args["length_beats"])
+                     and clip.get("note_count") == len(args["notes"])]
+            if len(found) == 1:
+                clip_id, row_id = found[0]["clip_id"], found[0]["row_id"]
+        if isinstance(clip_id, str) and clip_id and type(row_id) is int and clip_id not in previous:
+            record = parts[part_key(job["section"], job["role"])]
+            if not any(clip["clip_id"] == clip_id for clip in record["clips"]):
+                record["clips"].append({"clip_id": clip_id, "row_id": row_id,
+                                        "offset_beats": args["start_beat"] - job["start_beat"], "length_beats": args["length_beats"]})
+    for record in parts.values():
+        record["clips"].sort(key=lambda clip: (clip["offset_beats"], clip["row_id"], clip["clip_id"]))
+    return parts
+
+
+def _same_beat(value: Any, expected: float) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isclose(value, expected, rel_tol=0., abs_tol=.002)
+
+
+def _matches_embedded_row(row: Any, requested: dict[str, Any]) -> bool:
+    return (isinstance(row, dict) and type(row.get("row_id")) is int and row.get("kind") == "midi"
+            and isinstance(requested.get("name"), str)
+            and str(row.get("name") or "").strip().casefold() == requested["name"].strip().casefold()
+            and row.get("instrument_id") == requested.get("instrument_id"))
+
+
+def reusable_clips(origin: dict[str, Any], *, target_length: float,
+                   snapshot: dict[str, Any] | None = None, source_start: float | None = None) -> list[PhysicalClip]:
+    """Verify that every physical clip still occupies the recorded part window."""
+    clips: list[PhysicalClip]
+    if "clips" in origin:
+        clips = origin["clips"]
+        if not clips or len(clips) != origin.get("expected_clips") or origin["length_beats"] > target_length + .002:
+            return []
+    elif isinstance(origin.get("clip_id"), str) and type(origin.get("row_id")) is int:
+        # Old checkpoints only recorded one clip.
+        clips = [{"clip_id": origin["clip_id"], "row_id": origin["row_id"], "offset_beats": 0., "length_beats": 0.}]
+    else:
         return []
+    if snapshot is None:
+        return clips
+    by_id = {clip.get("clip_id"): clip for clip in snapshot.get("clips") or [] if isinstance(clip, dict)}
+    verified: list[PhysicalClip] = []
+    for clip in clips:
+        current = by_id.get(clip["clip_id"]) or {}
+        offset, length = clip["offset_beats"], current.get("length_beats")
+        if (current.get("kind") != "midi" or current.get("row_id") != clip["row_id"] or not isinstance(length, (int, float))
+                or isinstance(length, bool) or not 0. < length <= target_length - offset + .002 or offset < -.002
+                or (clip["length_beats"] and not _same_beat(length, clip["length_beats"]))
+                or (source_start is not None and not _same_beat(current.get("start_beat"), source_start + offset))):
+            return []
+        verified.append({**clip, "length_beats": length})
+    return verified
+
+
+def arrangement_commands(plan: dict[str, Any], made: dict[str, dict[str, Any]], manifest: dict[str, Any],
+                         *, snapshot: dict[str, Any] | None = None, skipped: list[str] | None = None) -> list[dict[str, Any]]:
+    """Copy complete parts, retaining each clip's section-relative offset."""
     bar = beats_per_bar(plan["project"]["meter"])
     commands = []
-    for section in plan["sections"]:
-        start = (int(section["start_bar"]) - 1) * bar
+    sections = plan.get("sections") or []
+    sources = {section["name"]: (section["start_bar"] - 1) * bar for section in sections}
+    for section in sections:
+        start = (section["start_bar"] - 1) * bar
         for part in section["parts"]:
             source = part.get("reuse_from_section")
             if not source or part.get("reuse_variation") == "phrase":
                 continue
-            origin = made.get(f"{source}\n{part['role']}")
-            if not origin or not origin.get("clip_id") or origin.get("row_id") is None:
+            origin = made.get(part_key(source, part["role"])) or {}
+            clips = reusable_clips(origin, target_length=section["length_bars"] * bar, snapshot=snapshot, source_start=sources.get(source))
+            if not clips or "clip.duplicate_to" not in (manifest.get("commands") or []):
+                if skipped is not None:
+                    skipped.append(f"the {part['role']} reuse in {section['name']}")
                 continue
-            commands.append({
-                "name": "clip.duplicate_to",
-                "args": {"clip_id": origin["clip_id"], "destination_row_id": int(origin["row_id"]), "start_beat": start},
-            })
+            commands.extend({"name": "clip.duplicate_to", "args": {
+                "clip_id": clip["clip_id"], "destination_row_id": clip["row_id"], "start_beat": start + clip["offset_beats"],
+            }} for clip in clips)
     return commands
 
 

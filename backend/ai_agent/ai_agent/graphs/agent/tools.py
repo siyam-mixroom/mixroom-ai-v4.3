@@ -33,6 +33,10 @@ PLAN_READ = "plan_read"
 PLAN_UPDATE = "plan_update"
 PROJECT_CHECKPOINT = "project_checkpoint"
 PROJECT_COMPARE = "project_compare"
+EVALUATE_MIDI = "evaluate_midi"
+
+_COMPOSITION = get_contracts().schemas["composition.schema.json"]["$defs"]
+_RELATIONSHIP = _COMPOSITION["Relationship"]
 
 _COMPOSE_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -64,8 +68,19 @@ _COMPOSE_SCHEMA: dict[str, Any] = {
                            "description": "Optional explicit motif change for variation. Choose a pitch-changing option only if requested."},
         "variation_amount": {"type": "integer", "minimum": -12, "maximum": 12,
                              "description": "Optional signed steps for chromatic, diatonic or octave register variation."},
-        "performance": {**get_contracts().schemas["composition.schema.json"]["$defs"]["Performance"],
-                        "description": "Optional controls for deterministic composition or humanization."},
+        "harmony": {**_COMPOSITION["Harmony"],
+                    "description": "Explicit user-requested chords with durations in quarter-note beats. Omit for creative or inferred harmony."},
+        "groove": {**_COMPOSITION["Groove"], "properties": {**_COMPOSITION["Groove"]["properties"],
+                    "density": _COMPOSITION["Density"]}},
+        "relationships": {"type": "array", "maxItems": 8, "items": {**_RELATIONSHIP, "properties": {
+            name: schema for name, schema in _RELATIONSHIP["properties"].items() if name != "summary"}},
+            "description": "Musical relationships to MIDI clips or rows from the project. These are references and are never edited."},
+        "reference_clip_ids": {"type": "array", "maxItems": 8, "uniqueItems": True,
+                               "items": {"type": "string", "minLength": 1, "maxLength": 160},
+                               "description": "Existing MIDI clips to use as references, without editing their notes."},
+        "selected_reference": {"type": "string", "enum": _RELATIONSHIP["properties"]["relation"]["enum"],
+                               "description": "Use the project's actual selected MIDI clip or row as a reference with this relation."},
+        "performance": {**_COMPOSITION["Performance"], "description": "Explicit audible timing and velocity controls."},
         "constraints": {
             "type": "object", "additionalProperties": False,
             "properties": {
@@ -252,6 +267,16 @@ def agent_tools(manifest: dict[str, Any], contracts: Contracts, bridge: DawBridg
                            coroutine=_not_called, func=None),
         ])
     available = set(manifest.get("commands") or [])
+    if {"project.snapshot", "clip.notes"} <= set(manifest.get("queries") or []):
+        tools.append(StructuredTool(
+            name=EVALUATE_MIDI,
+            description="Read musical evidence from existing MIDI, within one clip, a track, a beat range, or a bounded arrangement. Does not edit or render audio.",
+            args_schema={"type": "object", "properties": {
+                "scope": {"type": "string", "enum": ["selected", "clip", "track", "section", "arrangement"]},
+                "clip_id": {"type": "string"}, "row_id": {"type": "integer", "minimum": 0},
+                "start_beat": {"type": "number", "minimum": 0}, "end_beat": {"type": "number", "minimum": 0},
+            }, "required": ["scope"], "additionalProperties": False}, coroutine=_not_called, func=None,
+        ))
     if mutable and "midi.create_clip" in available:
         tools.append(StructuredTool(
             name=COMPOSE,

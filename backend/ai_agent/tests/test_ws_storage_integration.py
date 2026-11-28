@@ -46,6 +46,14 @@ _CANCEL = "Set the tempo to 99 BPM."
 _REVOKE = "Set the tempo to 103 BPM."
 _RESTART = "Confirm the restart marker."
 _LOCAL_MIDI = "Compose a short original piano motif using local MIDI-LLM."
+_DENSE_MIDI = "Compose sixteen bars of dense piano."
+
+
+def _dense_spec(brief, _errors):
+    return {"role": "chords", "instrument": {"instrument_id": brief["constraints"]["instrument_id"], "reason": "fixture piano"},
+            "notation": {"kind": "chords", "chords": {"harmony": brief["harmony"], "voicing": "close",
+                                                     "rhythm": "x---x---x---x---", "octave_center": 4}},
+            "performance": {}, "summary": "Dense piano fixture."}
 
 
 def _native_plan(_request):
@@ -128,6 +136,14 @@ class ScriptedNative(ScriptedTempo):
                 if message.content == "What does tempo mean?":
                     return AIMessage(content="Tempo is the speed of the beat.")
                 tools = {item.name: item for item in messages[index:] if item.type == "tool"}
+                if message.content == _DENSE_MIDI:
+                    if "compose" in tools:
+                        result = json.loads(tools["compose"].content)
+                        assert result["ok"], result
+                        return AIMessage(content="Verified both piano segments.")
+                    return _native_call("compose", {"role": "chords", "brief": _DENSE_MIDI, "new_row_name": "Dense Piano",
+                        "length_bars": 16, "density": "high", "instrument_id": "sfz.vsco.upright_piano",
+                        "harmony": {"harmonic_rhythm_beats": 4, "progression": [{"chord": "Cmaj9"}]}}, "dense-midi")
                 if message.content == _LOCAL_MIDI:
                     if "compose" in tools:
                         result = json.loads(tools["compose"].content)
@@ -596,7 +612,7 @@ async def test_redis_postgres_socket_recovers_a_lost_verified_receipt(monkeypatc
 
 
 @pytest.mark.skipif(os.environ.get("AI_AGENT_NATIVE_E2E") != "1", reason="requires a native Flutter build target")
-@pytest.mark.parametrize("scenario", ["standard", "restart", "uncertain", "midi_llm"])
+@pytest.mark.parametrize("scenario", ["standard", "restart", "uncertain", "midi_llm", "segmented"])
 async def test_real_native_editor_gateway_worker_and_storage(monkeypatch, tmp_path, scenario):
     device = os.environ.get("AI_AGENT_NATIVE_DEVICE", "macos")
     if scenario == "restart" and device != "macos":
@@ -627,7 +643,7 @@ async def test_real_native_editor_gateway_worker_and_storage(monkeypatch, tmp_pa
     async def configure(ctx, handler):
         ctx.meta.update(chat_model=ScriptedNative(ctx.manifest, before_midi), doc_store=MemoryDocStore([]),
                         disable_tracing=True, preferences={}, persist_usage=False, summarizer=None, planner=_native_plan,
-                        spec_writer=_unexpected_composition)
+                        spec_writer=_dense_spec if scenario == "segmented" else _unexpected_composition)
         return await handler(ctx)
 
     async def scripted(ctx):
@@ -659,7 +675,7 @@ async def test_real_native_editor_gateway_worker_and_storage(monkeypatch, tmp_pa
         frame = json.loads(raw)
         if frame.get("type") == "command.result":
             command_receipts.append(frame)
-            if len(command_receipts) == 1 and scenario != "midi_llm":
+            if len(command_receipts) == 1 and scenario not in {"midi_llm", "segmented"}:
                 if scenario == "uncertain":
                     for task in list(worker._inflight):
                         task.cancel()
@@ -743,12 +759,15 @@ async def test_real_native_editor_gateway_worker_and_storage(monkeypatch, tmp_pa
                 assert await asyncio.wait_for(app.wait(), timeout=480) == 0, (await asyncio.to_thread(capture.read_text))[-7000:]
             else:
                 assert result == 0, log
-        if scenario == "midi_llm":
+        if scenario in {"midi_llm", "segmented"}:
             receipt, = command_receipts
             assert receipt["ok"]
+            if scenario == "segmented":
+                assert len(receipt["receipts"]) == 3 and all(item["ok"] for item in receipt["receipts"])
+            expected_text = "Verified local MIDI." if scenario == "midi_llm" else "Verified both piano segments."
             async with db.session() as session:
                 finished = await session.get(Run, receipt["run_id"])
-                assert finished and finished.terminal_frame and finished.terminal_frame["text"] == "Verified local MIDI."
+                assert finished and finished.terminal_frame and finished.terminal_frame["text"] == expected_text
             return
         if scenario == "uncertain":
             assert len(command_receipts) == 1 and command_receipts[0]["ok"]

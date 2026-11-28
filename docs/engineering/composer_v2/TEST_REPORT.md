@@ -31,3 +31,9 @@ AI_AGENT_WS_STORAGE_TESTS=1 AI_AGENT_NATIVE_E2E=1 AI_AGENT_NATIVE_MIDI_LLM=1 \
 The model, project fixture and preview artifacts stay local. The native fixture sends no audio upload.
 
 The standard macOS full-stack case passed in 76.75 s. The MIDI-LLM case with the audio query passed in 86.79 s, including startup and build. The worker took 17.55 s from dequeue through MIDI generation, application, and the measured master query.
+
+## Completion increment
+
+The clean `0497b637` baseline reproduced 323 backend passes, 6 skips and 9 subtests on disposable PostgreSQL and Redis. The expanded backend suite passed 331 tests, 7 opt-in skips and 9 subtests. The focused V3/V4 Flutter sweep passed 427 tests with 4 skips. The new native segmented case passed in 73.85 s and the standard macOS steering, cancellation and receipt-recovery case passed in 82.80 s.
+
+The native segmented fixture initially failed because the V4 adapter had not enabled typed MIDI row references. The corrected fixture verifies both clips, exact row membership, the 64-beat range, 320 notes, the terminal receipt and a single Undo. The gateway kept public MIDI command validation unchanged and accepts the internal reference only for a client that advertises support. [Requirement-by-requirement acceptance](ACCEPTANCE.md)

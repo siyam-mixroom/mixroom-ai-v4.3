@@ -518,7 +518,10 @@ def _(p, a, o):
 
 @handler("midi.create_clip")
 def _(p, a, o):
-    row = _resolve_destination(p, a["destination"], "midi")
+    destination = a["destination"]
+    if "row_ref" in destination:
+        destination = {"row_id": _resolve_row_target(p, destination, o).row_id}
+    row = _resolve_destination(p, destination, "midi")
     _check_pitches(row.instrument_id, a["notes"])
     clip = Clip(p.new_id("clip"), row.row_id, "midi", a["start_beat"], a["length_beats"], f"{row.name} clip", instrument_id=row.instrument_id)
     clip.notes = _notes_from(a["notes"], clip.length_beats)

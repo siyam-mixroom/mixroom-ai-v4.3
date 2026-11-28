@@ -98,6 +98,36 @@ def map_track(candidate: Candidate, brief: dict[str, Any], mappings: dict[str, s
     return max(options, key=lambda track: len(track.notes))
 
 
+def fit_instrument(track: MidiTrack, instrument: dict[str, Any]) -> tuple[MidiTrack, list[str]]:
+    """Keep intervals, timing and velocity. Remap only a named kick or a whole pitched phrase."""
+    ranges = [(item["low"], item["high"]) if isinstance(item, dict) else item
+              for item in instrument.get("playable_pitch_ranges") or [(0, 127)]]
+
+    def playable(pitch: int) -> bool:
+        return 0 <= pitch <= 127 and any(low <= pitch <= high for low, high in ranges)
+
+    if all(playable(note.pitch) for note in track.notes):
+        return track, []
+    if track.percussion:
+        names = instrument.get("note_names") or {}
+        lane = str(names.get("36", names.get(36, ""))).lower().replace("_", " ")
+        if lane not in {"kick", "bass drum", "bass drum 1"} or not playable(36):
+            return track, []
+        starts35 = [note for note in track.notes if note.pitch == 35]
+        replaced = [note.model_copy(update={"pitch": 36}) if note.pitch == 35 and not playable(35) else note
+                    for note in track.notes]
+        # Preserve distinguishable simultaneous hits if a generated file uses both kicks.
+        kicks = sorted((note for note in replaced if note.pitch == 36), key=lambda note: note.start_beat)
+        if starts35 and not playable(35) and all(left.end_beat <= right.start_beat + 1e-6 for left, right in zip(kicks[:-1], kicks[1:], strict=True)):
+            return track.model_copy(update={"notes": replaced}), ["mapped_acoustic_kick_35_to_named_kick_36"]
+        return track, []
+    for shift in (-12, 12, -24, 24):
+        if all(playable(note.pitch + shift) for note in track.notes):
+            notes = [note.model_copy(update={"pitch": note.pitch + shift}) for note in track.notes]
+            return track.model_copy(update={"notes": notes}), [f"shifted_whole_track_{shift:+d}_semitones"]
+    return track, []
+
+
 def _matches_role(track: MidiTrack, role: str) -> bool:
     if track.percussion or role == "drums":
         return track.percussion and role == "drums"

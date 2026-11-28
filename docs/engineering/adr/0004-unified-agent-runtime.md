@@ -24,4 +24,6 @@ Future music services should accept bounded structured requests and return evide
 
 Composer V2 uses the existing Compose and Produce tools. It selects in-memory MIDI candidates before the verified transaction and supplies symbolic findings with the resulting tool receipt. Its experimental local runtime does not own sessions or DAW state. [Composer V2 architecture](../composer_v2/COMPOSER_V2_ARCHITECTURE.md)
 
+Direct Compose uses an internal row reference for segmented MIDI when the editor advertises support. It places every segment in one prepared transaction. Produce retains the physical clip IDs and offsets from verified placements and checks the revision again before any additional batch. The primary agent can also measure existing MIDI through the read-only `evaluate_midi` tool. [Composer acceptance record](../composer_v2/ACCEPTANCE.md)
+
 Revisit when command schema ownership, the transaction boundary, provider cost controls or the resume protocol changes.

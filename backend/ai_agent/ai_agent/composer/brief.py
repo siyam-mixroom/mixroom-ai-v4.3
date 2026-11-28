@@ -63,6 +63,11 @@ def compose_problem(args: dict[str, Any]) -> str | None:
     cycles = args.get("refinement_cycles", 0)
     if not isinstance(cycles, int) or isinstance(cycles, bool) or not 0 <= cycles <= 2:
         return "compose refinement_cycles must be an integer from 0 to 2"
+    references = args.get("reference_clip_ids", [])
+    if (not isinstance(references, list) or len(references) > 8
+            or any(not isinstance(ref, str) or not 1 <= len(ref) <= 160 for ref in references)
+            or len(set(references)) != len(references)):
+        return "compose reference_clip_ids must contain up to eight distinct MIDI clip IDs"
     for field in ("start_beat", "energy"):
         if field in args and (type(args[field]) not in (int, float) or not math.isfinite(args[field])):
             return f"compose {field} must be finite"
@@ -114,7 +119,7 @@ def build_brief(args: dict[str, Any], snapshot: dict[str, Any], manifest: dict[s
         "style_tags": tags,
         "mood_tags": [str(tag).strip()[:40] for tag in (args.get("mood_tags") or []) if str(tag).strip()][:8],
         "energy": float(args.get("energy", 0.5)),
-        "density": args.get("density") if args.get("density") in {"low", "med", "high"} else "med",
+        "density": args.get("density") or ((args.get("groove") or {}).get("density") if isinstance(args.get("groove"), dict) else None) or "med",
         "constraints": constraints,
         "user_text": text[:2000],
         "seed": int(args["seed"]) if isinstance(args.get("seed"), int) else sum(ord(ch) for ch in text) % 10_000,

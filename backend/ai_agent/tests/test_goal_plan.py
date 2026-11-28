@@ -17,7 +17,7 @@ from ai_agent.graphs.goal.plan import (
     normalize_scope,
     partition_embedded_rows,
     plan_decision,
-    remember_parts,
+    record_part_clips,
     setup_commands,
     split_batches,
     wire_bytes,
@@ -158,17 +158,22 @@ class PlanTests(unittest.TestCase):
         now, later = partition_embedded_rows([({}, riff), ({}, again), ({}, lead)])
         self.assertEqual([pair[1]["args"]["destination"]["new_row"]["name"] for pair in now], ["Guitar Riff", "Guitar Lead"])
         self.assertEqual(later[0][1]["args"]["start_beat"], 64)
-        bound = bind_embedded_rows([later[0][1]], {"rows": [{"row_id": 7, "name": "Guitar Riff", "kind": "midi"}]})
+        row = {"row_id": 7, "name": "Guitar Riff", "kind": "midi", "instrument_id": "sfz.guitar.clean_electric"}
+        bound = bind_embedded_rows([later[0][1]], {"rows": [row]})
         self.assertEqual(bound[0]["args"]["destination"], {"row_id": 7})
-        made: dict = {}
-        remember_parts(made, [{"section": "Loop B", "role": "lead", "row_name": "Guitar Riff", "start_beat": 64, "args": {"destination": {"new_row": {"name": "Guitar Riff"}}}}], {
-            "rows": [{"row_id": 7, "name": "Guitar Riff", "kind": "midi"}],
-            "clips": [
-                {"clip_id": "old", "row_id": 7, "kind": "midi", "start_beat": 64},
-                {"clip_id": "new", "row_id": 7, "kind": "midi", "start_beat": 64},
-            ],
-        }, ignore={"old"})
-        self.assertEqual(made["Loop B\nlead"], {"clip_id": "new", "row_id": 7})
+        wrong = bind_embedded_rows([later[0][1]], {"rows": [{**row, "instrument_id": "unrelated"}]})
+        self.assertEqual(wrong, [again])
+        job = {"section": "Loop B", "role": "lead", "start_beat": 64}
+        command = {"name": "midi.create_clip", "args": {**bound[0]["args"], "length_beats": 4, "notes": [{}]}}
+        clips = [
+            {"clip_id": identity, "row_id": 7, "kind": "midi", "start_beat": 64, "length_beats": 4, "note_count": 1}
+            for identity in ("old", "new")
+        ]
+        made = record_part_clips([(job, command)], [(job, command, {"ok": True})],
+                                 {"rows": [row], "clips": clips}, previous={"old"})
+        self.assertEqual(made["Loop B\nlead"], {"length_beats": 4, "expected_clips": 1, "clips": [
+            {"clip_id": "new", "row_id": 7, "offset_beats": 0, "length_beats": 4},
+        ]})
 
     def test_samples_are_dropped_and_an_empty_plan_is_rejected(self):
         _, snap, _ = _snap()

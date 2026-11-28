@@ -654,6 +654,10 @@ async def test_production_passes_shared_half_bar_harmony_and_staged_parts_to_dep
     result = await resume_goal(goal)
     assert result.text.startswith("Finished."), result.text
     assert set(seen) == {"drums", "bass", "chords", "melody"}
+    evaluated = result.details["music_evaluation"]
+    assert evaluated["expected_parts"] == evaluated["evaluated_parts"] == evaluated["verified_placed_parts"] == 4
+    assert evaluated["sections"][0]["roles"] == ["bass", "chords", "drums", "melody"]
+    assert all(part["provider"] == "llm" and part["candidate_id"] for part in evaluated["parts"])
     chord_row = next(row.row_id for row in daw.project.rows.values() if row.name == "Shared chords")
     clip = next(clip for clip in daw.project.clips.values() if clip.row_id == chord_row)
     assert clip.start_beat == 8
@@ -677,3 +681,94 @@ async def test_returning_section_changes_last_phrase_without_replacing_source(wo
     assert (source.start_beat, returned.start_beat) == (0, 16)
     assert [note.pitch for note in source.notes] == [note.pitch for note in returned.notes]
     assert any(a.velocity != b.velocity for a, b in zip(source.notes, returned.notes, strict=True))
+
+
+def _dense_parts(brief, errors):
+    spec = _rock_spec(brief, errors)
+    if brief["role"] == "drums":
+        spec["notation"]["drums"]["lanes"]["hat_closed"] = "xxx.xxx.xxx.xxx."
+    else:
+        spec["notation"]["chords"]["rhythm"] = "x---x---x---x---"
+    return spec
+
+
+def _dense_song():
+    plan = _plan()
+    harmony = {"harmonic_rhythm_beats": 4, "progression": [{"chord": "Cmaj9"}]}
+    parts = [{"role": "chords", "row_name": "Dense Piano"}, {"role": "drums", "row_name": "Dense Kit"}]
+    plan["sections"] = [
+        {"name": "Verse", "start_bar": 1, "length_bars": 16, "harmony": harmony, "density": "high", "parts": parts},
+        {"name": "Chorus", "start_bar": 17, "length_bars": 16, "parts": [
+            {**part, "reuse_from_section": "Verse"} for part in parts]},
+        {"name": "Chorus Return", "start_bar": 33, "length_bars": 16, "parts": [
+            {**part, "reuse_from_section": "Verse", "reuse_variation": "phrase"} for part in parts]},
+    ]
+    return plan
+
+
+async def test_dense_piano_and_drums_reuse_all_segments_and_undo(world):
+    daw, _, open_bridge = world
+    manifest = daw.manifest()
+    manifest["commands"] = [name for name in manifest["commands"] if name != "row.create"]
+    goal = ctx(await open_bridge("dense-reuse"), daw, lambda _request: _dense_song(), "dense-reuse",
+               MemorySaver(), text="Write two dense parts and two returns", manifest=manifest)
+    goal.meta["spec_writer"] = _dense_parts
+    assert (await run_goal(goal)).waiting_user
+    goal.payload["answer"] = {"kind": "option", "option_id": "approve"}
+    outcome = await resume_goal(goal)
+    assert outcome.text.startswith("Finished."), outcome.text
+    assert not outcome.details["skipped"], outcome.text
+    for row_name, note_count in [("Dense Piano", 320), ("Dense Kit", 288)]:
+        rows = [row.row_id for row in daw.project.rows.values() if row.name.startswith(row_name)]
+        assert len(rows) == 1
+        clips = sorted((clip for clip in daw.project.clips.values() if clip.row_id == rows[0]), key=lambda clip: clip.start_beat)
+        parts = [[clip for clip in clips if start <= clip.start_beat < start + 64] for start in (0, 64, 128)]
+        for index, segment_list in enumerate(parts):
+            assert len(segment_list) == 2
+            assert sum(len(clip.notes) for clip in segment_list) == note_count
+            assert [(clip.start_beat - index * 64, clip.length_beats) for clip in segment_list] == [
+                (clip.start_beat, clip.length_beats) for clip in parts[0]]
+            assert segment_list[-1].start_beat + segment_list[-1].length_beats == (index + 1) * 64
+        for source, copied, varied in zip(*parts, strict=True):
+            assert source.notes == copied.notes
+            for original, changed in zip(source.notes, varied.notes, strict=True):
+                assert original.pitch == changed.pitch
+                if source.start_beat + original.start_beat < 60:
+                    assert original == changed
+        assert parts[0][-1].notes != parts[2][-1].notes
+    while daw.undo_stack[-1][0] != "Arrange the sections":
+        daw.undo()
+    assert daw.undo() == "Arrange the sections"
+    assert all(clip.start_beat < 64 for clip in daw.project.clips.values())
+
+
+async def test_segment_waves_stop_after_the_project_changes(world, monkeypatch):
+    daw, frames, open_bridge = world
+    original = daw.handle_frame
+    changed = False
+
+    def handle(frame):
+        nonlocal changed
+        reply = original(frame)
+        if frame.get("type") == "command.exec_batch" and not changed and any(
+            command["name"] == "midi.create_clip" for command in frame["commands"]
+        ):
+            daw.project.tempo_bpm = 123
+            changed = True
+        return reply
+
+    monkeypatch.setattr(daw, "handle_frame", handle)
+    manifest = daw.manifest()
+    manifest["commands"] = ["midi.create_clip", "clip.duplicate_to"]
+    goal = ctx(await open_bridge("dense-stale"), daw, lambda _request: _dense_song(), "dense-stale",
+               MemorySaver(), text="Write dense parts", manifest=manifest)
+    goal.meta["spec_writer"] = _dense_parts
+    assert (await run_goal(goal)).waiting_user
+    goal.payload["answer"] = {"kind": "option", "option_id": "approve"}
+    result = await resume_goal(goal)
+    assert changed and daw.project.tempo_bpm == 123
+    writes = [frame for frame in frames if frame.get("type") == "command.exec_batch"]
+    assert len(writes) == 1
+    assert "remaining generated parts were held" in result.text.lower()
+    assert result.details["status"] == "partial"
+    assert all(clip.start_beat < 64 for clip in daw.project.clips.values())

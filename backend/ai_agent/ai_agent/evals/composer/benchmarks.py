@@ -76,6 +76,13 @@ def _scripted_notation(case, brief):
             "performance": {"swing": 0, "humanize": 0}, "summary": "Frozen scripted notation.", "seed": case["seed"]}
 
 
+def _scripted_writer(case):
+    def write(brief, _errors):
+        return _scripted_notation(case, brief)
+
+    return write
+
+
 def _legacy() -> None:
     from ai_agent.composer.brief import build_brief
     from ai_agent.composer.validate import validate
@@ -151,6 +158,11 @@ async def run(args) -> None:
     for case in cases:
         snapshot, manifest, options = _fixture(case)
         providers = ["rules"]
+        if case["task"] not in {"humanize", "reharmonize"}:
+            providers += ["v2_frozen_notation", "hybrid_scripted_rules"]
+        else:
+            rows.extend({"case": case["case"], "provider": provider, "status": "unsupported"}
+                        for provider in ("v2_frozen_notation", "hybrid_scripted_rules"))
         local_allowed = case["task"] in {"sketch", "bass", "drums", "progression"}
         existing = previous_local.get(case["case"])
         if local_allowed and local_remaining and existing is None:
@@ -162,15 +174,22 @@ async def run(args) -> None:
         rows.append(baseline)
         for provider in providers:
             evidence: list[dict[str, Any]] = []
+            diagnostics: list[dict[str, Any]] = []
+            compose = {**options, "provider": provider}
+            writer = None
+            if provider in {"v2_frozen_notation", "hybrid_scripted_rules"}:
+                compose["provider"] = "llm"
+                compose["n_candidates"] = 2 if provider == "hybrid_scripted_rules" else 1
+                writer = _scripted_writer(case)
             started = time.perf_counter()
-            result, error = await realize_commands([{"name": "compose", "args": {**options, "provider": provider}}],
+            result, error = await realize_commands([{"name": "compose", "args": compose}],
                                                     snapshot=snapshot, manifest=manifest, user_text=case["prompt"], digest=None,
-                                                    run_id=case["case"], evidence=evidence)
+                                                    run_id=case["case"], evidence=evidence, provider_diagnostics=diagnostics, writer=writer)
             elapsed = time.perf_counter() - started
-            count = sum(len(command["args"]["notes"]) for command in result)
+            count = sum(len(command["args"].get("notes") or []) for command in result)
             rows.append({"case": case["case"], "provider": provider, "status": "valid" if result else "rejected",
                          "seconds": elapsed, "note_count": count, "notes_per_second": count / elapsed if count else 0,
-                         "error": error, "evidence": evidence})
+                         "error": error, "evidence": evidence, "provider_diagnostics": diagnostics})
             if args.listening_dir and legacy_notes and len(result) == 1 and provider == "rules" and len(listening) < 12:
                 order = [("baseline_scripted", legacy_notes), ("rules", result[0]["args"]["notes"])]
                 rng.shuffle(order)
@@ -189,7 +208,7 @@ async def run(args) -> None:
     if local_remaining != args.local_limit and runtime:
         runtime = {**runtime, "after": await MidiLlmProvider(get_settings()).health()}
     args.output.write_text(json.dumps({"runtime": runtime, "rows": rows}, indent=2))
-    for provider in ("baseline_scripted", "rules", "midi_llm"):
+    for provider in ("baseline_scripted", "v2_frozen_notation", "rules", "midi_llm", "hybrid_scripted_rules"):
         subset = [row for row in rows if row["provider"] == provider]
         statuses = {state: sum(row["status"] == state for row in subset) for state in ("valid", "rejected", "unsupported", "unrun")}
         elapsed = [row["seconds"] for row in subset if "seconds" in row]

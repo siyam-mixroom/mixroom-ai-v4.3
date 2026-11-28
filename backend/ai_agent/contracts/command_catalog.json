@@ -1353,6 +1353,22 @@
       "name": "midi.create_clip",
       "domain": "midi",
       "description": "Write a new MIDI clip with notes you choose at a start beat, on an existing MIDI row or on a new row with an instrument. Use it when you have the exact notes in mind (a short motif, a chord stab, a fill); compose writes a whole part for you. Every note must end inside the clip and fit the instrument's range; up to 256 notes. The new clip id appears in the next snapshot.",
+      "internal_destination": {
+        "type": "object",
+        "properties": {
+          "row_ref": {
+            "type": "object",
+            "properties": {
+              "command_id": {"type": "string", "minLength": 1},
+              "output": {"const": "row"}
+            },
+            "required": ["command_id", "output"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["row_ref"],
+        "additionalProperties": false
+      },
       "params": {
         "type": "object",
         "properties": {

@@ -12,7 +12,7 @@ import httpx
 from ..config import Settings
 from ..graphs.common import stable_id
 from .context import brief_length
-from .midi_adapter import MAX_MIDI_BYTES, map_track, parse_midi
+from .midi_adapter import MAX_MIDI_BYTES, fit_instrument, map_track, parse_midi
 from .models import Candidate, Finding, MidiTrack
 
 
@@ -70,13 +70,18 @@ class MidiLlmProvider:
             return {"status": "unavailable"}
         return data if isinstance(data, dict) else {"status": "unavailable"}
 
-    async def generate(self, brief: dict[str, Any], manifest: dict[str, Any], *, time_budget: float) -> Candidate:
+    def require_supported(self, brief: dict[str, Any]) -> None:
         caps = self.capabilities()
-        if (brief.get("source") or brief.get("harmony") or brief["role"] not in caps.roles
+        if (brief.get("source") or brief.get("harmony") or brief.get("relationships") or brief.get("groove")
+            or brief.get("performance") or brief["role"] not in caps.roles
                 or brief["target"]["length_bars"] > caps.max_bars):
-            raise ProviderError("unsupported", "MIDI-LLM supports short new parts. Exact harmony and source editing require another provider.")
+            raise ProviderError("unsupported", "MIDI-LLM supports short new parts without required harmony, references or performance controls.")
         if not self.settings.composer_midi_llm_programs:
             raise ProviderError("configuration", "MIDI-LLM needs explicit device instrument mappings.")
+
+    async def generate(self, brief: dict[str, Any], manifest: dict[str, Any], *, time_budget: float,
+                       diagnostic: dict[str, Any] | None = None) -> Candidate:
+        self.require_supported(brief)
         project = brief["project"]
         meter = project["meter"]
         key = f" in {project['key']} {project['scale']}" if project.get("key_known", True) else ""
@@ -87,6 +92,9 @@ class MidiLlmProvider:
         seed = int(brief.get("seed") or 0) % (2**32)
         timeout = min(time_budget, self.settings.composer_midi_llm_timeout)
         started = time.monotonic()
+        if diagnostic is None:
+            diagnostic = {}
+        diagnostic.update(seed=seed, role=brief["role"], brief_id=brief["brief_id"], adaptation=[])
         try:
             async with asyncio.timeout(timeout), httpx.AsyncClient(timeout=timeout, trust_env=False) as client:
                 async with client.stream("POST", self.url + "/generate", headers=self.headers,
@@ -103,13 +111,19 @@ class MidiLlmProvider:
                         midi.extend(chunk)
                     revision = response.headers.get("x-model-revision")
                     device = response.headers.get("x-model-device")
+                    diagnostic.update(model_revision=revision, device=device)
         except (TimeoutError, httpx.TimeoutException) as exc:
             raise ProviderError("timeout", "The local MIDI-LLM request took too long.") from exc
         except httpx.HTTPError as exc:
             raise ProviderError("unavailable", "The local MIDI-LLM request failed.") from exc
+        finally:
+            diagnostic["inference_seconds"] = round(time.monotonic() - started, 3)
         try:
             candidate = parse_midi(bytes(midi), candidate_id=stable_id(brief["brief_id"], f"midi_llm:{seed}"), provider="midi_llm",
                                    provider_revision=revision, seed=seed, project_revision=brief["project_digest"], context_ref=brief["brief_id"])
+            diagnostic.update(raw_tracks=[{"track_id": track.track_id, "program": track.program, "channel": track.channel,
+                                           "percussion": track.percussion, "note_count": len(track.notes)} for track in candidate.tracks],
+                              raw_note_count=sum(len(track.notes) for track in candidate.tracks))
             if len(candidate.tempo_events) > 1 or len(candidate.meter_events) > 1:
                 raise ValueError("Changing tempo or meter in a generated file cannot be applied to a single Mixroom part.")
             if candidate.meter_events and candidate.meter_events[0][1:] != (meter["numerator"], meter["denominator"]):
@@ -117,11 +131,17 @@ class MidiLlmProvider:
             if any(item.code == "unsupported_midi_event" for item in candidate.findings):
                 raise ValueError("The MIDI file contains performance events that the current DAW part contract cannot preserve.")
             track = map_track(candidate, brief, self.settings.composer_midi_llm_programs, manifest)
+            diagnostic["selected_track_id"] = track.track_id
             if track.length_beats > brief_length(brief) + 1e-6:
                 before = len(track.notes)
                 track = _fit_phrase(track, brief_length(brief))
+                diagnostic["adaptation"].append(f"phrase_boundary_fit_{before}_to_{len(track.notes)}")
                 candidate.findings.append(Finding(code="complete_phrase_fit", severity="info", track_id=track.track_id,
                                                   message=f"Retained {len(track.notes)} of {before} generated notes before a phrase boundary."))
+            instrument = next(item for item in manifest["instruments"] if item["instrument_id"] == track.instrument_id)
+            track, decisions = fit_instrument(track, instrument)
+            diagnostic["adaptation"].extend(decisions)
+            diagnostic["adapted_note_count"] = len(track.notes)
             track = track.model_copy(update={"project_start_beat": brief["target"]["start_beat"],
                                              "length_beats": brief_length(brief), "section": (brief.get("section") or {}).get("name")})
             candidate.findings.append(Finding(code="selected_track", severity="info", track_id=track.track_id,

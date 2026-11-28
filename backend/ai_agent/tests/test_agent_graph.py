@@ -999,3 +999,115 @@ async def test_a_revision_changed_during_composition_refuses_generated_notes(wor
     result = await run_agent(job)
     assert result.text == "The project changed before placement."
     assert set(daw.project.clips) == before and not daw.undo_stack
+
+
+async def test_segmented_direct_composition_is_one_row_and_one_undo(world):
+    daw, frames, open_bridge, _ = world
+    before = set(daw.project.rows), set(daw.project.clips)
+    args = {"role": "chords", "brief": "Dense piano chords", "length_bars": 16, "density": "high",
+            "new_row_name": "Dense Piano", "instrument_id": "mixroom.ep_keys",
+            "harmony": {"harmonic_rhythm_beats": 4, "progression": [{"chord": "Cmaj9"}]}}
+
+    def writer(brief, _errors):
+        return {"role": "chords", "instrument": {"instrument_id": "mixroom.ep_keys", "reason": "fixture"},
+                "notation": {"kind": "chords", "chords": {"harmony": brief["harmony"], "voicing": "close",
+                                                         "rhythm": "x---x---x---x---", "octave_center": 4}},
+                "performance": {}, "summary": "Dense piano"}
+
+    def respond(messages):
+        assert _result(messages, "dense")["ok"]
+        return AIMessage(content="Piano placed.")
+
+    model = Scripted([tool_call("compose", args, "dense"), respond])
+    job = make_ctx(await open_bridge("compose-dense"), daw, model, "compose-dense", MemorySaver(), text=args["brief"])
+    job.meta["spec_writer"] = writer
+    assert (await run_agent(job)).text == "Piano placed."
+    [batch] = [frame for frame in frames if frame["type"] == "command.exec_batch"]
+    row, *placements = batch["commands"]
+    assert row["name"] == "row.create" and len(placements) == 2
+    assert all(item["args"]["destination"]["row_ref"]["command_id"] == row["command_id"] for item in placements)
+    [row_id] = set(daw.project.rows) - before[0]
+    clips = [clip for clip in daw.project.clips.values() if clip.row_id == row_id]
+    assert len(clips) == 2 and sum(len(clip.notes) for clip in clips) == 320
+    assert len(daw.undo_stack) == 1 and daw.undo()
+    assert (set(daw.project.rows), set(daw.project.clips)) == before
+
+
+async def test_compose_applies_explicit_harmony_and_performance_over_model_defaults(world):
+    daw, _, open_bridge, _ = world
+    harmony = {"harmonic_rhythm_beats": 1, "progression": [
+        {"chord": "Am7"}, {"chord": "Dm7"}, {"chord": "G7"}, {"chord": "Cmaj7"}]}
+    args = {"role": "bass", "new_row_name": "Chordal Bass", "brief": "Soft bass over these sevenths",
+            "length_bars": 1, "harmony": harmony, "performance": {"velocity": "soft", "velocity_curve": "crescendo"}}
+    repaired = []
+
+    def writer(brief, errors):
+        assert brief["musical_context"]["harmony_source"] == "explicit"
+        repaired.append(errors)
+        tokens = "A2/4 D2/4 G2/4 C3/4" if errors else "A2/4 E2/4 G2/4 C3/4"
+        return {"role": "bass", "instrument": {"instrument_id": "mixroom.sub_bass", "reason": "fixture"},
+                "notation": {"kind": "line", "line": {"tokens": tokens, "octave_center": 2}},
+                "performance": {"velocity": "hard"}, "summary": "Sevenths"}
+
+    model = Scripted([tool_call("compose", args, "bass"), AIMessage(content="Bass placed.")])
+    job = make_ctx(await open_bridge("compose-controls"), daw, model, "compose-controls", MemorySaver(), text=args["brief"])
+    job.meta["spec_writer"] = writer
+    assert (await run_agent(job)).text == "Bass placed."
+    assert len(repaired) == 2 and "Dm7" in repaired[1][0]
+    row = next(row for row in daw.project.rows.values() if row.name == "Chordal Bass")
+    clip = next(clip for clip in daw.project.clips.values() if clip.row_id == row.row_id)
+    assert [note.pitch % 12 for note in clip.notes] == [9, 2, 7, 0]
+    assert clip.notes[0].velocity < clip.notes[-1].velocity < .7
+
+
+async def test_compose_selected_groove_and_unknown_reference(world):
+    daw, _, open_bridge, _ = world
+    before = list(daw.project.clips["clip_drums_1"].notes)
+    args = {"role": "bass", "new_row_name": "Groove Bass", "brief": "Match the selected groove", "length_bars": 1,
+            "selected_reference": "lock_to_groove"}
+
+    def retry(messages):
+        assert not _result(messages, "invented")["ok"]
+        return tool_call("compose", args, "selected")
+
+    def writer(brief, errors):
+        assert not errors
+        part = next(item for item in brief["musical_context"]["parts"] if item["clip_id"] == "clip_drums_1")
+        assert part["kick_onsets"] == [0, 2]
+        assert len(part["onsets"]) > 2
+        return {**_spec(brief, errors), "notation": {"kind": "line", "line": {"tokens": "A2/4 r/4 E2/4 r/4"}}}
+
+    model = Scripted([tool_call("compose", {**args, "reference_clip_ids": ["invented"]}, "invented"),
+                      retry, AIMessage(content="Groove bass placed.")])
+    job = make_ctx(await open_bridge("compose-groove"), daw, model, "compose-groove", MemorySaver(), text=args["brief"])
+    job.payload["selection"] = {"clip_ids": ["clip_drums_1"]}
+    job.meta["spec_writer"] = writer
+    assert (await run_agent(job)).text == "Groove bass placed."
+    row = next(row for row in daw.project.rows.values() if row.name == "Groove Bass")
+    clip = next(clip for clip in daw.project.clips.values() if clip.row_id == row.row_id)
+    assert [note.start_beat for note in clip.notes] == [0, 2]
+    assert daw.project.clips["clip_drums_1"].notes == before
+
+
+async def test_evaluate_midi_is_read_only_and_limits_measurement_to_requested_window(world):
+    daw, frames, open_bridge, _ = world
+    original = daw.project.state_digest()
+
+    def result(messages):
+        evidence = _result(messages, "inspect")
+        assert evidence["ok"] and evidence["scope"] == "section"
+        assert evidence["window_quarter_beats"] == [1, 2]
+        assert evidence["evaluated_parts"] == 3
+        # The bass has one note held into the range with no attack in the window.
+        bass = next(part for part in evidence["parts"] if part["clip_id"] == "clip_bass_1")
+        assert bass["length_beats"] == 1 and bass["metrics"]["note_count"] == 1
+        return AIMessage(content="Measured the three MIDI parts in the requested range.")
+
+    model = Scripted([tool_call("evaluate_midi", {"scope": "section", "start_beat": 1, "end_beat": 2}, "inspect"), result])
+    manifest = daw.manifest()
+    manifest["access"]["can_mutate"] = False
+    job = make_ctx(await open_bridge("midi-readonly"), daw, model, "midi-readonly", MemorySaver(),
+                   text="Evaluate this one-beat section", manifest=manifest)
+    assert (await run_agent(job)).text.startswith("Measured")
+    assert daw.project.state_digest() == original and not daw.undo_stack
+    assert not any(frame["type"] == "command.exec_batch" for frame in frames)

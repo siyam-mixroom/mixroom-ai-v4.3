@@ -153,6 +153,17 @@ def beats_per_bar(meter: dict) -> float:
     return numerator * (4.0 / denominator)
 
 
+def meter_pulses(meter: dict[str, Any]) -> tuple[float, ...]:
+    """Quarter-note beat locations for simple and common grouped meters."""
+    numerator, denominator = meter["numerator"], meter["denominator"]
+    unit = 4 / denominator
+    if denominator >= 8 and numerator > 3 and numerator % 3 == 0:
+        return tuple(index * unit for index in range(0, numerator, 3))
+    if denominator >= 8 and numerator in {5, 7}:
+        return tuple(index * unit for index in range(0, numerator - 1, 2))
+    return tuple(index * unit for index in range(numerator))
+
+
 def _duration(text: str | None) -> int:
     value = int(text or 4)
     if not 1 <= value <= 512:

@@ -2,18 +2,22 @@
 from __future__ import annotations
 
 import time
+from itertools import pairwise
 from typing import Any
 
 from ..graphs.common import stable_id
 from .brief import ROLES
 from .context import brief_length, default_harmony, harmonize_motif, harmony_spans
+from .library import curated_patterns
 from .models import Candidate, Finding, MidiNote, MidiTrack
 from .motifs import transform
+from .patterns import genre_of
 from .performance import humanize
 from .providers import ProviderCapabilities, ProviderError
 from .render import drum_lane_pitches
 from .source import parse_notes
-from .theory import beats_per_bar, chord_classes, midi_pitch
+from .theory import beats_per_bar, chord_classes, meter_pulses, midi_pitch
+from .voice_leading import pitch_ranges, voice
 
 
 class RulesProvider:
@@ -31,6 +35,7 @@ class RulesProvider:
         length = brief_length(brief)
         bar = beats_per_bar(project["meter"])
         seed = brief.get("seed") or 0
+        genre = genre_of(brief.get("style_tags") or [])
         instrument_id = (brief.get("constraints") or {}).get("instrument_id")
         instrument = next((item for item in manifest.get("instruments") or [] if item.get("instrument_id") == instrument_id), None)
         if instrument is None:
@@ -54,7 +59,7 @@ class RulesProvider:
                 else:
                     notes = vary(notes, length=length, bar=bar, seed=seed, percussion=role == "drums")
         elif role == "drums":
-            notes = _drums(instrument, length, bar, brief["density"], seed)
+            notes = _drums(brief, instrument, length, bar, genre, seed)
         else:
             spans = (brief.get("musical_context") or {}).get("harmony_spans")
             if editing in {"harmonize", "reharmonize"}:
@@ -67,34 +72,80 @@ class RulesProvider:
                 timeline = [(span["start_beat"], span["end_beat"], span["chord"]) for span in spans]
             else:
                 timeline = harmony_spans(brief.get("harmony") or default_harmony(project), length)
-            notes = _pitched(brief, timeline, instrument, role, seed)
-        if editing != "variation" and (brief.get("performance") or editing == "humanize"):
+            notes = _pitched(brief, timeline, instrument, role, genre, seed)
+        if brief.get("performance") or editing == "humanize":
+            controls = brief.get("performance") or {"humanize": .3, "velocity_curve": "accent_downbeats"}
+            factor = {"soft": .78, "hard": 1.16}.get(controls.get("velocity") or "", 1.)
+            if factor != 1.:
+                notes = [note.model_copy(update={"velocity": min(1., note.velocity * factor)}) for note in notes]
             notes = humanize(notes, length=length, beat_seconds=60 / project["tempo_bpm"], bar_beats=bar, seed=seed,
-                             controls=brief.get("performance") or {"humanize": .3, "velocity_curve": "accent_downbeats"}, percussion=role == "drums")
-        return Candidate(candidate_id=stable_id(brief["brief_id"], f"rules:{seed}"), provider="rules", provider_revision="2",
+                             controls=controls, percussion=role == "drums")
+        return Candidate(candidate_id=stable_id(brief["brief_id"], f"rules:{seed}"), provider="rules", provider_revision="3",
                          seed=seed, project_revision=brief["project_digest"], context_ref=brief["brief_id"],
                          tracks=[MidiTrack(track_id=source["clip_id"] if source else f"generated:{role}", role=role,
                                            instrument_id=instrument_id, percussion=role == "drums", length_beats=length,
                                            project_start_beat=target["start_beat"], section=(brief.get("section") or {}).get("name"), notes=notes)],
                          tempo_events=[(0, project["tempo_bpm"])], meter_events=[(0, project["meter"]["numerator"], project["meter"]["denominator"])],
-                         findings=findings, generation_seconds=time.monotonic() - started)
+                         findings=findings, generation_seconds=time.monotonic() - started,
+                         provenance={"genre": genre} if genre else {})
 
 
-def _drums(instrument: dict[str, Any], length: float, bar: float, density: str, seed: int) -> list[MidiNote]:
+def _drums(brief: dict[str, Any], instrument: dict[str, Any], length: float, bar: float, genre: str | None,
+           seed: int) -> list[MidiNote]:
     kit = drum_lane_pitches(instrument, fallback=True)
-    hits = [("kick", 0., .89), ("snare", .25, .76), ("kick", .5, .86), ("snare", .75, .82)]
-    if density != "low":
-        hits += [("hat_closed", offset / 8, .56 if offset % 2 else .68) for offset in range(8)]
+    density = brief["density"]
+    meter = brief["project"]["meter"]
+    pulses = meter_pulses(meter)
+    library = next((part for part in curated_patterns() if part.role == "drums" and genre in part.genres), None)
+    if library and meter == {"numerator": 4, "denominator": 4}:
+        lanes = library.notation["drums"]["lanes"].copy()
+        if genre == "rock":
+            lanes.update(kick="x.......x.x.....", hat_closed="x.x.x.x.x.x.x...", hat_open="..............x.")
+        if genre == "house" and "clap" not in kit:
+            lanes["snare"] = lanes.pop("clap")
+        hits = [(lane, index / 16, .85 if lane == "kick" else .74 if lane in {"snare", "clap"} else .5 + (index % 4 == 0) * .15)
+                for lane, pattern in lanes.items() for index, mark in enumerate(pattern) if mark != "."]
+        if density == "low":
+            hits = [hit for hit in hits if not hit[0].startswith("hat")][:6]
+    else:
+        hits = [("kick" if index % 2 == 0 else "snare", beat / bar, .84 - (index % 2) * .08)
+                for index, beat in enumerate(pulses)]
+        if density != "low":
+            hits += [("hat_closed", (left + (right - left) * offset) / bar, velocity)
+                     for left, right in pairwise((*pulses, bar)) for offset, velocity in ((0., .65), (.5, .54))]
     notes = []
+    energy = brief.get("energy", .5)
+    function = (brief.get("section") or {}).get("function")
+    swing = (brief.get("performance") or {}).get("swing", .35 if genre == "lofi" else 0.)
+    syncopation = (brief.get("groove") or {}).get("syncopation", energy)
+    locked = genre == "house" and function not in {"breakdown", "outro"}
     for index in range(int(length / bar + .999)):
         pattern = hits.copy()
-        if (index + 1) % 4 == 0 and density != "low":
-            pattern.extend([("snare", .875, .43), ("snare", .9375, .62 if seed % 2 else .56)])
+        if not locked and (index + 1) % 4 == 0 and density != "low":
+            final_pulse = pulses[-1] / bar
+            fill = final_pulse + (1 - final_pulse) * (.75 if seed % 2 else .5)
+            pattern.append(("tom_lo" if genre == "rock" and "tom_lo" in kit else "snare", fill, .42 + energy * .25))
+        if not locked and density == "high" and syncopation > .5 and index % 2:
+            pattern.append(("kick", .6875 if seed % 2 else .5625, .64))
+        if density == "med" and len(pattern) > 12:
+            anchors = [hit for hit in pattern if not hit[0].startswith("hat")]
+            hats = [hit for hit in pattern if hit[0].startswith("hat")]
+            # Retain the backbeat and give the available slots an even hat pattern.
+            available = max(0, 12 - len(anchors))
+            pattern = anchors + [hats[index * len(hats) // available] for index in range(available)]
+        seen = set()
         for lane, offset, velocity in pattern:
             start = (index + offset) * bar
+            if lane.startswith("hat") and round(offset * 16) % 2:
+                start += swing * bar / 32
             duration = min(.16, length - start)
             if lane in kit and duration > 0:
-                notes.append(MidiNote(pitch=kit[lane], start_beat=start, length_beats=duration, velocity=velocity))
+                key = (kit[lane], start)
+                if key in seen:
+                    continue
+                seen.add(key)
+                gain = .91 + .18 * energy - (.08 if function in {"intro", "outro", "breakdown"} else 0)
+                notes.append(MidiNote(pitch=key[0], start_beat=start, length_beats=duration, velocity=min(1., velocity * gain)))
     return notes
 
 
@@ -109,18 +160,33 @@ def _pitch(pc: int, octave: int, instrument: dict[str, Any]) -> int:
 
 
 def _pitched(brief: dict[str, Any], timeline: list[tuple[float, float, str]], instrument: dict[str, Any],
-             role: str, seed: int) -> list[MidiNote]:
+             role: str, genre: str | None, seed: int) -> list[MidiNote]:
     project = brief["project"]
     notes = []
+    previous: list[int] = []
+    ranges = pitch_ranges(instrument)
+    kicks = sorted({beat for part in (brief.get("musical_context") or {}).get("parts") or []
+                    if part.get("role") == "drums" and not part.get("reference_only") for beat in part.get("kick_onsets") or []})
     for index, (start, end, symbol) in enumerate(timeline):
         classes = chord_classes(symbol, project["key"], project["scale"])
         span = end - start
         if role in {"chords", "pad"}:
-            hits = [(pc, start, span * .91, .66 if role == "pad" else .77) for pc in classes]
+            shape = "pad" if role == "pad" else "spread" if genre in {"rnb", "lofi", "rock"} else "close"
+            previous = voice(classes, 4, shape, ranges, previous, force_bass="/" in symbol)
+            offsets = (0., .625) if role == "chords" and genre in {"rnb", "hip_hop"} and brief["density"] == "high" else (0.,)
+            notes.extend(MidiNote(pitch=pitch, start_beat=start + span * offset,
+                                  length_beats=span * (.90 if len(offsets) == 1 else .33), velocity=.66 if role == "pad" else .75)
+                         for offset in offsets for pitch in previous)
+            continue
         elif role == "bass":
-            hits = [(classes[0], start, span * .65, .85)]
-            if brief["density"] != "low" and span >= 2:
-                hits.append((classes[-1], start + span * .75, span * .17, .67))
+            accents = [beat for beat in kicks if start <= beat < end]
+            offsets = {"house": (.125, .375, .625, .875), "rock": (0., .5), "rnb": (0., .625),
+                       "hip_hop": (0., .375, .75), "pop": (0., .5, .75)}.get(genre or "", (0., .75))
+            starts = accents or [start + span * offset for offset in offsets]
+            starts = starts[:1 if brief["density"] == "low" or span < 2 else 4]
+            hits = [(classes[0] if index == 0 or genre == "house" else classes[-1], beat,
+                     (next_beat - beat) * (.7 if genre == "rock" else .86), .85 if index == 0 else .69)
+                    for index, (beat, next_beat) in enumerate(pairwise([*starts, end]))]
         else:
             tones = (classes[0], classes[(seed + index) % len(classes)], classes[-1])
             offsets = (0., .5, .75) if brief["density"] != "low" else (0., .67)
@@ -132,11 +198,12 @@ def _pitched(brief: dict[str, Any], timeline: list[tuple[float, float, str]], in
     return notes
 
 
-def vary(notes: list[MidiNote], *, length: float, bar: float, seed: int, percussion: bool = False) -> list[MidiNote]:
+def vary(notes: list[MidiNote], *, length: float, bar: float, seed: int, percussion: bool = False, variation_start: float | None = None) -> list[MidiNote]:
     """Keep the motif and local pitches. Vary the last bar's rhythm and articulation."""
     direction = 1 if seed % 2 else -1
+    onset = max(0., length - bar) if variation_start is None else variation_start
     return [note.model_copy(update={
         "length_beats": min(length - note.start_beat, note.length_beats * (.85 if direction > 0 else 1.08)),
         "velocity": min(1., max(.01, note.velocity + direction * (.05 if percussion else .09))),
-    }) if note.start_beat >= max(0., length - bar) and index % 2 == 0 else note
+    }) if note.start_beat >= onset and index % 2 == 0 else note
         for index, note in enumerate(notes)]

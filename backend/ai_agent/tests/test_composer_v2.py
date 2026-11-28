@@ -108,6 +108,50 @@ async def test_shared_harmony_uses_clip_local_beats_and_observed_inversions():
     assert bounded["coverage"] == "bounded" and not bounded["harmony_spans"]
 
 
+async def test_context_finds_a_sustained_inverted_seventh_in_an_explicit_reference():
+    from ai_agent.composer.context import build_context
+
+    snapshot, manifest = world()
+    snapshot["clips"] = [
+        {"clip_id": f"unrelated-{i}", "kind": "midi", "row_id": 2, "start_beat": 0, "length_beats": 4,
+         "note_count": 1, "midi_notes": [[72, 0, 1, .7]]} for i in range(5)
+    ]
+    snapshot["clips"].append({"clip_id": "reference", "kind": "midi", "row_id": 3, "start_beat": 0, "length_beats": 4,
+                              "note_count": 4, "midi_notes": [[52, 0, 4, .7], [55, .02, 3.98, .7],
+                                                             [60, .04, 3.96, .7], [71, .06, 3.94, .7]]})
+    args = {"role": "bass", "length_bars": 1, "relationships": [
+        {"target": {"clip_id": "reference"}, "relation": "follow_harmony"}]}
+    brief = build_brief(args, snapshot, manifest, user_text="Follow the keys", digest=None, run_id="sustained")
+    context = await build_context(brief, snapshot, None)
+    assert context["parts"][0]["clip_id"] == "reference"
+    assert context["harmony_source"] == "observed_voicings"
+    assert context["harmony_spans"] == [{"start_beat": .06, "end_beat": 4., "chord": "Cmaj7/E"}]
+    assert context["coverage"] == "bounded" and context["harmony_coverage"] == .985
+
+
+async def test_curated_drum_genres_have_distinct_accents_and_repeatable_seeded_fills():
+    from ai_agent.evals.composer.benchmarks import GENRES, _fixture, corpus
+
+    patterns = {}
+
+    async def generate(case, seed):
+        snapshot, manifest, args = _fixture(case)
+        commands, error = await realize_commands(
+            [{"name": "compose", "args": {**args, "seed": seed, "provider": "rules"}}], snapshot=snapshot,
+            manifest=manifest, user_text=case["prompt"], digest=None, run_id=case["case"])
+        assert commands and not error
+        return [(note["pitch"], note["start_beat"]) for note in commands[0]["args"]["notes"]]
+
+    for genre in GENRES:
+        case = next(case for case in corpus() if case["genre"] == genre and case["task"] == "drums")
+        one = await generate(case, 45)
+        assert one == await generate(case, 45)
+        if genre != "house":
+            assert one != await generate(case, 46)
+        patterns[genre] = tuple(note for note in one if note[1] < 4)
+    assert len(set(patterns.values())) == len(GENRES)
+
+
 def midi_bytes(*, orphan=False):
     import io
 

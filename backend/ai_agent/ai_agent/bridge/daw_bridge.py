@@ -125,7 +125,8 @@ class DawBridge:
                     raise BridgeError("unknown_command", f"The connected DAW does not support {c.name}.")
                 if self.contracts.commands[c.name].mutating and not (self.manifest.get("access") or {}).get("can_mutate", True):
                     raise BridgeError("forbidden_viewer", "The active project is view-only.")
-            errors = self.contracts.validate_args(c.name, c.args)
+            supports_row_ref = self.manifest is None or self.manifest.get("midi_create_clip_row_ref") is True
+            errors = self.contracts.validate_args(c.name, c.args, internal=supports_row_ref)
             if errors:
                 raise BridgeError("invalid_args", f"{c.name}: {errors[0]}", details={"command": c.name, "errors": errors})
 

@@ -42,6 +42,7 @@ from .tools import (
     ASK,
     COMPOSE,
     DECIDE,
+    EVALUATE_MIDI,
     PLAN_READ,
     PLAN_UPDATE,
     PRODUCE,
@@ -315,6 +316,16 @@ async def tools(state: AgentState) -> dict[str, Any]:
         elif call["name"] in {PROJECT_CHECKPOINT, PROJECT_COMPARE} and "project.snapshot" in (ctx.manifest.get("queries") or []):
             result = await _project_checkpoint_tool(ctx, call, checkpoints)
             update["project_checkpoints"] = checkpoints
+            out.append(_tool_message(call, result))
+        elif call["name"] == EVALUATE_MIDI and {"project.snapshot", "clip.notes"} <= set(ctx.manifest.get("queries") or []):
+            from ...composer.project_evaluation import evaluate_project_midi
+
+            try:
+                result = await evaluate_project_midi(ctx.bridge, call.get("args") or {}, ctx.payload.get("selection"))
+            except BridgeError as exc:
+                if await _cancelled(ctx):
+                    raise
+                result = {"ok": False, "error": exc.code, "message": exc.message}
             out.append(_tool_message(call, result))
         elif kind == "read":
             out.append(ToolMessage(content=await _read(kit, call), tool_call_id=call["id"], name=call["name"]))
@@ -748,8 +759,10 @@ async def _prepare_batch(ctx: dispatch.JobContext, kit: AgentTools, calls: list[
             return {"error": {"ok": False, "applied": False, "code": "missing_revision",
                               "message": "A current project revision is required before placing generated MIDI."}}
         await ctx.bridge.status("running", mode=ctx.mode, phase="compose", progress=0.5, message="Writing the part")
+        selection = ctx.payload.get("selection")
+        composition_snapshot = {**full, "selection": selection} if isinstance(selection, dict) else full
         commands, error = await realize_commands(
-            commands, snapshot=full, manifest=ctx.manifest, user_text=said,
+            commands, snapshot=composition_snapshot, manifest=ctx.manifest, user_text=said,
             digest=full.get("state_digest"), run_id=ctx.run_id, writer=ctx.meta.get("spec_writer"), usage=ctx.meta.get("usage"),
             read_notes=reader, evidence=composition,
         )
@@ -801,7 +814,7 @@ async def _apply(ctx: dispatch.JobContext, prepared: dict[str, Any], *, confirme
         return {"messages": _answer_calls(prepared.get("calls") or [], skipped), "receipts": []}
     round_no = int(prepared.get("round") or 0)
     commands = [
-        Command(command["name"], command["args"], command_id=stable_id(ctx.run_id, f"agent:{round_no}:{index}:{command['name']}"))
+        Command(command["name"], command["args"], command_id=command.get("command_id") or stable_id(ctx.run_id, f"agent:{round_no}:{index}:{command['name']}"))
         for index, command in enumerate(prepared["commands"])
     ]
     await ctx.bridge.status("running", mode=ctx.mode, phase="execute", progress=0.7, message="Applying")

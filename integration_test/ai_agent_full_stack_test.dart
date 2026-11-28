@@ -115,6 +115,39 @@ void main() {
         return;
       }
       final undoDepth = start['undo_depth'] as int;
+      if (scenario == 'segmented') {
+        await tester.runAsync(
+          () => editor
+              .submit('Compose sixteen bars of dense piano.')
+              .timeout(const Duration(seconds: 90)),
+        );
+        final clips = (editor.snapshot()['clips'] as List).cast<Map>()
+          ..sort(
+            (left, right) =>
+                (left['start_ms'] as num).compareTo(right['start_ms'] as num),
+          );
+        expect(clips, hasLength(2));
+        expect(clips.map((clip) => clip['row_id']).toSet(), hasLength(1));
+        expect(clips[0]['start_ms'], closeTo(0, 1));
+        expect(clips[1]['start_ms'], closeTo(clips[0]['length_ms'] as num, 1));
+        final beatMs = 60000 / (start['tempo_bpm'] as num);
+        expect(
+          (clips[1]['start_ms'] as num) + (clips[1]['length_ms'] as num),
+          closeTo(64 * beatMs, 2),
+        );
+        expect(
+          clips.fold<int>(
+            0,
+            (count, clip) => count + (clip['midi_notes'] as List).length,
+          ),
+          320,
+        );
+        expect(editor.snapshot()['undo_depth'], undoDepth + 1);
+        await tester.runAsync(editor.undo);
+        expect(editor.snapshot()['clips'], isEmpty);
+        expect(editor.snapshot()['undo_depth'], undoDepth);
+        return;
+      }
       if (scenario == 'midi_llm') {
         await tester.runAsync(
           () => editor

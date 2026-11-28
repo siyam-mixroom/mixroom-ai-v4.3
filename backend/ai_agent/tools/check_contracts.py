@@ -86,6 +86,8 @@ def main() -> int:
     names = set()
     for cmd in catalog["commands"]:
         Draft7Validator.check_schema(cmd["params"])
+        if "internal_destination" in cmd:
+            Draft7Validator.check_schema(cmd["internal_destination"])
         if not cmd["description"]:
             print(f"FAIL {cmd['name']}: missing description")
             failures += 1
