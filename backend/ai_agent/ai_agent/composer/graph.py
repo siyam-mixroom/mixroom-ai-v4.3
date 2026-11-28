@@ -101,6 +101,8 @@ async def realize_commands(
         provider = args.get("provider") or ("llm" if writer is not None else get_settings().composer_provider)
         if args.get("operation"):
             brief["operation"] = args["operation"]
+            brief["variation_kind"] = args.get("variation_kind")
+            brief["variation_amount"] = args.get("variation_amount")
             provider = "rules"
         if args.get("performance") is not None:
             if problems := contract_problems("Performance", args["performance"]):
@@ -119,7 +121,8 @@ async def realize_commands(
         except ValueError as exc:
             return [], f"I couldn't place that part safely. {exc}"
         if evidence is not None:
-            evidence.append({"candidate_id": candidate.candidate_id, "provider": candidate.provider, "seed": candidate.seed,
+            evidence.append({"candidate_id": candidate.candidate_id, "provider": candidate.provider,
+                             "provider_revision": candidate.provider_revision, "seed": candidate.seed, "provenance": candidate.provenance,
                              "project_revision": candidate.project_revision, "generation_seconds": round(candidate.generation_seconds, 3),
                              "evaluation": report, "rejected": rejected[:3]})
     limits = manifest.get("limits") or {}

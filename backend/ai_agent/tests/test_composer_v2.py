@@ -290,3 +290,37 @@ def test_audio_findings_only_use_overlapping_rendered_evidence():
     ]}
     assert audio_findings("analysis.rows", rows) == [{"code": "possible_band_competition", "rows": [1, 2],
                                                      "bands": ["low"], "confidence": "heuristic", "source": "overlapping_row_renders"}]
+
+
+def test_blinded_listening_sheet_keeps_preferences_empty_and_hides_provider():
+    from ai_agent.evals.composer.listening import blank_pairs
+
+    sheet = blank_pairs([{"pair": "pair-01", "brief": "Write a sparse example.", "A": "private_key"}])
+    pair = sheet["pairs"][0]
+    assert sheet["status"] == "unscored"
+    assert pair["overall_preference"] is None
+    assert all(value is None for part in pair["scores"].values() for value in part.values())
+    assert "private_key" not in str(sheet)
+
+
+def test_bounded_motif_development_refuses_occupied_or_out_of_range_space():
+    from ai_agent.composer.motifs import transform
+
+    project = {"key": "C", "scale": "major", "key_known": True}
+    motif = [MidiNote(pitch=60, start_beat=0, length_beats=1, velocity=.7),
+             MidiNote(pitch=64, start_beat=1, length_beats=.5, velocity=.8)]
+    assert [n.pitch for n in transform(motif, "diatonic", project, 4, 1)] == [62, 65]
+    assert [n.pitch for n in transform(motif, "register", project, 4, 1)] == [72, 76]
+    assert [n.pitch for n in transform(motif, "chromatic", project, 4, -1)] == [59, 63]
+    response = transform(motif, "call_response", project, 4, None)
+    assert [n.start_beat for n in response] == [0, 1, 2, 3]
+    assert response[:2] == motif
+    assert [n.pitch for n in transform(motif, "ornament", project, 4, None)][:2] == [59, 60]
+    assert transform(motif, "cadence", project, 4, None)[-1].pitch == 60
+    assert [n.length_beats for n in transform(motif, "augment", project, 4, None)] == [2, 1]
+    assert [n.length_beats for n in transform(motif, "diminish", project, 4, None)] == [.5, .25]
+    assert len(transform(motif, "extend", project, 4, None)) == 4
+    with pytest.raises(ValueError, match="would exceed"):
+        transform(motif, "augment", project, 2, None)
+    with pytest.raises(ValueError, match="second half"):
+        transform(motif, "call_response", project, 2, None)

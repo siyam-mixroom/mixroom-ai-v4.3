@@ -131,6 +131,7 @@ async def run(args) -> None:
     from ai_agent.composer.graph import realize_commands
     from ai_agent.composer.providers import MidiLlmProvider
     from ai_agent.config import get_settings
+    from ai_agent.evals.composer.listening import blank_pairs
 
     legacy = await asyncio.to_thread(_load_baseline, args.baseline)
     cases = corpus()
@@ -139,6 +140,7 @@ async def run(args) -> None:
     previous_local: dict[str, dict[str, Any]] = {}
     if args.resume and args.output.exists():
         previous = json.loads(args.output.read_text())
+        runtime = previous.get("runtime")
         previous_local = {row["case"]: row for row in previous["rows"]
                           if row["provider"] == "midi_llm" and row["status"] in {"valid", "rejected"}}
     local_remaining = args.local_limit
@@ -181,7 +183,10 @@ async def run(args) -> None:
             rows.append(existing or {"case": case["case"], "provider": "midi_llm", "status": "unrun" if local_allowed else "unsupported"})
     if args.listening_dir:
         (args.listening_dir / "answer-key.json").write_text(json.dumps(listening, indent=2))
-    if runtime:
+        briefs = {case["case"]: case["prompt"] for case in cases}
+        sheet = blank_pairs([{"pair": item["pair"], "brief": briefs[item["case"]]} for item in listening])
+        (args.listening_dir / "listening-sheet.json").write_text(json.dumps(sheet, indent=2))
+    if local_remaining != args.local_limit and runtime:
         runtime = {**runtime, "after": await MidiLlmProvider(get_settings()).health()}
     args.output.write_text(json.dumps({"runtime": runtime, "rows": rows}, indent=2))
     for provider in ("baseline_scripted", "rules", "midi_llm"):

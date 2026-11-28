@@ -14,6 +14,7 @@ from langchain_core.tools import StructuredTool
 
 from ...bridge.daw_bridge import DawBridge
 from ...composer.brief import ROLES
+from ...composer.motifs import KINDS
 from ...config import get_settings
 from ...contracts import Contracts, get_contracts
 from ...docs.search import DocStore
@@ -58,7 +59,11 @@ _COMPOSE_SCHEMA: dict[str, Any] = {
                               "description": "Optional in-memory harmonic improvements for new parts, within n_candidates. Use only when the brief calls for refinement."},
         "seed": {"type": "integer", "minimum": 0, "maximum": 4294967295, "description": "Optional reproducible generation seed."},
         "operation": {"type": "string", "enum": ["humanize", "variation", "harmonize", "reharmonize"],
-                      "description": "Humanize or vary a complete clip_id while preserving pitches. Harmonize or reharmonize observed MIDI as new chords or pad on an overlapping target."},
+                      "description": "Humanize or vary a complete clip_id. Harmonize or reharmonize observed MIDI as new chords or pad on an overlapping target."},
+        "variation_kind": {"type": "string", "enum": list(KINDS),
+                           "description": "Optional explicit motif change for variation. Choose a pitch-changing option only if requested."},
+        "variation_amount": {"type": "integer", "minimum": -12, "maximum": 12,
+                             "description": "Optional signed steps for chromatic, diatonic or octave register variation."},
         "performance": {**get_contracts().schemas["composition.schema.json"]["$defs"]["Performance"],
                         "description": "Optional controls for deterministic composition or humanization."},
         "constraints": {

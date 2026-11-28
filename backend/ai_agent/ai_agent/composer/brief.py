@@ -12,6 +12,7 @@ import re
 from typing import Any
 
 from ..graphs.common import stable_id
+from .motifs import KINDS
 from .theory import beats_per_bar, project_key
 
 ROLES = frozenset({"drums", "bass", "chords", "pad", "melody", "lead", "arp"})
@@ -52,6 +53,13 @@ def compose_problem(args: dict[str, Any]) -> str | None:
         return "compose provider is unavailable"
     if args.get("operation") not in (None, "humanize", "variation", "harmonize", "reharmonize"):
         return "compose source operation is unsupported"
+    kind = args.get("variation_kind")
+    amount = args.get("variation_amount")
+    if kind is not None and (kind not in KINDS or args.get("operation") != "variation"):
+        return "compose variation_kind requires an explicit variation operation"
+    if amount is not None and (kind not in {"chromatic", "diatonic", "register"} or
+                               type(amount) is not int or not -12 <= amount <= 12 or (kind == "register" and abs(amount) > 3)):
+        return "variation_amount must fit the requested degree, chromatic or octave shift"
     cycles = args.get("refinement_cycles", 0)
     if not isinstance(cycles, int) or isinstance(cycles, bool) or not 0 <= cycles <= 2:
         return "compose refinement_cycles must be an integer from 0 to 2"

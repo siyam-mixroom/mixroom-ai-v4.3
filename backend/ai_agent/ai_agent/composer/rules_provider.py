@@ -8,6 +8,7 @@ from ..graphs.common import stable_id
 from .brief import ROLES
 from .context import brief_length, default_harmony, harmonize_motif, harmony_spans
 from .models import Candidate, Finding, MidiNote, MidiTrack
+from .motifs import transform
 from .performance import humanize
 from .providers import ProviderCapabilities, ProviderError
 from .render import drum_lane_pitches
@@ -45,7 +46,13 @@ class RulesProvider:
         if source:
             notes = parse_notes(source["notes"], length)
             if editing == "variation":
-                notes = vary(notes, length=length, bar=bar, seed=seed, percussion=role == "drums")
+                kind = brief.get("variation_kind")
+                if kind:
+                    if role == "drums" and kind in {"chromatic", "diatonic", "register", "ornament", "cadence"}:
+                        raise ProviderError("unsupported", "Pitch-changing motif transformations require a pitched source.")
+                    notes = transform(notes, kind, project, length, brief.get("variation_amount"))
+                else:
+                    notes = vary(notes, length=length, bar=bar, seed=seed, percussion=role == "drums")
         elif role == "drums":
             notes = _drums(instrument, length, bar, brief["density"], seed)
         else:
