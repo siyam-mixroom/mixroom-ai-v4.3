@@ -165,8 +165,10 @@ def _pitched(brief: dict[str, Any], timeline: list[tuple[float, float, str]], in
     notes = []
     previous: list[int] = []
     ranges = pitch_ranges(instrument)
-    kicks = sorted({beat for part in (brief.get("musical_context") or {}).get("parts") or []
-                    if part.get("role") == "drums" and not part.get("reference_only") for beat in part.get("kick_onsets") or []})
+    drums = [part for part in (brief.get("musical_context") or {}).get("parts") or []
+             if part.get("role") == "drums" and not part.get("reference_only")]
+    groove_sources = [part for part in drums if "lock_to_groove" in (part.get("requested_relations") or [])]
+    kicks = sorted({beat for part in groove_sources or drums for beat in part.get("kick_onsets") or []})
     for index, (start, end, symbol) in enumerate(timeline):
         classes = chord_classes(symbol, project["key"], project["scale"])
         span = end - start

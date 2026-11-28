@@ -9,6 +9,35 @@ from .theory import chord_classes
 from .voice_leading import pitch_ranges
 
 
+def align_bass_attack(candidate: Candidate, brief: dict[str, Any]) -> Candidate | None:
+    """Move one nearby bass attack onto a measured kick, preserving the phrase."""
+    if brief["role"] != "bass" or brief.get("source") or not any(
+        item["relation"] == "lock_to_groove" for item in brief.get("relationships") or []
+    ):
+        return None
+    kicks = {beat for part in brief["musical_context"].get("parts") or []
+             if part.get("role") == "drums" and not part.get("reference_only") for beat in part.get("kick_onsets") or []}
+    track = candidate.tracks[0]
+    for index, note in enumerate(track.notes):
+        near = [beat for beat in kicks if .07 <= abs(beat - note.start_beat) <= .15]
+        if not near or any(abs(beat - note.start_beat) < .07 for beat in kicks):
+            continue
+        beat = min(near, key=lambda point: (abs(point - note.start_beat), point))
+        end = beat + note.length_beats
+        if end > track.length_beats or any(i != index and other.pitch == note.pitch and beat < other.end_beat and end > other.start_beat
+                                           for i, other in enumerate(track.notes)):
+            continue
+        notes = list(track.notes)
+        notes[index] = note.model_copy(update={"start_beat": beat})
+        return candidate.model_copy(update={
+            "candidate_id": stable_id(candidate.candidate_id, f"aligned-bass:{index}:{beat}"),
+            "tracks": [track.model_copy(update={"notes": notes})],
+            "findings": [*candidate.findings, Finding(code="refined_bass_kick_alignment", severity="info", track_id=track.track_id,
+                                                      message="Moved one nearby bass attack onto the measured kick.", beats=[beat])],
+        })
+    return None
+
+
 def reduce_strong_beat_tension(candidate: Candidate, report: dict[str, Any], brief: dict[str, Any],
                                instrument: dict[str, Any]) -> Candidate | None:
     if brief.get("source") or brief["role"] not in {"melody", "lead", "bass", "arp"}:

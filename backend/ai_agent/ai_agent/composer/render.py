@@ -73,7 +73,12 @@ def render(spec: dict[str, Any], brief: dict[str, Any], instrument: dict[str, An
         notes = _drums(spec["notation"]["drums"], instrument or {}, length, project["meter"], spec.get("performance") or {})
     elif kind == "chords":
         chords = spec["notation"]["chords"]
-        notes = _chords({**chords, "harmony": brief.get("harmony") or chords["harmony"]}, project, length, instrument, spec.get("performance") or {})
+        observed = None
+        if not brief.get("harmony") and any(item["relation"] == "follow_harmony" for item in brief.get("relationships") or []):
+            observed = [(span["start_beat"], span["end_beat"], span["chord"])
+                        for span in (brief.get("musical_context") or {}).get("harmony_spans") or []]
+        notes = _chords({**chords, "harmony": brief.get("harmony") or chords["harmony"]}, project, length, instrument,
+                        spec.get("performance") or {}, observed=observed)
     elif kind == "line":
         notes = _line(spec["notation"]["line"], project, length, spec.get("performance") or {})
     elif kind == "arp":
@@ -189,10 +194,11 @@ def _fill_drums(notes: list[dict[str, Any]], fills: list[dict[str, Any]], pitche
     return notes
 
 
-def _chords(chords: dict[str, Any], project: dict, length: float, instrument: dict | None, performance: dict) -> list[dict[str, Any]]:
+def _chords(chords: dict[str, Any], project: dict, length: float, instrument: dict | None, performance: dict,
+            *, observed: list[tuple[float, float, str]] | None = None) -> list[dict[str, Any]]:
     rhythm = chords["rhythm"]
     step = beats_per_bar(project["meter"]) / len(rhythm)
-    spans = harmony_spans(chords["harmony"], length)
+    spans = harmony_spans(chords["harmony"], length) if observed is None else observed
     ranges = pitch_ranges(instrument)
     octave = int(chords.get("octave_center") or 4)
     velocity = _VELOCITY.get(performance.get("velocity") or "soft", 0.55)

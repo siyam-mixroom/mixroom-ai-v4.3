@@ -1111,3 +1111,28 @@ async def test_evaluate_midi_is_read_only_and_limits_measurement_to_requested_wi
     assert (await run_agent(job)).text.startswith("Measured")
     assert daw.project.state_digest() == original and not daw.undo_stack
     assert not any(frame["type"] == "command.exec_batch" for frame in frames)
+
+
+async def test_new_accompaniment_follows_verified_piano_without_touching_the_source(world):
+    daw, _, open_bridge, _ = world
+    notes_before = list(daw.project.clips["clip_keys_1"].notes)
+    args = {"role": "chords", "brief": "Follow the piano harmony and keep the original",
+            "instrument_id": "mixroom.ep_keys", "new_row_name": "Accompaniment", "length_bars": 1,
+            "relationships": [{"target": {"clip_id": "clip_keys_1"}, "relation": "follow_harmony"}]}
+
+    def writer(_brief, _errors):
+        unrelated = {"harmonic_rhythm_beats": 4, "progression": [{"chord": "G"}]}
+        return {"role": "chords", "instrument": {"instrument_id": "mixroom.ep_keys", "reason": "fixture"},
+                "notation": {"kind": "chords", "chords": {"harmony": unrelated, "voicing": "close",
+                                                         "rhythm": "x---------------", "octave_center": 4}},
+                "performance": {}, "summary": "Accompaniment"}
+
+    model = Scripted([tool_call("compose", args, "follow"), AIMessage(content="Placed accompaniment.")])
+    job = make_ctx(await open_bridge("compose-follow"), daw, model, "compose-follow", MemorySaver(), text=args["brief"])
+    job.meta["spec_writer"] = writer
+    assert (await run_agent(job)).text == "Placed accompaniment."
+    assert daw.project.clips["clip_keys_1"].notes == notes_before
+    row = next(row for row in daw.project.rows.values() if row.name == "Accompaniment")
+    clip = next(clip for clip in daw.project.clips.values() if clip.row_id == row.row_id)
+    assert {note.pitch % 12 for note in clip.notes if note.start_beat == 0} == {9, 0, 4}
+    assert {note.pitch % 12 for note in clip.notes if note.start_beat == 2} == {5, 9, 0}

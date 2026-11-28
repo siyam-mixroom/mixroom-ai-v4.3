@@ -772,3 +772,24 @@ async def test_segment_waves_stop_after_the_project_changes(world, monkeypatch):
     assert "remaining generated parts were held" in result.text.lower()
     assert result.details["status"] == "partial"
     assert all(clip.start_beat < 64 for clip in daw.project.clips.values())
+
+
+async def test_repeated_sections_copy_each_layer_of_the_same_role_once(world):
+    daw, _, open_bridge = world
+    plan = _dense_song()
+    source, *repeats = plan["sections"]
+    source["parts"] = [{"role": "chords", "row_name": name} for name in ("Layer One", "Layer Two")]
+    for section in repeats:
+        section["parts"] = [{**part, "reuse_from_section": "Verse"} for part in source["parts"]]
+    goal = ctx(await open_bridge("layered-reuse"), daw, lambda _request: plan, "layered-reuse",
+               MemorySaver(), text="Repeat both layers of piano")
+    goal.meta["spec_writer"] = _dense_parts
+    assert (await run_goal(goal)).waiting_user
+    goal.payload["answer"] = {"kind": "option", "option_id": "approve"}
+    outcome = await resume_goal(goal)
+    assert outcome.details["status"] == "completed", outcome.text
+    for name in ("Layer One", "Layer Two"):
+        row = next(row.row_id for row in daw.project.rows.values() if row.name == name)
+        starts = sorted(clip.start_beat for clip in daw.project.clips.values() if clip.row_id == row)
+        assert len(starts) == 6
+        assert starts[:2] == [start - 64 for start in starts[2:4]] == [start - 128 for start in starts[4:6]]

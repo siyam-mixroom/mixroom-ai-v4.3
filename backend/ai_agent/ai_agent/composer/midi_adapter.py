@@ -14,7 +14,8 @@ _METADATA = {"track_name", "end_of_track", "instrument_name", "text", "copyright
 
 
 def parse_midi(data: bytes, *, candidate_id: str, provider: str, project_revision: str, context_ref: str,
-               provider_revision: str | None = None, seed: int | None = None) -> Candidate:
+               provider_revision: str | None = None, seed: int | None = None,
+               inventory: dict[str, Any] | None = None) -> Candidate:
     if not 0 < len(data) <= MAX_MIDI_BYTES:
         raise ValueError("MIDI output is empty or exceeds the artifact limit")
     try:
@@ -23,6 +24,22 @@ def parse_midi(data: bytes, *, candidate_id: str, provider: str, project_revisio
         raise ValueError("malformed Standard MIDI File") from exc
     if score.type not in (0, 1) or not 0 < score.ticks_per_beat or not 0 < len(score.tracks) <= 64:
         raise ValueError("MIDI output requires type 0 or 1 with pulses per quarter note and at most 64 tracks")
+    if inventory is not None:
+        raw_tracks = []
+        for index, track in enumerate(score.tracks):
+            current: dict[int, int] = {}
+            attacks: dict[tuple[int, int | None], int] = defaultdict(int)
+            for msg in track:
+                if msg.type == "program_change":
+                    current[msg.channel] = msg.program
+                elif msg.type == "note_on" and msg.velocity:
+                    attacks[msg.channel, current.get(msg.channel)] += 1
+            raw_tracks.extend({"track_id": f"{index}:{channel}:{program}", "program": program,
+                               "channel": channel, "percussion": channel == 9, "note_count": count}
+                              for (channel, program), count in attacks.items())
+        inventory["raw_tracks"] = raw_tracks[:64]
+        inventory["raw_note_count"] = sum(track["note_count"] for track in raw_tracks)
+        inventory["raw_track_inventory_truncated"] = len(raw_tracks) > 64
     tracks: list[MidiTrack] = []
     tempo_events: set[tuple[float, float]] = set()
     meter_events: set[tuple[float, int, int]] = set()

@@ -94,7 +94,7 @@ class MidiLlmProvider:
         started = time.monotonic()
         if diagnostic is None:
             diagnostic = {}
-        diagnostic.update(seed=seed, role=brief["role"], brief_id=brief["brief_id"], adaptation=[])
+        diagnostic.update(seed=seed, role=brief["role"], brief_id=brief["brief_id"], adaptation=[], stage="inference")
         try:
             async with asyncio.timeout(timeout), httpx.AsyncClient(timeout=timeout, trust_env=False) as client:
                 async with client.stream("POST", self.url + "/generate", headers=self.headers,
@@ -119,19 +119,21 @@ class MidiLlmProvider:
         finally:
             diagnostic["inference_seconds"] = round(time.monotonic() - started, 3)
         try:
+            diagnostic["stage"] = "midi_decode"
             candidate = parse_midi(bytes(midi), candidate_id=stable_id(brief["brief_id"], f"midi_llm:{seed}"), provider="midi_llm",
-                                   provider_revision=revision, seed=seed, project_revision=brief["project_digest"], context_ref=brief["brief_id"])
-            diagnostic.update(raw_tracks=[{"track_id": track.track_id, "program": track.program, "channel": track.channel,
-                                           "percussion": track.percussion, "note_count": len(track.notes)} for track in candidate.tracks],
-                              raw_note_count=sum(len(track.notes) for track in candidate.tracks))
+                                   provider_revision=revision, seed=seed, project_revision=brief["project_digest"],
+                                   context_ref=brief["brief_id"], inventory=diagnostic)
+            diagnostic["stage"] = "event_compatibility"
             if len(candidate.tempo_events) > 1 or len(candidate.meter_events) > 1:
                 raise ValueError("Changing tempo or meter in a generated file cannot be applied to a single Mixroom part.")
             if candidate.meter_events and candidate.meter_events[0][1:] != (meter["numerator"], meter["denominator"]):
                 raise ValueError("The MIDI file's explicit meter differs from the project.")
             if any(item.code == "unsupported_midi_event" for item in candidate.findings):
                 raise ValueError("The MIDI file contains performance events that the current DAW part contract cannot preserve.")
+            diagnostic["stage"] = "instrument_mapping"
             track = map_track(candidate, brief, self.settings.composer_midi_llm_programs, manifest)
             diagnostic["selected_track_id"] = track.track_id
+            diagnostic["stage"] = "phrase_and_instrument_fit"
             if track.length_beats > brief_length(brief) + 1e-6:
                 before = len(track.notes)
                 track = _fit_phrase(track, brief_length(brief))

@@ -643,8 +643,23 @@ class LogicalPart(TypedDict):
     expected_clips: int
 
 
-def part_key(section: str, role: str) -> str:
-    return f"{section}\n{role}"
+def part_key(section: str, role: str, row_name: str | None = None) -> str:
+    return f"{section}\n{role}" + (f"\n{row_name.casefold()}" if row_name else "")
+
+
+def find_reuse_source(plan: dict[str, Any], made: dict[str, Any], part: dict[str, Any]) -> dict[str, Any]:
+    section, role = part["reuse_from_section"], part["role"]
+    origin = made.get(part_key(section, role, part.get("row_name")))
+    if origin is not None:
+        return origin
+    legacy = made.get(part_key(section, role))
+    if not legacy:
+        return {}
+    source = next((item for item in plan.get("sections") or [] if item["name"] == section), {})
+    # Older checkpoints stored one clip per role. Layered roles in those checkpoints are ambiguous.
+    if sum(item["role"] == role for item in source.get("parts") or []) > 1:
+        return {}
+    return legacy
 
 
 def record_part_clips(
@@ -659,7 +674,8 @@ def record_part_clips(
         if command["name"] != "midi.create_clip":
             continue
         args = command["args"]
-        record = parts.setdefault(part_key(job["section"], job["role"]), {"clips": [], "length_beats": 0., "expected_clips": 0})
+        record = parts.setdefault(part_key(job["section"], job["role"], job.get("row_name")),
+                                  {"clips": [], "length_beats": 0., "expected_clips": 0})
         record["length_beats"] = max(record["length_beats"], args["start_beat"] - job["start_beat"] + args["length_beats"])
         record["expected_clips"] += 1
     for job, command, receipt in placed:
@@ -685,7 +701,7 @@ def record_part_clips(
             if len(found) == 1:
                 clip_id, row_id = found[0]["clip_id"], found[0]["row_id"]
         if isinstance(clip_id, str) and clip_id and type(row_id) is int and clip_id not in previous:
-            record = parts[part_key(job["section"], job["role"])]
+            record = parts[part_key(job["section"], job["role"], job.get("row_name"))]
             if not any(clip["clip_id"] == clip_id for clip in record["clips"]):
                 record["clips"].append({"clip_id": clip_id, "row_id": row_id,
                                         "offset_beats": args["start_beat"] - job["start_beat"], "length_beats": args["length_beats"]})
@@ -747,7 +763,7 @@ def arrangement_commands(plan: dict[str, Any], made: dict[str, dict[str, Any]], 
             source = part.get("reuse_from_section")
             if not source or part.get("reuse_variation") == "phrase":
                 continue
-            origin = made.get(part_key(source, part["role"])) or {}
+            origin = find_reuse_source(plan, made, part)
             clips = reusable_clips(origin, target_length=section["length_bars"] * bar, snapshot=snapshot, source_start=sources.get(source))
             if not clips or "clip.duplicate_to" not in (manifest.get("commands") or []):
                 if skipped is not None:

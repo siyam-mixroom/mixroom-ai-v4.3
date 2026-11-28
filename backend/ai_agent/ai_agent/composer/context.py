@@ -239,6 +239,7 @@ async def build_context(brief: dict[str, Any], snapshot: dict[str, Any], read_no
                              project_window=(origin, origin + min(length, clip["length_beats"])) if reference_only else (left, right),
                              clip_id=clip["clip_id"])
         part["reference_only"] = reference_only
+        part["requested_relations"] = [item["relation"] for item in requested if related(clip, item)]
         measured.append(clip)
         if len(parts) < 8:
             parts.append(part)

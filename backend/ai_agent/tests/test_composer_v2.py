@@ -186,8 +186,33 @@ def test_midi_import_preserves_track_program_and_expressive_polyphony():
     assert (first.midi_track, first.channel, first.program, first.name) == (0, 2, 0, "melody")
     assert drums.percussion and drums.channel == 9
     assert [(n.start_beat, n.length_beats, n.velocity) for n in first.notes] == [(0., .5, 61/127), (.25, .75, 98/127)]
+    inventory = {}
     with pytest.raises(ValueError, match="matching note-on"):
-        parse_midi(midi_bytes(orphan=True), candidate_id="m", provider="fixture", project_revision="current", context_ref="ctx")
+        parse_midi(midi_bytes(orphan=True), candidate_id="m", provider="fixture", project_revision="current",
+                   context_ref="ctx", inventory=inventory)
+    assert inventory["raw_note_count"] == 3
+    assert [track["program"] for track in inventory["raw_tracks"]] == [0, None]
+
+
+async def test_composition_deadline_discards_slow_writer_output(monkeypatch):
+    import asyncio
+
+    from ai_agent.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "composer_request_timeout", .15)
+    snapshot, manifest = world()
+    attempts = []
+
+    async def slow(_brief, _errors):
+        attempts.append("started")
+        await asyncio.sleep(2)
+        attempts.append("finished")
+
+    commands, reason = await realize_commands([{"name": "compose", "args": {"role": "bass", "length_bars": 1}}],
+                                              snapshot=snapshot, manifest=manifest, user_text="Bass", digest=None,
+                                              run_id="deadline", writer=slow)
+    assert not commands and "deadline" in reason
+    assert attempts == ["started"]
 
 
 async def test_local_provider_times_out_and_can_fall_back_to_scripted_writer(monkeypatch):
@@ -319,6 +344,31 @@ async def test_in_memory_refinement_changes_only_improving_candidates():
     assert evaluated["metrics"]["strong_beat_chord_tone_rate"] == 1
     assert len(evaluated["alternatives"]) == 2
     assert [note["pitch"] for note in commands[0]["args"]["notes"]][2:] == [64, 60]
+
+
+async def test_refinement_can_align_an_attack_to_a_measured_kick():
+    snapshot, manifest = world()
+    snapshot["project"]["tempo_bpm"] = 120
+    snapshot["clips"] = [{"clip_id": "kick", "kind": "midi", "row_id": 1, "start_beat": 0,
+                          "length_beats": 4, "note_count": 2, "midi_notes": [[36, 0, .25, .8], [36, 2, .25, .8]]}]
+    snapshot["rows"].append({"row_id": 1, "kind": "midi", "role": "drums"})
+    evidence = []
+
+    def writer(_brief, _errors):
+        return {"role": "bass", "instrument": {"instrument_id": "mixroom.sub_bass", "reason": "fixture"},
+                "notation": {"kind": "line", "line": {"tokens": "A2/4 r/4 A2/4 r/4"}},
+                "performance": {"timing_offset_ms": 40}, "summary": "Bass near the kicks."}
+
+    commands, error = await realize_commands([{"name": "compose", "args": {
+        "role": "bass", "length_bars": 1, "n_candidates": 2, "refinement_cycles": 1,
+        "relationships": [{"target": {"clip_id": "kick"}, "relation": "lock_to_groove"}],
+    }}], snapshot=snapshot, manifest=manifest, user_text="Keep the bass lock with the kicks", digest=None,
+        run_id="refine-kick", writer=writer, evidence=evidence)
+    assert not error and commands[0]["args"]["notes"][0]["start_beat"] == 0
+    report = evidence[0]["evaluation"]
+    assert report["metrics"]["bass_kick_alignment"] == .5
+    assert report["attempts"] == ["llm", "refinement"]
+    assert "refined_bass_kick_alignment" in {item["code"] for item in report["findings"]}
 
 
 def test_audio_findings_only_use_overlapping_rendered_evidence():

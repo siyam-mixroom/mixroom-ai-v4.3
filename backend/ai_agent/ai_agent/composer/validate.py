@@ -111,8 +111,15 @@ def validate_notes(notes: list[dict[str, Any]], brief: dict[str, Any], manifest:
         in_key = sum(note.pitch % 12 in allowed for note in validated) / len(validated)
         if constraints.get("diatonic_only") and in_key < 1:
             errors.append(f"the part includes pitches outside the explicitly requested {project['key']} {project['scale']}")
-    if brief.get("harmony_origin") == "explicit" and brief["role"] == "bass":
-        for start, _, symbol in harmony_spans(brief["harmony"], _length(brief)):
+    if brief["role"] == "bass":
+        if brief.get("harmony_origin") == "explicit":
+            spans = harmony_spans(brief["harmony"], _length(brief))
+        elif any(item["relation"] == "follow_harmony" for item in brief.get("relationships") or []):
+            spans = [(span["start_beat"], span["end_beat"], span["chord"])
+                     for span in (brief.get("musical_context") or {}).get("harmony_spans") or []]
+        else:
+            spans = []
+        for start, _, symbol in spans:
             tones = set(chord_classes(symbol, project["key"], project["scale"]))
             accented = [note for note in validated if abs(note.start_beat - start) <= .12]
             if any(note.pitch % 12 not in tones for note in accented):

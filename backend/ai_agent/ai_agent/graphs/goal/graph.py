@@ -58,11 +58,11 @@ from .plan import (
     bind_embedded_rows,
     composition_jobs,
     diff_plan,
+    find_reuse_source,
     normalize_genre,
     normalize_improve,
     normalize_plan,
     normalize_scope,
-    part_key,
     partition_embedded_rows,
     plan_decision,
     record_part_clips,
@@ -498,6 +498,7 @@ async def _compose_batch(state: GoalState, ctx: dispatch.JobContext) -> dict[str
 
     review = arrangement_evidence(parts, expected=total)
     review["project_revision"] = snapshot["state_digest"]
+    review["scope"] = "generated_parts_before_placement"
     if not ordered:
         return {"error": first_error or "I couldn't write any of the parts, so I stopped.", "music_evaluation": review}
     receipts, error, placed, hold_cleanup = await _apply_parts(ctx, ordered, snapshot)
@@ -511,7 +512,7 @@ async def _compose_batch(state: GoalState, ctx: dispatch.JobContext) -> dict[str
     made.update(recorded)
     for key, part in recorded.items():
         if len(part["clips"]) != part["expected_clips"]:
-            section, role = key.split("\n", 1)
+            section, role, *_row = key.split("\n", 2)
             skipped.append(f"the unverified {role} segments in {section}")
     review["verified_placed_parts"] = sum(len(part["clips"]) == part["expected_clips"] for part in recorded.values())
     if not error:
@@ -596,7 +597,7 @@ async def _arrange_batch(state: GoalState, ctx: dispatch.JobContext) -> dict[str
 
 
 async def _arrangement_variation(ctx, snapshot, plan, made, section, part) -> list[dict[str, Any]]:
-    origin = made.get(part_key(part["reuse_from_section"], part["role"])) or {}
+    origin = find_reuse_source(plan, made, part)
     if "midi.create_clip" not in (ctx.manifest.get("commands") or []):
         return []
 

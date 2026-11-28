@@ -27,7 +27,7 @@ from .models import Candidate, MidiNote, MidiTrack, contract_problems
 from .patterns import retrieve_patterns
 from .prompt import human_prompt, system_prompt
 from .providers import MidiLlmProvider, ProviderError
-from .refine import reduce_strong_beat_tension
+from .refine import align_bass_attack, reduce_strong_beat_tension
 from .rules_provider import RulesProvider
 from .source import IncompleteSource, note_limit
 from .source import source_notes as read_source_notes
@@ -208,6 +208,8 @@ async def _select_candidate(brief, manifest, provider, explicit, writer, pattern
                 instrument = next((item for item in manifest.get("instruments") or [] if item.get("instrument_id") == track.instrument_id), None)
                 if instrument is None:
                     raise ProviderError("instrument_unavailable", "The candidate instrument is unavailable.")
+                if diagnostic is not None:
+                    diagnostic["stage"] = "hard_validation"
                 result = validate_notes([note.model_dump() for note in track.notes], brief, manifest, instrument, pitched=not track.percussion)
                 if not result.ok:
                     raise ProviderError("candidate_rejected", "; ".join(result.errors[:3]))
@@ -241,7 +243,7 @@ async def _select_candidate(brief, manifest, provider, explicit, writer, pattern
         if instrument is None:
             break
         attempts.append("refinement")
-        improved = reduce_strong_beat_tension(candidate, report, brief, instrument)
+        improved = align_bass_attack(candidate, brief) or reduce_strong_beat_tension(candidate, report, brief, instrument)
         if improved is None:
             break
         corrected = validate_notes([note.model_dump() for note in improved.tracks[0].notes], brief, manifest, instrument)
