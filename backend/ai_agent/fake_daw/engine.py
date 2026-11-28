@@ -21,6 +21,21 @@ from .model import Clip, MidiNote, Project, Row
 
 CONTRACTS = Path(__file__).resolve().parent.parent / "contracts"
 
+# The shipping editor (lib/ai_agent/ai_agent_protocol.dart) has no handler for
+# these yet. Tests that need one pass it in extra_commands.
+NOT_ADVERTISED = frozenset({
+    "effect.ensure_hosted_plugin", "midi.import_file", "project.duplicate", "project.export",
+    "project.set_key", "project.set_time_signature",
+})
+CLIENT_QUERIES = (
+    "analysis.clip", "analysis.key_tempo", "analysis.master", "analysis.overlap", "analysis.roles",
+    "analysis.rows", "clip.notes", "effects.catalog", "instruments.catalog", "library.search", "project.snapshot",
+)
+MEASURED_QUERIES = ("analysis.clip", "analysis.master", "analysis.rows")
+CLIENT_MAX_BATCH_BYTES = 512000
+MAX_RENDER_SECONDS = 30.0
+MAX_MEASURED_ROWS = 8
+
 try:  # optional strict argument validation
     from jsonschema import Draft7Validator  # type: ignore
 except Exception:  # pragma: no cover
@@ -41,12 +56,16 @@ def _plan_bytes(frame: dict[str, Any]) -> int:
 
 class FakeDaw:
     def __init__(self, project: Project | None = None, *, platform: str = "fake", auto_confirm: bool = True,
-                 validate_args: bool = True, hosted_plugins: bool = False, max_batch_bytes: int | None = None):
+                 validate_args: bool = True, hosted_plugins: bool = False, max_batch_bytes: int | None = None,
+                 extra_commands: tuple[str, ...] | list[str] | set[str] = ()):
         self.project = project or Project()
         self.platform = platform
         self.auto_confirm = auto_confirm
         self.hosted_plugins = hosted_plugins
         self.max_batch_bytes = max_batch_bytes
+        self.extra_commands = set(extra_commands)
+        if hosted_plugins:
+            self.extra_commands.add("effect.ensure_hosted_plugin")
         self.undo_stack: list[tuple[str, Project]] = []
         self.redo_stack: list[tuple[str, Project]] = []
         self.applied_batches: dict[str, dict[str, Any]] = {}
@@ -86,24 +105,30 @@ class FakeDaw:
 
     # ---- manifest ------------------------------------------------------------
     def manifest(self) -> dict[str, Any]:
-        commands = [c["name"] for c in self.catalog["commands"] if c["name"] != "effect.ensure_hosted_plugin" or self.hosted_plugins]
+        """The hello manifest the shipping editor sends, plus any extra_commands."""
+        commands = [c["name"] for c in self.catalog["commands"] if c["name"] not in NOT_ADVERTISED or c["name"] in self.extra_commands]
         return {
             "schema_version": "ai_v4_capability_manifest_1",
             "app_version": "1.4.4+10",
             "platform": self.platform,
             "device_id": "fake-device-1",
             "commands": commands,
-            "queries": [q["name"] for q in self.queries["queries"]],
-            "renderers": ["chords", "drums", "bass", "melody", "lead", "arp", "pad", "samples"],
+            "queries": list(CLIENT_QUERIES),
+            "measured_queries": list(MEASURED_QUERIES),
+            "renderers": [],
             "instruments": catalog.INSTRUMENTS,
             "effects": catalog.EFFECTS,
             "hosted_plugins": [],
             "limits": {
-                "max_rows": 64, "max_notes_per_command": 256, "max_commands_per_batch": 16, "max_project_minutes": 20,
-                **({"max_batch_bytes": self.max_batch_bytes} if self.max_batch_bytes else {}),
+                "max_rows": 64, "max_notes_per_command": 256, "max_commands_per_batch": 16,
+                "max_batch_bytes": self.batch_byte_cap,
             },
             "access": {"can_mutate": True, "can_export": True, "role": "owner"},
         }
+
+    @property
+    def batch_byte_cap(self) -> int:
+        return self.max_batch_bytes or CLIENT_MAX_BATCH_BYTES
 
     # ---- frames ----------------------------------------------------------------
     def handle_frame(self, frame: dict[str, Any]) -> dict[str, Any] | None:
@@ -138,15 +163,16 @@ class FakeDaw:
                           error={"code": "user_declined", "message": "user declined the destructive batch", "retryable": False})
 
         # The editor serializes the batch as a V3 plan and refuses one over its byte cap.
-        if _plan_bytes(frame) > (self.max_batch_bytes or 64000):
+        if _plan_bytes(frame) > self.batch_byte_cap:
             first = frame["commands"][0]["command_id"] if frame["commands"] else None
             return result(False, [], failed_command_id=first, rolled_back=True,
                           error={"code": "prepare_failed", "message": "v3_provider_plan_too_large", "retryable": False})
 
         # prepare: validate every command before touching the project
+        advertised = set(self.manifest()["commands"])
         for cmd in frame["commands"]:
             spec = self._by_name.get(cmd["name"])
-            if spec is None:
+            if spec is None or cmd["name"] not in advertised:
                 return result(False, [], failed_command_id=cmd["command_id"], rolled_back=True,
                               error={"code": "unknown_command", "message": f"unknown command {cmd['name']}", "retryable": False})
             v = self._validators.get(cmd["name"])
@@ -212,7 +238,12 @@ class FakeDaw:
     def _run_query(self, name: str, a: dict[str, Any]) -> Any:
         p = self.project
         if name == "project.snapshot":
-            return p.snapshot(a.get("profile", "essential"), catalog.INSTRUMENTS, catalog.EFFECTS, len(catalog.LIBRARY))
+            snap = p.snapshot(a.get("profile", "essential"), catalog.INSTRUMENTS, catalog.EFFECTS, len(catalog.LIBRARY))
+            for row in snap["rows"]:
+                model = p.rows[row["row_id"]]
+                row["role"] = self._role_for(model)
+                row["role_source"] = self._role_source(model)
+            return snap
         if name == "clip.notes":
             clip = p.clips.get(a["clip_id"])
             if clip is None or clip.kind != "midi":
@@ -222,28 +253,40 @@ class FakeDaw:
             clip = p.clips.get(a["clip_id"])
             if clip is None:
                 raise CommandError("query_failed", "no such clip")
-            return self._analysis_for(clip)
+            return self._rendered(self._analysis_for(clip), [clip])
         if name == "analysis.rows":
+            # Like the editor: an estimate per row, replaced by a solo render for
+            # the first rows that have clips (or the rows asked for).
+            wanted = set(a["row_ids"]) if isinstance(a.get("row_ids"), list) else None
             rows = []
+            measured = 0
             for rid in p.row_order:
                 row = p.rows[rid]
                 clips = p.clips_on_row(rid)
-                an = self._analysis_for(clips[0]) if clips else None
-                rows.append({"row_id": rid, "name": row.name, "role": self._role_for(row), "gain_db": row.gain_db, "analysis": an})
+                entry = {"row_id": rid, "name": row.name, "role": self._role_for(row), "gain_db": row.gain_db,
+                         "analysis": {**self._analysis_for(clips[0]), "source": "estimate"} if clips else None}
+                if clips and measured < MAX_MEASURED_ROWS and (wanted is None or rid in wanted):
+                    measured += 1
+                    entry["analysis"] = self._rendered(self._analysis_for(clips[0]), clips)
+                rows.append(entry)
             n = len(p.row_order)
             overlap = [[0.0 if i == j else round(0.2 + 0.1 * ((i + j) % 3), 2) for j in range(n)] for i in range(n)]
             return {"rows": rows, "overlap_matrix": overlap, "state_digest": p.state_digest()}
         if name == "analysis.master":
-            base = self._master_analysis()
-            out = {"analysis": base}
+            out: dict[str, Any] = {"analysis": {**self._master_analysis(), "source": "export"},
+                                   "preview_path": f"/fake/previews/{p.project_id}_master.wav"}
             if a.get("upload_preview"):
-                out["preview_path"] = f"/fake/previews/{p.project_id}_master.wav"
                 out["preview_upload_id"] = f"upl_{p.state_digest()[7:15]}"
             return out
         if name == "analysis.key_tempo":
-            return {"key": {"tonic": p.key_tonic, "mode": p.key_mode, "confidence": 0.82}, "tempo": {"bpm": p.tempo_bpm, "confidence": 0.9}}
+            known = bool(p.key_tonic and p.key_mode)
+            return {
+                "key": {"tonic": p.key_tonic if known else None, "mode": p.key_mode if known else None,
+                        "source": "project" if known else "unset", "confidence": None},
+                "tempo": {"bpm": p.tempo_bpm, "source": "project", "confidence": 1},
+            }
         if name == "analysis.roles":
-            return {"rows": [{"row_id": rid, "role": self._role_for(p.rows[rid]), "probabilities": {self._role_for(p.rows[rid]): 0.85, "other": 0.15}} for rid in p.row_order]}
+            return {"rows": [{"row_id": rid, "role": self._role_for(p.rows[rid]), "source": self._role_source(p.rows[rid])} for rid in p.row_order]}
         if name == "instruments.catalog":
             return catalog.INSTRUMENTS
         if name == "effects.catalog":
@@ -270,6 +313,18 @@ class FakeDaw:
         raise CommandError("query_failed", f"unknown query {name}")
 
     # ---- synthetic analysis -------------------------------------------------
+    def _rendered(self, analysis: dict[str, Any], clips: list[Clip]) -> dict[str, Any]:
+        """Label synthetic numbers the way the editor labels a solo render, window capped at 30 s."""
+        start = min(clip.start_beat for clip in clips)
+        end = max(clip.start_beat + clip.length_beats for clip in clips)
+        cap = MAX_RENDER_SECONDS * self.project.tempo_bpm / 60.0
+        return {**analysis, "source": "render", "window_beats": [round(start, 3), round(min(end, start + cap), 3)]}
+
+    def _role_source(self, row: Row) -> str:
+        if row.role_override:
+            return "override"
+        return "name" if row.kind == "audio" and "vocal" in row.name.lower() else "analysis"
+
     def _role_for(self, row: Row) -> str:
         if row.role_override:
             return row.role_override

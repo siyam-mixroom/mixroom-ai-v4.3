@@ -11,9 +11,10 @@ from ai_agent.graphs.goal.plan import (
     bind_embedded_rows,
     composition_jobs,
     diff_plan,
-    improve_request,
-    infer_genre,
+    normalize_genre,
+    normalize_improve,
     normalize_plan,
+    normalize_scope,
     partition_embedded_rows,
     plan_decision,
     remember_parts,
@@ -47,21 +48,69 @@ def _raw() -> dict:
 
 
 class PlanTests(unittest.TestCase):
-    def test_genre_comes_from_the_request_before_preferences(self):
-        self.assertEqual(infer_genre("make a lo-fi beat", {"genres": ["house"]}), "lofi")
-        self.assertEqual(infer_genre("make a beat", {"genres": ["Hip-hop"]}), "hip_hop")
-        self.assertIsNone(infer_genre("make a beat", {}))
+    def test_the_genre_arg_becomes_a_genre_id_and_free_styles_pass_through(self):
+        self.assertEqual(normalize_genre("Lo-Fi"), "lofi")
+        self.assertEqual(normalize_genre("hip hop"), "hip_hop")
+        self.assertEqual(normalize_genre("R&B"), "rnb")
+        self.assertEqual(normalize_genre("Synthwave"), "synthwave")
+        self.assertEqual(normalize_genre(None), "")
+        self.assertEqual(normalize_scope("restyle"), "restyle")
+        self.assertEqual(normalize_scope("everything"), "whole_song")
         self.assertEqual(plan_decision({"kind": "approval", "approved": False, "edits": "slower"}), ("edited", "slower"))
-        self.assertTrue(improve_request("can you make it better"))
-        self.assertTrue(improve_request("Balance the whole song (overall mix)"))
-        self.assertFalse(improve_request("make a lofi beat"))
 
-    def test_make_it_better_mixes_the_open_song(self):
+    def test_without_a_genre_the_open_song_gets_neutral_targets(self):
         _, snap, manifest = _snap()
-        plan = diff_plan("can you make it better", genre="", snapshot=snap, key_tempo={}, roles={}, manifest=manifest, run_id="run-better")
+        plan = diff_plan(genre="", scope="whole_song", snapshot=snap, key_tempo={}, roles={}, manifest=manifest, run_id="run-better")
         self.assertEqual(plan["kind"], "diff")
         self.assertNotIn("pop", plan["summary"].lower())
         self.assertEqual(plan["mix"]["targets"]["integrated_lufs"], -14.0)
+        self.assertEqual(plan["style_tags"], [])
+
+    def test_the_analysis_summary_says_what_is_missing_or_estimated(self):
+        _, snap, manifest = _snap()
+        unset = diff_plan(genre="", scope="whole_song", snapshot=snap, key_tempo={"key": {"tonic": None, "mode": None, "source": "unset"}},
+                          roles={}, manifest=manifest, run_id="r")
+        self.assertIn("No key is set", unset["analysis_summary"])
+        guessed = diff_plan(genre="", scope="whole_song", snapshot=snap, key_tempo={"key": {"tonic": "A", "mode": "minor", "source": "estimate"}, "tempo": {"bpm": 90}},
+                            roles={}, manifest=manifest, run_id="r")
+        self.assertIn("looks like A minor (estimate)", guessed["analysis_summary"])
+        self.assertIn("90 BPM", guessed["analysis_summary"])
+
+    def test_an_improve_plan_rewrites_named_midi_clips(self):
+        _, snap, manifest = _snap()
+        base = diff_plan(genre="lofi", scope="whole_song", snapshot=snap, key_tempo={}, roles={}, manifest=manifest, run_id="r")
+        midi = next(clip for clip in snap["clips"] if clip.get("kind") == "midi")
+        raw = {
+            "summary": "I'll loosen the groove and mix it.",
+            "tempo_bpm": None,
+            "changes": [
+                {"kind": "replace_part", "targets": [{"clip_id": midi["clip_id"]}], "role": "bass", "brief": "Push every other note off the beat."},
+                {"kind": "mix", "description": "Let the bass carry the low end."},
+            ],
+        }
+        plan, errors = normalize_improve(raw, base=base, snapshot=snap, manifest=manifest, run_id="r")
+        self.assertEqual(errors, [])
+        assert plan is not None
+        self.assertEqual([change["kind"] for change in plan["changes"]], ["replace_part", "mix", "master"])
+        self.assertEqual(plan["changes"][1]["description"], "Let the bass carry the low end.")
+        self.assertEqual(plan["summary"], "I'll loosen the groove and mix it.")
+        jobs = composition_jobs(plan, snap)
+        self.assertEqual(len(jobs), 1)
+        self.assertEqual(jobs[0]["args"]["clip_id"], midi["clip_id"])
+        self.assertEqual(jobs[0]["args"]["brief"], "Push every other note off the beat.")
+
+    def test_an_improve_plan_with_unknown_clips_or_kinds_is_sent_back(self):
+        _, snap, manifest = _snap()
+        base = diff_plan(genre="", scope="whole_song", snapshot=snap, key_tempo={}, roles={}, manifest=manifest, run_id="r")
+        raw = {"tempo_bpm": 999, "changes": [
+            {"kind": "replace_part", "targets": [{"clip_id": "nope"}], "role": "bass", "brief": "x"},
+            {"kind": "stems", "description": "split it"},
+        ]}
+        plan, errors = normalize_improve(raw, base=base, snapshot=snap, manifest=manifest, run_id="r")
+        self.assertIsNone(plan)
+        self.assertTrue(any("tempo_bpm" in error for error in errors))
+        self.assertTrue(any("nope" in error for error in errors))
+        self.assertTrue(any("stems" in error for error in errors))
 
     def test_setup_reuses_rows_and_only_changes_tempo(self):
         _, snap, manifest = _snap()

@@ -1,14 +1,12 @@
-"""Few-shot Quick Action bank (PLAN.md §3.11).
+"""Action-example bank for accepted runs (source `accepted_run`).
 
-Curated rows come from the same gold plans the eval set uses. Accepted runs can
-be added later with source `accepted_run`. Retrieval is lexical unless the
-stored embedding_model says otherwise. Ids in an example are not ids for the
-live project.
+The curated phrase-to-command seeds were retired with the Quick Action gold
+evals. Retrieval is lexical unless the stored embedding_model says otherwise.
+Ids in an example are not ids for the live project.
 """
 from __future__ import annotations
 
 import json
-import uuid
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -19,9 +17,6 @@ from ..observability.logging import get_logger
 
 log = get_logger("knowledge")
 
-_NAMESPACE = uuid.UUID("6ba7b811-9dad-11d1-80b4-00c04fd430c8")  # NAMESPACE_URL, stable across processes
-DEMO_SUMMARY = "Demo project: tempo 90, rows Drums, Bass, Keys, Vocal."
-CONTRACT_SUMMARY = "Contract project: audio row 1, MIDI row 2 on mixroom.pluck, one note at pitch 60."
 
 
 @dataclass(frozen=True)
@@ -95,30 +90,3 @@ class PostgresExampleStore:
                 str(row["source"]), float(row["score"]), str(row["id"]),
             ))
         return [hit for hit in hits if hit.score > 0]
-
-
-def curated_examples() -> list[Example]:
-    """Gold plans with a non-empty batch, plus the one accepted state-contract rewrite."""
-    from ..evals.quick_action.cases import contract_cases, utterance_cases
-
-    rows: list[Example] = []
-    for case in utterance_cases():
-        commands = list(case.get("reference") or [])
-        if not commands:
-            continue
-        rows.append(_example(case["id"], case["utterance"], commands, DEMO_SUMMARY))
-    for case in contract_cases():
-        if not case.get("accepted"):
-            continue
-        rows.append(_example(
-            case["id"],
-            "Change the instrument to a warm pad and keep the existing note inside that instrument's range.",
-            list(case["commands"]),
-            CONTRACT_SUMMARY,
-        ))
-    return rows
-
-
-def _example(case_id: str, request: str, commands: list[dict[str, Any]], summary: str) -> Example:
-    example_id = str(uuid.uuid5(_NAMESPACE, f"mixroom.ai_agent:action_example:{case_id}"))
-    return Example(request=request, commands=commands, snapshot_summary=summary, source="curated", example_id=example_id)

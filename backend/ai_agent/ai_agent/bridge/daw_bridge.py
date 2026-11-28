@@ -25,6 +25,9 @@ from . import relay
 
 log = get_logger("bridge")
 
+# The client may answer these by rendering audio, which outlasts the plain query timeout.
+RENDERED_QUERIES = frozenset({"analysis.master", "analysis.clip", "analysis.rows"})
+
 
 class BridgeError(Exception):
     def __init__(self, code: str, message: str, *, retryable: bool = False, details: dict[str, Any] | None = None):
@@ -199,7 +202,7 @@ class DawBridge:
         started = time.monotonic()
         fut = self._register(query_id)
         await relay.publish_to_client(self.redis, self.session_id, frame, run_id=self.run_id)
-        reply = await self._await(query_id, fut, timeout_s or (self.job_timeout if name == "analysis.master" else self.query_timeout))
+        reply = await self._await(query_id, fut, timeout_s or (self.job_timeout if name in RENDERED_QUERIES else self.query_timeout))
         ok = bool(reply.get("ok"))
         await self._record("query", {"name": name, "args": args}, {"ok": ok, "bytes": len(json.dumps(reply.get("result", {})))}, ok, started)
         if not ok:

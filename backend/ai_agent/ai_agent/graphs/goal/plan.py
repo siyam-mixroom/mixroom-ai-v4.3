@@ -24,58 +24,31 @@ _FUNCTIONS = frozenset({"intro", "verse", "pre_chorus", "chorus", "bridge", "dro
 _DENSITY = frozenset({"low", "med", "high"})
 _MIX = frozenset({"mixroom_producer", "warm_spacious", "punchy_energetic"})
 _ALIAS = {"keys": "chords", "piano": "chords", "texture": "pad", "guitar": "chords", "hook": "melody", "vocal": "melody", "vocals": "melody"}
-_PHRASES = (
-    ("hip hop", "hip_hop"), ("hip-hop", "hip_hop"), ("r and b", "rnb"), ("lo-fi", "lofi"), ("lo fi", "lofi"),
-    ("house", "house"), ("lofi", "lofi"), ("rock", "rock"), ("rnb", "rnb"), ("pop", "pop"),
-)
 _APPROVE = frozenset({"approve", "yes", "apply", "ok", "y"})
 _REJECT = frozenset({"reject", "no", "cancel", "n"})
 _GENRE_TEMPO = {row["genre"]: (int(row["tempo_min"]) + int(row["tempo_max"])) / 2 for row in GENRES}
 _GENRE_MIX = {row["genre"]: (row.get("mix_targets") or {}).get("mix_profile") or "mixroom_producer" for row in GENRES}
-_IMPROVE = (
-    "improve",
-    "mix this",
-    "mix the",
-    "overall mix",
-    "balance the",
-    "rebalance",
-    "master this",
-    "master the",
-    "warmer",
-    "punchier",
-    "cleaner",
-    "restyle",
-    "convert this",
-    "convert it",
-    "make it sound",
-    "make it better",
-    "make this better",
-)
-_WIDE = ("convert", "restyle", "rewrite", "start over")
+_KNOWN = frozenset(_GENRE_TEMPO)
+_SCOPES = frozenset({"whole_song", "restyle"})
+_SPELLINGS = {"hiphop": "hip_hop", "r&b": "rnb", "r_and_b": "rnb", "randb": "rnb", "lo_fi": "lofi"}
 MAX_COMPOSE = 16
+MAX_REWRITES = 8
 
 
-def improve_request(text: str) -> bool:
-    """A request to change the project that is already open."""
-    lowered = text.lower()
-    return any(phrase in lowered for phrase in _IMPROVE)
+def normalize_genre(value: Any) -> str:
+    """The style the caller named, as a genre id when it is one of ours. Free styles pass through."""
+    text = str(value or "").strip().lower()[:40]
+    flat = re.sub(r"[\s\-]+", "_", text)
+    flat = _SPELLINGS.get(flat, flat)
+    return flat if flat in _KNOWN else text
 
 
-def wide_rewrite(text: str) -> bool:
-    lowered = text.lower()
-    return any(phrase in lowered for phrase in _WIDE)
+def known_genre(genre: str) -> bool:
+    return genre in _KNOWN
 
 
-def infer_genre(text: str, preferences: dict[str, Any] | None = None) -> str | None:
-    """Genre from the request, then saved taste."""
-    found = _find_genre(text)
-    if found:
-        return found
-    for genre in (preferences or {}).get("genres") or []:
-        found = _find_genre(str(genre))
-        if found:
-            return found
-    return None
+def normalize_scope(value: Any) -> str:
+    return value if value in _SCOPES else "whole_song"
 
 
 def plan_decision(answer: Any) -> tuple[str, str]:
@@ -176,7 +149,7 @@ def normalize_plan(raw: dict[str, Any], *, snapshot: dict[str, Any], genre: str,
         project["length_bars"] = min(512, _end_bar(sections))
     rows = _rows(raw.get("rows"), sections)
     style = [str(tag)[:40] for tag in (raw.get("style_tags") or [genre]) if str(tag).strip()][:8]
-    if genre not in style:
+    if genre and genre not in style:
         style = [genre, *style][:8]
     mix_in = raw.get("mix") if isinstance(raw.get("mix"), dict) else {}
     profile = mix_in.get("profile")
@@ -198,33 +171,37 @@ def normalize_plan(raw: dict[str, Any], *, snapshot: dict[str, Any], genre: str,
 
 
 def diff_plan(
-    text: str,
     *,
     genre: str,
+    scope: str,
     snapshot: dict[str, Any],
     key_tempo: dict[str, Any],
     roles: dict[str, Any],
     manifest: dict[str, Any],
     run_id: str,
 ) -> dict[str, Any]:
-    """A change list for the open project, with an A/B copy when the rewrite is wide."""
-    wide = wide_rewrite(text)
-    tempo = _GENRE_TEMPO.get(genre) if wide else None
+    """The plan used when no improve planner answers: mix and master what's there.
+
+    A restyle also moves the tempo into the genre's range and works on a copy so
+    the user can compare.
+    """
+    known = known_genre(genre)
+    wide = scope == "restyle"
+    tempo = _restyle_tempo(snapshot, genre) if wide and known else None
     project = _snapshot_project(snapshot, tempo=tempo)
     detected = _detected(key_tempo, roles)
-    known = any(row["genre"] == genre for row in GENRES)
-    label = genre.replace("_", "-") if known else "current"
+    label = genre.replace("_", " ") if known else ""
     changes = []
-    if wide:
+    if tempo is not None:
         changes.append({
             "change_id": stable_id(run_id, "diff:tempo"),
             "kind": "tempo",
-            "description": f"Move the tempo toward {label.replace('-', ' ')}.",
+            "description": f"Move the tempo to {tempo:g} BPM, inside the {label} range.",
         })
     changes.append({
         "change_id": stable_id(run_id, "diff:mix"),
         "kind": "mix",
-        "description": f"Mix toward the {label.replace('-', ' ')} targets." if known else "Balance what's already here.",
+        "description": f"Mix toward the {label} targets." if known else "Balance what's already here.",
     })
     changes.append({
         "change_id": stable_id(run_id, "diff:master"),
@@ -232,10 +209,12 @@ def diff_plan(
         "description": "Check loudness and true peak on a short preview.",
     })
     can_copy = "project.duplicate" in set(manifest.get("commands") or [])
-    if wide and can_copy:
-        summary = f"I'll work on a copy and move this toward {label}, then mix and master it."
+    copy = wide and can_copy
+    where = "a copy" if copy else "the original"
+    if tempo is not None:
+        summary = f"On {where}, I'll move the tempo to {tempo:g} BPM and mix toward {label}, then check the loudness. The parts keep their notes."
     elif wide:
-        summary = f"I'll move this toward {label} on the original, then mix and master it."
+        summary = f"On {where}, I'll mix what's already here and check the loudness. The parts keep their notes and tempo."
     elif known:
         summary = f"I'll mix what's already here toward a {label} balance and check the loudness."
     else:
@@ -246,21 +225,124 @@ def diff_plan(
     return {
         "plan_id": stable_id(run_id, f"diff:{genre}"),
         "kind": "diff",
-        "title": f"{label} mix"[:80],
+        "title": (f"{label} mix" if known else "Mix")[:80],
         "analysis_summary": detected[:800],
         "changes": changes,
         "project": project,
-        "style_tags": [genre] if known else [],
+        "style_tags": [genre] if genre else [],
         "sections": [],
         "rows": [],
-        "mix": {
-            "profile": profile_for(genre) if known else "mixroom_producer",
-            "targets": targets_for(genre) if known else {"integrated_lufs": -14.0, "true_peak_dbtp": -1.0, "low_end_balance": "balanced", "stereo_width": "balanced"},
-        },
+        "rewrites": [],
+        "mix": {"profile": profile_for(genre), "targets": targets_for(genre)},
         "summary": summary,
         "feasibility": {"ok": True, "notes": notes},
-        "work_on_copy": bool(wide and can_copy),
+        "work_on_copy": copy,
     }
+
+
+def normalize_improve(raw: Any, *, base: dict[str, Any], snapshot: dict[str, Any], manifest: dict[str, Any],
+                      run_id: str) -> tuple[dict[str, Any] | None, list[str]]:
+    """Check the improve planner's change list against the project and layer it on the base plan.
+
+    Mix and master always run after the changes, so the base keeps those steps.
+    Errors name what to fix, so the planner can repair the plan once.
+    """
+    if not isinstance(raw, dict):
+        return None, ["plan must be an object"]
+    allowed = set(manifest.get("commands") or [])
+    clips = {str(clip["clip_id"]): clip for clip in snapshot.get("clips") or [] if isinstance(clip, dict) and clip.get("clip_id")}
+    rows = {row.get("row_id"): row for row in snapshot.get("rows") or [] if isinstance(row, dict)}
+    errors: list[str] = []
+    notes = list((base.get("feasibility") or {}).get("notes") or [])
+    project = dict(base["project"])
+    current = float((snapshot.get("project") or {}).get("tempo_bpm") or project["tempo_bpm"])
+    project["tempo_bpm"] = current
+    changes: list[dict[str, Any]] = []
+    rewrites: list[dict[str, Any]] = []
+    described = {"mix": None, "master": None}
+    tempo = raw.get("tempo_bpm")
+    if tempo is not None:
+        try:
+            bpm = round(float(tempo), 2)
+        except (TypeError, ValueError):
+            bpm = None
+        if bpm is None or not 40 <= bpm <= 240:
+            errors.append("tempo_bpm must be a number from 40 to 240, or null to keep the tempo")
+        elif abs(bpm - current) > 0.05:
+            if "project.set_tempo" in allowed:
+                project["tempo_bpm"] = bpm
+                changes.append({"change_id": stable_id(run_id, "diff:tempo"), "kind": "tempo", "description": f"Move the tempo from {current:g} to {bpm:g} BPM."})
+            else:
+                notes.append("This device cannot change the tempo, so it stays where it is.")
+    for change in raw.get("changes") or []:
+        if not isinstance(change, dict):
+            continue
+        kind = str(change.get("kind") or "")
+        description = str(change.get("description") or "").strip()[:300]
+        if kind in described:
+            described[kind] = described[kind] or description or None
+            continue
+        if kind != "replace_part":
+            errors.append(f"{kind or 'a change'} is not a change this plan can make; use replace_part, mix or master, and tempo_bpm")
+            continue
+        targets = [target for target in change.get("targets") or [] if isinstance(target, dict)]
+        clip_id = str(next((target.get("clip_id") for target in targets if target.get("clip_id")), change.get("clip_id") or ""))
+        clip = clips.get(clip_id)
+        if clip is None:
+            errors.append(f"clip {clip_id or '(none)'} is not in the project; replace_part needs a clip_id from the clips list")
+            continue
+        if clip.get("kind") not in (None, "midi"):
+            errors.append(f"clip {clip_id} is audio; replace_part rewrites MIDI clips only")
+            continue
+        role = _ALIAS.get(str(change.get("role") or "").strip().lower(), str(change.get("role") or "").strip().lower())
+        if role not in _COMPOSABLE:
+            errors.append(f"replace_part on clip {clip_id} needs a role: one of {', '.join(COMPOSABLE)}")
+            continue
+        brief = str(change.get("brief") or description).strip()[:600]
+        if not brief:
+            errors.append(f"replace_part on clip {clip_id} needs a brief that says what the new version should do")
+            continue
+        if any(item["clip_id"] == clip_id for item in rewrites):
+            continue
+        row = rows.get(clip.get("row_id")) or {}
+        rewrites.append({
+            "clip_id": clip_id,
+            "role": role,
+            "brief": brief,
+            "label": str(clip.get("name") or row.get("name") or clip_id)[:60],
+            "row_name": str(row.get("name") or _title(role))[:80],
+            "start_beat": float(clip.get("start_beat") or 0),
+        })
+        changes.append({
+            "change_id": stable_id(run_id, f"diff:part:{clip_id}"),
+            "kind": "replace_part",
+            "description": (description or brief)[:300],
+            "targets": [{"clip_id": clip_id}],
+        })
+    if len(rewrites) > MAX_REWRITES:
+        errors.append(f"rewrite at most {MAX_REWRITES} clips in one plan")
+    if rewrites and "midi.replace_notes" not in allowed:
+        notes.append("This device cannot rewrite notes, so the parts keep theirs.")
+        changes = [change for change in changes if change["kind"] != "replace_part"]
+        rewrites = []
+    if errors:
+        return None, errors
+    for change in base["changes"]:
+        if change["kind"] in described:
+            changes.append({**change, "description": described[change["kind"]] or change["description"]})
+    summary = str(raw.get("summary") or "").strip()[:600] or base["summary"]
+    style = [str(tag)[:40] for tag in raw.get("style_tags") or [] if str(tag).strip()][:8] or list(base.get("style_tags") or [])
+    return {
+        **base,
+        "title": str(raw.get("title") or base["title"])[:80],
+        "analysis_summary": str(raw.get("analysis_summary") or base["analysis_summary"])[:800],
+        "changes": changes,
+        "project": project,
+        "style_tags": style,
+        "rewrites": rewrites,
+        "summary": summary,
+        "feasibility": {"ok": True, "notes": list(dict.fromkeys(notes))},
+    }, []
 
 
 def assess(plan: dict[str, Any], manifest: dict[str, Any]) -> dict[str, Any]:
@@ -424,7 +506,12 @@ def setup_commands(plan: dict[str, Any], snapshot: dict[str, Any], manifest: dic
 
 
 def composition_jobs(plan: dict[str, Any], snapshot: dict[str, Any]) -> list[dict[str, Any]]:
-    """One compose job per new part, drums before bass before chords, capped at 16."""
+    """One compose job per new part, drums before bass before chords, capped at 16.
+
+    An improve plan rewrites existing clips from their own notes instead.
+    """
+    if plan.get("kind") == "diff":
+        return _rewrite_jobs(plan, snapshot)
     bar = beats_per_bar(plan["project"]["meter"])
     names = _names(snapshot)
     jobs = []
@@ -455,6 +542,30 @@ def composition_jobs(plan: dict[str, Any], snapshot: dict[str, Any]) -> list[dic
             })
     jobs.sort(key=lambda job: (COMPOSABLE.index(job["role"]), job["start_beat"], job["section"]))
     return jobs[:MAX_COMPOSE]
+
+
+def _rewrite_jobs(plan: dict[str, Any], snapshot: dict[str, Any]) -> list[dict[str, Any]]:
+    """Find each planned clip again; a project copy may have given it a new id."""
+    clips = [clip for clip in snapshot.get("clips") or [] if isinstance(clip, dict) and clip.get("clip_id")]
+    names = _names(snapshot)
+    jobs = []
+    for rewrite in plan.get("rewrites") or []:
+        clip = next((clip for clip in clips if str(clip["clip_id"]) == rewrite["clip_id"]), None)
+        if clip is None:
+            row_id = names.get(rewrite["row_name"].lower())
+            clip = next((clip for clip in clips if clip.get("row_id") == row_id and abs(float(clip.get("start_beat") or 0) - rewrite["start_beat"]) < 0.01), None)
+        if clip is None:
+            continue
+        jobs.append({
+            "section": rewrite["label"],
+            "role": rewrite["role"],
+            "row_name": rewrite["row_name"],
+            "start_beat": rewrite["start_beat"],
+            "args": {"role": rewrite["role"], "clip_id": str(clip["clip_id"]), "brief": rewrite["brief"], "style_tags": list(plan.get("style_tags") or [])[:8]},
+            "user_text": rewrite["brief"],
+        })
+    jobs.sort(key=lambda job: (COMPOSABLE.index(job["role"]), job["start_beat"], job["section"]))
+    return jobs[:MAX_REWRITES]
 
 
 def embedded_row_key(command: dict[str, Any]) -> tuple[str, str] | None:
@@ -581,16 +692,31 @@ def _snapshot_project(snapshot: dict[str, Any], *, tempo: float | None) -> dict[
     }
 
 
+def _restyle_tempo(snapshot: dict[str, Any], genre: str) -> float | None:
+    """The genre's middle tempo, unless the song already sits inside the genre's range."""
+    row = next((item for item in GENRES if item["genre"] == genre), None)
+    if row is None:
+        return None
+    current = (snapshot.get("project") or {}).get("tempo_bpm")
+    if isinstance(current, (int, float)) and int(row["tempo_min"]) <= float(current) <= int(row["tempo_max"]):
+        return None
+    return _GENRE_TEMPO[genre]
+
+
 def _detected(key_tempo: dict[str, Any], roles: dict[str, Any]) -> str:
+    """What the analysis found, saying when a value is an estimate or missing."""
     key = key_tempo.get("key") if isinstance(key_tempo.get("key"), dict) else {}
     tempo = key_tempo.get("tempo") if isinstance(key_tempo.get("tempo"), dict) else {}
-    names = [str(row.get("role")) for row in (roles.get("rows") or []) if isinstance(row, dict) and row.get("role")]
-    tonic = key.get("tonic") or "the current"
-    mode = key.get("mode") or "key"
+    if key.get("tonic") and key.get("mode"):
+        named = f"{key['tonic']} {key['mode']}"
+        key_text = f"The key looks like {named} (estimate)." if key.get("source") == "estimate" else f"The project is in {named}."
+    else:
+        key_text = "No key is set."
     bpm = tempo.get("bpm")
-    tempo_text = f" at {float(bpm):.0f} bpm" if isinstance(bpm, (int, float)) else ""
+    tempo_text = f" Tempo is {float(bpm):g} BPM." if isinstance(bpm, (int, float)) and not isinstance(bpm, bool) else ""
+    names = [str(row.get("role")) for row in (roles.get("rows") or []) if isinstance(row, dict) and row.get("role")]
     role_text = f" Roles: {', '.join(names)}." if names else ""
-    return f"Detected {tonic} {mode}{tempo_text}.{role_text}"
+    return f"{key_text}{tempo_text}{role_text}"
 
 
 def _project(raw: dict[str, Any], snapshot: dict[str, Any], genre: str, sections: list[dict[str, Any]]) -> tuple[dict[str, Any], list[str]]:
@@ -663,13 +789,3 @@ def _energy(value: Any) -> float:
     except (TypeError, ValueError):
         return 0.5
     return min(1.0, max(0.0, energy))
-
-
-def _find_genre(text: str) -> str | None:
-    lowered = text.lower().replace("_", " ")
-    if "r&b" in lowered:
-        return "rnb"
-    for phrase, genre in _PHRASES:
-        if re.search(rf"(?<![a-z]){re.escape(phrase)}(?![a-z])", lowered):
-            return genre
-    return None

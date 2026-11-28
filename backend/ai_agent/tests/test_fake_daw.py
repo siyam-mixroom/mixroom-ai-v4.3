@@ -2,10 +2,14 @@
 from __future__ import annotations
 
 import json
+import re
 import unittest
 import uuid
+from pathlib import Path
 
-from fake_daw import FakeDaw
+from fake_daw import Clip, FakeDaw, MidiNote, Project, Row
+
+_CLIENT = Path(__file__).resolve().parents[3] / "lib"
 
 
 def _batch(daw: FakeDaw, cmds, **extra):
@@ -24,15 +28,32 @@ def _query(daw: FakeDaw, name: str, args: dict):
 TEMPO = ("project.set_tempo", {"bpm": 85, "time_stretch_audio": False, "preserve_pitch": True})
 
 
+def _dart_strings(path: Path, start: str, end: str) -> list[str]:
+    text = path.read_text()
+    body = text[text.index(start):]
+    body = body[:body.index(end)]
+    return sorted(re.findall(r"'([a-z_]+\.[a-z_.]+)'", body))
+
+
 class ManifestTests(unittest.TestCase):
-    def test_manifest_lists_every_catalog_command_except_hosted_plugins(self):
-        daw = FakeDaw.demo_project()
-        m = daw.manifest()
+    def test_manifest_advertises_what_the_shipping_editor_advertises(self):
+        if not _CLIENT.exists():
+            self.skipTest("Flutter sources are not in this checkout")
+        m = FakeDaw.demo_project().manifest()
         self.assertEqual(m["schema_version"], "ai_v4_capability_manifest_1")
-        self.assertEqual(len(m["commands"]), daw.catalog["command_count"] - 1)
-        self.assertNotIn("effect.ensure_hosted_plugin", m["commands"])
-        self.assertEqual(len(m["queries"]), 11)
+        contract = _CLIENT / "ai" / "v3" / "ai_v3_contract.dart"
+        protocol = _CLIENT / "ai_agent" / "ai_agent_protocol.dart"
+        self.assertEqual(sorted(m["commands"]), _dart_strings(contract, "const Set<String> aiV3CommandTypes", "};"))
+        self.assertEqual(sorted(m["queries"]), _dart_strings(protocol, "const List<String> aiAgentQueries", "];"))
+        self.assertEqual(sorted(m["measured_queries"]), _dart_strings(protocol, "const List<String> aiAgentMeasuredQueries", "];"))
         self.assertTrue(all("playable_pitch_ranges" in i for i in m["instruments"]))
+
+    def test_commands_the_editor_lacks_are_refused_unless_a_test_adds_them(self):
+        daw = FakeDaw.demo_project()
+        refused = _batch(daw, [("project.set_key", {"tonic": "C", "mode": "major"})])
+        self.assertEqual(refused["error"]["code"], "unknown_command")
+        daw.extra_commands.add("project.set_key")
+        self.assertTrue(_batch(daw, [("project.set_key", {"tonic": "C", "mode": "major"})])["ok"])
 
     def test_every_catalog_command_has_a_handler(self):
         FakeDaw.demo_project()  # constructor raises if a handler is missing
@@ -42,16 +63,17 @@ class BatchTests(unittest.TestCase):
     def setUp(self):
         self.daw = FakeDaw.demo_project()
 
-    def test_happy_path_with_resource_refs(self):
+    def test_happy_path(self):
         r = _batch(self.daw, [
             TEMPO,
             ("row.create", {"name": "Pad", "lane": {"kind": "midi", "instrument_id": "mixroom.warm_pad"}, "position": {"kind": "end"}}),
-            ("effect.ensure_configured", {"row_ref": {"command_id": "c1", "output": "row"}, "effect_id": "mixroom.reverb", "parameters": [{"parameter_id": "mix", "value": 0.3}]}),
+            ("effect.ensure_configured", {"row_id": 2, "effect_id": "mixroom.reverb", "parameters": [{"parameter_id": "mix", "value": 0.3}]}),
         ])
         self.assertTrue(r["ok"])
         self.assertEqual(self.daw.project.tempo_bpm, 85)
         new_row = r["receipts"][1]["outputs"]["row"]
-        self.assertEqual(self.daw.project.rows[new_row].effects[0].effect_id, "mixroom.reverb")
+        self.assertEqual(self.daw.project.rows[new_row].name, "Pad")
+        self.assertEqual(self.daw.project.rows[2].effects[0].effect_id, "mixroom.reverb")
         self.assertEqual(r["state_digest"], self.daw.project.state_digest())
 
     def test_failure_rolls_back_whole_batch(self):
@@ -150,8 +172,10 @@ class QueryTests(unittest.TestCase):
             digests.add(res["state_digest"])
         self.assertEqual(sizes, sorted(sizes))
         self.assertEqual(len(digests), 1)
-        self.assertIn("midi_notes", _query(self.daw, "project.snapshot", {"profile": "rich"})["result"]["clips"][0])
-        self.assertNotIn("midi_notes", _query(self.daw, "project.snapshot", {"profile": "essential"})["result"]["clips"][0])
+        essential = _query(self.daw, "project.snapshot", {"profile": "essential"})["result"]
+        midi = next(clip for clip in essential["clips"] if clip["kind"] == "midi")
+        self.assertIn("midi_notes", midi)
+        self.assertIn("automation_targets", essential["rows"][0])
 
     def test_library_search_filters(self):
         res = _query(self.daw, "library.search", {"role": "drums", "bpm_min": 80, "bpm_max": 90, "tags": [], "query": None, "limit": 10})["result"]
@@ -167,6 +191,91 @@ class QueryTests(unittest.TestCase):
 
     def test_unknown_query(self):
         self.assertFalse(_query(self.daw, "nope.nope", {})["ok"])
+
+    def test_results_say_whether_they_were_rendered_or_recorded(self):
+        clip = _query(self.daw, "analysis.clip", {"clip_id": "clip_bass_1"})["result"]
+        self.assertEqual(clip["source"], "render")
+        self.assertEqual(clip["window_beats"], [0.0, 8.0])
+        rows = _query(self.daw, "analysis.rows", {"row_ids": [1]})["result"]["rows"]
+        self.assertEqual([row["analysis"]["source"] for row in rows], ["estimate", "render", "estimate", "estimate"])
+        self.assertEqual(_query(self.daw, "analysis.master", {"range": None})["result"]["analysis"]["source"], "export")
+        key_tempo = _query(self.daw, "analysis.key_tempo", {"clip_id": None})["result"]
+        self.assertEqual((key_tempo["key"]["source"], key_tempo["tempo"]["source"]), ("project", "project"))
+        roles = _query(self.daw, "analysis.roles", {})["result"]["rows"]
+        self.assertEqual({row["source"] for row in roles}, {"analysis", "name"})
+        snap = _query(self.daw, "project.snapshot", {"profile": "essential"})["result"]
+        self.assertEqual(snap["project"]["key_source"], "project")
+        self.assertTrue(all("role_source" in row for row in snap["rows"]))
+
+    def test_a_project_without_a_key_says_so(self):
+        self.daw.project.key_tonic = ""
+        snap = _query(self.daw, "project.snapshot", {"profile": "essential"})["result"]
+        self.assertEqual((snap["project"]["key"], snap["project"]["key_source"]), (None, "unset"))
+        key = _query(self.daw, "analysis.key_tempo", {"clip_id": None})["result"]["key"]
+        self.assertEqual((key["tonic"], key["source"]), (None, "unset"))
+
+    def test_appended_notes_go_after_the_clip_end_and_grow_it(self):
+        r = _batch(self.daw, [("midi.append_notes", {"clip_id": "clip_bass_1", "notes": [
+            {"pitch": 45, "start_beat": 0, "length_beats": 2}, {"pitch": 48, "start_beat": 2, "length_beats": 2},
+        ]})])
+        self.assertTrue(r["ok"], r)
+        clip = self.daw.project.clips["clip_bass_1"]
+        self.assertEqual(clip.length_beats, 12.0)
+        self.assertEqual([(n.pitch, n.start_beat) for n in clip.notes][-2:], [(45, 8.0), (48, 10.0)])
+
+
+def _contract_daw() -> FakeDaw:
+    """Shaped like test/fixtures/ai_v3_state_contract_cases.json with this device's instruments.
+
+    mixroom.warm_pad plays pitch 60; mixroom.sub_bass does not play 72.
+    """
+    project = Project(project_id="contract", tempo_bpm=120.0)
+    project.rows = {1: Row(1, "Audio", "audio"), 2: Row(2, "Instrument", "midi", "mixroom.pluck")}
+    project.row_order = [1, 2]
+    project._next_row_id = 3
+    project.clips["audio-clip"] = Clip("audio-clip", 1, "audio", 0.0, 8.0, "Audio clip")
+    project.clips["midi-clip"] = Clip("midi-clip", 2, "midi", 0.0, 8.0, "MIDI clip", instrument_id="mixroom.pluck", notes=[MidiNote(60, 0.0, 1.0, 0.8)])
+    return FakeDaw(project)
+
+
+def _one_note(pitch: int) -> list[dict]:
+    return [{"pitch": pitch, "start_beat": 0.0, "length_beats": 1.0, "velocity": 0.8}]
+
+
+class StateContractTests(unittest.TestCase):
+    """The editor's state-contract fixture: a batch applies whole or not at all."""
+
+    CASES = (
+        ("instrument_swap_then_valid_rewrite", True, [
+            ("row.set_instrument", {"row_id": 2, "instrument_id": "mixroom.warm_pad"}),
+            ("midi.replace_notes", {"clip_id": "midi-clip", "notes": _one_note(60)}),
+        ]),
+        ("instrument_swap_then_invalid_pitch", False, [
+            ("row.set_instrument", {"row_id": 2, "instrument_id": "mixroom.sub_bass"}),
+            ("midi.replace_notes", {"clip_id": "midi-clip", "notes": _one_note(72)}),
+        ]),
+        ("midi_command_on_audio_clip", False, [("midi.replace_notes", {"clip_id": "audio-clip", "notes": _one_note(60)})]),
+        ("instrument_command_on_audio_row", False, [("row.set_instrument", {"row_id": 1, "instrument_id": "mixroom.warm_pad"})]),
+        ("delete_row_then_reuse_clip", False, [
+            ("row.delete", {"row_id": 2}),
+            ("midi.replace_notes", {"clip_id": "midi-clip", "notes": _one_note(60)}),
+        ]),
+    )
+
+    def test_each_case_applies_whole_or_rolls_back(self):
+        for case_id, accepted, commands in self.CASES:
+            with self.subTest(case_id):
+                daw = _contract_daw()
+                before = daw.project.state_digest()
+                result = _batch(daw, commands)
+                self.assertEqual(result["ok"], accepted, result.get("error"))
+                if accepted:
+                    self.assertEqual(daw.project.rows[2].instrument_id, "mixroom.warm_pad")
+                    self.assertEqual(len(daw.undo_stack), 1)
+                else:
+                    self.assertTrue(result["rolled_back"])
+                    self.assertEqual(daw.project.state_digest(), before)
+                    self.assertEqual(daw.undo_stack, [])
 
 
 if __name__ == "__main__":

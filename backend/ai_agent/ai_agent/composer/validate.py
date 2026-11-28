@@ -92,12 +92,19 @@ def validate(spec: dict[str, Any], brief: dict[str, Any], manifest: dict[str, An
 
 
 def insertion_commands(brief: dict[str, Any], spec: dict[str, Any], notes: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """One midi.create_clip. Parts stay within the command's 256-note cap."""
+    """One midi.create_clip, or one midi.replace_notes when the brief rewrites a clip. At most 256 notes."""
+    payload = [_payload_note(note) for note in notes[:256]]
+    source = brief.get("source") or {}
+    clip_id = (brief["target"]["destination"] or {}).get("clip_id")
+    if clip_id:
+        end = float(source.get("length_beats") or _length(brief))
+        fitted = []
+        for note in payload:
+            if note["start_beat"] >= end - 1e-6:
+                continue
+            fitted.append({**note, "length_beats": round(min(note["length_beats"], end - note["start_beat"]), 4)})
+        return [{"name": "midi.replace_notes", "args": {"clip_id": clip_id, "notes": fitted}}]
     destination = _destination(brief, spec)
-    payload = [
-        {"pitch": int(note["pitch"]), "start_beat": note["start_beat"], "length_beats": note["length_beats"]}
-        for note in notes[:256]
-    ]
     return [{
         "name": "midi.create_clip",
         "args": {
@@ -107,6 +114,13 @@ def insertion_commands(brief: dict[str, Any], spec: dict[str, Any], notes: list[
             "notes": payload,
         },
     }]
+
+
+def _payload_note(note: dict[str, Any]) -> dict[str, Any]:
+    out = {"pitch": int(note["pitch"]), "start_beat": note["start_beat"], "length_beats": note["length_beats"]}
+    if isinstance(note.get("velocity"), (int, float)):
+        out["velocity"] = round(min(1.0, max(0.0, float(note["velocity"]))), 3)
+    return out
 
 
 def _length(brief: dict[str, Any]) -> float:

@@ -85808,6 +85808,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         conversationId: aiAgentConversationId(
           _ensureAssistantConversationSessionId(),
         ),
+        selection: _aiAgentSelection(),
       );
       final live = _aiAgentLiveReply;
       if (live == null) {
@@ -85841,6 +85842,22 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       _aiAgentTurnRunning = false;
       _endChatFlow(chatFlowId);
     }
+  }
+
+  Map<String, dynamic>? _aiAgentSelection() {
+    final primary = _timelinePrimarySelectedClipIndex;
+    final clipIds = <String>[
+      for (final index in <int>[primary, ..._timelineSelectedClipIndices])
+        if (index >= 0 && index < _audioTracks.length)
+          _audioTracks[index].clipId,
+    ];
+    return aiAgentMessageSelection(
+      rowId: _selectedRow >= 0 && _selectedRow < _rows.length
+          ? _rows[_selectedRow].rowId
+          : null,
+      clipIds: clipIds,
+      playheadBeat: _globalAudioClock.inMilliseconds * _tempo / 60000.0,
+    );
   }
 
   Future<AiAgentSession> _ensureAiAgentSession() async {
@@ -85962,7 +85979,153 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       for (final entry in _aiLibraryRolePathIndex.entries)
         entry.key: List<String>.from(entry.value),
     };
-    return aiAgentQueryResult(data, name, args);
+    final answer = aiAgentQueryResult(data, name, args);
+    if (name == 'analysis.clip') {
+      final measured = await _measureAiAgentClip(
+        args['clip_id']?.toString() ?? '',
+      );
+      if (measured != null) return measured;
+    }
+    if (name == 'analysis.rows' && answer is Map<String, dynamic>) {
+      return _measureAiAgentRows(answer, args['row_ids']);
+    }
+    return answer;
+  }
+
+  static const double _aiAgentMaxRenderSeconds = 30.0;
+  static const int _aiAgentMaxMeasuredRows = 8;
+
+  /// Renders one clip alone through its row's instrument and effects.
+  Future<Map<String, dynamic>?> _measureAiAgentClip(String clipId) async {
+    final index = _clipIndexForPersistentId(clipId);
+    if (index < 0) return null;
+    final clip = _audioTracks[index];
+    if (clip.engineClipId < 0) return null;
+    final start = math.max(0.0, clip.offset);
+    final length = math.min(
+      _clipTimelineDurationSec(clip),
+      _aiAgentMaxRenderSeconds,
+    );
+    return _renderAndMeasureAiAgent(
+      audibleEngineClipIds: <int>{clip.engineClipId},
+      startSec: start,
+      endSec: start + length,
+      label: 'clip',
+    );
+  }
+
+  /// Replaces the estimate of each requested row with a solo render of it.
+  /// Rows that fail to render keep their labeled estimate.
+  Future<Map<String, dynamic>> _measureAiAgentRows(
+    Map<String, dynamic> estimate,
+    Object? requested,
+  ) async {
+    final wanted = requested is List
+        ? requested.whereType<int>().toSet()
+        : null;
+    final rows = (estimate['rows'] as List? ?? const <Object>[])
+        .whereType<Map>()
+        .map((row) => Map<String, dynamic>.from(row))
+        .toList();
+    var measured = 0;
+    for (final row in rows) {
+      if (measured >= _aiAgentMaxMeasuredRows) break;
+      final rowId = row['row_id'];
+      if (rowId is! int || (wanted != null && !wanted.contains(rowId))) {
+        continue;
+      }
+      final clips = _audioTracks
+          .where((clip) => clip.rowId == rowId && clip.engineClipId >= 0)
+          .toList(growable: false);
+      if (clips.isEmpty) continue;
+      final start = clips
+          .map((clip) => math.max(0.0, clip.offset))
+          .reduce(math.min);
+      final end = clips
+          .map((clip) => clip.offset + _clipTimelineDurationSec(clip))
+          .reduce(math.max);
+      measured++;
+      final result = await _renderAndMeasureAiAgent(
+        audibleEngineClipIds: clips.map((clip) => clip.engineClipId).toSet(),
+        startSec: start,
+        endSec: math.min(end, start + _aiAgentMaxRenderSeconds),
+        label: 'row_$rowId',
+      );
+      if (result != null) row['analysis'] = result;
+    }
+    return <String, dynamic>{...estimate, 'rows': rows};
+  }
+
+  /// Renders only [audibleEngineClipIds] over the window, before master
+  /// processing, and measures it. Null when the render or analysis fails.
+  Future<Map<String, dynamic>?> _renderAndMeasureAiAgent({
+    required Set<int> audibleEngineClipIds,
+    required double startSec,
+    required double endSec,
+    required String label,
+  }) async {
+    if (audibleEngineClipIds.isEmpty || endSec <= startSec) return null;
+    File? output;
+    try {
+      final tempDir = await getTemporaryDirectory();
+      output = File(
+        p.join(
+          tempDir.path,
+          'ai_agent_${label}_${DateTime.now().microsecondsSinceEpoch}.wav',
+        ),
+      );
+      final rendered = await JuceAudioEngine.exportMix(
+        output.path,
+        format: 'wav',
+        sampleRate: _preferredDawSampleRate,
+        wavBitDepth: 16,
+        wavDithering: false,
+        clipSnapshotJson: aiAgentWindowClipSnapshot(
+          _buildNativeExportClipSnapshotJson(
+            audibleClipIds: audibleEngineClipIds,
+          ),
+          startSec: startSec,
+          endSec: endSec,
+        ),
+        audibleClipIds: audibleEngineClipIds.toList(growable: false),
+        bypassMasterProcessing: true,
+        preserveRealtimePlayback: true,
+        timelineStartSeconds: startSec,
+      );
+      if (rendered.isEmpty ||
+          !await output.exists() ||
+          await output.length() <= 44) {
+        return null;
+      }
+      final raw = await JuceAudioEngine.analyzeAudioForPrompt(
+        output.path,
+        trimEndMs: (endSec - startSec) * 1000.0,
+      );
+      if (raw['integrated_lufs_est'] is! num) return null;
+      final tempo = _tempo <= 0 ? 120.0 : _tempo;
+      return <String, dynamic>{
+        ...raw,
+        'source': 'render',
+        'window_beats': <double>[
+          double.parse((startSec * tempo / 60.0).toStringAsFixed(3)),
+          double.parse((endSec * tempo / 60.0).toStringAsFixed(3)),
+        ],
+      };
+    } catch (error, stackTrace) {
+      debugPrint('AI $label render fell back to an estimate: $error');
+      unawaited(
+        CrashReportingService.instance.captureException(
+          error,
+          stackTrace: stackTrace,
+        ),
+      );
+      return null;
+    } finally {
+      final file = output;
+      if (file != null && await file.exists()) {
+        await file.delete();
+      }
+    }
   }
 
   /// Offline master preview. A failed export falls back to the gain estimate.

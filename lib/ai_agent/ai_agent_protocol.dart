@@ -23,9 +23,18 @@ const List<String> aiAgentQueries = <String>[
   'analysis.roles',
   'analysis.rows',
   'clip.notes',
+  'effects.catalog',
   'instruments.catalog',
   'library.search',
   'project.snapshot',
+];
+
+/// Analysis queries this app answers by rendering and measuring audio. Their
+/// results still carry `source: "estimate"` when a render fails.
+const List<String> aiAgentMeasuredQueries = <String>[
+  'analysis.clip',
+  'analysis.master',
+  'analysis.rows',
 ];
 
 /// The chat id on the wire. The saved session id can be longer than the
@@ -58,6 +67,7 @@ Map<String, dynamic> aiAgentManifest({
   required bool canMutate,
   required List<Map<String, dynamic>> instruments,
   required List<Map<String, dynamic>> effects,
+  List<String> measuredQueries = aiAgentMeasuredQueries,
 }) {
   return <String, dynamic>{
     'schema_version': 'ai_v4_capability_manifest_1',
@@ -66,6 +76,7 @@ Map<String, dynamic> aiAgentManifest({
     'device_id': 'mixroom-$platform',
     'commands': aiAgentCommands,
     'queries': aiAgentQueries,
+    'measured_queries': measuredQueries,
     'renderers': const <String>[],
     'instruments': instruments
         .map(aiAgentInstrument)
@@ -204,6 +215,8 @@ Map<String, dynamic> aiAgentSnapshot(Map<String, dynamic> context) {
     if (raw is! Map) continue;
     final row = Map<String, dynamic>.from(raw);
     if (row['row_id'] is! int) continue;
+    final pan = row['pan_signed'];
+    final groupId = row['group_id']?.toString().trim() ?? '';
     rows.add(<String, dynamic>{
       'row_id': row['row_id'],
       'name': row['name']?.toString() ?? '',
@@ -211,8 +224,26 @@ Map<String, dynamic> aiAgentSnapshot(Map<String, dynamic> context) {
       if ((row['instrument_id']?.toString().trim() ?? '').isNotEmpty)
         'instrument_id': row['instrument_id'].toString().trim(),
       'gain_db': (row['gain_db'] as num?)?.toDouble() ?? 0,
+      if (pan is num && pan.isFinite)
+        'pan': double.parse(pan.toStringAsFixed(3)),
       'muted': row['muted'] == true,
+      'soloed': row['soloed'] == true,
       'role': aiAgentRole(row),
+      'role_source': aiAgentRoleSource(row),
+      if (groupId.isNotEmpty) 'group_id': groupId,
+      'effects': <Map<String, dynamic>>[
+        for (final effect
+            in (row['effects'] as List? ?? const <Object>[]).whereType<Map>())
+          <String, dynamic>{
+            'effect_instance_id': effect['effect_instance_id']?.toString(),
+            'effect_id': effect['effect_id']?.toString(),
+            if ((effect['display_name']?.toString().trim() ?? '').isNotEmpty)
+              'name': effect['display_name'].toString().trim(),
+            'bypassed': effect['bypassed'] == true,
+          },
+      ],
+      if (row['automation_targets'] is List)
+        'automation_targets': row['automation_targets'],
     });
   }
   final clips = <Map<String, dynamic>>[];
@@ -229,22 +260,92 @@ Map<String, dynamic> aiAgentSnapshot(Map<String, dynamic> context) {
       'name': clip['name']?.toString() ?? '',
       'start_beat': (clip['start_beat'] as num?)?.toDouble() ?? 0,
       'length_beats': (clip['length_beats'] as num?)?.toDouble() ?? 0,
+      if (kind.contains('midi'))
+        'note_count': (clip['midi_notes'] as List?)?.length ?? 0,
       if (clip['midi_notes'] is List) 'midi_notes': clip['midi_notes'],
     });
   }
+  final groups = <Map<String, dynamic>>[
+    for (final group
+        in (context['groups'] as List? ?? const <Object>[]).whereType<Map>())
+      if ((group['group_id']?.toString().trim() ?? '').isNotEmpty)
+        <String, dynamic>{
+          'group_id': group['group_id'].toString().trim(),
+          'name': group['name']?.toString() ?? '',
+          'row_ids': (group['member_row_ids'] as List? ?? const <Object>[])
+              .whereType<int>()
+              .toList(growable: false),
+          'gain_db': (group['gain_db'] as num?)?.toDouble() ?? 0,
+          'muted': group['muted'] == true,
+          'soloed': group['soloed'] == true,
+        },
+  ];
+  final playhead = project['playhead_beat'];
+  final key = _projectKey(project);
   return <String, dynamic>{
     'state_digest': context['state_digest']?.toString() ?? '',
     'project': <String, dynamic>{
       'project_id': project['project_id']?.toString() ?? 'local',
       'tempo_bpm': (project['bpm'] as num?)?.toDouble() ?? 120,
-      'key': _keyLabel(project),
+      'key': key.label,
+      'key_source': key.source,
       'meter': <String, int>{
         'numerator': (project['beats_per_bar'] as num?)?.toInt() ?? 4,
         'denominator': (project['beat_unit'] as num?)?.toInt() ?? 4,
       },
+      if (playhead is num && playhead.isFinite)
+        'playhead_beat': playhead.toDouble(),
     },
+    'selection': _agentSelection(context['selection'], rows, clips),
     'rows': rows,
     'clips': clips,
+    'groups': groups,
+  };
+}
+
+/// The V3 selection as stable ids, primary clip first. Ids that are not in
+/// this snapshot are dropped.
+Map<String, dynamic> _agentSelection(
+  Object? raw,
+  List<Map<String, dynamic>> rows,
+  List<Map<String, dynamic>> clips,
+) {
+  final selection = raw is Map ? raw : const <String, dynamic>{};
+  final rowIds = <Object?>{for (final row in rows) row['row_id']};
+  final clipIds = <Object?>{for (final clip in clips) clip['clip_id']};
+  final row = selection['selected_row_id'];
+  final orderedClips = <String>[];
+  for (final id in <Object?>[
+    selection['primary_selected_clip_id'],
+    ...(selection['selected_clip_ids'] as List? ?? const <Object?>[]),
+  ]) {
+    if (id is String && clipIds.contains(id) && !orderedClips.contains(id)) {
+      orderedClips.add(id);
+    }
+  }
+  return <String, dynamic>{
+    'row_ids': <int>[if (row is int && rowIds.contains(row)) row],
+    'clip_ids': orderedClips,
+  };
+}
+
+/// What the user had selected when they sent a message, as stable ids.
+Map<String, dynamic>? aiAgentMessageSelection({
+  int? rowId,
+  List<String> clipIds = const <String>[],
+  double? playheadBeat,
+}) {
+  final clips = <String>[];
+  for (final id in clipIds) {
+    final trimmed = id.trim();
+    if (trimmed.isNotEmpty && !clips.contains(trimmed)) clips.add(trimmed);
+  }
+  if (rowId == null && clips.isEmpty) return null;
+  return <String, dynamic>{
+    'row_ids': <int>[if (rowId != null) rowId],
+    'clip_ids': clips,
+    if (playheadBeat != null && playheadBeat.isFinite && playheadBeat >= 0)
+      'playhead_beat': playheadBeat,
   };
 }
 
@@ -299,24 +400,39 @@ Object aiAgentQueryResult(
             <String, dynamic>{
               'row_id': row['row_id'],
               'role': row['role'],
-              'probabilities': <String, double>{
-                row['role'].toString(): 0.85,
-                'other': 0.15,
-              },
+              'source': row['role_source'],
             },
         ],
       };
     case 'analysis.key_tempo':
       final project = snapshot['project'] as Map<String, dynamic>;
-      final key = _splitKey(project['key']?.toString() ?? '');
+      final raw = context['project'] is Map
+          ? Map<String, dynamic>.from(context['project'] as Map)
+          : const <String, dynamic>{};
+      final recorded = _projectKey(raw);
+      final label = recorded.label;
+      final key = label == null ? null : _splitKey(label);
       return <String, dynamic>{
-        'key': <String, Object>{
-          'tonic': key.$1,
-          'mode': key.$2,
+        'key': <String, Object?>{
+          'tonic': key?.$1,
+          'mode': key?.$2,
+          'source': recorded.source,
+          'confidence': recorded.confidence,
+        },
+        'tempo': <String, Object>{
+          'bpm': project['tempo_bpm'],
+          'source': 'project',
           'confidence': 1,
         },
-        'tempo': <String, Object>{'bpm': project['tempo_bpm'], 'confidence': 1},
       };
+    case 'effects.catalog':
+      final catalog = context['effects'];
+      if (catalog is! List) return const <Map<String, dynamic>>[];
+      return catalog
+          .whereType<Map>()
+          .map((item) => aiAgentEffect(Map<String, dynamic>.from(item)))
+          .where((item) => (item['effect_id'] as String).isNotEmpty)
+          .toList(growable: false);
     case 'analysis.master':
       final rows = (snapshot['rows'] as List).cast<Map<String, dynamic>>();
       final lufs = _masterLufs(rows);
@@ -412,6 +528,17 @@ String aiAgentRole(Map<String, dynamic> row) {
     return 'synth';
   }
   return 'other';
+}
+
+/// Where [aiAgentRole] got its answer: the user's override, the editor's
+/// audio analysis, or a guess from the row name and instrument.
+String aiAgentRoleSource(Map<String, dynamic> row) {
+  const known = <String>{'vocals', 'drums', 'bass', 'guitar', 'synth', 'other'};
+  final override = row['role_override']?.toString().trim().toLowerCase() ?? '';
+  if (known.contains(override)) return 'override';
+  final top = row['top_role']?.toString().trim().toLowerCase() ?? '';
+  if (known.contains(top)) return 'analysis';
+  return 'name';
 }
 
 Map<String, dynamic> aiAgentChoiceAnswer(
@@ -563,19 +690,32 @@ int? _wholeInt(Object? value) {
   return null;
 }
 
-String _keyLabel(Map<String, dynamic> project) {
+/// The key the project records, or the editor's estimate of it. A project
+/// with neither reports a null key with source `unset`.
+({String? label, String source, double? confidence}) _projectKey(
+  Map<String, dynamic> project,
+) {
   final key = project['key']?.toString().trim() ?? '';
-  if (key.isNotEmpty && key != 'null') return key;
+  if (key.isNotEmpty && key != 'null') {
+    return (label: key, source: 'project', confidence: 1.0);
+  }
   final estimated = project['estimated_key'];
   if (estimated is String && estimated.trim().isNotEmpty) {
-    return estimated.trim();
+    return (label: estimated.trim(), source: 'estimate', confidence: null);
   }
   if (estimated is Map) {
-    final tonic = estimated['tonic']?.toString().trim() ?? 'C';
-    final mode = estimated['mode']?.toString().trim() ?? 'major';
-    return '$tonic $mode';
+    final tonic = estimated['tonic']?.toString().trim() ?? '';
+    final mode = estimated['mode']?.toString().trim() ?? '';
+    final confidence = estimated['confidence'];
+    if (tonic.isNotEmpty) {
+      return (
+        label: mode.isEmpty ? tonic : '$tonic $mode',
+        source: 'estimate',
+        confidence: confidence is num ? confidence.toDouble() : null,
+      );
+    }
   }
-  return 'C major';
+  return (label: null, source: 'unset', confidence: null);
 }
 
 (String, String) _splitKey(String label) {
@@ -612,6 +752,7 @@ Map<String, dynamic> _analysis(Map<String, dynamic> row) {
     'true_peak_dbfs': double.parse(
       math.min(-0.1, lufs + 12).toStringAsFixed(2),
     ),
+    'source': 'estimate',
   };
 }
 

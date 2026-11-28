@@ -35,6 +35,7 @@ class QuerySpec:
     description: str
     params: dict[str, Any]
     returns: str
+    when_estimated: str = ""
 
 
 class Contracts:
@@ -49,7 +50,8 @@ class Contracts:
         }
         queries = json.loads((directory / "queries.json").read_text())
         self.queries: dict[str, QuerySpec] = {
-            q["name"]: QuerySpec(q["name"], q["description"], q["params"], q["returns"]) for q in queries["queries"]
+            q["name"]: QuerySpec(q["name"], q["description"], q["params"], q["returns"], q.get("when_estimated") or "")
+            for q in queries["queries"]
         }
         self.schemas: dict[str, dict[str, Any]] = {}
         store: dict[str, Any] = {}
@@ -79,7 +81,7 @@ class Contracts:
         v = self._arg_validators.get(command)
         if v is None:
             return [f"unknown command {command}"]
-        return [e.message for e in sorted(v.iter_errors(args), key=lambda e: list(e.path))]
+        return [readable_error(e) for e in sorted(v.iter_errors(args), key=lambda e: [str(p) for p in e.path])]
 
     def validate_query_args(self, query: str, args: dict[str, Any]) -> list[str]:
         v = self._query_validators.get(query)
@@ -104,6 +106,30 @@ class Contracts:
     def manifest_hash(manifest: dict[str, Any]) -> str:
         raw = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
         return hashlib.sha256(raw).hexdigest()[:24]
+
+
+def readable_error(error: Any) -> str:
+    """A schema error the model can act on: where it is, and for a choice of shapes, which field sets are allowed."""
+    where = "".join(f"[{p}]" if isinstance(p, int) else (f".{p}" if i else str(p)) for i, p in enumerate(error.absolute_path))
+    prefix = f"{where}: " if where else ""
+    if error.validator in ("anyOf", "oneOf") and isinstance(error.validator_value, list):
+        branches = error.validator_value
+        if isinstance(error.instance, dict):
+            fits = [i for i, b in enumerate(branches) if isinstance(b, dict) and b.get("required")
+                    and set(b["required"]) <= set(error.instance)]
+            inner = [e for e in error.context or [] if e.schema_path and e.schema_path[0] in fits]
+            if len(fits) == 1 and inner:
+                return readable_error(inner[0])
+        sets = [" + ".join(b.get("required") or []) for b in branches if isinstance(b, dict) and b.get("type") == "object"]
+        if sets and len(sets) == len(branches):
+            return f"{prefix}send exactly one of these field sets: {'; '.join(sets)}"
+        if error.context:
+            from jsonschema.exceptions import best_match
+
+            best = best_match(error.context)
+            if best is not None:
+                return readable_error(best)
+    return f"{prefix}{error.message}"
 
 
 @lru_cache

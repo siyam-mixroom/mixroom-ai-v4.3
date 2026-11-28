@@ -11,7 +11,9 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ...contracts import Contracts
+from ...tools.specs import tool_name_for
 from .batch import CommandBatch
+from .notes_check import note_problems
 
 COMPOSE_NAMES = frozenset({"compose", "daw.compose", "composer.compose"})
 ROW_KEYS = frozenset({"row_id", "destination_row_id"})
@@ -25,6 +27,7 @@ UNSAFE = "I couldn't make that change safely, so I didn't change the project."
 class BatchCheck:
     commands: list[dict[str, Any]] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
     destructive: bool = False
     mutating: bool = False
 
@@ -61,46 +64,54 @@ def check_batch(batch: CommandBatch, manifest: dict[str, Any], contracts: Contra
                 continue
             normalized.append({"name": "compose", "args": args})
             continue
+        tool = tool_name_for(name, "command")
         if name not in allowed or name not in contracts.commands:
-            errors.append(f"commands[{i}] unknown command {name!r}")
+            errors.append(f"{tool} is not a tool on this device")
             continue
         try:
             args = normalize_args(name, cmd.parsed_args(), manifest)
         except ValueError as e:
-            errors.append(f"commands[{i}] {name}: {e}")
+            errors.append(f"{tool}: {e}")
             continue
         arg_errors = contracts.validate_args(name, args)
         if arg_errors:
-            errors.append(f"commands[{i}] {name}: {arg_errors[0]}")
+            errors.append(f"{tool}: {arg_errors[0]}")
             continue
         normalized.append({"name": name, "args": args})
+    warnings: list[str] = []
     if not errors:
         errors.extend(reference_errors(normalized, snapshot, manifest))
+    if not errors:
+        note_errors, warnings = note_problems(normalized, snapshot, manifest)
+        errors.extend(note_errors)
     if errors:
         return BatchCheck(errors=list(dict.fromkeys(errors)))
     specs = [contracts.commands[c["name"]] for c in normalized if c["name"] not in COMPOSE_NAMES]
     return BatchCheck(
         commands=normalized,
+        warnings=warnings,
         destructive=any(s.destructive for s in specs),
         mutating=any(s.mutating for s in specs) or any(c["name"] in COMPOSE_NAMES for c in normalized),
     )
 
 
 def normalize_args(name: str, args: dict[str, Any], manifest: dict[str, Any]) -> dict[str, Any]:
-    """Repair the shapes models abbreviate. The catalog still has the last word."""
+    """Repair the shapes models abbreviate. An instrument is filled in only when the row's words name exactly one.
+
+    Anything else is an error that lists the closest ids, so the model chooses, not this code.
+    """
     if name != "row.create":
         return args
     out = dict(args)
     instruments = [item for item in manifest.get("instruments") or [] if isinstance(item, dict) and item.get("instrument_id")]
+    known = {str(item["instrument_id"]) for item in instruments}
     hint = " ".join(str(out.get(key) or "") for key in ("name", "instrument_id"))
     lane = out.get("lane")
     if isinstance(lane, str):
         if lane.strip().lower() == "audio":
             out["lane"] = {"kind": "audio"}
         else:
-            picked = _match_instrument(f"{hint} {lane}", instruments)
-            if picked:
-                out["lane"] = {"kind": "midi", "instrument_id": picked}
+            out["lane"] = {"kind": "midi", "instrument_id": _instrument_or_raise(lane.strip(), f"{hint} {lane}", instruments, known)}
     elif isinstance(lane, dict):
         lane = dict(lane)
         kind = str(lane.get("kind") or "").strip().lower()
@@ -108,11 +119,7 @@ def normalize_args(name: str, args: dict[str, Any], manifest: dict[str, Any]) ->
             out["lane"] = {"kind": "audio"}
         else:
             instrument_id = str(lane.get("instrument_id") or "").strip()
-            known = {str(item["instrument_id"]) for item in instruments}
-            if instrument_id not in known:
-                instrument_id = _match_instrument(f"{hint} {instrument_id} {kind}", instruments) or ""
-            if instrument_id:
-                out["lane"] = {"kind": "midi", "instrument_id": instrument_id}
+            out["lane"] = {"kind": "midi", "instrument_id": _instrument_or_raise(instrument_id, f"{hint} {instrument_id} {kind}", instruments, known)}
     position = out.get("position")
     if isinstance(position, str) or position is None:
         out["position"] = {"kind": "end"}
@@ -127,23 +134,24 @@ def normalize_args(name: str, args: dict[str, Any], manifest: dict[str, Any]) ->
     return out
 
 
-def _match_instrument(hint: str, instruments: list[dict[str, Any]]) -> str | None:
-    if not instruments:
-        return None
+def _instrument_or_raise(given: str, hint: str, instruments: list[dict[str, Any]], known: set[str]) -> str:
+    if given in known:
+        return given
+    ranked = _rank_instruments(hint, instruments)
+    if len(ranked) == 1 or (len(ranked) > 1 and ranked[0][0] > ranked[1][0]):
+        return ranked[0][1]
+    closest = [instrument_id for _, instrument_id in ranked[:5]] or sorted(known)[:5]
+    raise ValueError(f"lane.instrument_id {given or 'is missing'!s}: pick one of this device's instruments, for example {', '.join(closest)}")
+
+
+def _rank_instruments(hint: str, instruments: list[dict[str, Any]]) -> list[tuple[int, str]]:
     tokens = [token for token in re.split(r"[^a-z0-9]+", hint.lower()) if len(token) > 2 and token not in {"midi", "audio", "track", "lane", "row"}]
 
     def score(item: dict[str, Any]) -> int:
         blob = f"{item.get('instrument_id', '')} {item.get('name', '')}".lower()
         return sum(1 for token in tokens if token in blob)
-    best = max(instruments, key=score)
-    if tokens and score(best) > 0:
-        return str(best["instrument_id"])
-    for word in ("piano", "keys", "poly"):
-        for item in instruments:
-            blob = f"{item.get('instrument_id', '')} {item.get('name', '')}".lower()
-            if word in blob:
-                return str(item["instrument_id"])
-    return str(instruments[0]["instrument_id"])
+    scored = [(score(item), str(item["instrument_id"])) for item in instruments]
+    return sorted((pair for pair in scored if pair[0] > 0), key=lambda pair: -pair[0])
 
 
 def reference_errors(commands: list[dict[str, Any]], snapshot: dict[str, Any], manifest: dict[str, Any]) -> list[str]:

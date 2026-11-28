@@ -41,7 +41,7 @@ ai_agent/
   llm/          model registry over LangChain chat models (milestone 2)
   context/      history trimming and the prompt assembly shared by the graphs
   graphs/       LangGraph graphs per mode (Conversation, Quick Action, Goal)
-  docs/         manual chunking, FAQ extraction, pgvector ingest (`python -m ai_agent.docs.ingest`)
+  docs/         approved customer knowledge validation, chunking, and pgvector ingestion
   skills/       Markdown modules selected by agent, genre, role, and platform
   knowledge/    genre profiles, action examples, user preferences (`python -m ai_agent.knowledge.ingest`)
   composer/     brief, rules renderer, validator, pattern library (`python -m ai_agent.composer.ingest_patterns`), and the compose expansion
@@ -62,10 +62,31 @@ tools/          catalog extractor, contract checker
 | 1 | done | Docker stack, gateway, auth, relay, worker, storage, quotas (skeleton handler, no model) |
 | 2 | done | model registry (`llm/models.yaml`, roles → LangChain models with fallbacks, tier downgrade, admin overrides), usage/cost callback with budget guard, Anthropic cache hook, checkpointer factory, Langfuse callbacks, `make smoke` cross-provider check, LangChain tool wrappers, backend CI workflow |
 | 3 | done | Quick Action graph: one `CommandBatch`, manifest checks, destructive `ask.user` confirm, one client transaction, `mix.apply_goal`. Eval set seeded from `tools/live_chatbar_prompts.json` and the V3 state-contract cases. `QUICK_ACTION_INLINE` stays off; `queue_ms` / `quick_action.queue_hop` are the measurement |
-| 4 | done | Conversational graph on `conversation_id`: snapshot, history trim, `docs_search` plus query tools, streamed answer. Manuals chunked into `doc_chunks` / `faq_entries` (sections 21–27). Until ingest, `docs_search` falls back to the manifest. Grounding cases run with no model |
+| 4 | done | Conversational graph on `conversation_id`: snapshot, history trim, `docs_search` plus query tools, streamed answer. Customer reference articles come only from `knowledge_base/catalog.yaml`; legacy manuals, engineering documents, and capability fallbacks are excluded. See the knowledge-base maintenance guide. Grounding cases run with no model |
 | 4b | done | Skill loader (`skills/`, pinned `v3_rules` and `language`), per-agent modules, `action_examples` seeded from the Quick Action gold plans, six `genre_profiles`, `user_preferences` at `/v1/ai/me/preferences` |
 | 5 | done | Composer v1: `compose` in Quick Action expands through a brief, a rules renderer, and a validator into one `midi.create_clip`. Samples and fx stay unavailable. Flutter renderers are not in this backend |
 | 6 | done | Goal graph: one genre question, plan approval, setup, composition through the composer, arrangement copies, budget stop, and a sweeper for runs left waiting. Mix and master stay in milestone 8 |
 | 7 | done | Pattern library: original Mixroom patterns, `patterns` table, ingest with a license check, search in the Composer prompt, and a listening rubric. No listening session has been scored |
 | 8 | done | Goal mix and master: measured mix.apply_goal passes, a master preview check, a review against the genre targets, diff plans for an open project, and an A/B copy for a wide rewrite |
 | 9+ | planned | Local hardening, mix-resolve, … (see PLAN.md §11) |
+
+## Customer reference knowledge
+
+[`knowledge_base/README.md`](knowledge_base/README.md) documents the canonical
+English customer corpus: 12 articles about the DAW and practical music guidance.
+Only approved catalog entries are searchable. Engineering documents, catalog
+metadata, duplicate FAQs, and raw command descriptions are never returned by
+`docs_search`. Other agent instructions and musical pattern data are unchanged.
+
+Validate with `python -m ai_agent.docs.ingest --check`. Reindex an isolated database
+with `python -m ai_agent.docs.ingest --embed provider` before a separate production
+rollout. Reindexing atomically replaces documentation tables only. Existing indexes
+cannot expose old content while awaiting reindex; new source/content IDs must be
+indexed before they can match. Search returns `found`, `no_match`, `unavailable`,
+`invalid_query`, or `unsupported_audience`, along with `results`.
+
+Document search defaults to OpenAI `text-embedding-3-small` (1536 dimensions).
+Set the server-side `OPENAI_API_KEY`; use the same `DOC_EMBEDDING_MODEL` when
+indexing and querying. Article ingestion batches embeddings before the database
+transaction, and search uses asynchronous query embeddings and cosine ranking.
+Offline keyword mode remains available only when explicitly configured.

@@ -23,10 +23,14 @@ _PROFILE = {
 }
 _LOW = {"soft": "lean", "controlled": "lean", "tight": "balanced", "warm": "balanced", "punchy": "heavy", "heavy": "heavy"}
 _WIDTH = {"narrow": "narrow", "medium": "balanced", "wide": "wide"}
+NEUTRAL_TARGETS = {"integrated_lufs": -14.0, "true_peak_dbtp": -1.0, "low_end_balance": "balanced", "stereo_width": "balanced"}
 
 
 def targets_for(genre: str) -> dict[str, Any]:
-    row = next((item for item in GENRES if item["genre"] == genre), GENRES[2])
+    """Genre targets, or streaming-safe neutral ones for a style we have no profile for."""
+    row = next((item for item in GENRES if item["genre"] == genre), None)
+    if row is None:
+        return dict(NEUTRAL_TARGETS)
     raw = row["mix_targets"]
     return {
         "integrated_lufs": float(raw["integrated_lufs"]),

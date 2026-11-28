@@ -51,7 +51,8 @@ class Settings(BaseSettings):
     job_streams: dict[str, str] = Field(default_factory=lambda: {"agent": "jobs:agent"})
     stream_claim_idle_ms: int = 60_000
     # Must match the embedding_model written by `python -m ai_agent.docs.ingest`.
-    doc_embedding_model: str = "lexical-v1"
+    doc_embedding_model: str = "openai:text-embedding-3-small"
+    doc_min_similarity: float = Field(default=0.25, ge=0, le=1)
     example_embedding_model: str = "lexical-v1"
     pattern_embedding_model: str = "lexical-v1"
     skill_token_budget: int = 2000

@@ -113,6 +113,8 @@
               "description": { "type": "string", "maxLength": 300 },
               "targets": { "type": "array", "items": { "oneOf": [ { "type": "object", "required": ["row_id"], "properties": { "row_id": { "type": "integer" } }, "additionalProperties": false }, { "type": "object", "required": ["clip_id"], "properties": { "clip_id": { "type": "string" } }, "additionalProperties": false } ] } },
               "section": { "$ref": "#/$defs/Section" },
+              "role": { "$ref": "composition.schema.json#/$defs/Role", "description": "For replace_part: the role the rewritten part plays." },
+              "brief": { "type": "string", "maxLength": 600, "description": "For replace_part: what the composer keeps and changes." },
               "optional": { "type": "boolean", "default": false }
             }
           }

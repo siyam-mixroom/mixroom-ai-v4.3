@@ -83,7 +83,13 @@ class AiAgentSession {
   final StringBuffer _deltas = StringBuffer();
 
   /// One turn on the chat [conversationId]. The server picks what to do.
-  Future<String> send(String text, {required String conversationId}) async {
+  /// [selection] is what was selected when the user sent it, so "this clip"
+  /// resolves.
+  Future<String> send(
+    String text, {
+    required String conversationId,
+    Map<String, dynamic>? selection,
+  }) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty) {
       throw const AiAgentException('Say what you want changed.');
@@ -103,6 +109,7 @@ class AiAgentSession {
         'mode': 'auto',
         'conversation_id': conversationId,
         'text': trimmed,
+        if (selection != null && selection.isNotEmpty) 'selection': selection,
       }),
     );
     _watchdog.start();

@@ -4,7 +4,7 @@
   "queries": [
     {
       "name": "project.snapshot",
-      "description": "The current project at a chosen detail profile: tempo, key, meter, playhead, selection, rows (stable row_id, name, kind, instrument, gain/pan/mute/solo, effects), clips (stable clip_id, row, start/length in beats, kind, MIDI note counts; notes included only at profile 'rich'), groups, master, instrument catalog, library asset counts, and a state_digest. Default to 'essential' and query details separately; 'rich' can be large.",
+      "description": "Re-read the whole project: tempo, key, meter, playhead, selection, rows (id, name, kind, instrument, gain, pan, mute, solo, effects, automation targets), clips (id, row, start and length in beats, kind, MIDI note count) and groups. The snapshot in the conversation already holds this; call it only when you need a fresh copy. For one clip's notes use query_clip_notes.",
       "params": {
         "type": "object",
         "properties": { "profile": { "type": "string", "enum": ["essential", "enriched", "rich"] } },
@@ -16,28 +16,31 @@
     },
     {
       "name": "clip.notes",
-      "description": "All MIDI notes of one clip (pitch, start_beat relative to clip, length_beats, velocity 0..1).",
+      "description": "Every note of one MIDI clip, plus the clip's length_beats. Notes come as rows of [pitch, start_beat from the clip start, length_beats, velocity 0..1]. Read this before rewriting, transposing or judging a MIDI part: it shows the melody, rhythm, register and dynamics. If the result says truncated, you have not seen every note.",
       "params": { "type": "object", "properties": { "clip_id": { "type": "string", "minLength": 1 } }, "required": ["clip_id"], "additionalProperties": false },
       "returns": "{ clip_id, length_beats, notes: [MidiNote] }",
       "backed_by": "AudioTrack.midiNotes"
     },
     {
       "name": "analysis.clip",
-      "description": "Audio analysis of one clip: estimated integrated/short-term LUFS, LRA, true peak dBTP, clip ratio, spectral centroid/flatness/rolloff/slope/flux, band energies, stereo phase correlation and side ratio, onset rate, noise floor, chroma key profile. Estimates from 16 kHz mono, not EBU R128.",
+      "description": "How one clip sounds. The app renders that clip alone through its row's instrument and effects and measures it: loudness (integrated and short-term LUFS, LRA), true peak, clipping ratio, brightness (spectral centroid, rolloff, slope, flatness, bandwidth), activity and silence ratio, onset rate and transient density, and noise floor. Works for audio and MIDI clips. Measured from 16 kHz mono, so treat loudness as approximate rather than EBU R128. Check the result's source: render means measured, estimate means guessed.",
+      "when_estimated": "On this app version the result is an estimate built from the row's role and fader, not a measurement; say so if you use it.",
       "params": { "type": "object", "properties": { "clip_id": { "type": "string", "minLength": 1 } }, "required": ["clip_id"], "additionalProperties": false },
       "returns": "ClipAnalysis",
       "backed_by": "ProjectStateBuilder / analyzeAudioForPrompt"
     },
     {
       "name": "analysis.rows",
-      "description": "Per-row aggregate analysis for mixing: loudness, spectral balance, detected role with probabilities, and the overlap/masking matrix between rows. This is the ProjectState the mixing engine already consumes.",
-      "params": { "type": "object", "properties": {}, "required": [], "additionalProperties": false },
+      "description": "How rows sound side by side, for mixing decisions: per row name, role, fader, and loudness and brightness measured by rendering that row alone, plus which rows overlap in time. Pass row_ids (up to 8) to measure those rows; without it the first 8 rows that have clips are measured. Each render takes a few seconds. Check each row's source: render means measured, estimate means guessed.",
+      "when_estimated": "On this app version loudness is an estimate from each row's role and fader, not a measurement; say so if you use it.",
+      "params": {"type": "object", "properties": {"row_ids": {"type": "array", "items": {"type": "integer", "minimum": 0}, "maxItems": 8, "description": "Rows to measure, up to 8. Leave out for all rows."}}, "required": [], "additionalProperties": false},
       "returns": "ProjectStateAnalysis",
       "backed_by": "ProjectStateBuilder.build()"
     },
     {
       "name": "analysis.master",
-      "description": "Render a short preview of the master mix offline and analyze it (same fields as analysis.clip). Takes several seconds; the client reports progress. The preview path can be uploaded for the review step. Use for mastering targets.",
+      "description": "How the whole mix sounds: renders the master offline (8 bars, or the beat range you give) and measures it with the same fields as query_analysis_clip. Takes a few seconds. Use it to judge overall loudness, peaks and brightness before and after mix or master changes. Check source: export means measured, estimate means the render failed and the numbers are guessed.",
+      "when_estimated": "On this app version the result may be an estimate from row faders when the render fails; check source.",
       "params": {
         "type": "object",
         "properties": {
@@ -52,35 +55,35 @@
     },
     {
       "name": "analysis.key_tempo",
-      "description": "Estimated project key (with confidence) from chroma, and detected tempo from onsets, for the whole project or one clip.",
+      "description": "The project's key and tempo with source and confidence: project means the user set it, estimate means the app inferred the key from the material, unset means no key is known; don't treat an unset key as known. This reads project settings; it does not listen to a clip.",
       "params": { "type": "object", "properties": { "clip_id": { "anyOf": [ { "type": "string", "minLength": 1 }, { "type": "null" } ] } }, "required": ["clip_id"], "additionalProperties": false },
       "returns": "{ key: { tonic, mode, confidence }, tempo: { bpm, confidence } }",
       "backed_by": "_estimateProjectKey, MixroomTempoDetection"
     },
     {
       "name": "analysis.roles",
-      "description": "Detected musical role per row (vocals, drums, bass, guitar, synth, other) with probabilities, from the YAMNet classifier; respects row role overrides.",
+      "description": "The musical role of each row (vocals, drums, bass, guitar, synth, other) as the mixing engine sees it, with its source: override means the user set it, analysis means the app's audio classifier labeled it, name means it was guessed from the row name or instrument. Change it with row_set_role_override.",
       "params": { "type": "object", "properties": {}, "required": [], "additionalProperties": false },
       "returns": "{ rows: [ { row_id, role, probabilities } ] }",
       "backed_by": "InstrumentClassifier"
     },
     {
       "name": "analysis.overlap",
-      "description": "Pairwise row overlap from the current project. A 1 means those rows share time.",
+      "description": "Which rows play at the same time: a matrix where 1 means two rows have clips overlapping in time. Rows that overlap and share a frequency range are where masking and muddiness come from.",
       "params": { "type": "object", "properties": {}, "required": [], "additionalProperties": false },
       "returns": "{ rows: [ { row_id, overlap: [0|1] } ], overlap_matrix }",
       "backed_by": "ProjectState.overlapMatrix"
     },
     {
       "name": "instruments.catalog",
-      "description": "Instruments on this device with playable pitch ranges and note names (also in the manifest; query when the manifest was trimmed).",
+      "description": "Every instrument on this device with its id, name and playable MIDI pitch range. Notes outside an instrument's range don't sound. The system message already lists them with ranges; call this only if you need it again.",
       "params": { "type": "object", "properties": {}, "required": [], "additionalProperties": false },
       "returns": "[Instrument]",
       "backed_by": "kInstrumentCatalog + assets/instruments/index.json"
     },
     {
       "name": "library.search",
-      "description": "Search the sample library (bundled packs, project audio, user samples) by role, BPM range and tags. Returns asset_id, display name, role, bpm, length, tags.",
+      "description": "Search the sample library (bundled packs, project audio, user samples) by role, BPM range, tags or a text query. Returns asset_id and name for each match, with role and bpm when the library knows them. Use the asset_id with sample_place or sample_replace.",
       "params": {
         "type": "object",
         "properties": {
@@ -99,14 +102,14 @@
     },
     {
       "name": "effects.catalog",
-      "description": "Built-in effects and, on desktop, hosted plugins, with parameter ids and ranges.",
+      "description": "Built-in effects on this device with their parameter ids and ranges, so effect_ensure_configured can set exact values. Values are sent normalized 0..1 of each range.",
       "params": { "type": "object", "properties": {}, "required": [], "additionalProperties": false },
       "returns": "{ effects: [Effect], hosted_plugins: [HostedPlugin] }",
       "backed_by": "kMixroomBuiltInEffects, scanPlugins/getPluginParameters"
     },
     {
       "name": "job.status",
-      "description": "Progress of a staged job (export, stem separation, audio-to-MIDI) by job_id.",
+      "description": "Progress of a background job (export, stem separation, audio-to-MIDI) by job_id.",
       "params": { "type": "object", "properties": { "job_id": { "type": "string", "minLength": 1 } }, "required": ["job_id"], "additionalProperties": false },
       "returns": "{ job_id, state: queued|running|done|failed|cancelled, progress 0..1, result?, error? }",
       "backed_by": "getExportProgress and the job runners"

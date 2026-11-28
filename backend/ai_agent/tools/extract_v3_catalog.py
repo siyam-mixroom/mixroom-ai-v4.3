@@ -107,6 +107,55 @@ def load_family_map() -> dict[str, dict]:
     return result
 
 
+def drop_ref_branches(params: dict) -> dict:
+    """The agent addresses rows by id. Branches keyed on a typed output reference (row_ref) can't be used."""
+    branches = params.get("anyOf")
+    if not isinstance(branches, list):
+        return params
+    kept = [b for b in branches if not any(str(key).endswith("_ref") for key in (b.get("required") or []))]
+    if not kept or len(kept) == len(branches):
+        return params
+    if len(kept) == 1:
+        return {**kept[0], **({"description": params["description"]} if params.get("description") else {})}
+    return {**params, "anyOf": kept}
+
+
+def apply_param_override(node: dict, path: list[str], value: str | dict) -> int:
+    """Set a field description (str) or merge into a field schema (dict) at path. Returns how many fields changed."""
+    if isinstance(node.get("anyOf"), list):
+        return sum(apply_param_override(branch, path, value) for branch in node["anyOf"] if isinstance(branch, dict))
+    props = node.get("properties")
+    if not isinstance(props, dict):
+        return 0
+    head, rest = path[0], path[1:]
+    items = head.endswith("[]")
+    key = head[:-2] if items else head
+    if not rest and not items:
+        if isinstance(value, str):
+            if key not in props:
+                return 0
+            props[key] = {**props[key], "description": value}
+        else:
+            props[key] = {**(props.get(key) or {}), **value}
+        return 1
+    child = props.get(key)
+    if not isinstance(child, dict):
+        return 0
+    if items:
+        child = child.get("items")
+        if not isinstance(child, dict):
+            return 0
+    return apply_param_override(child, rest, value) if rest else 0
+
+
+def card(entry: str | dict | None) -> tuple[str, dict]:
+    if isinstance(entry, str):
+        return entry, {}
+    if isinstance(entry, dict):
+        return str(entry.get("description") or ""), dict(entry.get("params") or {})
+    return "", {}
+
+
 def classify(name: str) -> dict:
     mutating = not name.startswith(NON_MUTATING_PREFIXES)
     return {
@@ -133,11 +182,16 @@ def main() -> int:
         if name in seen:
             raise SystemExit(f"duplicate command {name}")
         seen.add(name)
+        description, overrides = card(descriptions.get(name))
+        params = drop_ref_branches(json.loads(json.dumps(cmd["params"])))
+        for path, value in overrides.items():
+            if not apply_param_override(params, path.split("."), value):
+                raise SystemExit(f"{name}: param override {path!r} matches no field")
         entry = {
             "name": name,
             "domain": name.split(".", 1)[0],
-            "description": cmd.get("description") or descriptions.get(name) or cmd["params"].get("description") or "",
-            "params": cmd["params"],
+            "description": description or cmd.get("description") or cmd["params"].get("description") or "",
+            "params": params,
             "source": cmd["source"],
             **classify(name),
         }

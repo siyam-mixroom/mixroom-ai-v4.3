@@ -78,6 +78,153 @@ void main() {
     expect(project['key'], 'A minor');
     expect(row['kind'], 'midi');
     expect(row['role'], 'synth');
+    expect(row['role_source'], 'name');
+    expect(project['key_source'], 'project');
+  });
+
+  test('snapshot reports mix state, groups and note counts', () {
+    final snapshot = aiAgentSnapshot(<String, dynamic>{
+      'project': <String, dynamic>{'bpm': 100},
+      'rows': <Map<String, dynamic>>[
+        <String, dynamic>{
+          'row_id': 0,
+          'name': 'Keys',
+          'lane_kind': 'instrument',
+          'pan_signed': -0.25,
+          'soloed': true,
+          'group_id': 'g-1',
+          'role_override': 'synth',
+          'effects': <Map<String, dynamic>>[
+            <String, dynamic>{
+              'effect_instance_id': 'fx-1',
+              'effect_id': 'reverb',
+              'display_name': 'Reverb',
+              'bypassed': true,
+            },
+          ],
+          'automation_targets': <String>['volume'],
+        },
+      ],
+      'clips': <Map<String, dynamic>>[
+        <String, dynamic>{
+          'clip_id': 'c-1',
+          'row_id': 0,
+          'kind': 'midi',
+          'midi_notes': <Map<String, dynamic>>[
+            <String, dynamic>{'pitch': 60, 'start_beat': 0, 'length_beats': 1},
+          ],
+        },
+      ],
+      'groups': <Map<String, dynamic>>[
+        <String, dynamic>{
+          'group_id': 'g-1',
+          'name': 'Music',
+          'member_row_ids': <int>[0],
+          'gain_db': -1,
+        },
+      ],
+    });
+    final row = (snapshot['rows'] as List).single as Map<String, dynamic>;
+    expect(row['pan'], -0.25);
+    expect(row['soloed'], isTrue);
+    expect(row['group_id'], 'g-1');
+    expect(row['role_source'], 'override');
+    expect(row['automation_targets'], <String>['volume']);
+    expect((row['effects'] as List).single, <String, dynamic>{
+      'effect_instance_id': 'fx-1',
+      'effect_id': 'reverb',
+      'name': 'Reverb',
+      'bypassed': true,
+    });
+    expect(((snapshot['clips'] as List).single as Map)['note_count'], 1);
+    expect(((snapshot['groups'] as List).single as Map)['row_ids'], <int>[0]);
+    final project = snapshot['project'] as Map<String, dynamic>;
+    expect(project['key'], isNull);
+    expect(project['key_source'], 'unset');
+  });
+
+  test('key, roles and estimates say where they came from', () {
+    final context = <String, dynamic>{
+      'project': <String, dynamic>{
+        'bpm': 90,
+        'estimated_key': <String, dynamic>{
+          'tonic': 'D',
+          'mode': 'minor',
+          'confidence': 0.6,
+        },
+      },
+      'rows': <Map<String, dynamic>>[
+        <String, dynamic>{'row_id': 0, 'name': 'Drums', 'top_role': 'drums'},
+      ],
+      'clips': <Map<String, dynamic>>[
+        <String, dynamic>{'clip_id': 'c-1', 'row_id': 0, 'kind': 'audio'},
+      ],
+      'effects': <Map<String, dynamic>>[
+        <String, dynamic>{
+          'effect_id': 'eq',
+          'parameters': <Map<String, dynamic>>[
+            <String, dynamic>{'parameter_id': 'low_gain'},
+          ],
+        },
+      ],
+    };
+    final keyTempo =
+        aiAgentQueryResult(context, 'analysis.key_tempo', const {}) as Map;
+    expect(keyTempo['key'], <String, Object?>{
+      'tonic': 'D',
+      'mode': 'minor',
+      'source': 'estimate',
+      'confidence': 0.6,
+    });
+    final roles =
+        aiAgentQueryResult(context, 'analysis.roles', const {}) as Map;
+    expect(((roles['rows'] as List).single as Map)['source'], 'analysis');
+    final clip = aiAgentQueryResult(context, 'analysis.clip', const {
+      'clip_id': 'c-1',
+    }) as Map;
+    expect(clip['source'], 'estimate');
+    final effects =
+        aiAgentQueryResult(context, 'effects.catalog', const {}) as List;
+    expect((effects.single as Map)['effect_id'], 'eq');
+  });
+
+  test('snapshot keeps the selection, primary clip first', () {
+    final snapshot = aiAgentSnapshot(<String, dynamic>{
+      'project': <String, dynamic>{'bpm': 120, 'playhead_beat': 8},
+      'selection': <String, dynamic>{
+        'selected_row_id': 3,
+        'selected_clip_ids': <String>['c-1', 'c-2', 'gone'],
+        'primary_selected_clip_id': 'c-2',
+      },
+      'rows': <Map<String, dynamic>>[
+        <String, dynamic>{'row_id': 3, 'name': 'Bass'},
+      ],
+      'clips': <Map<String, dynamic>>[
+        <String, dynamic>{'clip_id': 'c-1', 'row_id': 3},
+        <String, dynamic>{'clip_id': 'c-2', 'row_id': 3},
+      ],
+    });
+    expect(snapshot['selection'], <String, dynamic>{
+      'row_ids': <int>[3],
+      'clip_ids': <String>['c-2', 'c-1'],
+    });
+    expect((snapshot['project'] as Map)['playhead_beat'], 8.0);
+  });
+
+  test('message selection is omitted when nothing is selected', () {
+    expect(aiAgentMessageSelection(), isNull);
+    expect(
+      aiAgentMessageSelection(
+        rowId: 2,
+        clipIds: <String>['c-9', 'c-9', ' '],
+        playheadBeat: 4,
+      ),
+      <String, dynamic>{
+        'row_ids': <int>[2],
+        'clip_ids': <String>['c-9'],
+        'playhead_beat': 4.0,
+      },
+    );
   });
 
   test('choice labels map to the agent answer', () {
@@ -128,6 +275,8 @@ void main() {
     expect(manifest['commands'], contains('mix.apply_goal'));
     expect(manifest['queries'], contains('analysis.overlap'));
     expect(manifest['queries'], contains('library.search'));
+    expect(manifest['queries'], contains('effects.catalog'));
+    expect(manifest['measured_queries'], contains('analysis.clip'));
     expect(
       (manifest['limits'] as Map)['max_batch_bytes'],
       aiAgentMaxBatchBytes,

@@ -528,10 +528,17 @@ def _(p, a, o):
 
 @handler("midi.append_notes")
 def _(p, a, o):
+    # Like the editor's preparer: starts count from the later of the clip end and
+    # its last note end, and the clip grows to hold the new notes.
     clip = _midi_clip(p, a["clip_id"])
     _check_pitches(clip.instrument_id, a["notes"])
-    clip.notes += _notes_from(a["notes"], clip.length_beats)
-    clip.notes.sort(key=lambda n: (n.start_beat, n.pitch))
+    anchor = max([clip.length_beats, *(n.start_beat + n.length_beats for n in clip.notes)])
+    span = max(float(n["start_beat"]) + float(n["length_beats"]) for n in a["notes"])
+    added = _notes_from(a["notes"], span)
+    for note in added:
+        note.start_beat += anchor
+    clip.notes = sorted(clip.notes + added, key=lambda n: (n.start_beat, n.pitch))
+    clip.length_beats = anchor + span
     return {"readback": _readback_clip(clip)}
 
 

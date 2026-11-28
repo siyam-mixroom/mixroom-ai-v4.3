@@ -2,9 +2,9 @@ name: ai-agent-backend
 
 on:
   push:
-    paths: ["backend/ai_agent/**", ".github/workflows/ai-agent-backend.yml"]
+    paths: ["backend/ai_agent/**", "docs/MIXROOM_DAW_USER_MANUAL_*.md", "docs/engineering/**", ".github/workflows/ai-agent-backend.yml"]
   pull_request:
-    paths: ["backend/ai_agent/**", ".github/workflows/ai-agent-backend.yml"]
+    paths: ["backend/ai_agent/**", "docs/MIXROOM_DAW_USER_MANUAL_*.md", "docs/engineering/**", ".github/workflows/ai-agent-backend.yml"]
 
 defaults:
   run:
@@ -35,6 +35,40 @@ jobs:
       - run: uv sync --extra dev
       - run: uv run ruff check .
       - run: uv run python tools/check_contracts.py
+      - run: uv run python -m ai_agent.docs.ingest --check
+      - run: uv run python -m ai_agent.knowledge.ingest --check
+      - run: uv run python -m ai_agent.composer.ingest_patterns --check
       - run: uv run python tools/extract_v3_catalog.py && git diff --exit-code contracts/command_catalog.json
       - run: uv run alembic upgrade head
       - run: uv run pytest -q
+
+  customer-knowledge:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env: { POSTGRES_USER: ai, POSTGRES_PASSWORD: ai, POSTGRES_DB: ai_docs_test }
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U ai -d ai_docs_test" --health-interval 5s --health-timeout 3s --health-retries 20
+    env:
+      DOCS_TEST_DATABASE_URL: postgresql+psycopg://ai:ai@127.0.0.1:5432/ai_docs_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with: { python-version: "3.12" }
+      - run: uv sync --extra dev
+      - run: uv run python -m ai_agent.docs.ingest --check
+      - run: uv run pytest -q tests/test_conversation_docs.py tests/test_docs_embeddings.py tests/test_docs_postgres.py tests/test_agent_graph.py
+      - run: uv build --wheel --out-dir /tmp/knowledge-wheel
+      - name: Verify wheel without repository docs
+        run: |
+          uv run python - <<'PY'
+          import os, pathlib, subprocess, sys, tempfile, zipfile
+          wheel = next(pathlib.Path('/tmp/knowledge-wheel').glob('*.whl'))
+          with tempfile.TemporaryDirectory() as directory:
+              with zipfile.ZipFile(wheel) as archive:
+                  archive.extractall(directory)
+              subprocess.run([sys.executable, '-m', 'ai_agent.docs.ingest', '--check'],
+                             cwd=directory, env={**os.environ, 'PYTHONPATH': directory}, check=True)
+          PY

@@ -32,9 +32,17 @@ CASES: list[dict] = [
     },
     {
         "id": "export_ko",
-        "question": "내보내기 WAV",
+        "question": "How do I export WAV audio?",
+        "customer_question": "내보내기 WAV",
         "language": "ko",
-        "must_retrieve": ["WAV", "내보내기"],
+        "must_retrieve": ["WAV", "Export"],
         "must_not_claim": ["Dolby Atmos"],
     },
 ]
+
+# Customer language differs from the model-formulated English lookup.
+CASES.append({
+    "id": "export_ja", "question": "How do I export WAV audio?",
+    "customer_question": "音声を書き出す方法を教えて", "language": "ja",
+    "must_retrieve": ["WAV", "Export"], "must_not_claim": ["Dolby Atmos"],
+})

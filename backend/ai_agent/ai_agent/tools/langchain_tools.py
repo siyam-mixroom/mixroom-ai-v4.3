@@ -14,6 +14,7 @@ from typing import Any
 from langchain_core.tools import StructuredTool
 
 from ..bridge.daw_bridge import BridgeError, Command, DawBridge
+from .results import fit_json
 from .specs import ToolSpec
 
 
@@ -45,7 +46,7 @@ def _query_runner(spec: ToolSpec, bridge: DawBridge):
             result = await bridge.query(spec.target, kwargs)
         except BridgeError as e:
             return json.dumps({"error": e.code, "message": e.message})
-        return json.dumps(result, separators=(",", ":"))[:60_000]
+        return fit_json(result, 60_000)
     return run
 
 

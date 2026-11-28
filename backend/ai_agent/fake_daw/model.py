@@ -192,18 +192,16 @@ class Project:
         return "sha256:" + hashlib.sha256(raw).hexdigest()[:32]
 
     def snapshot(self, profile: str, instrument_catalog: list[dict], effect_catalog: list[dict], library_count: int) -> dict[str, Any]:
-        include_notes = profile == "rich"
+        # The app sends every MIDI clip's notes, effects and automation targets at every profile.
         rows = [self.rows[r].to_json() for r in self.row_order]
-        clips = [self.clips[c].to_json(include_notes=include_notes) for c in sorted(self.clips)]
-        if profile == "essential":
-            for r in rows:
-                r.pop("automation_targets", None)
-                r["effects"] = [e["effect_id"] for e in r["effects"]]
+        clips = [self.clips[c].to_json(include_notes=True) for c in sorted(self.clips)]
         out = {
             "schema_version": "core_context_v4_fake_1",
             "state_digest": self.state_digest(),
             "project": {
-                "project_id": self.project_id, "tempo_bpm": self.tempo_bpm, "key": self.key_label,
+                "project_id": self.project_id, "tempo_bpm": self.tempo_bpm,
+                "key": self.key_label if self.key_tonic and self.key_mode else None,
+                "key_source": "project" if self.key_tonic and self.key_mode else "unset",
                 "meter": {"numerator": self.meter_numerator, "denominator": self.meter_denominator},
                 "length_beats": self.length_beats(), "playhead_beat": self.transport.playhead_beat,
                 "row_count": len(self.rows),

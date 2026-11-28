@@ -50,8 +50,50 @@ class RenderTests(unittest.IsolatedAsyncioTestCase):
         notes = commands[0]["args"]["notes"]
         self.assertIn(45, {note["pitch"] for note in notes})
         self.assertTrue(all(24 <= note["pitch"] <= 60 for note in notes))
-        self.assertEqual(set(notes[0]), {"pitch", "start_beat", "length_beats"})
+        self.assertEqual(set(notes[0]), {"pitch", "start_beat", "length_beats", "velocity"})
+        self.assertEqual(commands[0]["args"]["destination"], {"new_row": {"name": "Bass", "instrument_id": "mixroom.sub_bass"}})
+
+    async def test_a_named_row_keeps_its_instrument(self):
+        _, snap, manifest = _world()
+        commands, error = await realize_commands(
+            [{"name": "compose", "args": {"role": "bass", "length_bars": 2, "destination": {"row_id": 1}}}],
+            snapshot=snap, manifest=manifest, user_text="", digest=None, run_id="run-1b",
+            writer=lambda brief, errors: _line("1/4 5/4 1/4 5/4 | 1/8 5/8", 2),
+        )
+        self.assertIsNone(error)
         self.assertEqual(commands[0]["args"]["destination"], {"row_id": 1})
+
+    async def test_rewriting_a_clip_starts_from_its_notes_and_replaces_them(self):
+        _, snap, manifest = _world()
+        clip = next(c for c in snap["clips"] if c["clip_id"] == "clip_bass_1")
+        seen = {}
+
+        def writer(brief, errors):
+            seen.update(brief)
+            return _line("1/4 5/4 1/4 5/4 | 1/8 5/8", 2)
+
+        commands, error = await realize_commands(
+            [{"name": "compose", "args": {"role": "bass", "clip_id": "clip_bass_1", "brief": "busier, more syncopated"}}],
+            snapshot=snap, manifest=manifest, user_text="", digest=None, run_id="run-1c", writer=writer,
+        )
+        self.assertIsNone(error)
+        self.assertEqual(seen["user_text"], "busier, more syncopated")
+        self.assertEqual(len(seen["source"]["notes"]), len(clip["midi_notes"]))
+        self.assertEqual(seen["target"]["start_beat"], clip["start_beat"])
+        self.assertEqual([c["name"] for c in commands], ["midi.replace_notes"])
+        self.assertEqual(commands[0]["args"]["clip_id"], "clip_bass_1")
+        notes = commands[0]["args"]["notes"]
+        self.assertTrue(notes)
+        self.assertTrue(all(n["start_beat"] + n["length_beats"] <= clip["length_beats"] + 1e-6 for n in notes))
+
+    async def test_compose_refuses_an_audio_clip(self):
+        _, snap, manifest = _world()
+        commands, error = await realize_commands(
+            [{"name": "compose", "args": {"role": "melody", "clip_id": "clip_vox_1", "brief": "x"}}],
+            snapshot=snap, manifest=manifest, user_text="", digest=None, run_id="run-1d", writer=lambda b, e: _line("1/4", 4),
+        )
+        self.assertEqual(commands, [])
+        self.assertIn("MIDI clips only", error or "")
 
     async def test_out_of_range_line_is_rejected_and_then_repaired(self):
         _, snap, manifest = _world()

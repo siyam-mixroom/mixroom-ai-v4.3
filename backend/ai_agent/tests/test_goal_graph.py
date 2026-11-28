@@ -108,14 +108,18 @@ async def wait_for(frames: list[dict], frame_type: str) -> dict:
     raise AssertionError(f"no {frame_type} frame")
 
 
-def ctx(bridge, daw, planner, run_id, saver, *, text: str, manifest: dict | None = None, usage=None) -> JobContext:
-    meta = {"checkpointer": saver, "planner": planner, "spec_writer": _spec, "persist_usage": False, "disable_tracing": True, "preferences": {}}
+def ctx(bridge, daw, planner, run_id, saver, *, text: str, manifest: dict | None = None, usage=None,
+        produce: dict | None = None, improver=None) -> JobContext:
+    meta = {"checkpointer": saver, "planner": planner, "improver": improver, "spec_writer": _spec, "persist_usage": False, "disable_tracing": True}
     if usage is not None:
         meta["usage"] = usage
+    payload = {"text": text, "message_id": "m1"}
+    if produce is not None:
+        payload["produce"] = produce
     return JobContext(
         run_id=run_id, session_id=SID, user_id="user", project_id=daw.project.project_id, mode="goal",
         locale="en", tier="producer", manifest=manifest or daw.manifest(),
-        payload={"text": text, "message_id": "m1"}, bridge=bridge, meta=meta,
+        payload=payload, bridge=bridge, meta=meta,
     )
 
 
@@ -335,6 +339,7 @@ def _rock_ctx(bridge, daw, run_id, saver):
 
 async def test_a_three_minute_rock_song_with_fifteen_parts_is_built(world):
     daw, frames, open_bridge = world
+    daw.max_batch_bytes = 64000
     bridge = await open_bridge("run-rock")
     saver = MemorySaver()
     paused = await run_goal(_rock_ctx(bridge, daw, "run-rock", saver))
@@ -492,7 +497,7 @@ async def test_mixing_an_open_project_keeps_the_clips_and_the_tempo(world):
         calls.append("planned")
         return _plan()
 
-    paused = await run_goal(ctx(bridge, daw, planner, "run-mix", saver, text="mix this lofi"))
+    paused = await run_goal(ctx(bridge, daw, planner, "run-mix", saver, text="mix this lofi", produce={"kind": "improve", "genre": "lofi"}))
     assert paused.phase == "approve"
     assert calls == []
     asked = await wait_for(frames, "ask.user")
@@ -508,11 +513,43 @@ async def test_mixing_an_open_project_keeps_the_clips_and_the_tempo(world):
     assert daw.project.ab_label == ""
 
 
-async def test_a_wide_rewrite_mixes_a_copy(world):
+async def test_an_improve_plan_rewrites_the_clip_it_names_and_reports_it(world):
     daw, _, open_bridge = world
+    bridge = await open_bridge("run-improve")
+    saver = MemorySaver()
+    seen = []
+
+    def improver(request):
+        seen.append(request)
+        return {
+            "summary": "I'll rework the bass and mix it.",
+            "tempo_bpm": None,
+            "changes": [{"kind": "replace_part", "targets": [{"clip_id": "clip_bass_1"}], "role": "bass",
+                         "brief": "Root notes on the beat, an octave jump at the end of the bar."}],
+        }
+
+    before = [(note.pitch, note.start_beat) for note in daw.project.clips["clip_bass_1"].notes]
+    paused = await run_goal(ctx(bridge, daw, lambda _request: _plan(), "run-improve", saver, text="the bass is boring",
+                                produce={"kind": "improve"}, improver=improver))
+    assert paused.phase == "approve"
+    assert seen and "analysis.roles" in seen[0].analysis
+    resume = ctx(bridge, daw, lambda _request: _plan(), "run-improve", saver, text="the bass is boring", improver=improver)
+    resume.payload = {"answer": {"kind": "option", "option_id": "approve"}}
+    done = await resume_goal(resume)
+    after = [(note.pitch, note.start_beat) for note in daw.project.clips["clip_bass_1"].notes]
+    assert len(daw.project.clips) == 4
+    assert after and after != before
+    assert "rewrote 1 part" in done.text
+    assert daw.project.tempo_bpm == 90
+
+
+async def test_a_restyle_mixes_a_copy(world):
+    daw, _, open_bridge = world
+    daw.extra_commands.add("project.duplicate")
     bridge = await open_bridge("run-convert")
     saver = MemorySaver()
-    paused = await run_goal(ctx(bridge, daw, lambda _request: _plan(), "run-convert", saver, text="convert this to house"))
+    paused = await run_goal(ctx(bridge, daw, lambda _request: _plan(), "run-convert", saver, text="convert this to house",
+                                 produce={"kind": "improve", "scope": "restyle", "genre": "house"}))
     assert paused.phase == "approve"
     resume = ctx(bridge, daw, lambda _request: _plan(), "run-convert", saver, text="convert this to house")
     resume.payload = {"answer": {"kind": "option", "option_id": "approve"}}

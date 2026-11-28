@@ -11,7 +11,7 @@ from ai_agent.graphs.goal.mix import (
     measure_window,
     mix_commands,
 )
-from ai_agent.graphs.goal.plan import diff_plan, improve_request, wide_rewrite
+from ai_agent.graphs.goal.plan import diff_plan
 from fake_daw import FakeDaw
 
 
@@ -31,11 +31,6 @@ class MixDecisionTests(unittest.TestCase):
         ]}
         self.assertEqual(measure_window({"project": {"meter": meter}, "sections": []}, snapshot), {"start_beat": 64.0, "end_beat": 128.0})
         self.assertIsNone(measure_window({"project": {"meter": meter}}, {"clips": []}))
-
-    def test_a_new_song_is_not_an_improve_request(self):
-        self.assertFalse(improve_request("make a lofi beat"))
-        self.assertTrue(improve_request("mix this lofi"))
-        self.assertTrue(wide_rewrite("convert this to house"))
 
     def test_the_first_mix_pass_uses_the_genre_profile(self):
         plan = {"mix": {"profile": "warm_spacious"}, "style_tags": ["lofi"]}
@@ -75,11 +70,11 @@ class MixDecisionTests(unittest.TestCase):
         self.assertIn("upl_test", text)
         self.assertNotIn("EBU", text)
 
-    def test_a_diff_plan_copies_only_a_wide_rewrite(self):
+    def test_a_diff_plan_copies_only_a_restyle(self):
         snapshot = {"project": {"key": "A minor", "tempo_bpm": 90, "meter": {"numerator": 4, "denominator": 4}}}
         manifest = {"commands": ["project.duplicate", "mix.apply_goal"]}
-        mixed = diff_plan("mix this", genre="lofi", snapshot=snapshot, key_tempo={}, roles={}, manifest=manifest, run_id="r")
-        converted = diff_plan("convert this to house", genre="house", snapshot=snapshot, key_tempo={}, roles={}, manifest=manifest, run_id="r")
+        mixed = diff_plan(genre="lofi", scope="whole_song", snapshot=snapshot, key_tempo={}, roles={}, manifest=manifest, run_id="r")
+        converted = diff_plan(genre="house", scope="restyle", snapshot=snapshot, key_tempo={}, roles={}, manifest=manifest, run_id="r")
         self.assertEqual(mixed["kind"], "diff")
         self.assertFalse(mixed["work_on_copy"])
         self.assertEqual(mixed["project"]["tempo_bpm"], 90)

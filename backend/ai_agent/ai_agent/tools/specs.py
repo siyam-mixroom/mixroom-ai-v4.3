@@ -89,19 +89,21 @@ def build_tool_specs(contracts: Contracts, manifest: dict[str, Any], *, include_
             continue
         desc = cmd.description
         if cmd.destructive:
-            desc += " [destructive: the user will be asked to confirm]"
+            desc += " This is destructive: the user is asked to confirm before it runs."
         if cmd.execution == "staged_job":
-            desc += " [runs as a background job; may take several seconds]"
+            desc += " Runs as a background job and may take a while."
         specs.append(ToolSpec(
             name=tool_name_for(name, "command"), target=name, kind="command", description=desc,
             parameters=_inject_enums(cmd.params, device), destructive=cmd.destructive, execution=cmd.execution, output=cmd.output,
         ))
     if include_queries:
+        measured = set(manifest.get("measured_queries") or [])
         for name in manifest.get("queries", []):
             q = contracts.queries.get(name)
             if q is None or (query_filter is not None and name not in query_filter):
                 continue
-            specs.append(ToolSpec(name=tool_name_for(name, "query"), target=name, kind="query", description=q.description,
+            desc = q.description if name in measured or not q.when_estimated else f"{q.description} {q.when_estimated}"
+            specs.append(ToolSpec(name=tool_name_for(name, "query"), target=name, kind="query", description=desc,
                                   parameters=copy.deepcopy(q.params), execution="immediate"))
     return specs
 

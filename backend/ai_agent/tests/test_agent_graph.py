@@ -16,6 +16,7 @@ from langgraph.checkpoint.memory import MemorySaver  # noqa: E402
 from ai_agent.bridge import relay  # noqa: E402
 from ai_agent.bridge.daw_bridge import DawBridge  # noqa: E402
 from ai_agent.contracts import get_contracts  # noqa: E402
+from ai_agent.docs.chunk import load_corpus  # noqa: E402
 from ai_agent.docs.search import MemoryDocStore  # noqa: E402
 from ai_agent.graphs.agent.graph import register_agent, repair_history, resume_agent, run_agent  # noqa: E402
 from ai_agent.graphs.dispatch import JobContext, handler_for  # noqa: E402
@@ -285,7 +286,7 @@ async def test_a_project_changed_before_the_batch_is_left_alone(world):
     assert daw.undo_stack == []
 
 
-async def test_a_rolled_back_batch_keeps_the_project(world):
+async def test_an_unplayable_note_is_caught_before_anything_applies(world):
     daw, _, open_bridge, _ = world
     drums = next(row for row in daw.project.rows.values() if row.name == "Drums")
     clip_id = next(clip.clip_id for clip in daw.project.clips.values() if clip.row_id == drums.row_id)
@@ -298,26 +299,31 @@ async def test_a_rolled_back_batch_keeps_the_project(world):
         AIMessage(content="That didn't apply, so the drums are unchanged."),
     ])
     bridge = await open_bridge("run-rollback")
-    paused = await run_agent(make_ctx(bridge, daw, model, "run-rollback", saver, text="lower the drums and rewrite the hits"))
-    assert paused.waiting_user
-    assert daw.project.rows[drums.row_id].gain_db == 0
-    done = await resume_agent(answer(make_ctx(bridge, daw, model, "run-rollback", saver), {"kind": "option", "option_id": "confirm"}))
+    done = await run_agent(make_ctx(bridge, daw, model, "run-rollback", saver, text="lower the drums and rewrite the hits"))
+    assert not done.waiting_user
     assert daw.project.rows[drums.row_id].gain_db == 0
     assert daw.undo_stack == []
+    checked = json.loads(next(m.content for m in model.prompts[-1] if isinstance(m, ToolMessage) and m.tool_call_id == "c-gain"))
+    assert "pitch 72 is above Lo-fi Kit range 36-56" in " ".join(checked["errors"])
     assert "didn't apply" in done.text
 
 
-async def test_docs_search_reads_the_manual_and_changes_nothing(world):
+@pytest.mark.parametrize('question', ['How do I export?', 'WAV로 내보내는 방법은?', '音声を書き出す方法を教えて'])
+async def test_docs_search_reads_the_manual_and_changes_nothing(world, question):
     daw, frames, open_bridge, _ = world
 
     def reply(messages):
         result = json.loads(tool_results(messages)[-1].content)
-        assert "results" in result
+        assert result['status'] == 'found'
+        assert any('WAV' in hit['text'] for hit in result['results'])
+        assert 'semantic search accepts Korean, Japanese' in str(messages[0].content)
         return AIMessage(content="Export is in the manual.")
 
     model = Scripted([tool_call("docs_search", {"query": "export"}, "c-docs"), reply])
     bridge = await open_bridge("run-docs")
-    outcome = await run_agent(make_ctx(bridge, daw, model, "run-docs", MemorySaver(), text="How do I export?"))
+    ctx = make_ctx(bridge, daw, model, "run-docs", MemorySaver(), text=question)
+    ctx.meta["doc_store"] = MemoryDocStore(load_corpus()[0])
+    outcome = await run_agent(ctx)
     assert outcome.text == "Export is in the manual."
     assert daw.project.tempo_bpm == 90
     assert not any(frame.get("type") == "command.exec_batch" for frame in frames)

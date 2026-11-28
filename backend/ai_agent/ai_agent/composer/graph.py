@@ -1,4 +1,4 @@
-"""Turn one CompositionBrief into MIDI insert commands.
+"""Turn one CompositionBrief into MIDI commands: a new clip, or new notes for an existing clip.
 
     load skills → pattern search → write_spec → validate
     A failed spec is rewritten at most twice. Library patterns are examples in
@@ -9,12 +9,13 @@ from __future__ import annotations
 
 import inspect
 import json
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from pydantic import BaseModel, Field
 
 from ..observability.logging import get_logger
-from .brief import build_brief
+from .brief import build_brief, find_clip
 from .patterns import retrieve_patterns
 from .prompt import human_prompt, system_prompt
 from .validate import insertion_commands, validate
@@ -46,8 +47,9 @@ async def realize_commands(
     run_id: str,
     writer: Any | None = None,
     pattern_store: Any | None = None,
+    read_notes: Callable[[str], Awaitable[Any]] | None = None,
 ) -> tuple[list[dict[str, Any]], str | None]:
-    """Replace compose commands with midi.create_clip. Leave every other command as it is."""
+    """Replace compose commands with midi.create_clip, or midi.replace_notes for a rewrite. Leave every other command as it is."""
     from ..graphs.agent.check import COMPOSE_NAMES
 
     expanded: list[dict[str, Any]] = []
@@ -55,7 +57,16 @@ async def realize_commands(
         if command["name"] not in COMPOSE_NAMES:
             expanded.append(command)
             continue
-        brief = build_brief(command["args"], snapshot, manifest, user_text=user_text, digest=digest, run_id=run_id)
+        args = command["args"]
+        source_notes = None
+        if args.get("clip_id"):
+            clip = find_clip(snapshot, args["clip_id"])
+            if clip is None:
+                return [], f"I couldn't find clip {args['clip_id']}, so I didn't change the project."
+            if clip.get("kind") not in (None, "midi"):
+                return [], f"compose rewrites MIDI clips only, and {clip.get('name') or args['clip_id']} is audio. I didn't change the project."
+            source_notes = await _source_notes(clip, read_notes)
+        brief = build_brief(args, snapshot, manifest, user_text=user_text, digest=digest, run_id=run_id, source_notes=source_notes)
         brief = await _attach_patterns(brief, pattern_store)
         spec, validation = await _write_until_valid(brief, manifest, writer)
         if validation is None or not validation.ok or spec is None:
@@ -63,6 +74,29 @@ async def realize_commands(
             return [], f"I couldn't write that part safely, so I didn't change the project. {detail}"
         expanded.extend(insertion_commands(brief, spec, validation.notes))
     return expanded, None
+
+
+async def _source_notes(clip: dict[str, Any], read_notes: Callable[[str], Awaitable[Any]] | None) -> list[dict[str, Any]]:
+    notes = clip.get("midi_notes")
+    if isinstance(notes, list) and (notes or not clip.get("note_count")):
+        return [note for note in notes if isinstance(note, dict)]
+    if read_notes is None:
+        return []
+    try:
+        result = await read_notes(clip["clip_id"])
+    except Exception as exc:
+        log.warning("composer.source_notes_failed", error=str(exc))
+        return []
+    found = (result or {}).get("notes") if isinstance(result, dict) else None
+    if not isinstance(found, list):
+        return []
+    rows = []
+    for note in found:
+        if isinstance(note, dict):
+            rows.append(note)
+        elif isinstance(note, (list, tuple)) and len(note) >= 3:
+            rows.append({"pitch": note[0], "start_beat": note[1], "length_beats": note[2], "velocity": note[3] if len(note) > 3 else 0.8})
+    return rows
 
 
 async def _attach_patterns(brief: dict[str, Any], store: Any | None) -> dict[str, Any]:

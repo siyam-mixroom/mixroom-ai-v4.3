@@ -1908,7 +1908,8 @@ class AiV3CommandPreparer {
           bool rowCanHoldClip(int rowId) {
             final row = simulatedProject.availableRow(rowId);
             return row != null &&
-                (row.laneKind == 'instrument') == (simulatedClip.kind == 'midi');
+                (row.laneKind == 'instrument') ==
+                    (simulatedClip.kind == 'midi');
           }
 
           final orderedRowIds = simulatedRowOrder
@@ -4999,16 +5000,16 @@ List<Map<String, dynamic>> _normalizedMidiNotes(List<dynamic> rawNotes) {
   return _sortedMidiNotes(notes);
 }
 
+/// Inserted notes keep a supplied velocity and fall back to the AI default.
 List<Map<String, dynamic>> _normalizedInsertedMidiNotes(
   List<dynamic> rawNotes,
-) => _normalizedMidiNotes(rawNotes)
-    .map(
-      (note) => <String, dynamic>{
-        ...note,
-        'velocity': kDefaultAiInsertedMidiVelocity,
-      },
-    )
-    .toList(growable: false);
+) => _normalizedMidiNotes(<Object?>[
+  for (final raw in rawNotes)
+    if (raw is Map && raw['velocity'] is! num)
+      <String, dynamic>{...raw, 'velocity': kDefaultAiInsertedMidiVelocity}
+    else
+      raw,
+]);
 
 List<Map<String, dynamic>> _sortedMidiNotes(List<Map<String, dynamic>> notes) =>
     aiV3CanonicalMidiNotes(notes);

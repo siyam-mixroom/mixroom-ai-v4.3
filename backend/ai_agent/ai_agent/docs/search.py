@@ -1,18 +1,21 @@
-"""Rank chunks and FAQ entries, and fall back to the capability manifest.
-
-The graph calls `lookup`. A filled store answers from the manual. An empty
-store (ingestion has not run, or Postgres is down) answers from command and
-query descriptions on this device's manifest. That fallback is the behavior
-the plan requires until the index exists.
-"""
+"""Read-only retrieval with an approved-source boundary and explicit failure states."""
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Any, Protocol
 
 from ..contracts import Contracts
-from .chunk import Chunk, Faq
-from .embed import tokens
+from ..observability.logging import get_logger
+from .catalog import load_catalog
+from .chunk import Chunk, Faq, load_corpus
+from .embed import LEXICAL, embed_lexical, tokens
+
+log = get_logger('docs')
+
+
+class DocsUnavailable(RuntimeError):
+    """An index or the approved collection could not be accessed."""
 
 
 @dataclass(frozen=True)
@@ -27,99 +30,90 @@ class Hit:
 
     def to_json(self) -> dict[str, Any]:
         return {
-            "source": self.source, "heading": self.heading, "audience": self.audience,
-            "language": self.language, "kind": self.kind, "score": round(self.score, 3),
-            "text": self.text[:700],
+            'source': self.source, 'heading': self.heading, 'audience': self.audience,
+            'language': self.language, 'score': round(self.score, 3), 'kind': self.kind,
+            'text': self.text,
         }
 
 
+@dataclass(frozen=True)
+class SearchResult:
+    status: str
+    hits: tuple[Hit, ...] = ()
+
+    def to_json(self) -> dict[str, Any]:
+        return {'status': self.status, 'results': [hit.to_json() for hit in self.hits]}
+
+
 class DocStore(Protocol):
-    async def search(self, query: str, *, audience: str, language: str | None, limit: int, app_version: str | None = None) -> list[Hit]:
-        ...
+    async def search(self, query: str, *, audience: str, language: str | None, limit: int, app_version: str | None = None) -> list[Hit]: ...
+
+
+def rank_chunks(query: str, chunks: list[Chunk], *, limit: int = 4) -> list[Hit]:
+    """Shared eligibility and ranking for both database and in-memory candidates."""
+    wanted = set(tokens(query))
+    if not wanted:
+        return []
+    vector = embed_lexical(query)
+    scored: list[tuple[float, str, Chunk]] = []
+    for chunk in chunks:
+        words = set(tokens(chunk.search_text))
+        # Hash collisions and zero/negative vector scores are not evidence.
+        if not wanted.intersection(words):
+            continue
+        other = embed_lexical(chunk.search_text)
+        cosine = sum(a * b for a, b in zip(vector, other, strict=True))
+        if not math.isfinite(cosine) or cosine <= 0:
+            continue
+        score = cosine + (0.1 if wanted.intersection(tokens(chunk.heading)) else 0)
+        scored.append((score, chunk.id, chunk))
+    scored.sort(key=lambda entry: (-entry[0], entry[1]))
+    return [Hit(c.source, c.heading, c.text, 'user', 'en', score, 'doc') for score, _, c in scored[:limit]]
 
 
 class MemoryDocStore:
-    """In-process index used by tests and by the live eval before a database ingest."""
+    model = LEXICAL
 
     def __init__(self, chunks: list[Chunk], faqs: list[Faq] | None = None):
-        self.chunks = list(chunks)
-        self.faqs = list(faqs or [])
+        # FAQs are intentionally ignored, including legacy records passed by a caller.
+        approved, _ = load_corpus()
+        approved_by_id = {c.id: c for c in approved}
+        self.chunks = [approved_by_id[c.id] for c in chunks if c.id in approved_by_id]
 
     async def search(self, query: str, *, audience: str, language: str | None, limit: int, app_version: str | None = None) -> list[Hit]:
-        del app_version
-        hits: list[Hit] = []
-        audiences = ("user", "engineering") if audience == "any" else (audience,)
-        for chunk in self.chunks:
-            if chunk.audience not in audiences:
-                continue
-            score = _score(query, chunk.search_text, chunk.heading, chunk.language, language)
-            if score <= 0:
-                continue
-            hits.append(Hit(chunk.source, chunk.heading, chunk.text, chunk.audience, chunk.language, score, "doc"))
-        for faq in self.faqs:
-            if audience == "engineering":
-                continue
-            score = _score(query, faq.search_text, faq.question, faq.language, language)
-            if score <= 0:
-                continue
-            hits.append(Hit(faq.source, faq.question, faq.answer, "user", faq.language, score + 0.05, "faq"))
-        hits.sort(key=lambda h: h.score, reverse=True)
-        if audience == "user":
-            hits = [h for h in hits if h.audience == "user"]
-        return hits[:limit]
+        if audience not in {'user', 'any'}:
+            return []
+        return rank_chunks(query, self.chunks, limit=limit)
 
 
-def manifest_hits(query: str, manifest: dict[str, Any], contracts: Contracts, *, limit: int = 4) -> list[Hit]:
-    hits: list[Hit] = []
-    for name in manifest.get("commands") or []:
-        spec = contracts.commands.get(name)
-        if spec is None:
-            continue
-        score = _score(query, f"{name} {spec.description}", name, None, None)
-        if score <= 0:
-            continue
-        hits.append(Hit("capability_manifest", name, spec.description, "user", "en", score, "manifest"))
-    for name in manifest.get("queries") or []:
-        spec = contracts.queries.get(name)
-        if spec is None:
-            continue
-        score = _score(query, f"{name} {spec.description}", name, None, None)
-        if score <= 0:
-            continue
-        hits.append(Hit("capability_manifest", name, spec.description, "user", "en", score, "manifest"))
-    hits.sort(key=lambda h: h.score, reverse=True)
-    return hits[:limit]
+async def search_documents(query: str, store: DocStore | None, *, audience: str = 'user',
+                           language: str | None = None, limit: int = 4, app_version: str | None = None) -> SearchResult:
+    if audience not in {'user', 'any'}:
+        return SearchResult('unsupported_audience')
+    if not isinstance(query, str) or not query.strip() or len(query) > 2000 or not any(c.isalnum() for c in query):
+        return SearchResult('invalid_query')
+    if getattr(store, 'model', LEXICAL) == LEXICAL and not tokens(query):
+        return SearchResult('invalid_query')
+    try:
+        catalog = load_catalog()
+        chunks, _ = load_corpus()
+        # Defense in depth: even a custom store cannot return unapproved prose.
+        approved = {(c.source, c.heading, c.text) for c in chunks}
+        if store is None:
+            raise DocsUnavailable('no documentation store')
+        hits = await store.search(query, audience='user', language=language, limit=min(4, max(1, limit)), app_version=app_version)
+        hits = [h for h in hits if h.kind == 'doc' and h.audience == 'user' and (h.source, h.heading, h.text) in approved]
+        result = SearchResult('found' if hits else 'no_match', tuple(hits[:4]))
+        log.info('docs.search', revision=catalog.revision, status=result.status, result_count=len(result.hits))
+        return result
+    except Exception:
+        # Do not log exceptions: provider/database errors can contain text or connection details.
+        log.warning('docs.search', status='unavailable', result_count=0)
+        return SearchResult('unavailable')
 
 
 async def lookup(query: str, store: DocStore | None, manifest: dict[str, Any], contracts: Contracts, *,
-                 audience: str = "user", language: str | None = None, limit: int = 4, app_version: str | None = None) -> list[Hit]:
-    hits: list[Hit] = []
-    if store is not None:
-        try:
-            hits = await store.search(query, audience=audience, language=language, limit=limit, app_version=app_version)
-        except Exception:
-            hits = []
-        if not hits and audience == "user":
-            try:
-                hits = await store.search(query, audience="engineering", language=language, limit=max(1, limit // 2), app_version=app_version)
-            except Exception:
-                hits = []
-    if not hits:
-        hits = manifest_hits(query, manifest, contracts, limit=limit)
-    return hits[:limit]
-
-
-def _score(query: str, text: str, heading: str, language: str | None, preferred: str | None) -> float:
-    wanted = tokens(query)
-    if not wanted:
-        return 0.0
-    have = set(tokens(text))
-    overlap = sum(1 for tok in wanted if tok in have)
-    if overlap == 0:
-        return 0.0
-    score = overlap / len(set(wanted))
-    if any(tok in set(tokens(heading)) for tok in wanted):
-        score += 0.1
-    if preferred and language == preferred:
-        score += 0.15
-    return score
+                 audience: str = 'user', language: str | None = None, limit: int = 4, app_version: str | None = None) -> list[Hit]:
+    """Compatibility for evaluation callers. No manifest or engineering fallback."""
+    result = await search_documents(query, store, audience=audience, language=language, limit=limit, app_version=app_version)
+    return list(result.hits)

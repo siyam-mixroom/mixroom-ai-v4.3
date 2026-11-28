@@ -33,6 +33,8 @@ def system_prompt(brief: dict[str, Any], manifest: dict[str, Any]) -> str:
     return (
         "You write one CompositionSpec for Mixroom. You do not write raw note arrays.\n"
         "Stay in the project key. Stay inside the instrument range. Do not copy a protected melody.\n"
+        "When the brief has a source part, write a new version of that part: keep its role, register and length, "
+        "keep what the request does not ask to change, and change what it does.\n"
         f"{force_line}\n{grammar}\n\n"
         f"Instruments:\n{instruments}\n\n"
         f"Skill modules:\n{skills}"
@@ -44,6 +46,12 @@ def human_prompt(brief: dict[str, Any], errors: list[str]) -> str:
         {key: brief[key] for key in ("role", "project", "target", "style_tags", "density", "energy", "user_text") if key in brief},
         ensure_ascii=False,
     )
+    source = brief.get("source")
+    if isinstance(source, dict):
+        text += (
+            "\n\nSource part to rewrite (data). Each note is [pitch, start_beat, length_beats, velocity], beats from the clip start:\n"
+            + json.dumps({"length_beats": source.get("length_beats"), "notes": source.get("notes") or []}, ensure_ascii=False)
+        )
     shown = []
     for pattern in (brief.get("patterns") or [])[:5]:
         if not isinstance(pattern, dict):
@@ -76,7 +84,7 @@ def _genre(tags: list[str]) -> str | None:
 
 
 def _skill_role(role: str) -> str | None:
-    return {"bass": "bass", "drums": "drums", "chords": "chords", "pad": "chords", "melody": "melody", "lead": "melody", "arp": "melody"}.get(role)
+    return role if role in {"bass", "drums", "chords", "pad", "melody", "lead", "arp"} else None
 
 
 def _instruments(manifest: dict[str, Any], role: str) -> str:

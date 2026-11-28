@@ -38,11 +38,11 @@ migrate:
 smoke:         ## same tool-calling/structured/streaming prompt on every provider with a key (real API calls)
 	docker compose run --rm -T gateway python -m ai_agent.llm.smoke
 
-evals:         ## score Quick Action on a live model (needs a provider key; not part of pytest)
-	uv run python -m ai_agent.evals.quick_action
+evals:         ## score the agent on outcomes in the fake DAW, on a live model (needs a provider key; not part of pytest)
+	uv run python -m ai_agent.evals.agent $(ARGS)
 
-evals-conversation: ## score Conversational grounding on a live model (not part of pytest)
-	uv run python -m ai_agent.evals.conversation
+evals-conversation: ## score help-question grounding; ARGS=--live also asks the agent on a live model
+	uv run python -m ai_agent.evals.conversation $(ARGS)
 
 docs-check:    ## chunk the manuals and confirm FAQ sections 21–27; does not write to Postgres
 	uv run python -m ai_agent.docs.ingest --check

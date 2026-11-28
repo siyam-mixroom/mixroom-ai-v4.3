@@ -9,6 +9,10 @@ applied after the row exists. A section marked reuse_from_section is copied
 in the arrangement step. Mix and master then measure the project and
 apply one mix goal toward the genre targets. The review compares that preview
 with the targets.
+
+An improve run plans changes to the open song instead: the improve planner
+picks clips to rewrite from their own notes and a tempo, and mix and master
+follow. Without that planner it mixes and masters what's there.
 """
 from __future__ import annotations
 
@@ -48,16 +52,17 @@ from .plan import (
     bind_embedded_rows,
     composition_jobs,
     diff_plan,
-    improve_request,
-    infer_genre,
+    normalize_genre,
+    normalize_improve,
     normalize_plan,
+    normalize_scope,
     partition_embedded_rows,
     plan_decision,
     remember_parts,
     setup_commands,
     split_batches,
 )
-from .prompt import human_prompt, system_prompt
+from .prompt import human_prompt, improve_human_prompt, improve_system_prompt, system_prompt
 
 log = get_logger("goal")
 MAX_REVISIONS = 3
@@ -73,6 +78,7 @@ _APPROVE_OPTIONS = [
 class GoalState(TypedDict, total=False):
     user_text: str
     kind: str
+    scope: str
     genre: str
     answers: list[Any]
     plan: dict[str, Any]
@@ -107,10 +113,31 @@ class PlanRequest:
     length_seconds: float | None = None
 
 
+@dataclass
+class ImproveRequest:
+    user_text: str
+    genre: str
+    scope: str
+    snapshot: dict[str, Any]
+    analysis: dict[str, Any]
+    fallback: dict[str, Any]
+    manifest: dict[str, Any]
+    revision: str = ""
+    errors: list[str] = field(default_factory=list)
+    tier: str = "producer"
+    run_id: str = ""
+    user_id: str = ""
+
+
 class PlanDraft(BaseModel):
     """Lowest-common-denominator structured output. The plan itself is a JSON string."""
 
     plan_json: str = Field(description="JSON object with title, project, sections, and summary.")
+    summary: str = Field(max_length=600)
+
+
+class ImproveDraft(BaseModel):
+    plan_json: str = Field(description="JSON object with summary, analysis_summary, tempo_bpm, style_tags, and changes.")
     summary: str = Field(max_length=600)
 
 
@@ -123,18 +150,16 @@ async def load_context(state: GoalState) -> dict[str, Any]:
     ctx: dispatch.JobContext = cfg["ctx"]
     bridge = cfg["bridge"]
     await bridge.status("running", mode="goal", phase="load_context", progress=0.1, message="Looking at the project")
-    if "preferences" in ctx.meta:
-        preferences = ctx.meta.get("preferences") or {}
-    else:
-        from ...knowledge.preferences import load_preferences
-
-        preferences = await load_preferences(ctx.user_id) or {}
     text = state.get("user_text") or ctx.payload.get("text") or ""
     produce = ctx.payload.get("produce") if isinstance(ctx.payload.get("produce"), dict) else {}
-    kind = produce.get("kind") if produce.get("kind") in ("new_song", "improve") else ""
-    style = str(produce.get("genre") or "").strip().lower()[:40]
-    genre = infer_genre(style) or infer_genre(text, preferences) or style
-    update: dict[str, Any] = {"user_text": text, "kind": kind, "genre": genre, "phase": "load_context"}
+    kind = produce.get("kind") if produce.get("kind") in ("new_song", "improve") else "new_song"
+    update: dict[str, Any] = {
+        "user_text": text,
+        "kind": kind,
+        "scope": normalize_scope(produce.get("scope")),
+        "genre": normalize_genre(produce.get("genre")),
+        "phase": "load_context",
+    }
     length = produce.get("length_seconds")
     if isinstance(length, (int, float)) and not isinstance(length, bool) and 0 < length <= 1200:
         update["length_seconds"] = float(length)
@@ -142,11 +167,8 @@ async def load_context(state: GoalState) -> dict[str, Any]:
 
 
 def _improving(state: GoalState) -> bool:
-    """The agent's produce call says new_song or improve. A direct goal run reads the words."""
-    kind = state.get("kind")
-    if kind:
-        return kind == "improve"
-    return improve_request(state.get("user_text") or "")
+    """The caller says new_song or improve. A run that doesn't say builds a new song."""
+    return state.get("kind") == "improve"
 
 
 async def feasibility(state: GoalState) -> dict[str, Any]:
@@ -170,7 +192,7 @@ async def build_plan(state: GoalState) -> dict[str, Any]:
     await bridge.status("running", mode="goal", phase="build_plan", progress=0.3, message="Planning")
     snapshot = await bridge.snapshot("essential")
     if _improving(state):
-        plan = await _diff(state, ctx, snapshot)
+        plan = await _diff(state, ctx, snapshot, cfg.get("improver"))
         plan["feasibility"] = assess(plan, ctx.manifest)
         if not plan["feasibility"]["ok"]:
             text = " ".join(plan["feasibility"]["notes"]) or "I can't build that on this device, so I didn't change the project."
@@ -217,7 +239,7 @@ async def build_plan(state: GoalState) -> dict[str, Any]:
 def _planned_genre(parsed: dict[str, Any]) -> str:
     """No style was given, so the planner chose one. Its first style tag names it."""
     tags = [str(tag) for tag in parsed.get("style_tags") or [] if str(tag).strip()]
-    return infer_genre(" ".join([*tags, str(parsed.get("title") or "")])) or (tags[0].strip().lower()[:40] if tags else "pop")
+    return normalize_genre(tags[0]) if tags else ""
 
 
 async def approve(state: GoalState) -> dict[str, Any]:
@@ -442,6 +464,9 @@ async def _apply_parts(ctx: dispatch.JobContext, ordered: list[tuple[dict[str, A
 
 
 async def _one_part(job: dict[str, Any], snapshot: dict[str, Any], ctx: dispatch.JobContext, writer: Any) -> tuple[dict[str, Any], list[dict[str, Any]], str | None]:
+    async def read_notes(clip_id: str) -> Any:
+        return await ctx.bridge.query("clip.notes", {"clip_id": clip_id})
+
     commands, error = await realize_commands(
         [{"name": "compose", "args": job["args"]}],
         snapshot=snapshot,
@@ -450,6 +475,7 @@ async def _one_part(job: dict[str, Any], snapshot: dict[str, Any], ctx: dispatch
         digest=snapshot.get("state_digest"),
         run_id=ctx.run_id,
         writer=writer,
+        read_notes=read_notes if "clip.notes" in (ctx.manifest.get("queries") or []) else None,
     )
     return job, commands, error
 
@@ -488,12 +514,7 @@ async def _master_batch(state: GoalState, ctx: dispatch.JobContext) -> dict[str,
     can_mix = "mix.apply_goal" in set(ctx.manifest.get("commands") or [])
     plan = state.get("plan") or {}
     targets = plan.get("mix", {}).get("targets") or {}
-    if plan.get("work_on_copy"):
-        lead = "I worked on a copy, so the original is still there."
-    elif plan.get("kind") == "diff":
-        lead = "I mixed what's already here."
-    else:
-        lead = "I built and mixed the song."
+    lead = _done_lead(plan, state)
     receipts: list[dict[str, Any]] = []
     measured: dict[str, Any] = {}
     window = measure_window(plan, await ctx.bridge.snapshot("essential"))
@@ -522,22 +543,90 @@ async def _master_batch(state: GoalState, ctx: dispatch.JobContext) -> dict[str,
     return {"receipts": receipts, "review": judge(measured, targets, can_mix=can_mix, lead=lead)}
 
 
-async def _diff(state: GoalState, ctx: dispatch.JobContext, snapshot: dict[str, Any]) -> dict[str, Any]:
-    try:
-        key_tempo = await ctx.bridge.query("analysis.key_tempo", {"clip_id": None})
-        roles = await ctx.bridge.query("analysis.roles", {})
-    except Exception as exc:
-        log.warning("goal.analysis_failed", error=str(exc))
-        key_tempo, roles = {}, {}
-    return diff_plan(
-        state.get("user_text") or "",
+def _done_lead(plan: dict[str, Any], state: GoalState) -> str:
+    """What the earlier steps really changed, from the steps that applied something."""
+    applied = set(state.get("applied") or [])
+    mixed = "mix" in applied
+    if plan.get("kind") != "diff":
+        return "I built and mixed the song." if mixed else "I built the song."
+    done = []
+    if "setup" in applied and any(change.get("kind") == "tempo" for change in plan.get("changes") or []):
+        done.append(f"moved the tempo to {float(plan['project']['tempo_bpm']):g} BPM")
+    if "composition" in applied:
+        count = len(plan.get("rewrites") or []) - len(state.get("skipped") or [])
+        done.append(f"rewrote {count} part{'s' if count != 1 else ''}" if count > 0 else "rewrote the parts")
+    if mixed:
+        done.append("mixed what's there")
+    if not done:
+        text = "The mix pass found nothing to change."
+    elif len(done) == 1:
+        text = f"I {done[0]}."
+    else:
+        text = f"I {', '.join(done[:-1])} and {done[-1]}."
+    if plan.get("work_on_copy") and "setup" in applied:
+        text = f"{text} I worked on a copy, so the original is still there."
+    return text
+
+
+async def _diff(state: GoalState, ctx: dispatch.JobContext, snapshot: dict[str, Any], improver: Any) -> dict[str, Any]:
+    """The improve planner reads the song and its analysis and picks the changes.
+
+    When it isn't available or its plan doesn't hold up twice, the run mixes and
+    masters what's there.
+    """
+    analysis: dict[str, Any] = {}
+    wanted = [("analysis.key_tempo", {"clip_id": None}), ("analysis.roles", {})]
+    if improver is not None:
+        wanted.append(("analysis.rows", {}))
+    advertised = set(ctx.manifest.get("queries") or [])
+    for name, args in wanted:
+        if name not in advertised:
+            continue
+        try:
+            analysis[name] = await ctx.bridge.query(name, args)
+        except Exception as exc:
+            log.warning("goal.analysis_failed", query=name, error=str(exc))
+    fallback = diff_plan(
         genre=state.get("genre") or "",
+        scope=state.get("scope") or "whole_song",
         snapshot=snapshot,
-        key_tempo=key_tempo,
-        roles=roles,
+        key_tempo=analysis.get("analysis.key_tempo") or {},
+        roles=analysis.get("analysis.roles") or {},
         manifest=ctx.manifest,
         run_id=ctx.run_id,
     )
+    if improver is None:
+        return fallback
+    errors: list[str] = []
+    for _ in range(2):
+        request = ImproveRequest(
+            user_text=state.get("user_text") or "",
+            genre=state.get("genre") or "",
+            scope=state.get("scope") or "whole_song",
+            snapshot=snapshot,
+            analysis=analysis,
+            fallback=fallback,
+            manifest=ctx.manifest,
+            revision=state.get("revision_note") or "",
+            errors=errors,
+            tier=ctx.tier,
+            run_id=ctx.run_id,
+            user_id=ctx.user_id,
+        )
+        try:
+            raw = improver(request)
+            if inspect.isawaitable(raw):
+                raw = await raw
+            plan, errors = normalize_improve(_parse_plan(raw), base=fallback, snapshot=snapshot, manifest=ctx.manifest, run_id=ctx.run_id)
+        except (TypeError, ValueError, json.JSONDecodeError) as exc:
+            plan, errors = None, [str(exc)[:300]]
+        except Exception as exc:
+            log.warning("goal.improver_failed", error=str(exc))
+            return fallback
+        if plan is not None:
+            return plan
+    log.warning("goal.improve_plan_rejected", errors=errors[:4])
+    return fallback
 
 
 async def _apply(ctx: dispatch.JobContext, commands: list[dict[str, Any]], label: str, digest: str | None, phase: str) -> tuple[list[dict[str, Any]], str | None]:
@@ -688,6 +777,7 @@ async def _invoke(ctx: dispatch.JobContext, resume_value: Any, saver: Any) -> di
             "thread_id": ctx.payload.get("goal_thread_id") or ctx.run_id,
             "bridge": ctx.bridge,
             "planner": ctx.meta.get("planner") or model_planner,
+            "improver": ctx.meta["improver"] if "improver" in ctx.meta else model_improver,
             "spec_writer": ctx.meta.get("spec_writer"),
             "ctx": ctx,
             "usage": usage,
@@ -760,8 +850,27 @@ async def model_planner(request: PlanRequest) -> PlanDraft:
     return await chain.ainvoke(registry.prepare_messages(resolved.provider, messages))
 
 
+async def model_improver(request: ImproveRequest) -> ImproveDraft:
+    from langchain_core.messages import HumanMessage, SystemMessage
+
+    from ...llm.registry import get_registry
+
+    registry = get_registry()
+    resolved = registry.model("goal_planner", tier=request.tier)
+    chain = resolved.runnable(structured_output=ImproveDraft)
+    messages = [
+        SystemMessage(content=improve_system_prompt(request.genre)),
+        HumanMessage(content=improve_human_prompt(
+            user_text=request.user_text, genre=request.genre, scope=request.scope, snapshot=request.snapshot,
+            analysis=request.analysis, fallback=request.fallback, manifest=request.manifest,
+            revision=request.revision, errors=request.errors,
+        )),
+    ]
+    return await chain.ainvoke(registry.prepare_messages(resolved.provider, messages))
+
+
 def _parse_plan(raw: Any) -> dict[str, Any]:
-    if isinstance(raw, PlanDraft):
+    if isinstance(raw, (PlanDraft, ImproveDraft)):
         parsed = json.loads(raw.plan_json or "{}")
     elif isinstance(raw, dict) and "plan_json" in raw and "sections" not in raw:
         parsed = json.loads(raw.get("plan_json") or "{}")
@@ -773,7 +882,7 @@ def _parse_plan(raw: Any) -> dict[str, Any]:
         raise TypeError("planner returned an unexpected plan")
     if not isinstance(parsed, dict):
         raise ValueError("plan_json must be an object")
-    if isinstance(raw, PlanDraft) and raw.summary and not parsed.get("summary"):
+    if isinstance(raw, (PlanDraft, ImproveDraft)) and raw.summary and not parsed.get("summary"):
         parsed["summary"] = raw.summary
     return parsed
 

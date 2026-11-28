@@ -29,29 +29,63 @@ DECIDE = "produce_decide"
 _COMPOSE_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
-        "role": {"type": "string", "enum": sorted(ROLES), "description": "The part to write."},
-        "style_tags": {"type": "array", "items": {"type": "string"}, "maxItems": 8, "description": "Style words, for example lofi or dark."},
-        "length_bars": {"type": "integer", "minimum": 1, "maximum": 32, "description": "Bars to write. 8 when the user did not say."},
-        "start_beat": {"type": "number", "minimum": 0, "description": "Beat where the clip starts. 0 is the song start."},
-        "density": {"type": "string", "enum": ["low", "med", "high"]},
-        "row_id": {"type": "integer", "description": "Existing MIDI row from the snapshot. Leave out to use or create a row for the role."},
-        "new_row_name": {"type": "string", "description": "Name for a new row when the part must not go on an existing one."},
+        "role": {"type": "string", "enum": sorted(ROLES), "description": "The musical job of the part."},
+        "brief": {
+            "type": "string",
+            "maxLength": 1000,
+            "description": "What the part should sound like and do, in your words: feel, rhythm, register, what to keep and what to change. The composer reads only this, not the chat.",
+        },
+        "clip_id": {
+            "type": "string",
+            "description": "A MIDI clip to rewrite. The composer starts from its current notes and keeps its row, instrument, start and length; the clip's notes are replaced as one undo step. Leave out to write a new clip.",
+        },
+        "style_tags": {"type": "array", "items": {"type": "string"}, "maxItems": 8, "description": "Up to 8 style words, for example lofi or dark."},
+        "length_bars": {"type": "integer", "minimum": 1, "maximum": 32, "description": "New clip only: bars to write, 1 to 32. 8 when the user did not say."},
+        "start_beat": {"type": "number", "minimum": 0, "description": "New clip only: beat where it starts. Defaults to the playhead."},
+        "density": {"type": "string", "enum": ["low", "med", "high"], "description": "How busy the part is."},
+        "row_id": {"type": "integer", "description": "New clip only: an existing MIDI row from the snapshot to write on. It keeps that row's instrument."},
+        "new_row_name": {"type": "string", "description": "New clip only: name for a new row. Without row_id a new row is always created."},
+        "instrument_id": {"type": "string", "description": "New row only: the instrument for it, from this device's instruments."},
     },
-    "required": ["role"],
+    "required": ["role", "brief"],
     "additionalProperties": False,
 }
+
+_COMPOSE_DESCRIPTION = (
+    "Have the composer write a musical part as MIDI: drums, bass, chords, pad, melody, lead or arp. It writes in the "
+    "project key and meter, inside the instrument's range. With clip_id it rewrites that clip from its current notes "
+    "(new rhythm, harmony, groove or register); without it, it writes a new clip on row_id or on a new row. Use it when "
+    "the part itself should change or exist. For exact notes you have decided yourself (fixing a few pitches, "
+    "timing or velocities), midi_replace_notes writes them directly; midi_transpose shifts every note; the mix tools "
+    "change how the part sounds without touching its notes. Writes MIDI clips only; for audio clips or library sounds, "
+    "sample_place places sounds."
+)
+
+
+def _compose_schema(manifest: dict[str, Any]) -> dict[str, Any]:
+    ids = sorted({str(i["instrument_id"]) for i in manifest.get("instruments") or [] if isinstance(i, dict) and i.get("instrument_id")})
+    if not ids:
+        return _COMPOSE_SCHEMA
+    properties = dict(_COMPOSE_SCHEMA["properties"])
+    properties["instrument_id"] = {**properties["instrument_id"], "enum": ids}
+    return {**_COMPOSE_SCHEMA, "properties": properties}
 
 _PRODUCE_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
         "request": {
             "type": "string",
-            "description": "The full brief, written from the whole chat. 'Make it darker' after a lofi beat becomes 'Make the lofi beat darker'.",
+            "description": "The full brief in your words, written from the whole chat so it stands alone, including what the user wants kept or changed.",
         },
         "kind": {
             "type": "string",
             "enum": ["new_song", "improve"],
-            "description": "new_song writes a new piece. improve mixes and masters the open project.",
+            "description": "new_song writes a new piece into the project. improve reworks the open song as a whole: its parts, arrangement, mix and master.",
+        },
+        "scope": {
+            "type": "string",
+            "enum": ["whole_song", "restyle"],
+            "description": "For improve: whole_song keeps the song's style and tempo; restyle moves it to another genre or feel, which may change tempo and parts.",
         },
         "genre": {
             "type": "string",
@@ -139,7 +173,10 @@ def object_schema(schema: dict[str, Any]) -> dict[str, Any]:
     properties: dict[str, Any] = {}
     for branch in objects:
         for key, value in (branch.get("properties") or {}).items():
+            if key.endswith("_ref"):
+                continue
             properties.setdefault(key, value)
+    objects = [branch for branch in objects if not any(key.endswith("_ref") for key in branch.get("required") or [])] or objects
     required = set.intersection(*(set(branch.get("required") or []) for branch in objects))
     choices = "; ".join(" + ".join(branch.get("required") or []) or "no fields" for branch in objects)
     return {
@@ -165,23 +202,32 @@ def agent_tools(manifest: dict[str, Any], contracts: Contracts, bridge: DawBridg
     if mutable and "midi.create_clip" in available:
         tools.append(StructuredTool(
             name=COMPOSE,
-            description="Write one new musical part (drums, bass, chords, pad, melody, lead, or arp) into the open song. The composer writes the notes.",
-            args_schema=_COMPOSE_SCHEMA, coroutine=_not_called, func=None,
+            description=_COMPOSE_DESCRIPTION,
+            args_schema=_compose_schema(manifest), coroutine=_not_called, func=None,
         ))
     if mutable and available & {"midi.create_clip", "mix.apply_goal"}:
         tools.append(StructuredTool(
             name=PRODUCE,
-            description="Plan a whole new song or beat, or a mix and master of the whole open project. Returns the plan; nothing changes until produce_decide says build.",
+            description=(
+                "Plan and build work that spans the whole song: write a new song or beat with several parts, or rework the "
+                "open song as a whole (parts, arrangement, mix and master together). Slow, and the user approves a plan "
+                "first: it returns the plan and nothing changes until produce_decide says build. Not for one clip, one "
+                "row or a single mix move; the edit tools do those directly."
+            ),
             args_schema=_PRODUCE_SCHEMA, coroutine=_not_called, func=None,
         ))
         tools.append(StructuredTool(
             name=DECIDE,
-            description="Answer the plan produce returned, with the user's choice: build it, revise it, or cancel it.",
+            description="Pass the user's answer to the plan produce returned: build it, revise it with their note, or cancel it.",
             args_schema=_DECIDE_SCHEMA, coroutine=_not_called, func=None,
         ))
     tools.append(StructuredTool(
         name=ASK,
-        description="Ask the user one question with answers you write for this situation. The user taps one or types their own. Use it whenever you need the user to decide.",
+        description=(
+            "Ask the user one question with 2 to 5 answers you write for this situation; they tap one or type their own. "
+            "Use it when the target or a choice that changes the result is unclear and the snapshot can't settle it. "
+            "Ends your turn until they answer."
+        ),
         args_schema=_ASK_SCHEMA, coroutine=_not_called, func=None,
     ))
     return AgentTools(

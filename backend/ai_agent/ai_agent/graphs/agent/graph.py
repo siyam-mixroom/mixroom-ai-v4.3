@@ -34,12 +34,16 @@ from langgraph.types import interrupt
 from ...bridge.daw_bridge import BridgeError, Command
 from ...config import get_settings
 from ...observability.logging import get_logger
+from ...tools.results import encode_query_result, fit_json, is_truncated
+from ...tools.specs import tool_name_for
 from .. import dispatch
 from ..common import interrupt_value, merge_usage, stable_id, stream_model, stream_text
 from .batch import CommandBatch
 from .check import COMPOSE_NAMES, VIEW_ONLY, can_mutate, check_batch
 from .confirm import CONFIRM_OPTIONS, confirmation_prompt, is_confirmed
+from .notes_check import note_problems
 from .prompt import SUMMARY_RULES, summary_input, system_prompt
+from .receipts import command_receipts, snapshot_changes
 from .snapshot import compact_snapshot
 from .tools import ASK, COMPOSE, DECIDE, PRODUCE, AgentTools, agent_tools
 
@@ -113,7 +117,7 @@ def repair_history(history: list[BaseMessage], current_id: str | None) -> list[B
     out: list[BaseMessage] = []
     for index, message in enumerate(history):
         if isinstance(message, ToolMessage) and index < current and isinstance(message.content, str) and len(message.content) > KEEP_TOOL_CHARS:
-            message = ToolMessage(content=message.content[:KEEP_TOOL_CHARS] + " [cut]", tool_call_id=message.tool_call_id,
+            message = ToolMessage(content=_shorten(message.content), tool_call_id=message.tool_call_id,
                                   name=message.name, id=message.id)
         out.append(message)
         if isinstance(message, AIMessage):
@@ -122,6 +126,13 @@ def repair_history(history: list[BaseMessage], current_id: str | None) -> list[B
                     out.append(_tool_message(call, _CUT_OFF))
                     answered.add(call["id"])
     return out
+
+
+def _shorten(content: str) -> str:
+    try:
+        return fit_json(json.loads(content), KEEP_TOOL_CHARS)
+    except ValueError:
+        return content[:KEEP_TOOL_CHARS] + " [cut]"
 
 
 async def agent(state: AgentState) -> dict[str, Any]:
@@ -209,7 +220,7 @@ async def tools(state: AgentState) -> dict[str, Any]:
     if not command_calls:
         update["messages"] = out
         return update
-    prepared = await _prepare_batch(ctx, kit, command_calls, rounds, _text_of(last))
+    prepared = await _prepare_batch(ctx, kit, command_calls, rounds, _text_of(last), truncated_reads(list(state["messages"])))
     if prepared.get("error"):
         update["messages"] = out + _answer_calls(command_calls, prepared["error"])
         return update
@@ -340,7 +351,7 @@ async def _run_goal(ctx: dispatch.JobContext, args: dict[str, Any], *, resume_va
     payload = {
         **ctx.payload,
         "text": str(args.get("request") or ctx.payload.get("text") or ""),
-        "produce": {"kind": args.get("kind"), "genre": args.get("genre"), "length_seconds": args.get("length_seconds")},
+        "produce": {"kind": args.get("kind"), "scope": args.get("scope"), "genre": args.get("genre"), "length_seconds": args.get("length_seconds")},
         "goal_thread_id": goal_thread or ctx.run_id,
         "ask_via_agent": True,
     }
@@ -441,39 +452,79 @@ async def _read(kit: AgentTools, call: dict[str, Any]) -> str:
     except Exception as exc:
         log.info("agent.read_failed", tool=call["name"], error=str(exc)[:200])
         return _dump({"ok": False, "error": "tool_failed", "message": str(exc)[:300]})
-    return str(result)[:_RESULT_CHARS]
+    target = (kit.readers[call["name"]].metadata or {}).get("target")
+    return encode_query_result(target, str(result), _RESULT_CHARS)
 
 
-async def _prepare_batch(ctx: dispatch.JobContext, kit: AgentTools, calls: list[dict[str, Any]], rounds: int, said: str) -> dict[str, Any]:
+def truncated_reads(messages: list[BaseMessage]) -> set[str]:
+    """Clips whose most recent query_clip_notes result in this thread was cut short."""
+    asked: dict[str, str] = {}
+    for message in messages:
+        for call in getattr(message, "tool_calls", None) or []:
+            if call.get("name") == tool_name_for("clip.notes", "query") and isinstance((call.get("args") or {}).get("clip_id"), str):
+                asked[call["id"]] = call["args"]["clip_id"]
+    latest: dict[str, bool] = {}
+    for message in messages:
+        if isinstance(message, ToolMessage) and message.tool_call_id in asked:
+            latest[asked[message.tool_call_id]] = is_truncated(message.content)
+    return {clip_id for clip_id, cut in latest.items() if cut}
+
+
+async def _prepare_batch(ctx: dispatch.JobContext, kit: AgentTools, calls: list[dict[str, Any]], rounds: int, said: str,
+                         truncated: set[str] | None = None) -> dict[str, Any]:
     from ...composer.graph import realize_commands
 
     planned = [_planned_command(kit, call) for call in calls]
+    blind = sorted({
+        str(command["args"].get("clip_id")) for command in planned
+        if command["name"] == "midi.replace_notes" and command["args"].get("clip_id") in (truncated or set())
+    })
+    if blind:
+        return {"error": {"ok": False, "applied": False, "message": (
+            f"Nothing was applied. The last query_clip_notes for {', '.join(blind)} was truncated, so midi_replace_notes "
+            "would delete notes you haven't seen. Use compose with clip_id to rewrite the whole part, or keep the edit to notes you read."
+        )}}
     full = await ctx.bridge.snapshot("essential")
     try:
         batch = CommandBatch.from_commands(planned, reason=said[:800] or "AI changes")
     except ValueError as exc:
         return {"error": {"ok": False, "applied": False, "message": f"Nothing was applied. {str(exc)[:300]}"}}
-    checked = check_batch(batch, ctx.manifest, ctx.bridge.contracts, compact_snapshot(full))
+    checked = check_batch(batch, ctx.manifest, ctx.bridge.contracts, full)
     if not checked.ok:
         return {"error": {"ok": False, "applied": False, "errors": checked.errors[:6], "message": "Nothing was applied. Fix the calls and try again."}}
     if checked.mutating and not can_mutate(ctx.manifest):
         return {"error": {"ok": False, "applied": False, "message": VIEW_ONLY}}
     commands = checked.commands
+    destructive = checked.destructive
+    warnings = list(checked.warnings)
     if any(command["name"] in COMPOSE_NAMES for command in commands):
         await ctx.bridge.status("running", mode=ctx.mode, phase="compose", progress=0.5, message="Writing the part")
+
+        async def read_notes(clip_id: str) -> Any:
+            return await ctx.bridge.query("clip.notes", {"clip_id": clip_id})
+
         commands, error = await realize_commands(
-            commands, snapshot=full, manifest=ctx.manifest, user_text=ctx.payload.get("text") or "",
+            commands, snapshot=full, manifest=ctx.manifest, user_text=said,
             digest=full.get("state_digest"), run_id=ctx.run_id, writer=ctx.meta.get("spec_writer"),
+            read_notes=read_notes if "clip.notes" in (ctx.manifest.get("queries") or []) else None,
         )
         if error:
             return {"error": {"ok": False, "applied": False, "message": error}}
+        composed_errors, composed_warnings = note_problems(commands, full, ctx.manifest)
+        if composed_errors:
+            return {"error": {"ok": False, "applied": False, "errors": composed_errors[:6], "message": "Nothing was applied. The composed part didn't fit."}}
+        warnings = list(dict.fromkeys(warnings + composed_warnings))
+        catalog = ctx.bridge.contracts.commands
+        destructive = any(catalog[c["name"]].destructive for c in commands if c["name"] in catalog)
     label = _label(commands)
     return {
         "commands": commands,
         "calls": [{"id": call["id"], "name": call["name"]} for call in calls],
         "digest": full.get("state_digest"),
+        "before": await _compact_now(ctx, full),
         "label": label,
-        "destructive": checked.destructive,
+        "warnings": warnings[:6],
+        "destructive": destructive,
         "round": rounds,
         "question_id": f"confirm:{ctx.run_id}:{rounds}",
         "prompt": said.strip()[:800] or confirmation_prompt(said, commands),
@@ -486,10 +537,13 @@ def _planned_command(kit: AgentTools, call: dict[str, Any]) -> dict[str, Any]:
         return {"name": kit.commands[call["name"]].target, "args": args}
     row_id = args.pop("row_id", None)
     new_row = args.pop("new_row_name", None)
+    if args.get("clip_id"):
+        return {"name": "compose", "args": args}
     if isinstance(row_id, int):
         args["destination"] = {"row_id": row_id}
-    elif isinstance(new_row, str) and new_row.strip():
-        args["destination"] = {"new_row": {"name": new_row.strip()[:80], "instrument_hint": str(args.get("role") or "")}}
+    else:
+        name = new_row.strip()[:80] if isinstance(new_row, str) and new_row.strip() else ""
+        args["destination"] = {"new_row": {"name": name, "instrument_hint": str(args.get("instrument_id") or "")}}
     return {"name": "compose", "args": args}
 
 
@@ -515,8 +569,18 @@ async def _apply(ctx: dispatch.JobContext, prepared: dict[str, Any], *, confirme
         failed = {"ok": False, "applied": False, "error": exc.code, "message": exc.message}
         return {"messages": _answer_calls(calls, failed), "receipts": []}
     if result.ok:
-        payload = {"ok": True, "applied": [command.name for command in commands], "receipts": _brief_receipts(result.receipts)}
-        return {"messages": _answer_calls(calls, payload), "receipts": list(result.receipts), "snapshot_text": await _snapshot_text(ctx)}
+        after = await _compact_now(ctx)
+        payload: dict[str, Any] = {
+            "ok": True,
+            "applied": command_receipts([{"name": c.name, "command_id": c.command_id} for c in commands], list(result.receipts)),
+        }
+        if after is not None and isinstance(prepared.get("before"), dict):
+            changes = snapshot_changes(prepared["before"], after)
+            payload["changes"] = changes or "No change shows in the snapshot (effect settings and automation shapes are not listed there)."
+        if prepared.get("warnings"):
+            payload["warnings"] = prepared["warnings"]
+        snapshot_text = json.dumps(after, ensure_ascii=False, sort_keys=True) if after is not None else ""
+        return {"messages": _answer_calls(calls, payload), "receipts": list(result.receipts), "snapshot_text": snapshot_text}
     if result.user_declined:
         payload = {"ok": False, "declined": True, "message": "The user declined in the editor. Nothing changed."}
     else:
@@ -538,18 +602,13 @@ def _tool_message(call: dict[str, Any], payload: dict[str, Any]) -> ToolMessage:
     return ToolMessage(content=_dump(payload), tool_call_id=call["id"], name=call.get("name"))
 
 
-def _brief_receipts(receipts: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    keys = ("name", "ok", "outputs", "error")
-    return [{key: receipt.get(key) for key in keys if receipt.get(key) is not None} for receipt in receipts[:16] if isinstance(receipt, dict)]
-
-
 def _label(commands: list[dict[str, Any]]) -> str:
     names = list(dict.fromkeys(command["name"] for command in commands))
     return f"AI: {', '.join(names)}"[:80]
 
 
 def _dump(payload: Any) -> str:
-    return json.dumps(payload, ensure_ascii=False, separators=(",", ":"), default=str)[:_RESULT_CHARS]
+    return fit_json(payload, _RESULT_CHARS)
 
 
 def _text_of(message: BaseMessage) -> str:
@@ -559,12 +618,19 @@ def _text_of(message: BaseMessage) -> str:
 
 
 async def _snapshot_text(ctx: dispatch.JobContext) -> str:
-    try:
-        full = await ctx.bridge.snapshot("essential")
-    except Exception as exc:
-        log.info("agent.snapshot_failed", error=str(exc))
-        return ""
-    return json.dumps(compact_snapshot(full), ensure_ascii=False, sort_keys=True)
+    compact = await _compact_now(ctx)
+    return "" if compact is None else json.dumps(compact, ensure_ascii=False, sort_keys=True)
+
+
+async def _compact_now(ctx: dispatch.JobContext, full: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    if full is None:
+        try:
+            full = await ctx.bridge.snapshot("essential")
+        except Exception as exc:
+            log.info("agent.snapshot_failed", error=str(exc))
+            return None
+    selection = ctx.payload.get("selection")
+    return compact_snapshot(full, selection if isinstance(selection, dict) else None)
 
 
 async def _cancelled(ctx: dispatch.JobContext) -> bool:
