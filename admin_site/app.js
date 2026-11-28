@@ -2567,7 +2567,7 @@ async function loadAiPromptLimitSettings({ silent = false } = {}) {
   }
 
   try {
-    const payload = await fetchAdminJson(ADMIN_AI_PROMPT_LIMITS_PATH);
+    const payload = await fetchAdminJson(aiAdminPath("/v1/ai/admin/limits", ADMIN_AI_PROMPT_LIMITS_PATH));
     state.aiPromptLimits = payload.settings || null;
     state.aiPromptLimitDefaults = payload.defaults || null;
     renderAiPromptLimitSettings();
@@ -2620,7 +2620,7 @@ async function loadAiRuntimeSettings({ silent = false } = {}) {
   }
 
   try {
-    const payload = await fetchAdminJson(ADMIN_AI_RUNTIME_PATH);
+    const payload = await fetchAdminJson(aiAdminPath("/v1/ai/admin/runtime", ADMIN_AI_RUNTIME_PATH));
     state.aiRuntimeSettings = payload.settings || null;
     renderAiRuntimeSettings();
     if (!silent) {
@@ -6705,8 +6705,17 @@ async function fetchAdminJson(path, options = {}) {
 }
 
 function buildApiUrl(path) {
+  const value = `${path || ""}`;
+  if (value.startsWith("http://") || value.startsWith("https://")) {
+    return value;
+  }
   const safeBase = `${config.apiBaseUrl || ""}`.trim().replace(/\/+$/, "");
   return `${safeBase}${path}`;
+}
+
+function aiAdminPath(agentPath, appPath) {
+  const base = `${config.aiAgentBaseUrl || ""}`.trim().replace(/\/+$/, "");
+  return base ? `${base}${agentPath}` : appPath;
 }
 
 function buildCognitoUrl(path) {
@@ -7312,7 +7321,7 @@ async function handleInspectorSubmit(event) {
     );
 
     try {
-      const payload = await fetchAdminJson(ADMIN_USERS_GRANT_PROMPTS_PATH, {
+      const payload = await fetchAdminJson(aiAdminPath(`/v1/ai/admin/users/${encodeURIComponent(user.user_id)}/grant`, ADMIN_USERS_GRANT_PROMPTS_PATH), {
         method: "POST",
         body: JSON.stringify({
           user_id: user.user_id,
@@ -7450,7 +7459,7 @@ async function handleAiPromptLimitsSubmit(event) {
   setStatus(t("status.savingAiPromptLimits"), "info");
 
   try {
-    const payload = await fetchAdminJson(ADMIN_AI_PROMPT_LIMITS_PATH, {
+    const payload = await fetchAdminJson(aiAdminPath("/v1/ai/admin/limits", ADMIN_AI_PROMPT_LIMITS_PATH), {
       method: "PUT",
       body: JSON.stringify({
         free_daily_prompt_limit: freeDailyPromptLimit,
@@ -7494,7 +7503,7 @@ async function handleAiPromptLimitsReset() {
   setStatus(t("status.removingAiPromptLimitsOverride"), "info");
 
   try {
-    const payload = await fetchAdminJson(ADMIN_AI_PROMPT_LIMITS_PATH, { method: "DELETE" });
+    const payload = await fetchAdminJson(aiAdminPath("/v1/ai/admin/limits", ADMIN_AI_PROMPT_LIMITS_PATH), { method: "DELETE" });
     state.aiPromptLimits = payload.settings || null;
     state.aiPromptLimitDefaults = payload.defaults || state.aiPromptLimitDefaults;
     state.aiPromptLimitsFeedback = {
@@ -7630,7 +7639,7 @@ async function handleAiRuntimeSubmit(event) {
   setStatus(t("status.savingAiRuntime"), "info");
 
   try {
-    const payload = await fetchAdminJson(ADMIN_AI_RUNTIME_PATH, {
+    const payload = await fetchAdminJson(aiAdminPath("/v1/ai/admin/runtime", ADMIN_AI_RUNTIME_PATH), {
       method: "PUT",
       body: JSON.stringify({
         feature,

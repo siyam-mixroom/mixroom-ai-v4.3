@@ -1,0 +1,2921 @@
+{
+  "schema_version": "ai_v4_command_catalog_1",
+  "generated_by": "backend/ai_agent/tools/extract_v3_catalog.py",
+  "v3_plan_schema_version": "plan_v3_prototype_2",
+  "command_count": 61,
+  "commands": [
+    {
+      "name": "automation.clear",
+      "domain": "automation",
+      "description": "Remove every automation point for one target on a row, so that parameter goes back to its static value for the whole song. Needs an automation_target_id from that row's automation_targets in the snapshot. Not for shaping a fade; see automation_gain_fade or automation_set_points.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "row_id": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "automation_target_id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "One id from the row's automation_targets in the snapshot, for example volume or mix:pan."
+          }
+        },
+        "required": [
+          "row_id",
+          "automation_target_id"
+        ],
+        "additionalProperties": false
+      },
+      "source": "v3",
+      "destructive": true,
+      "mutating": true,
+      "execution": "transactional",
+      "output": null,
+      "family": "automation_edit",
+      "v1_statuses": []
+    },
+    {
+      "name": "automation.gain_fade",
+      "domain": "automation",
+      "description": "Draw a straight volume ramp on a row between two beats: fade-ins, fade-outs, swells, and ducking a part under another. Read the row's gain_db in the snapshot for from_gain_db, or use to_level 'current' to end at the present level. Replaces the volume automation inside that beat range only.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "row_id": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "start_beat": {
+            "type": "number",
+            "minimum": 0
+          },
+          "end_beat": {
+            "type": "number",
+            "minimum": 0
+          },
+          "from_gain_db": {
+            "type": "number",
+            "minimum": -120,
+            "maximum": 24,
+            "description": "Level in dB at start_beat (-120 is silence). Use the row's gain_db from the snapshot for a fade that starts at the current level."
+          },
+          "to_level": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "current"
+                ]
+              },
+              {
+                "type": "number",
+                "minimum": -120,
+                "maximum": 24
+              }
+            ],
+            "description": "Level in dB at end_beat, or 'current' for the row's present gain."
+          }
+        },
+        "required": [
+          "row_id",
+          "start_beat",
+          "end_beat",
+          "from_gain_db",
+          "to_level"
+        ],
+        "additionalProperties": false
+      },
+      "source": "v3",
+      "destructive": false,
+      "mutating": true,
+      "execution": "transactional",
+      "output": null,
+      "family": "automation_edit",
+      "v1_statuses": []
+    },
+    {
+      "name": "automation.set_points",
+      "domain": "automation",
+      "description": "Replace one automation lane on a row with explicit points, for movement a straight fade can't draw: pumping volume, auto-pan, a rise in a build. Needs an automation_target_id from the row's automation_targets in the snapshot. Values are normalized 0..1 for the target's range; the whole lane is replaced.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "row_id": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "automation_target_id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "One id from the row's automation_targets in the snapshot, for example volume or mix:pan."
+          },
+          "points": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 128,
+            "description": "The complete new lane, up to 128 points in increasing project beats, each value 0..1 of the target's range (0.5 is centre for pan).",
+            "items": {
+              "type": "object",
+              "properties": {
+                "beat": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "value_normalized": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                }
+              },
+              "required": [
+                "beat",
+                "value_normalized"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "row_id",
+          "automation_target_id",
+          "points"
+        ],
+        "additionalProperties": false
+      },
+      "source": "v3",
+      "destructive": false,
+      "mutating": true,
+      "execution": "transactional",
+      "output": null,
+      "family": "automation_edit",
+      "v1_statuses": []
+    },
+    {
+      "name": "clip.adjust_pitch_semitones",
+      "domain": "clip",
+      "description": "Raise or lower an audio clip's pitch by a relative amount (fractions allowed), changing its key or tone without moving it in time. Audio clips only; for MIDI clips use midi_transpose.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "clip_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "delta_semitones": {
+            "type": "number",
+            "minimum": -24,
+            "maximum": 24,
+            "description": "Relative change in semitones; negative lowers, positive raises."
+          }
+        },
+        "required": [
+          "clip_id",
+          "delta_semitones"
+        ],
+        "additionalProperties": false
+      },
+      "source": "v3",
+      "destructive": false,
+      "mutating": true,
+      "execution": "transactional",
+      "output": null,
+      "family": "clip_edit",
+      "v1_statuses": []
+    },
+    {
+      "name": "clip.align_first_sound",
+      "domain": "clip",
+      "description": "Slide an audio clip so its first audible sound lands on a beat, the bar, the playhead or the song start, tightening a late or early entry. Does not trim or stretch. Audio clips only.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "clip_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "destination": {
+            "description": "Move the clip without trimming or stretching so its locally detected first audible sound reaches this project position.",
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "project_beat"
+                  },
+                  "beat": {
+                    "type": "number",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "kind",
+                  "beat"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "nearest_beat"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "nearest_bar"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "playhead"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "project_start"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
+        "required": [
+          "clip_id",
+          "destination"
+        ],
+        "additionalProperties": false
+      },
+      "source": "v3",
+      "destructive": false,
+      "mutating": true,
+      "execution": "transactional",
+      "output": null,
+      "family": "clip_edit",
+      "v1_statuses": []
+    },
+    {
+      "name": "clip.align_tempo_to_project",
+      "domain": "clip",
+      "description": "Detect an audio clip's original tempo and stretch it to the project tempo so a loop or recording sits in time with the song. repitch changes its pitch with its speed; preserve_pitch keeps the pitch. Audio clips only.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "clip_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "repitch",
+              "preserve_pitch"
+            ],
+            "description": "Detect this audio clip\u2019s source tempo locally, store it, and make only this clip follow the current project tempo. repitch resamples; preserve_pitch keeps perceived pitch."
+          }
+        },
+        "required": [
+          "clip_id",
+          "mode"
+        ],
+        "additionalProperties": false
+      },
+      "source": "v3",
+      "destructive": false,
+      "mutating": true,
+      "execution": "transactional",
+      "output": null,
+      "family": "clip_edit",
+      "v1_statuses": []
+    },
+    {
+      "name": "clip.convert_to_midi",
+      "domain": "clip",
+      "description": "Transcribe an audio clip into a new MIDI clip on a new row played by instrument_id, so a recorded melody or riff can be edited as notes or re-voiced. The audio clip stays. Slow; runs as a background job, and the new row and clip appear in the next snapshot.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "clip_id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "An audio clip from the snapshot. It is kept unchanged."
+          },
+          "instrument_id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Instrument for the new MIDI row. The transcription chooses the notes."
+          }
+        },
+        "required": [
+          "clip_id",
+          "instrument_id"
+        ],
+        "additionalProperties": false
+      },
+      "source": "v3",
+      "destructive": false,
+      "mutating": true,
+      "execution": "staged_job",
+      "output": "midi_clip",
+      "family": "midi_compose",
+      "v1_statuses": [
+        "partial"
+      ]
+    },
+    {
+      "name": "clip.delete",
+      "domain": "clip",
+      "description": "Delete one clip and its material from its row. Not undoable without the undo button; to silence a part temporarily use row_set_muted. To change a MIDI clip's notes, use midi_replace_notes instead of deleting it.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "clip_id": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "clip_id"
+        ],
+        "additionalProperties": false
+      },
+      "source": "v3",
+      "destructive": true,
+      "mutating": true,
+      "execution": "transactional",
+      "output": null,
+      "family": "clip_edit",
+      "v1_statuses": []
+    },
+    {
+      "name": "clip.duplicate_to",
+      "domain": "clip",
+      "description": "Copy a clip, audio or MIDI, to a row and start beat, for repeating a section or layering a part on another row. The original stays. The copy's id appears in the next snapshot.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "clip_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "destination_row_id": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "start_beat": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Project beat where the copy starts."
+          }
+        },
+        "required": [
+          "clip_id",
+          "destination_row_id",
+          "start_beat"
+        ],
+        "additionalProperties": false
+      },
+      "source": "v3",
+      "destructive": false,
+      "mutating": true,
+      "execution": "transactional",
+      "output": "clip",
+      "family": "clip_edit",
+      "v1_statuses": []
+    },
+    {
+      "name": "clip.glue",
+      "domain": "clip",
+      "description": "Render two or more audio clips on the same row into one audio clip. Gaps become silence and overlaps are mixed. Audio clips only.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "clip_ids": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 32,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "2 to 32 audio clips on one row."
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Name for the new clip, or null for Glued Clip."
+          }
+        },
+        "required": [
+          "clip_ids",
+          "label"
+        ],
+        "additionalProperties": false
+      },
+      "source": "v3",
+      "destructive": false,
+      "mutating": true,
+      "execution": "transactional",
+      "output": null,
+      "family": "clip_edit",
+      "v1_statuses": []
+    },
+    {
+      "name": "clip.move_by_beats",
+      "domain": "clip",
+      "description": "Move a clip earlier or later on its own row by a number of beats, for timing and arrangement changes. Keeps its row; to change rows use clip_move_to_row.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "clip_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "delta_beats": {
+            "type": "number",
+            "description": "Signed offset in beats: negative moves earlier, positive later."
+          }
+        },
+        "required": [
+          "clip_id",
+          "delta_beats"
+        ],
+        "additionalProperties": false
+      },
+      "source": "v3",
+      "destructive": false,
+      "mutating": true,
+      "execution": "transactional",
+      "output": null,
+      "family": "clip_edit",
+      "v1_statuses": []
+    },
+    {
+      "name": "clip.move_to_row",
+      "domain": "clip",
+      "description": "Move a clip to another row at the same time position, either a number of rows up or down or to a named row. Send delta_rows or destination_row_id, not both. Audio clips go to audio rows and MIDI clips to MIDI rows.",
+      "params": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "clip_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "delta_rows": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -1024,
+                    "maximum": -1
+                  },
+                  {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1024
+                  }
+                ],
+                "description": "Rows to move: -1 is the nearest suitable row above, 1 the nearest below. Rows of the other kind and rows in collapsed groups are skipped."
+              }
+            },
+            "required": [
+              "clip_id",
+              "delta_rows"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "clip_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "destination_row_id": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "The row that should hold the clip."
+              }
+            },
+            "required": [
+              "clip_id",
+              "destination_row_id"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "source": "v3",
+      "destructive": false,
+      "mutating": true,
+      "execution": "transactional",
+      "output": null,
+      "family": "clip_edit",
+      "v1_statuses": []
+    },
+    {
+      "name": "clip.scale_timeline_length",
+      "domain": "clip",
+      "description": "Time-stretch an audio clip by a factor: 2 makes it twice as long (half speed), 0.5 half as long. preserve_pitch keeps its pitch. Audio clips only.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "clip_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "factor": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "description": "Length multiplier, for example 2 or 0.5."
+          },
+          "preserve_pitch": {
+            "type": "boolean",
+            "description": "True keeps the pitch while stretching; false lets the pitch follow the speed."
+          }
+        },
+        "required": [
+          "clip_id",
+          "factor",
+          "preserve_pitch"
+        ],
+        "additionalProperties": false
+      },
+      "source": "v3",
+      "destructive": false,
+      "mutating": true,
+      "execution": "transactional",
+      "output": null,
+      "family": "clip_edit",
+      "v1_statuses": []
+    },
+    {
+      "name": "clip.separate_stems",
+      "domain": "clip",
+      "description": "Split an audio clip into a vocal stem and an instrumental stem on two new rows, so each can be mixed or edited on its own. The original clip stays. Slow; runs as a background job, and the new rows appear in the next snapshot.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "clip_id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "An audio clip from the snapshot."
+          }
+        },
+        "required": [
+          "clip_id"
+        ],
+        "additionalProperties": false
+      },
+      "source": "v3",
+      "destructive": false,
+      "mutating": true,
+      "execution": "staged_job",
+      "output": "clips",
+      "family": "stem_separate",
+      "v1_statuses": []
+    },
+    {
+      "name": "clip.set_pitch_semitones",
+      "domain": "clip",
+      "description": "Set an audio clip's total pitch shift to an exact number of semitones. Audio clips only; for MIDI use midi_transpose.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "clip_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "pitch_semitones": {
+            "type": "number",
+            "minimum": -12,
+            "maximum": 12,
+            "description": "The final shift in semitones, not a change from the current one."
+          }
+        },
+        "required": [
+          "clip_id",
+          "pitch_semitones"
+        ],
+        "additionalProperties": false
+      },
+      "source": "v3",
+      "destructive": false,
+      "mutating": true,
+      "execution": "transactional",
+      "output": null,
+      "family": "clip_edit",
+      "v1_statuses": []
+    },
+    {
+      "name": "clip.set_source_tempo_bpm",
+      "domain": "clip",
+      "description": "Record the original tempo of an audio clip so tempo-follow and alignment stretch it correctly. Changes metadata only; does not stretch the clip or change the project tempo.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "clip_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "source_tempo_bpm": {
+            "type": "number",
+            "minimum": 20,
+            "maximum": 999,
+            "description": "The clip's original tempo in BPM."
+          }
+        },
+        "required": [
+          "clip_id",
+          "source_tempo_bpm"
+        ],
+        "additionalProperties": false
+      },
+      "source": "v3",
+      "destructive": false,
+      "mutating": true,
+      "execution": "transactional",
+      "output": null,
+      "family": "clip_edit",
+      "v1_statuses": []
+    },
+    {
+      "name": "clip.set_tempo_follow_mode",
+      "domain": "clip",
+      "description": "Choose how an audio clip reacts to project tempo changes: off (stays as recorded), repitch (speed and pitch follow), or preserve_pitch (speed follows, pitch stays). Audio clips only.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "clip_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "off",
+              "repitch",
+              "preserve_pitch"
+            ],
+            "description": "Final project-tempo-follow mode: off disables following, repitch follows by resampling, and preserve_pitch follows without changing perceived pitch."
+          }
+        },
+        "required": [
+          "clip_id",
+          "mode"
+        ],
+        "additionalProperties": false
+      },
+      "source": "v3",
+      "destructive": false,
+      "mutating": true,
+      "execution": "transactional",
+      "output": null,
+      "family": "clip_edit",
+      "v1_statuses": []
+    },
+    {
+      "name": "clip.set_timeline_length_beats",
+      "domain": "clip",
+      "description": "Time-stretch an audio clip to an exact length in beats. preserve_pitch keeps its pitch. Audio clips only.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "clip_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "length_beats": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "description": "The final length in project beats."
+          },
+          "preserve_pitch": {
+            "type": "boolean",
+            "description": "True keeps the pitch while stretching; false lets the pitch follow the speed."
+          }
+        },
+        "required": [
+          "clip_id",
+          "length_beats",
+          "preserve_pitch"
+        ],
+        "additionalProperties": false
+      },
+      "source": "v3",
+      "destructive": false,
+      "mutating": true,
+      "execution": "transactional",
+      "output": null,
+      "family": "clip_edit",
+      "v1_statuses": []
+    },
+    {
+      "name": "clip.split_at",
+      "domain": "clip",
+      "description": "Cut a clip in two at a project beat, so each half can be moved, edited or deleted separately. The new clip ids appear in the next snapshot.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "clip_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "at_beat": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Project beat inside the clip where it is cut."
+          }
+        },
+        "required": [
+          "clip_id",
+          "at_beat"
+        ],
+        "additionalProperties": false
+      },
+      "source": "v3",
+      "destructive": false,
+      "mutating": true,
+      "execution": "transactional",
+      "output": "clips",
+      "family": "clip_edit",
+      "v1_statuses": []
+    },
+    {
+      "name": "clip.trim_silence",
+      "domain": "clip",
+      "description": "Trim silence from the start and/or end of an audio clip, keeping a little padding. Tightens recordings without touching the audible part. Audio clips only.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "clip_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "edges": {
+            "type": "string",
+            "enum": [
+              "start",
+              "end",
+              "both"
+            ],
+            "description": "start, end, or both."
+          },
+          "padding_ms": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 500,
+            "description": "Silence kept around the audible part; 8 ms is a safe default."
+          }
+        },
+        "required": [
+          "clip_id",
+          "edges",
+          "padding_ms"
+        ],
+        "additionalProperties": false
+      },
+      "source": "v3",
+      "destructive": false,
+      "mutating": true,
+      "execution": "transactional",
+      "output": null,
+      "family": "clip_edit",
+      "v1_statuses": []
+    },
+    {
+      "name": "clip.trim_to_range",
+      "domain": "clip",
+      "description": "Shorten a clip so only the part between two project beats remains. Both beats must be inside the clip.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "clip_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "start_beat": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Project beat where the kept part begins (not an offset from the clip start)."
+          },
+          "end_beat": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Project beat where the kept part ends; after start_beat."
+          }
+        },
+        "required": [
+          "clip_id",
+          "start_beat",
+          "end_beat"
+        ],
+        "additionalProperties": false
+      },
+      "source": "v3",
+      "destructive": false,
+      "mutating": true,
+      "execution": "transactional",
+      "output": null,
+      "family": "clip_edit",
+      "v1_statuses": []
+    },
+    {
+      "name": "effect.ensure_configured",
+      "domain": "effect",
+      "description": "Add a built-in effect to a row if it isn't there yet, then set its parameters: EQ to shape tone, compressor to control dynamics and add punch, reverb or delay for space, distortion or saturation for grit. Use when you know the exact effect and settings you want; mix_apply_goal chooses settings for you from an intent. Parameter ids come from query_effects_catalog when available; values are normalized 0..1. Up to 16 parameters per call; rows only.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "row_id": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "effect_id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "A built-in effect on this device."
+          },
+          "parameters": {
+            "type": "array",
+            "maxItems": 16,
+            "items": {
+              "type": "object",
+              "properties": {
+                "parameter_id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "value": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                }
+              },
+              "required": [
+                "parameter_id",
+                "value"
+              ],
+              "additionalProperties": false
+            },
+            "description": "Up to 16 settings: parameter_id from the effect's parameter list and a value 0..1 of its range."
+          }
+        },
+        "required": [
+          "row_id",
+          "effect_id",
+          "parameters"
+        ],
+        "additionalProperties": false
+      },
+      "source": "v3",
+      "destructive": false,
+      "mutating": true,
+      "execution": "transactional",
+      "output": null,
+      "family": "effect_edit",
+      "v1_statuses": []
+    },
+    {
+      "name": "effect.ensure_hosted_plugin",
+      "domain": "effect",
+      "description": "Insert a hosted AU or VST3 plugin from the device's plugin list on a row, group or master and optionally set named parameters (up to 32). Desktop only.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "scope": {
+                    "type": "string",
+                    "enum": [
+                      "row"
+                    ]
+                  },
+                  "row_id": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "scope",
+                  "row_id"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "scope": {
+                    "type": "string",
+                    "enum": [
+                      "group"
+                    ]
+                  },
+                  "group_id": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "scope",
+                  "group_id"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "scope": {
+                    "type": "string",
+                    "enum": [
+                      "master"
+                    ]
+                  }
+                },
+                "required": [
+                  "scope"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "plugin_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "position": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "parameters": {
+            "type": "array",
+            "maxItems": 32,
+            "items": {
+              "type": "object",
+              "properties": {
+                "parameter_id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "value": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "parameter_id",
+                "value"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "target",
+          "plugin_id",
+          "position",
+          "parameters"
+        ],
+        "additionalProperties": false
+      },
+      "source": "v4",
+      "destructive": false,
+      "mutating": true,
+      "execution": "transactional",
+      "output": null
+    },
+    {
+      "name": "effect.remove",
+      "domain": "effect",
+      "description": "Remove one effect from a row; its sound goes away. Needs the effect's instance id from the row's effects in the snapshot. To compare with and without, use effect_set_bypassed instead.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "effect_instance_id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The instance id from the row's effects in the snapshot."
+          }
+        },
+        "required": [
+          "effect_instance_id"
+        ],
+        "additionalProperties": false
+      },
+      "source": "v3",
+      "destructive": true,
+      "mutating": true,
+      "execution": "transactional",
+      "output": null,
+      "family": "effect_edit",
+      "v1_statuses": []
+    },
+    {
+      "name": "effect.set_bypassed",
+      "domain": "effect",
+      "description": "Switch one effect off or back on without removing it or losing its settings. Needs the instance id from the row's effects in the snapshot.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "effect_instance_id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The instance id from the row's effects in the snapshot."
+          },
+          "bypassed": {
+            "type": "boolean",
+            "description": "True switches the effect off; false switches it back on."
+          }
+        },
+        "required": [
+          "effect_instance_id",
+          "bypassed"
+        ],
+        "additionalProperties": false
+      },
+      "source": "v3",
+      "destructive": false,
+      "mutating": true,
+      "execution": "transactional",
+      "output": null,
+      "family": "effect_edit",
+      "v1_statuses": []
+    },
+    {
+      "name": "group.create",
+      "domain": "group",
+      "description": "Group two or more rows into a bus, so they can be mixed together with mix_apply_goal on the group and collapsed in the view. The new group id appears in the next snapshot.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "row_ids": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 32,
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "2 to 32 rows that make up the whole group, in display order."
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Group name, or null for the default."
+          }
+        },
+        "required": [
+          "row_ids",
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "source": "v3",
+      "destructive": false,
+      "mutating": true,
+      "execution": "transactional",
+      "output": "group",
+      "family": "row_group_edit",
+      "v1_statuses": []
+    },
+    {
+      "name": "group.remove_row",
+      "domain": "group",
+      "description": "Take one row out of a group from the snapshot's groups. The row itself is unchanged.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "row_id": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "group_id",
+          "row_id"
+        ],
+        "additionalProperties": false
+      },
+      "source": "v3",
+      "destructive": false,
+      "mutating": true,
+      "execution": "transactional",
+      "output": null,
+      "family": "row_group_edit",
+      "v1_statuses": []
+    },
+    {
+      "name": "group.set_collapsed",
+      "domain": "group",
+      "description": "Collapse or expand a group in the timeline view. Visual only; the sound does not change.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "collapsed": {
+            "type": "boolean",
+            "description": "The final state: true collapses, false expands."
+          }
+        },
+        "required": [
+          "group_id",
+          "collapsed"
+        ],
+        "additionalProperties": false
+      },
+      "source": "v3",
+      "destructive": false,
+      "mutating": true,
+      "execution": "transactional",
+      "output": null,
+      "family": "row_group_edit",
+      "v1_statuses": []
+    },
+    {
+      "name": "midi.append_notes",
+      "domain": "midi",
+      "description": "Add notes after the end of an existing MIDI clip and extend the clip to hold them, for continuing a part. The notes go after the later of the clip end and its last note; note starts are beats from that point, not from the clip start. Existing notes stay. To add or change notes inside the clip, read it with query_clip_notes and send the full set with midi_replace_notes. Pitches must fit the row instrument's range; up to 256 notes per call.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "clip_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "notes": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 256,
+            "description": "Up to 256 notes added after the clip's current end. The clip grows to fit them.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "pitch": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 127
+                },
+                "start_beat": {
+                  "type": "number",
+                  "minimum": 0,
+                  "description": "Beats from the point where the clip currently ends."
+                },
+                "length_beats": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "velocity": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1,
+                  "description": "Loudness 0..1. Leave out for the app default. Vary it for a played feel."
+                }
+              },
+              "required": [
+                "pitch",
+                "start_beat",
+                "length_beats"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "clip_id",
+          "notes"
+        ],
+        "additionalProperties": false
+      },
+      "source": "v3",
+      "destructive": false,
+      "mutating": true,
+      "execution": "transactional",
+      "output": null,
+      "family": "midi_compose",
+      "v1_statuses": []
+    },
+    {
+      "name": "midi.chop_notes",
+      "domain": "midi",
+      "description": "Slice each note in a MIDI clip (or a beat range of it) into fast repeats with optional velocity decay: stutters, rolls, gated or arpeggiated textures. Rewrites the notes in that range. subdivision is slices per 4 beats, so 16 gives sixteenth notes; 1 to 128.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "clip_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "subdivision": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 128,
+            "description": "Slices per 4 beats: 8 is eighths, 16 sixteenths, 32 thirty-seconds. 1 to 128."
+          },
+          "range": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "start_beat": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "end_beat": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  }
+                },
+                "required": [
+                  "start_beat",
+                  "end_beat"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "velocity_decay_per_slice": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          }
+        },
+        "required": [
+          "clip_id",
+          "subdivision",
+          "range",
+          "velocity_decay_per_slice"
+        ],
+        "additionalProperties": false
+      },
+      "source": "v3",
+      "destructive": false,
+      "mutating": true,
+      "execution": "transactional",
+      "output": null,
+      "family": "midi_compose",
+      "v1_statuses": []
+    },
+    {
+      "name": "midi.create_clip",
+      "domain": "midi",
+      "description": "Write a new MIDI clip with notes you choose at a start beat, on an existing MIDI row or on a new row with an instrument. Use it when you have the exact notes in mind (a short motif, a chord stab, a fill); compose writes a whole part for you. Every note must end inside the clip and fit the instrument's range; up to 256 notes. The new clip id appears in the next snapshot.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "destination": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "row_id": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "An existing MIDI row from the snapshot."
+                  }
+                },
+                "required": [
+                  "row_id"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "new_row": {
+                    "type": "object",
+                    "description": "Make a new MIDI row for this clip, with a name and an instrument_id. Do not also call row_create for it.",
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 80
+                      },
+                      "instrument_id": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "instrument_id"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "new_row"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "start_beat": {
+            "type": "number",
+            "minimum": 0
+          },
+          "length_beats": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "notes": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 256,
+            "description": "Up to 256 notes. Starts are beats from the clip start, and every note must end within length_beats.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "pitch": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 127
+                },
+                "start_beat": {
+                  "type": "number",
+                  "minimum": 0,
+                  "description": "Beats from the clip start."
+                },
+                "length_beats": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "velocity": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1,
+                  "description": "Loudness 0..1. Leave out for the app default. Vary it for a played feel."
+                }
+              },
+              "required": [
+                "pitch",
+                "start_beat",
+                "length_beats"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "destination",
+          "start_beat",
+          "length_beats",
+          "notes"
+        ],
+        "additionalProperties": false
+      },
+      "source": "v3",
+      "destructive": false,
+      "mutating": true,
+      "execution": "transactional",
+      "output": "midi_clip",
+      "family": "midi_compose",
+      "v1_statuses": []
+    },
+    {
+      "name": "midi.import_file",
+      "domain": "midi",
+      "description": "Import a Standard MIDI File from the library or a backend-provided URL into new MIDI clips on a row, optionally matching the project tempo. The new clips appear in the next snapshot.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "asset_id": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "asset_id"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "url": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "url"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "destination": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "row_id": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "row_id"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "new_row": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 80
+                      },
+                      "instrument_id": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "instrument_id"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "new_row"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "start_beat": {
+            "type": "number",
+            "minimum": 0
+          },
+          "track_filter": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "maxItems": 16
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "match_project_tempo": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "source",
+          "destination",
+          "start_beat",
+          "track_filter",
+          "match_project_tempo"
+        ],
+        "additionalProperties": false
+      },
+      "source": "v4",
+      "destructive": false,
+      "mutating": true,
+      "execution": "transactional",
+      "output": null
+    },
+    {
+      "name": "midi.replace_notes",
+      "domain": "midi",
+      "description": "Rewrite the notes of an existing MIDI clip in place: change the melody, harmony, rhythm, voicing, timing or velocity of a part while keeping its row, instrument and position. Read the clip first with query_clip_notes, keep what works, and send the complete new set; notes you leave out are removed. Starts are beats from the clip start, every note must end within the clip, and pitches must fit the instrument's range; up to 256 notes. To shift everything by semitones use midi_transpose; to add after the clip end use midi_append_notes.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "clip_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "notes": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 256,
+            "description": "The complete new note set, up to 256. Starts are beats from the clip start; start_beat + length_beats must be at most the clip's length_beats.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "pitch": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 127
+                },
+                "start_beat": {
+                  "type": "number",
+                  "minimum": 0,
+                  "description": "Beats from the clip start."
+                },
+                "length_beats": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "velocity": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1,
+                  "description": "Loudness 0..1. Vary it for accents and a played feel."
+                }
+              },
+              "required": [
+                "pitch",
+                "start_beat",
+                "length_beats",
+                "velocity"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "clip_id",
+          "notes"
+        ],
+        "additionalProperties": false
+      },
+      "source": "v3",
+      "destructive": true,
+      "mutating": true,
+      "execution": "transactional",
+      "output": null,
+      "family": "midi_compose",
+      "v1_statuses": []
+    },
+    {
+      "name": "midi.transpose",
+      "domain": "midi",
+      "description": "Shift every note in a MIDI clip up or down by whole semitones: 12 is an octave, 7 a fifth. Keeps the rhythm and the intervals; changes register and key. Notes must stay inside the instrument's range. -48 to 48. For audio clips use clip_adjust_pitch_semitones.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "clip_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "semitones": {
+            "type": "integer",
+            "minimum": -48,
+            "maximum": 48,
+            "description": "Semitones to shift, -48 to 48; negative lowers."
+          }
+        },
+        "required": [
+          "clip_id",
+          "semitones"
+        ],
+        "additionalProperties": false
+      },
+      "source": "v3",
+      "destructive": false,
+      "mutating": true,
+      "execution": "transactional",
+      "output": null,
+      "family": "midi_compose",
+      "v1_statuses": []
+    },
+    {
+      "name": "mix.apply_goal",
+      "domain": "mix",
+      "description": "Describe a mixing intent and let the mixing engine choose and apply the concrete gain, EQ, compressor, reverb, delay, distortion, de-esser, pan or limiter settings, on one row, a group, all rows or the master. Give 1 to 4 intents (kind plus direction and/or descriptor, for example eq with mud_cut, reverb up, compressor up), an intensity 0..1, how bold to be (execution_profile) and how audible (audibility). Changes the sound of the whole row or bus, never one clip's notes. For an exact setting you already know, row_set_gain_db, row_set_pan or effect_ensure_configured are more direct.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "scope": {
+                    "type": "string",
+                    "enum": [
+                      "row"
+                    ]
+                  },
+                  "row_id": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "scope",
+                  "row_id"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "scope": {
+                    "type": "string",
+                    "enum": [
+                      "group"
+                    ]
+                  },
+                  "group_id": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "scope",
+                  "group_id"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "scope": {
+                    "type": "string",
+                    "enum": [
+                      "all_rows"
+                    ]
+                  }
+                },
+                "required": [
+                  "scope"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "scope": {
+                    "type": "string",
+                    "enum": [
+                      "master"
+                    ]
+                  }
+                },
+                "required": [
+                  "scope"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "intents": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 4,
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "balance",
+                    "clipper",
+                    "compressor",
+                    "deesser",
+                    "delay",
+                    "distortion",
+                    "eq",
+                    "gain",
+                    "limiter",
+                    "pan",
+                    "reverb"
+                  ]
+                },
+                "direction": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "center",
+                        "down",
+                        "left",
+                        "narrow",
+                        "remove",
+                        "right",
+                        "up",
+                        "widen"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "descriptor": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "air_boost",
+                        "boom_cut",
+                        "box_cut",
+                        "dull_fix",
+                        "harsh_cut",
+                        "high_cut",
+                        "low_cut",
+                        "mud_cut",
+                        "presence_boost",
+                        "thin_fix",
+                        "warmth_boost"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "direction",
+                "descriptor"
+              ],
+              "additionalProperties": false
+            },
+            "description": "1 to 4 intents. kind is the processor; direction (up, down, left, right, center, widen, narrow, remove) and descriptor (eq tone targets such as mud_cut, warmth_boost, presence_boost, air_boost, harsh_cut) say what it should do. Use null for whichever does not apply."
+          },
+          "intensity": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "How far to go, 0..1. Around 0.3 is a small move, 0.6 clear, 0.9 strong."
+          },
+          "execution_profile": {
+            "type": "string",
+            "enum": [
+              "producer_safe",
+              "creative_bold",
+              "experimental_extreme"
+            ]
+          },
+          "audibility": {
+            "type": "string",
+            "enum": [
+              "subtle",
+              "noticeable",
+              "obvious",
+              "extreme"
+            ]
+          },
+          "style_tags": {
+            "type": "array",
+            "maxItems": 8,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40
+            },
+            "description": "Up to 8 style words that shape the result, for example lofi or warm."
+          },
+          "reset_fx": {
+            "type": "boolean",
+            "description": "True clears the target's existing effects first; false builds on them."
+          },
+          "reference": {
+            "description": "Match another row in the project (tone, loudness, width, glue or full_mix). Use null unless the user pointed at a reference row that has audio.",
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "row_id": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "tone",
+                      "loudness",
+                      "width",
+                      "glue",
+                      "full_mix"
+                    ]
+                  },
+                  "closeness": {
+                    "type": "string",
+                    "enum": [
+                      "loose",
+                      "balanced",
+                      "close"
+                    ]
+                  }
+                },
+                "required": [
+                  "row_id",
+                  "mode",
+                  "closeness"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "target",
+          "intents",
+          "intensity",
+          "execution_profile",
+          "audibility",
+          "style_tags",
+          "reset_fx",
+          "reference"
+        ],
+        "additionalProperties": false
+      },
+      "source": "v3",
+      "destructive": false,
+      "mutating": true,
+      "execution": "transactional",
+      "output": null,
+      "family": "mix_goal",
+      "v1_statuses": []
+    },
+    {
+      "name": "project.duplicate",
+      "domain": "project",
+      "description": "Duplicate the project so later changes can be compared with the original. The live project becomes the copy and the previous state stays on the undo stack.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          }
+        },
+        "required": [
+          "label"
+        ],
+        "additionalProperties": false
+      },
+      "source": "v4",
+      "destructive": false,
+      "mutating": true,
+      "execution": "transactional",
+      "output": null
+    },
+    {
+      "name": "project.export",
+      "domain": "project",
+      "description": "Render the project, or a beat range, to a WAV or MP3 file. Runs as a background job; the result is a file path. Does not change the project.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "format": {
+            "type": "string",
+            "enum": [
+              "wav",
+              "mp3"
+            ]
+          },
+          "sample_rate": {
+            "type": "integer",
+            "enum": [
+              44100,
+              48000,
+              96000
+            ]
+          },
+          "bit_depth": {
+            "type": "integer",
+            "enum": [
+              16,
+              24,
+              32
+            ]
+          },
+          "range": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "start_beat": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "end_beat": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  }
+                },
+                "required": [
+                  "start_beat",
+                  "end_beat"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "bypass_master_processing": {
+            "type": "boolean"
+          },
+          "purpose": {
+            "type": "string",
+            "enum": [
+              "deliverable",
+              "preview",
+              "analysis"
+            ]
+          }
+        },
+        "required": [
+          "format",
+          "sample_rate",
+          "bit_depth",
+          "range",
+          "bypass_master_processing",
+          "purpose"
+        ],
+        "additionalProperties": false
+      },
+      "source": "v4",
+      "destructive": true,
+      "mutating": true,
+      "execution": "staged_job",
+      "output": null
+    },
+    {
+      "name": "project.set_key",
+      "domain": "project",
+      "description": "Set the project key label, for example 'A minor'. Changes the label that guides new parts; does not transpose existing notes or audio.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "tonic": {
+            "type": "string",
+            "enum": [
+              "C",
+              "C#",
+              "Db",
+              "D",
+              "D#",
+              "Eb",
+              "E",
+              "F",
+              "F#",
+              "Gb",
+              "G",
+              "G#",
+              "Ab",
+              "A",
+              "A#",
+              "Bb",
+              "B"
+            ]
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "major",
+              "minor"
+            ]
+          }
+        },
+        "required": [
+          "tonic",
+          "mode"
+        ],
+        "additionalProperties": false
+      },
+      "source": "v4",
+      "destructive": false,
+      "mutating": true,
+      "execution": "transactional",
+      "output": null
+    },
+    {
+      "name": "project.set_tempo",
+      "domain": "project",
+      "description": "Set the project tempo in BPM, changing the speed and energy of the whole song. MIDI follows automatically; audio follows by repitching or with preserve_pitch.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "bpm": {
+            "type": "number",
+            "minimum": 20,
+            "maximum": 999
+          },
+          "time_stretch_audio": {
+            "type": "boolean"
+          },
+          "preserve_pitch": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "bpm",
+          "time_stretch_audio",
+          "preserve_pitch"
+        ],
+        "additionalProperties": false
+      },
+      "source": "v3",
+      "destructive": false,
+      "mutating": true,
+      "execution": "transactional",
+      "output": null,
+      "family": "project_edit",
+      "v1_statuses": []
+    },
+    {
+      "name": "project.set_tempo_from_clip",
+      "domain": "project",
+      "description": "Detect an audio clip's tempo, set the project to it (rounded to a whole BPM), and lock that clip to it. Use to build a song around a recorded loop.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "clip_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "repitch",
+              "preserve_pitch"
+            ],
+            "description": "How the clip follows: repitch or preserve_pitch."
+          }
+        },
+        "required": [
+          "clip_id",
+          "mode"
+        ],
+        "additionalProperties": false
+      },
+      "source": "v3",
+      "destructive": false,
+      "mutating": true,
+      "execution": "transactional",
+      "output": null,
+      "family": "clip_edit",
+      "v1_statuses": []
+    },
+    {
+      "name": "project.set_time_signature",
+      "domain": "project",
+      "description": "Set the project time signature. Changes bar lines and the metronome; does not move notes or clips.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "numerator": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 32
+          },
+          "denominator": {
+            "type": "integer",
+            "enum": [
+              1,
+              2,
+              4,
+              8,
+              16
+            ]
+          }
+        },
+        "required": [
+          "numerator",
+          "denominator"
+        ],
+        "additionalProperties": false
+      },
+      "source": "v4",
+      "destructive": false,
+      "mutating": true,
+      "execution": "transactional",
+      "output": null
+    },
+    {
+      "name": "row.adjust_gain_db",
+      "domain": "row",
+      "description": "Make a row louder or quieter by a relative amount in dB, keeping everything else. About 1 to 2 dB is a small change, 3 dB clear, 6 dB large.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "row_id": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "delta_db": {
+            "type": "number",
+            "minimum": -60,
+            "maximum": 24,
+            "description": "Relative change in dB: -1 lowers by 1 dB."
+          }
+        },
+        "required": [
+          "row_id",
+          "delta_db"
+        ],
+        "additionalProperties": false
+      },
+      "source": "v3",
+      "destructive": false,
+      "mutating": true,
+      "execution": "transactional",
+      "output": null,
+      "family": "row_mix",
+      "v1_statuses": []
+    },
+    {
+      "name": "row.adjust_pan",
+      "domain": "row",
+      "description": "Move a row left or right in the stereo field by a relative amount from where it is now.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "row_id": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "delta_signed": {
+            "type": "number",
+            "minimum": -2,
+            "maximum": 2,
+            "description": "Relative change: negative moves left, positive right. 0.2 is a small move."
+          }
+        },
+        "required": [
+          "row_id",
+          "delta_signed"
+        ],
+        "additionalProperties": false
+      },
+      "source": "v3",
+      "destructive": false,
+      "mutating": true,
+      "execution": "transactional",
+      "output": null,
+      "family": "row_mix",
+      "v1_statuses": []
+    },
+    {
+      "name": "row.apply_phone_mic_cleanup",
+      "domain": "row",
+      "description": "Apply Mixroom's fixed cleanup chain for phone-recorded voice (noise and rumble reduction, tone and level correction) to every clip on an audio row. Audio rows only; it is a fixed chain, not adjustable.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "row_id": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "An audio row from the snapshot."
+          }
+        },
+        "required": [
+          "row_id"
+        ],
+        "additionalProperties": false
+      },
+      "source": "v3",
+      "destructive": false,
+      "mutating": true,
+      "execution": "transactional",
+      "output": null,
+      "family": "audio_enhance",
+      "v1_statuses": []
+    },
+    {
+      "name": "row.create",
+      "domain": "row",
+      "description": "Add an empty audio row, or a MIDI row with an instrument, at the end or next to another row. Its id appears in the next snapshot, not in this batch. To create a row and put a part on it in one step, use new_row on midi_create_clip or sample_place, or compose with new_row_name.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "lane": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "audio"
+                    ]
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "midi"
+                    ]
+                  },
+                  "instrument_id": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "kind",
+                  "instrument_id"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "position": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "end"
+                    ]
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "before"
+                    ]
+                  },
+                  "row_id": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "kind",
+                  "row_id"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "after"
+                    ]
+                  },
+                  "row_id": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "kind",
+                  "row_id"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "lane",
+          "position"
+        ],
+        "additionalProperties": false
+      },
+      "source": "v3",
+      "destructive": false,
+      "mutating": true,
+      "execution": "transactional",
+      "output": "row",
+      "family": "row_create",
+      "v1_statuses": []
+    },
+    {
+      "name": "row.delete",
+      "domain": "row",
+      "description": "Delete a row and every clip on it. To silence a row without losing it, use row_set_muted.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "row_id": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "row_id"
+        ],
+        "additionalProperties": false
+      },
+      "source": "v3",
+      "destructive": true,
+      "mutating": true,
+      "execution": "transactional",
+      "output": null,
+      "family": "row_delete",
+      "v1_statuses": []
+    },
+    {
+      "name": "row.rename",
+      "domain": "row",
+      "description": "Rename a row. Does not change its sound.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "row_id": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "new_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          }
+        },
+        "required": [
+          "row_id",
+          "new_name"
+        ],
+        "additionalProperties": false
+      },
+      "source": "v3",
+      "destructive": false,
+      "mutating": true,
+      "execution": "transactional",
+      "output": null,
+      "family": "row_rename",
+      "v1_statuses": []
+    },
+    {
+      "name": "row.select",
+      "domain": "row",
+      "description": "Select a row in the editor so the user can see it. Changes nothing in the project.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "row_id": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "row_id"
+        ],
+        "additionalProperties": false
+      },
+      "source": "v3",
+      "destructive": false,
+      "mutating": false,
+      "execution": "immediate",
+      "output": null,
+      "family": "row_select",
+      "v1_statuses": []
+    },
+    {
+      "name": "row.set_color",
+      "domain": "row",
+      "description": "Set a row's colour label in the view. Does not change its sound.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "row_id": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "color": {
+            "type": "string",
+            "enum": [
+              "none",
+              "red",
+              "orange",
+              "yellow",
+              "green",
+              "cyan",
+              "blue",
+              "purple",
+              "magenta"
+            ],
+            "description": "The colour, or none to clear it."
+          }
+        },
+        "required": [
+          "row_id",
+          "color"
+        ],
+        "additionalProperties": false
+      },
+      "source": "v3",
+      "destructive": false,
+      "mutating": true,
+      "execution": "transactional",
+      "output": null,
+      "family": "row_color_edit",
+      "v1_statuses": []
+    },
+    {
+      "name": "row.set_gain_db",
+      "domain": "row",
+      "description": "Set a row's fader to an exact level in dB.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "row_id": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "gain_db": {
+            "type": "number",
+            "minimum": -60,
+            "maximum": 6,
+            "description": "The final level in dB, not a change."
+          }
+        },
+        "required": [
+          "row_id",
+          "gain_db"
+        ],
+        "additionalProperties": false
+      },
+      "source": "v3",
+      "destructive": false,
+      "mutating": true,
+      "execution": "transactional",
+      "output": null,
+      "family": "row_mix",
+      "v1_statuses": []
+    },
+    {
+      "name": "row.set_instrument",
+      "domain": "row",
+      "description": "Change the instrument that plays a MIDI row, keeping its notes, timing and mix: a different timbre for the same part. Check the new instrument's range in the instrument list; notes outside it won't sound, so transpose or rewrite them in the same message.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "row_id": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "A MIDI row from the snapshot."
+          },
+          "instrument_id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "An instrument from this device's instrument list."
+          }
+        },
+        "required": [
+          "row_id",
+          "instrument_id"
+        ],
+        "additionalProperties": false
+      },
+      "source": "v3",
+      "destructive": false,
+      "mutating": true,
+      "execution": "transactional",
+      "output": null,
+      "family": "midi_compose",
+      "v1_statuses": []
+    },
+    {
+      "name": "row.set_muted",
+      "domain": "row",
+      "description": "Mute or unmute a row. Nothing is deleted.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "row_id": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "muted": {
+            "type": "boolean",
+            "description": "The final state. For a toggle, use the opposite of the row's muted value in the snapshot."
+          }
+        },
+        "required": [
+          "row_id",
+          "muted"
+        ],
+        "additionalProperties": false
+      },
+      "source": "v3",
+      "destructive": false,
+      "mutating": true,
+      "execution": "transactional",
+      "output": null,
+      "family": "row_mute",
+      "v1_statuses": []
+    },
+    {
+      "name": "row.set_pan",
+      "domain": "row",
+      "description": "Place a row at an exact stereo position: -1 full left, 0 centre, 1 full right.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "row_id": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "pan_signed": {
+            "type": "number",
+            "minimum": -1,
+            "maximum": 1,
+            "description": "The final position from -1 (left) through 0 (centre) to 1 (right)."
+          }
+        },
+        "required": [
+          "row_id",
+          "pan_signed"
+        ],
+        "additionalProperties": false
+      },
+      "source": "v3",
+      "destructive": false,
+      "mutating": true,
+      "execution": "transactional",
+      "output": null,
+      "family": "row_mix",
+      "v1_statuses": []
+    },
+    {
+      "name": "row.set_role_override",
+      "domain": "row",
+      "description": "Tell the mixing engine what a row is (vocals, drums, bass, guitar, synth, other), or clear the override with null. The role steers mix_apply_goal and analysis; the sound itself does not change.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "row_id": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "role": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "vocals",
+                  "drums",
+                  "bass",
+                  "guitar",
+                  "synth",
+                  "other"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The role, or null to go back to automatic detection."
+          }
+        },
+        "required": [
+          "row_id",
+          "role"
+        ],
+        "additionalProperties": false
+      },
+      "source": "v3",
+      "destructive": false,
+      "mutating": true,
+      "execution": "transactional",
+      "output": null,
+      "family": "role_override",
+      "v1_statuses": []
+    },
+    {
+      "name": "row.set_soloed",
+      "domain": "row",
+      "description": "Solo or unsolo a row so only soloed rows play. Nothing is deleted.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "row_id": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "soloed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "row_id",
+          "soloed"
+        ],
+        "additionalProperties": false
+      },
+      "source": "v3",
+      "destructive": false,
+      "mutating": true,
+      "execution": "transactional",
+      "output": null,
+      "family": "row_solo",
+      "v1_statuses": []
+    },
+    {
+      "name": "sample.place",
+      "domain": "sample",
+      "description": "Place library samples (asset_id from query_library_search) as audio clips at start beats, on an existing audio row or a new row: drum hits, loops, one-shots, risers. Up to 128 placements per call. The new clips appear in the next snapshot.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "destination": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "row_id": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "An existing audio row from the snapshot."
+                  }
+                },
+                "required": [
+                  "row_id"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "new_row": {
+                    "type": "object",
+                    "description": "Make a new audio row for these clips, with a name. Do not also call row_create for it.",
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 80
+                      }
+                    },
+                    "required": [
+                      "name"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "new_row"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "placements": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 128,
+            "items": {
+              "type": "object",
+              "properties": {
+                "asset_id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "start_beat": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "asset_id",
+                "start_beat"
+              ],
+              "additionalProperties": false
+            },
+            "description": "Up to 128 placements, each an asset_id and a project start beat."
+          }
+        },
+        "required": [
+          "destination",
+          "placements"
+        ],
+        "additionalProperties": false
+      },
+      "source": "v3",
+      "destructive": false,
+      "mutating": true,
+      "execution": "transactional",
+      "output": "clip",
+      "family": "sample_insert",
+      "v1_statuses": []
+    },
+    {
+      "name": "sample.replace",
+      "domain": "sample",
+      "description": "Swap the audio of an existing clip for another library sample (asset_id from query_library_search), keeping its position, gain, pitch and automation. Changes the sound of that one clip.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "clip_id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "An audio clip from the snapshot."
+          },
+          "asset_id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The replacement sample. The clip keeps its start; its length becomes the shorter of the old length and the new sample."
+          }
+        },
+        "required": [
+          "clip_id",
+          "asset_id"
+        ],
+        "additionalProperties": false
+      },
+      "source": "v3",
+      "destructive": true,
+      "mutating": true,
+      "execution": "transactional",
+      "output": null,
+      "family": "sample_insert",
+      "v1_statuses": []
+    },
+    {
+      "name": "transport.restart",
+      "domain": "transport",
+      "description": "Move the playhead to the song start. Changes nothing in the project.",
+      "params": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "source": "v3",
+      "destructive": false,
+      "mutating": false,
+      "execution": "immediate",
+      "output": null,
+      "family": "transport_control",
+      "v1_statuses": []
+    },
+    {
+      "name": "transport.set_loop_enabled",
+      "domain": "transport",
+      "description": "Turn loop playback on or off. Changes nothing in the project.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "The final state."
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "additionalProperties": false
+      },
+      "source": "v3",
+      "destructive": false,
+      "mutating": false,
+      "execution": "immediate",
+      "output": null,
+      "family": "transport_control",
+      "v1_statuses": []
+    },
+    {
+      "name": "transport.set_metronome_enabled",
+      "domain": "transport",
+      "description": "Turn the metronome click on or off. Changes nothing in the project.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "The final state."
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "additionalProperties": false
+      },
+      "source": "v3",
+      "destructive": false,
+      "mutating": false,
+      "execution": "immediate",
+      "output": null,
+      "family": "transport_control",
+      "v1_statuses": []
+    },
+    {
+      "name": "transport.set_playing",
+      "domain": "transport",
+      "description": "Start or pause playback; pausing keeps the playhead where it is. Changes nothing in the project.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "playing": {
+            "type": "boolean",
+            "description": "True plays, false pauses."
+          }
+        },
+        "required": [
+          "playing"
+        ],
+        "additionalProperties": false
+      },
+      "source": "v3",
+      "destructive": false,
+      "mutating": false,
+      "execution": "immediate",
+      "output": null,
+      "family": "transport_control",
+      "v1_statuses": []
+    }
+  ]
+}

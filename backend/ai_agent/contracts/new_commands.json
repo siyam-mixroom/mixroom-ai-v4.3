@@ -1,0 +1,141 @@
+{
+  "$comment": "Commands added by V4 on top of the 55 V3 command types. Argument schemas follow the V3 style: strict objects, stable IDs as targets. Merged into command_catalog.json by tools/extract_v3_catalog.py.",
+  "commands": [
+    {
+      "name": "project.duplicate",
+      "description": "Duplicate the project so later changes can be compared with the original. The live project becomes the copy and the previous state stays on the undo stack.",
+      "destructive": false,
+      "execution": "transactional",
+      "params": {
+        "type": "object",
+        "properties": {
+          "label": { "type": "string", "minLength": 1, "maxLength": 80 }
+        },
+        "required": ["label"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "project.export",
+      "description": "Render the project (or a bar range) offline to an audio file via the engine's exportMix. Runs as a staged job with progress; the result is a file path and an optional upload URL for previews.",
+      "destructive": true,
+      "execution": "staged_job",
+      "params": {
+        "type": "object",
+        "properties": {
+          "format": { "type": "string", "enum": ["wav", "mp3"] },
+          "sample_rate": { "type": "integer", "enum": [44100, 48000, 96000] },
+          "bit_depth": { "type": "integer", "enum": [16, 24, 32] },
+          "range": {
+            "anyOf": [
+              { "type": "object", "properties": { "start_beat": { "type": "number", "minimum": 0 }, "end_beat": { "type": "number", "exclusiveMinimum": 0 } }, "required": ["start_beat", "end_beat"], "additionalProperties": false },
+              { "type": "null" }
+            ]
+          },
+          "bypass_master_processing": { "type": "boolean" },
+          "purpose": { "type": "string", "enum": ["deliverable", "preview", "analysis"] }
+        },
+        "required": ["format", "sample_rate", "bit_depth", "range", "bypass_master_processing", "purpose"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "project.set_key",
+      "description": "Set the project key (for example 'A minor'). Does not transpose existing material.",
+      "destructive": false,
+      "execution": "transactional",
+      "params": {
+        "type": "object",
+        "properties": {
+          "tonic": { "type": "string", "enum": ["C", "C#", "Db", "D", "D#", "Eb", "E", "F", "F#", "Gb", "G", "G#", "Ab", "A", "A#", "Bb", "B"] },
+          "mode": { "type": "string", "enum": ["major", "minor"] }
+        },
+        "required": ["tonic", "mode"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "project.set_time_signature",
+      "description": "Set the project time signature.",
+      "destructive": false,
+      "execution": "transactional",
+      "params": {
+        "type": "object",
+        "properties": {
+          "numerator": { "type": "integer", "minimum": 1, "maximum": 32 },
+          "denominator": { "type": "integer", "enum": [1, 2, 4, 8, 16] }
+        },
+        "required": ["numerator", "denominator"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "midi.import_file",
+      "description": "Import a Standard MIDI File into one or more new MIDI clips. The file must already be available to the client (library asset or an upload URL the backend provides). Produces the output port midi_clips.",
+      "destructive": false,
+      "execution": "transactional",
+      "params": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "anyOf": [
+              { "type": "object", "properties": { "asset_id": { "type": "string", "minLength": 1 } }, "required": ["asset_id"], "additionalProperties": false },
+              { "type": "object", "properties": { "url": { "type": "string", "minLength": 1 } }, "required": ["url"], "additionalProperties": false }
+            ]
+          },
+          "destination": {
+            "anyOf": [
+              { "type": "object", "properties": { "row_id": { "type": "integer", "minimum": 0 } }, "required": ["row_id"], "additionalProperties": false },
+              { "type": "object", "properties": { "new_row": { "type": "object", "properties": { "name": { "type": "string", "minLength": 1, "maxLength": 80 }, "instrument_id": { "type": "string" } }, "required": ["name", "instrument_id"], "additionalProperties": false } }, "required": ["new_row"], "additionalProperties": false }
+            ]
+          },
+          "start_beat": { "type": "number", "minimum": 0 },
+          "track_filter": {
+            "anyOf": [
+              { "type": "array", "items": { "type": "integer", "minimum": 0 }, "maxItems": 16 },
+              { "type": "null" }
+            ]
+          },
+          "match_project_tempo": { "type": "boolean" }
+        },
+        "required": ["source", "destination", "start_beat", "track_filter", "match_project_tempo"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "effect.ensure_hosted_plugin",
+      "description": "Insert a hosted third-party plugin (AU or VST3) on a row, group or master and optionally set named parameters. Desktop only; the plugin_id must come from the manifest's hosted plugin list.",
+      "destructive": false,
+      "execution": "transactional",
+      "params": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "anyOf": [
+              { "type": "object", "properties": { "scope": { "type": "string", "enum": ["row"] }, "row_id": { "type": "integer", "minimum": 0 } }, "required": ["scope", "row_id"], "additionalProperties": false },
+              { "type": "object", "properties": { "scope": { "type": "string", "enum": ["group"] }, "group_id": { "type": "string", "minLength": 1 } }, "required": ["scope", "group_id"], "additionalProperties": false },
+              { "type": "object", "properties": { "scope": { "type": "string", "enum": ["master"] } }, "required": ["scope"], "additionalProperties": false }
+            ]
+          },
+          "plugin_id": { "type": "string", "minLength": 1 },
+          "position": { "anyOf": [ { "type": "integer", "minimum": 0 }, { "type": "null" } ] },
+          "parameters": {
+            "type": "array",
+            "maxItems": 32,
+            "items": {
+              "type": "object",
+              "properties": {
+                "parameter_id": { "type": "string", "minLength": 1 },
+                "value": { "type": "number" }
+              },
+              "required": ["parameter_id", "value"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": ["target", "plugin_id", "position", "parameters"],
+        "additionalProperties": false
+      }
+    }
+  ]
+}

@@ -1,0 +1,237 @@
+"""Every tool the agent model sees in one turn.
+
+Queries and docs_search run when the model calls them. Command tools only carry
+the catalog schema: the graph collects the calls of one model message into a
+CommandBatch, checks it, and applies it as one undo step. compose and produce
+are handled by the graph as well.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field, replace
+from typing import Any
+
+from langchain_core.tools import StructuredTool
+
+from ...bridge.daw_bridge import DawBridge
+from ...composer.brief import ROLES
+from ...contracts import Contracts
+from ...docs.search import DocStore
+from ...tools.langchain_tools import make_tools
+from ...tools.specs import ToolSpec, build_tool_specs
+from .check import can_mutate
+from .readers import conversation_tools
+
+COMPOSE = "compose"
+PRODUCE = "produce"
+ASK = "ask_user"
+DECIDE = "produce_decide"
+
+_COMPOSE_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "role": {"type": "string", "enum": sorted(ROLES), "description": "The musical job of the part."},
+        "brief": {
+            "type": "string",
+            "maxLength": 1000,
+            "description": "What the part should sound like and do, in your words: feel, rhythm, register, what to keep and what to change. The composer reads only this, not the chat.",
+        },
+        "clip_id": {
+            "type": "string",
+            "description": "A MIDI clip to rewrite. The composer starts from its current notes and keeps its row, instrument, start and length; the clip's notes are replaced as one undo step. Leave out to write a new clip.",
+        },
+        "style_tags": {"type": "array", "items": {"type": "string"}, "maxItems": 8, "description": "Up to 8 style words, for example lofi or dark."},
+        "length_bars": {"type": "integer", "minimum": 1, "maximum": 32, "description": "New clip only: bars to write, 1 to 32. 8 when the user did not say."},
+        "start_beat": {"type": "number", "minimum": 0, "description": "New clip only: beat where it starts. Defaults to the playhead."},
+        "density": {"type": "string", "enum": ["low", "med", "high"], "description": "How busy the part is."},
+        "row_id": {"type": "integer", "description": "New clip only: an existing MIDI row from the snapshot to write on. It keeps that row's instrument."},
+        "new_row_name": {"type": "string", "description": "New clip only: name for a new row. Without row_id a new row is always created."},
+        "instrument_id": {"type": "string", "description": "New row only: the instrument for it, from this device's instruments."},
+    },
+    "required": ["role", "brief"],
+    "additionalProperties": False,
+}
+
+_COMPOSE_DESCRIPTION = (
+    "Have the composer write a musical part as MIDI: drums, bass, chords, pad, melody, lead or arp. It writes in the "
+    "project key and meter, inside the instrument's range. With clip_id it rewrites that clip from its current notes "
+    "(new rhythm, harmony, groove or register); without it, it writes a new clip on row_id or on a new row. Use it when "
+    "the part itself should change or exist. For exact notes you have decided yourself (fixing a few pitches, "
+    "timing or velocities), midi_replace_notes writes them directly; midi_transpose shifts every note; the mix tools "
+    "change how the part sounds without touching its notes. Writes MIDI clips only; for audio clips or library sounds, "
+    "sample_place places sounds."
+)
+
+
+def _compose_schema(manifest: dict[str, Any]) -> dict[str, Any]:
+    ids = sorted({str(i["instrument_id"]) for i in manifest.get("instruments") or [] if isinstance(i, dict) and i.get("instrument_id")})
+    if not ids:
+        return _COMPOSE_SCHEMA
+    properties = dict(_COMPOSE_SCHEMA["properties"])
+    properties["instrument_id"] = {**properties["instrument_id"], "enum": ids}
+    return {**_COMPOSE_SCHEMA, "properties": properties}
+
+_PRODUCE_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "request": {
+            "type": "string",
+            "description": "The full brief in your words, written from the whole chat so it stands alone, including what the user wants kept or changed.",
+        },
+        "kind": {
+            "type": "string",
+            "enum": ["new_song", "improve"],
+            "description": "new_song writes a new piece into the project. improve reworks the open song as a whole: its parts, arrangement, mix and master.",
+        },
+        "scope": {
+            "type": "string",
+            "enum": ["whole_song", "restyle"],
+            "description": "For improve: whole_song keeps the song's style and tempo; restyle moves it to another genre or feel, which may change tempo and parts.",
+        },
+        "genre": {
+            "type": "string",
+            "maxLength": 40,
+            "description": "The style the user named, implied, or chose, for example rock, lofi, or synthwave. Leave out to let the planner choose.",
+        },
+        "length_seconds": {
+            "type": "integer",
+            "minimum": 10,
+            "maximum": 1200,
+            "description": "Only when the user asked for a length: 180 for '3 min', 90 for 'a minute and a half'.",
+        },
+    },
+    "required": ["request", "kind"],
+    "additionalProperties": False,
+}
+
+_ASK_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "question": {"type": "string", "minLength": 1, "maxLength": 600, "description": "One short question in the user's language."},
+        "options": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 5,
+            "items": {"type": "string", "minLength": 1, "maxLength": 80},
+            "description": "2 to 5 answers written for this request. The first is the one you recommend.",
+        },
+        "allow_free_text": {"type": "boolean", "description": "Let the user type their own answer. True unless only these answers make sense."},
+    },
+    "required": ["question", "options"],
+    "additionalProperties": False,
+}
+
+_DECIDE_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "decision": {
+            "type": "string",
+            "enum": ["build", "revise", "cancel"],
+            "description": "build runs the plan as it is. revise plans again with note. cancel drops it.",
+        },
+        "note": {"type": "string", "maxLength": 600, "description": "For revise: the change the user asked for, in their words."},
+    },
+    "required": ["decision"],
+    "additionalProperties": False,
+}
+
+
+@dataclass
+class AgentTools:
+    tools: list[StructuredTool]
+    readers: dict[str, StructuredTool] = field(default_factory=dict)
+    commands: dict[str, ToolSpec] = field(default_factory=dict)
+
+    def kind_of(self, name: str) -> str:
+        if name in self.readers:
+            return "read"
+        if name in self.commands or name == COMPOSE:
+            return "command"
+        if name == PRODUCE:
+            return "produce"
+        if name == ASK:
+            return "ask"
+        if name == DECIDE:
+            return "decide"
+        return "unknown"
+
+
+async def _not_called(**_kwargs: Any) -> str:
+    raise RuntimeError("the agent graph runs this tool itself")
+
+
+def object_schema(schema: dict[str, Any]) -> dict[str, Any]:
+    """Providers want an object at the root. A catalog anyOf becomes one object with every branch's fields.
+
+    The catalog schema still checks the call before anything is applied.
+    """
+    if schema.get("type") == "object":
+        return schema
+    branches = [branch for branch in schema.get("anyOf") or schema.get("oneOf") or [] if isinstance(branch, dict)]
+    objects = [branch for branch in branches if branch.get("type") == "object"]
+    if not objects:
+        return {"type": "object", "properties": {}}
+    properties: dict[str, Any] = {}
+    for branch in objects:
+        for key, value in (branch.get("properties") or {}).items():
+            if key.endswith("_ref"):
+                continue
+            properties.setdefault(key, value)
+    objects = [branch for branch in objects if not any(key.endswith("_ref") for key in branch.get("required") or [])] or objects
+    required = set.intersection(*(set(branch.get("required") or []) for branch in objects))
+    choices = "; ".join(" + ".join(branch.get("required") or []) or "no fields" for branch in objects)
+    return {
+        "type": "object",
+        "description": f"Send one of these field sets: {choices}.",
+        "properties": properties,
+        "required": sorted(required),
+        "additionalProperties": False,
+    }
+
+
+def agent_tools(manifest: dict[str, Any], contracts: Contracts, bridge: DawBridge, store: DocStore | None, *,
+                language: str | None, app_version: str | None) -> AgentTools:
+    readers = conversation_tools(manifest, contracts, bridge, store, language=language, app_version=app_version)
+    mutable = can_mutate(manifest)
+    specs = [
+        replace(spec, parameters=object_schema(spec.parameters))
+        for spec in build_tool_specs(contracts, manifest, include_queries=False)
+        if mutable or not contracts.commands[spec.target].mutating
+    ]
+    tools = list(readers) + make_tools(specs, bridge)
+    available = set(manifest.get("commands") or [])
+    if mutable and "midi.create_clip" in available:
+        tools.append(StructuredTool(
+            name=COMPOSE,
+            description=_COMPOSE_DESCRIPTION,
+            args_schema=_compose_schema(manifest), coroutine=_not_called, func=None,
+        ))
+    if mutable and available & {"midi.create_clip", "mix.apply_goal"}:
+        tools.append(StructuredTool(
+            name=PRODUCE,
+            description=(
+                "Plan and build work that spans the whole song: write a new song or beat with several parts, or rework the "
+                "open song as a whole (parts, arrangement, mix and master together). Slow, and the user approves a plan "
+                "first: it returns the plan and nothing changes until produce_decide says build. Not for one clip, one "
+                "row or a single mix move; the edit tools do those directly."
+            ),
+            args_schema=_PRODUCE_SCHEMA, coroutine=_not_called, func=None,
+        ))
+        tools.append(StructuredTool(
+            name=DECIDE,
+            description="Pass the user's answer to the plan produce returned: build it, revise it with their note, or cancel it.",
+            args_schema=_DECIDE_SCHEMA, coroutine=_not_called, func=None,
+        ))
+    tools.append(StructuredTool(
+        name=ASK,
+        description=(
+            "Ask the user one question with 2 to 5 answers you write for this situation; they tap one or type their own. "
+            "Use it when the target or a choice that changes the result is unclear and the snapshot can't settle it. "
+            "Ends your turn until they answer."
+        ),
+        args_schema=_ASK_SCHEMA, coroutine=_not_called, func=None,
+    ))
+    return AgentTools(
+        tools=tools,
+        readers={tool.name: tool for tool in readers},
+        commands={spec.name: spec for spec in specs},
+    )

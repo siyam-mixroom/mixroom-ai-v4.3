@@ -1,0 +1,73 @@
+"""Settings: everything comes from the environment (.env locally, task env in AWS)."""
+from __future__ import annotations
+
+from functools import lru_cache
+from typing import Literal
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    env: Literal["local", "staging", "prod"] = "local"
+    log_level: str = "INFO"
+    role: Literal["gateway", "worker"] = "gateway"
+
+    database_url: str = "postgresql+asyncpg://ai:ai@localhost:5432/ai_agent"
+    database_url_sync: str = "postgresql://ai:ai@localhost:5432/ai_agent"
+    redis_url: str = "redis://localhost:6379/0"
+    s3_endpoint: str | None = None
+    s3_bucket: str = "ai-agent-dev"
+    s3_access_key: str | None = None
+    s3_secret_key: str | None = None
+    aws_region: str = "ap-northeast-2"
+
+    app_auth_secret: str = Field(default="dev-app-auth-secret-change-me")
+    app_auth_issuer: str = "mixroom-native-auth"
+    app_auth_audience: str = "mixroom-app"
+    session_store: Literal["static", "dynamo"] = "static"
+    auth_accounts_table: str = ""
+    auth_sessions_table: str = ""
+    entitlements_base_url: str = ""
+
+    anthropic_api_key: str | None = None
+    openai_api_key: str | None = None
+    google_api_key: str | None = None
+    # Resource name of a Gemini context cache. Empty leaves Gemini messages unchanged.
+    gemini_context_cache: str = ""
+    model_registry_path: str = "ai_agent/llm/models.yaml"
+
+    langfuse_host: str | None = None
+    langfuse_public_key: str | None = None
+    langfuse_secret_key: str | None = None
+
+    # protocol / limits
+    ws_token_recheck_seconds: int = 300
+    command_timeout_seconds: float = 30.0
+    query_timeout_seconds: float = 20.0
+    job_timeout_seconds: float = 600.0
+    job_streams: dict[str, str] = Field(default_factory=lambda: {"agent": "jobs:agent"})
+    stream_claim_idle_ms: int = 60_000
+    # Must match the embedding_model written by `python -m ai_agent.docs.ingest`.
+    doc_embedding_model: str = "openai:text-embedding-3-small"
+    doc_min_similarity: float = Field(default=0.25, ge=0, le=1)
+    example_embedding_model: str = "lexical-v1"
+    pattern_embedding_model: str = "lexical-v1"
+    skill_token_budget: int = 2000
+    # The agent thread keeps tool calls and their results.
+    agent_history_tokens: int = 12000
+    # Chat content and run history follow the App API retention default.
+    retention_days: int = 90
+    # Comma-separated emails allowed to edit limits, grants, and runtime outside local dev.
+    admin_editor_emails: str = ""
+
+    @property
+    def is_local(self) -> bool:
+        return self.env == "local"
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

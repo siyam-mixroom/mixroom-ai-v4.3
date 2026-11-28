@@ -1,0 +1,51 @@
+# Model registry (PLAN.md §3.3). Graphs ask for a *role*; this file decides the model.
+# Model refs use LangChain's init_chat_model form "<provider>:<model>".
+# Providers whose API key is missing are skipped; a role falls through to the next candidate.
+#
+# Every chat role is GPT-6 Luna on Fast mode (service_tier: fast). Reasoning effort
+# is separate from that speed tier:
+#   none — one-shot calls where extra thinking only adds latency
+#   high — live chat, the song plan, and the musical part
+# Luna ignores a custom temperature, so these params do not set one.
+
+roles:
+  agent:
+    candidates: ["openai:gpt-6-luna"]
+    params: { max_tokens: 4096, service_tier: fast, reasoning_effort: high }
+    tier: standard
+  summarizer:
+    candidates: ["openai:gpt-6-luna"]
+    params: { max_tokens: 1024, service_tier: fast, reasoning_effort: "none" }
+    tier: standard
+  goal_planner:
+    candidates: ["openai:gpt-6-luna"]
+    params: { max_tokens: 8192, service_tier: fast, reasoning_effort: high }
+    tier: advanced
+  composer:
+    candidates: ["openai:gpt-6-luna"]
+    params: { max_tokens: 16384, service_tier: fast, reasoning_effort: high }
+    tier: advanced
+
+embeddings:
+  candidates: ["openai:text-embedding-3-small", "google_genai:gemini-embedding-001"]
+
+# USD per 1M tokens: [input, output, cached_input]. Used for cost accounting; keep current.
+pricing:
+  "anthropic:claude-haiku-4-5":   [1.00, 5.00, 0.10]
+  "anthropic:claude-sonnet-4-5":  [3.00, 15.00, 0.30]
+  "anthropic:claude-opus-4-5":    [15.00, 75.00, 1.50]
+  "openai:gpt-5-mini":            [0.25, 2.00, 0.03]
+  "openai:gpt-5":                 [1.25, 10.00, 0.13]
+  # Fast-mode short-context rates. Standard would be [0.10, 0.50, 0.01].
+  "openai:gpt-6-luna":            [0.20, 1.00, 0.02]
+  "google_genai:gemini-2.5-flash": [0.30, 2.50, 0.03]
+  "google_genai:gemini-2.5-pro":   [1.25, 10.00, 0.31]
+  "openai:text-embedding-3-small": [0.02, 0.0, 0.0]
+  "google_genai:gemini-embedding-001": [0.15, 0.0, 0.0]
+
+# Plans on the 'standard' tier may not use roles marked 'advanced'; the registry
+# downgrades them to the role's standard-tier fallback.
+# Standard plans stay on Luna. There is no cheaper sibling to downgrade to.
+tier_fallbacks:
+  goal_planner: "openai:gpt-6-luna"
+  composer: "openai:gpt-6-luna"

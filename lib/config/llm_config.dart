@@ -31,6 +31,21 @@ class LlmConfig {
     defaultValue: '',
   );
 
+  /// Local agent socket, for example ws://127.0.0.1:8000/v1/ai/ws.
+  /// Empty keeps the V3 planner. A debug build mints a loopback dev token.
+  static const String aiAgentBaseUrl = String.fromEnvironment(
+    'AI_AGENT_BASE_URL',
+    defaultValue: '',
+  );
+
+  /// Optional override when the local gateway should use a specific token.
+  static const String aiAgentAccessToken = String.fromEnvironment(
+    'AI_AGENT_ACCESS_TOKEN',
+    defaultValue: '',
+  );
+
+  static bool get aiAgentEnabled => aiAgentBaseUrl.trim().isNotEmpty;
+
   static const String proxyPath = String.fromEnvironment(
     'LLM_PROXY_PATH',
     defaultValue: '/v1/llm/responses',

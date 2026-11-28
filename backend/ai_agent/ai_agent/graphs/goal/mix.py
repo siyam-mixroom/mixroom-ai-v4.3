@@ -1,0 +1,189 @@
+"""Measured mix and master passes for a Goal run.
+
+The model does not set faders. These helpers turn a genre profile and the
+client's analysis into one mix.apply_goal, then say how close the preview is.
+The numbers are estimates. They are not a broadcast meter.
+"""
+from __future__ import annotations
+
+from typing import Any
+
+from ...composer.theory import beats_per_bar
+from ...knowledge.genres import GENRES
+
+MAX_MIX_PASSES = 3
+MAX_MASTER_PASSES = 2
+MEASURE_BARS = 16
+_LOUD_GAP_DB = 1.0
+_HOT_ROW_DB = 6.0
+_PROFILE = {
+    "warm_spacious": ("eq", "up", "warmth_boost"),
+    "punchy_energetic": ("compressor", "up", None),
+    "mixroom_producer": ("eq", "down", "mud_cut"),
+}
+_LOW = {"soft": "lean", "controlled": "lean", "tight": "balanced", "warm": "balanced", "punchy": "heavy", "heavy": "heavy"}
+_WIDTH = {"narrow": "narrow", "medium": "balanced", "wide": "wide"}
+NEUTRAL_TARGETS = {"integrated_lufs": -14.0, "true_peak_dbtp": -1.0, "low_end_balance": "balanced", "stereo_width": "balanced"}
+
+
+def targets_for(genre: str) -> dict[str, Any]:
+    """Genre targets, or streaming-safe neutral ones for a style we have no profile for."""
+    row = next((item for item in GENRES if item["genre"] == genre), None)
+    if row is None:
+        return dict(NEUTRAL_TARGETS)
+    raw = row["mix_targets"]
+    return {
+        "integrated_lufs": float(raw["integrated_lufs"]),
+        "true_peak_dbtp": float(raw["true_peak_db"]),
+        "low_end_balance": _LOW.get(str(raw.get("low_end")), "balanced"),
+        "stereo_width": _WIDTH.get(str(raw.get("width")), "balanced"),
+    }
+
+
+def profile_for(genre: str) -> str:
+    row = next((item for item in GENRES if item["genre"] == genre), None)
+    return str((row or {}).get("mix_targets", {}).get("mix_profile") or "mixroom_producer")
+
+
+def mix_commands(analysis: dict[str, Any], plan: dict[str, Any], pass_index: int) -> list[dict[str, Any]]:
+    """One goal for the taste profile, then a balance pass if one row is far hotter."""
+    mix = plan.get("mix") or {}
+    profile = mix.get("profile") if mix.get("profile") in _PROFILE else "mixroom_producer"
+    tags = [str(tag) for tag in (plan.get("style_tags") or []) if str(tag).strip()][:8]
+    if pass_index == 0:
+        kind, direction, descriptor = _PROFILE[profile]
+        return [_goal({"scope": "all_rows"}, [(kind, direction, descriptor)], tags)]
+    hot = _hot_row(analysis)
+    if hot is None:
+        return []
+    return [_goal({"scope": "row", "row_id": hot}, [("balance", "down", None)], tags, intensity=0.3)]
+
+
+def master_commands(analysis: dict[str, Any], targets: dict[str, Any]) -> list[dict[str, Any]]:
+    """A limiter when the peak is hot, and a level move when loudness is far off."""
+    if not analysis or not targets:
+        return []
+    commands: list[dict[str, Any]] = []
+    peak = _number(analysis.get("true_peak_dbfs"))
+    target_peak = _number(targets.get("true_peak_dbtp"))
+    if peak is not None and target_peak is not None and peak > target_peak + 0.2:
+        commands.append(_goal({"scope": "master"}, [("limiter", "up", None)], []))
+    return commands
+
+
+def measure_window(plan: dict[str, Any], snapshot: dict[str, Any]) -> dict[str, float] | None:
+    """The stretch the loudness check renders: the most energetic section of a new
+    song, or the busiest bars of an open project. The loudest part sets the level,
+    and rendering a window instead of the whole song keeps each check short."""
+    bar = beats_per_bar((plan.get("project") or {}).get("meter") or {})
+    width = MEASURE_BARS * bar
+    sections = [section for section in plan.get("sections") or [] if section.get("length_bars")]
+    if sections:
+        loudest = max(sections, key=lambda section: (float(section.get("energy") or 0), int(section["length_bars"])))
+        start = (int(loudest.get("start_bar") or 1) - 1) * bar
+        return {"start_beat": float(start), "end_beat": float(start + min(int(loudest["length_bars"]), MEASURE_BARS) * bar)}
+    spans = [
+        (float(clip["start_beat"]), float(clip["start_beat"]) + float(clip["length_beats"]))
+        for clip in snapshot.get("clips") or []
+        if isinstance(clip, dict) and not clip.get("muted") and clip.get("start_beat") is not None and clip.get("length_beats")
+    ]
+    if not spans:
+        return None
+    best, cover_best = 0.0, -1.0
+    for start in sorted({bar * int(begin // bar) for begin, _end in spans}):
+        cover = sum(max(0.0, min(end, start + width) - max(begin, start)) for begin, end in spans)
+        if cover > cover_best:
+            best, cover_best = start, cover
+    return {"start_beat": float(best), "end_beat": float(best + width)}
+
+
+def loudness_delta_db(analysis: dict[str, Any], targets: dict[str, Any]) -> float | None:
+    """How many dB the faders must move to reach the loudness target. None when the reading is already close."""
+    lufs = _number(analysis.get("integrated_lufs_est"))
+    target_lufs = _number(targets.get("integrated_lufs"))
+    if lufs is None or target_lufs is None:
+        return None
+    delta = target_lufs - lufs
+    if abs(delta) <= _LOUD_GAP_DB:
+        return None
+    return max(-6.0, min(6.0, round(delta, 1)))
+
+
+def level_commands(rows: dict[str, Any], delta_db: float) -> list[dict[str, Any]]:
+    """Move every row fader by the measured loudness gap."""
+    commands: list[dict[str, Any]] = []
+    for row in rows.get("rows") or []:
+        if not isinstance(row, dict) or row.get("row_id") is None or row.get("muted") is True:
+            continue
+        commands.append({"name": "row.adjust_gain_db", "args": {"row_id": int(row["row_id"]), "delta_db": delta_db}})
+    return commands
+
+
+def judge(master: dict[str, Any], targets: dict[str, Any], *, can_mix: bool, lead: str = "I mixed what's already here.") -> str:
+    """Compare the preview with the genre targets. This does not listen to audio."""
+    analysis = master.get("analysis") if isinstance(master.get("analysis"), dict) else master
+    lufs = _number(analysis.get("integrated_lufs_est")) if isinstance(analysis, dict) else None
+    peak = _number(analysis.get("true_peak_dbfs")) if isinstance(analysis, dict) else None
+    target_lufs = _number(targets.get("integrated_lufs"))
+    target_peak = _number(targets.get("true_peak_dbtp"))
+    if lufs is None or peak is None or target_lufs is None or target_peak is None:
+        return "I didn't get a master preview to review."
+    loudness_ok = abs(lufs - target_lufs) <= _LOUD_GAP_DB
+    peak_ok = peak <= target_peak + 0.2
+    verdict = "The preview is close to the target." if loudness_ok and peak_ok else "The preview is still off the target."
+    peak_line = (
+        f"True peak is {peak:.1f} dBTP, under the {target_peak:.1f} ceiling."
+        if peak_ok
+        else f"True peak is {peak:.1f} dBTP, hotter than the {target_peak:.1f} ceiling."
+    )
+    limit = "" if can_mix else "This device cannot apply a mix goal, so I left the mix as it was. "
+    preview = master.get("preview_upload_id")
+    uploaded = f" Preview {preview}." if preview else ""
+    return (
+        f"Finished. {lead} {limit}"
+        f"Loudness is {lufs:.1f} LUFS, target {target_lufs:.0f}. "
+        f"{peak_line} {verdict} This is an estimate, not a broadcast meter.{uploaded}"
+    )
+
+
+def _goal(target: dict[str, Any], intents: list[tuple[str, str, str | None]], tags: list[str], *, intensity: float = 0.4) -> dict[str, Any]:
+    return {
+        "name": "mix.apply_goal",
+        "args": {
+            "target": target,
+            "intents": [{"kind": kind, "direction": direction, "descriptor": descriptor} for kind, direction, descriptor in intents],
+            "intensity": intensity,
+            "execution_profile": "producer_safe",
+            "audibility": "subtle",
+            "style_tags": tags,
+            "reset_fx": False,
+            "reference": None,
+        },
+    }
+
+
+def _hot_row(analysis: dict[str, Any]) -> int | None:
+    levels: list[tuple[float, int]] = []
+    for row in analysis.get("rows") or []:
+        if not isinstance(row, dict):
+            continue
+        clip = row.get("analysis") or {}
+        level = _number(clip.get("integrated_lufs_est")) if isinstance(clip, dict) else None
+        if level is None or row.get("row_id") is None:
+            continue
+        levels.append((level, int(row["row_id"])))
+    if len(levels) < 2:
+        return None
+    ordered = sorted(level for level, _row in levels)
+    median = ordered[len(ordered) // 2]
+    level, row_id = max(levels)
+    if level - median > _HOT_ROW_DB:
+        return row_id
+    return None
+
+
+def _number(value: Any) -> float | None:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
