@@ -199,6 +199,7 @@ import 'package:mixroom/providers/locale_provider.dart';
 import 'package:mixroom/ai_agent/ai_agent_completion.dart';
 import 'package:mixroom/ai_agent/ai_agent_journal.dart';
 import 'package:mixroom/ai_agent/ai_agent_protocol.dart';
+import 'package:mixroom/ai_agent/ai_agent_render_metrics.dart';
 import 'package:mixroom/ai_agent/ai_agent_session.dart';
 import 'package:mixroom/ai_agent/ai_agent_task_plan.dart';
 import 'package:mixroom/widgets/ai_agent_task_progress.dart';
@@ -86313,11 +86314,15 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         output.path,
         trimEndMs: (endSec - startSec) * 1000.0,
       );
-      if (raw['integrated_lufs_est'] is! num) return null;
       final tempo = _tempo <= 0 ? 120.0 : _tempo;
+      final pcm = await aiAgentMeasurePcmWave(
+        output,
+        durationSeconds: endSec - startSec,
+      );
+      final measured = aiAgentVerifiedRenderAnalysis(raw, pcm, 'render');
+      if (measured.isEmpty) return null;
       return <String, dynamic>{
-        ...raw,
-        'source': 'render',
+        ...measured,
         'window_beats': <double>[
           double.parse((startSec * tempo / 60.0).toStringAsFixed(3)),
           double.parse((endSec * tempo / 60.0).toStringAsFixed(3)),
@@ -86393,9 +86398,14 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         output.path,
         trimEndMs: lengthMs,
       );
-      if (raw['integrated_lufs_est'] is! num) return null;
+      final pcm = await aiAgentMeasurePcmWave(
+        output,
+        durationSeconds: lengthMs / 1000,
+      );
+      final measured = aiAgentVerifiedRenderAnalysis(raw, pcm, 'export');
+      if (measured.isEmpty) return null;
       return <String, dynamic>{
-        'analysis': <String, dynamic>{...raw, 'source': 'export'},
+        'analysis': measured,
         'preview_path': output.path,
       };
     } catch (error, stackTrace) {

@@ -66,7 +66,7 @@ def master_commands(analysis: dict[str, Any], targets: dict[str, Any]) -> list[d
     if not analysis or not targets:
         return []
     commands: list[dict[str, Any]] = []
-    peak = _number(analysis.get("true_peak_dbfs"))
+    peak = _peak(analysis)
     target_peak = _number(targets.get("true_peak_dbtp"))
     if peak is not None and target_peak is not None and peak > target_peak + 0.2:
         commands.append(_goal({"scope": "master"}, [("limiter", "up", None)], []))
@@ -123,9 +123,10 @@ def level_commands(rows: dict[str, Any], delta_db: float) -> list[dict[str, Any]
 
 def judge(master: dict[str, Any], targets: dict[str, Any], *, can_mix: bool, lead: str = "I mixed what's already here.") -> str:
     """Compare the preview with the genre targets. This does not listen to audio."""
-    analysis = master.get("analysis") if isinstance(master.get("analysis"), dict) else master
-    lufs = _number(analysis.get("integrated_lufs_est")) if isinstance(analysis, dict) else None
-    peak = _number(analysis.get("true_peak_dbfs")) if isinstance(analysis, dict) else None
+    supplied = master.get("analysis")
+    analysis = supplied if isinstance(supplied, dict) else master
+    lufs = _number(analysis.get("integrated_lufs_est"))
+    peak = _peak(analysis)
     target_lufs = _number(targets.get("integrated_lufs"))
     target_peak = _number(targets.get("true_peak_dbtp"))
     if lufs is None or peak is None or target_lufs is None or target_peak is None:
@@ -133,11 +134,8 @@ def judge(master: dict[str, Any], targets: dict[str, Any], *, can_mix: bool, lea
     loudness_ok = abs(lufs - target_lufs) <= _LOUD_GAP_DB
     peak_ok = peak <= target_peak + 0.2
     verdict = "The preview is close to the target." if loudness_ok and peak_ok else "The preview is still off the target."
-    peak_line = (
-        f"True peak is {peak:.1f} dBTP, under the {target_peak:.1f} ceiling."
-        if peak_ok
-        else f"True peak is {peak:.1f} dBTP, hotter than the {target_peak:.1f} ceiling."
-    )
+    peak_name = "Sample peak" if "sample_peak_dbfs" in analysis else "Peak estimate"
+    peak_line = f"{peak_name} is {peak:.1f} dBFS against the {target_peak:.1f} peak guide."
     limit = "" if can_mix else "This device cannot apply a mix goal, so I left the mix as it was. "
     preview = master.get("preview_upload_id")
     uploaded = f" Preview {preview}." if preview else ""
@@ -146,6 +144,11 @@ def judge(master: dict[str, Any], targets: dict[str, Any], *, can_mix: bool, lea
         f"Loudness is {lufs:.1f} LUFS, target {target_lufs:.0f}. "
         f"{peak_line} {verdict} This is an estimate, not a broadcast meter.{uploaded}"
     )
+
+
+def _peak(analysis: dict[str, Any]) -> float | None:
+    # Older clients used true_peak_dbfs for a sampled or estimated peak.
+    return _number(analysis.get("sample_peak_dbfs", analysis.get("peak_dbfs_est", analysis.get("true_peak_dbfs"))))
 
 
 def _goal(target: dict[str, Any], intents: list[tuple[str, str, str | None]], tags: list[str], *, intensity: float = 0.4) -> dict[str, Any]:

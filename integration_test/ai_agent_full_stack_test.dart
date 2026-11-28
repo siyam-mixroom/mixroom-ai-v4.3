@@ -35,11 +35,13 @@ void main() {
     final directory = restartStage == 'reopen'
         ? Directory(await location.readAsString())
         : (await createDevelopmentEvalFixture('empty_one_row')).directory;
-    if (restartStage == 'terminate')
+    if (restartStage == 'terminate') {
       await location.writeAsString(directory.path);
+    }
     final projectFile = File('${directory.path}/project.json');
     final cancelBeforeVerification = Completer<void>();
     final verificationPaused = Completer<void>();
+    List<Map>? generatedNotes;
     late final AudioEditorEvaluationController editor;
     editor = AudioEditorEvaluationController(
       beforeVerifyAiBatch: () async {
@@ -49,6 +51,12 @@ void main() {
       },
       beforeApplyAiBatch: (frame) {
         final commands = (frame['commands'] as List).whereType<Map>();
+        if (scenario == 'midi_llm') {
+          final command = commands.single;
+          expect(command['name'], 'midi.create_clip');
+          generatedNotes = ((command['args'] as Map)['notes'] as List)
+              .cast<Map>();
+        }
         if (commands.any((command) => (command['args'] as Map)['bpm'] == 103)) {
           editor.freezeSourceWrites();
         }
@@ -107,6 +115,34 @@ void main() {
         return;
       }
       final undoDepth = start['undo_depth'] as int;
+      if (scenario == 'midi_llm') {
+        await tester.runAsync(
+          () => editor
+              .submit(
+                'Compose a short original piano motif using local MIDI-LLM.',
+              )
+              .timeout(const Duration(seconds: 90)),
+        );
+        final expected = generatedNotes!;
+        expect(expected, isNotEmpty);
+        final clip = (editor.snapshot()['clips'] as List).cast<Map>().single;
+        final actual = (clip['midi_notes'] as List).cast<Map>();
+        expect(actual, hasLength(expected.length));
+        for (var index = 0; index < expected.length; index++) {
+          expect(actual[index]['pitch'], expected[index]['pitch']);
+          for (final key in ['start_beat', 'length_beats', 'velocity']) {
+            expect(
+              actual[index][key],
+              closeTo(expected[index][key] as num, .002),
+            );
+          }
+        }
+        expect(editor.snapshot()['undo_depth'], undoDepth + 1);
+        await tester.runAsync(editor.undo);
+        expect(editor.snapshot()['clips'], isEmpty);
+        expect(editor.snapshot()['undo_depth'], undoDepth);
+        return;
+      }
       await tester.runAsync(
         () => editor
             .submit('What does tempo mean?')
@@ -227,8 +263,9 @@ void main() {
         expect(editor.snapshot()['undo_depth'], undo);
       });
     } finally {
-      if (!cancelBeforeVerification.isCompleted)
+      if (!cancelBeforeVerification.isCompleted) {
         cancelBeforeVerification.complete();
+      }
       await tester.pumpWidget(const SizedBox.shrink());
       ProjectManager.setRootDirectoryForTesting(null);
       if (restartStage.isEmpty) await root.delete(recursive: true);
@@ -245,8 +282,9 @@ List<Map> _chatMessages(File file) {
 Future<void> _waitFor(bool Function() check) async {
   final deadline = DateTime.now().add(const Duration(seconds: 20));
   while (!check()) {
-    if (DateTime.now().isAfter(deadline))
+    if (DateTime.now().isAfter(deadline)) {
       fail('Expected editor state did not arrive.');
+    }
     await Future<void>.delayed(const Duration(milliseconds: 50));
   }
 }

@@ -45,6 +45,7 @@ _STEER = "Use 94 BPM for this build instead."
 _CANCEL = "Set the tempo to 99 BPM."
 _REVOKE = "Set the tempo to 103 BPM."
 _RESTART = "Confirm the restart marker."
+_LOCAL_MIDI = "Compose a short original piano motif using local MIDI-LLM."
 
 
 def _native_plan(_request):
@@ -127,6 +128,23 @@ class ScriptedNative(ScriptedTempo):
                 if message.content == "What does tempo mean?":
                     return AIMessage(content="Tempo is the speed of the beat.")
                 tools = {item.name: item for item in messages[index:] if item.type == "tool"}
+                if message.content == _LOCAL_MIDI:
+                    if "compose" in tools:
+                        result = json.loads(tools["compose"].content)
+                        assert result["ok"], result
+                        assert result["composition"][0]["provider"] == "midi_llm"
+                        if "query_analysis_master" not in tools:
+                            return _native_call("query_analysis_master", {"range": {"start_beat": 0, "end_beat": 8},
+                                                                         "upload_preview": False}, "measured-local-midi")
+                        rendered = json.loads(tools["query_analysis_master"].content)
+                        analysis = rendered["analysis"]
+                        assert analysis["source"] == "export"
+                        assert analysis["peak_coverage"] == "rendered_pcm_channels"
+                        assert -100 < analysis["sample_peak_dbfs"] <= 0
+                        assert "true_peak_dbfs" not in analysis and "preview_upload_id" not in rendered
+                        return AIMessage(content="Verified local MIDI.")
+                    return _native_call("compose", {"role": "melody", "provider": "midi_llm", "seed": 47,
+                        "length_bars": 2, "density": "high", "instrument_id": "sfz.vsco.upright_piano", "brief": _LOCAL_MIDI}, "local-midi")
                 if message.content == _STEER:
                     assert json.loads(tools["project_set_tempo"].content)["ok"] is True
                     return AIMessage(content="Applied the steering. The rest of the build is pending.")
@@ -578,12 +596,14 @@ async def test_redis_postgres_socket_recovers_a_lost_verified_receipt(monkeypatc
 
 
 @pytest.mark.skipif(os.environ.get("AI_AGENT_NATIVE_E2E") != "1", reason="requires a native Flutter build target")
-@pytest.mark.parametrize("scenario", ["standard", "restart", "uncertain"])
+@pytest.mark.parametrize("scenario", ["standard", "restart", "uncertain", "midi_llm"])
 async def test_real_native_editor_gateway_worker_and_storage(monkeypatch, tmp_path, scenario):
     device = os.environ.get("AI_AGENT_NATIVE_DEVICE", "macos")
     if scenario == "restart" and device != "macos":
         pytest.skip("the OS-process restart fixture shares a disposable host directory on macOS")
     settings = get_settings()
+    if scenario == "midi_llm" and (os.environ.get("AI_AGENT_NATIVE_MIDI_LLM") != "1" or device != "macos"):
+        pytest.skip("requires opt-in local MIDI-LLM and macOS")
     hosts = {"localhost", "127.0.0.1", "::1"}
     postgres = urlsplit(settings.database_url)
     assert postgres.hostname in hosts and postgres.path.endswith("_test")
@@ -639,7 +659,7 @@ async def test_real_native_editor_gateway_worker_and_storage(monkeypatch, tmp_pa
         frame = json.loads(raw)
         if frame.get("type") == "command.result":
             command_receipts.append(frame)
-            if len(command_receipts) == 1:
+            if len(command_receipts) == 1 and scenario != "midi_llm":
                 if scenario == "uncertain":
                     for task in list(worker._inflight):
                         task.cancel()
@@ -723,6 +743,13 @@ async def test_real_native_editor_gateway_worker_and_storage(monkeypatch, tmp_pa
                 assert await asyncio.wait_for(app.wait(), timeout=480) == 0, (await asyncio.to_thread(capture.read_text))[-7000:]
             else:
                 assert result == 0, log
+        if scenario == "midi_llm":
+            receipt, = command_receipts
+            assert receipt["ok"]
+            async with db.session() as session:
+                finished = await session.get(Run, receipt["run_id"])
+                assert finished and finished.terminal_frame and finished.terminal_frame["text"] == "Verified local MIDI."
+            return
         if scenario == "uncertain":
             assert len(command_receipts) == 1 and command_receipts[0]["ok"]
             async with db.session() as session:

@@ -358,7 +358,7 @@ Object aiAgentQueryResult(
       return <String, dynamic>{
         'analysis': <String, Object>{
           'integrated_lufs_est': lufs,
-          'true_peak_dbfs': lufs <= -70 ? -70 : math.min(-0.1, lufs + 10),
+          'peak_dbfs_est': lufs <= -70 ? -70 : math.min(-0.1, lufs + 10),
           'source': 'estimate',
         },
       };
@@ -662,7 +662,7 @@ Map<String, dynamic> _analysis(Map<String, dynamic> row) {
   final lufs = base + gain;
   return <String, dynamic>{
     'integrated_lufs_est': double.parse(lufs.toStringAsFixed(2)),
-    'true_peak_dbfs': double.parse(
+    'peak_dbfs_est': double.parse(
       math.min(-0.1, lufs + 12).toStringAsFixed(2),
     ),
     'source': 'estimate',

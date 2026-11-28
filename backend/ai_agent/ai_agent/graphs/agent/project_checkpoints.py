@@ -64,7 +64,8 @@ async def capture(bridge: DawBridge, clip_ids: list[str], *, preview: bool) -> d
             result = await bridge.query("analysis.master", {"range": None, "upload_preview": False})
             analysis = result.get("analysis") or {}
             if analysis.get("source") == "export":
-                measurement = {key: analysis[key] for key in ("integrated_lufs_est", "true_peak_dbfs")
+                measurement = {key: analysis[key] for key in ("integrated_lufs_est", "sample_peak_dbfs", "active_rms_range_db",
+                              "full_scale_sample_ratio", "internal_silence_seconds", "true_peak_dbfs")
                                if isinstance(analysis.get(key), (int, float))}
         except BridgeError:
             pass

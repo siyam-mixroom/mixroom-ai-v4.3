@@ -51,6 +51,12 @@ def encode_query_result(target: str | None, raw: str, limit: int) -> str:
             payload["shown"] = len(payload["notes"])
             text = dumps(payload)
         return text
+    if target in {"analysis.master", "analysis.clip", "analysis.rows"} and isinstance(payload, dict):
+        from ..composer.audio_evidence import audio_findings
+
+        findings = audio_findings(target, payload)
+        if findings:
+            payload["technical_findings"] = findings
     return fit_json(payload, limit)
 
 

@@ -106,3 +106,187 @@ async def test_shared_harmony_uses_clip_local_beats_and_observed_inversions():
     snapshot["clips"][0]["note_count"] += 1
     bounded = await build_context(brief, snapshot, None)
     assert bounded["coverage"] == "bounded" and not bounded["harmony_spans"]
+
+
+def midi_bytes(*, orphan=False):
+    import io
+
+    import mido
+
+    score = mido.MidiFile(ticks_per_beat=480)
+    first = score.add_track("melody")
+    first.extend([
+        mido.MetaMessage("set_tempo", tempo=600_000), mido.MetaMessage("time_signature", numerator=6, denominator=8),
+        mido.Message("program_change", program=0, channel=2),
+        mido.Message("note_on", note=60, channel=2, velocity=61),
+        mido.Message("note_on", note=64, channel=2, velocity=98, time=120),
+        mido.Message("note_off", note=60 if not orphan else 50, channel=2, time=120),
+        mido.Message("note_on", note=64, channel=2, velocity=0, time=240),
+    ])
+    drums = score.add_track("percussion")
+    drums.extend([mido.Message("note_on", note=36, channel=9, velocity=105),
+                  mido.Message("note_off", note=36, channel=9, time=96)])
+    out = io.BytesIO()
+    score.save(file=out)
+    return out.getvalue()
+
+
+def test_midi_import_preserves_track_program_and_expressive_polyphony():
+    from ai_agent.composer.midi_adapter import parse_midi
+
+    candidate = parse_midi(midi_bytes(), candidate_id="m", provider="fixture", project_revision="current", context_ref="ctx")
+    assert candidate.tempo_events == [(0., 100.)]
+    assert candidate.meter_events == [(0., 6, 8)]
+    assert candidate.program_events == [(0., 0, 2, 0)]
+    first, drums = candidate.tracks
+    assert (first.midi_track, first.channel, first.program, first.name) == (0, 2, 0, "melody")
+    assert drums.percussion and drums.channel == 9
+    assert [(n.start_beat, n.length_beats, n.velocity) for n in first.notes] == [(0., .5, 61/127), (.25, .75, 98/127)]
+    with pytest.raises(ValueError, match="matching note-on"):
+        parse_midi(midi_bytes(orphan=True), candidate_id="m", provider="fixture", project_revision="current", context_ref="ctx")
+
+
+async def test_local_provider_times_out_and_can_fall_back_to_scripted_writer(monkeypatch):
+    import httpx
+
+    from ai_agent.config import get_settings
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "composer_provider", "midi_llm")
+    monkeypatch.setattr(settings, "composer_midi_llm_enabled", True)
+    monkeypatch.setattr(settings, "composer_midi_llm_token", type(settings.composer_midi_llm_token)("t" * 36))
+    monkeypatch.setattr(settings, "composer_midi_llm_programs", {"32": "mixroom.sub_bass"})
+
+    async def timeout(_request):
+        raise httpx.ReadTimeout("fixture deadline")
+
+    from ai_agent.composer import providers
+
+    original_client = providers.httpx.AsyncClient
+    monkeypatch.setattr(providers.httpx, "AsyncClient", lambda **options: original_client(**options, transport=httpx.MockTransport(timeout)))
+    snapshot, manifest = world()
+    args = {"role": "bass", "length_bars": 1}
+    commands, error = await realize_commands([{"name": "compose", "args": {**args, "provider": "midi_llm"}}],
+                                             snapshot=snapshot, manifest=manifest, user_text="", digest=None, run_id="deadline")
+    assert not commands and error and "too long" in error
+    from ai_agent.composer import graph
+
+    async def baseline(_brief, _errors, _manifest=None):
+        return {"role": "bass", "summary": "Fallback.", "instrument": {"instrument_id": "mixroom.sub_bass", "reason": "fixture"},
+                "notation": {"kind": "line", "line": {"tokens": "A2/4 E2/4", "octave_center": 2}}, "performance": {}}
+
+    monkeypatch.setattr(graph, "_model_writer", lambda brief, errors, *, usage=None: baseline(brief, errors))
+    evidence = []
+    commands, error = await realize_commands([{"name": "compose", "args": args}], snapshot=snapshot, manifest=manifest,
+                                             user_text="", digest=None, run_id="fallback", evidence=evidence)
+    assert commands and error is None
+    assert evidence[0]["provider"] == "llm" and evidence[0]["rejected"][0]["code"] == "timeout"
+
+
+async def test_rules_humanization_and_candidate_ranking_are_bounded():
+    snapshot, manifest = world()
+    initial = next(clip for clip in snapshot["clips"] if clip["clip_id"] == "clip_bass_1")
+    brief = {"role": "bass", "clip_id": initial["clip_id"], "operation": "humanize", "provider": "rules",
+             "seed": 31, "n_candidates": 3, "performance": {"humanize": .7, "velocity_curve": "crescendo"}}
+
+    async def generate():
+        evidence = []
+        commands, reason = await realize_commands([{"name": "compose", "args": brief}], snapshot=snapshot, manifest=manifest,
+                                                  user_text="Humanize the bass", digest=None, run_id="bounded", evidence=evidence)
+        assert commands and reason is None
+        return commands, evidence
+
+    first, proof = await generate()
+    second, _ = await generate()
+    assert first == second and len(first) == 1
+    report = proof[0]["evaluation"]
+    assert len(report["alternatives"]) == 2
+    assert report["metrics"]["source_pitch_multiset_preserved"] is True
+    assert first[0]["args"]["notes"] != initial["midi_notes"]
+    assert all(n["start_beat"] + n["length_beats"] <= initial["length_beats"] for n in first[0]["args"]["notes"])
+
+
+def test_extended_chords_secondary_dominants_slash_bass_and_scientific_octaves():
+    from ai_agent.composer.theory import chord_classes, parse_key, parse_line_token
+    from ai_agent.composer.voice_leading import voice
+
+    assert parse_key("F♯ harmonic minor") == ("F#", "harmonic_minor")
+    assert parse_key("Bb minor") == ("Bb", "minor")
+    assert chord_classes("Cmaj9/E", "C", "major") == [4, 0, 7, 11, 2]
+    assert chord_classes("V7/V", "C", "major") == [2, 6, 9, 0]
+    assert chord_classes("bVII", "C", "major") == [10, 2, 5]
+    assert parse_line_token("B#3/4", "C", "major", 4) == (60, 4)
+    assert parse_line_token("Cb4/8", "C", "major", 4) == (59, 8)
+    with pytest.raises(ValueError, match="unsupported chord extension"):
+        chord_classes("Cmaj912", "C", "major")
+    first = voice(chord_classes("Cmaj9", "C", "major"), 4, "close", [(43, 87)], root_position=True)
+    second = voice(chord_classes("G7/B", "C", "major"), 4, "close", [(43, 87)], first, force_bass=True)
+    assert sorted(first) == first and sorted(second) == second
+    assert second[0] % 12 == 11 and set(pitch % 12 for pitch in second) == {7, 11, 2, 5}
+    assert {pitch % 12 for pitch in first} == {0, 4, 7, 11, 2}
+
+
+def test_quarter_beats_in_compound_meter_and_seeded_timing_stay_in_clip():
+    from ai_agent.composer.performance import humanize
+    from ai_agent.composer.render import render
+    from ai_agent.composer.theory import beats_per_bar
+
+    snap, manifest = world()
+    snap["project"]["meter"] = {"numerator": 6, "denominator": 8}
+    brief = build_brief({"role": "melody", "length_bars": 1}, snap, manifest,
+                        user_text="Sparse phrase", digest=None, run_id="phrasing")
+    spec = {"notation": {"kind": "line", "line": {"tokens": "C4/4 r/8", "articulation": "staccato"}}, "performance": {}}
+    material = render(spec, brief, None)
+    assert beats_per_bar(brief["project"]["meter"]) == 3.0
+    assert material["notes"] == [{"pitch": 60, "start_beat": 0., "length_beats": .55, "velocity": .8}]
+    base = [MidiNote(pitch=60, start_beat=.2, length_beats=.5, velocity=.7),
+            MidiNote(pitch=60, start_beat=.74, length_beats=.5, velocity=.52),
+            MidiNote(pitch=63, start_beat=2.98, length_beats=.02, velocity=.8)]
+    def apply(seed):
+        return humanize(base, length=3., beat_seconds=.5, bar_beats=3., seed=seed,
+                        controls={"humanize": 1, "swing": .3, "timing_offset_ms": 12})
+
+    first = apply(7)
+    assert first == apply(7) and first != apply(8)
+    assert [note.pitch for note in first] == [60, 60, 63]
+    assert first[0].end_beat <= first[1].start_beat
+    assert max(note.end_beat for note in first) <= 3
+
+
+async def test_in_memory_refinement_changes_only_improving_candidates():
+    snapshot, manifest = world()
+    snapshot["project"]["key"] = "C major"
+    commands, proof = [], []
+
+    def writer(brief, errors):
+        return {"role": "melody", "instrument": {"instrument_id": "sfz.vsco_piano", "reason": "fixture"},
+                "notation": {"kind": "line", "line": {"tokens": "F#4/4 F#4/4 E4/4 C4/4"}},
+                "performance": {"swing": 0}, "summary": "Test chromatic accents."}
+
+    commands, error = await realize_commands(
+        [{"name": "compose", "args": {"role": "melody", "instrument_id": "sfz.vsco_piano",
+                                      "length_bars": 1, "n_candidates": 3, "refinement_cycles": 2,
+                                      "harmony": {"harmonic_rhythm_beats": 4, "progression": [{"chord": "C"}]}}}],
+        snapshot=snapshot, manifest=manifest, user_text="Refine the accent pitches", digest=None, run_id="refinement",
+        writer=writer, evidence=proof,
+    )
+    assert error is None and len(commands) == 1
+    evaluated = proof[0]["evaluation"]
+    assert evaluated["metrics"]["strong_beat_chord_tone_rate"] == 1
+    assert len(evaluated["alternatives"]) == 2
+    assert [note["pitch"] for note in commands[0]["args"]["notes"]][2:] == [64, 60]
+
+
+def test_audio_findings_only_use_overlapping_rendered_evidence():
+    from ai_agent.composer.audio_evidence import audio_findings
+
+    assert not audio_findings("analysis.master", {"analysis": {"source": "estimate", "full_scale_sample_ratio": 1}})
+    assert audio_findings("analysis.master", {"analysis": {"source": "export", "full_scale_sample_ratio": .02}})[0]["code"] == "full_scale_samples"
+    rows = {"rows": [
+        {"row_id": 1, "analysis": {"source": "render", "window_beats": [0, 4], "low": .6}},
+        {"row_id": 2, "analysis": {"source": "render", "window_beats": [2, 6], "low": .5}},
+        {"row_id": 3, "analysis": {"source": "render", "window_beats": [6, 10], "low": .7}},
+        {"row_id": 4, "analysis": {"source": "estimate", "window_beats": [0, 4], "low": .8}},
+    ]}
+    assert audio_findings("analysis.rows", rows) == [{"code": "possible_band_competition", "rows": [1, 2],
+                                                     "bands": ["low"], "confidence": "heuristic", "source": "overlapping_row_renders"}]
