@@ -58,7 +58,8 @@ class CommandBatch(BaseModel):
 
     @classmethod
     def from_commands(cls, commands: list[dict[str, Any]], reason: str = "reference") -> CommandBatch:
-        return cls(commands=[PlannedCommand(name=c["name"], args=c.get("args") or {}) for c in commands], reason=reason)
+        return cls(commands=[PlannedCommand.model_validate({"name": c["name"], "args": c.get("args") or {}})
+                             for c in commands], reason=reason)
 
 
 def coerce_batch(raw: Any) -> CommandBatch:

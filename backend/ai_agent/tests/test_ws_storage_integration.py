@@ -6,15 +6,19 @@ import json
 import os
 import socket
 import uuid
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
 import uvicorn
 from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import MemorySaver
+from sqlalchemy import select
+from starlette.websockets import WebSocketDisconnect
 from websockets.asyncio.client import connect
 
 from ai_agent.api.app import create_app
+from ai_agent.api.ws import WsSession
 from ai_agent.auth import mint_token
 from ai_agent.bridge import relay
 from ai_agent.config import get_settings
@@ -33,17 +37,44 @@ pytestmark = pytest.mark.skipif(
 )
 
 _TEMPO = 115
+_REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
 class ScriptedTempo:
     async def ainvoke(self, messages):
-        if any(message.type == "tool" for message in messages):
+        tools = [message.name for message in messages if message.type == "tool"]
+        if any(message.type == "human" and message.content == "Use 117 BPM instead." for message in messages):
+            if any(getattr(message, "tool_call_id", None) == "adjusted" for message in messages):
+                return AIMessage(content="Verified adjusted tempo.")
+            return AIMessage(content="", tool_calls=[{
+                "name": "project_set_tempo",
+                "args": {"bpm": 117, "time_stretch_audio": False, "preserve_pitch": True},
+                "id": "adjusted",
+            }])
+        if "project_set_tempo" in tools:
             return AIMessage(content="Verified tempo.")
+        if "plan_update" not in tools:
+            return AIMessage(content="", tool_calls=[{
+                "name": "plan_update", "args": {"expected_revision": 0, "objective": "Verify the tempo edit",
+                "acceptance_criteria": ["The project reports the requested tempo."], "steps": [
+                    {"id": "tempo", "description": "Set the tempo and verify the DAW receipt.", "status": "in_progress"},
+                ]}, "id": "plan",
+            }])
         return AIMessage(content="", tool_calls=[{
             "name": "project_set_tempo",
             "args": {"bpm": _TEMPO, "time_stretch_audio": False, "preserve_pitch": True},
             "id": "tempo",
         }])
+
+
+class ScriptedNative(ScriptedTempo):
+    async def ainvoke(self, messages):
+        for index, message in reversed(list(enumerate(messages))):
+            if message.type == "human":
+                if message.content == "What does tempo mean?":
+                    return AIMessage(content="Tempo is the speed of the beat.")
+                return await super().ainvoke(messages[index:])
+        raise AssertionError("The native fixture expected a user request.")
 
 
 async def _scripted_agent(ctx):
@@ -80,8 +111,14 @@ async def _daw_reply(client, daw, frame, run_id, *, replay):
         await _send(client, reply)
 
 
-@pytest.mark.parametrize("replay", [True, False], ids=["cursor", "legacy"])
-async def test_redis_postgres_socket_recovers_a_lost_verified_receipt(monkeypatch, replay):
+@pytest.mark.parametrize(("replay", "queue_loss", "steer"), [
+    pytest.param(True, None, False, id="cursor"),
+    pytest.param(False, None, False, id="legacy"),
+    pytest.param(True, "entry", False, id="lost-queue-entry"),
+    pytest.param(True, "stream", False, id="lost-queue-stream"),
+    pytest.param(True, None, True, id="steering-during-edit"),
+])
+async def test_redis_postgres_socket_recovers_a_lost_verified_receipt(monkeypatch, replay, queue_loss, steer):
     settings = get_settings()
     hosts = {"localhost", "127.0.0.1", "::1"}
     postgres = urlsplit(settings.database_url)
@@ -95,6 +132,14 @@ async def test_redis_postgres_socket_recovers_a_lost_verified_receipt(monkeypatc
     monkeypatch.setattr(settings, "job_streams", {"agent": stream})
     monkeypatch.setattr(runner, "register_agent", lambda: None)
     monkeypatch.setitem(dispatch._HANDLERS, "agent", _scripted_agent)
+    enqueued = asyncio.Event()
+    enqueue = relay.enqueue_turn
+
+    async def observe_enqueue(*args, **kwargs):
+        await enqueue(*args, **kwargs)
+        enqueued.set()
+
+    monkeypatch.setattr(relay, "enqueue_turn", observe_enqueue)
 
     listener = socket.socket()
     listener.bind(("127.0.0.1", 0))
@@ -124,6 +169,21 @@ async def test_redis_postgres_socket_recovers_a_lost_verified_receipt(monkeypatc
                 queued = await _receive(client)
                 assert queued["request_id"] == message_id
                 run_id = queued["run_id"]
+                await relay.ensure_group(worker.redis, stream)
+                if queue_loss:
+                    marker = f"queued:{run_id}"
+                    await asyncio.wait_for(enqueued.wait(), timeout=3)
+                    entry_id = await worker.redis.get(marker)
+                    assert entry_id
+                    if queue_loss == "entry":
+                        assert await worker.redis.xdel(stream, entry_id) == 1
+                        await asyncio.gather(worker._recover_queued(), worker._recover_queued())
+                    else:
+                        assert await worker.redis.delete(stream) == 1
+                        await worker._poll_once()  # NOGROUP recreates the consumer group.
+                    replacement = await worker.redis.get(marker)
+                    assert replacement and replacement != entry_id
+                    assert await worker.redis.xlen(stream) == 1
                 await worker._poll_once()
                 jobs = list(worker._inflight)
                 assert len(jobs) == 1
@@ -134,13 +194,25 @@ async def test_redis_postgres_socket_recovers_a_lost_verified_receipt(monkeypatc
                 assert receipt and receipt["ok"]
                 batch_id = frame["batch_id"]
                 cursor = frame.get("cursor", "0-0")
+                if steer:
+                    steering = {"type": "user.steer", "v": 1, "run_id": run_id, "project_id": daw.project.project_id,
+                                "steering_id": "update-tempo", "text": "Use 117 BPM instead."}
+                    await _send(client, {**steering, "project_id": "another-project"})
+                    assert (await _receive(client))["accepted"] is False
+                    for _ in range(2):
+                        await _send(client, steering)
+                        assert (await _receive(client))["accepted"] is True
+                    assert await relay.operation_result(worker.redis, run_id, batch_id) is None
+                    assert len(daw.undo_stack) == 1
                 # The DAW changed, but the socket closed before sending the receipt.
             assert await relay.operation_result(worker.redis, run_id, batch_id) is None
 
             resume = {**hello, "resume": {"run_id": run_id, "last_applied_command_id": None, "cursor": cursor}}
             async with connect(url) as client:
                 await _send(client, resume)
-                assert (await _receive(client))["resumed_run"]["run_id"] == run_id
+                resumed = (await _receive(client))["resumed_run"]
+                assert resumed["run_id"] == run_id
+                assert resumed["task_plan"]["revision"] == 1
                 replayed = await _receive(client)
                 assert replayed["type"] == "command.exec_batch" and replayed["batch_id"] == batch_id
                 cached = daw.handle_frame(replayed)
@@ -151,9 +223,11 @@ async def test_redis_postgres_socket_recovers_a_lost_verified_receipt(monkeypatc
                 while (frame := await _receive(client))["type"] != "assistant.done":
                     assert frame["type"] != "error", frame
                     await _daw_reply(client, daw, frame, run_id, replay=replay)
-                assert frame["text"] == "Verified tempo." and len(frame["receipts"]) == 1
+                expected_text = "Verified adjusted tempo." if steer else "Verified tempo."
+                expected_edits = 2 if steer else 1
+                assert frame["text"] == expected_text and len(frame["receipts"]) == expected_edits
                 await jobs[0]
-            assert daw.project.tempo_bpm == _TEMPO and len(daw.undo_stack) == 1
+            assert daw.project.tempo_bpm == (117 if steer else _TEMPO) and len(daw.undo_stack) == expected_edits
             async with db.session() as session:
                 run = await session.get(Run, run_id)
                 assert run is not None and run.status == "done" and run.terminal_frame is not None
@@ -163,12 +237,99 @@ async def test_redis_postgres_socket_recovers_a_lost_verified_receipt(monkeypatc
                 await _send(client, resume)
                 assert (await _receive(client))["resumed_run"]["state"] == "done"
                 final = await _receive(client)
-                assert final["type"] == "assistant.done" and final["text"] == "Verified tempo."
+                assert final["type"] == "assistant.done" and final["text"] == expected_text
     finally:
         jobs = list(worker._inflight)
         for task in jobs:
             task.cancel()
         await asyncio.gather(*jobs, return_exceptions=True)
+        await worker.redis.delete(stream)
+        await worker.redis.aclose()
+        gateway.should_exit = True
+        await gateway_task
+        listener.close()
+
+
+@pytest.mark.skipif(os.environ.get("AI_AGENT_NATIVE_E2E") != "1", reason="requires the Flutter macOS build toolchain")
+async def test_real_native_editor_gateway_worker_and_storage(monkeypatch, tmp_path):
+    settings = get_settings()
+    hosts = {"localhost", "127.0.0.1", "::1"}
+    postgres = urlsplit(settings.database_url)
+    assert postgres.hostname in hosts and postgres.path.endswith("_test")
+    assert urlsplit(settings.redis_url).hostname in hosts
+    stream = f"jobs:native-test:{uuid.uuid4()}"
+    for field, value in {
+        "env": "local", "session_store": "static", "entitlements_base_url": "", "job_streams": {"agent": stream},
+    }.items():
+        monkeypatch.setattr(settings, field, value)
+    saver = MemorySaver()
+
+    async def scripted(ctx):
+        ctx.meta.update(chat_model=ScriptedNative(), checkpointer=saver, doc_store=MemoryDocStore([]),
+                        disable_tracing=True, preferences={}, persist_usage=False, summarizer=None)
+        return await run_agent(ctx)
+
+    monkeypatch.setattr(runner, "register_agent", lambda: None)
+    monkeypatch.setitem(dispatch._HANDLERS, "agent", scripted)
+    command_receipts = []
+    original = WsSession._on_frame
+
+    async def drop_first_receipt(session, raw):
+        frame = json.loads(raw)
+        if frame.get("type") == "command.result":
+            command_receipts.append(frame)
+            if len(command_receipts) == 1:
+                await session.ws.close(code=1012)
+                raise WebSocketDisconnect(code=1012)
+        await original(session, raw)
+
+    monkeypatch.setattr(WsSession, "_on_frame", drop_first_receipt)
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen()
+    endpoint = f"ws://127.0.0.1:{listener.getsockname()[1]}/v1/ai/ws"
+    gateway = TestGateway()
+    gateway_task = asyncio.create_task(gateway.serve(sockets=[listener]))
+    worker = Worker()
+
+    async def poll_worker():
+        await relay.ensure_group(worker.redis, stream)
+        while True:
+            await worker._poll_once()
+
+    poll = asyncio.create_task(poll_worker())
+    app = None
+    capture = Path(os.environ.get("AI_AGENT_NATIVE_LOG", str(tmp_path / "flutter.log")))
+    try:
+        await asyncio.wait_for(gateway.listening.wait(), timeout=10)
+        assert gateway.started
+        with await asyncio.to_thread(capture.open, "wb") as output:
+            app = await asyncio.create_subprocess_exec(
+                "flutter", "test", "--no-pub", "-d", "macos", "--timeout", "2m",
+                "--dart-define=AI_AGENT_NATIVE_E2E=true", f"--dart-define=AI_AGENT_BASE_URL={endpoint}",
+                "integration_test/ai_agent_full_stack_test.dart", cwd=_REPO_ROOT, stdout=output, stderr=asyncio.subprocess.STDOUT,
+            )
+            assert await asyncio.wait_for(app.wait(), timeout=480) == 0, (await asyncio.to_thread(capture.read_text))[-7000:]
+        assert len(command_receipts) == 2
+        first, replayed = command_receipts
+        assert first["ok"] and replayed["ok"]
+        assert (first["batch_id"], first["state_digest"]) == (replayed["batch_id"], replayed["state_digest"])
+        async with db.session() as session:
+            modified = await session.get(Run, first["run_id"])
+            assert modified and modified.terminal_frame and len(modified.terminal_frame["receipts"]) == 1
+            answer = await session.scalar(select(Run).where(
+                Run.project_id == modified.project_id, Run.user_text == "What does tempo mean?",
+            ))
+            assert answer and answer.terminal_frame and not answer.terminal_frame["receipts"]
+    finally:
+        if app is not None and app.returncode is None:
+            app.terminate()
+            await app.wait()
+        poll.cancel()
+        jobs = list(worker._inflight)
+        for job in jobs:
+            job.cancel()
+        await asyncio.gather(poll, *jobs, return_exceptions=True)
         await worker.redis.delete(stream)
         await worker.redis.aclose()
         gateway.should_exit = True

@@ -8,6 +8,8 @@ import 'package:http/http.dart' as http;
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:uuid/uuid.dart';
 
+import 'package:mixroom/ai_agent/ai_agent_completion.dart';
+import 'package:mixroom/ai_agent/ai_agent_contract.g.dart';
 import 'package:mixroom/ai_agent/ai_agent_journal.dart';
 import 'package:mixroom/ai_agent/ai_agent_protocol.dart';
 import 'package:mixroom/config/llm_config.dart';
@@ -57,6 +59,7 @@ class AiAgentSession {
     this.journal,
     this.accountScope = '',
     this.onDelta,
+    this.onSteeringRejected,
     this.idleLimit = const Duration(minutes: 3),
     http.Client? httpClient,
   }) : _http = httpClient ?? http.Client();
@@ -75,6 +78,7 @@ class AiAgentSession {
   final AiAgentAskHandler onAsk;
   final void Function(Map<String, dynamic> frame)? onStatus;
   final void Function(String messageId, String text)? onDelta;
+  final void Function(String text, String reason)? onSteeringRejected;
 
   /// How long the server may stay silent during a turn before it is stopped.
   final Duration idleLimit;
@@ -97,11 +101,16 @@ class AiAgentSession {
   bool _finishing = false;
   bool _authenticated = false;
   bool _refresh = false;
+  bool _supportsSteering = false;
   Future<void>? _reconnect;
   Future<void> _journalWrites = Future<void>.value();
   final _replies = <String, Map<String, dynamic>>{};
+  final _pendingSteering = <String, String>{};
   final _random = Random();
   final StringBuffer _deltas = StringBuffer();
+  AiAgentCompletion? _lastCompletion;
+
+  AiAgentCompletion? get lastCompletion => _lastCompletion;
 
   /// One turn on the chat [conversationId]. The server picks what to do.
   /// [selection] is what was selected when the user sent it, so "this clip"
@@ -119,7 +128,7 @@ class AiAgentSession {
     final done = _startTurn(conversationId);
     _request = <String, dynamic>{
       'type': 'user.message',
-      'v': 1,
+      'v': aiAgentWireVersion,
       'message_id': const Uuid().v4(),
       'mode': 'auto',
       'conversation_id': conversationId,
@@ -150,6 +159,23 @@ class AiAgentSession {
   Future<bool> hasSavedRun(String conversationId) async =>
       await _savedRun(conversationId) != null;
 
+  Future<List<AiAgentCompletion>> pendingCompletions(
+    String conversationId,
+  ) async {
+    final values = await journal?.pendingCompletions(scopeFor(conversationId));
+    return [for (final value in values ?? []) AiAgentCompletion.fromJson(value)]
+      ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+  }
+
+  Future<void> acknowledgeCompletion(
+    String conversationId,
+    AiAgentCompletion completion,
+  ) async {
+    final scope = scopeFor(conversationId);
+    await journal?.clearTurn(scope, completion.deliveryId);
+    await journal?.acknowledgeCompletion(scope, completion.deliveryId);
+  }
+
   Future<String> resume(String conversationId) async {
     _checkAvailable();
     final saved = await _savedRun(conversationId);
@@ -159,12 +185,28 @@ class AiAgentSession {
     }
     final runId = saved['run_id'];
     final pending = saved['request'];
+    final deliveryId =
+        runId ??
+        saved['request_id'] ??
+        (pending is Map ? pending['message_id'] : null);
+    final completion = deliveryId is String
+        ? await journal?.readCompletion(scopeFor(conversationId), deliveryId)
+        : null;
+    _checkAvailable();
     final done = _startTurn(conversationId);
     _runId = runId is String ? runId : null;
     if (pending is Map) _request = Map<String, dynamic>.from(pending);
     _cursor = saved['cursor'] as String? ?? '0-0';
     _cancelled = saved['cancelled'] == true;
-    unawaited(_submit(resume: true));
+    final steering = saved['pending_steering'];
+    if (steering is Map)
+      _pendingSteering.addAll(Map<String, String>.from(steering));
+    if (completion != null) {
+      final restored = AiAgentCompletion.fromJson(completion);
+      unawaited(_deliverCompletion(done, restored, alreadySaved: true));
+    } else {
+      unawaited(_submit(resume: true));
+    }
     return done.future;
   }
 
@@ -185,6 +227,8 @@ class AiAgentSession {
     _cursor = '0-0';
     _cancelled = false;
     _request = null;
+    _lastCompletion = null;
+    _pendingSteering.clear();
     _replies.clear();
     _deltas.clear();
     _watchdog.start();
@@ -211,12 +255,13 @@ class AiAgentSession {
       if (resume && _authenticated && _runId != null) {
         _write({
           'type': 'run.resume',
-          'v': 1,
+          'v': aiAgentWireVersion,
           'last_applied_batch_id': null,
           'run_id': _runId,
           'cursor': _cursor,
         });
         if (_cancelled) _sendCancellation();
+        _sendPendingSteering();
       } else {
         final alreadyConnected = _authenticated;
         await _ensureConnected();
@@ -235,6 +280,45 @@ class AiAgentSession {
   }
 
   bool get hasActiveTurn => _turn != null && !_turn!.isCompleted;
+
+  bool get canSteerActiveRun =>
+      hasActiveTurn &&
+      _runId != null &&
+      !_finishing &&
+      !_cancelled &&
+      _supportsSteering;
+
+  Future<bool> steer(String text) async {
+    final trimmed = text.trim();
+    if (!canSteerActiveRun || trimmed.isEmpty || trimmed.runes.length > 1000)
+      return false;
+    final turn = _turn;
+    final id = const Uuid().v4();
+    _pendingSteering[id] = trimmed;
+    try {
+      await _saveRun(requireDurable: true);
+    } catch (_) {
+      _pendingSteering.remove(id);
+      return false;
+    }
+    if (_turn != turn || !canSteerActiveRun) return false;
+    _sendPendingSteering();
+    return true;
+  }
+
+  void _sendPendingSteering() {
+    if (!canSteerActiveRun || !_authenticated) return;
+    for (final entry in _pendingSteering.entries) {
+      _write({
+        'type': AiAgentFrameType.userSteer.wireName,
+        'v': aiAgentWireVersion,
+        'run_id': _runId,
+        'project_id': projectId,
+        'steering_id': entry.key,
+        'text': entry.value,
+      });
+    }
+  }
 
   void _timedOut() {
     cancelActiveRun();
@@ -255,7 +339,7 @@ class AiAgentSession {
 
   void _sendCancellation() {
     if (_runId != null) {
-      _write({'type': 'run.cancel', 'v': 1, 'run_id': _runId});
+      _write({'type': 'run.cancel', 'v': aiAgentWireVersion, 'run_id': _runId});
     }
   }
 
@@ -311,7 +395,7 @@ class AiAgentSession {
     socket.add(
       jsonEncode(<String, dynamic>{
         'type': 'hello',
-        'v': 1,
+        'v': aiAgentWireVersion,
         'access_token': token,
         'project_id': projectId,
         'locale': locale,
@@ -355,16 +439,20 @@ class AiAgentSession {
         );
       }
       _authenticated = true;
+      _supportsSteering = frame['steering'] == true;
       if (_runId != null) {
-        if (frame['resumed_run'] is! Map) {
+        final restored = frame['resumed_run'];
+        if (restored is! Map<String, dynamic> || restored['run_id'] != _runId) {
           await _finishTurn(
             const AiAgentException(
               'This request could not be resumed. Check the project for changes.',
               code: 'run_not_found',
             ),
           );
-        } else if (_cancelled) {
-          _sendCancellation();
+        } else {
+          onStatus?.call(restored);
+          if (_cancelled) _sendCancellation();
+          _sendPendingSteering();
         }
       } else if (_request != null) {
         _write(_request!);
@@ -513,32 +601,35 @@ class AiAgentSession {
     required bool Function() expired,
   }) async {
     if (!hasActiveTurn || _finishing) return;
-    final type = frame['type'];
+    final type = AiAgentFrameType.decode(frame['type']);
     final runId = frame['run_id'];
     if (runId != null && (runId != _runId || !_authenticated)) return;
     if (frame['project_id'] != null && frame['project_id'] != projectId) return;
-    if ((type == 'command.exec_batch' ||
-            type == 'query.exec' ||
-            type == 'ask.user' ||
-            type == 'assistant.done') &&
+    if ((type == AiAgentFrameType.commandExecBatch ||
+            type == AiAgentFrameType.queryExec ||
+            type == AiAgentFrameType.askUser ||
+            type == AiAgentFrameType.assistantDone) &&
         (runId == null || frame['project_id'] != projectId)) {
       return;
     }
     final cursor = frame['cursor'];
     if (cursor is String && !_isAfter(cursor, _cursor)) return;
-    if (type != 'pong') _watchdog.touch();
+    if (type != AiAgentFrameType.pong) _watchdog.touch();
     switch (type) {
-      case 'assistant.delta':
+      case AiAgentFrameType.assistantDelta:
         if (_cancelled) return;
         _deltas.write(frame['text']?.toString() ?? '');
         onDelta?.call(
           frame['message_id']?.toString() ?? '',
           _deltas.toString(),
         );
-      case 'assistant.done':
+      case AiAgentFrameType.assistantDone:
         final text = frame['text']?.toString().trim() ?? '';
-        await _finishTurn(text.isNotEmpty ? text : _deltas.toString().trim());
-      case 'run.status':
+        await _finishTurn(
+          text.isNotEmpty ? text : _deltas.toString().trim(),
+          messageId: frame['message_id'] as String?,
+        );
+      case AiAgentFrameType.runStatus:
         onStatus?.call(frame);
         if (frame['state'] == 'cancelled' || frame['state'] == 'abandoned') {
           await _finishTurn(
@@ -548,14 +639,26 @@ class AiAgentSession {
             ),
           );
         }
-      case 'ask.user':
+      case AiAgentFrameType.steeringAck:
+        final id = frame['steering_id'];
+        final steered = id is String ? _pendingSteering.remove(id) : null;
+        if (steered != null) {
+          await _saveRun();
+          if (frame['accepted'] != true) {
+            onSteeringRejected?.call(
+              steered,
+              frame['reason']?.toString() ?? 'unavailable',
+            );
+          }
+        }
+      case AiAgentFrameType.askUser:
         await _respond(frame, 'question_id', () async {
           final reply = _cancelled
               ? const AiAgentUserReply.cancelled()
               : await _watchdog.hold(() => onAsk(frame));
           return {
             'type': 'user.choice',
-            'v': 1,
+            'v': aiAgentWireVersion,
             'question_id': frame['question_id'],
             'answer': aiAgentChoiceAnswer(
               frame,
@@ -564,25 +667,25 @@ class AiAgentSession {
             ),
           };
         });
-      case 'query.exec':
+      case AiAgentFrameType.queryExec:
         await _respond(
           frame,
           'query_id',
           () => _watchdog.hold(() => _answerQuery(frame, stopped: _cancelled)),
         );
-      case 'command.exec_batch':
+      case AiAgentFrameType.commandExecBatch:
         await _respond(
           frame,
           'batch_id',
           () => _watchdog.hold(() => _answerBatch(frame, expired: expired)),
         );
-      case 'ping':
+      case AiAgentFrameType.ping:
         _write({
           'type': 'pong',
-          'v': 1,
+          'v': aiAgentWireVersion,
           if (frame['t'] is int) 't': frame['t'],
         });
-      case 'error':
+      case AiAgentFrameType.error:
         final error = frame['error'];
         final message = error is Map ? error['message']?.toString() : null;
         final code = error is Map ? error['code']?.toString() : null;
@@ -592,6 +695,8 @@ class AiAgentSession {
             code: code ?? 'job_failed',
           ),
         );
+      default:
+        return;
     }
     if (hasActiveTurn && _runId == runId && cursor is String) {
       _cursor = cursor;
@@ -697,7 +802,7 @@ class AiAgentSession {
   }) async {
     final response = <String, dynamic>{
       'type': 'query.result',
-      'v': 1,
+      'v': aiAgentWireVersion,
       'query_id': frame['query_id'],
     };
     try {
@@ -738,7 +843,10 @@ class AiAgentSession {
       'run_id': runId,
       'cursor': _cursor,
       'cancelled': _cancelled,
+      if (request != null) 'request_id': request['message_id'],
       if (runId == null) 'request': request,
+      if (_pendingSteering.isNotEmpty)
+        'pending_steering': Map.of(_pendingSteering),
     };
     final write = _journalWrites.then(
       (_) => localJournal.saveTurn(scope, value),
@@ -749,25 +857,58 @@ class AiAgentSession {
     await (requireDurable ? write : _journalWrites);
   }
 
-  Future<void> _finishTurn(Object result) async {
+  Future<void> _finishTurn(Object result, {String? messageId}) async {
     final turn = _turn;
     if (turn == null || _finishing) return;
+    final requestId = _request?['message_id'] as String?;
+    final deliveryId = _runId ?? requestId ?? const Uuid().v4();
+    final error = result is AiAgentException ? result : null;
+    await _deliverCompletion(
+      turn,
+      AiAgentCompletion(
+        deliveryId: deliveryId,
+        messageId: error == null
+            ? messageId ?? requestId ?? deliveryId
+            : 'ai-agent-error-$deliveryId',
+        text: error?.message ?? result.toString(),
+        createdAt: DateTime.now().toUtc(),
+        errorCode: error?.code,
+      ),
+    );
+  }
+
+  Future<void> _deliverCompletion(
+    Completer<String> turn,
+    AiAgentCompletion completion, {
+    bool alreadySaved = false,
+  }) async {
     _finishing = true;
     _watchdog.stop();
     final scope = _scope;
     try {
       await _journalWrites;
-      if (scope != null) await journal?.clearTurn(scope);
+      if (scope != null && journal != null) {
+        if (!alreadySaved) {
+          await journal!.saveCompletion(
+            scope,
+            completion.deliveryId,
+            completion.toJson(),
+          );
+        }
+        await journal!.clearTurn(scope, completion.deliveryId);
+      }
     } catch (_) {
-      // A cleanup failure cannot change the terminal outcome.
+      // The original run remains recoverable unless the completion was saved.
     }
     _finishing = false;
     if (_turn == turn) _turn = null;
     if (turn.isCompleted) return;
-    if (result is String) {
-      turn.complete(result);
+    _lastCompletion = completion;
+    final errorCode = completion.errorCode;
+    if (errorCode == null) {
+      turn.complete(completion.text);
     } else {
-      turn.completeError(result);
+      turn.completeError(AiAgentException(completion.text, code: errorCode));
     }
   }
 

@@ -10,7 +10,7 @@ import inspect
 import json
 from collections.abc import Awaitable, Callable, Sequence
 
-from langchain_core.messages import BaseMessage, HumanMessage, trim_messages
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, trim_messages
 
 SummaryFn = Callable[[Sequence[BaseMessage]], str]
 RollingSummaryFn = Callable[[str, list[BaseMessage]], str | Awaitable[str]]
@@ -43,7 +43,7 @@ def extractive_summary(messages: Sequence[BaseMessage]) -> str:
     lines: list[str] = []
     for message in messages:
         text = message_text(message).strip().replace("\n", " ")
-        if not text and getattr(message, "tool_calls", None):
+        if not text and isinstance(message, AIMessage) and message.tool_calls:
             text = "called " + ", ".join(str(call.get("name")) for call in message.tool_calls)
         if text:
             lines.append(f"{message.type}: {text[:180]}")

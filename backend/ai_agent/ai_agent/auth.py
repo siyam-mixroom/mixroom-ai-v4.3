@@ -23,7 +23,7 @@ import os
 import time
 import uuid
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 
 
 class AuthError(Exception):
@@ -55,13 +55,22 @@ class StaticSessionStore:
         return bool(user_id and session_id)
 
 
+class _AuthTable(Protocol):
+    def get_item(self, *, Key: dict[str, str]) -> dict[str, Any]: ...
+    def delete_item(self, *, Key: dict[str, str]) -> dict[str, Any]: ...
+
+
+class _DynamoResource(Protocol):
+    def Table(self, name: str) -> _AuthTable: ...
+
+
 class DynamoSessionStore:
     """AWS: mirrors llm_proxy's lookup of the auth sessions + accounts tables."""
 
     def __init__(self, sessions_table: str, accounts_table: str, region: str):
         import boto3  # lazy: not needed locally
 
-        ddb = boto3.resource("dynamodb", region_name=region)
+        ddb = cast(_DynamoResource, boto3.resource("dynamodb", region_name=region))
         self._sessions = ddb.Table(sessions_table)
         self._accounts = ddb.Table(accounts_table)
 

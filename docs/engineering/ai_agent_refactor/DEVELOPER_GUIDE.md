@@ -1,6 +1,6 @@
 # Adding DAW tools and music services
 
-For a new DAW command, define its arguments, risk, execution class and outputs in `backend/ai_agent/contracts/new_commands.json`. For an existing V3 command, update the owning V3 schema only through its versioning rules. Run `make catalog` and `make contracts`. Add the deterministic Flutter handler through the current preparation and transaction facade. Advertise the command only on clients that can execute and verify it. Exercise its state digest, readback, undo, access and confirmation behavior in the fake DAW and Flutter tests.
+Define a V4 DAW command's arguments, risk, execution class and outputs in `backend/ai_agent/contracts/command_catalog.json`. Frozen V3 schemas follow their own versioning rules. Add the deterministic Flutter handler through the preparation and transaction facade, and set `client_adapter` only once it can execute and verify the command. Run `make catalog` and `make contracts`. Exercise state digest, readback, undo, access and confirmation behavior in the fake DAW and Flutter tests.
 
 For a query, define its validated parameters in `contracts/queries.json`, add a read-only editor handler and advertise it in the manifest. Describe how its source and truncation are represented. Use the existing native rendering interface for measured audio.
 

@@ -204,7 +204,7 @@ def _anthropic_cache(messages: list[Any]) -> list[Any]:
             out[0] = SystemMessage(content=[{"type": "text", "text": content, "cache_control": {"type": "ephemeral"}}])
         elif isinstance(content, list) and content and isinstance(content[-1], dict) and "cache_control" not in content[-1]:
             blocks = list(content)
-            blocks[-1] = {**blocks[-1], "cache_control": {"type": "ephemeral"}}
+            blocks[-1] = {**content[-1], "cache_control": {"type": "ephemeral"}}
             out[0] = SystemMessage(content=blocks)
     return out
 

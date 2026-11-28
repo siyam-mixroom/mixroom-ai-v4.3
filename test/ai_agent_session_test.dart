@@ -121,6 +121,7 @@ void main() {
 
     final first = newSession();
     final restarted = newSession();
+    final reopened = newSession();
     try {
       await first.journal!.installationId();
       final closing = expectLater(
@@ -148,8 +149,19 @@ void main() {
       expect(requests.last, requests.first);
       expect(edits, 0);
       expect(await restarted.hasSavedRun('chat'), isFalse);
+      // Simulate exiting after the terminal frame arrived before the chat saved it.
+      await restarted.close();
+      final completion = (await reopened.pendingCompletions('chat')).single;
+      expect(completion.text, 'Recovered.');
+      expect(completion.deliveryId, 'run');
+      expect(await reopened.pendingCompletions('another-chat'), isEmpty);
+      // The next project save acknowledges the message, with no network retry.
+      await reopened.acknowledgeCompletion('chat', completion);
+      expect(await reopened.pendingCompletions('chat'), isEmpty);
+      expect(requests, hasLength(2));
     } finally {
       await restarted.close();
+      await reopened.close();
       await Future.wait(sockets.map((socket) => socket.close()));
       await server.close(force: true);
       await directory.delete(recursive: true);
@@ -174,6 +186,9 @@ void main() {
         var refreshes = 0;
         final firstClosed = Completer<void>();
         final receiptDelivered = Completer<void>();
+        final editStarted = Completer<void>();
+        final steeringReceived = Completer<void>();
+        final steeringFrames = <Map<String, dynamic>>[];
         final batch = <String, dynamic>{
           'type': 'command.exec_batch',
           'v': 1,
@@ -208,6 +223,7 @@ void main() {
                     jsonEncode({
                       'type': 'session.ready',
                       'replay': true,
+                      'steering': !reauth,
                       if (connection == 2) 'resumed_run': {'run_id': 'run'},
                     }),
                   );
@@ -230,6 +246,21 @@ void main() {
                     }),
                   );
                   socket.add(jsonEncode(batch));
+                case 'user.steer':
+                  steeringFrames.add(frame);
+                  if (connection == 1) {
+                    steeringReceived.complete();
+                  } else {
+                    socket.add(
+                      jsonEncode({
+                        'type': 'steering.ack',
+                        'run_id': 'run',
+                        'project_id': 'project',
+                        'steering_id': frame['steering_id'],
+                        'accepted': true,
+                      }),
+                    );
+                  }
                 case 'command.result':
                   expect(frame['run_id'], 'run');
                   expect(frame['project_id'], 'project');
@@ -285,6 +316,10 @@ void main() {
             edits++;
             expect(frame['run_id'], 'run');
             expect(frame['project_id'], 'project');
+            if (!reauth) {
+              editStarted.complete();
+              await steeringReceived.future;
+            }
             return aiAgentCommandResult(
               batchId: 'batch',
               ok: true,
@@ -297,6 +332,10 @@ void main() {
           // The second gateway replays the pending operation without a cursor when
           // the first socket already advanced the client's event cursor.
           final turn = session.send('edit', conversationId: 'conversation');
+          if (!reauth) {
+            await editStarted.future.timeout(const Duration(seconds: 4));
+            expect(await session.steer('Use 117 BPM instead.'), isTrue);
+          }
           await firstClosed.future.timeout(const Duration(seconds: 4));
           await receiptDelivered.future.timeout(const Duration(seconds: 5));
           expect(await turn, 'Edit verified.');
@@ -304,7 +343,12 @@ void main() {
           expect(connections, 2);
           expect(refreshes, reauth ? 1 : 0);
           expect(edits, 1);
+          if (!reauth) {
+            expect(steeringFrames, hasLength(2));
+            expect(steeringFrames.first, steeringFrames.last);
+          }
         } finally {
+          if (!steeringReceived.isCompleted) steeringReceived.complete();
           await session.close();
           await server.close(force: true);
           await directory.delete(recursive: true);

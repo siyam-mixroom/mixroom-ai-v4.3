@@ -72,6 +72,8 @@ FRAME_SAMPLES.extend([
      "state_digest": "revision", "receipts": [{"command_id": "c1", "ok": True}]},
     {"type": "user.choice", "v": 1, "run_id": "r", "project_id": "p", "question_id": "q",
      "answer": {"kind": "approval", "approved": True}},
+    {"type": "user.steer", "v": 1, "run_id": "r", "project_id": "p", "steering_id": "s", "text": "Adjust the chorus."},
+    {"type": "steering.ack", "v": 1, "run_id": "r", "project_id": "p", "steering_id": "s", "accepted": True},
 ])
 
 

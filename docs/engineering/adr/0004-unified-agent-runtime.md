@@ -3,6 +3,7 @@
 - Status — implemented locally, rollout pending
 - Date — 2026-11-28
 - Owner — AI Engineering
+
 Supersedes the per-mode orchestration and delivery design in [ADR 0003](0003-ai-v4-agent-architecture.md).
 
 ## Decision
@@ -11,7 +12,9 @@ One LangGraph agent owns the conversation, tool selection, planning, user questi
 
 Project facts come from Flutter and JUCE. The backend starts with a compact context and retrieves detailed evidence through manifest-filtered queries. LangGraph checkpoints hold the working plan and approval interruptions. The server limits rounds, actions and measured usage and stops repeated failures. Flutter independently checks access, command contracts, expected revision and verified transaction results.
 
-Critical WebSocket operations use persistent Redis request and receipt records and ordered delivery. Postgres holds request identity, checkpoint data, terminal responses and quota accounting. The editor uses a local write-ahead journal to avoid duplicate mutations. An interrupted transaction with unknown outcome requires reconciliation against the project.
+Critical WebSocket operations use Redis for ordered delivery. Postgres stores issued edits, first verified receipts, exact approvals, task plan revisions and bounded steering alongside request identity, checkpoints, terminal responses and quota. The editor journals edits before execution and retains final replies until a saved project transcript contains the same ID and text. A replacement worker can continue from a checkpoint whose run, receipts and DAW digest agree. Other interruptions require reconciliation against the project.
+
+The canonical V4 catalog and query and WebSocket schemas generate Flutter wire identifiers and capabilities. Released V3 assets retain their own versioning. Flutter's V4 adapter bridges to the shared prepared-action executor.
 
 ## Consequences
 

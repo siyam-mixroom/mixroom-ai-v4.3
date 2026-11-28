@@ -17,6 +17,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from redis.asyncio import Redis
+from redis.exceptions import ResponseError
 from redis.typing import KeyT, StreamIdT
 from sqlalchemy import select
 
@@ -27,7 +28,8 @@ from ..contracts import get_contracts
 from ..observability.logging import configure_logging, get_logger
 from ..quota.service import QuotaService
 from ..storage import db as database
-from ..storage.models import Run
+from ..storage import delivery
+from ..storage.models import Run, RunOperation
 from .runner import LEASE_SECONDS, LeaseBusy, execute_job
 
 log = get_logger("worker")
@@ -84,11 +86,22 @@ class Worker:
             batches = await self.redis.xreadgroup(GROUP, self.consumer, ordered, count=min(capacity, 4), block=1000)
         except Exception as e:  # pragma: no cover
             log.warning("worker.xread_error", error=str(e))
+            if isinstance(e, ResponseError) and "NOGROUP" in str(e):
+                await self._restore_groups()
             await asyncio.sleep(1)
             return
         for stream, messages in batches if isinstance(batches, list) else []:
             for msg_id, fields in messages:
                 self._spawn(stream, msg_id, fields)
+
+    async def _restore_groups(self) -> None:
+        try:
+            for stream in self.streams:
+                await relay.ensure_group(self.redis, stream, GROUP)
+            await self._recover_queued()
+            await self._recover_approvals()
+        except Exception:
+            log.exception("worker.stream_recovery_failed")
 
     async def _reclaim_stale(self) -> None:
         """Reclaim idle jobs. The run lease still protects a live handler."""
@@ -107,6 +120,7 @@ class Worker:
                 self._spawn(stream, msg_id, fields)
         try:
             await self._recover_queued()
+            await self._recover_approvals()
             await self._recover_interrupted()
         except Exception:
             log.exception("worker.queued_recovery_failed")
@@ -132,6 +146,17 @@ class Worker:
         for run in runs:
             if run.session_id and run.request_payload and run.mode in self.settings.job_streams:
                 await relay.enqueue_turn(self.redis, self.settings.job_streams[run.mode], run.run_id, run.session_id, run.request_payload)
+
+    async def _recover_approvals(self) -> None:
+        async with database.session() as db:
+            waiting = (await db.execute(select(Run, RunOperation).join(
+                RunOperation, (RunOperation.run_id == Run.run_id) & (RunOperation.operation_id == Run.pending_question_id),
+            ).where(Run.status == "waiting_user", RunOperation.receipt.is_not(None))
+                .order_by(RunOperation.expires_at).limit(100))).all()
+        for run, operation in waiting:
+            if run.session_id and run.mode in self.settings.job_streams and operation.receipt is not None and delivery.remaining(operation) > 0:
+                await relay.enqueue_approval(self.redis, self.settings.job_streams[run.mode], run.run_id,
+                                             run.session_id, operation.operation_id, operation.receipt["answer"])
 
     async def _recover_interrupted(self) -> None:
         """Resolve runs whose queue delivery disappeared along with Redis state."""

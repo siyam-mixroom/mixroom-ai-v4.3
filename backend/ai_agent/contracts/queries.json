@@ -4,6 +4,7 @@
   "queries": [
     {
       "name": "project.snapshot",
+      "flutter_backend": true,
       "description": "Re-read the whole project: tempo, key, meter, playhead, selection, rows (id, name, kind, instrument, gain, pan, mute, solo, effects, automation targets), clips (id, row, start and length in beats, kind, MIDI note count) and groups. The snapshot in the conversation already holds this; call it only when you need a fresh copy. For one clip's notes use query_clip_notes.",
       "params": {
         "type": "object",
@@ -16,6 +17,7 @@
     },
     {
       "name": "clip.notes",
+      "flutter_backend": true,
       "description": "Every note of one MIDI clip, plus the clip's length_beats. Notes come as rows of [pitch, start_beat from the clip start, length_beats, velocity 0..1]. Read this before rewriting, transposing or judging a MIDI part: it shows the melody, rhythm, register and dynamics. If the result says truncated, you have not seen every note.",
       "params": { "type": "object", "properties": { "clip_id": { "type": "string", "minLength": 1 } }, "required": ["clip_id"], "additionalProperties": false },
       "returns": "{ clip_id, length_beats, notes: [MidiNote] }",
@@ -23,6 +25,8 @@
     },
     {
       "name": "analysis.clip",
+      "flutter_backend": true,
+      "flutter_measured": true,
       "description": "How one clip sounds. The app renders that clip alone through its row's instrument and effects and measures it: loudness (integrated and short-term LUFS, LRA), true peak, clipping ratio, brightness (spectral centroid, rolloff, slope, flatness, bandwidth), activity and silence ratio, onset rate and transient density, and noise floor. Works for audio and MIDI clips. Measured from 16 kHz mono, so treat loudness as approximate rather than EBU R128. Check the result's source: render means measured, estimate means guessed.",
       "when_estimated": "On this app version the result is an estimate built from the row's role and fader, not a measurement; say so if you use it.",
       "params": { "type": "object", "properties": { "clip_id": { "type": "string", "minLength": 1 } }, "required": ["clip_id"], "additionalProperties": false },
@@ -31,6 +35,8 @@
     },
     {
       "name": "analysis.rows",
+      "flutter_backend": true,
+      "flutter_measured": true,
       "description": "How rows sound side by side, for mixing decisions: per row name, role, fader, and loudness and brightness measured by rendering that row alone, plus which rows overlap in time. Pass row_ids (up to 8) to measure those rows; without it the first 8 rows that have clips are measured. Each render takes a few seconds. Check each row's source: render means measured, estimate means guessed.",
       "when_estimated": "On this app version loudness is an estimate from each row's role and fader, not a measurement; say so if you use it.",
       "params": {"type": "object", "properties": {"row_ids": {"type": "array", "items": {"type": "integer", "minimum": 0}, "maxItems": 8, "description": "Rows to measure, up to 8. Leave out for all rows."}}, "required": [], "additionalProperties": false},
@@ -39,6 +45,8 @@
     },
     {
       "name": "analysis.master",
+      "flutter_backend": true,
+      "flutter_measured": true,
       "description": "How the whole mix sounds: renders the master offline (8 bars, or the beat range you give) and measures it with the same fields as query_analysis_clip. Takes a few seconds. Use it to judge overall loudness, peaks and brightness before and after mix or master changes. Check source: export means measured, estimate means the render failed and the numbers are guessed.",
       "when_estimated": "If the render fails, the app reports a row-fader estimate without a preview. Use source: export for mastering decisions and verified review.",
       "params": {
@@ -55,6 +63,7 @@
     },
     {
       "name": "analysis.key_tempo",
+      "flutter_backend": true,
       "description": "The project's key and tempo with source and confidence: project means the user set it, estimate means the app inferred the key from the material, unset means no key is known; don't treat an unset key as known. This reads project settings; it does not listen to a clip.",
       "params": { "type": "object", "properties": { "clip_id": { "anyOf": [ { "type": "string", "minLength": 1 }, { "type": "null" } ] } }, "required": ["clip_id"], "additionalProperties": false },
       "returns": "{ key: { tonic, mode, confidence }, tempo: { bpm, confidence } }",
@@ -62,6 +71,7 @@
     },
     {
       "name": "analysis.roles",
+      "flutter_backend": true,
       "description": "The musical role of each row (vocals, drums, bass, guitar, synth, other) as the mixing engine sees it, with its source: override means the user set it, analysis means the app's audio classifier labeled it, name means it was guessed from the row name or instrument. Change it with row_set_role_override.",
       "params": { "type": "object", "properties": {}, "required": [], "additionalProperties": false },
       "returns": "{ rows: [ { row_id, role, probabilities } ] }",
@@ -69,6 +79,7 @@
     },
     {
       "name": "analysis.overlap",
+      "flutter_backend": true,
       "description": "Which rows play at the same time: a matrix where 1 means two rows have clips overlapping in time. Rows that overlap and share a frequency range are where masking and muddiness come from.",
       "params": { "type": "object", "properties": {}, "required": [], "additionalProperties": false },
       "returns": "{ rows: [ { row_id, overlap: [0|1] } ], overlap_matrix }",
@@ -76,6 +87,7 @@
     },
     {
       "name": "instruments.catalog",
+      "flutter_backend": true,
       "description": "Every instrument on this device with its id, name and playable MIDI pitch range. Notes outside an instrument's range don't sound. The system message already lists them with ranges; call this only if you need it again.",
       "params": { "type": "object", "properties": {}, "required": [], "additionalProperties": false },
       "returns": "[Instrument]",
@@ -83,6 +95,7 @@
     },
     {
       "name": "library.search",
+      "flutter_backend": true,
       "description": "Search the sample library (bundled packs, project audio, user samples) by role, BPM range, tags or a text query. Returns asset_id and name for each match, with role and bpm when the library knows them. Use the asset_id with sample_place or sample_replace.",
       "params": {
         "type": "object",
@@ -102,6 +115,7 @@
     },
     {
       "name": "effects.catalog",
+      "flutter_backend": true,
       "description": "Built-in effects on this device with their parameter ids and ranges, so effect_ensure_configured can set exact values. Values are sent normalized 0..1 of each range.",
       "params": { "type": "object", "properties": {}, "required": [], "additionalProperties": false },
       "returns": "{ effects: [Effect], hosted_plugins: [HostedPlugin] }",

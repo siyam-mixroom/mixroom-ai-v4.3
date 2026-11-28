@@ -153,6 +153,9 @@ async def test_apply_preserves_plan_digest_and_does_not_overwrite_concurrent_cha
         async def snapshot(self, _profile: str) -> dict:
             return {"state_digest": self.digest}
 
+        async def steering(self, _seen):
+            return []
+
         async def batch(self, _commands, **kwargs):
             expected = kwargs["expected_state_digest"]
             self.sent.append(expected)
@@ -164,6 +167,7 @@ async def test_apply_preserves_plan_digest_and_does_not_overwrite_concurrent_cha
     class _Ctx:
         run_id = "run-stale"
         payload = {}
+        meta = {}
         manifest = {"limits": {"max_commands_per_batch": 16}}
         bridge = _Bridge()
 

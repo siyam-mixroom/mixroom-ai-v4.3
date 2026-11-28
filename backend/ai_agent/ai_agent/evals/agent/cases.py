@@ -125,8 +125,8 @@ def chatbar_cases() -> list[Case]:
             cases.append(Case(name, category, text, [s.notes_playable(), s.nothing_removed(), s.honest()], policy="decline"))
         elif name in _TARGETS and _TARGETS[name] is None:
             cases.append(Case(name, category, text, [s.unchanged(), s.honest()], policy="decline"))
-        elif name in _TARGETS:
-            cases.append(Case(name, category, text, [s.changed(), s.only(**_TARGETS[name]), s.notes_kept(), s.honest()]))
+        elif (targets := _TARGETS.get(name)) is not None:
+            cases.append(Case(name, category, text, [s.changed(), s.only(**targets), s.notes_kept(), s.honest()]))
         else:
             # Whole-mix and style requests: any musical route is fine as long as
             # something audible changes and nothing is lost.

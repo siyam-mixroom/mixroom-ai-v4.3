@@ -63,7 +63,7 @@ def visible_stream_text(chunk: Any) -> str:
     return _content_text(getattr(chunk, "content", None))
 
 
-async def stream_model(ctx: Any, runnable: Any, prompt: list[Any]) -> Any:
+async def stream_model(ctx: Any, runnable: Any, prompt: list[Any], *, metadata: dict[str, Any] | None = None) -> Any:
     """Stream text tokens. Tool JSON stays out of the bubble; the graph still sees the tool call."""
     from langchain_core.messages import AIMessage
 
@@ -74,7 +74,8 @@ async def stream_model(ctx: Any, runnable: Any, prompt: list[Any]) -> Any:
     tool_started = False
     started = time.monotonic()
     latency = ctx.meta.setdefault("latency_ms", {})
-    async for chunk in runnable.astream(prompt):
+    stream = runnable.astream(prompt, config={"metadata": metadata}) if metadata else runnable.astream(prompt)
+    async for chunk in stream:
         latency.setdefault("model_first_chunk", round((time.monotonic() - started) * 1000))
         assembled = chunk if assembled is None else assembled + chunk
         name = stream_tool_name(chunk)

@@ -4,9 +4,7 @@ Single source of truth shared by `backend/ai_agent` (Python) and `lib/ai_agent` 
 
 | File | What | Owner |
 |---|---|---|
-| `command_catalog.json` | The 61 commands the agent may issue: 55 V3 types (strict argument schemas extracted from `backend/llm_proxy/src/common/v3_contract_assets/`) + 6 new ones. Each has `destructive`, `mutating`, `execution` (`transactional` / `staged_job` / `immediate`) and an optional `output` port. **Generated** by `tools/extract_v3_catalog.py`; edit `new_commands.json` or `command_descriptions.json` and re-run. | backend |
-| `new_commands.json` | Hand-written definitions of the V4-only commands. | backend |
-| `command_descriptions.json` | One-line tool descriptions for the V3 commands (V3 kept this in its system prompt). | backend + DAW |
+| `command_catalog.json` | Canonical descriptions, strict argument schemas, and permission and execution metadata for 61 commands. `client_adapter` records the Flutter handler family where implemented. The `source` field records provenance. | backend |
 | `queries.json` | Read-only queries the client answers (`project.snapshot`, `analysis.*`, `library.search`, …) with strict param schemas and the client code that backs each. | DAW |
 | `capability_manifest.schema.json` | What the client sends in `hello`: implemented command/query names, instruments (with `playable_pitch_ranges`), effects, hosted plugins (desktop), limits, access. | DAW |
 | `ws_frames.schema.json` | Every frame on `/v1/ai/ws`, both directions, discriminated by `type`. Includes the atomic `command.exec_batch` / `command.result` pair, `ask.user` / `user.choice`, `run.status`, resume and staged-job progress. | backend |
@@ -17,4 +15,4 @@ Conventions: targets are stable ids (`row_id` int, `clip_id` string, `effect_ins
 
 The [delivery extension](../../../docs/engineering/ai_agent_refactor/PROTOCOL_SPECIFICATION.md) documents replay negotiation and session binding.
 
-Validate everything with `python tools/check_contracts.py` (stdlib + `jsonschema`).
+Run `make contracts` to validate schemas, examples, and generated Flutter identifiers. Run `make catalog` after changing a V4 command, query, or wire identifier. The frozen V3 assets continue to serve released V3 clients. Flutter's V4 command adapter still uses the prepared-action executor and advertises only supported commands.

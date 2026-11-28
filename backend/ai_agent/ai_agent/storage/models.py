@@ -99,6 +99,9 @@ class Run(TimestampMixin, Base):
     auth_session_id: Mapped[str | None] = mapped_column(String(128))
     device_id: Mapped[str | None] = mapped_column(String(128))
     terminal_frame: Mapped[dict | None] = mapped_column(JSON)
+    task_plan: Mapped[dict | None] = mapped_column(JSON)
+    steering: Mapped[dict | None] = mapped_column(JSON)
+    pending_question_id: Mapped[str | None] = mapped_column(String(128))
     summary: Mapped[str | None] = mapped_column(Text)
     error: Mapped[dict | None] = mapped_column(JSON)
     input_tokens: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
@@ -111,6 +114,17 @@ class Run(TimestampMixin, Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     __table_args__ = (Index("ix_runs_message", "user_id", "project_id", "message_id", unique=True),)
+
+
+class RunOperation(Base):
+    __tablename__ = "run_operations"
+    run_id: Mapped[str] = mapped_column(ForeignKey("runs.run_id", ondelete="CASCADE"), primary_key=True)
+    operation_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    frame: Mapped[dict] = mapped_column(JSON, nullable=False)
+    lease: Mapped[str | None] = mapped_column(String(64))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    receipt: Mapped[dict | None] = mapped_column(JSON)
 
 
 class RunStep(Base):

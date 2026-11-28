@@ -74,6 +74,12 @@
     },
     {
       "$ref": "#/$defs/error"
+    },
+    {
+      "$ref": "#/$defs/user_steer"
+    },
+    {
+      "$ref": "#/$defs/steering_ack"
     }
   ],
   "$defs": {
@@ -212,6 +218,9 @@
           ]
         },
         "replay": {
+          "type": "boolean"
+        },
+        "steering": {
           "type": "boolean"
         }
       },
@@ -1227,6 +1236,92 @@
       ],
       "additionalProperties": false,
       "type": "object"
+    },
+    "user_steer": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "user.steer"
+        },
+        "v": {
+          "const": 1
+        },
+        "run_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 36
+        },
+        "project_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "steering_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        }
+      },
+      "required": [
+        "type",
+        "v",
+        "run_id",
+        "project_id",
+        "steering_id",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "steering_ack": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "steering.ack"
+        },
+        "v": {
+          "const": 1
+        },
+        "run_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 36
+        },
+        "project_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "steering_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "accepted": {
+          "type": "boolean"
+        },
+        "reason": {
+          "enum": [
+            "unavailable",
+            "conflict",
+            "inactive",
+            "limit"
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "v",
+        "run_id",
+        "project_id",
+        "steering_id",
+        "accepted"
+      ],
+      "additionalProperties": false
     }
   }
 }

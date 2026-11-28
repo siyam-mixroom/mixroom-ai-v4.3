@@ -19,7 +19,7 @@ from ai_agent.bridge import relay
 from ai_agent.bridge.daw_bridge import BridgeError, DawBridge
 from ai_agent.contracts import get_contracts
 from ai_agent.quota.service import QuotaService
-from ai_agent.storage import db
+from ai_agent.storage import db, delivery
 from ai_agent.storage.models import Base, Run, UsageEvent
 from ai_agent.workers.runner import execute_job
 from ai_agent.workers.worker import Worker
@@ -188,6 +188,64 @@ async def test_choice_queues_once_and_only_for_known_question(runtime):
     await gateway._on_frame(json.dumps(choice))
     assert await runtime.redis.xlen("jobs:agent") == 2
     assert (await relay.operation_result(runtime.redis, run_id, "approval"))["answer"] == choice["answer"]
+
+
+async def test_postgres_approval_replays_and_recovers_its_lost_job(runtime):
+    gateway, socket = await connect(runtime)
+    await gateway._on_frame(json.dumps(message()))
+    run_id = socket.frames[-1]["run_id"]
+    async with db.session() as session:
+        run = await session.get(Run, run_id)
+        run.status = "running"
+    approval = {"type": "ask.user", "v": 1, "run_id": run_id, "question_id": "current", "kind": "confirm_destructive",
+                "prompt": "Delete row?", "options": [{"option_id": "confirm", "label": "Delete"}], "allow_free_text": False}
+    assert await delivery.issue(run_id, approval, 60, "first-worker")
+    async with db.session() as session:
+        run = await session.get(Run, run_id)
+        run.status = "waiting_user"
+    # No Redis question, event, or worker lease survives. The current question
+    # is rebuilt from its durable request and may still receive one decision.
+    resumed, replay_socket = await connect(runtime, resume=run_id)
+    await resumed._flush_events()
+    assert any(frame.get("question_id") == "current" for frame in replay_socket.frames)
+    choice = {"type": "user.choice", "v": 1, "run_id": run_id, "project_id": "project-a", "question_id": "current",
+              "answer": {"kind": "option", "option_id": "confirm"}}
+    await gateway._on_frame(json.dumps(choice))
+    assert await delivery.receipt(run_id, "current") is None
+    await resumed._on_frame(json.dumps(choice))
+    await resumed._on_frame(json.dumps({**choice, "answer": {"kind": "cancel"}}))
+    assert await delivery.receipt(run_id, "current") == choice
+    assert await runtime.redis.xlen("jobs:agent") == 2
+
+    await runtime.redis.delete("jobs:agent", relay.event_key(run_id), relay.outbox_key(run_id))
+    worker = Worker()
+    await worker.redis.aclose()
+    worker.redis = runtime.redis
+    await worker._recover_approvals()
+    await worker._recover_approvals()
+    queued, = await runtime.redis.xrange("jobs:agent")
+    job = relay.decode_job(queued[1])
+    assert job["kind"] == "resume" and job["payload"] == {"question_id": "current", "answer": choice["answer"]}
+
+
+async def test_durable_receipt_checks_command_identity_and_keeps_first_result(runtime):
+    gateway, socket = await connect(runtime)
+    await gateway._on_frame(json.dumps(message()))
+    run_id = socket.frames[-1]["run_id"]
+    async with db.session() as session:
+        run = await session.get(Run, run_id)
+        run.status = "running"
+    operation = {"type": "command.exec_batch", "run_id": run_id, "batch_id": "edit", "commands": [{"command_id": "tempo"}]}
+    assert await delivery.issue(run_id, operation, 60, "first-worker")
+    assert not await delivery.issue(run_id, {**operation, "commands": []}, 60, "second-worker")
+    reply = {"type": "command.result", "v": 1, "run_id": run_id, "project_id": "project-a", "batch_id": "edit", "ok": True,
+             "state_digest": "verified", "receipts": [{"command_id": "tempo", "ok": True}]}
+    await gateway._on_frame(json.dumps({**reply, "receipts": [{"command_id": "other", "ok": True}]}))
+    assert await delivery.receipt(run_id, "edit") is None
+    # Redis never received this operation. The verified result still reaches Postgres.
+    await gateway._on_frame(json.dumps(reply))
+    await gateway._on_frame(json.dumps({**reply, "state_digest": "conflict"}))
+    assert await delivery.receipt(run_id, "edit") == reply
 
 
 async def test_lost_worker_fails_closed_and_terminal_reply_can_be_resumed(runtime):

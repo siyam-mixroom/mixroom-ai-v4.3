@@ -2,40 +2,13 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
-import 'package:mixroom/ai/v3/ai_v3_contract.dart';
 import 'package:uuid/uuid.dart';
 
-/// Commands the open editor can already prepare and apply.
-List<String> get aiAgentCommands {
-  final names = aiV3CommandTypes.toList(growable: false)..sort();
-  return names;
-}
+import 'ai_agent_command_adapter.dart';
+import 'ai_agent_contract.g.dart';
 
-/// Agent batches are built and checked by the server, so they may carry a
-/// whole song's parts. Model-written V3 plans keep the smaller cap.
-const int aiAgentMaxBatchBytes = 512000;
-
-const List<String> aiAgentQueries = <String>[
-  'analysis.clip',
-  'analysis.key_tempo',
-  'analysis.master',
-  'analysis.overlap',
-  'analysis.roles',
-  'analysis.rows',
-  'clip.notes',
-  'effects.catalog',
-  'instruments.catalog',
-  'library.search',
-  'project.snapshot',
-];
-
-/// Analysis queries this app answers by rendering and measuring audio. Their
-/// results still carry `source: "estimate"` when a render fails.
-const List<String> aiAgentMeasuredQueries = <String>[
-  'analysis.clip',
-  'analysis.master',
-  'analysis.rows',
-];
+export 'ai_agent_command_adapter.dart';
+export 'ai_agent_contract.g.dart' show aiAgentMeasuredQueries, aiAgentQueries;
 
 /// The chat id on the wire. The saved session id can be longer than the
 /// server's 36-character column, so it is hashed into a UUID.
@@ -150,61 +123,6 @@ Map<String, dynamic> aiAgentEffect(Map<String, dynamic> raw) {
       'name': raw['name'].toString().trim(),
     'parameters': parameters,
   };
-}
-
-String? unsupportedAgentCommand(List<Map<String, dynamic>> commands) {
-  for (final command in commands) {
-    final name = command['name']?.toString() ?? '';
-    if (!aiV3CommandTypes.contains(name)) return name;
-  }
-  return null;
-}
-
-/// The editor's command contract requires a velocity on every note.
-Map<String, dynamic> aiAgentAdaptCommand(Map<String, dynamic> command) {
-  final args = Map<String, dynamic>.from(
-    command['args'] as Map? ?? const <String, dynamic>{},
-  );
-  final notes = args['notes'];
-  if (notes is List) {
-    args['notes'] = notes
-        .whereType<Map>()
-        .map((raw) {
-          final note = Map<String, dynamic>.from(raw);
-          final pitch = _wholeInt(note['pitch']);
-          if (pitch != null) note['pitch'] = pitch;
-          note['velocity'] = note['velocity'] is num ? note['velocity'] : 0.8;
-          note.removeWhere(
-            (key, _) => !const <String>{
-              'pitch',
-              'start_beat',
-              'length_beats',
-              'velocity',
-            }.contains(key),
-          );
-          return note;
-        })
-        .toList(growable: false);
-  }
-  return <String, dynamic>{
-    'command_id': command['command_id']?.toString() ?? '',
-    'type': command['name']?.toString() ?? '',
-    'arguments': args,
-  };
-}
-
-AiV3Plan aiAgentPlan({
-  required List<Map<String, dynamic>> commands,
-  required String label,
-}) {
-  final message = label.trim().isEmpty ? 'Apply the changes.' : label.trim();
-  return AiV3Plan.fromJson(<String, dynamic>{
-    'schema_version': aiV3PlanVersion,
-    'outcome': 'plan',
-    'user_message': message,
-    'commands': commands.map(aiAgentAdaptCommand).toList(growable: false),
-    'question_options': const <String>[],
-  }, maxSerializedBytes: aiAgentMaxBatchBytes);
 }
 
 Map<String, dynamic> aiAgentSnapshot(Map<String, dynamic> context) {
@@ -680,12 +598,6 @@ List<Map<String, dynamic>> aiAgentReceipts({
           },
       },
   ];
-}
-
-int? _wholeInt(Object? value) {
-  if (value is int) return value;
-  if (value is double && value == value.roundToDouble()) return value.toInt();
-  return null;
 }
 
 /// The key the project records, or the editor's estimate of it. A project

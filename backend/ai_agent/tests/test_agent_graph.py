@@ -14,11 +14,11 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage  # noqa
 from langgraph.checkpoint.memory import MemorySaver  # noqa: E402
 
 from ai_agent.bridge import relay  # noqa: E402
-from ai_agent.bridge.daw_bridge import DawBridge  # noqa: E402
+from ai_agent.bridge.daw_bridge import BridgeError, DawBridge  # noqa: E402
 from ai_agent.contracts import get_contracts  # noqa: E402
 from ai_agent.docs.chunk import load_corpus  # noqa: E402
 from ai_agent.docs.search import MemoryDocStore  # noqa: E402
-from ai_agent.graphs.agent.graph import register_agent, repair_history, resume_agent, run_agent  # noqa: E402
+from ai_agent.graphs.agent.graph import recover_agent, register_agent, repair_history, resume_agent, run_agent  # noqa: E402
 from ai_agent.graphs.dispatch import JobContext, handler_for  # noqa: E402
 from ai_agent.quota.service import QuotaExceeded, QuotaService  # noqa: E402
 from fake_daw import FakeDaw  # noqa: E402
@@ -194,6 +194,41 @@ async def test_a_plain_answer_changes_nothing(world):
     assert outcome.text.startswith("Hi.")
     assert not any(frame.get("type") == "command.exec_batch" for frame in frames)
     assert {"transport_set_playing", "row_delete", "compose", "produce", "docs_search"} <= set(model.tool_names)
+
+
+@pytest.mark.parametrize("project_changed", [False, True])
+async def test_crash_continues_only_from_a_verified_agent_checkpoint(world, project_changed):
+    daw, frames, open_bridge, _ = world
+    bridge = await open_bridge("crashed-turn")
+    saver = MemorySaver()
+    after_edit = asyncio.Event()
+
+    class CrashingModel:
+        async def ainvoke(self, messages):
+            if tool_results(messages):
+                after_edit.set()
+                await asyncio.Future()
+            return tool_call("project_set_tempo", {"bpm": 112, "time_stretch_audio": False, "preserve_pitch": True}, "tempo")
+
+    task = asyncio.create_task(run_agent(make_ctx(bridge, daw, CrashingModel(), "crashed-turn", saver, text="tempo 112")))
+    try:
+        await asyncio.wait_for(after_edit.wait(), timeout=4)
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    recorded, = daw.applied_batches.values()
+    assert recorded["ok"] and len(daw.undo_stack) == 1
+    if project_changed:
+        daw.project.tempo_bpm = 100
+    ctx = make_ctx(bridge, daw, Scripted([AIMessage(content="Verified 112 BPM.")]), "crashed-turn", saver, text="tempo 112")
+    if project_changed:
+        with pytest.raises(BridgeError) as failed:
+            await recover_agent(ctx, [recorded])
+        assert failed.value.code == "unknown_outcome"
+    else:
+        assert (await recover_agent(ctx, [recorded])).text == "Verified 112 BPM."
+    assert len([frame for frame in frames if frame["type"] == "command.exec_batch"]) == 1
+    assert len(daw.undo_stack) == 1
 
 
 async def test_can_you_play_calls_the_transport_tool(world):

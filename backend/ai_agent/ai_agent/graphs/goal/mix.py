@@ -48,7 +48,9 @@ def profile_for(genre: str) -> str:
 def mix_commands(analysis: dict[str, Any], plan: dict[str, Any], pass_index: int) -> list[dict[str, Any]]:
     """One goal for the taste profile, then a balance pass if one row is far hotter."""
     mix = plan.get("mix") or {}
-    profile = mix.get("profile") if mix.get("profile") in _PROFILE else "mixroom_producer"
+    profile = mix.get("profile")
+    if not isinstance(profile, str) or profile not in _PROFILE:
+        profile = "mixroom_producer"
     tags = [str(tag) for tag in (plan.get("style_tags") or []) if str(tag).strip()][:8]
     if pass_index == 0:
         kind, direction, descriptor = _PROFILE[profile]

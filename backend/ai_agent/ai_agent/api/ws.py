@@ -22,12 +22,14 @@ from ..observability.logging import bind, get_logger, unbind
 from ..quota.entitlements import resolve_tier
 from ..quota.service import QuotaExceeded
 from ..storage import db as database
+from ..storage import delivery
 from ..storage.models import CapabilityManifest, Device, Run, Session, User
 from .deps import Runtime
 
 log = get_logger("ws")
 TERMINAL = {"cancelled", "done", "failed", "abandoned"}
 MAX_FRAME_BYTES = 1024 * 1024
+MAX_STEERING_MESSAGES = 12
 
 
 def _invalid_number(_value: str) -> None:
@@ -117,7 +119,7 @@ class WsSession:
         await self.send({
             "type": "session.ready", "v": 1, "session_id": self.session_id, "user_id": self.principal.user_id,
             "limits": quota.compact(), "token_expires_at": datetime.fromtimestamp(self.token_expires_at, tz=UTC).isoformat(),
-            "resumed_run": resumed, "replay": self.replay,
+            "resumed_run": resumed, "replay": self.replay, "steering": self.replay,
         })
         self._events_ready = True
         log.info("session.ready", platform=manifest["platform"], commands=len(manifest["commands"]), tier=tier)
@@ -152,9 +154,31 @@ class WsSession:
         if run.status == "abandoned" and not self._terminal:
             self._terminal = {"type": "run.status", "v": 1, "run_id": run_id, "mode": run.mode,
                               "state": run.status, "progress": 1.0, "message": "The approval expired."}
-        self._replay_pending = self.replay and cursor != "0-0" and run.status not in TERMINAL
+        self._replay_pending = self.replay and run.status not in TERMINAL
+        if run.status in ("running", "waiting_user"):
+            await self._restore_deliveries(run)
         return {"type": "run.status", "v": 1, "run_id": run_id, "mode": run.mode, "state": run.status,
-                "phase": run.current_node, "progress": 0.0, "message": "resumed", "request_id": run.message_id or run_id}
+                "phase": run.current_node, "progress": 0.0, "message": "resumed", "request_id": run.message_id or run_id,
+                **({"task_plan": run.task_plan} if run.task_plan else {})}
+
+    async def _restore_deliveries(self, run: Run) -> None:
+        for operation in await delivery.pending(run.run_id, run.pending_question_id):
+            remaining = delivery.remaining(operation)
+            if remaining <= 0:
+                continue
+            if operation.kind == "ask.user":
+                if operation.receipt is not None:
+                    if run.status == "waiting_user":
+                        await relay.enqueue_approval(self.rt.redis, self.rt_settings().job_streams["agent"], run.run_id,
+                                                     self.session_id, operation.operation_id, operation.receipt["answer"])
+                    continue
+                lease = None
+            else:
+                if operation.receipt is not None or run.status != "running" or operation.lease is None:
+                    continue
+                lease = operation.lease
+            await relay.publish_to_client(self.rt.redis, self.session_id, operation.frame, run_id=run.run_id,
+                                          track=True, delivery_seconds=remaining, lease=lease)
 
     async def _legacy_replay(self, run_id: str) -> None:
         if self._terminal:
@@ -278,6 +302,8 @@ class WsSession:
             await self.send({"type": "pong", "v": 1, "t": frame.get("t", 0)})
         elif t == "user.message":
             await self._on_user_message(frame)
+        elif t == "user.steer":
+            await self._on_steering(frame)
         elif t in ("command.result", "query.result", "job.status", "user.choice"):
             run_id = frame.get("run_id") or self.active_run
             if not run_id or (self.replay and (frame.get("project_id") != self.project_id or frame.get("run_id") != run_id)):
@@ -286,12 +312,22 @@ class WsSession:
                 if t not in ("command.result", "query.result") or await self._owned_run(run_id) is None:
                     return
             stream = self.rt_settings().job_streams["agent"] if t == "user.choice" else None
+            durable = None
+            if t in ("command.result", "user.choice"):
+                durable, operation = await delivery.save_receipt(run_id, self.session_id, frame)
+                if durable is False:
+                    return
+                if durable and stream and operation is not None and operation.receipt is not None:
+                    await relay.publish_reply(self.rt.redis, operation.receipt, session_id=self.session_id, expected_run_id=run_id)
+                    await relay.enqueue_approval(self.rt.redis, stream, run_id, self.session_id, operation.operation_id, operation.receipt["answer"])
+                    await relay.acknowledge(self.rt.redis, run_id, "question_id", operation.operation_id)
+                    return
             try:
                 accepted = await relay.publish_reply(self.rt.redis, frame, session_id=self.session_id, expected_run_id=run_id, resume_stream=stream)
             except relay.QueueFull:
                 await self.send(_err("busy", "The assistant queue is full. Retrying the approval.", run_id=run_id, retryable=True))
                 return
-            if not accepted:
+            if not accepted and not durable:
                 log.warning("ws.reply_unroutable", frame_type=t)
                 return
             if t == "command.result" and run_id == self.active_run and frame.get("state_digest"):
@@ -313,6 +349,30 @@ class WsSession:
             await relay.set_digest(self.rt.redis, self.session_id, frame["state_digest"])
         else:
             await self.send(_err("invalid_args", f"unexpected frame type {t}"))
+
+    async def _on_steering(self, frame: dict[str, Any]) -> None:
+        run_id, steering_id, text = frame["run_id"], frame["steering_id"], frame["text"].strip()
+        accepted = False
+        reason = "unavailable"
+        if self.replay and run_id == self.active_run and frame["project_id"] == self.project_id and text:
+            async with database.session() as db:
+                run = await db.get(Run, run_id, with_for_update=True)
+                if run is not None and self._matches(run) and run.session_id == self.session_id:
+                    steering = run.steering or {}
+                    entries = steering.get("entries", [])
+                    duplicate = next((entry for entry in entries if entry["id"] == steering_id), None)
+                    if duplicate is not None:
+                        accepted = duplicate["text"] == text
+                        reason = "conflict"
+                    elif run.status != "running" or steering.get("closed"):
+                        reason = "inactive"
+                    elif len(entries) >= MAX_STEERING_MESSAGES:
+                        reason = "limit"
+                    else:
+                        run.steering = {**steering, "entries": [*entries, {"id": steering_id, "text": text}]}
+                        accepted = True
+        await self.send({"type": "steering.ack", "v": 1, "run_id": run_id, "project_id": self.project_id,
+                         "steering_id": steering_id, "accepted": accepted, **({} if accepted else {"reason": reason})})
 
     async def _cancel(self, run_id: str) -> None:
         async with database.session() as s:

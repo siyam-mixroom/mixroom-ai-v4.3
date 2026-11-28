@@ -147,7 +147,7 @@ class ImproveDraft(BaseModel):
 
 
 def _cfg() -> dict[str, Any]:
-    return get_config()["configurable"]
+    return get_config().get("configurable") or {}
 
 
 async def load_context(state: GoalState) -> dict[str, Any]:
@@ -156,7 +156,8 @@ async def load_context(state: GoalState) -> dict[str, Any]:
     bridge = cfg["bridge"]
     await bridge.status("running", mode="goal", phase="load_context", progress=0.1, message="Looking at the project")
     text = state.get("user_text") or ctx.payload.get("text") or ""
-    produce = ctx.payload.get("produce") if isinstance(ctx.payload.get("produce"), dict) else {}
+    supplied = ctx.payload.get("produce")
+    produce = supplied if isinstance(supplied, dict) else {}
     kind = produce.get("kind") if produce.get("kind") in ("new_song", "improve") else "new_song"
     update: dict[str, Any] = {
         "user_text": text,
@@ -322,6 +323,9 @@ async def review(state: GoalState) -> dict[str, Any]:
 async def _phase(state: GoalState, name: str, build) -> dict[str, Any]:
     cfg = _cfg()
     ctx: dispatch.JobContext = cfg["ctx"]
+    if await ctx.bridge.steering(ctx.meta.get("steering_seen") or []):
+        text = "Paused production at a completed step to consider the user's updated instructions."
+        return {"stop": True, "result_text": text, "summary": text, "phase": name}
     if await _cancelled(ctx):
         text = "Cancelled. I didn't finish the song."
         return {"stop": True, "result_text": text, "summary": text, "phase": name}
@@ -387,7 +391,7 @@ async def _setup_batch(state: GoalState, ctx: dispatch.JobContext) -> dict[str, 
     snapshot = await ctx.bridge.snapshot("essential")
     if snapshot.get("state_digest") != state.get("plan_digest"):
         return {"error": "The project changed after approval. Review the production plan again before applying it."}
-    commands = setup_commands(state["plan"], snapshot, ctx.manifest)
+    commands = setup_commands(state.get("plan") or {}, snapshot, ctx.manifest)
     if commands:
         await ctx.bridge.status("running", mode="goal", phase="setup", progress=0.45, message="Setting up")
     receipts, error = await _apply(ctx, commands, "Set up the song", snapshot.get("state_digest"), "setup")
@@ -403,7 +407,7 @@ def _row_ids(snapshot: dict[str, Any]) -> set[int]:
 
 async def _compose_batch(state: GoalState, ctx: dispatch.JobContext) -> dict[str, Any]:
     snapshot = await ctx.bridge.snapshot("essential")
-    jobs = composition_jobs(state["plan"], snapshot)
+    jobs = composition_jobs(state.get("plan") or {}, snapshot)
     if not jobs:
         return {"receipts": []}
     total = len(jobs)
@@ -502,7 +506,7 @@ async def _one_part(job: dict[str, Any], snapshot: dict[str, Any], ctx: dispatch
 
 async def _arrange_batch(state: GoalState, ctx: dispatch.JobContext) -> dict[str, Any]:
     snapshot = await ctx.bridge.snapshot("essential")
-    commands = arrangement_commands(state["plan"], dict(state.get("made") or {}), ctx.manifest)
+    commands = arrangement_commands(state.get("plan") or {}, dict(state.get("made") or {}), ctx.manifest)
     if commands:
         await ctx.bridge.status("running", mode="goal", phase="arrangement", progress=0.8, message="Arranging")
     receipts, error = await _apply(ctx, commands, "Arrange the sections", snapshot.get("state_digest"), "arrangement")
@@ -517,7 +521,7 @@ async def _mix_batch(state: GoalState, ctx: dispatch.JobContext) -> dict[str, An
         if await _cancelled(ctx):
             return {"receipts": receipts, "error": "Cancelled. I didn't finish the song."}
         analysis = await ctx.bridge.query("analysis.rows", {})
-        commands = mix_commands(analysis, state["plan"], index)
+        commands = mix_commands(analysis, state.get("plan") or {}, index)
         if not commands:
             break
         if index == 0:
@@ -665,6 +669,8 @@ async def _apply(ctx: dispatch.JobContext, commands: list[dict[str, Any]], label
     receipts: list[dict[str, Any]] = []
     index = 0
     for chunk in split_batches(commands, max_commands=limit, max_bytes=batch_byte_limit(ctx.manifest)):
+        if await ctx.bridge.steering(ctx.meta.get("steering_seen") or []):
+            return receipts, "Paused production between verified edits to consider the user's updated instructions."
         operation = f"{ctx.payload.get('goal_thread_id') or ctx.run_id}:{phase}:{index}"
         sent = [Command(command["name"], command["args"], command_id=stable_id(ctx.run_id, f"{operation}:{offset}:{command['name']}")) for offset, command in enumerate(chunk)]
         result = await ctx.bridge.batch(sent, label=label, expected_state_digest=digest,
@@ -699,8 +705,8 @@ def _join(state: GoalState, receipts: list[dict[str, Any]] | None) -> list[dict[
 
 
 async def finalize(state: GoalState) -> dict[str, Any]:
-    if state.get("result_text"):
-        text = state["result_text"]
+    if result := state.get("result_text"):
+        text = result
     elif state.get("rejected"):
         text = "Cancelled. I didn't change the project."
     else:

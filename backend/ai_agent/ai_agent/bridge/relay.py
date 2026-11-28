@@ -10,6 +10,7 @@ Channels / keys
   cancel:{run_id}             string flag set by the gateway on run.cancel
   digest:{session_id}         latest state_digest reported by the client
   turn:{user_id}:{conversation_id}  run_id of the turn that owns this chat right now
+  queued:{run_id}             stream entry ID for a queued request
   jobs:agent                  stream consumed by workers (consumer group "workers")
 """
 from __future__ import annotations
@@ -348,21 +349,58 @@ async def enqueue_job(redis: Redis, stream: str, job: dict[str, Any]) -> str:
     return msg_id.decode() if isinstance(msg_id, bytes) else msg_id
 
 
+_ENQUEUE_TURN = """
+local stream, marker = KEYS[1], KEYS[2]
+local ttl, limit, run_id, job_kind = tonumber(ARGV[1]), tonumber(ARGV[2]), ARGV[3], ARGV[4]
+local function belongs_to_turn(entry)
+    local fields = entry[2]
+    local kind, owner
+    for i = 1, #fields, 2 do
+        if fields[i] == 'kind' then kind = fields[i + 1] end
+        if fields[i] == 'run_id' then owner = fields[i + 1] end
+    end
+    return kind == job_kind and owner == run_id
+end
+local known_id = redis.call('GET', marker)
+if known_id then
+    local first, last = known_id, known_id
+    if not string.match(known_id, '^%d+%-%d+$') then
+        -- A previous gateway stored only a marker, without the entry ID.
+        first, last = '-', '+'
+    end
+    for _, entry in ipairs(redis.call('XRANGE', stream, first, last)) do
+        if belongs_to_turn(entry) then
+            if known_id ~= entry[1] then
+                redis.call('SET', marker, entry[1], 'EX', ttl)
+            end
+            return
+        end
+    end
+end
+if redis.call('XLEN', stream) >= limit then return end
+local entry_id = redis.call('XADD', stream, '*', unpack(ARGV, 5))
+redis.call('SET', marker, entry_id, 'EX', ttl)
+"""
+
+
 async def enqueue_turn(redis: Redis, stream: str, run_id: str, session_id: str, payload: dict[str, Any]) -> None:
-    marker = f"queued:{run_id}"
-    async with redis.pipeline() as pipe:
-        for _ in range(4):
-            try:
-                await pipe.watch(marker, stream)
-                if await pipe.exists(marker) or await pipe.xlen(stream) >= MAX_QUEUED_JOBS:
-                    return
-                pipe.multi()
-                pipe.xadd(stream, _job_entry({"kind": "user_message", "run_id": run_id, "session_id": session_id, "payload": payload}))
-                pipe.set(marker, "1", ex=OUTBOX_TTL_SECONDS)
-                await pipe.execute()
-                return
-            except WatchError:
-                continue
+    await _enqueue_once(redis, stream, f"queued:{run_id}", {
+        "kind": "user_message", "run_id": run_id, "session_id": session_id, "payload": payload,
+    })
+
+
+async def enqueue_approval(redis: Redis, stream: str, run_id: str, session_id: str, question_id: str, answer: dict) -> None:
+    await _enqueue_once(redis, stream, f"queued_approval:{run_id}:{question_id}", {
+        "kind": "resume", "run_id": run_id, "session_id": session_id, "payload": {"question_id": question_id, "answer": answer},
+    })
+
+
+async def _enqueue_once(redis: Redis, stream: str, marker: str, job: dict[str, Any]) -> None:
+    entry = _job_entry(job)
+    fields = [value for pair in entry.items() for value in pair]
+    await redis.register_script(_ENQUEUE_TURN)(
+        keys=[stream, marker], args=[OUTBOX_TTL_SECONDS, MAX_QUEUED_JOBS, job["run_id"], job["kind"], *fields],
+    )
 
 
 def _job_entry(job: dict[str, Any]) -> dict[FieldT, EncodableT]:

@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from redis.asyncio import Redis
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from ..bridge import relay
 from ..bridge.daw_bridge import BridgeError, DawBridge
@@ -16,10 +16,12 @@ from ..config import get_settings
 from ..contracts import get_contracts
 from ..graphs import dispatch
 from ..graphs.agent import register_agent
+from ..graphs.agent.graph import recover_agent
 from ..observability.logging import bind, get_logger, unbind
 from ..quota.service import QuotaService
 from ..storage import db as database
-from ..storage.models import CapabilityManifest, Run, RunStep, Session, User
+from ..storage import delivery
+from ..storage.models import CapabilityManifest, LlmCall, Run, RunOperation, RunStep, Session, User
 
 log = get_logger("worker")
 
@@ -85,23 +87,48 @@ async def _execute_job(redis: Redis, job: dict[str, Any], lease: str, *,
             crashed = run.status == "running"
             if not crashed and (run.status != ("waiting_user" if kind == "resume" else "queued")):
                 return
-            run.status, run.started_at = "running", run.started_at or datetime.now(UTC)
-            run.last_heartbeat_at = datetime.now(UTC)
             owner = await s.get(Session, run.session_id) if run.session_id else None
             if not crashed and (owner is None or owner.user_id != run.user_id or owner.project_id != run.project_id):
                 raise RuntimeError("Run has no matching session metadata.")
             user = await s.get(User, run.user_id)
             mode, user_id, project_id, budget = run.mode, run.user_id, run.project_id, run.budget_usd
+            recovery_receipts = None
+            if (crashed and mode == "agent" and owner is not None and owner.user_id == user_id and owner.project_id == project_id
+                    and run.request_payload and run.pending_question_id is None and run.started_at is not None):
+                recovery_receipts = await delivery.verified_edits(run_id)
+                if recovery_receipts:
+                    totals = (await s.execute(select(
+                        func.sum(LlmCall.input_tokens), func.sum(LlmCall.output_tokens),
+                        func.sum(LlmCall.cached_tokens), func.sum(LlmCall.cost_usd),
+                    ).where(LlmCall.run_id == run_id))).one()
+                    run.input_tokens = max(run.input_tokens, int(totals[0] or 0))
+                    run.output_tokens = max(run.output_tokens, int(totals[1] or 0))
+                    run.cached_tokens = max(run.cached_tokens, int(totals[2] or 0))
+                    run.cost_usd = max(run.cost_usd, float(totals[3] or 0))
+                    started = run.started_at.replace(tzinfo=run.started_at.tzinfo or UTC)
+                    run.active_ms = max(run.active_ms, int((datetime.now(UTC) - started).total_seconds() * 1000))
+                    payload = run.request_payload
             prior_usage = {"cost_usd": run.cost_usd, "tokens": run.input_tokens + run.output_tokens, "active_ms": run.active_ms}
             if kind == "resume":
+                if run.pending_question_id:
+                    if payload.get("question_id") != run.pending_question_id:
+                        return
+                    approval = await s.get(RunOperation, (run_id, run.pending_question_id))
+                    if approval is None or approval.receipt is None or delivery.remaining(approval) <= 0:
+                        return
+                    payload = {**payload, "answer": approval.receipt["answer"]}
                 payload = {**(run.request_payload or {}), "conversation_id": run.conversation_id, **payload}
             scope = relay.conversation_scope(project_id, run.conversation_id)
             if kind == "resume" and not crashed:
                 ttl = int(max(settings.agent_production_timeout_seconds, settings.job_timeout_seconds)) + 120
                 if not await relay.take_turn(redis, user_id, scope, run_id, holder=run_id, ttl_seconds=ttl):
-                    log.warning("worker.approval_no_longer_current")
-                    run.status = "waiting_user"
-                    return
+                    if run.pending_question_id is None or await relay.claim_turn(redis, user_id, scope, run_id, ttl_seconds=ttl) is not None:
+                        log.warning("worker.approval_no_longer_current")
+                        run.status = "waiting_user"
+                        return
+                run.pending_question_id = None
+            run.status, run.started_at = "running", run.started_at or datetime.now(UTC)
+            run.last_heartbeat_at = datetime.now(UTC)
             cm = await s.get(CapabilityManifest, owner.manifest_hash) if owner else None
             manifest = cm.manifest if cm else {"commands": [], "queries": []}
             locale = owner.locale if owner else "en"
@@ -120,12 +147,37 @@ async def _execute_job(redis: Redis, job: dict[str, Any], lease: str, *,
                 if r2:
                     r2.last_heartbeat_at = datetime.now(UTC)
 
+        async def on_plan(plan: dict[str, Any]) -> bool:
+            async with database.session() as db:
+                current = await db.get(Run, run_id, with_for_update=True)
+                if current is None or current.status != "running" or not await _owns_lease(bridge):
+                    return False
+                if int((current.task_plan or {}).get("revision", 0)) >= int(plan["revision"]):
+                    return False
+                current.task_plan = plan
+                return True
+
+        async def read_steering(seen: list[str], close_if_empty: bool) -> list[dict[str, str]]:
+            async with database.session() as db:
+                current = await db.get(Run, run_id, with_for_update=close_if_empty)
+                if current is None or current.status != "running":
+                    return []
+                steering = current.steering or {}
+                unread = [entry for entry in steering.get("entries", []) if entry["id"] not in seen]
+                if close_if_empty and not unread and not steering.get("closed"):
+                    current.steering = {**steering, "closed": True}
+                return unread
+
+        async def on_operation(frame: dict[str, Any], deadline_seconds: float) -> bool:
+            return await _owns_lease(bridge) and await delivery.issue(run_id, frame, deadline_seconds, lease)
+
         bridge = DawBridge(
             redis, session_id, run_id, contracts,
             command_timeout=settings.command_timeout_seconds,
             query_timeout=settings.query_timeout_seconds,
             job_timeout=settings.job_timeout_seconds,
-            on_step=on_step, lease=lease, manifest=manifest,
+            on_step=on_step, on_plan=on_plan, read_steering=read_steering, on_operation=on_operation,
+            read_receipt=lambda operation_id: delivery.receipt(run_id, operation_id), lease=lease, manifest=manifest,
         )
         ctx = dispatch.JobContext(
             run_id=run_id, session_id=session_id, user_id=user_id, project_id=project_id, mode=mode,
@@ -135,14 +187,17 @@ async def _execute_job(redis: Redis, job: dict[str, Any], lease: str, *,
         started = time.monotonic()
         async with bridge:
             try:
-                if crashed:
+                if crashed and not recovery_receipts:
                     raise BridgeError("unknown_outcome", "The assistant was interrupted. Check the project for any edits already applied.")
-                handler = dispatch.handler_for(mode, resume=(kind == "resume"))
                 remaining = settings.agent_production_timeout_seconds - prior_usage["active_ms"] / 1000
                 if remaining <= 0:
                     raise BridgeError("budget_exceeded", "The assistant reached its time limit.")
                 async with asyncio.timeout(remaining):
-                    outcome = await handler(ctx)
+                    if recovery_receipts:
+                        outcome = await recover_agent(ctx, recovery_receipts)
+                    else:
+                        handler = dispatch.handler_for(mode, resume=(kind == "resume"))
+                        outcome = await handler(ctx)
             except BridgeError as e:
                 await _fail(quota, run_id, user_id, mode, bridge, e.code, e.message, retryable=e.retryable)
                 await relay.release_turn(redis, user_id, scope, run_id)

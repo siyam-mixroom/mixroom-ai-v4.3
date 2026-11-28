@@ -11,6 +11,7 @@ import contextvars
 import dataclasses
 import json
 import time
+from collections.abc import Mapping
 from typing import Annotated, Any, TypedDict
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, RemoveMessage, ToolMessage
@@ -64,11 +65,14 @@ class AgentState(TypedDict, total=False):
     plan_pending: dict[str, Any] | None
     result_text: str
     receipts: list[dict[str, Any]]
+    steering_ids: list[str]
+    active_run_id: str
+    replan: bool
     stop: bool
 
 
 def _cfg() -> dict[str, Any]:
-    return get_config()["configurable"]
+    return get_config().get("configurable") or {}
 
 
 def thread_id(ctx: dispatch.JobContext) -> str:
@@ -112,6 +116,9 @@ async def prepare(state: AgentState) -> dict[str, Any]:
         "pending": None,
         "result_text": "",
         "receipts": [],
+        "steering_ids": [],
+        "active_run_id": ctx.run_id,
+        "replan": False,
         "stop": False,
     }
 
@@ -128,9 +135,9 @@ def repair_history(history: list[BaseMessage], current_id: str | None) -> list[B
         out.append(message)
         if isinstance(message, AIMessage):
             for call in message.tool_calls or []:
-                if call.get("id") and call["id"] not in answered:
+                if (call_id := call.get("id")) and call_id not in answered:
                     out.append(_tool_message(call, _CUT_OFF))
-                    answered.add(call["id"])
+                    answered.add(call_id)
     return out
 
 
@@ -149,11 +156,15 @@ async def agent(state: AgentState) -> dict[str, Any]:
     if int(state.get("tool_rounds") or 0) and await _cancelled(ctx):
         text = "Stopped."
         return {"messages": [AIMessage(content=text)], "stop": True, "result_text": text, "phase": "agent"}
+    steering = await _steering(ctx, state.get("steering_ids") or [])
+    if steering:
+        ctx.meta["steering_seen"] = steering["steering_ids"]
     task = state.get("task_plan")
     snapshot = state.get("snapshot_text") or ""
     if task:
         snapshot += "\nCurrent task plan (working notes): " + _dump(task)
-    prompt = prompt_messages(cfg["system"], state.get("summary"), snapshot, state.get("messages") or [])
+    prompt = prompt_messages(cfg["system"], state.get("summary"), snapshot,
+                             [*(state.get("messages") or []), *steering.get("messages", [])])
     settings = get_settings()
     if cfg["usage"].over_budget():
         return await limit({**state, "budget_reason": "The run reached its model usage limit."})
@@ -168,7 +179,20 @@ async def agent(state: AgentState) -> dict[str, Any]:
         return await limit({**state, "budget_reason": "The model did not respond before the time limit."})
     if not isinstance(response, AIMessage):
         response = AIMessage(content=getattr(response, "content", None) or str(response))
-    return {"messages": [response], "phase": "agent"}
+    latest = await _steering(ctx, ctx.meta.get("steering_seen") or [], close=not response.tool_calls)
+    if latest:
+        return {**latest, "messages": steering.get("messages", []) + latest["messages"], "replan": True, "phase": "agent"}
+    return {**steering, "messages": [*steering.get("messages", []), response], "phase": "agent", "replan": False}
+
+
+async def _steering(ctx: dispatch.JobContext, seen: list[str], *, close: bool = False) -> dict[str, Any]:
+    updates = await ctx.bridge.steering(seen, close_if_empty=close)
+    if not updates:
+        ctx.meta["steering_seen"] = seen
+        return {}
+    return {"steering_ids": [*seen, *(entry["id"] for entry in updates)],
+            "messages": [HumanMessage(content=entry["text"], id=f"steering:{entry['id']}") for entry in updates],
+            "production_approval": None}
 
 
 async def _complete(cfg: dict[str, Any], prompt: list[BaseMessage]) -> Any:
@@ -181,7 +205,7 @@ async def _complete(cfg: dict[str, Any], prompt: list[BaseMessage]) -> Any:
             return await stream_model(ctx, bound, prompt)
         return await bound.ainvoke(prompt)
     from ...llm.registry import get_registry
-    from ...observability.tracing import langfuse_callbacks
+    from ...observability.tracing import langfuse_callbacks, langfuse_config_metadata
     from ...quota.service import QuotaService
 
     registry = get_registry()
@@ -190,15 +214,22 @@ async def _complete(cfg: dict[str, Any], prompt: list[BaseMessage]) -> Any:
         model_tier = "advanced"
     resolved = registry.model("agent", tier=model_tier)
     callbacks = list(cfg.get("callbacks") or [])
+    trace_metadata = None
     if not ctx.meta.get("disable_tracing"):
-        callbacks.extend(langfuse_callbacks(run_id=ctx.run_id, user_id=ctx.user_id, session_id=thread_id(ctx), tags=["agent"]))
+        tracing = langfuse_callbacks(run_id=ctx.run_id, user_id=ctx.user_id, session_id=thread_id(ctx), tags=["agent"])
+        if tracing:
+            callbacks.extend(tracing)
+            trace_metadata = {**langfuse_config_metadata(user_id=ctx.user_id, session_id=thread_id(ctx), tags=["agent"]),
+                              "run_id": ctx.run_id}
     runnable = resolved.runnable(tools=tools, callbacks=callbacks or None)
-    return await stream_model(ctx, runnable, registry.prepare_messages(resolved.provider, prompt))
+    return await stream_model(ctx, runnable, registry.prepare_messages(resolved.provider, prompt), metadata=trace_metadata)
 
 
 def route_after_agent(state: AgentState) -> str:
     if state.get("stop"):
         return "done"
+    if state.get("replan"):
+        return "agent"
     last = (state.get("messages") or [None])[-1]
     if not getattr(last, "tool_calls", None):
         return "done"
@@ -209,8 +240,14 @@ async def tools(state: AgentState) -> dict[str, Any]:
     cfg = _cfg()
     ctx: dispatch.JobContext = cfg["ctx"]
     kit: AgentTools = cfg["kit"]
-    last = state["messages"][-1]
+    last = (state.get("messages") or [None])[-1]
+    if not isinstance(last, AIMessage):
+        return {}
     calls = list(getattr(last, "tool_calls", None) or [])
+    steering = await _steering(ctx, state.get("steering_ids") or [])
+    if steering:
+        discarded = _answer_calls(calls, {"ok": False, "error": "steered", "message": "The user updated the active request."})
+        return {**steering, "messages": [*discarded, *steering["messages"]], "pending": None}
     rounds = int(state.get("tool_rounds") or 0) + 1
     if cfg["usage"].over_budget():
         return await limit({**state, "budget_reason": "The run reached its model usage limit."})
@@ -652,6 +689,9 @@ def _planned_command(kit: AgentTools, call: dict[str, Any]) -> dict[str, Any]:
 
 
 async def _apply(ctx: dispatch.JobContext, prepared: dict[str, Any], *, confirmed: bool) -> dict[str, Any]:
+    if await ctx.bridge.steering(ctx.meta.get("steering_seen") or []):
+        skipped = {"ok": False, "error": "steered", "message": "The user updated the active request before this edit."}
+        return {"messages": _answer_calls(prepared.get("calls") or [], skipped), "receipts": []}
     round_no = int(prepared.get("round") or 0)
     commands = [
         Command(command["name"], command["args"], command_id=stable_id(ctx.run_id, f"agent:{round_no}:{index}:{command['name']}"))
@@ -706,7 +746,7 @@ def _answer_calls(calls: list[dict[str, Any]], payload: dict[str, Any]) -> list[
     return messages
 
 
-def _tool_message(call: dict[str, Any], payload: dict[str, Any]) -> ToolMessage:
+def _tool_message(call: Mapping[str, Any], payload: dict[str, Any]) -> ToolMessage:
     return ToolMessage(content=_dump(payload), tool_call_id=call["id"], name=call.get("name"))
 
 
@@ -756,7 +796,7 @@ def compile_graph(checkpointer: Any):
         builder.add_node(name, node)
     builder.add_edge(START, "prepare")
     builder.add_edge("prepare", "agent")
-    builder.add_conditional_edges("agent", route_after_agent, {"tools": "tools", "done": END})
+    builder.add_conditional_edges("agent", route_after_agent, {"agent": "agent", "tools": "tools", "done": END})
     builder.add_conditional_edges("tools", route_after_tools, {
         "agent": "agent", "ask": "ask", "confirm": "confirm", "produce": "produce", "decide": "decide", "done": END,
     })
@@ -778,6 +818,11 @@ async def run_agent(ctx: dispatch.JobContext) -> dispatch.JobOutcome:
 async def resume_agent(ctx: dispatch.JobContext) -> dispatch.JobOutcome:
     answer = ctx.payload.get("answer")
     return await invoke_agent(ctx, resume_value=answer if answer is not None else {"kind": "cancel"})
+
+
+async def recover_agent(ctx: dispatch.JobContext, receipts: list[dict[str, Any]]) -> dispatch.JobOutcome:
+    ctx.meta["recovery_receipts"] = receipts
+    return await invoke_agent(ctx, resume_value=None)
 
 
 async def invoke_agent(ctx: dispatch.JobContext, *, resume_value: Any) -> dispatch.JobOutcome:
@@ -830,6 +875,9 @@ async def _invoke(ctx: dispatch.JobContext, resume_value: Any, saver: Any) -> di
         "recursion_limit": 4 * max(get_settings().agent_standard_rounds, get_settings().agent_production_rounds) + 12,
     }
     graph_input: Any = {"phase": "start"} if resume_value is None else GraphCommand(resume=resume_value)
+    if recovery := ctx.meta.get("recovery_receipts"):
+        await _verify_recovery_boundary(ctx, app, config, recovery)
+        graph_input = None
     try:
         result = await _ainvoke(app, graph_input, config)
     finally:
@@ -856,6 +904,27 @@ async def _invoke(ctx: dispatch.JobContext, resume_value: Any, saver: Any) -> di
         text=text, receipts=list(result.get("receipts") or []), summary=text.split("\n", 1)[0][:200],
         usage=merged, phase=result.get("phase") or "agent", latency_ms=dict(ctx.meta.get("latency_ms") or {}),
     )
+
+
+async def _verify_recovery_boundary(ctx: dispatch.JobContext, app: Any, config: dict[str, Any],
+                                    receipts: list[dict[str, Any]]) -> None:
+    error = BridgeError("unknown_outcome", "The assistant stopped at a step it could not verify. Check the project before retrying.")
+    checkpoint = await app.aget_state(config)
+    state = checkpoint.values or {}
+    if state.get("active_run_id") != ctx.run_id or tuple(checkpoint.next) != ("agent",) or state.get("pending"):
+        raise error
+    observed = {item.get("command_id") for item in state.get("receipts", [])}
+    verified = {item.get("command_id") for reply in receipts for item in reply.get("receipts", [])}
+    if not verified or None in verified or observed != verified:
+        raise error
+    try:
+        current = await ctx.bridge.snapshot("essential")
+    except BridgeError as exc:
+        raise error from exc
+    snapshot = json.loads(state.get("snapshot_text") or "{}")
+    digest = current.get("state_digest")
+    if not digest or digest != snapshot.get("state_digest") or digest not in {item.get("state_digest") for item in receipts}:
+        raise error
 
 
 def _last_answer(messages: list[BaseMessage]) -> str:

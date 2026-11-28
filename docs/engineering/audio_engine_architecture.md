@@ -21,7 +21,7 @@ playback, recording, plugin handling, and export.
 
 ## Main Entry Points
 
-Assistant delivery and journaling run in Flutter. The editor still uses the existing JUCE channel and transaction boundary for rendering, analysis, transport, MIDI and verified project edits. [Assistant architecture](adr/0004-unified-agent-runtime.md)
+Assistant delivery and journaling run in Flutter. The editor uses the existing JUCE channel and transaction boundary for rendering, analysis, transport, MIDI and verified project edits. A steering instruction takes effect between operations after the current atomic edit has returned its receipt. [Assistant architecture](adr/0004-unified-agent-runtime.md)
 
 - Dart API: `juce_audio_engine/lib/juce_audio_engine.dart`
 - Platform interface: `juce_audio_engine/lib/juce_audio_engine_platform_interface.dart`

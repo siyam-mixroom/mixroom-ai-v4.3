@@ -72,10 +72,15 @@ class BatchResult:
 class DawBridge:
     def __init__(self, redis: Redis, session_id: str, run_id: str, contracts: Contracts, *,
                  command_timeout: float = 30.0, query_timeout: float = 20.0, job_timeout: float = 600.0,
-                 on_step: Any = None, lease: str | None = None, manifest: dict[str, Any] | None = None):
+                 on_step: Any = None, on_plan: Any = None, read_steering: Any = None,
+                 on_operation: Any = None, read_receipt: Any = None,
+                 lease: str | None = None, manifest: dict[str, Any] | None = None):
         self.redis, self.session_id, self.run_id, self.contracts = redis, session_id, run_id, contracts
         self.command_timeout, self.query_timeout, self.job_timeout = command_timeout, query_timeout, job_timeout
         self.on_step = on_step  # async callable(kind, payload, result, ok, duration_ms) for the audit trail
+        self.on_plan = on_plan
+        self.read_steering = read_steering
+        self.on_operation, self.read_receipt = on_operation, read_receipt
         self.lease = lease
         self.manifest = manifest
         self.last_state_digest: str | None = None
@@ -97,6 +102,8 @@ class DawBridge:
                     await relay.wait_for_receipt(self.redis, self.run_id, key)
         except TimeoutError as exc:
             if mutation:
+                if self.read_receipt and (recorded := await self.read_receipt(key)) is not None:
+                    return recorded
                 raise BridgeError(
                     "unknown_outcome",
                     "The DAW did not confirm this edit. It may have applied. Check the project before retrying.",
@@ -145,9 +152,13 @@ class DawBridge:
         }
         started = time.monotonic()
         timeout = timeout_s or (self.job_timeout if has_job else self.command_timeout)
-        if not await relay.publish_to_client(self.redis, self.session_id, frame, run_id=self.run_id, track=True, delivery_seconds=timeout, lease=self.lease):
-            raise BridgeError("operation_conflict", "The edit was cancelled or its operation ID already has different content.")
-        reply = await self._await(batch_id, timeout, mutation=True)
+        if self.on_operation and not await self.on_operation(frame, timeout):
+            raise BridgeError("operation_conflict", "The edit is no longer current or its operation ID has different content.")
+        reply = await self.read_receipt(batch_id) if self.read_receipt else None
+        if reply is None:
+            if not await relay.publish_to_client(self.redis, self.session_id, frame, run_id=self.run_id, track=True, delivery_seconds=timeout, lease=self.lease):
+                raise BridgeError("operation_conflict", "The edit was cancelled or its operation ID already has different content.")
+            reply = await self._await(batch_id, timeout, mutation=True)
         await relay.acknowledge(self.redis, self.run_id, "batch_id", batch_id)
         result = BatchResult(
             batch_id=batch_id, ok=bool(reply.get("ok")), receipts=reply.get("receipts", []), state_digest=reply.get("state_digest", ""),
@@ -193,9 +204,14 @@ class DawBridge:
     async def snapshot(self, profile: str = "essential") -> dict[str, Any]:
         return await self.query("project.snapshot", {"profile": profile})
 
+    async def steering(self, seen: list[str], *, close_if_empty: bool = False) -> list[dict[str, str]]:
+        return await self.read_steering(seen, close_if_empty) if self.read_steering else []
+
     # ---- status to the client -------------------------------------------------
     async def status(self, state: str, *, mode: str, phase: str | None = None, progress: float = 0.0, message: str = "",
                      cost_usd: float = 0.0, task_plan: dict[str, Any] | None = None) -> None:
+        if task_plan and self.on_plan and not await self.on_plan(task_plan):
+            return
         await relay.publish_to_client(self.redis, self.session_id, run_id=self.run_id, frame={
             "type": "run.status", "v": 1, "run_id": self.run_id, "mode": mode, "state": state,
             "phase": phase, "progress": max(0.0, min(1.0, progress)), "message": message, "cost_usd": cost_usd,
@@ -221,7 +237,10 @@ class DawBridge:
                  "options": options, "allow_free_text": allow_free_text}
         if plan is not None:
             frame["plan"] = plan
-        await relay.publish_to_client(self.redis, self.session_id, frame, run_id=self.run_id, track=True, lease=self.lease)
+        if self.on_operation and not await self.on_operation(frame, relay.OUTBOX_TTL_SECONDS):
+            raise BridgeError("operation_conflict", "This approval is no longer current.")
+        await relay.publish_to_client(self.redis, self.session_id, frame, run_id=self.run_id, track=True,
+                                      delivery_seconds=relay.OUTBOX_TTL_SECONDS, lease=self.lease)
 
     async def error(self, code: str, message: str, *, retryable: bool = False) -> None:
         await relay.publish_to_client(self.redis, self.session_id, run_id=self.run_id, frame={"type": "error", "v": 1, "run_id": self.run_id, "error": {"code": code, "message": message, "retryable": retryable}})

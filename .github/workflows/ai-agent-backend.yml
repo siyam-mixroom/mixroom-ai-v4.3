@@ -2,9 +2,9 @@ name: ai-agent-backend
 
 on:
   push:
-    paths: ["backend/ai_agent/**", "docs/MIXROOM_DAW_USER_MANUAL_*.md", "docs/engineering/**", ".github/workflows/ai-agent-backend.yml"]
+    paths: ["backend/ai_agent/**", "lib/ai_agent/**", "docs/MIXROOM_DAW_USER_MANUAL_*.md", "docs/engineering/**", ".github/workflows/ai-agent-backend.yml"]
   pull_request:
-    paths: ["backend/ai_agent/**", "docs/MIXROOM_DAW_USER_MANUAL_*.md", "docs/engineering/**", ".github/workflows/ai-agent-backend.yml"]
+    paths: ["backend/ai_agent/**", "lib/ai_agent/**", "docs/MIXROOM_DAW_USER_MANUAL_*.md", "docs/engineering/**", ".github/workflows/ai-agent-backend.yml"]
 
 defaults:
   run:
@@ -39,9 +39,24 @@ jobs:
       - run: uv run python -m ai_agent.docs.ingest --check
       - run: uv run python -m ai_agent.knowledge.ingest --check
       - run: uv run python -m ai_agent.composer.ingest_patterns --check
-      - run: uv run python tools/extract_v3_catalog.py && git diff --exit-code contracts/command_catalog.json
+      - run: uv run python tools/generate_client_contract.py --check
       - run: uv run alembic upgrade head
       - run: uv run pytest -q
+
+  flutter-agent:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.47.4
+          cache: true
+      - run: flutter pub get
+      - run: flutter test --no-pub test/ai_agent_*_test.dart test/ai_v3_*_test.dart
 
   customer-knowledge:
     runs-on: ubuntu-latest

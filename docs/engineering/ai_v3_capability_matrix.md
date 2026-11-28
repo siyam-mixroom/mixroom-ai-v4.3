@@ -1,6 +1,6 @@
 # V1 Capability Inventory and V1→V3 Matrix
 
-This matrix covers the deterministic command surface inherited by the V4 adapter. V4 only advertises capabilities that the editor can handle through the existing preparer. [V4 contracts](../../backend/ai_agent/contracts/README.md)
+This matrix covers the deterministic command surface used by the V4 adapter. Generated V4 capabilities are filtered through the editor's prepared-action command support. [V4 contracts](../../backend/ai_agent/contracts/README.md)
 
 Owner: AI Engineering
 Status: Complete source audit; execution evidence remains capability-specific

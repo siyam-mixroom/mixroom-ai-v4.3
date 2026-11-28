@@ -42,11 +42,58 @@ class AiAgentJournal {
   Future<Map<String, dynamic>?> readTurn(String scope) =>
       _read(_file('turn-${_key(scope)}.json'));
 
-  Future<void> saveTurn(String scope, Map<String, dynamic> value) =>
-      _write(_file('turn-${_key(scope)}.json'), value);
-
-  Future<void> clearTurn(String scope) async {
+  Future<void> saveTurn(String scope, Map<String, dynamic> value) {
     final file = _file('turn-${_key(scope)}.json');
+    return _serialize(file, () => _write(file, value));
+  }
+
+  Future<void> clearTurn(String scope, String deliveryId) async {
+    final file = _file('turn-${_key(scope)}.json');
+    await _serialize(file, () async {
+      final turn = await _read(file);
+      final request = turn?['request'];
+      if ((turn?['run_id'] ??
+              turn?['request_id'] ??
+              (request is Map ? request['message_id'] : null)) ==
+          deliveryId) {
+        await file.delete();
+      }
+    });
+  }
+
+  Directory _completions(String scope) =>
+      Directory(_file('completed-${_key(scope)}').path);
+
+  File _completion(String scope, String id) => File(
+    '${_completions(scope).path}${Platform.pathSeparator}${_key(id)}.json',
+  );
+
+  Future<void> saveCompletion(
+    String scope,
+    String id,
+    Map<String, dynamic> value,
+  ) async {
+    await _completions(scope).create(recursive: true);
+    await _write(_completion(scope, id), value);
+  }
+
+  Future<Map<String, dynamic>?> readCompletion(String scope, String id) =>
+      _read(_completion(scope, id));
+
+  Future<List<Map<String, dynamic>>> pendingCompletions(String scope) async {
+    final directory = _completions(scope);
+    if (!await directory.exists()) return [];
+    final results = <Map<String, dynamic>>[];
+    await for (final entry in directory.list()) {
+      if (entry is! File || !entry.path.endsWith('.json')) continue;
+      final value = await _read(entry);
+      if (value != null) results.add(value);
+    }
+    return results;
+  }
+
+  Future<void> acknowledgeCompletion(String scope, String id) async {
+    final file = _completion(scope, id);
     if (await file.exists()) await file.delete();
   }
 
@@ -113,10 +160,13 @@ class AiAgentJournal {
     await for (final entry in _directory.list()) {
       if (entry is! File || !entry.path.endsWith('.json')) continue;
       final name = entry.uri.pathSegments.last;
-      if (!name.startsWith('batch-') && !name.startsWith('turn-')) continue;
-      if ((await entry.lastModified()).isBefore(cutoff)) {
-        await entry.delete();
-      }
+      if (!name.startsWith('batch-')) continue;
+      await _serialize(entry, () async {
+        if (!await entry.exists() ||
+            !(await entry.lastModified()).isBefore(cutoff))
+          return;
+        if ((await _read(entry))?['receipt'] is Map) await entry.delete();
+      });
     }
   }
 

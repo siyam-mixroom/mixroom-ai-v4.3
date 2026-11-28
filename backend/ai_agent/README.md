@@ -33,7 +33,7 @@ make lint && make typecheck
 ## Layout
 
 ```
-contracts/      JSON Schemas + generated command catalog (source of truth for both sides)
+contracts/      Canonical JSON Schemas and command catalog for Python and Flutter
 ai_agent/
   api/          FastAPI gateway: ws session, REST, auth deps
   auth.py       App API HS256 token verification (port of llm_proxy auth.py) + dev minting

@@ -1,6 +1,6 @@
 # 0002: AI V3 Uses One Semantic Planner And A Transactional Executor
 
-> V3 compatibility record. [ADR 0004](0004-unified-agent-runtime.md) governs V4 orchestration and retains the transactional execution boundary.
+> V3 compatibility record. [ADR 0004](0004-unified-agent-runtime.md) governs V4 orchestration and contract generation. Both use the shared prepared-action execution boundary.
 
 Status: Accepted; server-owned context-only V3 deployed, Flutter cutover in
 release-candidate verification

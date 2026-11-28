@@ -42,8 +42,9 @@ class ManifestTests(unittest.TestCase):
         m = FakeDaw.demo_project().manifest()
         self.assertEqual(m["schema_version"], "ai_v4_capability_manifest_1")
         contract = _CLIENT / "ai" / "v3" / "ai_v3_contract.dart"
-        protocol = _CLIENT / "ai_agent" / "ai_agent_protocol.dart"
+        protocol = _CLIENT / "ai_agent" / "ai_agent_contract.g.dart"
         self.assertEqual(sorted(m["commands"]), _dart_strings(contract, "const Set<String> aiV3CommandTypes", "};"))
+        self.assertEqual(sorted(m["commands"]), _dart_strings(protocol, "const Set<String> aiAgentPreparedCommands", "};"))
         self.assertEqual(sorted(m["queries"]), _dart_strings(protocol, "const List<String> aiAgentQueries", "];"))
         self.assertEqual(sorted(m["measured_queries"]), _dart_strings(protocol, "const List<String> aiAgentMeasuredQueries", "];"))
         self.assertTrue(all("playable_pitch_ranges" in i for i in m["instruments"]))
