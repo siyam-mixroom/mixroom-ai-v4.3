@@ -11,10 +11,11 @@ from typing import Any
 
 from ..graphs.common import stable_id
 from .context import harmony_spans
+from .harmonic_fit import assess_harmony
 from .models import contract_problems
 from .render import render
 from .source import IncompleteSource, note_limit, parse_notes
-from .theory import beats_per_bar, chord_classes, scale_classes
+from .theory import beats_per_bar, scale_classes
 
 _PITCHED = frozenset({"chords", "line", "arp"})
 _ROLE_KIND = {
@@ -29,6 +30,11 @@ _ROLE_KIND = {
     "samples": "samples",
 }
 _DENSITY_MAX = {"low": 6.0, "med": 12.0, "high": 32.0}
+
+
+def density_note_limit(brief: dict[str, Any]) -> int:
+    bars = max(1.0, _length(brief) / beats_per_bar(brief["project"]["meter"]))
+    return int(bars * _DENSITY_MAX.get(brief.get("density") or "med", 32))
 
 
 @dataclass
@@ -101,7 +107,7 @@ def validate_notes(notes: list[dict[str, Any]], brief: dict[str, Any], manifest:
     bars = max(1.0, _length(brief) / beats_per_bar(project["meter"]))
     per_bar = len(validated) / bars
     density = brief.get("density") or "med"
-    if per_bar > _DENSITY_MAX.get(density, 32):
+    if len(validated) > density_note_limit(brief):
         errors.append(f"density {density} but the part has {per_bar:.1f} notes per bar")
     in_key = 1.0
     if pitched and constraints.get("diatonic_only") and not project.get("key_known", True):
@@ -111,7 +117,8 @@ def validate_notes(notes: list[dict[str, Any]], brief: dict[str, Any], manifest:
         in_key = sum(note.pitch % 12 in allowed for note in validated) / len(validated)
         if constraints.get("diatonic_only") and in_key < 1:
             errors.append(f"the part includes pitches outside the explicitly requested {project['key']} {project['scale']}")
-    if brief["role"] == "bass":
+    role = brief["role"]
+    if pitched and role in {"bass", "chords", "pad", "arp"}:
         if brief.get("harmony_origin") == "explicit":
             spans = harmony_spans(brief["harmony"], _length(brief))
         elif any(item["relation"] == "follow_harmony" for item in brief.get("relationships") or []):
@@ -119,12 +126,10 @@ def validate_notes(notes: list[dict[str, Any]], brief: dict[str, Any], manifest:
                      for span in (brief.get("musical_context") or {}).get("harmony_spans") or []]
         else:
             spans = []
-        for start, _, symbol in spans:
-            tones = set(chord_classes(symbol, project["key"], project["scale"]))
-            accented = [note for note in validated if abs(note.start_beat - start) <= .12]
-            if any(note.pitch % 12 not in tones for note in accented):
-                errors.append(f"the bass at beat {start:g} does not fit the requested {symbol}")
-                break
+        duration_fit = assess_harmony(validated, spans, project)
+        if conflict := next((item for item in duration_fit["tensions"] if item["kind"] == "prominent_unresolved_tension"), None):
+            errors.append(f"the {role} at beat {conflict['start_beat']:g} does not fit the requested {conflict['chord']} "
+                          f"for {conflict['duration_beats']:g} sounding beats")
     return Validation(not errors, errors, [note.model_dump() for note in validated], in_key, per_bar)
 
 

@@ -6,6 +6,7 @@ from itertools import pairwise
 from statistics import fmean
 from typing import Any
 
+from .harmonic_fit import assess_harmony
 from .models import Candidate, Finding
 from .theory import beats_per_bar, chord_classes, meter_pulses
 
@@ -82,7 +83,9 @@ def evaluate(candidate: Candidate, brief: dict[str, Any]) -> dict[str, Any]:
         metrics["source_pitch_multiset_preserved"] = expected == actual
     return {"coverage": context.get("coverage", "unavailable"), "harmony_coverage": context.get("harmony_coverage"),
             "constraints": {"source_pitches_preserved": metrics.get("source_pitch_multiset_preserved"),
-                            "harmony_source": context.get("harmony_source", "unavailable"), "provider_validated": True},
+                            "harmony_source": context.get("harmony_source", "unavailable"),
+                            "provider_validated": candidate.provider != "project_snapshot",
+                            "evidence_origin": "observed_project_midi" if candidate.provider == "project_snapshot" else "generated_candidate"},
             "metrics": metrics,
             "findings": [finding.model_dump(exclude_none=True) for finding in [*candidate.findings, *findings]]}
 
@@ -92,8 +95,12 @@ def _harmony(notes, track_id, brief, context, metrics, findings) -> None:
     bar = beats_per_bar(meter)
     pulses = meter_pulses(meter)
     strong = [note for note in notes if any(abs(note.start_beat % bar - pulse) < .08 for pulse in pulses)]
-    spans = [(span["start_beat"], span["end_beat"], set(chord_classes(span["chord"], brief["project"]["key"], brief["project"]["scale"])))
-             for span in context.get("harmony_spans", [])]
+    spelled = [(span["start_beat"], span["end_beat"], span["chord"]) for span in context.get("harmony_spans", [])]
+    spans = [(start, end, set(chord_classes(chord, brief["project"]["key"], brief["project"]["scale"])))
+             for start, end, chord in spelled]
+    duration = assess_harmony(notes, spelled, brief["project"])
+    if duration["compared_note_beats"]:
+        metrics["harmonic_duration"] = duration
     matched = 0
     tension = []
     for note in strong:

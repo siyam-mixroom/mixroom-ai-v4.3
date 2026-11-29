@@ -12,6 +12,7 @@ import httpx
 from ..config import Settings
 from ..graphs.common import stable_id
 from .context import brief_length
+from .density import adapt_density
 from .midi_adapter import MAX_MIDI_BYTES, fit_instrument, map_track, parse_midi
 from .models import Candidate, Finding, MidiTrack
 
@@ -118,6 +119,7 @@ class MidiLlmProvider:
             raise ProviderError("unavailable", "The local MIDI-LLM request failed.") from exc
         finally:
             diagnostic["inference_seconds"] = round(time.monotonic() - started, 3)
+        adaptation_started = time.monotonic()
         try:
             diagnostic["stage"] = "midi_decode"
             candidate = parse_midi(bytes(midi), candidate_id=stable_id(brief["brief_id"], f"midi_llm:{seed}"), provider="midi_llm",
@@ -143,6 +145,12 @@ class MidiLlmProvider:
             instrument = next(item for item in manifest["instruments"] if item["instrument_id"] == track.instrument_id)
             track, decisions = fit_instrument(track, instrument)
             diagnostic["adaptation"].extend(decisions)
+            track, density = adapt_density(track, brief, instrument)
+            diagnostic["density_adaptation"] = density
+            if density.get("strategy"):
+                diagnostic["adaptation"].append(density["strategy"])
+                candidate.findings.append(Finding(code="conservative_density_fit", severity="info", track_id=track.track_id,
+                                                  message=f"Reduced redundant attacks from {density['before']} to {density['after']} notes."))
             diagnostic["adapted_note_count"] = len(track.notes)
             track = track.model_copy(update={"project_start_beat": brief["target"]["start_beat"],
                                              "length_beats": brief_length(brief), "section": (brief.get("section") or {}).get("name")})
@@ -157,6 +165,8 @@ class MidiLlmProvider:
             return candidate
         except ValueError as exc:
             raise ProviderError("candidate_rejected", str(exc)) from exc
+        finally:
+            diagnostic["adaptation_seconds"] = round(time.monotonic() - adaptation_started, 6)
 
 
 def _fit_phrase(track: MidiTrack, length: float) -> MidiTrack:

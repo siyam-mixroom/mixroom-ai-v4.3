@@ -1049,7 +1049,14 @@ async def test_compose_applies_explicit_harmony_and_performance_over_model_defau
                 "notation": {"kind": "line", "line": {"tokens": tokens, "octave_center": 2}},
                 "performance": {"velocity": "hard"}, "summary": "Sevenths"}
 
-    model = Scripted([tool_call("compose", args, "bass"), AIMessage(content="Bass placed.")])
+    def check_evidence(messages):
+        result = _result(messages, "bass")
+        assert result["ok"] and result["applied"]
+        evidence = result["composition"][0]["evaluation"]
+        assert evidence["metrics"]["harmonic_duration"]["chord_tone_duration_ratio"] == 1.
+        return AIMessage(content="Bass placed.")
+
+    model = Scripted([tool_call("compose", args, "bass"), check_evidence])
     job = make_ctx(await open_bridge("compose-controls"), daw, model, "compose-controls", MemorySaver(), text=args["brief"])
     job.meta["spec_writer"] = writer
     assert (await run_agent(job)).text == "Bass placed."

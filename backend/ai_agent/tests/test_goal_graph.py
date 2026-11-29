@@ -658,6 +658,8 @@ async def test_production_passes_shared_half_bar_harmony_and_staged_parts_to_dep
     assert evaluated["expected_parts"] == evaluated["evaluated_parts"] == evaluated["verified_placed_parts"] == 4
     assert evaluated["sections"][0]["roles"] == ["bass", "chords", "drums", "melody"]
     assert all(part["provider"] == "llm" and part["candidate_id"] for part in evaluated["parts"])
+    bass_review = next(part for part in evaluated["parts"] if part["role"] == "bass")
+    assert bass_review["metrics"]["harmonic_duration"]["chord_tone_duration_ratio"] == 1.
     chord_row = next(row.row_id for row in daw.project.rows.values() if row.name == "Shared chords")
     clip = next(clip for clip in daw.project.clips.values() if clip.row_id == chord_row)
     assert clip.start_beat == 8
