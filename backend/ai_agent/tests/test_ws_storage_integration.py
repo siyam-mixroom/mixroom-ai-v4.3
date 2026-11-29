@@ -47,6 +47,92 @@ _REVOKE = "Set the tempo to 103 BPM."
 _RESTART = "Confirm the restart marker."
 _LOCAL_MIDI = "Compose a short original piano motif using local MIDI-LLM."
 _DENSE_MIDI = "Compose sixteen bars of dense piano."
+_WAVEFORM = "Measure the native piano mix."
+_PEAK_EFFECT = "Configure the reference tone EQ."
+_CALIBRATE = "Calibrate the reference tone."
+_PEAK_REJECT = "Try to reduce excessive true peak using the silent row."
+_PEAK = "Reduce excessive true peak in the reference tone."
+_PEAK_SAFE = "Check the reference tone headroom again."
+
+
+def _native_peak(tools, *, request, effects):
+    if "query_project_snapshot" not in tools:
+        return _native_call("query_project_snapshot", {"profile": "essential"}, "peak-project")
+    snapshot = json.loads(tools["query_project_snapshot"].content)
+    row_name = "Silent reference" if request == _PEAK_REJECT else "Reference tone"
+    row = next(row for row in snapshot["rows"] if row["name"] == row_name)
+    if request == _PEAK_EFFECT:
+        if "effect_ensure_configured" in tools:
+            result = json.loads(tools["effect_ensure_configured"].content)
+            assert result["ok"], result
+            return AIMessage(content="Configured the reference tone EQ.")
+        eq = next(effect for effect in effects if effect.get("effect_id") == "EQ 3-Band")
+        parameter = eq["parameters"][0]["parameter_id"]
+        return _native_call("effect_ensure_configured", {"row_id": row["row_id"], "effect_id": eq["effect_id"],
+                            "parameters": [{"parameter_id": parameter, "value": .53}]}, "native-peak-eq")
+    if request == _CALIBRATE:
+        if "row_set_gain_db" in tools:
+            assert json.loads(tools["row_set_gain_db"].content)["ok"]
+            return AIMessage(content="Calibrated the reference tone.")
+        if "query_analysis_master" not in tools:
+            return _native_call("query_analysis_master", {"range": {"start_beat": 0, "end_beat": 8}, "upload_preview": False}, "measure-tone")
+        report = json.loads(tools["query_analysis_master"].content)
+        assert "analysis" in report, report
+        assert "waveform" in report["analysis"], report
+        peak = report["analysis"]["waveform"]["loudness"]["true_peak_dbtp"]
+        gain = round(row["gain_db"] - .40 - peak, 3)
+        assert -60 <= gain <= 6, (gain, peak)
+        return _native_call("row_set_gain_db", {"row_id": row["row_id"], "gain_db": gain}, "calibrate-tone")
+    if "refine_true_peak" not in tools:
+        return _native_call("refine_true_peak", {"row_id": row["row_id"], "start_beat": 0, "end_beat": 8}, "native-refine")
+    result = json.loads(tools["refine_true_peak"].content)
+    if request == _PEAK_REJECT:
+        assert result["ok"] and result["applied"] is False and result["decision"] == "no_observed_audio_change", result
+        return AIMessage(content="Kept the original mix because the silent fader made no audible change.")
+    if request == _PEAK_SAFE:
+        assert result["ok"] and result["applied"] is False and result["decision"] == "already_meets_ceiling", result
+        return AIMessage(content="The measured headroom already meets the ceiling.")
+    assert result["ok"] and result["applied"] and result["verified"], result
+    assert result["baseline"]["true_peak_dbtp"] > -1 >= result["final"]["true_peak_dbtp"], result
+    assert abs(result["baseline"]["integrated_lufs"] - result["final"]["integrated_lufs"]) <= 1, result
+    assert result["revision_before"] != result["revision_after"], result
+    assert len(result["artifact_hashes"]) == 3 and all(len(digest) == 64 for digest in result["artifact_hashes"])
+    return AIMessage(content="Verified the isolated true-peak trim.")
+
+
+def _native_waveform(tools):
+    if "compose" not in tools:
+        return _native_call("compose", {"role": "chords", "brief": _WAVEFORM, "start_beat": 0, "length_bars": 2,
+            "density": "high", "instrument_id": "sfz.vsco.upright_piano",
+            "harmony": {"harmonic_rhythm_beats": 4, "progression": [{"chord": "C"}]}}, "waveform-piano")
+    assert json.loads(tools["compose"].content)["ok"]
+    if "query_project_snapshot" not in tools:
+        return _native_call("query_project_snapshot", {"profile": "essential"}, "waveform-project")
+    snapshot = json.loads(tools["query_project_snapshot"].content)
+    clip, = snapshot["clips"]
+    rows = [
+        ("query_analysis_master", {"range": {"start_beat": 0, "end_beat": 8}, "upload_preview": False}),
+        ("query_analysis_clip", {"clip_id": clip["clip_id"]}),
+        ("query_analysis_rows", {"row_ids": [clip["row_id"]]}),
+    ]
+    for name, args in rows:
+        if name not in tools:
+            return _native_call(name, args, name)
+        result = json.loads(tools[name].content)
+        assert "preview_path" not in result and "preview_upload_id" not in result, result
+        if name == "query_analysis_rows":
+            result = next(row for row in result["rows"] if row["row_id"] == clip["row_id"])
+        analysis = result.get("analysis", result)
+        report = analysis.get("waveform")
+        assert report, analysis
+        assert report["project_revision"] == snapshot["state_digest"]
+        assert report["sample_rate"] == analysis["pcm_sample_rate"] and report["channels"] in (1, 2)
+        assert report["range_beats"] == [0, 8]
+        assert len(report["sha256"]) == len(report["scope"]) == 64
+        assert report["run_id"] and report["query_id"]
+        assert -70 < report["loudness"]["integrated_lufs"] < 10
+        assert -70 < report["loudness"]["true_peak_dbtp"] < 10
+    return AIMessage(content="Verified master, clip and row waveform measurements.")
 
 
 def _dense_spec(brief, _errors):
@@ -124,6 +210,7 @@ class ScriptedTempo:
 class ScriptedNative(ScriptedTempo):
     def __init__(self, manifest, before_midi):
         self.instruments = manifest.get("instruments") or []
+        self.effects = manifest.get("effects") or []
         self.before_midi = before_midi
 
     async def ainvoke(self, messages):
@@ -136,6 +223,10 @@ class ScriptedNative(ScriptedTempo):
                 if message.content == "What does tempo mean?":
                     return AIMessage(content="Tempo is the speed of the beat.")
                 tools = {item.name: item for item in messages[index:] if item.type == "tool"}
+                if message.content == _WAVEFORM:
+                    return _native_waveform(tools)
+                if message.content in {_PEAK_EFFECT, _CALIBRATE, _PEAK_REJECT, _PEAK, _PEAK_SAFE}:
+                    return _native_peak(tools, request=message.content, effects=self.effects)
                 if message.content == _DENSE_MIDI:
                     if "compose" in tools:
                         result = json.loads(tools["compose"].content)
@@ -612,7 +703,7 @@ async def test_redis_postgres_socket_recovers_a_lost_verified_receipt(monkeypatc
 
 
 @pytest.mark.skipif(os.environ.get("AI_AGENT_NATIVE_E2E") != "1", reason="requires a native Flutter build target")
-@pytest.mark.parametrize("scenario", ["standard", "restart", "uncertain", "midi_llm", "segmented"])
+@pytest.mark.parametrize("scenario", ["standard", "restart", "uncertain", "midi_llm", "segmented", "waveform", "peak"])
 async def test_real_native_editor_gateway_worker_and_storage(monkeypatch, tmp_path, scenario):
     device = os.environ.get("AI_AGENT_NATIVE_DEVICE", "macos")
     if scenario == "restart" and device != "macos":
@@ -620,6 +711,9 @@ async def test_real_native_editor_gateway_worker_and_storage(monkeypatch, tmp_pa
     settings = get_settings()
     if scenario == "midi_llm" and (os.environ.get("AI_AGENT_NATIVE_MIDI_LLM") != "1" or device != "macos"):
         pytest.skip("requires opt-in local MIDI-LLM and macOS")
+    waveform_tools = {name: os.environ.get(name) for name in ("AI_AGENT_WAVEFORM_PYTHON", "AI_AGENT_WAVEFORM_FFMPEG")}
+    if scenario in {"waveform", "peak"} and (device != "macos" or not all(waveform_tools.values())):
+        pytest.skip("requires macOS and explicit paths to the local waveform tools")
     hosts = {"localhost", "127.0.0.1", "::1"}
     postgres = urlsplit(settings.database_url)
     assert postgres.hostname in hosts and postgres.path.endswith("_test")
@@ -643,7 +737,7 @@ async def test_real_native_editor_gateway_worker_and_storage(monkeypatch, tmp_pa
     async def configure(ctx, handler):
         ctx.meta.update(chat_model=ScriptedNative(ctx.manifest, before_midi), doc_store=MemoryDocStore([]),
                         disable_tracing=True, preferences={}, persist_usage=False, summarizer=None, planner=_native_plan,
-                        spec_writer=_dense_spec if scenario == "segmented" else _unexpected_composition)
+                        spec_writer=_dense_spec if scenario in {"segmented", "waveform"} else _unexpected_composition)
         return await handler(ctx)
 
     async def scripted(ctx):
@@ -665,6 +759,7 @@ async def test_real_native_editor_gateway_worker_and_storage(monkeypatch, tmp_pa
     monkeypatch.setitem(dispatch._HANDLERS, "agent", scripted)
     monkeypatch.setitem(dispatch._RESUME, "agent", scripted_resume)
     command_receipts = []
+    peak_query_reports = []
     held = {}
     released = set()
     received_batch = set()
@@ -673,9 +768,14 @@ async def test_real_native_editor_gateway_worker_and_storage(monkeypatch, tmp_pa
 
     async def drop_first_receipt(session, raw):
         frame = json.loads(raw)
+        if scenario == "peak" and frame.get("type") == "query.result":
+            result = frame.get("result") or {}
+            if isinstance(result, dict) and ("analysis" in result or "state_digest" in result):
+                peak_query_reports.append({"snapshot": result.get("state_digest"),
+                                           "waveform": result.get("analysis", {}).get("waveform")})
         if frame.get("type") == "command.result":
             command_receipts.append(frame)
-            if len(command_receipts) == 1 and scenario not in {"midi_llm", "segmented"}:
+            if len(command_receipts) == 1 and scenario not in {"midi_llm", "segmented", "waveform", "peak"}:
                 if scenario == "uncertain":
                     for task in list(worker._inflight):
                         task.cancel()
@@ -742,6 +842,7 @@ async def test_real_native_editor_gateway_worker_and_storage(monkeypatch, tmp_pa
                 "flutter", "test", "--no-pub", "-d", device, "--timeout", "2m",
                 "--dart-define=AI_AGENT_NATIVE_E2E=true", f"--dart-define=AI_AGENT_BASE_URL={endpoint}",
                 f"--dart-define=AI_AGENT_NATIVE_SCENARIO={scenario}",
+                *([f"--dart-define={key}={value}" for key, value in waveform_tools.items()] if scenario in {"waveform", "peak"} else []),
                 *([f"--dart-define=AI_AGENT_RESTART_ROOT={tmp_path}", "--dart-define=AI_AGENT_RESTART_STAGE=terminate"]
                   if scenario == "restart" else []),
                 "integration_test/ai_agent_full_stack_test.dart", cwd=_REPO_ROOT, stdout=output, stderr=asyncio.subprocess.STDOUT,
@@ -758,13 +859,33 @@ async def test_real_native_editor_gateway_worker_and_storage(monkeypatch, tmp_pa
                 )
                 assert await asyncio.wait_for(app.wait(), timeout=480) == 0, (await asyncio.to_thread(capture.read_text))[-7000:]
             else:
-                assert result == 0, log
-        if scenario in {"midi_llm", "segmented"}:
+                assert result == 0, (log, peak_query_reports)
+        if scenario == "peak":
+            effect, calibration, trim = command_receipts
+            assert effect["ok"] and calibration["ok"] and trim["ok"]
+            assert len(trim["receipts"]) == 1 and trim["receipts"][0]["ok"]
+            assert await delivery.receipt(trim["run_id"], trim["batch_id"]) is not None
+            async with db.session() as session:
+                finished = await session.get(Run, trim["run_id"])
+                assert finished and finished.terminal_frame and finished.terminal_frame["text"] == "Verified the isolated true-peak trim."
+            reports = [report["waveform"] for report in peak_query_reports
+                       if (report["waveform"] or {}).get("render_config") == "juce_isolated_row_trim_pcm16_v1"]
+            rejected_baseline, rejected_candidate, baseline, candidate, final, safe = reports
+            assert rejected_baseline["sha256"] == rejected_candidate["sha256"] == baseline["sha256"]
+            assert rejected_baseline["trial_row_id"] == rejected_candidate["trial_row_id"] != baseline["trial_row_id"]
+            assert rejected_baseline["project_revision"] == rejected_candidate["project_revision"] == baseline["project_revision"]
+            assert baseline["project_revision"] == candidate["project_revision"] != final["project_revision"]
+            assert final["project_revision"] == safe["project_revision"]
+            assert baseline["sha256"] != candidate["sha256"] == final["sha256"] == safe["sha256"]
+            print("Peak fixture (baseline, candidate, final):", [report["loudness"] for report in (baseline, candidate, final)])
+            return
+        if scenario in {"midi_llm", "segmented", "waveform"}:
             receipt, = command_receipts
             assert receipt["ok"]
             if scenario == "segmented":
                 assert len(receipt["receipts"]) == 3 and all(item["ok"] for item in receipt["receipts"])
-            expected_text = "Verified local MIDI." if scenario == "midi_llm" else "Verified both piano segments."
+            expected_text = {"midi_llm": "Verified local MIDI.", "segmented": "Verified both piano segments.",
+                             "waveform": "Verified master, clip and row waveform measurements."}[scenario]
             async with db.session() as session:
                 finished = await session.get(Run, receipt["run_id"])
                 assert finished and finished.terminal_frame and finished.terminal_frame["text"] == expected_text

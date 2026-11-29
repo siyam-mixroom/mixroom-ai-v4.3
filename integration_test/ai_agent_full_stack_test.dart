@@ -8,6 +8,7 @@ import 'package:integration_test/integration_test.dart';
 import 'package:mixroom/config/llm_config.dart';
 import 'package:mixroom/helpers/project_manager.dart';
 import 'package:mixroom/screens/audio_editor.dart';
+import 'package:path_provider/path_provider.dart';
 
 import 'ai_v3_eval_fixture.dart';
 import 'test_harness.dart';
@@ -34,7 +35,9 @@ void main() {
     final location = File('${root.path}/fixture-path');
     final directory = restartStage == 'reopen'
         ? Directory(await location.readAsString())
-        : (await createDevelopmentEvalFixture('empty_one_row')).directory;
+        : (await createDevelopmentEvalFixture(
+            scenario == 'peak' ? 'peak_refinement' : 'empty_one_row',
+          )).directory;
     if (restartStage == 'terminate') {
       await location.writeAsString(directory.path);
     }
@@ -42,6 +45,8 @@ void main() {
     final cancelBeforeVerification = Completer<void>();
     final verificationPaused = Completer<void>();
     List<Map>? generatedNotes;
+    String? calibratedDigest;
+    Map<String, Object?>? savedCalibration;
     late final AudioEditorEvaluationController editor;
     editor = AudioEditorEvaluationController(
       beforeVerifyAiBatch: () async {
@@ -51,6 +56,12 @@ void main() {
       },
       beforeApplyAiBatch: (frame) {
         final commands = (frame['commands'] as List).whereType<Map>();
+        if (scenario == 'peak' && frame['label'] == 'Reduce verified true peak') {
+          expect(commands.single['name'], 'row.set_gain_db');
+          expect(frame['expected_state_digest'], calibratedDigest);
+          expect(editor.stateDigest, calibratedDigest);
+          expect(_savedAudioState(projectFile), savedCalibration);
+        }
         if (scenario == 'midi_llm') {
           final command = commands.single;
           expect(command['name'], 'midi.create_clip');
@@ -115,6 +126,74 @@ void main() {
         return;
       }
       final undoDepth = start['undo_depth'] as int;
+      if (scenario == 'peak') {
+        await tester.runAsync(
+          () => editor.submit('Configure the reference tone EQ.').timeout(const Duration(seconds: 90)),
+        );
+        await tester.runAsync(
+          () => editor.submit('Calibrate the reference tone.').timeout(const Duration(seconds: 90)),
+        );
+        final calibrated = editor.snapshot();
+        calibratedDigest = editor.stateDigest;
+        expect(calibrated['undo_depth'], undoDepth + 2);
+        final effectsBefore = await tester.runAsync(() => editor.effectChain(0));
+        expect(effectsBefore, hasLength(1));
+        await tester.runAsync(() async {
+          await _waitFor(() => _chatMessages(projectFile).any(
+            (message) => message['text'] == 'Calibrated the reference tone.',
+          ));
+          savedCalibration = _savedAudioState(projectFile);
+        });
+        await tester.runAsync(() async {
+          await editor.submit('Try to reduce excessive true peak using the silent row.').timeout(const Duration(seconds: 90));
+          await _waitFor(() => _chatMessages(projectFile).any(
+            (message) => message['text'] == 'Kept the original mix because the silent fader made no audible change.',
+          ));
+          final cache = await getTemporaryDirectory();
+          final artifacts = Directory('${cache.path}/ai-agent-waveforms-v1');
+          expect(await artifacts.list().toList(), isEmpty);
+        });
+        expect(editor.stateDigest, calibratedDigest);
+        expect(editor.snapshot()['undo_depth'], undoDepth + 2);
+        await tester.runAsync(
+          () => editor.submit('Reduce excessive true peak in the reference tone.').timeout(const Duration(seconds: 90)),
+        );
+        final trimmed = editor.snapshot();
+        expect(trimmed['undo_depth'], undoDepth + 3);
+        expect(trimmed['clips'], calibrated['clips']);
+        expect(trimmed['transport'], calibrated['transport']);
+        expect(await tester.runAsync(() => editor.effectChain(0)), effectsBefore);
+        final acceptedDigest = editor.stateDigest;
+        await tester.runAsync(() async {
+          await editor.submit('Check the reference tone headroom again.').timeout(const Duration(seconds: 90));
+          await _waitFor(() => _chatMessages(projectFile).any(
+            (message) => message['text'] == 'The measured headroom already meets the ceiling.',
+          ));
+          final cache = await getTemporaryDirectory();
+          final artifacts = Directory('${cache.path}/ai-agent-waveforms-v1');
+          expect(await artifacts.list().toList(), isEmpty);
+        });
+        expect(editor.stateDigest, acceptedDigest);
+        expect(editor.snapshot()['undo_depth'], undoDepth + 3);
+        await tester.runAsync(editor.undo);
+        expect(editor.snapshot()['undo_depth'], undoDepth + 2);
+        expect(editor.snapshot()['rows'], calibrated['rows']);
+        expect(await tester.runAsync(() => editor.effectChain(0)), effectsBefore);
+        return;
+      }
+      if (scenario == 'waveform') {
+        await tester.runAsync(
+          () => editor.submit('Measure the native piano mix.').timeout(
+            const Duration(seconds: 90),
+          ),
+        );
+        expect(editor.snapshot()['clips'], hasLength(1));
+        expect(editor.snapshot()['undo_depth'], undoDepth + 1);
+        await tester.runAsync(editor.undo);
+        expect(editor.snapshot()['clips'], isEmpty);
+        expect(editor.snapshot()['undo_depth'], undoDepth);
+        return;
+      }
       if (scenario == 'segmented') {
         await tester.runAsync(
           () => editor
@@ -304,6 +383,14 @@ void main() {
       if (restartStage.isEmpty) await root.delete(recursive: true);
     }
   }, skip: !enabled);
+}
+
+Map<String, Object?> _savedAudioState(File projectFile) {
+  final project = jsonDecode(projectFile.readAsStringSync()) as Map;
+  return {
+    for (final key in ['rows', 'rowStates', 'rowEffects', 'tracks', 'master'])
+      key: project[key],
+  };
 }
 
 List<Map> _chatMessages(File file) {

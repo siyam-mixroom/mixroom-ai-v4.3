@@ -4798,9 +4798,20 @@ MixroomMacInputProbe &mixroomMacInputProbeV2()
     NSNumber *preserveRealtimePlayback = settings[@"preserveRealtimePlayback"];
     if ([preserveRealtimePlayback isKindOfClass:[NSNumber class]])
         options.preserveRealtimePlayback = [preserveRealtimePlayback boolValue];
+    NSNumber *isolatedRowGainId = settings[@"isolatedRowGainId"];
+    NSNumber *isolatedRowGainUi = settings[@"isolatedRowGainUi"];
+    if ([isolatedRowGainId isKindOfClass:[NSNumber class]] &&
+        [isolatedRowGainUi isKindOfClass:[NSNumber class]])
+    {
+        options.isolatedRowGainId = [isolatedRowGainId intValue];
+        options.isolatedRowGainUi = [isolatedRowGainUi doubleValue];
+    }
     NSNumber *timelineStartSeconds = settings[@"timelineStartSeconds"];
     if ([timelineStartSeconds isKindOfClass:[NSNumber class]])
         options.timelineStartSeconds = [timelineStartSeconds doubleValue];
+    NSNumber *analysisDurationSeconds = settings[@"analysisDurationSeconds"];
+    if ([analysisDurationSeconds isKindOfClass:[NSNumber class]])
+        options.analysisDurationSeconds = [analysisDurationSeconds doubleValue];
     NSString *clipSnapshotJson = settings[@"clipSnapshotJson"];
     if ([clipSnapshotJson isKindOfClass:[NSString class]] && clipSnapshotJson.length > 0)
         options.clipSnapshotJson = juceStringFromNSString(clipSnapshotJson);

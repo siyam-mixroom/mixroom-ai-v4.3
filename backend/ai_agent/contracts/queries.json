@@ -62,6 +62,24 @@
       "backed_by": "exportMix + analyzeAudioForPrompt (new client query)"
     },
     {
+      "name": "analysis.peak_trial",
+      "description": "Internal offline waveform comparison for a bounded row fader change, starting at project beat zero. This query never changes the active project.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "row_id": {"type": "integer", "minimum": 0},
+          "gain_db": {"type": "number", "minimum": -60, "maximum": 6},
+          "expected_state_digest": {"type": "string", "minLength": 1, "maxLength": 180},
+          "start_beat": {"type": "number", "enum": [0]},
+          "end_beat": {"type": "number", "exclusiveMinimum": 0}
+        },
+        "required": ["row_id", "gain_db", "expected_state_digest", "start_beat", "end_beat"],
+        "additionalProperties": false
+      },
+      "returns": "Scoped waveform report from isolated PCM export",
+      "backed_by": "JUCE isolated offline snapshot"
+    },
+    {
       "name": "analysis.key_tempo",
       "flutter_backend": true,
       "description": "The project's key and tempo with source and confidence: project means the user set it, estimate means the app inferred the key from the material, unset means no key is known; don't treat an unset key as known. This reads project settings; it does not listen to a clip.",

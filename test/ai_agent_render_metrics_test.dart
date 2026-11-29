@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mixroom/ai_agent/ai_agent_render_metrics.dart';
+import 'package:mixroom/ai_agent/ai_agent_waveform_evaluator.dart';
 
 void main() {
   test(
@@ -56,6 +57,41 @@ void main() {
     expect(proof.containsKey('phase_corr'), isFalse);
     expect(proof.containsKey('stereo_imbalance'), isFalse);
   });
+
+  test(
+    'verified waveform identity must match revision, window and PCM shape',
+    () {
+      final report = <String, dynamic>{
+        'version': 'native-wave-audio-1',
+        'project_revision': 'current',
+        'sample_rate': 48000,
+        'range_beats': [2.0, 10.0],
+        'channels': 2,
+        'frames': 192000,
+        'sha256': 'f' * 64,
+        'loudness': {'evaluator': 'ffmpeg version fixture'},
+      };
+      bool matches(Map<String, dynamic> value) => aiAgentWaveformMatches(
+        value,
+        revision: 'current',
+        startBeat: 2,
+        endBeat: 10,
+        durationSeconds: 4,
+        sampleRate: 48000,
+      );
+      expect(matches(report), isTrue);
+      expect(matches({...report, 'project_revision': 'stale'}), isFalse);
+      expect(
+        matches({
+          ...report,
+          'range_beats': [0, 8],
+        }),
+        isFalse,
+      );
+      expect(matches({...report, 'frames': 96000}), isFalse);
+      expect(matches({...report, 'sha256': 'truncated'}), isFalse);
+    },
+  );
 }
 
 List<int> _wave({required int channels}) {

@@ -13,6 +13,7 @@ from typing import Any
 from langchain_core.tools import StructuredTool
 
 from ...bridge.daw_bridge import DawBridge
+from ...composer.audio_evidence import PEAK_TRIAL_QUERY
 from ...composer.brief import ROLES
 from ...composer.motifs import KINDS
 from ...config import get_settings
@@ -34,6 +35,7 @@ PLAN_UPDATE = "plan_update"
 PROJECT_CHECKPOINT = "project_checkpoint"
 PROJECT_COMPARE = "project_compare"
 EVALUATE_MIDI = "evaluate_midi"
+REFINE_TRUE_PEAK = "refine_true_peak"
 
 _COMPOSITION = get_contracts().schemas["composition.schema.json"]["$defs"]
 _RELATIONSHIP = _COMPOSITION["Relationship"]
@@ -267,6 +269,19 @@ def agent_tools(manifest: dict[str, Any], contracts: Contracts, bridge: DawBridg
                            coroutine=_not_called, func=None),
         ])
     available = set(manifest.get("commands") or [])
+    if mutable and "row.set_gain_db" in available and {PEAK_TRIAL_QUERY, "project.snapshot"} <= set(manifest.get("queries") or []):
+        tools.append(StructuredTool(
+            name=REFINE_TRUE_PEAK,
+            description=("Only when the user requests a fix for excessive true peak, compare a small row fader trim in an isolated "
+                         "render and apply it if the master reaches -1 dBTP with no more than 1 LU change. "
+                         "The range must start at beat 0 and last no more than 30 seconds."),
+            args_schema={"type": "object", "properties": {
+                "row_id": {"type": "integer", "minimum": 0},
+                "start_beat": {"type": "number", "enum": [0]},
+                "end_beat": {"type": "number", "exclusiveMinimum": 0},
+            }, "required": ["row_id", "start_beat", "end_beat"], "additionalProperties": False},
+            coroutine=_not_called, func=None,
+        ))
     if {"project.snapshot", "clip.notes"} <= set(manifest.get("queries") or []):
         tools.append(StructuredTool(
             name=EVALUATE_MIDI,

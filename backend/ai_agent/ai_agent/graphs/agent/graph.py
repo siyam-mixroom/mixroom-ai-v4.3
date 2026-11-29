@@ -48,6 +48,7 @@ from .tools import (
     PRODUCE,
     PROJECT_CHECKPOINT,
     PROJECT_COMPARE,
+    REFINE_TRUE_PEAK,
     AgentTools,
     agent_tools,
 )
@@ -80,6 +81,7 @@ class AgentState(TypedDict, total=False):
     result_text: str
     receipts: list[dict[str, Any]]
     steering_ids: list[str]
+    peak_refinement_attempted: bool
     active_run_id: str
     replan: bool
     stop: bool
@@ -132,6 +134,7 @@ async def prepare(state: AgentState) -> dict[str, Any]:
         "result_text": "",
         "receipts": [],
         "steering_ids": [],
+        "peak_refinement_attempted": False,
         "active_run_id": ctx.run_id,
         "replan": False,
         "stop": False,
@@ -280,6 +283,19 @@ async def tools(state: AgentState) -> dict[str, Any]:
         return await limit({**state, "budget_reason": "The same actions were requested repeatedly without enough progress."})
     update: dict[str, Any] = {"tool_rounds": rounds, "tool_operations": operations, "previous_calls": fingerprint,
                               "repeated_calls": repeats, "phase": "tools", "pending": None}
+    if first := next((call for call in calls if call["name"] == REFINE_TRUE_PEAK), None):
+        if (len(calls) != 1 or state.get("peak_refinement_attempted") or operations + 7 > settings.agent_tool_operations
+                or not any(tool.name == REFINE_TRUE_PEAK for tool in kit.tools)):
+            return {**update, "messages": _answer_calls(calls, {"ok": False, "error": "peak_workflow_unavailable_or_budgeted"})}
+        update["peak_refinement_attempted"] = True
+        update["tool_operations"] = operations + 7
+        timeout = settings.agent_production_timeout_seconds if state.get("productions") else settings.agent_turn_timeout_seconds
+        applied = await _refine_true_peak(ctx, first, rounds, deadline=cfg["started"] + timeout)
+        update["messages"] = applied["messages"]
+        update["receipts"] = list(state.get("receipts") or []) + applied["receipts"]
+        if applied.get("snapshot_text") is not None:
+            update["snapshot_text"] = applied["snapshot_text"]
+        return update
     for name, kind, why in (
         (PRODUCE, "produce", "produce handles the whole request."),
         (DECIDE, "decide", "produce_decide handles the plan."),
@@ -350,6 +366,60 @@ async def tools(state: AgentState) -> dict[str, Any]:
     if applied.get("snapshot_text") is not None:
         update["snapshot_text"] = applied["snapshot_text"]
     return update
+
+
+async def _refine_true_peak(ctx: dispatch.JobContext, call: dict[str, Any], round_no: int, *, deadline: float) -> dict[str, Any]:
+    from ...composer.peak_refinement import choose_peak_trim, render_trial
+    from ...composer.technical_audio import compare_peak_safety
+
+    args = call.get("args") or {}
+    try:
+        # Only selection is timed here. Once an edit is issued, its normal durable
+        # receipt deadline must remain in force.
+        async with asyncio.timeout(min(85., max(0., deadline - time.monotonic()))):
+            result = await choose_peak_trim(ctx.bridge, args, ctx.meta.get("steering_seen") or [])
+    except TimeoutError:
+        result = {"ok": False, "error": "isolated_render_timeout"}
+    except BridgeError as exc:
+        if await _cancelled(ctx):
+            raise
+        result = {"ok": False, "error": exc.code, "message": exc.message}
+    if "proposal" not in result:
+        return {"messages": [_tool_message(call, result)], "receipts": []}
+    if time.monotonic() >= deadline:
+        return {"messages": [_tool_message(call, {"ok": False, "error": "run_time_limit"})], "receipts": []}
+
+    revision = result["revision_before"]
+    prepared = {"commands": [{"name": "row.set_gain_db", "args": result["proposal"]}], "digest": revision,
+                "before": await _compact_now(ctx, result["snapshot"]), "label": "Reduce verified true peak",
+                "round": round_no, "calls": [call]}
+    applied = await _apply(ctx, prepared, confirmed=False)
+    if not applied["receipts"]:
+        return applied
+    final_revision = applied.get("revision_after")
+    proof = {}
+    if final_revision:
+        try:
+            async with asyncio.timeout(max(0., deadline - time.monotonic())):
+                active = await ctx.bridge.snapshot("essential")
+                row = next((row for row in active.get("rows") or [] if row.get("row_id") == args["row_id"]), {})
+                gain = row.get("gain_db")
+                if (active.get("state_digest") == final_revision and isinstance(gain, (int, float))
+                        and abs(gain - result["proposal"]["gain_db"]) <= .015):
+                    proof = await render_trial(ctx.bridge, args, final_revision, gain)
+        except (BridgeError, TimeoutError):
+            # The edit already has a durable receipt. A failed verification must
+            # not turn it into a candidate eligible for replay.
+            pass
+    verdict = compare_peak_safety(result["baseline"], proof, expected_revisions=(revision, final_revision or ""))
+    summary = {"ok": verdict["choose"] == "trial", "applied": True, "verified": verdict["choose"] == "trial",
+               "decision": verdict["reason"], "baseline": result["baseline"].get("loudness"),
+               "trial": result["trial"].get("loudness"), "final": proof.get("loudness"),
+               "artifact_hashes": [report.get("sha256") for report in (result["baseline"], result["trial"], proof)],
+               "revision_before": revision, "revision_after": final_revision,
+               "receipts": command_receipts([{"name": "row.set_gain_db", "command_id": applied["receipts"][0]["command_id"]}],
+                                            applied["receipts"])}
+    return {**applied, "messages": [_tool_message(call, summary)]}
 
 
 async def _project_checkpoint_tool(ctx: dispatch.JobContext, call: dict[str, Any], checkpoints: list[dict[str, Any]]) -> dict[str, Any]:
@@ -848,7 +918,8 @@ async def _apply(ctx: dispatch.JobContext, prepared: dict[str, Any], *, confirme
         if prepared.get("composition"):
             payload["composition"] = prepared["composition"]
         snapshot_text = json.dumps(after, ensure_ascii=False, sort_keys=True) if after is not None else ""
-        return {"messages": _answer_calls(calls, payload), "receipts": list(result.receipts), "snapshot_text": snapshot_text}
+        return {"messages": _answer_calls(calls, payload), "receipts": list(result.receipts),
+                "snapshot_text": snapshot_text, "revision_after": result.state_digest}
     if (result.error or {}).get("code") == "unknown_outcome" or (not result.rolled_back and not result.user_declined):
         raise BridgeError("unknown_outcome", "The DAW could not verify the edit. Check the project before retrying.")
     if result.user_declined:

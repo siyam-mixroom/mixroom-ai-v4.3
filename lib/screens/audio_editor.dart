@@ -200,6 +200,7 @@ import 'package:mixroom/ai_agent/ai_agent_completion.dart';
 import 'package:mixroom/ai_agent/ai_agent_journal.dart';
 import 'package:mixroom/ai_agent/ai_agent_protocol.dart';
 import 'package:mixroom/ai_agent/ai_agent_render_metrics.dart';
+import 'package:mixroom/ai_agent/ai_agent_waveform_evaluator.dart';
 import 'package:mixroom/ai_agent/ai_agent_session.dart';
 import 'package:mixroom/ai_agent/ai_agent_task_plan.dart';
 import 'package:mixroom/widgets/ai_agent_task_progress.dart';
@@ -86089,6 +86090,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         platform: aiAgentPlatform(),
         deviceId: installationId,
         canMutate: _canMutateProject,
+        isolatedPeakTrial: AiAgentWaveformEvaluator.enabled(
+          LlmConfig.aiAgentBaseUrl.trim(),
+        ),
         instruments: catalog is List
             ? catalog
                   .whereType<Map>()
@@ -86164,6 +86168,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     String name,
     Map<String, dynamic> args,
   ) async {
+    if (name == 'analysis.peak_trial') {
+      return _measureAiAgentPeakTrial(args);
+    }
     if (name == 'analysis.master') {
       final measured = await _measureAiAgentMaster(args);
       if (measured != null) return measured;
@@ -86269,155 +86276,184 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     return <String, dynamic>{...estimate, 'rows': rows};
   }
 
-  /// Renders only [audibleEngineClipIds] over the window, before master
-  /// processing, and measures it. Null when the render or analysis fails.
+  /// Renders a bounded JUCE window and measures the editor-owned temporary WAV.
   Future<Map<String, dynamic>?> _renderAndMeasureAiAgent({
-    required Set<int> audibleEngineClipIds,
+    Set<int>? audibleEngineClipIds,
     required double startSec,
     required double endSec,
     required String label,
+    int? trialRowId,
+    double? trialGainDb,
   }) async {
-    if (audibleEngineClipIds.isEmpty || endSec <= startSec) return null;
-    File? output;
+    if (audibleEngineClipIds?.isEmpty == true ||
+        !startSec.isFinite || !endSec.isFinite || endSec <= startSec) {
+      return null;
+    }
+    final revision = _freshAiV3StateFingerprint();
+    final sampleRate = _preferredDawSampleRate;
+    final tempo = _tempo <= 0 ? 120.0 : _tempo;
+    final range = [startSec * tempo / 60.0, endSec * tempo / 60.0];
+    final duration = endSec - startSec;
+    final master = audibleEngineClipIds == null;
+    final gateway = LlmConfig.aiAgentBaseUrl.trim();
+    final localMeter = AiAgentWaveformEvaluator.enabled(gateway);
+    Directory? directory;
     try {
-      final tempDir = await getTemporaryDirectory();
-      output = File(
-        p.join(
-          tempDir.path,
-          'ai_agent_${label}_${DateTime.now().microsecondsSinceEpoch}.wav',
-        ),
+      directory = await AiAgentWaveformEvaluator.createRenderDirectory(
+        await getTemporaryDirectory(),
+      );
+      final output = File(p.join(directory.path, 'render.wav'));
+      final snapshot = _buildNativeExportClipSnapshotJson(
+        audibleClipIds: audibleEngineClipIds,
       );
       final rendered = await JuceAudioEngine.exportMix(
         output.path,
         format: 'wav',
-        sampleRate: _preferredDawSampleRate,
+        sampleRate: sampleRate,
         wavBitDepth: 16,
         wavDithering: false,
-        clipSnapshotJson: aiAgentWindowClipSnapshot(
-          _buildNativeExportClipSnapshotJson(
-            audibleClipIds: audibleEngineClipIds,
-          ),
+        clipSnapshotJson: localMeter ? snapshot : aiAgentWindowClipSnapshot(
+          snapshot,
           startSec: startSec,
           endSec: endSec,
         ),
-        audibleClipIds: audibleEngineClipIds.toList(growable: false),
-        bypassMasterProcessing: true,
+        audibleClipIds: audibleEngineClipIds?.toList(growable: false),
+        bypassMasterProcessing: !master,
         preserveRealtimePlayback: true,
         timelineStartSeconds: startSec,
+        analysisDurationSeconds: localMeter ? duration : null,
+        isolatedRowGainId: trialRowId,
+        isolatedRowGainUi: trialGainDb == null
+            ? null
+            : rowGainDbToUi(trialGainDb),
       );
-      if (rendered.isEmpty ||
+      if (rendered != output.path ||
           !await output.exists() ||
           await output.length() <= 44) {
         return null;
       }
       final raw = await JuceAudioEngine.analyzeAudioForPrompt(
         output.path,
-        trimEndMs: (endSec - startSec) * 1000.0,
+        trimEndMs: duration * 1000.0,
       );
-      final tempo = _tempo <= 0 ? 120.0 : _tempo;
-      final pcm = await aiAgentMeasurePcmWave(
-        output,
-        durationSeconds: endSec - startSec,
+      final pcm = await aiAgentMeasurePcmWave(output, durationSeconds: duration);
+      final measured = aiAgentVerifiedRenderAnalysis(
+        raw,
+        pcm,
+        master ? 'export' : 'render',
       );
-      final measured = aiAgentVerifiedRenderAnalysis(raw, pcm, 'render');
       if (measured.isEmpty) return null;
-      return <String, dynamic>{
+      final waveform = await AiAgentWaveformEvaluator.measure(
+        output,
+        gateway: gateway,
+        revision: revision,
+        startBeat: range[0],
+        endBeat: range[1],
+        durationSeconds: duration,
+        sampleRate: sampleRate,
+        configuration: trialRowId != null
+            ? 'juce_isolated_row_trim_pcm16_v1'
+            : master
+            ? 'juce_master_pcm16_v1'
+            : 'juce_solo_pre_master_pcm16_v1',
+      );
+      if (!mounted || revision != _freshAiV3StateFingerprint()) {
+        throw const AiAgentQueryException('The project changed while rendering.');
+      }
+      return {
         ...measured,
-        'window_beats': <double>[
-          double.parse((startSec * tempo / 60.0).toStringAsFixed(3)),
-          double.parse((endSec * tempo / 60.0).toStringAsFixed(3)),
-        ],
+        'window_beats': range,
+        if (waveform != null)
+          'waveform': {
+            ...waveform,
+            if (trialRowId != null) ...{
+              'trial_row_id': trialRowId,
+              'trial_gain_db': trialGainDb,
+            },
+          },
       };
+    } on AiAgentQueryException {
+      rethrow;
     } catch (error, stackTrace) {
       debugPrint('AI $label render fell back to an estimate: $error');
-      unawaited(
-        CrashReportingService.instance.captureException(
-          error,
-          stackTrace: stackTrace,
-        ),
-      );
+      unawaited(CrashReportingService.instance.captureException(
+        error, stackTrace: stackTrace,
+      ));
       return null;
     } finally {
-      final file = output;
-      if (file != null && await file.exists()) {
-        await file.delete();
+      if (directory != null) {
+        try {
+          await directory.delete(recursive: true);
+        } on FileSystemException catch (_) {
+          // A stale temp directory is owned by the app's cache.
+        }
       }
     }
   }
 
-  /// Offline master preview. A failed export falls back to the gain estimate.
   Future<Map<String, dynamic>?> _measureAiAgentMaster(
     Map<String, dynamic> args,
   ) async {
-    try {
-      final tempo = _tempo <= 0 ? 120.0 : _tempo;
-      final beatsPerBar = _timeSignatureNumerator <= 0
-          ? 4
-          : _timeSignatureNumerator;
-      final range = args['range'];
-      var startSeconds = 0.0;
-      var lengthMs = beatsPerBar * 8 * 60.0 / tempo * 1000.0;
-      if (range is Map) {
-        final startBeat = (range['start_beat'] as num?)?.toDouble() ?? 0;
-        final endBeat = (range['end_beat'] as num?)?.toDouble();
-        startSeconds = math.max(0, startBeat) * 60.0 / tempo;
-        if (endBeat != null && endBeat > startBeat) {
-          lengthMs = (endBeat - startBeat) * 60.0 / tempo * 1000.0;
-        }
-      }
-      final tempDir = await getTemporaryDirectory();
-      final output = File(
-        p.join(
-          tempDir.path,
-          'ai_agent_master_${DateTime.now().microsecondsSinceEpoch}.wav',
-        ),
-      );
-      if (await output.exists()) {
-        await output.delete();
-      }
-      final rendered = await JuceAudioEngine.exportMix(
-        output.path,
-        format: 'wav',
-        sampleRate: _preferredDawSampleRate,
-        wavBitDepth: 16,
-        wavDithering: false,
-        clipSnapshotJson: aiAgentWindowClipSnapshot(
-          _buildNativeExportClipSnapshotJson(),
-          startSec: startSeconds,
-          endSec: startSeconds + lengthMs / 1000.0,
-        ),
-        preserveRealtimePlayback: true,
-        timelineStartSeconds: startSeconds,
-      );
-      if (rendered.isEmpty ||
-          !await output.exists() ||
-          await output.length() <= 44) {
-        return null;
-      }
-      final raw = await JuceAudioEngine.analyzeAudioForPrompt(
-        output.path,
-        trimEndMs: lengthMs,
-      );
-      final pcm = await aiAgentMeasurePcmWave(
-        output,
-        durationSeconds: lengthMs / 1000,
-      );
-      final measured = aiAgentVerifiedRenderAnalysis(raw, pcm, 'export');
-      if (measured.isEmpty) return null;
-      return <String, dynamic>{
-        'analysis': measured,
-        'preview_path': output.path,
-      };
-    } catch (error, stackTrace) {
-      debugPrint('AI master export fell back to an estimate: $error');
-      unawaited(
-        CrashReportingService.instance.captureException(
-          error,
-          stackTrace: stackTrace,
-        ),
-      );
-      return null;
+    final tempo = _tempo <= 0 ? 120.0 : _tempo;
+    final beatsPerBar = _timeSignatureNumerator <= 0
+        ? 4.0
+        : _timeSignatureNumerator * 4.0 / _timeSignatureDenominator;
+    final range = args['range'];
+    final left = range is Map ? (range['start_beat'] as num?)?.toDouble() : null;
+    final right = range is Map ? (range['end_beat'] as num?)?.toDouble() : null;
+    final start = math.max(0.0, left ?? 0.0);
+    final end = right ?? start + beatsPerBar * 8.0;
+    final startSec = start * 60.0 / tempo;
+    final endSec = math.min(end * 60.0 / tempo, startSec + _aiAgentMaxRenderSeconds);
+    final measured = await _renderAndMeasureAiAgent(
+      startSec: startSec,
+      endSec: endSec,
+      label: 'master',
+    );
+    return measured == null ? null : {'analysis': measured};
+  }
+
+  Future<Map<String, dynamic>> _measureAiAgentPeakTrial(
+    Map<String, dynamic> args,
+  ) async {
+    if (!AiAgentWaveformEvaluator.enabled(LlmConfig.aiAgentBaseUrl.trim()) ||
+        !_canMutateProject || _isPlaying || _isRecording) {
+      throw const AiAgentQueryException('Isolated peak comparison is unavailable for this project state.');
     }
+    final revision = args['expected_state_digest'];
+    if (revision != _freshAiV3StateFingerprint()) {
+      throw const AiAgentQueryException('The project changed before the isolated render.');
+    }
+    final rowId = args['row_id'];
+    final gain = args['gain_db'];
+    final left = args['start_beat'];
+    final right = args['end_beat'];
+    final row = rowId is int
+        ? List<int>.generate(_rowGain.length, _rowIdAt).indexOf(rowId)
+        : -1;
+    if (row < 0 || row >= _rowGain.length ||
+        gain is! num || !gain.isFinite || gain < -60 || gain > 6 ||
+        left is! num || left != 0 ||
+        right is! num || !right.isFinite || right <= left) {
+      throw const AiAgentQueryException('The isolated request has an invalid row, level or range.');
+    }
+    final delta = rowGainUiToDb(_rowGain[row]) - gain;
+    if (delta < -.015 || delta > 1.015 || _tempo <= 0 ||
+        (right - left) * 60 / _tempo > _aiAgentMaxRenderSeconds) {
+      throw const AiAgentQueryException('The isolated fader or window exceeds the comparison limits.');
+    }
+    final measured = await _renderAndMeasureAiAgent(
+      startSec: left * 60.0 / _tempo,
+      endSec: right * 60.0 / _tempo,
+      label: 'peak_trial',
+      trialRowId: rowId as int,
+      trialGainDb: gain.toDouble(),
+    );
+    if (!_canMutateProject || _isPlaying || _isRecording ||
+        revision != _freshAiV3StateFingerprint() || measured?['waveform'] == null) {
+      throw const AiAgentQueryException('The editor could not verify a complete isolated render.');
+    }
+    return {'analysis': measured};
   }
 
   Future<AiAgentUserReply> _askAiAgent(Map<String, dynamic> frame) async {

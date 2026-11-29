@@ -18,8 +18,9 @@ class ContractTests(unittest.TestCase):
     def test_catalog_loaded(self):
         self.assertEqual(len(self.c.commands), 61)
         self.assertEqual(self.c.commands["project.duplicate"].execution, "transactional")
-        self.assertEqual(len(self.c.queries), 12)
+        self.assertEqual(len(self.c.queries), 13)
         self.assertIn("analysis.overlap", self.c.queries)
+        self.assertIn("analysis.peak_trial", self.c.queries)
         self.assertTrue(self.c.commands["row.delete"].destructive)
         self.assertEqual(self.c.commands["clip.separate_stems"].execution, "staged_job")
         self.assertEqual(self.c.commands["row.create"].output, "row")
@@ -86,6 +87,18 @@ class ToolSpecTests(unittest.TestCase):
 
     def test_hosted_plugin_tool_absent_without_plugins(self):
         self.assertNotIn("effect_ensure_hosted_plugin", self.by_name)
+
+    def test_peak_trial_is_advertised_without_exposing_the_raw_query(self):
+        from ai_agent.graphs.agent.tools import agent_tools
+
+        manifest = {**self.manifest, "queries": [*self.manifest["queries"], "analysis.peak_trial"]}
+        self.assertEqual(self.c.validate_manifest(manifest), [])
+        self.assertNotIn("query_analysis_peak_trial", specs_by_name(build_tool_specs(self.c, manifest)))
+        def tool_names(capabilities):
+            return {tool.name for tool in agent_tools(capabilities, self.c, None, None, language=None, app_version=None).tools}
+        self.assertIn("refine_true_peak", tool_names(manifest))
+        read_only = {**manifest, "access": {**manifest["access"], "can_mutate": False}}
+        self.assertNotIn("refine_true_peak", tool_names(read_only))
 
 
 if __name__ == "__main__":

@@ -48,6 +48,23 @@ def test_true_peak_loudness_and_render_binding(tmp_path):
     assert report["channels"] == 1 and "stereo" not in report
 
 
+def test_pcm_meter_uses_wav_demuxer_for_periodic_juce_pcm(tmp_path):
+    if shutil.which("ffmpeg") is None:
+        pytest.skip("requires FFmpeg")
+    wav = tmp_path / "periodic.wav"
+    period = b"".join(struct.pack("<hh", *[round(29000 * math.sin(i * math.pi / 24))] * 2) for i in range(48))
+    data = period * 4000
+    # JUCE reserves a JUNK chunk for a potential RF64 header. FFmpeg can mistake
+    # this particular repeating PCM sequence for MPEG-TS during automatic probing.
+    chunks = (b"WAVEJUNK" + struct.pack("<I", 52) + bytes(52) + b"fmt "
+              + struct.pack("<IHHIIHH", 16, 1, 2, 48000, 192000, 4, 16)
+              + b"data" + struct.pack("<I", len(data)) + data)
+    wav.write_bytes(b"RIFF" + struct.pack("<I", len(chunks)) + chunks)
+    report = measure_wav(wav, revision="periodic", range_beats=(0, 8))
+    assert report["frames"] == 192000 and report["sha256"]
+    assert report["loudness"]["true_peak_dbtp"] == pytest.approx(-1.06, abs=.1)
+
+
 def test_spectral_stereo_and_semantic_fixture(tmp_path):
     pytest.importorskip("numpy")
     wav = tmp_path / "stereo.wav"
