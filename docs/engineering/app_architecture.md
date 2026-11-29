@@ -13,6 +13,8 @@ screens, user workflows, app state, persistence orchestration, cloud calls, and
 most product logic. The native engine owns low-latency audio work and platform
 audio details.
 
+The V4 debug waveform meter runs on the editor machine. Flutter owns the temporary JUCE artifact and sends scoped measurements to the worker over the existing read-only query. [Composer evaluation](composer_v2/EVALUATION_SPEC.md)
+
 The cloud compatibility preflight pins deployed API/table identities and verifies
 old upload initialization followed by current completion. It changes tests and
 deployment-review evidence only. Existing authentication and service ownership

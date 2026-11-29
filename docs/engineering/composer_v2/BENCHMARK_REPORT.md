@@ -61,3 +61,24 @@ UV_PYTHON=3.12 uv run --with numpy python -m ai_agent.evals.composer.technical_a
 ```
 
 Play the A and B WAVs in `level-matched/` and enter ratings in a copy of `native-listening-sheet.json` before opening `native-answer-key.json`. The original JUCE files and level-matched playback files have separate measurement reports. The sheet remains unscored.
+
+## Live Music Intelligence increment
+
+The Mac MPS rerun used the same 24 eligible cases, case IDs, seeds, program mappings, FP32 checkpoint and 36-second timeout. It reproduced the same seven accepted briefs and 17 rejection reasons. Six density mismatches exceeded the removal budget and four lacked enough safely removable repeated attacks. No attempted candidate had notes removed. Deterministic tests separately exercise removal of subordinate percussion, repeated pitched attacks and whole repeated voicings. The adapter preserves metre pulses, phrase edges, kick and backbeat, and leaves authored material alone. It stops if repair would remove over 42% of attacks or 30% of summed sounding note duration. The provider remains experimental and disabled by default.
+
+| Measurement over the 24 attempts | Prior adapter | Live-intelligence rerun |
+|---|---:|---:|
+| Accepted | 7 | 7 |
+| Median inference | 25.867 s | 25.671 s |
+| Median local adaptation and validation | Uninstrumented | 0.828 ms |
+| Maximum local adaptation and validation | Uninstrumented | 6.190 ms |
+| Median request time | 25.868 s | 25.672 s |
+| Runtime-reported peak RSS | 7.998 GB | 7.998 GB |
+
+The same warm process reported 17.087 s cold load time. These single-host comparisons do not isolate normal timing variation. Raw and adapted diagnostics are retained locally in `live-intelligence/adapted-mps.json` beside the existing benchmark files.
+
+Generate a local scoring page beside the existing WAVs and open `native-listening.html` in a browser. It shows the original briefs, plays the level-matched files and exports only entered ratings and optional comments as JSON. The blank sheet, native WAVs and separate answer key are preserved. No producer ratings have been collected, so there is no preference analysis or ranking change.
+
+```sh
+UV_PYTHON=3.12 uv run --locked python -m ai_agent.evals.composer.native_listening "$LISTENING_DIRECTORY"
+```

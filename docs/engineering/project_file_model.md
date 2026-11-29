@@ -11,6 +11,8 @@ file behavior changes.
 
 The V4 assistant stores its delivery journal in app-support storage. A journal records a scoped run or batch and its receipt. Final replies stay in the completion inbox until a project autosave contains the matching chat message ID and text. Project JSON and the live DAW remain authoritative for project state. [Assistant delivery](ai_agent_refactor/COMMUNICATION_ARCHITECTURE.md)
 
+Assistant waveform WAVs live in the app's temporary cache for the duration of each query. Isolated fader trial results never enter the project schema. Only an accepted transactional fader edit is eligible for normal saves and Undo. [Composer evaluation](composer_v2/EVALUATION_SPEC.md)
+
 Mixroom projects combine timeline state, audio assets, generated data,
 preferences, undo/recovery metadata, and optional cloud-facing state. This page
 points to the code that owns those concerns and records the invariants that

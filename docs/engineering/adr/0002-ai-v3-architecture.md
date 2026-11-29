@@ -2,6 +2,8 @@
 
 > V3 compatibility record. [ADR 0004](0004-unified-agent-runtime.md) governs V4 orchestration and contract generation. Both use the shared prepared-action execution boundary.
 
+The V4 waveform receipt and isolated fader workflow use the V4 query catalog and shared row fader executor. The V3 HTTP planner continues to use its released request and response shapes. [Composer evaluation](../composer_v2/EVALUATION_SPEC.md)
+
 Status: Accepted; server-owned context-only V3 deployed, Flutter cutover in
 release-candidate verification
 

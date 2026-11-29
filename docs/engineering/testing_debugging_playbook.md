@@ -11,6 +11,8 @@ crash reporting, integration tests, or release gates change.
 This page tells a developer which checks to run and where to look when a change
 breaks app behavior.
 
+The V4 native waveform and peak fixtures use the macOS debug editor, local FFmpeg and an isolated Python interpreter. Commands and required storage are in the [Composer test report](composer_v2/TEST_REPORT.md#music-intelligence-verification).
+
 Normal app builds now include sharing without feature defines. The native runner
 restores those normal defaults; use `OWNER_NATIVE_RESTORE_DEFINES` only for an
 intentional alternate protected restore profile. Run

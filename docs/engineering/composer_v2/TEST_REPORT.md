@@ -39,3 +39,44 @@ The clean `0497b637` baseline reproduced 323 backend passes, 6 skips and 9 subte
 The native segmented fixture initially failed because the V4 adapter had not enabled typed MIDI row references. The corrected fixture verifies both clips, exact row membership, the 64-beat range, 320 notes, the terminal receipt and a single Undo. The gateway kept public MIDI command validation unchanged and accepts the internal reference only for a client that advertises support. [Requirement-by-requirement acceptance](ACCEPTANCE.md)
 
 Final local verification passed 337 backend tests with 8 opt-in or environment-dependent skips and 9 subtests. The optional NumPy run passed 111 focused tests including the audio fixtures. The listening fixture rendered four native pairs and the level-matching tool verified the audition files. The live local MIDI-LLM macOS case passed in 85.44 s and verified the generated notes, native master measurement, durable receipt and Undo. Dart analysis, Python type checking, lint, generated contracts, customer docs, knowledge and patterns checks passed. The isolated database migrated through revision `0009`.
+
+## Music Intelligence verification
+
+The clean `b987565c` baseline reproduced 337 backend passes, 8 skips and 9 subtests on disposable PostgreSQL and Redis. The Flutter JSON reporters established the difference between the historical 430 and 427 counts. The shared test IDs and skips match. `git diff 0497b637 b987565c -- test` found no added, removed or renamed test files. The two invocations are reproducible with Flutter's JSON reporter.
+
+```sh
+flutter test --no-pub --reporter json test/ai_agent_*_test.dart test/ai_v3_*_test.dart
+flutter test --no-pub --reporter json test/ai_agent_*_test.dart test/ai_v3_*_test.dart \
+  test/ai_chat_draft_while_thinking_contract_test.dart
+```
+
+The shorter command on `b987565c` yielded 427 passes and 4 skips. The expanded command on `0497b637` and the unchanged completed tests on the V1 worktree yielded 430 existing passes and 4 skips. These three IDs come from `test/ai_chat_draft_while_thinking_contract_test.dart`.
+
+- `thinking keeps the reused chat composer editable and focusable`
+- `thinking exposes Stop and only V4 can send a follow-up`
+- `finishing or stopping a request does not erase a typed draft`
+
+The historical summary logs do not preserve their full command lines. The recreated invocations produce both reported counts and account for the exact three IDs. The V1 sweep passed 431 focused Flutter tests with 4 skips, adding only the verified waveform identity test. All existing IDs and their statuses match the expanded baseline.
+
+The V1 backend suite passed 369 tests with 10 skips and 9 subtests. The V3 proxy passed 506 tests and 547 subtests. Python type checking reported zero errors and warnings. Ruff, contract schemas and generated Flutter identifiers, docs freshness, AI IP boundary, customer docs, knowledge and patterns checks passed. The disposable database migrated to head `0009`.
+
+Use Flutter 3.47.4, macOS with Xcode and CocoaPods, a disposable migrated PostgreSQL and Redis, and FFmpeg with `ebur128` and true-peak support. The Python path should point to the locked backend virtual environment with the package installed. The test sets the loopback gateway and passes the two local executable paths to Flutter. The debug app needs compatible bundled FFmpeg runtime libraries, supplied with `MIXROOM_DYLIB_FALLBACK_DIR` when the checkout lacks them.
+
+```sh
+cd backend/ai_agent
+UV_PYTHON=3.12 uv sync --locked --extra dev
+UV_PYTHON=3.12 uv run --locked alembic upgrade head
+AI_AGENT_WS_STORAGE_TESTS=1 AI_AGENT_NATIVE_E2E=1 \
+  AI_AGENT_WAVEFORM_PYTHON="$PWD/.venv/bin/python" AI_AGENT_WAVEFORM_FFMPEG="$(command -v ffmpeg)" \
+  UV_PYTHON=3.12 uv run --locked pytest -q tests/test_ws_storage_integration.py \
+  -k 'real_native and (waveform or peak)'
+UV_PYTHON=3.12 uv run --locked --with numpy pytest -q tests/test_composer_technical_audio.py tests/test_live_waveform.py
+```
+
+The `waveform` case runs the primary agent with scripted tool choices and uses actual native JUCE WAVs for master, clip and row measurements. It verifies EBU R128 values, sample geometry, artifact hash, run, query, revision and range. The `peak` case calibrates an original tone with a built-in EQ and uses the same agent to compare candidates, commit one fader trim and verify the durable receipt and active gain. The fixed demuxer is covered with an exact periodic PCM fixture. FFmpeg's format autoprobe had mistaken the native PCM for MPEG-TS on this host. Cancellation, steering, incompatible evidence and stale revisions have deterministic selection coverage. A running bounded native export may complete after a cancelled request. Its result cannot authorize a later write. Temporary artifacts are deleted on return. Later render requests prune process-termination leftovers older than ten minutes.
+
+The macOS peak isolation fixture verified the saved audio-state fields and live revision before commit, plus track data, transport and native EQ identity and parameters after commit and Undo. The 48 kHz stereo fixture measured −0.4 dBTP at −0.6 LUFS, then −1.2 dBTP at −1.4 LUFS after the trim. Candidate and final hashes matched. The case also rendered and rejected a trim on a silent row, verified identical baseline and rejected-candidate hashes, checked artifact cleanup and confirmed there was no edit for an already-safe result. The full fixture took 102.37 s including build and startup, with 5.514 s in the worker for the accepted refinement, its renders and durable receipt. The desktop `segmented` regression passed in 83.28 s. The `standard` fixture passed in 97.28 s with active steering, cancellation, permission changes and receipt recovery. The optional NumPy waveform suite passed all 16 tests.
+
+The final `waveform` fixture passed in 90.50 s including build and startup. The work from agent dequeue through piano placement and all three waveform scopes took 7.074 s. Raw benchmark diagnostics, final test logs and the paired Flutter JSON reporters are retained in `~/Desktop/MixRoom/composer-v2-evaluation/live-intelligence/`.
+
+The V4 debug meter is verified only on macOS. The inherited iOS simulator gate requires the pinned FFmpeg x86_64-compatible build and CocoaPods fetching the ONNX Runtime archive with valid TLS. Android SDK platforms 35 and 36, platform-tools, NDK `28.2.13676358`, an API 29+ emulator and host port forwarding are needed for the Android lifecycle fixture. See the [platform gate instructions](../ai_agent_refactor/TEST_REPORT.md). No real semantic inference or producer ratings are present. [Semantic checkpoint review](LICENSE_AND_PROVENANCE.md) · [Benchmark and listening results](BENCHMARK_REPORT.md)

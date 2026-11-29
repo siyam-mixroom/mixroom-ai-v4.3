@@ -16,6 +16,8 @@ Critical WebSocket operations use Redis for ordered delivery. Postgres stores is
 
 The canonical V4 catalog and query and WebSocket schemas generate Flutter wire identifiers and capabilities. Released V3 assets retain their own versioning. Flutter's V4 adapter bridges to the shared prepared-action executor.
 
+The optional `analysis.peak_trial` capability is registered in the gateway catalog before a Mac debug client advertises it. Older clients still negotiate the existing command and query set. The primary agent sees `refine_true_peak` only when the client advertises that read query and mutable fader capability. It cannot call the raw trial query. The meter stays on the editor machine and the agent receives evidence through the existing V4 query response. [Composer evaluation](../composer_v2/EVALUATION_SPEC.md)
+
 ## Consequences
 
 The existing V3 HTTP contracts and Flutter transaction components remain supported. V4 adds a replay extension to WebSocket version 1 and requires a coordinated gateway and worker rollout. Keeping LangGraph preserves approval checkpoints and avoids a second orchestrator. Redis and Postgres already exist in the stack and supply delivery and state ownership.
