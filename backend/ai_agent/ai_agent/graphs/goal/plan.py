@@ -751,7 +751,8 @@ def reusable_clips(origin: dict[str, Any], *, target_length: float,
 
 
 def arrangement_commands(plan: dict[str, Any], made: dict[str, dict[str, Any]], manifest: dict[str, Any],
-                         *, snapshot: dict[str, Any] | None = None, skipped: list[str] | None = None) -> list[dict[str, Any]]:
+                         *, snapshot: dict[str, Any] | None = None, skipped: list[str] | None = None,
+                         reuse_evidence: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     """Copy complete parts, retaining each clip's section-relative offset."""
     bar = beats_per_bar(plan["project"]["meter"])
     commands = []
@@ -772,6 +773,9 @@ def arrangement_commands(plan: dict[str, Any], made: dict[str, dict[str, Any]], 
             commands.extend({"name": "clip.duplicate_to", "args": {
                 "clip_id": clip["clip_id"], "destination_row_id": clip["row_id"], "start_beat": start + clip["offset_beats"],
             }} for clip in clips)
+            if reuse_evidence is not None:
+                reuse_evidence.append({"section": section["name"], "source_section": source, "role": part["role"],
+                                       "row_name": part["row_name"], "mode": "repeat", "verified_segments": len(clips)})
     return commands
 
 

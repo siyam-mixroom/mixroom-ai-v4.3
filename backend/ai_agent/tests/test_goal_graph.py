@@ -720,6 +720,14 @@ async def test_dense_piano_and_drums_reuse_all_segments_and_undo(world):
     outcome = await resume_goal(goal)
     assert outcome.text.startswith("Finished."), outcome.text
     assert not outcome.details["skipped"], outcome.text
+    reuse = outcome.details["music_evaluation"]["arranged_reuse"]
+    assert reuse["evidence_origin"] == "production_plan_and_placement_receipts"
+    assert reuse["project_revision"] and reuse["verified_segments"] == 8 and not reuse["partial"]
+    assert [(item["from_section"], item["to_section"], item["at_beat"], item["planned_gap_beats"])
+            for item in reuse["transitions"]] == [("Verse", "Chorus", 64, 0), ("Chorus", "Chorus Return", 128, 0)]
+    for transition, mode in zip(reuse["transitions"], ("repeat", "phrase_variation"), strict=True):
+        assert {(item["source_section"], item["mode"], item["role"], item["verified_segments"])
+                for item in transition["verified_reuse"]} == {("Verse", mode, "chords", 2), ("Verse", mode, "drums", 2)}
     for row_name, note_count in [("Dense Piano", 320), ("Dense Kit", 288)]:
         rows = [row.row_id for row in daw.project.rows.values() if row.name.startswith(row_name)]
         assert len(rows) == 1

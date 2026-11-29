@@ -21,6 +21,7 @@ import inspect
 import json
 import time
 from dataclasses import dataclass, field
+from itertools import pairwise
 from typing import Any, TypedDict
 
 from langgraph.config import get_config
@@ -580,7 +581,8 @@ async def _arrange_batch(state: GoalState, ctx: dispatch.JobContext) -> dict[str
     plan = state.get("plan") or {}
     made = dict(state.get("made") or {})
     skipped: list[str] = []
-    commands = arrangement_commands(plan, made, ctx.manifest, snapshot=snapshot, skipped=skipped)
+    reuse: list[dict[str, Any]] = []
+    commands = arrangement_commands(plan, made, ctx.manifest, snapshot=snapshot, skipped=skipped, reuse_evidence=reuse)
     for section in plan.get("sections") or []:
         for part in section["parts"]:
             if part.get("reuse_variation") != "phrase":
@@ -588,12 +590,29 @@ async def _arrange_batch(state: GoalState, ctx: dispatch.JobContext) -> dict[str
             variation = await _arrangement_variation(ctx, snapshot, plan, made, section, part)
             if variation:
                 commands.extend(variation)
+                reuse.append({"section": section["name"], "source_section": part["reuse_from_section"],
+                              "role": part["role"], "row_name": part["row_name"], "mode": "phrase_variation",
+                              "verified_segments": len(variation)})
             else:
                 skipped.append(f"the complete {part['role']} variation in {section['name']}")
     if commands:
         await ctx.bridge.status("running", mode="goal", phase="arrangement", progress=0.8, message="Arranging")
     receipts, error = await _apply(ctx, commands, "Arrange the sections", snapshot.get("state_digest"), "arrangement")
-    return {"receipts": receipts, "error": error, "reuse_skipped": skipped, "hold_cleanup": bool(error)}
+    result = {"receipts": receipts, "error": error, "reuse_skipped": skipped, "hold_cleanup": bool(error)}
+    if reuse and not error and len(receipts) == len(commands) and all(receipt.get("ok") for receipt in receipts):
+        sections = sorted(plan["sections"], key=lambda item: item["start_bar"])
+        bar = beats_per_bar(plan["project"]["meter"])
+        transitions = [{"from_section": prior["name"], "to_section": section["name"],
+                        "at_beat": (section["start_bar"] - 1) * bar,
+                        "planned_gap_beats": (section["start_bar"] - prior["start_bar"] - prior["length_bars"]) * bar,
+                        "verified_reuse": [part for part in reuse if part["section"] == section["name"]]}
+                       for prior, section in pairwise(sections) if any(part["section"] == section["name"] for part in reuse)]
+        result["music_evaluation"] = {**(state.get("music_evaluation") or {}), "arranged_reuse": {
+            "evidence_origin": "production_plan_and_placement_receipts", "project_revision": ctx.bridge.last_state_digest,
+            "verified_segments": len(receipts), "partial": bool(skipped), "transition_count": len(transitions),
+            "transitions": transitions[:12],
+        }}
+    return result
 
 
 async def _arrangement_variation(ctx, snapshot, plan, made, section, part) -> list[dict[str, Any]]:
