@@ -23,3 +23,9 @@ Source tests are under `backend/ai_agent/tests` and the native fixture is `integ
 ## V4 production reliability
 
 The [production reliability report](PRODUCTION_RELIABILITY.md) adds the manual incident evidence, exact two-minute production fixture, measured master coverage and partial continuation gates to this record. It identifies remaining native and real-provider verification.
+
+| Reliability gate | Result or limitation |
+|---|---|
+| Exact two-minute native script | The production acceptance case verified 120 seconds, 20 section roles, 24 clips, audibility in all four windows, a final high of −1.1 dBTP, durable receipts and Undo. |
+| Targeted continuation | The backend fixture proves a stale checkpoint refuses mutation and a current one places only the missing pad parts. An uncertain mutation is ineligible for replay. This continuation has backend coverage. |
+| Release acceptance | Live OpenAI token and cost comparison, producer ratings and mobile lifecycle remain open. The local reviewed budget override is for development. |

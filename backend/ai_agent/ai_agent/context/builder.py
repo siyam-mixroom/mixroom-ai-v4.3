@@ -113,6 +113,16 @@ def compact_active_history(history: Sequence[BaseMessage], *, current_id: str, t
                         "changes_applied", "result", "plan", "genre", "plan_title", "skipped", "receipt", "receipts", "findings", "coverage",
                         "summary", "rows", "clips", "groups", "project", "analysis", "technical_findings",
                     }}
+                    if message.name == "query_project_snapshot":
+                        fields = {
+                            "rows": {"row_id", "name", "kind", "instrument_id", "gain_db", "muted", "group_id"},
+                            "clips": {"clip_id", "row_id", "name", "kind", "start_beat", "length_beats", "note_count"},
+                            "groups": {"group_id", "name", "row_ids"},
+                        }
+                        for key, allowed in fields.items():
+                            if isinstance(items := payload.get(key), list):
+                                payload[key] = [{name: value for name, value in item.items() if name in allowed}
+                                                for item in items[:12] if isinstance(item, dict)]
                     payload["compacted"] = True
                 group[index] = message.model_copy(update={"content": fit_json(payload, 2200)})
             if isinstance(message, AIMessage) and message.tool_calls and count_tokens(message) > 500:

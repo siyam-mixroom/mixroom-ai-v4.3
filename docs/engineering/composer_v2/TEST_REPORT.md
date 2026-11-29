@@ -84,3 +84,18 @@ The V4 debug meter is verified only on macOS. The inherited iOS simulator gate r
 ## V4 production reliability
 
 The [production reliability report](PRODUCTION_RELIABILITY.md) records the comparison against `06ba4b2c`, fixture commands and scoped verification.
+
+The reviewed baseline `06ba4b2c` passed 369 backend tests with 10 skips and 9 subtests. The reliability checkout passed 372 backend tests with 12 opt-in skips and 9 subtests. The V3 proxy passed 506 tests and 547 subtests. The focused Flutter run passed 489 tests with 4 skips, including the 58 existing assistant action flow tests. Full Flutter on the baseline and reliability checkout each had 4,596 passes, 28 skips and the same 26 failing tests. The comparison matched relative file paths and test names. Python type checking reported zero errors and zero warnings. Ruff, contract schemas and generated Flutter contract checks, the AI IP boundary, knowledge, patterns and docs freshness checks passed.
+
+A fresh disposable PostgreSQL database migrated to `0009`, the current head. The optional `alembic check` reported the same pre-existing differences on both trees. LangGraph creates its own checkpoint tables and migrations own the four HNSW indexes that Alembic's ORM comparison flags. This increment carries no migration.
+
+The measured native production run `36452458` completed its worker segment in 145.454 seconds. JUCE rendered the four contiguous windows below as stereo 48 kHz PCM. A 3.4 dB level adjustment followed the initial full-window measurement. The four post-adjustment windows each met the −1.0 dBTP ceiling. The app persisted the completion message. The fixture verified all 20 required section parts, 24 physical MIDI clips, durable receipts, correct duration and Undo back to an empty arrangement.
+
+| Window in quarter-note beats | Duration | Integrated loudness | True peak | WAV hash prefix |
+|---|---:|---:|---:|---|
+| 0–60 | 30 s | −14.4 LUFS | −1.8 dBTP | `084f96e5272a` |
+| 60–120 | 30 s | −14.4 LUFS | −1.5 dBTP | `ed1027ac5f2d` |
+| 120–180 | 30 s | −14.2 LUFS | −1.1 dBTP | `6e902be4c74e` |
+| 180–240 | 30 s | −14.4 LUFS | −1.5 dBTP | `ed1027ac5f2d` |
+
+The native `standard` and `peak` cases passed in the same matrix, including active steering during approved production, stale and duplicate approval, worker receipt recovery, permission revocation, cancellation rollback and the restricted peak trial. The scripted master fault tests prove that a missing or wrong-revision waveform preserves the arrangement and reports partial completion.

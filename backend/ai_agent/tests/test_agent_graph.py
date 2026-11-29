@@ -533,6 +533,26 @@ def _result(messages, call_id: str) -> dict:
     return json.loads(found[0].content)
 
 
+def test_active_history_retains_snapshot_identity_after_removing_large_note_payload():
+    from ai_agent.context.builder import compact_active_history
+
+    call = tool_call("query_project_snapshot", {}, "clip-snapshot")
+    revision = "verified-project-revision"
+    raw = {"state_digest": revision, "clips": [{"clip_id": "piano", "row_id": 7, "start_beat": 0,
+                                                "midi_notes": [[60, i / 4, .25, .7] for i in range(300)]}]}
+    result = ToolMessage(name="query_project_snapshot", tool_call_id="clip-snapshot", content=json.dumps(raw))
+    original = HumanMessage(id="user:run", content="Make a two-minute backing track.")
+    steering = HumanMessage(id="steering:1", content="Keep the lead soft.")
+    recent = [HumanMessage(content=f"Follow-up {i}") for i in range(3)]
+    compacted, _ = compact_active_history([original, steering, call, result, *recent], current_id=original.id or "", token_budget=4096)
+
+    compact_result = _result(compacted, "clip-snapshot")
+    assert compact_result["state_digest"] == revision
+    assert compact_result["clips"] == [{"clip_id": "piano", "row_id": 7, "start_beat": 0}]
+    assert compacted[:3] == [original, steering, call]
+    assert json.loads(result.content)["clips"][0]["midi_notes"] == raw["clips"][0]["midi_notes"]
+
+
 async def test_produce_hands_the_plan_to_the_model_which_writes_the_question(world):
     daw, frames, open_bridge, _ = world
     saver = MemorySaver()

@@ -68,7 +68,8 @@ def _native_mix_scopes(tools, operation):
     if operation == "setup":
         if "compose" not in tools:
             return _native_call("compose", {"role": "chords", "brief": "Two bars of native piano", "length_bars": 2,
-                                "new_row_name": "Scope Piano", "density": "high", "instrument_id": "sfz.vsco.upright_piano"},
+                                "new_row_name": "Scope Piano", "density": "high", "instrument_id": "sfz.vsco.upright_piano",
+                                "harmony": {"harmonic_rhythm_beats": 4, "progression": [{"chord": "C"}]}},
                                 "scope-piano")
         composition = json.loads(tools["compose"].content)
         assert composition["ok"], composition
