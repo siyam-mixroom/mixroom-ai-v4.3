@@ -69,6 +69,7 @@ Future<Map<String, dynamic>> _measure(
   var remaining = frames;
   var samplePeak = 0;
   var fullScale = 0;
+  var totalPower = 0.0;
   var windowPower = 0.0;
   var windowUsed = 0;
   final windowFrames = sampleRate ~/ 10;
@@ -92,6 +93,7 @@ Future<Map<String, dynamic>> _measure(
       windowUsed++;
       if (windowUsed == windowFrames) {
         windows.add(_db(math.sqrt(windowPower / (windowUsed * channels))));
+        totalPower += windowPower;
         windowPower = 0;
         windowUsed = 0;
       }
@@ -100,6 +102,7 @@ Future<Map<String, dynamic>> _measure(
   }
   if (windowUsed != 0) {
     windows.add(_db(math.sqrt(windowPower / (windowUsed * channels))));
+    totalPower += windowPower;
   }
   final active = windows.where((level) => level > -65).toList()..sort();
   final first = windows.indexWhere((level) => level > -65);
@@ -109,6 +112,7 @@ Future<Map<String, dynamic>> _measure(
       : 0;
   return {
     'sample_peak_dbfs': _db(samplePeak / 32768),
+    'pcm_rms': math.sqrt(totalPower / (frames * channels)),
     'full_scale_sample_ratio': fullScale / (frames * channels),
     'pcm_channels': channels,
     'pcm_sample_rate': sampleRate,

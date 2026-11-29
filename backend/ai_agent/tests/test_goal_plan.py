@@ -199,15 +199,15 @@ class PlanTests(unittest.TestCase):
         raw["sections"].append({"name": "End", "function": "outro", "start_bar": 9, "length_bars": 4, "parts": [{"role": "bass", "row_name": "Bass"}]})
         plan, _ = normalize_plan(raw, snapshot=snap, genre="lofi", run_id="run-long", length_seconds=60)
         sections = plan["sections"]
-        self.assertEqual(plan["project"]["length_bars"], 32)
+        self.assertEqual(plan["project"]["length_bars"], 30)
         self.assertEqual([s["name"] for s in sections], ["Loop A", "Loop B", "Loop A 2", "Loop B 2", "Loop A 3", "Loop B 3", "Loop A 4", "End"])
-        self.assertEqual(sections[-1]["start_bar"], 29)
+        self.assertEqual(sections[-1]["start_bar"] + sections[-1]["length_bars"] - 1, 30)
         self.assertEqual(sections[3]["parts"][0]["reuse_from_section"], "Loop A")
         self.assertEqual(sections[3]["parts"][1]["reuse_from_section"], "Loop B")
-        self.assertIn("32-bar lo-fi song", plan["summary"])
-        self.assertIn("about 1:04", plan["summary"])
+        self.assertIn("30-bar lo-fi song", plan["summary"])
+        self.assertIn("about 1:00", plan["summary"])
 
-    def test_parts_over_the_cap_are_named(self):
+    def test_parts_over_the_cap_are_rejected_before_approval(self):
         _, snap, manifest = _snap()
         raw = _raw()
         roles = ["drums", "bass", "chords", "pad", "lead"]
@@ -216,11 +216,10 @@ class PlanTests(unittest.TestCase):
             for index, name in enumerate(["Intro", "Verse", "Chorus", "Bridge"])
         ]
         plan, _ = normalize_plan(raw, snapshot=snap, genre="rock", run_id="run-cap")
-        notes = assess(plan, manifest)["notes"]
-        self.assertIn("A song can have 16 new parts, so I left out the lead in Intro, the lead in Verse, the lead in Chorus, the lead in Bridge.", notes)
-        dropped = {(job["section"], job["role"]) for job in composition_jobs(plan, snap)}
-        self.assertNotIn(("Intro", "lead"), dropped)
-        self.assertEqual(len(dropped), 16)
+        feasibility = assess(plan, manifest)
+        self.assertFalse(feasibility["ok"])
+        self.assertIn("Use at most 16 new parts. Reuse compatible material for the other required parts.", feasibility["notes"])
+        self.assertEqual(len(composition_jobs(plan, snap)), 20)
 
     def test_batches_split_on_the_editor_byte_limit(self):
         note = {"pitch": 60, "start_beat": 0.0, "length_beats": 0.5}

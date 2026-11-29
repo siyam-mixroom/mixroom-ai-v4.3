@@ -13,8 +13,10 @@ import re
 from typing import Any, TypedDict
 
 from ...composer.brief import choose_instrument
-from ...composer.context import default_harmony, harmony_problem
+from ...composer.context import default_harmony, harmony_problem, harmony_spans
+from ...composer.source import note_limit
 from ...composer.theory import SCALES, TONICS, beats_per_bar, project_key
+from ...composer.validate import density_note_limit
 from ...knowledge.genres import GENRES
 from ..common import stable_id
 from .mix import profile_for, targets_for
@@ -82,20 +84,25 @@ def normalize_plan(raw: dict[str, Any], *, snapshot: dict[str, Any], genre: str,
     if not isinstance(raw, dict):
         return None, ["plan must be an object"]
     warnings: list[str] = []
+    unsupported: list[str] = []
     sections = []
+    if not isinstance(raw.get("sections"), list) or len(raw["sections"]) > 24:
+        return None, ["the plan requires a list of at most 24 sections"]
     for index, section in enumerate(raw.get("sections") or []):
         if not isinstance(section, dict):
-            continue
+            return None, [f"section {index + 1} must be an object"]
         parts = []
+        if not isinstance(section.get("parts"), list) or not 1 <= len(section["parts"]) <= 12:
+            return None, [f"section {index + 1} needs 1 to 12 parts"]
         for part in section.get("parts") or []:
             if not isinstance(part, dict):
-                continue
+                return None, [f"section {index + 1} contains an invalid part"]
             role = _ALIAS.get(str(part.get("role") or "").strip().lower(), str(part.get("role") or "").strip().lower())
             if role in _UNAVAILABLE:
-                warnings.append(f"{role} parts are not available yet")
+                unsupported.append(f"{role} parts are not available yet")
                 continue
             if role not in _COMPOSABLE:
-                warnings.append(f"dropped unknown role {part.get('role')!r}")
+                unsupported.append(f"unknown role {part.get('role')!r}")
                 continue
             row_name = str(part.get("row_name") or _title(role))[:80]
             kept: dict[str, Any] = {"role": role, "row_name": row_name}
@@ -140,10 +147,18 @@ def normalize_plan(raw: dict[str, Any], *, snapshot: dict[str, Any], genre: str,
             **({"harmony": section["harmony"]} if section.get("harmony") is not None else {}),
             "parts": parts,
         })
+    if unsupported:
+        return None, list(dict.fromkeys(unsupported))
     if not sections:
         return None, ["the plan needs at least one section with a drum, bass, chord, pad, melody, lead, or arp part"]
     if not any(not part.get("reuse_from_section") for section in sections for part in section["parts"]):
         return None, ["the plan only copies earlier parts and never writes a new one"]
+    sections.sort(key=lambda section: section["start_bar"])
+    if len({section["name"].casefold() for section in sections}) != len(sections):
+        return None, ["section names must be unique"]
+    if any(after["start_bar"] < before["start_bar"] + before["length_bars"]
+           for before, after in zip(sections, sections[1:], strict=False)):
+        return None, ["section bar ranges overlap"]
     share_rows(sections)
     supplied_project = raw.get("project")
     project_in = supplied_project if isinstance(supplied_project, dict) else {}
@@ -152,11 +167,29 @@ def normalize_plan(raw: dict[str, Any], *, snapshot: dict[str, Any], genre: str,
         if "harmony" in section and (problem := harmony_problem(section["harmony"], project)):
             return None, [f"{section['name']} harmony: {problem}"]
     warnings.extend(key_notes)
+    bar_seconds = beats_per_bar(project["meter"]) * 60.0 / project["tempo_bpm"]
+    target_bars = max(1, round(float(length_seconds) / bar_seconds)) if length_seconds else None
+    original_geometry = [(section["start_bar"], section["length_bars"]) for section in sections]
     if length_seconds:
-        bar_seconds = beats_per_bar(project["meter"]) * 60.0 / project["tempo_bpm"]
-        sections = fit_length(sections, round(float(length_seconds) / bar_seconds))
-        project["length_bars"] = min(512, _end_bar(sections))
+        sections = fit_length(sections, target_bars or 1)
+    if target_bars is not None and (_reuse_length_mismatch(sections) or abs(_end_bar(sections) - target_bars) > 1):
+        if lengths := _fit_reuse_lengths(sections, target_bars):
+            sections = _reflow_sections(sections, lengths)
+    if target_bars is not None and abs(_end_bar(sections) - target_bars) > 1:
+        return None, [f"fit the arrangement within one bar of the requested {target_bars} bars"]
+    if reuse_errors := _validate_reuse(sections, project):
+        return None, reuse_errors
+    if original_geometry != [(section["start_bar"], section["length_bars"]) for section in sections]:
+        warnings.append("Section boundaries were adjusted to the duration and executable reuse lengths shown here.")
+    if _end_bar(sections) > 512:
+        return None, ["the final section must end within 512 bars"]
+    project["length_bars"] = _end_bar(sections)
     rows = _rows(raw.get("rows"), sections)
+    if len(rows) > 32:
+        return None, ["the plan needs more than the supported 32 logical rows"]
+    row_roles = {row["row_name"].lower(): row["role"] for row in rows}
+    if any(row_roles[part["row_name"].lower()] != part["role"] for section in sections for part in section["parts"]):
+        return None, ["different musical roles need distinct row names"]
     style = [str(tag)[:40] for tag in (raw.get("style_tags") or [genre]) if str(tag).strip()][:8]
     if genre and genre not in style:
         style = [genre, *style][:8]
@@ -177,7 +210,88 @@ def normalize_plan(raw: dict[str, Any], *, snapshot: dict[str, Any], genre: str,
         "summary": summary,
         "feasibility": {"ok": True, "notes": list(dict.fromkeys(warnings))},
     }
+    if length_seconds:
+        plan["duration"] = {"requested_seconds": length_seconds, "planned_seconds": project["length_bars"] * bar_seconds,
+                            "tolerance_seconds": bar_seconds}
     return plan, []
+
+
+def _reuse_length_mismatch(sections: list[dict[str, Any]]) -> bool:
+    lengths = {section["name"]: section["length_bars"] for section in sections}
+    return any(source in lengths and lengths[source] != section["length_bars"]
+               for section in sections for part in section["parts"] if (source := part.get("reuse_from_section")))
+
+
+def _fit_reuse_lengths(sections: list[dict[str, Any]], target: int) -> list[int]:
+    """Keep all linked source/destination lengths equal while fitting the requested duration."""
+    indices = {section["name"]: index for index, section in enumerate(sections)}
+    groups = [{index} for index in range(len(sections))]
+    for index, section in enumerate(sections):
+        for part in section["parts"]:
+            source = indices.get(part.get("reuse_from_section"))
+            if source is None or groups[source] is groups[index]:
+                continue
+            combined = groups[source] | groups[index]
+            for member in combined:
+                groups[member] = combined
+    unique = sorted({tuple(sorted(group)) for group in groups})
+    fits: dict[int, tuple[int, list[int]]] = {0: (0, [])}
+    for group in unique:
+        following: dict[int, tuple[int, list[int]]] = {}
+        for length in range(1, 17):
+            cost = sum((length - sections[index]["length_bars"]) ** 2 for index in group)
+            for total, (prior_cost, choices) in fits.items():
+                adjusted = total + length * len(group)
+                if adjusted <= target + 1 and (adjusted not in following or prior_cost + cost < following[adjusted][0]):
+                    following[adjusted] = (prior_cost + cost, [*choices, length])
+        fits = following
+    available = [value for value in (target, target - 1, target + 1) if value in fits]
+    if not available:
+        return []
+    best = min(available, key=lambda value: (abs(value - target), fits[value][0]))
+    lengths = [0] * len(sections)
+    for group, length in zip(unique, fits[best][1], strict=True):
+        for index in group:
+            lengths[index] = length
+    return lengths
+
+
+def _validate_reuse(sections: list[dict[str, Any]], project: dict[str, Any]) -> list[str]:
+    """Prove each reuse from an earlier complete origin, flattening exact-copy chains."""
+    errors = []
+    earlier: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {}
+    bar = beats_per_bar(project["meter"])
+    for section in sections:
+        active: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {}
+        for part in section["parts"]:
+            key = part_key(section["name"], part["role"], part["row_name"])
+            if key in active:
+                errors.append(f"{section['name']} has a duplicate logical part on {part['row_name']}")
+            active[key] = (section, part)
+            source = part.get("reuse_from_section")
+            if not source:
+                continue
+            match = earlier.get(part_key(source, part["role"], part["row_name"]))
+            if match is None:
+                errors.append(f"{section['name']} {part['role']} needs a matching earlier source in {source}")
+                continue
+            origin_section, origin_part = match
+            if origin_part.get("reuse_variation") == "phrase":
+                errors.append(f"{section['name']} cannot reuse the already varied phrase in {source}")
+                continue
+            length = section["length_bars"] * bar
+            if origin_section["length_bars"] != section["length_bars"]:
+                errors.append(f"{section['name']} and its source {source} must have the same bar length")
+                continue
+            if part["role"] != "drums":
+                source_harmony = origin_section.get("harmony") or default_harmony(project)
+                target_harmony = section.setdefault("harmony", source_harmony)
+                if harmony_spans(source_harmony, length) != harmony_spans(target_harmony, length):
+                    errors.append(f"{section['name']} and its source {source} need compatible harmony for {part['role']}")
+                    continue
+            part["reuse_from_section"] = origin_part.get("reuse_from_section") or source
+        earlier.update(active)
+    return errors
 
 
 def diff_plan(
@@ -355,8 +469,8 @@ def normalize_improve(raw: Any, *, base: dict[str, Any], snapshot: dict[str, Any
     }, []
 
 
-def assess(plan: dict[str, Any], manifest: dict[str, Any]) -> dict[str, Any]:
-    """Refuse a plan this device cannot insert. Sample and fx parts are already gone."""
+def assess(plan: dict[str, Any], manifest: dict[str, Any], snapshot: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Refuse a plan the negotiated editor cannot insert and estimate placement work."""
     notes = list((plan.get("feasibility") or {}).get("notes") or [])
     if plan.get("kind") == "diff":
         if "mix.apply_goal" not in set(manifest.get("commands") or []):
@@ -365,13 +479,43 @@ def assess(plan: dict[str, Any], manifest: dict[str, Any]) -> dict[str, Any]:
     if "midi.create_clip" not in set(manifest.get("commands") or []):
         return {"ok": False, "notes": ["This device cannot insert MIDI, so I didn't build the song."] + notes}
     composable = [(section, part) for section in plan["sections"] for part in section["parts"] if not part.get("reuse_from_section")]
+    errors = []
     if len(composable) > MAX_COMPOSE:
-        # Same order as composition_jobs, so these are the parts it drops.
-        composable.sort(key=lambda item: (COMPOSABLE.index(item[1]["role"]), int(item[0]["start_bar"])))
-        dropped = [f"the {part['role']} in {section['name']}" for section, part in composable[MAX_COMPOSE:]]
-        listed = ", ".join(dropped[:4]) + (f", and {len(dropped) - 4} more" if len(dropped) > 4 else "")
-        notes.append(f"A song can have {MAX_COMPOSE} new parts, so I left out {listed}.")
-    return {"ok": True, "notes": notes}
+        errors.append(f"Use at most {MAX_COMPOSE} new parts. Reuse compatible material for the other required parts.")
+    parts = [part for section in plan["sections"] for part in section["parts"]]
+    if any(part.get("reuse_from_section") and not part.get("reuse_variation") for part in parts) and "clip.duplicate_to" not in manifest["commands"]:
+        errors.append("This device cannot duplicate the clips required by the arrangement.")
+    limits = manifest.get("limits") or {}
+    # Allow for the wire envelope and each serialized note. Actual segmentation
+    # also depends on where held notes and chords can be split.
+    notes_per_clip = min(note_limit(manifest), max(1, (batch_byte_limit(manifest) - 512) // 90))
+    estimated_clips = sum(math.ceil(density_note_limit({"project": plan["project"],
+                          "target": {"length_bars": section["length_bars"]}, "density": part.get("density") or section["density"]})
+                          / notes_per_clip) for section in plan["sections"] for part in section["parts"])
+    max_batch = max(1, int(limits.get("max_commands_per_batch") or 16))
+    estimated_batches = max(math.ceil(estimated_clips / max_batch),
+                            math.ceil(estimated_clips * (notes_per_clip * 70 + 400) / batch_byte_limit(manifest)))
+    if snapshot is not None:
+        names = _names(snapshot)
+        new_rows = [row for row in plan["rows"] if row["row_name"].lower() not in names]
+        maximum = limits.get("max_rows")
+        if isinstance(maximum, int) and len(snapshot.get("rows") or []) + len(new_rows) > maximum:
+            errors.append(f"The arrangement would exceed this editor's {maximum}-row capacity.")
+        for row in new_rows:
+            if not choose_instrument(manifest, row["role"], plan["style_tags"], row.get("instrument_hint") or row["row_name"]):
+                errors.append(f"No compatible instrument is available for {row['row_name']}.")
+        available = {item.get("instrument_id") for item in manifest.get("instruments") or []}
+        existing = {row.get("row_id"): row for row in snapshot.get("rows") or []}
+        for row in plan["rows"]:
+            if (row_id := names.get(row["row_name"].lower())) is not None and existing[row_id].get("instrument_id") not in available:
+                errors.append(f"The existing row {row['row_name']} has no available MIDI instrument.")
+        clip_capacity = limits.get("max_clips")
+        if isinstance(clip_capacity, int) and len(snapshot.get("clips") or []) + len(parts) > clip_capacity:
+            errors.append(f"Even one clip per part would exceed the editor's {clip_capacity}-clip capacity.")
+    return {"ok": not errors, "notes": [*errors, *notes], "generated_parts": len(composable),
+            "planned_parts": len(parts), "reused_parts": len(parts) - len(composable),
+            "estimated_clips": estimated_clips, "estimated_placement_batches": estimated_batches,
+            "max_composer_model_calls": 2 * len(composable)}
 
 
 def share_rows(sections: list[dict[str, Any]]) -> None:
@@ -396,6 +540,10 @@ def fit_length(sections: list[dict[str, Any]], target_bars: int) -> list[dict[st
     Repeats copy the earlier clips, so they add no new notes. A trailing outro stays last.
     """
     target = min(512, max(1, int(target_bars)))
+    current = _end_bar(sections)
+    if current > target and len(sections) <= target <= len(sections) * 16:
+        each, extra = divmod(target, len(sections))
+        return _reflow_sections(sections, [each + (index < extra) for index in range(len(sections))])
     tail_start = len(sections)
     while tail_start > 1 and sections[tail_start - 1]["function"] == "outro":
         tail_start -= 1
@@ -412,9 +560,9 @@ def fit_length(sections: list[dict[str, Any]], target_bars: int) -> list[dict[st
         if end + length + tail_bars - target > target - end - tail_bars:
             break
         copy = 2
-        while f"{source['name']} {copy}"[:40] in taken:
+        while f"{source['name'][:39 - len(str(copy))]} {copy}" in taken:
             copy += 1
-        name = f"{source['name']} {copy}"[:40]
+        name = f"{source['name'][:39 - len(str(copy))]} {copy}"
         taken.add(name)
         body.append({
             **{key: value for key, value in source.items() if key != "parts"},
@@ -432,6 +580,15 @@ def fit_length(sections: list[dict[str, Any]], target_bars: int) -> list[dict[st
         body.append({**section, "start_bar": end + 1})
         end += int(section["length_bars"])
     return body
+
+
+def _reflow_sections(sections: list[dict[str, Any]], lengths: list[int]) -> list[dict[str, Any]]:
+    result = []
+    start = 1
+    for section, length in zip(sections, lengths, strict=True):
+        result.append({**section, "start_bar": start, "length_bars": length})
+        start += length
+    return result
 
 
 def song_summary(project: dict[str, Any], sections: list[dict[str, Any]], genre: str) -> str:
@@ -517,7 +674,7 @@ def setup_commands(plan: dict[str, Any], snapshot: dict[str, Any], manifest: dic
 
 
 def composition_jobs(plan: dict[str, Any], snapshot: dict[str, Any]) -> list[dict[str, Any]]:
-    """One compose job per new part, drums before bass before chords, capped at 16.
+    """One compose job per approved new part, drums before bass before chords.
 
     An improve plan rewrites existing clips from their own notes instead.
     """
@@ -556,7 +713,7 @@ def composition_jobs(plan: dict[str, Any], snapshot: dict[str, Any]) -> list[dic
                 "user_text": " ".join(bit for bit in (plan.get("summary"), section["name"], note, follow) if bit),
             })
     jobs.sort(key=lambda job: (COMPOSABLE.index(job["role"]), job["start_beat"], job["section"]))
-    return jobs[:MAX_COMPOSE]
+    return jobs
 
 
 def _rewrite_jobs(plan: dict[str, Any], snapshot: dict[str, Any]) -> list[dict[str, Any]]:
@@ -752,7 +909,8 @@ def reusable_clips(origin: dict[str, Any], *, target_length: float,
 
 def arrangement_commands(plan: dict[str, Any], made: dict[str, dict[str, Any]], manifest: dict[str, Any],
                          *, snapshot: dict[str, Any] | None = None, skipped: list[str] | None = None,
-                         reuse_evidence: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+                         reuse_evidence: list[dict[str, Any]] | None = None,
+                         only: set[str] | None = None) -> list[dict[str, Any]]:
     """Copy complete parts, retaining each clip's section-relative offset."""
     bar = beats_per_bar(plan["project"]["meter"])
     commands = []
@@ -761,6 +919,8 @@ def arrangement_commands(plan: dict[str, Any], made: dict[str, dict[str, Any]], 
     for section in sections:
         start = (section["start_bar"] - 1) * bar
         for part in section["parts"]:
+            if only is not None and part_key(section["name"], part["role"], part["row_name"]) not in only:
+                continue
             source = part.get("reuse_from_section")
             if not source or part.get("reuse_variation") == "phrase":
                 continue
@@ -777,6 +937,46 @@ def arrangement_commands(plan: dict[str, Any], made: dict[str, dict[str, Any]], 
                 reuse_evidence.append({"section": section["name"], "source_section": source, "role": part["role"],
                                        "row_name": part["row_name"], "mode": "repeat", "verified_segments": len(clips)})
     return commands
+
+
+def verify_arrangement(plan: dict[str, Any], made: dict[str, Any], snapshot: dict[str, Any],
+                       *, placed_copies: set[str]) -> dict[str, Any]:
+    """Check each approved section-role against live clips placed by this run."""
+    project = plan["project"]
+    bar = beats_per_bar(project["meter"])
+    clips = [clip for clip in snapshot.get("clips") or [] if clip.get("kind") == "midi" and (clip.get("note_count") or 0) > 0]
+    verified: list[dict[str, Any]] = []
+    missing: list[str] = []
+    end: float = 0.
+    for section in plan["sections"]:
+        start, length = (section["start_bar"] - 1) * bar, section["length_bars"] * bar
+        for part in section["parts"]:
+            reused = bool(part.get("reuse_from_section"))
+            key = part_key(section["name"], part["role"], part["row_name"])
+            origin = find_reuse_source(plan, made, part) if reused else made.get(key, {})
+            segments = reusable_clips(origin, target_length=length, snapshot=None)
+            found = []
+            for segment in segments:
+                candidates = [clip for clip in clips if clip["row_id"] == segment["row_id"]
+                              and (clip["clip_id"] in placed_copies if reused else clip["clip_id"] == segment["clip_id"])
+                              and _same_beat(clip.get("start_beat"), start + segment["offset_beats"])
+                              and _same_beat(clip.get("length_beats"), segment["length_beats"])]
+                if len(candidates) == 1:
+                    found.append(candidates[0]["clip_id"])
+            if segments and len(found) == len(segments) and _same_beat(origin.get("length_beats"), length):
+                verified.append({"section": section["name"], "role": part["role"], "row_name": part["row_name"],
+                                 "range_beats": [start, start + length], "clip_ids": found,
+                                 "source_section": part.get("reuse_from_section")})
+                end = max(end, start + length)
+            else:
+                missing.append(key)
+    seconds = 60. * end / project["tempo_bpm"]
+    duration = plan.get("duration") or {}
+    length_verified = not duration or abs(seconds - duration["requested_seconds"]) <= duration["tolerance_seconds"] + .002
+    return {"project_revision": snapshot.get("state_digest"), "required_parts": len(missing) + len(verified),
+            "verified_parts": len(verified), "parts": verified, "missing_parts": missing,
+            "end_beat": end, "duration_seconds": seconds, "within_tolerance": length_verified,
+            "complete": bool(verified) and not missing and length_verified}
 
 
 def _snapshot_project(snapshot: dict[str, Any], *, tempo: float | None) -> dict[str, Any]:

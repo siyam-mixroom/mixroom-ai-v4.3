@@ -80,3 +80,7 @@ The macOS peak isolation fixture verified the saved audio-state fields and live 
 The final `waveform` fixture passed in 90.50 s including build and startup. The work from agent dequeue through piano placement and all three waveform scopes took 7.074 s. Raw benchmark diagnostics, final test logs and the paired Flutter JSON reporters are retained in `~/Desktop/MixRoom/composer-v2-evaluation/live-intelligence/`.
 
 The V4 debug meter is verified only on macOS. The inherited iOS simulator gate requires the pinned FFmpeg x86_64-compatible build and CocoaPods fetching the ONNX Runtime archive with valid TLS. Android SDK platforms 35 and 36, platform-tools, NDK `28.2.13676358`, an API 29+ emulator and host port forwarding are needed for the Android lifecycle fixture. See the [platform gate instructions](../ai_agent_refactor/TEST_REPORT.md). No real semantic inference or producer ratings are present. [Semantic checkpoint review](LICENSE_AND_PROVENANCE.md) · [Benchmark and listening results](BENCHMARK_REPORT.md)
+
+## V4 production reliability
+
+The [production reliability report](PRODUCTION_RELIABILITY.md) records the comparison against `06ba4b2c`, fixture commands and scoped verification.

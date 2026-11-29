@@ -762,3 +762,5 @@ PRO-214 extends the existing Share, publication, authenticated delivery and mana
 `DawPetController` and `DawPetOverlay`. It observes project-chat lifecycle and
 visible assistant replies. Optional macOS system speech lives in
 MainFlutterWindow; UI observation preserves the existing AI execution boundary.
+
+V4 passes mixing goals through the existing editor transaction and evaluates playable MIDI at execution time. The worker verifies production against the editor's receipts and revision-bound audio. See the [production reliability report](composer_v2/PRODUCTION_RELIABILITY.md).

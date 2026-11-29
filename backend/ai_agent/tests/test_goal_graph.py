@@ -377,8 +377,8 @@ async def test_a_three_minute_rock_song_with_fifteen_parts_is_built(world):
     paused = await run_goal(_rock_ctx(bridge, daw, "run-rock", saver))
     assert paused.phase == "approve"
     asked = await wait_for(frames, "ask.user")
-    assert asked["plan"]["project"]["length_bars"] == 96
-    assert "about 3:12" in asked["prompt"]
+    assert asked["plan"]["project"]["length_bars"] == 90
+    assert "about 3:00" in asked["prompt"]
     resume = _rock_ctx(bridge, daw, "run-rock", saver)
     resume.payload["answer"] = {"kind": "option", "option_id": "approve"}
     done = await resume_goal(resume)
@@ -390,12 +390,13 @@ async def test_a_three_minute_rock_song_with_fifteen_parts_is_built(world):
     assert len(daw.project.rows) == 4 + 6
     kit = next(row for row in daw.project.rows.values() if row.name == "Tight Rock Kit")
     starts = sorted(clip.start_beat for clip in daw.project.clips.values() if clip.row_id == kit.row_id)
-    assert starts == [0, 64, 128, 192, 256, 320]
+    assert starts == [0, 60, 120, 180, 240, 300]
     labels = [label for label, _project in daw.undo_stack]
     assert labels.count("Write the parts") >= 2
     assert "Arrange the sections" in labels
     checks = [frame["args"] for frame in frames if frame.get("type") == "query.exec" and frame.get("name") == "analysis.master"]
-    assert checks and all(args["range"] == {"start_beat": 0.0, "end_beat": 64.0} for args in checks)
+    assert checks and all(args["range"] == {"start_beat": 0.0, "end_beat": 60.0} for args in checks)
+    assert done.details["arrangement_verification"]["duration_seconds"] == 180
 
 
 async def test_parts_are_written_at_the_same_time_and_report_progress(world):
@@ -428,7 +429,7 @@ async def test_parts_are_written_at_the_same_time_and_report_progress(world):
     assert done.text.startswith("Finished."), done.text
     assert most == 6
     progress = [frame.get("message") for frame in frames if frame.get("type") == "run.status" and frame.get("phase") == "composition"]
-    assert progress[0] == "Writing 15 parts" and progress[-1] == "Wrote 15 of 15 parts"
+    assert progress[0] == "Writing 15 parts" and progress[-1] == "Validated 15 of 15 parts (15 checked)"
 
 
 async def test_a_run_stopped_mid_build_says_what_it_kept(world):
@@ -448,10 +449,20 @@ async def test_a_run_stopped_mid_build_says_what_it_kept(world):
     assert done.text == "Stopped before the composition step. What I finished stays in the project: setup."
 
 
-async def test_a_part_the_composer_cannot_write_is_left_out_and_the_song_finishes(world):
+async def test_an_unrepairable_part_is_partial_and_can_resume_without_copying_verified_clips(world, monkeypatch):
+    from ai_agent.composer.graph import RulesProvider
+
     daw, _, open_bridge = world
     bridge = await open_bridge("run-skip")
     saver = MemorySaver()
+    generate = RulesProvider.generate
+
+    async def unavailable_pad(self, brief, manifest, **kwargs):
+        if brief["role"] == "pad":
+            raise ValueError("Injected failure in deterministic repair")
+        return await generate(self, brief, manifest, **kwargs)
+
+    monkeypatch.setattr(RulesProvider, "generate", unavailable_pad)
 
     def writer(brief, errors):
         if brief["role"] == "pad":
@@ -464,11 +475,56 @@ async def test_a_part_the_composer_cannot_write_is_left_out_and_the_song_finishe
     resume.payload["answer"] = {"kind": "option", "option_id": "approve"}
     done = await resume_goal(resume)
 
-    assert done.text.startswith("Finished."), done.text
+    assert done.text.startswith("The arrangement is partial."), done.text
+    assert done.details["status"] == "partial"
     assert "I left out the pad in Verse 1, the pad in Bridge because I couldn't write them safely." in done.text
     names = {row.name for row in daw.project.rows.values()}
     assert "Tight Rock Kit" in names
     assert "Subtle Organ Pad" not in names
+    prior_clips = set(daw.project.clips)
+    reference = {key: done.details[key] for key in ("plan_id", "verified_revision")}
+    new_bridge = await open_bridge("run-continue")
+    follow_up = _rock_ctx(new_bridge, daw, "run-continue", saver)
+    follow_up.payload.update(goal_thread_id="run-skip", resume_production={**reference, "verified_revision": "stale"})
+    refused = await run_goal(follow_up)
+    assert refused.details["status"] == "blocked" and set(daw.project.clips) == prior_clips
+    follow_up.payload["resume_production"] = reference
+    repaired = await run_goal(follow_up)
+    assert repaired.details["status"] == "completed", repaired.text
+    assert repaired.details["arrangement_verification"]["complete"]
+    assert prior_clips < set(daw.project.clips)
+    pad_rows = [row for row in daw.project.rows.values() if row.name == "Subtle Organ Pad"]
+    assert len(pad_rows) == 1
+    assert all(daw.project.clips[item].row_id == pad_rows[0].row_id for item in set(daw.project.clips) - prior_clips)
+
+
+@pytest.mark.parametrize("stale_meter", [False, True])
+async def test_missing_or_stale_waveform_keeps_an_arranged_song_partial(world, monkeypatch, stale_meter):
+    daw, _, open_bridge = world
+    run_id = "run-preview"
+    bridge = await open_bridge(run_id)
+    saver = MemorySaver()
+    manifest = daw.manifest()
+    manifest["queries"].append("analysis.peak_trial")
+    query = bridge.query
+
+    async def measure(name, args, **kwargs):
+        response = await query(name, args, **kwargs)
+        if name == "analysis.master" and stale_meter:
+            response["analysis"]["waveform"] = {"project_revision": "stale", "scope": "old", "range_beats": [0, 32]}
+        return response
+
+    monkeypatch.setattr(bridge, "query", measure)
+    job = ctx(bridge, daw, lambda _: _plan(), run_id, saver, text="Make a loop", manifest=manifest)
+    assert (await run_goal(job)).waiting_user
+    job.payload["answer"] = {"kind": "option", "option_id": "approve"}
+    outcome = await resume_goal(job)
+    assert outcome.details["status"] == "partial"
+    assert outcome.details["stopped_at"] == "master"
+    assert outcome.details["arrangement_verification"]["complete"]
+    assert outcome.details["audio_verification"]["scope"] == "incomplete_windows"
+    assert "couldn't verify the planned master windows" in outcome.text
+    assert "Master the song" not in [label for label, _ in daw.undo_stack]
 
 
 async def test_a_failed_part_removes_the_empty_rows_it_added(world):

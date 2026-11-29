@@ -49,6 +49,7 @@ from .tools import (
     PROJECT_CHECKPOINT,
     PROJECT_COMPARE,
     REFINE_TRUE_PEAK,
+    RESUME_PRODUCTION,
     AgentTools,
     agent_tools,
 )
@@ -82,6 +83,8 @@ class AgentState(TypedDict, total=False):
     receipts: list[dict[str, Any]]
     steering_ids: list[str]
     peak_refinement_attempted: bool
+    production_record: dict[str, Any] | None
+    production_outcome: dict[str, Any] | None
     active_run_id: str
     replan: bool
     stop: bool
@@ -129,6 +132,7 @@ async def prepare(state: AgentState) -> dict[str, Any]:
         "task_plan": None,
         "plan_pending": None,
         "production_approval": None,
+        "production_outcome": None,
         "budget_reason": "",
         "pending": None,
         "result_text": "",
@@ -167,7 +171,8 @@ def _shorten(content: str) -> str:
 
 
 async def agent(state: AgentState) -> dict[str, Any]:
-    from ...context.builder import prompt_messages
+    from ...context.builder import compact_active_history, count_tokens, prompt_messages
+    from ...llm.usage import UsageLimit
 
     cfg = _cfg()
     ctx: dispatch.JobContext = cfg["ctx"]
@@ -181,18 +186,27 @@ async def agent(state: AgentState) -> dict[str, Any]:
     snapshot = state.get("snapshot_text") or ""
     if task:
         snapshot += "\nCurrent task plan (working notes): " + _dump(task)
-    prompt = prompt_messages(cfg["system"], state.get("summary"), snapshot,
-                             [*(state.get("messages") or []), *steering.get("messages", [])])
     settings = get_settings()
-    if cfg["usage"].over_budget():
-        return await limit({**state, "budget_reason": "The run reached its model usage limit."})
+    history, progress = compact_active_history([*(state.get("messages") or []), *steering.get("messages", [])],
+                                               current_id=f"user:{state.get('active_run_id')}", token_budget=settings.agent_history_tokens)
+    summary = "\n".join(item for item in (state.get("summary"), progress) if item)
+    prompt = prompt_messages(cfg["system"], summary, snapshot, history)
+    prompt_sections = {"snapshot_bytes": len((state.get("snapshot_text") or "").encode()),
+                       "history_messages": len(history), "history_tokens_estimate": count_tokens(history),
+                       "tool_result_bytes": sum(len(message.content.encode()) for message in history
+                                                if isinstance(message, ToolMessage) and isinstance(message.content, str))}
+    if reason := cfg["usage"].limit_reason():
+        return await limit({**state, "budget_reason": reason})
     timeout = settings.agent_production_timeout_seconds if state.get("productions") else settings.agent_turn_timeout_seconds
     remaining = timeout - (time.monotonic() - cfg["started"])
     if remaining <= 0:
         return await limit({**state, "budget_reason": "The run reached its time limit."})
     try:
         async with asyncio.timeout(remaining):
-            response = await _complete(cfg, prompt, stream_reply=not task)
+            response = await _complete(cfg, prompt, stream_reply=not task, pending_plan=bool(state.get("plan_pending")),
+                                       prompt_sections=prompt_sections)
+    except UsageLimit as exc:
+        return await limit({**state, "budget_reason": str(exc)})
     except TimeoutError:
         return await limit({**state, "budget_reason": "The model did not respond before the time limit."})
     if not isinstance(response, AIMessage):
@@ -213,7 +227,8 @@ async def _steering(ctx: dispatch.JobContext, seen: list[str], *, close: bool = 
             "production_approval": None}
 
 
-async def _complete(cfg: dict[str, Any], prompt: list[BaseMessage], *, stream_reply: bool) -> Any:
+async def _complete(cfg: dict[str, Any], prompt: list[BaseMessage], *, stream_reply: bool, pending_plan: bool,
+                    prompt_sections: dict[str, int]) -> Any:
     ctx: dispatch.JobContext = cfg["ctx"]
     tools = cfg["kit"].tools
     model = cfg.get("chat_model")
@@ -222,6 +237,9 @@ async def _complete(cfg: dict[str, Any], prompt: list[BaseMessage], *, stream_re
         if hasattr(bound, "astream"):
             return await stream_model(ctx, bound, prompt, stream_reply=stream_reply)
         return await bound.ainvoke(prompt)
+    if pending_plan:
+        available = {DECIDE, ASK, PLAN_READ, PLAN_UPDATE, EVALUATE_MIDI, "query_project_snapshot", "docs_search"}
+        tools = [tool for tool in tools if tool.name in available]
     from ...llm.registry import get_registry
     from ...observability.tracing import langfuse_callbacks, langfuse_config_metadata
     from ...quota.service import QuotaService
@@ -232,13 +250,13 @@ async def _complete(cfg: dict[str, Any], prompt: list[BaseMessage], *, stream_re
         model_tier = "advanced"
     resolved = registry.model("agent", tier=model_tier)
     callbacks = list(cfg.get("callbacks") or [])
-    trace_metadata = None
+    trace_metadata: dict[str, Any] = {"mixroom_prompt_sections": prompt_sections}
     if not ctx.meta.get("disable_tracing"):
         tracing = langfuse_callbacks(run_id=ctx.run_id, user_id=ctx.user_id, session_id=thread_id(ctx), tags=["agent"])
         if tracing:
             callbacks.extend(tracing)
-            trace_metadata = {**langfuse_config_metadata(user_id=ctx.user_id, session_id=thread_id(ctx), tags=["agent"]),
-                              "run_id": ctx.run_id}
+            trace_metadata.update(langfuse_config_metadata(user_id=ctx.user_id, session_id=thread_id(ctx), tags=["agent"]),
+                                  run_id=ctx.run_id)
     runnable = resolved.runnable(tools=tools, callbacks=callbacks or None)
     return await stream_model(ctx, runnable, registry.prepare_messages(resolved.provider, prompt),
                               metadata=trace_metadata, stream_reply=stream_reply)
@@ -268,8 +286,8 @@ async def tools(state: AgentState) -> dict[str, Any]:
         discarded = _answer_calls(calls, {"ok": False, "error": "steered", "message": "The user updated the active request."})
         return {**steering, "messages": [*discarded, *steering["messages"]], "pending": None}
     rounds = int(state.get("tool_rounds") or 0) + 1
-    if cfg["usage"].over_budget():
-        return await limit({**state, "budget_reason": "The run reached its model usage limit."})
+    if reason := cfg["usage"].limit_reason():
+        return await limit({**state, "budget_reason": reason})
     operations = int(state.get("tool_operations") or 0) + len(calls)
     settings = get_settings()
     max_rounds = max(settings.agent_standard_rounds, settings.agent_production_rounds) if state.get("productions") else settings.agent_standard_rounds
@@ -283,6 +301,14 @@ async def tools(state: AgentState) -> dict[str, Any]:
         return await limit({**state, "budget_reason": "The same actions were requested repeatedly without enough progress."})
     update: dict[str, Any] = {"tool_rounds": rounds, "tool_operations": operations, "previous_calls": fingerprint,
                               "repeated_calls": repeats, "phase": "tools", "pending": None}
+    if first := next((call for call in calls if call["name"] == RESUME_PRODUCTION), None):
+        record = state.get("production_record") or {}
+        if (len(calls) != 1 or not record or state.get("plan_pending") or int(state.get("productions") or 0) > 0
+                or not any(tool.name == RESUME_PRODUCTION for tool in kit.tools)):
+            return {**update, "messages": _answer_calls(calls, {"ok": False, "error": "no_safe_production_continuation"})}
+        outcome = await _run_goal(ctx, record["args"], resume_value=None, goal_thread=record["thread"], continuation=record)
+        return {**update, **await _after_goal(state, ctx, first, outcome, args=record["args"], goal_thread=record["thread"]),
+                "productions": (state.get("productions") or 0) + 1, "production_approval": None}
     if first := next((call for call in calls if call["name"] == REFINE_TRUE_PEAK), None):
         if (len(calls) != 1 or state.get("peak_refinement_attempted") or operations + 7 > settings.agent_tool_operations
                 or not any(tool.name == REFINE_TRUE_PEAK for tool in kit.tools)):
@@ -655,7 +681,8 @@ async def limit(state: AgentState) -> dict[str, Any]:
     return {"messages": messages + [AIMessage(content=text)], "stop": True, "result_text": text, "phase": "limit"}
 
 
-async def _run_goal(ctx: dispatch.JobContext, args: dict[str, Any], *, resume_value: Any, goal_thread: str | None) -> dispatch.JobOutcome:
+async def _run_goal(ctx: dispatch.JobContext, args: dict[str, Any], *, resume_value: Any, goal_thread: str | None,
+                    continuation: dict[str, Any] | None = None) -> dispatch.JobOutcome:
     from ..goal.graph import invoke_goal
 
     payload = {
@@ -667,6 +694,9 @@ async def _run_goal(ctx: dispatch.JobContext, args: dict[str, Any], *, resume_va
     }
     if resume_value is not None:
         payload["answer"] = resume_value
+    if continuation is not None:
+        payload["resume_production"] = continuation
+    ctx.meta.pop("goal_verified_revision", None)
     goal_ctx = dataclasses.replace(ctx, payload=payload)
     return await _detached(invoke_goal(goal_ctx, resume_value=resume_value))
 
@@ -712,12 +742,26 @@ async def _after_goal(state: AgentState, ctx: dispatch.JobContext, call: dict[st
         "result": text[:600],
     }
     snapshot = await _compact_now(ctx) if outcome.receipts else None
+    production_record = state.get("production_record")
+    terminal: dict[str, Any] = {}
+    if details.get("kind") == "new_song" and details.get("approved"):
+        production_record = None
+        if details.get("status") == "partial" and details.get("verified_revision") and details.get("arrangement_verification"):
+            production_record = {"thread": goal_thread, "args": args, "plan_id": details["plan_id"],
+                                 "verified_revision": details["verified_revision"], "title": details.get("plan_title")}
+        waveform_verified = bool((details.get("audio_verification") or {}).get("windows"))
+        if (details.get("status") != "completed" or waveform_verified and not state.get("task_plan")) and not await ctx.bridge.steering(
+            ctx.meta.get("steering_seen") or [], close_if_empty=True
+        ):
+            terminal = {"result_text": text, "stop": True, "production_outcome": details}
     return {
-        "messages": [_tool_message(call, result)],
+        "messages": [_tool_message(call, result), *([AIMessage(content=text)] if terminal else [])],
         "pending": None,
         "plan_pending": None,
+        "production_record": production_record,
         "receipts": list(state.get("receipts") or []) + list(outcome.receipts),
         "phase": "produce",
+        **terminal,
         **({"snapshot_text": json.dumps(snapshot, ensure_ascii=False, sort_keys=True)} if snapshot is not None else {}),
     }
 
@@ -1122,7 +1166,8 @@ async def _invoke(ctx: dispatch.JobContext, resume_value: Any, saver: Any) -> di
     return dispatch.JobOutcome(
         text=text, receipts=list(result.get("receipts") or []), summary=text.split("\n", 1)[0][:200],
         usage=merged, phase=result.get("phase") or "agent", latency_ms=dict(ctx.meta.get("latency_ms") or {}),
-        details={"task_plan": final_plan} if final_plan else {},
+        details={**({"task_plan": final_plan} if final_plan else {}),
+                 **({"production": result["production_outcome"]} if result.get("production_outcome") else {})},
     )
 
 

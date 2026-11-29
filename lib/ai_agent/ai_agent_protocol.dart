@@ -293,6 +293,7 @@ Object aiAgentQueryResult(
                 'name': row['name'],
                 'role': row['role'],
                 'gain_db': row['gain_db'],
+                'muted': row['muted'],
                 'analysis': _analysis(row),
               };
             }(),

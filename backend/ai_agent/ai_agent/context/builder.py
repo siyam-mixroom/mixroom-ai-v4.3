@@ -10,7 +10,9 @@ import inspect
 import json
 from collections.abc import Awaitable, Callable, Sequence
 
-from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, trim_messages
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage, trim_messages
+
+from ..tools.results import fit_json
 
 SummaryFn = Callable[[Sequence[BaseMessage]], str]
 RollingSummaryFn = Callable[[str, list[BaseMessage]], str | Awaitable[str]]
@@ -87,6 +89,49 @@ def trim_history(messages: Sequence[BaseMessage], *, budget_tokens: int, summari
     dropped = [m for m in history if m.id not in kept_ids]
     summary = (summarizer or extractive_summary)(dropped) if dropped else None
     return kept, dropped, summary
+
+
+def compact_active_history(history: Sequence[BaseMessage], *, current_id: str, token_budget: int) -> tuple[list[BaseMessage], str]:
+    """Shrink prompt-only history without separating tool calls from their replies."""
+    groups: list[list[BaseMessage]] = []
+    for message in history:
+        if isinstance(message, ToolMessage) and groups and isinstance(groups[-1][0], AIMessage):
+            groups[-1].append(message)
+        else:
+            groups.append([message])
+    old, recent = groups[:-3], groups[-3:]
+    for group in old:
+        for index, message in enumerate(group):
+            if isinstance(message, ToolMessage) and isinstance(message.content, str) and len(message.content) > 2200:
+                try:
+                    payload = json.loads(message.content)
+                except ValueError:
+                    payload = {"excerpt": message.content[:1000]}
+                if isinstance(payload, dict):
+                    payload = {key: value for key, value in payload.items() if key in {
+                        "ok", "status", "error", "message", "decision", "project_revision", "revision_after", "state_digest",
+                        "changes_applied", "result", "plan", "genre", "plan_title", "skipped", "receipt", "receipts", "findings", "coverage",
+                        "summary", "rows", "clips", "groups", "project", "analysis", "technical_findings",
+                    }}
+                    payload["compacted"] = True
+                group[index] = message.model_copy(update={"content": fit_json(payload, 2200)})
+            if isinstance(message, AIMessage) and message.tool_calls and count_tokens(message) > 500:
+                summarized = [{**call, "args": {key: value for key, value in call["args"].items()
+                               if isinstance(value, (str, int, float, bool)) and len(str(value)) <= 140}}
+                              for call in message.tool_calls]
+                group[index] = message.model_copy(update={"tool_calls": summarized, "additional_kwargs": {}})
+    actual = sum(count_tokens(group) for group in groups)
+    omitted = []
+    kept = []
+    for group in old:
+        identity = group[0].id or ""
+        if actual > token_budget and identity != current_id and not identity.startswith("steering:"):
+            actual -= count_tokens(group)
+            omitted.extend(group)
+        else:
+            kept.extend(group)
+    kept.extend(message for group in recent for message in group)
+    return kept, extractive_summary(omitted) if omitted else ""
 
 
 def prompt_messages(system: str, summary: str | None, snapshot: str | None, history: Sequence[BaseMessage]) -> list[BaseMessage]:

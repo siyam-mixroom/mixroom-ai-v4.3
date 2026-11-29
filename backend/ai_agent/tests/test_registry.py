@@ -1,12 +1,68 @@
 """Model registry routing and cost logic (no provider SDKs needed)."""
 from __future__ import annotations
 
+import asyncio
 import unittest
 from pathlib import Path
 
-from ai_agent.llm.registry import ModelRegistry, RegistryError
+import pytest
+from langchain_core.language_models.fake_chat_models import FakeListChatModel
+from langchain_core.messages import HumanMessage
+from langchain_core.rate_limiters import BaseRateLimiter
+
+from ai_agent.llm.registry import ModelRegistry, RegistryError, ResolvedModel
+from ai_agent.llm.usage import UsageCallback, UsageLimit
 
 MODELS = Path(__file__).resolve().parent.parent / "ai_agent" / "llm" / "models.yaml"
+
+
+async def test_role_metadata_and_in_flight_budget_prevent_a_second_model_call(monkeypatch):
+    entered, release = asyncio.Event(), asyncio.Event()
+    recorded = []
+
+    class Gate(BaseRateLimiter):
+        def acquire(self, *, blocking=True):
+            raise AssertionError("The asynchronous fixture should not use the synchronous provider")
+
+        async def aacquire(self, *, blocking=True):
+            entered.set()
+            await release.wait()
+            return True
+
+    async def record(_model, role, _usage, _latency, _cost, _error):
+        recorded.append(role)
+
+    class MeasuredModel(FakeListChatModel):
+        def _generate(self, *args, **kwargs):
+            result = super()._generate(*args, **kwargs)
+            result.generations[0].message.usage_metadata = {"input_tokens": 200, "output_tokens": 20, "total_tokens": 220}
+            return result
+
+    registry = ModelRegistry.from_file(MODELS)
+    usage = UsageCallback(registry, run_id=None, user_id=None, role="agent", token_limit=1800)
+    monkeypatch.setattr(usage, "_persist", record)
+    model = MeasuredModel(responses=["scripted"], rate_limiter=Gate())
+    resolved = ResolvedModel("composer", "openai:gpt-6-luna", [], [model], 500)
+    chain = resolved.runnable(callbacks=[usage])
+    first = asyncio.create_task(chain.ainvoke([HumanMessage(content="Write a bass part.")]))
+    second = None
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=2)
+        assert usage.reserved_tokens > 500
+        second = asyncio.create_task(chain.ainvoke([HumanMessage(content="Write a lead.")]))
+        await asyncio.sleep(.05)
+        assert not second.done()
+        assert usage.totals.calls == 0
+    finally:
+        release.set()
+        await first
+    assert second is not None
+    with pytest.raises(UsageLimit, match="model token budget"):
+        await asyncio.wait_for(second, timeout=5)
+    await usage.flush()
+    assert usage.totals.calls == 1
+    assert usage.reserved_tokens == 0
+    assert recorded == ["composer"]
 
 
 class RegistryTests(unittest.TestCase):

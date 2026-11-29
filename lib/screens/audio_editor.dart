@@ -57485,6 +57485,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
   Future<bool> _applyAssistantActions(
     List<AssistantAction> actions, {
     int? chatFlowId,
+    bool nativeAgentMix = false,
     List<Map<String, dynamic>>? v3RuntimeExpectations,
     Map<String, List<String>>? v3ExecutionSummariesByCommandId,
     Set<String>? v3RuntimeAlreadySatisfiedCommandIds,
@@ -58995,7 +58996,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                   },
                 };
               }
-              final project = await _buildCurrentAiProjectState();
+              var project = await _buildCurrentAiProjectState();
               switch (scope) {
                 case 'row':
                   final rowId = _toActionInt(target['row_id']);
@@ -59021,6 +59022,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                 default:
                   throw StateError('v3_mix_action_target_invalid');
               }
+              if (nativeAgentMix) {
+                project = await _withAiAgentMixSignal(project, target);
+                if (chatFlowId != null) _throwIfChatFlowStopped(chatFlowId);
+              }
               final mixContainment = resolveAiV3MixContainment(data, project);
               final containedTargetRowIds =
                   mixContainment.allowedTargetRowIds ?? const <int>{};
@@ -59032,7 +59037,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                     data: data,
                     project: project,
                     roleOverrides: aiV3CurrentRoleOverrides(project),
-                    bypassLearnedMagnitudes: false,
+                    bypassLearnedMagnitudes: nativeAgentMix && project.rows.any(
+                      (row) => row.hasMixSignal != row.hasAudio,
+                    ),
                     allowedEffectIds: _allowedBuiltInEffectIdsForCurrentPlan(),
                     effectConstraints: orderedEffectConstraints,
                     projectId: _projectId,
@@ -77961,6 +77968,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     required int? chatFlowId,
     ValueChanged<String>? onActionApplied,
     bool announce = true,
+    bool nativeAgentMix = false,
   }) async {
     Map<String, dynamic>? executionReport;
     void fail(String message, {String code = 'apply_failed'}) {
@@ -78074,6 +78082,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
                   final applied = await _applyAssistantActions(
                     actions,
                     chatFlowId: chatFlowId,
+                    nativeAgentMix: nativeAgentMix,
                     v3RuntimeExpectations: expectations,
                     v3ExecutionSummariesByCommandId:
                         executionSummariesByCommandId,
@@ -86214,6 +86223,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
 
   static const double _aiAgentMaxRenderSeconds = 30.0;
   static const int _aiAgentMaxMeasuredRows = 8;
+  String? _aiAgentRowRenderRevision;
+  final _aiAgentRowRenders = <String, Map<String, dynamic>>{};
 
   /// Renders one clip alone through its row's instrument and effects.
   Future<Map<String, dynamic>?> _measureAiAgentClip(String clipId) async {
@@ -86258,22 +86269,107 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           .where((clip) => clip.rowId == rowId && clip.engineClipId >= 0)
           .toList(growable: false);
       if (clips.isEmpty) continue;
-      final start = clips
-          .map((clip) => math.max(0.0, clip.offset))
-          .reduce(math.min);
-      final end = clips
-          .map((clip) => clip.offset + _clipTimelineDurationSec(clip))
-          .reduce(math.max);
       measured++;
-      final result = await _renderAndMeasureAiAgent(
-        audibleEngineClipIds: clips.map((clip) => clip.engineClipId).toSet(),
-        startSec: start,
-        endSec: math.min(end, start + _aiAgentMaxRenderSeconds),
-        label: 'row_$rowId',
-      );
+      final result = await _aiAgentRowRender(rowId, clips);
       if (result != null) row['analysis'] = result;
     }
     return <String, dynamic>{...estimate, 'rows': rows};
+  }
+
+  Future<Map<String, dynamic>?> _aiAgentRowRender(
+    int rowId,
+    List<AudioTrack> clips,
+  ) async {
+    final revision = _freshAiV3StateFingerprint();
+    if (_aiAgentRowRenderRevision != revision) {
+      _aiAgentRowRenderRevision = revision;
+      _aiAgentRowRenders.clear();
+    }
+    final clipIds = clips.map((clip) => clip.engineClipId).toSet();
+    final cacheKey = '$rowId:${(clipIds.toList()..sort()).join(',')}';
+    final previous = _aiAgentRowRenders[cacheKey];
+    if (previous != null) return previous;
+    final start = clips.map((clip) => math.max(0.0, clip.offset)).reduce(math.min);
+    final end = clips
+        .map((clip) => clip.offset + _clipTimelineDurationSec(clip))
+        .reduce(math.max);
+    final result = await _renderAndMeasureAiAgent(
+      audibleEngineClipIds: clipIds,
+      startSec: start,
+      endSec: math.min(end, start + _aiAgentMaxRenderSeconds),
+      label: 'row_$rowId',
+    );
+    if (result != null && _freshAiV3StateFingerprint() == revision) {
+      _aiAgentRowRenders[cacheKey] = result;
+    }
+    return result;
+  }
+
+  Future<ProjectState> _withAiAgentMixSignal(
+    ProjectState project,
+    Map<String, dynamic> target,
+  ) async {
+    final revision = _freshAiV3StateFingerprint();
+    final targetIds = switch (target['scope']) {
+      'row' => <int>{target['row_id'] as int},
+      'group' => project.trackGroups
+          .where((group) => group.id == target['group_id'])
+          .expand((group) => group.rowIds)
+          .toSet(),
+      _ => project.rows.map((row) => row.rowId).toSet(),
+    };
+    final rows = <RowState>[];
+    var renderedRows = 0;
+    for (final row in project.rows) {
+      if (!targetIds.contains(row.rowId)) {
+        rows.add(row);
+        continue;
+      }
+      final index = row.rowIndex;
+      if (!_isValidRowIndex(index) || _rowMuted[index]) {
+        rows.add(RowState.withNativeMixSignal(row, available: false));
+        continue;
+      }
+      final clips = _audioTracks.where((clip) =>
+        clip.rowId == row.rowId && clip.engineClipId >= 0 &&
+        (clip.isMidi ? clip.instrumentId.isNotEmpty && clip.midiNotes.isNotEmpty : clip.file.existsSync()),
+      ).toList(growable: false);
+      if (row.hasAudio &&
+          row.approxRms >= .001 &&
+          clips.isNotEmpty &&
+          clips.every((clip) => !clip.isMidi)) {
+        rows.add(row);
+        continue;
+      }
+      if (clips.isNotEmpty && renderedRows++ >= _aiAgentMaxMeasuredRows) {
+        throw StateError('v4_mix_signal_coverage_bounded');
+      }
+      final rendered = clips.isEmpty
+          ? null
+          : await _aiAgentRowRender(row.rowId, clips);
+      final rms = rendered?['pcm_rms'];
+      final peak = rendered?['sample_peak_dbfs'];
+      if (rms is! num || !rms.isFinite || rms < .001 || peak is! num || !peak.isFinite) {
+        rows.add(RowState.withNativeMixSignal(row, available: false));
+        continue;
+      }
+      final gain = math.pow(10, rowGainUiToDb(row.gain0to3) / 20).toDouble();
+      rows.add(RowState.withNativeMixSignal(
+        row,
+        available: true,
+        rms: (rms / gain).clamp(0.0, 1.0).toDouble(),
+        crest: math.pow(10, peak / 20).toDouble() / rms,
+        stats: {
+          for (final entry in rendered!.entries)
+            if (entry.value is num && (entry.value as num).isFinite)
+              entry.key: (entry.value as num).toDouble(),
+        },
+      ));
+    }
+    if (revision != _freshAiV3StateFingerprint()) {
+      throw StateError('stale_state');
+    }
+    return ProjectState.withMixRows(project, rows);
   }
 
   /// Renders a bounded JUCE window and measures the editor-owned temporary WAV.
@@ -86775,6 +86871,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         bundle: bundle.toJson(),
         chatFlowId: _activeChatFlowId,
         announce: false,
+        nativeAgentMix: true,
       );
     } finally {
       _setV3ExecutionInProgress(false);

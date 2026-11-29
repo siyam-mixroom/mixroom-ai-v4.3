@@ -36,7 +36,9 @@ void main() {
     final directory = restartStage == 'reopen'
         ? Directory(await location.readAsString())
         : (await createDevelopmentEvalFixture(
-            scenario == 'peak' ? 'peak_refinement' : 'empty_one_row',
+            scenario == 'peak' || scenario == 'mix_scopes'
+                ? 'peak_refinement'
+                : 'empty_one_row',
           )).directory;
     if (restartStage == 'terminate') {
       await location.writeAsString(directory.path);
@@ -126,6 +128,61 @@ void main() {
         return;
       }
       final undoDepth = start['undo_depth'] as int;
+      if (scenario == 'mix_scopes') {
+        await tester.runAsync(() async {
+          for (final request in [
+            'Build the mixed fixture group.',
+            'Adjust the MIDI instrument balance.',
+            'Adjust the mixed group balance.',
+            'Process the mixed master.',
+            'Mute the MIDI fixture instrument.',
+          ]) {
+            await editor.submit(request).timeout(const Duration(seconds: 40));
+          }
+        });
+        final modified = editor.snapshot();
+        expect(modified['undo_depth'], undoDepth + 6);
+        expect(modified['clips'], hasLength(3));
+        await tester.runAsync(() async {
+          for (final request in [
+            'Try mixing the muted MIDI instrument.',
+            'Try mixing the silent reference.',
+          ]) {
+            await editor.submit(request).timeout(const Duration(seconds: 40));
+          }
+          expect(editor.snapshot()['undo_depth'], undoDepth + 6);
+          expect(editor.snapshot()['rows'], modified['rows']);
+          while ((editor.snapshot()['undo_depth'] as int) > undoDepth) {
+            await editor.undo();
+          }
+        });
+        expect(editor.snapshot()['clips'], start['clips']);
+        expect(editor.snapshot()['rows'], start['rows']);
+        return;
+      }
+      if (scenario == 'two_minutes') {
+        await tester.runAsync(() async {
+          final production = editor.submit('make a 2minit long bg music for my youtube video');
+          await _waitFor(() => editor.snapshot()['waiting_for_ai_choice'] == true);
+          await editor.submit('Build it');
+          await production.timeout(const Duration(minutes: 3));
+        });
+        final finished = editor.snapshot();
+        final clips = (finished['clips'] as List).cast<Map>();
+        expect(clips, hasLength(24));
+        expect(clips.every((clip) => clip['kind'] == 'midi' && (clip['midi_notes'] as List).isNotEmpty), isTrue);
+        final end = clips.map((clip) => (clip['start_ms'] as num) + (clip['length_ms'] as num)).reduce((a, b) => a > b ? a : b);
+        expect(end, closeTo(120000, 3));
+        expect(clips.map((clip) => (clip['row_id'], clip['start_ms'])).toSet(), hasLength(24));
+        expect(finished['undo_depth'], greaterThan(undoDepth));
+        await tester.runAsync(() async {
+          while ((editor.snapshot()['undo_depth'] as int) > undoDepth) {
+            await editor.undo();
+          }
+        });
+        expect(editor.snapshot()['clips'], isEmpty);
+        return;
+      }
       if (scenario == 'peak') {
         await tester.runAsync(
           () => editor.submit('Configure the reference tone EQ.').timeout(const Duration(seconds: 90)),

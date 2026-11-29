@@ -453,3 +453,5 @@ pet speech is a presentation feature.
 ## Composer V2 boundary
 
 The V4 Composer selects and evaluates candidates before invoking supported MIDI clip operations through the native executor. The V3 matrix describes command capability for V3 clients. [Provider capability matrix](composer_v2/PROVIDER_CAPABILITY_MATRIX.md)
+
+The V4 command adapter supports bounded mixing from playable native MIDI render evidence. V3 commands retain the documented imported-audio prerequisites. See the [production reliability report](composer_v2/PRODUCTION_RELIABILITY.md).

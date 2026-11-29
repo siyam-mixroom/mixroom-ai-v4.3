@@ -36,6 +36,7 @@ PROJECT_CHECKPOINT = "project_checkpoint"
 PROJECT_COMPARE = "project_compare"
 EVALUATE_MIDI = "evaluate_midi"
 REFINE_TRUE_PEAK = "refine_true_peak"
+RESUME_PRODUCTION = "resume_production"
 
 _COMPOSITION = get_contracts().schemas["composition.schema.json"]["$defs"]
 _RELATIONSHIP = _COMPOSITION["Relationship"]
@@ -269,6 +270,13 @@ def agent_tools(manifest: dict[str, Any], contracts: Contracts, bridge: DawBridg
                            coroutine=_not_called, func=None),
         ])
     available = set(manifest.get("commands") or [])
+    if mutable and "midi.create_clip" in available:
+        tools.append(StructuredTool(
+            name=RESUME_PRODUCTION,
+            description="Continue missing work from the last approved incomplete production when the user asks to continue it. Verified parts and completed edits are preserved.",
+            args_schema={"type": "object", "properties": {}, "additionalProperties": False},
+            coroutine=_not_called, func=None,
+        ))
     if mutable and "row.set_gain_db" in available and {PEAK_TRIAL_QUERY, "project.snapshot"} <= set(manifest.get("queries") or []):
         tools.append(StructuredTool(
             name=REFINE_TRUE_PEAK,

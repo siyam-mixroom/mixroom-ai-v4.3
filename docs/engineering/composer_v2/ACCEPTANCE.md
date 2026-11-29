@@ -19,3 +19,7 @@ Music Intelligence V1 starts from the independently reviewed `b987565c7d70c123f8
 | Mobile lifecycle | Release gate | The native harness still supports the existing iOS and Android lifecycle fixture. The Mac waveform meter and isolated trial capability ship disabled in release builds. | iOS and Android remain unverified. The simulator fixture and exact tooling prerequisites are documented in the test report. |
 
 Source tests are under `backend/ai_agent/tests` and the native fixture is `integration_test/ai_agent_full_stack_test.dart`. Reports and generated listening artifacts are retained locally under `~/Desktop/MixRoom/composer-v2-evaluation/`. Hosted evaluation requires separate authorization. No mobile platform verdict is inferred from the macOS fixtures.
+
+## V4 production reliability
+
+The [production reliability report](PRODUCTION_RELIABILITY.md) adds the manual incident evidence, exact two-minute production fixture, measured master coverage and partial continuation gates to this record. It identifies remaining native and real-provider verification.

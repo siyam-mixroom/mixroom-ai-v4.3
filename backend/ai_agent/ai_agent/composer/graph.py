@@ -65,6 +65,7 @@ async def realize_commands(
     evidence: list[dict[str, Any]] | None = None,
     share_new_row: bool = False,
     provider_diagnostics: list[dict[str, Any]] | None = None,
+    repair_with_rules: bool = False,
 ) -> tuple[list[dict[str, Any]], str | None]:
     """Replace compose commands with midi.create_clip, or midi.replace_notes for a rewrite. Leave every other command as it is."""
     from ..graphs.agent.check import COMPOSE_NAMES
@@ -134,7 +135,8 @@ async def realize_commands(
         try:
             async with asyncio.timeout(max(0., deadline - time.monotonic())):
                 candidate, report, rejected = await _select_candidate(
-                    brief, manifest, provider, args.get("provider") is not None, writer, pattern_store, usage, deadline, provider_diagnostics)
+                    brief, manifest, provider, args.get("provider") is not None, writer, pattern_store, usage, deadline, provider_diagnostics,
+                    repair_with_rules=repair_with_rules and not source_notes)
             if time.monotonic() >= deadline:
                 raise TimeoutError
         except TimeoutError:
@@ -164,7 +166,8 @@ async def realize_commands(
     return expanded, None
 
 
-async def _select_candidate(brief, manifest, provider, explicit, writer, pattern_store, usage, deadline, provider_diagnostics):
+async def _select_candidate(brief, manifest, provider, explicit, writer, pattern_store, usage, deadline, provider_diagnostics,
+                            *, repair_with_rules=False):
     settings = get_settings()
     count = brief.get("n_candidates") or 1
     refinements = min(brief.get("refinement_cycles", 0), count - 1)
@@ -174,6 +177,8 @@ async def _select_candidate(brief, manifest, provider, explicit, writer, pattern
         order = ["llm", "midi_llm", "rules"] if settings.composer_midi_llm_enabled else ["llm", "rules"]
     elif provider == "midi_llm" and not explicit:
         order.append("llm")
+    if repair_with_rules and provider == "llm" and not explicit:
+        order.append("rules")
     if count > 1 and provider in {"llm", "rules", "hybrid"}:
         order.extend(["rules"] * (count - 1))
     eligible = []
@@ -181,9 +186,10 @@ async def _select_candidate(brief, manifest, provider, explicit, writer, pattern
     attempts: list[str] = []
     signatures = set()
     for index, kind in enumerate(order):
-        if (len(eligible) == initial_count or len(attempts) >= _ATTEMPTS - refinements or time.monotonic() >= deadline
-                or (usage is not None and usage.over_budget())):
+        if len(eligible) == initial_count or len(attempts) >= _ATTEMPTS - refinements or time.monotonic() >= deadline:
             break
+        if usage is not None and usage.over_budget() and not (repair_with_rules and kind == "rules"):
+            continue
         variation = {**brief, "seed": (brief.get("seed") or 0) + index}
         diagnostic = {} if kind == "midi_llm" else None
         if diagnostic is not None and provider_diagnostics is not None:
@@ -192,6 +198,8 @@ async def _select_candidate(brief, manifest, provider, explicit, writer, pattern
             if kind == "llm":
                 # Reserve an attempt for each candidate slot still ahead of this writer.
                 reserved = min(len(order) - index - 1, initial_count - len(eligible) - 1)
+                if repair_with_rules and "rules" in order[index + 1:]:
+                    reserved = max(1, reserved)
                 limit = _ATTEMPTS - refinements - len(attempts) - reserved
                 candidate = await _llm_candidate(variation, manifest, writer, pattern_store, usage, attempts, limit)
             else:
@@ -395,7 +403,8 @@ async def _model_writer(brief: dict[str, Any], errors: list[str], manifest: dict
 
     registry = get_registry()
     resolved = registry.model("composer")
-    chain = resolved.runnable(structured_output=SpecDraft, callbacks=[usage] if usage is not None else None)
+    chain = resolved.runnable(structured_output=SpecDraft, callbacks=[usage] if usage is not None else None,
+                              attempt="repair_invalid_notation" if errors else "initial")
     messages = [
         SystemMessage(content=system_prompt(brief, manifest)),
         HumanMessage(content=human_prompt(brief, errors)),

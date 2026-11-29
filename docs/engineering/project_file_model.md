@@ -1428,3 +1428,5 @@ archive and recovery formats still apply.
 ## Composer V2 generated material
 
 Generated MIDI reaches saved projects through verified create or replacement commands. Composition candidates and WAV measurement data live outside the project file, and the editor persists the selected edit through its normal save path. [Composer V2 architecture](composer_v2/COMPOSER_V2_ARCHITECTURE.md)
+
+V4 mix eligibility is derived from the active editor and its bounded render. Imported media and editable MIDI retain their existing project representation. The production checkpoint references only verified project revisions and placement receipts. See the [production reliability report](composer_v2/PRODUCTION_RELIABILITY.md).
