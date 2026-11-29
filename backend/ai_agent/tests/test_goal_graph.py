@@ -13,7 +13,7 @@ from fakeredis import aioredis as fakeredis_aio  # noqa: E402
 from langgraph.checkpoint.memory import MemorySaver  # noqa: E402
 
 from ai_agent.bridge import relay  # noqa: E402
-from ai_agent.bridge.daw_bridge import DawBridge  # noqa: E402
+from ai_agent.bridge.daw_bridge import BridgeError, DawBridge  # noqa: E402
 from ai_agent.contracts import get_contracts  # noqa: E402
 from ai_agent.graphs.dispatch import JobContext, handler_for  # noqa: E402
 from ai_agent.graphs.goal.graph import register_goal, resume_goal, run_goal  # noqa: E402
@@ -498,8 +498,8 @@ async def test_an_unrepairable_part_is_partial_and_can_resume_without_copying_ve
     assert all(daw.project.clips[item].row_id == pad_rows[0].row_id for item in set(daw.project.clips) - prior_clips)
 
 
-@pytest.mark.parametrize("stale_meter", [False, True])
-async def test_missing_or_stale_waveform_keeps_an_arranged_song_partial(world, monkeypatch, stale_meter):
+@pytest.mark.parametrize("meter_failure", ["unavailable", "stale", "export_failed"])
+async def test_failed_waveform_verification_keeps_an_arranged_song_partial(world, monkeypatch, meter_failure):
     daw, _, open_bridge = world
     run_id = "run-preview"
     bridge = await open_bridge(run_id)
@@ -509,8 +509,10 @@ async def test_missing_or_stale_waveform_keeps_an_arranged_song_partial(world, m
     query = bridge.query
 
     async def measure(name, args, **kwargs):
+        if name == "analysis.master" and meter_failure == "export_failed":
+            raise BridgeError("render_failed", "The native master export failed.")
         response = await query(name, args, **kwargs)
-        if name == "analysis.master" and stale_meter:
+        if name == "analysis.master" and meter_failure == "stale":
             response["analysis"]["waveform"] = {"project_revision": "stale", "scope": "old", "range_beats": [0, 32]}
         return response
 
@@ -522,9 +524,28 @@ async def test_missing_or_stale_waveform_keeps_an_arranged_song_partial(world, m
     assert outcome.details["status"] == "partial"
     assert outcome.details["stopped_at"] == "master"
     assert outcome.details["arrangement_verification"]["complete"]
-    assert outcome.details["audio_verification"]["scope"] == "incomplete_windows"
-    assert "couldn't verify the planned master windows" in outcome.text
+    if meter_failure == "export_failed":
+        assert "The native master export failed." in outcome.text
+        assert outcome.details["audio_verification"] is None
+    else:
+        assert outcome.details["audio_verification"]["scope"] == "incomplete_windows"
+        assert "couldn't verify the planned master windows" in outcome.text
     assert "Master the song" not in [label for label, _ in daw.undo_stack]
+
+
+async def test_required_instrument_without_a_mapping_blocks_approval(world):
+    daw, frames, open_bridge = world
+    run_id = "unavailable-instrument"
+    bridge = await open_bridge(run_id)
+    manifest = daw.manifest()
+    manifest["instruments"] = []
+    plan = _plan()
+    plan["sections"] = [{**plan["sections"][0], "parts": [{"role": "arp", "row_name": "Required Arp"}]}]
+    job = ctx(bridge, daw, lambda _: plan, run_id, MemorySaver(), text="Write an arpeggio", manifest=manifest)
+    outcome = await run_goal(job)
+    assert outcome.details["status"] == "blocked"
+    assert "No compatible instrument is available for Required Arp." in outcome.text
+    assert not any(frame["type"] in {"ask.user", "command.exec_batch"} for frame in frames)
 
 
 async def test_a_failed_part_removes_the_empty_rows_it_added(world):

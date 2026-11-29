@@ -27,5 +27,6 @@ The [production reliability report](PRODUCTION_RELIABILITY.md) adds the manual i
 | Reliability gate | Result or limitation |
 |---|---|
 | Exact two-minute native script | The production acceptance case verified 120 seconds, 20 section roles, 24 clips, audibility in all four windows, a final high of −1.1 dBTP, durable receipts and Undo. |
+| Mixed native processing | The `mix_scopes` fixture verifies row, group and master edits, durable refusal of muted or silent targets and Undo. Missing instrument mapping and export failure have backend fault coverage. A physically missing instrument asset remains unverified in the native editor. |
 | Targeted continuation | The backend fixture proves a stale checkpoint refuses mutation and a current one places only the missing pad parts. An uncertain mutation is ineligible for replay. This continuation has backend coverage. |
 | Release acceptance | Live OpenAI token and cost comparison, producer ratings and mobile lifecycle remain open. The local reviewed budget override is for development. |

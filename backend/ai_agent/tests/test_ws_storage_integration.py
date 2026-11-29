@@ -100,7 +100,8 @@ def _native_mix_scopes(tools, operation):
         expected = operation not in {"muted", "silent"}
         assert result["ok"] is expected, result
         if not expected:
-            assert "v3_mix_audio_missing" in result["message"], result
+            assert result["error"] == "apply_failed" and result["applied"] is False, result
+            assert "restored the project" in result["message"], result
     return AIMessage(content=f"Verified mix fixture operation {operation}.")
 
 
@@ -1018,6 +1019,10 @@ async def test_real_native_editor_gateway_worker_and_storage(monkeypatch, tmp_pa
             by_request = {native_requests[item["run_id"]]: item for item in command_receipts}
             assert all(by_request[request]["ok"] == (action not in {"muted", "silent"})
                        for request, action in _MIX_SCOPE_REQUESTS.items())
+            refused = [by_request[request] for request, action in _MIX_SCOPE_REQUESTS.items() if action in {"muted", "silent"}]
+            assert all(item.get("rolled_back") is True and item["error"]["code"] == "apply_failed" for item in refused)
+            native_log = await asyncio.to_thread(capture.read_text)
+            assert native_log.count("AiV3PreparationException(v3_mix_audio_missing)") == len(refused)
             for item in command_receipts:
                 assert await delivery.receipt(item["run_id"], item["batch_id"]) is not None
             async with db.session() as session:
