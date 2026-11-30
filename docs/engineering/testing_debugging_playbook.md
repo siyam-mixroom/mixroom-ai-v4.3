@@ -3427,3 +3427,5 @@ The native V4 `two_minutes` fixture uses disposable PostgreSQL and Redis, script
 Use the native V4 `vlog_pitch_range` scenario to reproduce a cold-session instrument capability mismatch. The fixture compares the advertised Tubular Bells range with the committed pitches and exercises the same production entry point as the editor. See the [run details](composer_v2/PRODUCTION_RELIABILITY.md).
 
 The Composer V2 native `phrase_refinement` fixture measures three real JUCE renders, exercises durable confirmation and verifies the single applied edit and Undo. The accompanying test report records the local meter prerequisites and optional WAV capture for listening. [Composer test report](composer_v2/TEST_REPORT.md)
+
+Run the V2.1 MIDI native fixture matrix serially with completely separate Flutter unit runs. The corpus builder uses the captured native PCM, exact approved edit receipt, editor snapshot and Undo readback. Preserve the per-scenario Flutter and pytest output when a native case fails, including teardown stalls. [Fixture commands and results](composer_v2/TEST_REPORT.md#music-intelligence-v21)

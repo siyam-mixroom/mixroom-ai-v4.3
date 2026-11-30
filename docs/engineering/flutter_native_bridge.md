@@ -163,3 +163,5 @@ transport continues enforcing configured HTTPS origins and authenticated resolut
 ## Shared-family increment (2026-10-13)
 
 Project URL forwarding now also accepts the typed group target `mixroom://projects/{group}`. The existing identifier-only method channel and exact-member, education, social and file callbacks are preserved. Group targets pass through pending authentication and current backend resolution; the native channel establishes no permission. Windows URL registration remains unfinished.
+
+The local MIDI refinement export sets `analysisWithProjectHistory` on the existing JUCE export channel. The Apple bridge runs the isolated graph from project origin and writes only the requested window. The native limit covers startup, discarded timeline prefix and retained frames. Other export calls keep their current timeline handling. [Native comparison contract](composer_v2/MUSIC_INTELLIGENCE_V2.md#v21-existing-midi-refinement)

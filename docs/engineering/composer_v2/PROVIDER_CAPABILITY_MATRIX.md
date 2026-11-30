@@ -12,3 +12,7 @@
 `hybrid` can rank an existing LLM result, a local candidate and a deterministic candidate within the requested limit. A configured local default can fall back to the LLM when the experimental provider rejects a brief. Explicitly requesting `midi_llm` surfaces the local failure. Hosted LLM calls remain subject to the existing worker's budget.
 
 Provider output carries a stable candidate ID, generation seed when available, project digest, context reference, track and note data, and provenance. The symbolic report accompanies the selected candidate's verified command result. An unselected candidate never has a DAW receipt.
+
+## Existing MIDI refinement in V2.1
+
+The hosted model may select one supported refinement objective and scope through the primary agent. Candidate generation, selection, JUCE renders, audition, Apply and verification use the local deterministic workflow. A model-generated rewrite is unnecessary for these edits. The three objectives are a phrase pickup or accent contrast, bass relationship to a verified kick reference, and a triad voicing change. Actual OpenAI selection and task success require the separately authorized native smoke runs. The experimental MIDI-LLM capability is unchanged. [Operator requirements](MUSIC_INTELLIGENCE_V2.md#v21-existing-midi-refinement)
