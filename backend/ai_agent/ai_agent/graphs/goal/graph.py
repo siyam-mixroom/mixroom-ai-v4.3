@@ -508,10 +508,24 @@ async def _compose_batch(state: GoalState, ctx: dispatch.JobContext) -> dict[str
     main_index = plan["sections"].index(main_section(plan)) if blueprint else None
     catalog = {item["instrument_id"]: item for item in ctx.manifest.get("instruments", [])}
     rows = {row["row_id"]: row.get("instrument_id") for row in snapshot.get("rows", [])}
+    part_context: dict[tuple[str, str], dict[str, Any]] = {}
+
+    def kick_for(clip: dict[str, Any]) -> int | None:
+        destination = clip["destination"]
+        instrument = rows.get(destination.get("row_id")) or (destination.get("new_row") or {}).get("instrument_id")
+        return drum_lane_pitches(catalog.get(instrument)).get("kick")
 
     async def write_section(section_jobs: list[dict[str, Any]]) -> list[tuple[dict[str, Any], list[dict[str, Any]], str | None, list[dict[str, Any]]]]:
         written = []
         staged: list[dict[str, Any]] = []
+        if blueprint:
+            job = section_jobs[0]
+            section = plan["sections"][job["args"]["section"]["index"]]
+            for part in section["parts"]:
+                if part.get("reuse_variation") or not (source := part.get("reuse_from_section")):
+                    continue
+                if copied := part_context.get((source, part["row_name"])):
+                    staged.append({**copied, "start_beat": job["start_beat"], "planned_reuse_from": source})
         for roles in ({"drums"}, {"bass"}, {"chords"}, {"melody", "lead"}, {"pad", "arp"}):
             wave = []
             for job in section_jobs:
@@ -539,22 +553,45 @@ async def _compose_batch(state: GoalState, ctx: dispatch.JobContext) -> dict[str
                     continue
                 start = job["start_beat"]
                 end = max(clip["start_beat"] + clip["length_beats"] for clip in clips)
-                lanes = drum_lane_pitches(catalog.get(rows.get(clips[0].get("row_id")), {})) if job["role"] == "drums" else {}
                 notes = [MidiNote.model_validate({**note, "start_beat": note["start_beat"] + clip["start_beat"] - start})
                          for clip in clips for note in clip["notes"]]
-                kick = frozenset({lanes["kick"]}) if "kick" in lanes else frozenset() if blueprint else frozenset({35, 36})
-                staged.append(describe_part(notes, role=job["role"], start_beat=start, length_beats=end - start,
-                                            project_window=(start, end), kick_pitches=kick, detailed=bool(blueprint)))
+                pitch = kick_for(clips[0]) if job["role"] == "drums" else None
+                kick = frozenset({pitch}) if pitch is not None else frozenset() if blueprint else frozenset({35, 36})
+                context = describe_part(notes, role=job["role"], start_beat=start, length_beats=end - start,
+                                        project_window=(start, end), kick_pitches=kick, detailed=bool(blueprint))
+                staged.append(context)
+                if blueprint:
+                    part_context[(job["section"], job["row_name"])] = context
         return written
 
     written = []
-    if blueprint and (anchor := sections.pop(main_index, None)):
-        written = await write_section(anchor)
-        first_notes = next((commands[0]["args"]["notes"] for job, commands, error, _ in written
-                            if not error and job["role"] in {"melody", "lead"} and commands
-                            and commands[0]["name"] == "midi.create_clip"), [])
-        theme = [[note["pitch"], note["start_beat"], note["length_beats"]] for note in first_notes[:8]]
-    written.extend(part for group in await asyncio.gather(*(write_section(group) for group in sections.values())) for part in group)
+    if blueprint:
+        named = {section["name"]: index for index, section in enumerate(plan["sections"])}
+        dependencies = {index: {named[part["reuse_from_section"]] for part in section["parts"]
+                                if part.get("reuse_from_section") and not part.get("reuse_variation")}
+                        for index, section in enumerate(plan["sections"])}
+        if main_index is not None and main_index in sections:
+            required = set(dependencies[main_index])
+            for index in reversed(range(main_index)):
+                if index in required:
+                    required.update(dependencies[index])
+            for index in sorted(required):
+                if group := sections.pop(index, None):
+                    written.extend(await write_section(group))
+            anchor = await write_section(sections.pop(main_index))
+            written.extend(anchor)
+            first_notes = next((commands[0]["args"]["notes"] for job, commands, error, _ in anchor
+                                if not error and job["role"] in {"melody", "lead"} and commands
+                                and commands[0]["name"] == "midi.create_clip"), [])
+            theme = [[note["pitch"], note["start_beat"], note["length_beats"]] for note in first_notes[:8]]
+        while sections:
+            ready = [index for index in dependencies if index in sections and not dependencies[index].intersection(sections)]
+            if not ready:
+                return {"receipts": [], "error": "The approved plan contains an unresolved section dependency."}
+            groups = await asyncio.gather(*(write_section(sections.pop(index)) for index in ready))
+            written.extend(part for group in groups for part in group)
+    else:
+        written = [part for group in await asyncio.gather(*(write_section(group) for group in sections.values())) for part in group]
     written.sort(key=lambda item: (COMPOSABLE.index(item[0]["role"]), item[0]["start_beat"], item[0]["section"]))
     ordered: list[tuple[dict[str, Any], dict[str, Any]]] = []
     skipped: list[str] = []
@@ -596,7 +633,7 @@ async def _compose_batch(state: GoalState, ctx: dispatch.JobContext) -> dict[str
             notes = section["tracks"].setdefault(name, (job["role"], []))[1]
             notes.extend(MidiNote.model_validate({**note, "start_beat": note["start_beat"] + offset}) for note in args["notes"])
             if job["role"] == "drums":
-                pitch = drum_lane_pitches(catalog.get(rows.get(args.get("row_id")), {})).get("kick")
+                pitch = kick_for(args)
                 if pitch is not None:
                     section["kick_pitches"][name] = [pitch]
         # Exact reuse has the same section-relative notes. Phrase variations and

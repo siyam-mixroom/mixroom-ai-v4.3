@@ -1410,6 +1410,13 @@ async def _run_native_fixture(monkeypatch, tmp_path, scenario, hosted_details):
                 assert music["sections"]["basis"] == "symbolic_midi"
                 assert len(music["sections"]["sections"]) == 4
                 assert any(len(part["attempts"]) > 1 for part in music["parts"] if part["role"] == "melody"), music
+                assert any("chords" in part["metrics"].get("part_relationships", {})
+                           for part in music["parts"] if part["role"] == "melody"), music
+                sections = music["sections"]["sections"]
+                assert all(section["coverage"] == "complete" for section in sections), sections
+                assert all(any(pair.get("observed_kick_attacks", 0) > 0 for pair in section["comparisons"]) for section in sections)
+                print("Song blueprint selection:", [(part["section"], part["role"], part["provider"], part["attempts"])
+                                                     for part in music["parts"]])
             audio = result["audio_verification"]
             assert audio["scope"] == "contiguous_windows" and audio["rendered_seconds"] == 120 and audio["audible_windows"] == 4, audio
             assert all(window["loudness"]["true_peak_dbtp"] <= -1.0 for window in audio["windows"]), audio
