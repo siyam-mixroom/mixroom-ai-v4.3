@@ -3,13 +3,17 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import html
 import json
 import random
+import re
 import shutil
 from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
+
+from jsonschema import Draft202012Validator
 
 from .technical_audio import measure_wav, prepare_listening_pair
 
@@ -17,21 +21,24 @@ FAMILIES = ("midi_phrase_v21", "midi_bass_v21", "midi_chord_v21")
 PREFERENCES = {"A", "B", "tie", "both_unacceptable", "cannot_judge"}
 MODES = {"level_matched", "raw"}
 OUTCOMES = ("win", "tie", "loss", "both_unacceptable", "cannot_judge")
+PILOT_SCHEMA = "mixroom-refinement-pilot-2"
+EXCERPTS = {f"excerpt-{index:02d}" for index in range(1, 13)}
+SCORES = tuple(f"{metric}_{side}" for side in "AB" for metric in ("fulfillment", "coherence"))
 RATINGS_SCHEMA = {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "type": "object", "additionalProperties": False, "required": ["schema", "listener", "ratings"],
+    "type": "object", "additionalProperties": False, "required": ["schema", "corpus", "listener", "ratings"],
     "properties": {
-        "schema": {"const": "mixroom-refinement-pilot-1"},
+        "schema": {"const": PILOT_SCHEMA},
+        "corpus": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
         "listener": {"type": "string", "minLength": 1, "maxLength": 64},
-        "ratings": {"type": "array", "maxItems": 12, "items": {
+        "ratings": {"type": "array", "minItems": 1, "maxItems": 12, "items": {
             "type": "object", "additionalProperties": False,
             "required": ["excerpt", "playback_mode", "preference", "fulfillment_A", "fulfillment_B", "coherence_A", "coherence_B", "comments"],
             "properties": {
                 "excerpt": {"type": "string", "pattern": "^excerpt-[0-9]{2}$"},
                 "playback_mode": {"enum": sorted(MODES)}, "preference": {"enum": sorted(PREFERENCES)},
                 "comments": {"type": "string", "maxLength": 1500},
-                **{f"{metric}_{side}": {"type": ["integer", "null"], "minimum": 1, "maximum": 5}
-                   for side in "AB" for metric in ("fulfillment", "coherence")},
+                **{field: {"type": ["integer", "null"], "minimum": 1, "maximum": 5} for field in SCORES},
             },
         }},
     },
@@ -40,6 +47,10 @@ RATINGS_SCHEMA = {
 
 def _write(path: Path, data: Any) -> None:
     path.write_text(json.dumps(data, indent=2, allow_nan=False) + "\n")
+
+
+def corpus_identity(excerpts: list[dict[str, Any]]) -> str:
+    return hashlib.sha256(json.dumps(excerpts, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
 
 
 def prepare(capture_base: Path, destination: Path, *, seed: int = 217) -> None:
@@ -92,32 +103,71 @@ def prepare(capture_base: Path, destination: Path, *, seed: int = 217) -> None:
             measured.append(result)
         audition = prepare_listening_pair(files, (measured[0], measured[1]), level_matched)
         task = record["request"].split(" Fixture ")[0]
-        manifest.append({"excerpt": excerpt, "task": task})
+        manifest.append({"excerpt": excerpt, "task": task, "audio": {
+            "raw": [take["sha256"] for take in measured],
+            "level_matched": [take["measurements"]["sha256"] for take in audition["takes"]],
+        }})
         key.append({"excerpt": excerpt, "family": family, "variant": record["variant"],
                     "A": randomized[0][0], "B": randomized[1][0], "measurements": audition,
                     "native_receipt": record["receipt"], "approval": record["approval"],
                     "native_comparison": record["evidence"]})
-    _write(destination / "answer-key.json", {"selection": "four fixed fixtures per operator", "seed": seed, "excerpts": key})
+    corpus = corpus_identity(manifest)
+    _write(destination / "answer-key.json", {"schema": PILOT_SCHEMA, "corpus": corpus,
+           "selection": "four fixed fixtures per operator", "seed": seed, "excerpts": key})
     _write(public / "ratings.schema.json", RATINGS_SCHEMA)
-    _write(public / "excerpts.json", manifest)
-    (public / "index.html").write_text(_page(manifest))
+    _write(public / "excerpts.json", {"schema": PILOT_SCHEMA, "corpus": corpus, "excerpts": manifest})
+    (public / "index.html").write_text(_page(manifest, corpus))
     with (public / "ratings-template.csv").open("w", newline="") as output:
-        fields = ["listener", *RATINGS_SCHEMA["properties"]["ratings"]["items"]["required"]]
+        fields = ["schema", "corpus", "listener", *RATINGS_SCHEMA["properties"]["ratings"]["items"]["required"]]
         writer = csv.DictWriter(output, fieldnames=fields)
         writer.writeheader()
-        writer.writerows({"excerpt": entry["excerpt"]} for entry in manifest)
+        writer.writerows({"schema": PILOT_SCHEMA, "corpus": corpus, "excerpt": entry["excerpt"]} for entry in manifest)
 
 
-def summarize(key: dict[str, Any], sessions: list[dict[str, Any]]) -> dict[str, Any]:
-    excerpts = {entry["excerpt"]: entry for entry in key["excerpts"]}
+def _validated_excerpts(key: dict[str, Any], manifest: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    message = "The answer key and public manifest must identify the same complete pilot corpus."
+    try:
+        public = manifest["excerpts"]
+        corpus = corpus_identity(public)
+        if (any(item.get("schema") != PILOT_SCHEMA or item.get("corpus") != corpus for item in (key, manifest))
+                or len(public) != 12 or {item["excerpt"] for item in public} != EXCERPTS
+                or len(key["excerpts"]) != 12 or {item["excerpt"] for item in key["excerpts"]} != EXCERPTS
+                or {(item["family"], item["variant"]) for item in key["excerpts"]} !=
+                {(family, variant) for family in FAMILIES for variant in range(4)}):
+            raise ValueError(message)
+        excerpts = {item["excerpt"]: item for item in key["excerpts"]}
+        for entry in public:
+            private = excerpts[entry["excerpt"]]
+            if (set(entry) != {"excerpt", "task", "audio"} or not isinstance(entry["task"], str)
+                    or not 1 <= len(entry["task"]) <= 1000 or set(entry["audio"]) != MODES
+                    or {private["A"], private["B"]} != {"candidate", "original"}):
+                raise ValueError(message)
+            expected_raw = [private["native_comparison"]["baseline" if private[side] == "original" else "candidate"]["sha256"]
+                            for side in "AB"]
+            expected_matched = [take["measurements"]["sha256"] for take in private["measurements"]["takes"]]
+            for mode, expected in (("raw", expected_raw), ("level_matched", expected_matched)):
+                hashes = entry["audio"][mode]
+                if hashes != expected or len(hashes) != 2 or any(re.fullmatch(r"[0-9a-f]{64}", item) is None for item in hashes):
+                    raise ValueError(message)
+        return corpus, excerpts
+    except (AttributeError, KeyError, TypeError, ValueError) as error:
+        raise ValueError(message) from error
+
+
+def summarize(key: dict[str, Any], sessions: list[dict[str, Any]], *, manifest: dict[str, Any]) -> dict[str, Any]:
+    corpus, excerpts = _validated_excerpts(key, manifest)
     per_excerpt: dict[str, Counter[str]] = defaultdict(Counter)
     by_family: dict[str, Counter[str]] = defaultdict(Counter)
     voters: set[str] = set()
     judgments: set[tuple[str, str]] = set()
+    missing_scores: Counter[str] = Counter()
+    validator = Draft202012Validator(RATINGS_SCHEMA)
     for session in sessions:
+        if not validator.is_valid(session) or session["corpus"] != corpus:
+            raise ValueError("A rating session does not match the declared schema or corpus.")
         listener = session["listener"].strip()
-        if not listener or session.get("schema") != "mixroom-refinement-pilot-1":
-            raise ValueError("A listener code and the matching rating schema are required.")
+        if not listener:
+            raise ValueError("A nonblank listener code is required.")
         for row in session["ratings"]:
             excerpt, choice = row["excerpt"], row["preference"]
             if (excerpt not in excerpts or choice not in PREFERENCES
@@ -125,6 +175,7 @@ def summarize(key: dict[str, Any], sessions: list[dict[str, Any]]) -> dict[str, 
                 raise ValueError("Use one valid preference per listener and excerpt across playback modes.")
             voters.add(listener)
             judgments.add((listener, excerpt))
+            missing_scores[excerpt] += sum(row[field] is None for field in SCORES)
             entry = excerpts[excerpt]
             outcome = ("win" if entry[choice] == "candidate" else "loss") if choice in {"A", "B"} else choice
             per_excerpt[excerpt][outcome] += 1
@@ -133,17 +184,25 @@ def summarize(key: dict[str, Any], sessions: list[dict[str, Any]]) -> dict[str, 
         excerpt for excerpt, counts in per_excerpt.items()
         if sum(bool(counts[name]) for name in ("win", "tie", "loss", "both_unacceptable")) > 1
     }
-    return {"listeners": len(voters), "judgments": len(judgments), "minimum_listeners_met": len(voters) >= 3,
+    coverage = {excerpt: per_excerpt[excerpt].total() for excerpt in sorted(excerpts)}
+    under_covered = [excerpt for excerpt, count in coverage.items() if count < 3]
+    return {"corpus": corpus, "listeners": len(voters), "judgments": len(judgments), "listeners_required_per_excerpt": 3,
+            "pilot_complete": not under_covered, "under_covered_excerpts": under_covered,
+            "missing_excerpts": [excerpt for excerpt, count in coverage.items() if not count],
             "status": "human_ratings" if judgments else "no_ratings",
             "by_excerpt": {excerpt: {**{outcome: per_excerpt[excerpt][outcome] for outcome in OUTCOMES},
+                                     "listeners": coverage[excerpt], "missing_scores": missing_scores[excerpt],
                                      "disagreement": excerpt in disagreements}
                            for excerpt in excerpts},
             "by_family": {family: {**{outcome: by_family[family][outcome] for outcome in OUTCOMES},
+                                   "judgments": by_family[family].total(),
+                                   "missing_scores": sum(missing_scores[excerpt] for excerpt in excerpts
+                                                         if excerpts[excerpt]["family"] == family),
                                    "disagreements": sum(excerpts[excerpt]["family"] == family for excerpt in disagreements)}
                           for family in FAMILIES}}
 
 
-def _page(manifest: list[dict[str, str]]) -> str:
+def _page(manifest: list[dict[str, Any]], corpus: str) -> str:
     fields = {
         "fulfillment_A": "A task fulfillment", "fulfillment_B": "B task fulfillment",
         "coherence_A": "A coherence and artifacts", "coherence_B": "B coherence and artifacts",
@@ -163,7 +222,7 @@ def _page(manifest: list[dict[str, str]]) -> str:
   <option value="cannot_judge">Cannot judge</option></select></label>
   {scores}<label>Comments<textarea name="comments" rows="2" maxlength="1500"></textarea></label>
   </form>''')
-    return _DOCUMENT.replace("<!-- pairs -->", "\n".join(forms))
+    return _DOCUMENT.replace("<!-- pairs -->", "\n".join(forms)).replace("__CORPUS__", corpus)
 
 
 _DOCUMENT = """<!doctype html><html lang="en"><head><meta charset="utf-8">
@@ -176,7 +235,9 @@ h2{font-size:1.1rem}label{display:flex;justify-content:space-between;gap:.8rem;m
 .takes label{display:block}audio{display:block;width:100%}textarea{width:65%}
 button,textarea,input,select{font:inherit;padding:.35rem}
 </style></head><body><main><h1>Mixroom refinement listening pilot</h1>
-<p>Compare the two takes against each request. Score from 1 to 5 and leave missing judgments unscored.
+<p>Compare the two takes against each request. For fulfillment, 1 means the request was missed and 5 means it was met.
+For coherence, 1 means severe artifacts or musical disruption and 5 means coherent with no distracting artifacts.
+Leave unavailable scores unscored. Complete all twelve comparisons, using Cannot judge when appropriate.
 Level matching can change how overall intensity feels. Use raw playback to hear the original dynamics.</p>
 <label>Anonymous listener code <input id="listener" maxlength="64" autocomplete="off"></label>
 <!-- pairs -->
@@ -211,7 +272,7 @@ document.querySelector('#export').onclick = () => {
     status.textContent = 'Enter a listener code and at least one judgment.';
     return;
   }
-  const file = new Blob([JSON.stringify({schema:'mixroom-refinement-pilot-1', listener, ratings}, null, 2)], {type:'application/json'});
+  const file = new Blob([JSON.stringify({schema:'mixroom-refinement-pilot-2', corpus:'__CORPUS__', listener, ratings}, null, 2)], {type:'application/json'});
   const url = URL.createObjectURL(file);
   const download = document.createElement('a');
   download.href = url;
@@ -237,7 +298,8 @@ def main() -> None:
     if args.action == "prepare":
         prepare(args.capture, args.destination)
     else:
-        print(json.dumps(summarize(json.loads(args.key.read_text()), [json.loads(path.read_text()) for path in args.ratings]), indent=2))
+        manifest = json.loads((args.key.parent / "blind" / "excerpts.json").read_text())
+        print(json.dumps(summarize(json.loads(args.key.read_text()), [json.loads(path.read_text()) for path in args.ratings], manifest=manifest), indent=2))
 
 
 if __name__ == "__main__":
