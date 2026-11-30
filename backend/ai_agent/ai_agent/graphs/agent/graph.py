@@ -63,6 +63,12 @@ STEP_LIMIT = "I stopped after several steps without finishing. Tell me what to t
 KEEP_TOOL_CHARS = 1500
 _RESULT_CHARS = 12_000
 _CUT_OFF = {"ok": False, "error": "cancelled", "message": "This step was cut off before it finished. Nothing more was applied."}
+_MIDI_VERIFICATION_ACTION = {
+    "applied_verification_unavailable": "The MIDI edit was saved. Audio verification is still pending. "
+                                        "You can ask me to verify the saved edit without changing it.",
+    "applied_verification_mismatch": "The MIDI edit was saved. The final result differs from the approved comparison. "
+                                      "Review the edited clip and use Undo if the edit is still your latest action.",
+}
 
 
 class AgentState(TypedDict, total=False):
@@ -346,9 +352,11 @@ async def tools(state: AgentState) -> dict[str, Any]:
         decision = proof["status"]
         report = {"ok": decision == "verified_applied", "decision": decision, "applied": True,
                   "receipt_ids": retry["receipt_ids"], "final": proof}
+        action = _MIDI_VERIFICATION_ACTION.get(decision)
         return {**update, "messages": [_tool_message(first, report)], "tool_operations": operations + 3,
                 "midi_refinement_attempted": True, "midi_refinement_outcome": report,
-                "midi_verification_retry": retry if decision == "applied_verification_unavailable" else None}
+                "midi_verification_retry": retry if decision == "applied_verification_unavailable" else None,
+                **({"stop": True, "result_text": action} if action else {})}
     if first := next((call for call in calls if call["name"] == REFINE_MIDI), None):
         if (len(calls) != 1 or state.get("plan_pending") or state.get("midi_refinement_attempted")
                 or operations + 16 > settings.agent_tool_operations
@@ -599,11 +607,10 @@ async def _verify_midi_refinement(ctx: dispatch.JobContext, pending: dict[str, A
                "receipt_ids": [receipt["command_id"] for receipt in applied["receipts"]]}
     retry = ({"trial": result, "revision": final_revision, "receipt_ids": summary["receipt_ids"]}
              if proof["status"] == "applied_verification_unavailable" and final_revision else None)
+    action = _MIDI_VERIFICATION_ACTION.get(proof["status"])
     return {**applied, "messages": [_tool_message(pending["calls"][0], summary)], "midi_refinement_outcome": summary,
             "midi_verification_retry": retry,
-            **({"result_text": "The MIDI edit was saved, but the final result differs from the approved comparison. "
-                               "Review the edited clip and use Undo if the edit is still your latest action.",
-                "stop": True} if proof["status"] == "applied_verification_mismatch" else {})}
+            **({"stop": True, "result_text": action} if action else {})}
 
 
 async def _project_checkpoint_tool(ctx: dispatch.JobContext, call: dict[str, Any], checkpoints: list[dict[str, Any]]) -> dict[str, Any]:

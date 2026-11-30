@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 
 import pytest
 
@@ -435,6 +436,68 @@ async def test_checkpoint_compares_verified_preview_and_targeted_midi_refinement
     result = await run_agent(make_ctx(bridge, daw, script, "run-refine", MemorySaver(), text="Compare the mix after a semitone up."))
     assert "Verified" in result.text and len(daw.undo_stack) == 1
     assert sum(frame.get("name") == "analysis.master" for frame in frames) == 2
+
+
+@pytest.mark.parametrize("retry_matches", [True, False])
+async def test_midi_verification_timeout_retains_edit_and_retry_never_writes(world, monkeypatch, retry_matches):
+    from ai_agent.composer import midi_refinement
+
+    daw, frames, open_bridge, _ = world
+    manifest = daw.manifest()
+    manifest["queries"] = [*manifest["queries"], midi_refinement.MIDI_TRIAL_QUERY]
+    clip_id = "clip_bass_1"
+    saver = MemorySaver()
+    first_bridge = await open_bridge("midi-before-timeout")
+
+    async def prepare_candidate(bridge, *_args, **_kwargs):
+        before = await bridge.snapshot("essential")
+        return {
+            "proposal": {"clip_id": clip_id, "notes": [
+                {"pitch": 48, "start_beat": 0, "length_beats": 1, "velocity": .6},
+            ]},
+            "objective": "phrase_development", "musical_evidence": {"changed_note_indices": [0]},
+            "revision_before": before["state_digest"], "length_beats": 8,
+            "baseline": {"source_fingerprint": "before", "preview_ref": "original", "preview_expires_at_ms": time.time() * 1000 + 60_000},
+            "candidate": {"render_fingerprint": "candidate", "preview_ref": "selected", "preview_expires_at_ms": time.time() * 1000 + 60_000},
+        }
+
+    verified_revisions = []
+
+    async def verify(bridge, trial, revision):
+        assert trial["proposal"]["clip_id"] == clip_id
+        verified_revisions.append(revision)
+        if len(verified_revisions) == 1:
+            raise TimeoutError
+        assert (await bridge.snapshot("essential"))["state_digest"] == revision
+        return {"status": "verified_applied" if retry_matches else "applied_verification_mismatch"}
+
+    monkeypatch.setattr(midi_refinement, "choose_refinement", prepare_candidate)
+    monkeypatch.setattr(midi_refinement, "verify_phrase_ending", verify)
+    initial_model = Scripted([tool_call("refine_midi", {
+        "clip_id": clip_id, "objective": "phrase_development", "editable": ["velocity"],
+    }, "refine")])
+    initial_ctx = make_ctx(first_bridge, daw, initial_model, "midi-before-timeout", saver,
+                           text="Vary the clip's accents.", manifest=manifest)
+    paused = await run_agent(initial_ctx)
+    assert paused.waiting_user and not daw.undo_stack
+    committed = await resume_agent(answer(initial_ctx, {"kind": "option", "option_id": "confirm"}))
+    assert "Audio verification is still pending" in committed.text
+    receipt, = committed.receipts
+    assert receipt["ok"] and len(daw.undo_stack) == 1
+
+    def finish(messages):
+        retry = _result(messages, "retry")
+        assert retry["decision"] == "verified_applied" and retry["receipt_ids"] == [receipt["command_id"]]
+        return AIMessage(content="The saved MIDI edit now verifies.")
+
+    retry_model = Scripted([tool_call("verify_midi_refinement", {}, "retry"), *([finish] if retry_matches else [])])
+    retry_bridge = await open_bridge("verification-only")
+    outcome = await run_agent(make_ctx(retry_bridge, daw, retry_model, "verification-only", saver,
+                                      text="Verify the saved edit.", manifest=manifest))
+    assert ("now verifies" if retry_matches else "use Undo if the edit is still your latest action") in outcome.text
+    assert len(verified_revisions) == 2 and verified_revisions[0] == verified_revisions[1]
+    assert not outcome.receipts and len(daw.undo_stack) == 1
+    assert sum(frame.get("type") == "command.exec_batch" for frame in frames) == 1
 
 
 async def test_project_comparison_reports_project_and_group_changes(world):
