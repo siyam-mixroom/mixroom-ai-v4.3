@@ -43,6 +43,7 @@ Map<String, dynamic> aiAgentManifest({
   required List<Map<String, dynamic>> effects,
   List<String> measuredQueries = aiAgentMeasuredQueries,
   bool isolatedPeakTrial = false,
+  bool isolatedMidiTrial = false,
 }) {
   return <String, dynamic>{
     'schema_version': 'ai_v4_capability_manifest_1',
@@ -53,6 +54,7 @@ Map<String, dynamic> aiAgentManifest({
     'queries': [
       ...aiAgentQueries,
       if (isolatedPeakTrial) 'analysis.peak_trial',
+      if (isolatedMidiTrial) 'analysis.midi_trial',
     ],
     'measured_queries': measuredQueries,
     'renderers': const <String>[],

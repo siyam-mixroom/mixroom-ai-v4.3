@@ -157,6 +157,39 @@ Future<DevelopmentEvalFixture> createDevelopmentEvalFixture(
     case 'empty_one_row':
       addRow('Track 1');
       break;
+    case 'phrase_refinement':
+      const pianoId = 'sfz.vsco.upright_piano';
+      const pianoName = 'Upright Piano';
+      addRow('Repeated melody',
+          kind: 'instrument', instrumentId: pianoId, instrumentName: pianoName);
+      addRow('Unrelated reference');
+      addMidiClip(
+        id: 'repetitive_melody',
+        label: 'Repeated melody',
+        row: 0,
+        instrumentId: pianoId,
+        instrumentName: pianoName,
+        durationMs: 4000,
+        notes: [
+          for (var index = 0; index < 8; index++)
+            <String, dynamic>{
+              'id': 'phrase_note_$index',
+              'pitch': const [60, 64, 67, 64][index % 4],
+              'startBeat': index.toDouble(),
+              'lengthBeats': 0.5,
+              'velocity': 0.55,
+            },
+        ],
+      );
+      await addAudioClip(
+        id: 'unrelated_reference',
+        label: 'Unrelated reference',
+        row: 1,
+        withSignal: true,
+        durationMs: 4000,
+        gain: 0.5,
+      );
+      break;
     case 'peak_refinement':
       addRow('Reference tone');
       addRow('Silent reference');

@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from ai_agent.bridge.daw_bridge import BridgeError
-from ai_agent.composer.audio_evidence import PEAK_TRIAL_QUERY, scope_waveforms
+from ai_agent.composer.audio_evidence import MIDI_TRIAL_QUERY, PEAK_TRIAL_QUERY, scope_waveforms
 from ai_agent.composer.peak_refinement import choose_peak_trim
 
 
@@ -24,6 +24,26 @@ def test_waveform_identity_enforces_current_scope_and_exact_trial(invalid):
         assert "waveform" not in result["analysis"]
     else:
         assert result["analysis"]["waveform"] == {**report, "scope": "s", "run_id": "run", "query_id": "query"}
+
+
+@pytest.mark.parametrize(("changes", "valid"), [
+    ({"trial_candidate": True}, True),
+    ({"trial_candidate": False}, False),
+    ({"trial_candidate": True, "trial_clip_id": "other"}, False),
+    ({"trial_candidate": True, "project_revision": "stale"}, False),
+    ({"trial_candidate": True, "range_beats": [1, 9]}, False),
+    ({"trial_candidate": True, "render_config": "juce_master_pcm16_v1"}, False),
+])
+def test_midi_waveform_binds_candidate_to_exact_clip_revision_and_window(changes, valid):
+    report = {"project_revision": "r", "sha256": "d" * 64, "sample_rate": 48000, "channels": 2,
+              "frames": 192000, "range_beats": [0, 8], "version": "native-wave-audio-1",
+              "render_config": "juce_isolated_midi_pcm16_v1", "trial_clip_id": "melody",
+              "loudness": {"evaluator": "ffmpeg version test", "true_peak_dbtp": -1.2}, **changes}
+    payload = {"analysis": {"source": "export", "window_beats": [0, 8], "pcm_sample_rate": 48000,
+                            "pcm_channels": 2, "pcm_duration_seconds": 4, "waveform": report}}
+    result = scope_waveforms(MIDI_TRIAL_QUERY, payload, revision="r", scope="s", run_id="run", query_id="query",
+                             args={"expected_state_digest": "r", "clip_id": "melody", "end_beat": 8, "notes": [{}]})
+    assert ("waveform" in result["analysis"]) is valid
 
 
 @pytest.mark.parametrize(("condition", "outcome", "queries"), [

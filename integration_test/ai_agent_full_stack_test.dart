@@ -24,6 +24,9 @@ void main() {
   const restartStage = String.fromEnvironment('AI_AGENT_RESTART_STAGE');
   const restartRoot = String.fromEnvironment('AI_AGENT_RESTART_ROOT');
   const scenario = String.fromEnvironment('AI_AGENT_NATIVE_SCENARIO');
+  const hostedCase = String.fromEnvironment('AI_AGENT_HOSTED_CASE');
+  const hostedRequest = String.fromEnvironment('AI_AGENT_HOSTED_REQUEST');
+  const midiCapture = String.fromEnvironment('AI_AGENT_NATIVE_MIDI_CAPTURE');
 
   testWidgets('native editor uses the real assistant gateway and worker', (
     tester,
@@ -36,9 +39,12 @@ void main() {
     final directory = restartStage == 'reopen'
         ? Directory(await location.readAsString())
         : (await createDevelopmentEvalFixture(
-            scenario == 'peak' || scenario == 'mix_scopes'
-                ? 'peak_refinement'
-                : 'empty_one_row',
+            switch (scenario) {
+              'peak' || 'mix_scopes' => 'peak_refinement',
+              'phrase_refinement' => 'phrase_refinement',
+              'hosted_acceptance' when hostedCase == 'preserve' => 'phrase_refinement',
+              _ => 'empty_one_row',
+            },
           )).directory;
     if (restartStage == 'terminate') {
       await location.writeAsString(directory.path);
@@ -49,8 +55,19 @@ void main() {
     List<Map>? generatedNotes;
     String? calibratedDigest;
     Map<String, Object?>? savedCalibration;
+    Map<String, dynamic>? beforePhrase;
+    Map<String, Object?>? savedBeforePhrase;
+    var phraseBatchCount = 0;
+    var capturedRenders = 0;
     late final AudioEditorEvaluationController editor;
     editor = AudioEditorEvaluationController(
+      onIsolatedMidiRender: scenario != 'phrase_refinement' || midiCapture.isEmpty
+          ? null
+          : (wav, measurements) async {
+              final stem = '$midiCapture/phrase-${capturedRenders++}';
+              await wav.copy('$stem.wav');
+              await File('$stem.json').writeAsString(jsonEncode(measurements));
+            },
       beforeVerifyAiBatch: () async {
         if (editor.snapshot()['tempo_bpm'] != 99.0) return;
         verificationPaused.complete();
@@ -63,6 +80,16 @@ void main() {
           expect(frame['expected_state_digest'], calibratedDigest);
           expect(editor.stateDigest, calibratedDigest);
           expect(_savedAudioState(projectFile), savedCalibration);
+        }
+        if (scenario == 'phrase_refinement' &&
+            frame['label'] == 'Vary the repeated phrase ending') {
+          phraseBatchCount++;
+          expect(commands.single['name'], 'midi.replace_notes');
+          expect(frame['expected_state_digest'], editor.stateDigest);
+          for (final key in ['clips', 'rows', 'transport', 'undo_depth']) {
+            expect(editor.snapshot()[key], beforePhrase![key]);
+          }
+          expect(_savedAudioState(projectFile), savedBeforePhrase);
         }
         if (scenario == 'midi_llm') {
           final command = commands.single;
@@ -128,6 +155,93 @@ void main() {
         return;
       }
       final undoDepth = start['undo_depth'] as int;
+      if (scenario == 'hosted_acceptance') {
+        expect(hostedRequest, isNotEmpty);
+        await tester.runAsync(() async {
+          var finished = false;
+          final submission = editor.submit(hostedRequest).whenComplete(() => finished = true);
+          final approve = () async {
+            while (!finished) {
+              final waiting = editor.snapshot()['waiting_for_ai_choice'] == true;
+              if (waiting && hostedCase != 'preserve') {
+                await editor.submit('Build it');
+                return;
+              }
+              if (waiting && hostedCase == 'preserve' &&
+                  _chatMessages(projectFile).any((message) => (message['text'] as String?)
+                      ?.startsWith('Apply the compared phrase ending?') == true)) {
+                await editor.submit('Apply');
+                return;
+              }
+              await Future<void>.delayed(const Duration(milliseconds: 200));
+            }
+          }();
+          await Future.wait([submission, approve]).timeout(const Duration(minutes: 7));
+        });
+        if (hostedCase == 'preserve') {
+          final before = (start['clips'] as List).cast<Map>();
+          final after = (editor.snapshot()['clips'] as List).cast<Map>();
+          final melody = before.singleWhere((clip) => clip['kind'] == 'midi');
+          final current = after.singleWhere((clip) => clip['clip_id'] == melody['clip_id']);
+          final original = (melody['midi_notes'] as List).cast<Map>();
+          final revised = (current['midi_notes'] as List).cast<Map>();
+          List<Object?> attacks(List<Map> notes) =>
+              [for (final note in notes) (note['pitch'], note['start_beat'])];
+          expect(attacks(revised), attacks(original));
+          expect(after, contains(before.singleWhere((clip) => clip['kind'] == 'audio')));
+        }
+        return;
+      }
+      if (scenario == 'phrase_refinement') {
+        await tester.runAsync(
+          () => editor.submit('Configure the melody EQ.').timeout(const Duration(seconds: 40)),
+        );
+        final effects = await tester.runAsync(() => editor.effectChain(0));
+        expect(effects, hasLength(1));
+        beforePhrase = editor.snapshot();
+        await tester.runAsync(() async {
+          await _waitFor(() => _chatMessages(projectFile).any(
+            (message) => message['text'] == 'Configured the melody EQ.',
+          ));
+          savedBeforePhrase = _savedAudioState(projectFile);
+          final amendment = editor.submit(
+            'Vary the repeated melody while preserving its pitches and the other track.',
+          );
+          await _waitFor(() => editor.snapshot()['waiting_for_ai_choice'] == true);
+          expect(editor.snapshot()['clips'], beforePhrase!['clips']);
+          expect(editor.snapshot()['undo_depth'], beforePhrase['undo_depth']);
+          expect(_savedAudioState(projectFile), savedBeforePhrase);
+          await editor.submit('Apply');
+          await amendment.timeout(const Duration(minutes: 2));
+          await _waitFor(() => _chatMessages(projectFile).any(
+            (message) => message['text'] == 'Verified the varied phrase ending.',
+          ));
+        });
+        final refined = editor.snapshot();
+        expect(phraseBatchCount, 1);
+        expect(refined['undo_depth'], beforePhrase['undo_depth'] + 1);
+        final beforeClips = (beforePhrase['clips'] as List).cast<Map>();
+        final afterClips = (refined['clips'] as List).cast<Map>();
+        expect(afterClips, hasLength(2));
+        final before = beforeClips.singleWhere((clip) => clip['kind'] == 'midi');
+        final after = afterClips.singleWhere((clip) => clip['kind'] == 'midi');
+        final originalNotes = (before['midi_notes'] as List).cast<Map>();
+        final revisedNotes = (after['midi_notes'] as List).cast<Map>();
+        expect(originalNotes, hasLength(8));
+        expect(revisedNotes.take(7), originalNotes.take(7));
+        expect(revisedNotes.last, {...originalNotes.last, 'length_beats': 1.0});
+        expect({...after, 'midi_notes': originalNotes}, before);
+        expect(afterClips.singleWhere((clip) => clip['kind'] == 'audio'),
+            beforeClips.singleWhere((clip) => clip['kind'] == 'audio'));
+        expect(refined['rows'], beforePhrase['rows']);
+        expect(refined['transport'], beforePhrase['transport']);
+        expect(await tester.runAsync(() => editor.effectChain(0)), effects);
+        await tester.runAsync(editor.undo);
+        expect(editor.snapshot()['clips'], beforeClips);
+        expect(editor.snapshot()['undo_depth'], beforePhrase['undo_depth']);
+        expect(await tester.runAsync(() => editor.effectChain(0)), effects);
+        return;
+      }
       if (scenario == 'mix_scopes') {
         await tester.runAsync(() async {
           for (final request in [

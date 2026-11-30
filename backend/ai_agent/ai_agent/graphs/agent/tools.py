@@ -13,7 +13,7 @@ from typing import Any
 from langchain_core.tools import StructuredTool
 
 from ...bridge.daw_bridge import DawBridge
-from ...composer.audio_evidence import PEAK_TRIAL_QUERY
+from ...composer.audio_evidence import MIDI_TRIAL_QUERY, PEAK_TRIAL_QUERY
 from ...composer.brief import ROLES
 from ...composer.motifs import KINDS
 from ...config import get_settings
@@ -36,6 +36,7 @@ PROJECT_CHECKPOINT = "project_checkpoint"
 PROJECT_COMPARE = "project_compare"
 EVALUATE_MIDI = "evaluate_midi"
 REFINE_TRUE_PEAK = "refine_true_peak"
+REFINE_MIDI = "refine_midi"
 RESUME_PRODUCTION = "resume_production"
 
 _COMPOSITION = get_contracts().schemas["composition.schema.json"]["$defs"]
@@ -274,6 +275,16 @@ def agent_tools(manifest: dict[str, Any], contracts: Contracts, bridge: DawBridg
                            coroutine=_not_called, func=None),
         ])
     available = set(manifest.get("commands") or [])
+    if mutable and "midi.replace_notes" in available and {MIDI_TRIAL_QUERY, "project.snapshot", "clip.notes"} <= set(manifest.get("queries") or []):
+        tools.append(StructuredTool(
+            name=REFINE_MIDI,
+            description=("When the user requests a variation of a repetitive melody, test a different phrase ending in offline audio. "
+                         "Works on one short, complete MIDI clip starting at beat zero. Preserves the pitches, onsets, and unrelated tracks. "
+                         "Pass the clip ID from evaluate_midi or the project snapshot."),
+            args_schema={"type": "object", "properties": {"clip_id": {"type": "string", "minLength": 1, "maxLength": 128}},
+                         "required": ["clip_id"], "additionalProperties": False},
+            coroutine=_not_called, func=None,
+        ))
     if mutable and "midi.create_clip" in available:
         tools.append(StructuredTool(
             name=RESUME_PRODUCTION,

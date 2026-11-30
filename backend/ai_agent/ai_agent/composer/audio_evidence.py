@@ -8,7 +8,8 @@ from typing import Any
 
 _BANDS = ("low", "lowmid", "mid", "high")
 PEAK_TRIAL_QUERY = "analysis.peak_trial"
-ANALYSIS_QUERIES = frozenset({"analysis.clip", "analysis.rows", "analysis.master", PEAK_TRIAL_QUERY})
+MIDI_TRIAL_QUERY = "analysis.midi_trial"
+ANALYSIS_QUERIES = frozenset({"analysis.clip", "analysis.rows", "analysis.master", PEAK_TRIAL_QUERY, MIDI_TRIAL_QUERY})
 
 
 def scope_waveforms(target: str, payload: Any, *, revision: str | None, scope: str | None,
@@ -23,6 +24,8 @@ def scope_waveforms(target: str, payload: Any, *, revision: str | None, scope: s
     config = "juce_master_pcm16_v1" if target == "analysis.master" else "juce_solo_pre_master_pcm16_v1"
     if target == PEAK_TRIAL_QUERY:
         config = "juce_isolated_row_trim_pcm16_v1"
+    elif target == MIDI_TRIAL_QUERY:
+        config = "juce_isolated_midi_pcm16_v1"
     for row in rows:
         if not isinstance(row, dict):
             continue
@@ -54,6 +57,12 @@ def scope_waveforms(target: str, payload: Any, *, revision: str | None, scope: s
             or args.get("gain_db") != report.get("trial_gain_db")
             or any(abs(wanted - measured) > 1e-6 for wanted, measured in zip(
                 (args["start_beat"], args["end_beat"]), range_beats, strict=True))
+        ):
+            continue
+        if target == MIDI_TRIAL_QUERY and (
+            not args or args.get("expected_state_digest") != revision or args.get("clip_id") != report.get("trial_clip_id")
+            or report.get("trial_candidate") is not (args.get("notes") is not None)
+            or abs(range_beats[0]) > 1e-6 or abs(args["end_beat"] - range_beats[1]) > 1e-6
         ):
             continue
         data["waveform"] = {**report, "scope": scope, "run_id": run_id, "query_id": query_id}

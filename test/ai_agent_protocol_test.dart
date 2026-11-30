@@ -279,6 +279,16 @@ void main() {
     expect(manifest['queries'], contains('library.search'));
     expect(manifest['queries'], contains('effects.catalog'));
     expect(manifest['queries'], isNot(contains('job.status')));
+    expect(manifest['queries'], isNot(contains('analysis.midi_trial')));
+    final trial = aiAgentManifest(
+      appVersion: '1.4.4+74',
+      platform: 'macos',
+      canMutate: true,
+      isolatedMidiTrial: true,
+      instruments: const <Map<String, dynamic>>[],
+      effects: const <Map<String, dynamic>>[],
+    );
+    expect(trial['queries'], contains('analysis.midi_trial'));
     expect(manifest['measured_queries'], contains('analysis.clip'));
     expect(
       (manifest['limits'] as Map)['max_batch_bytes'],

@@ -123,3 +123,25 @@ async def test_arrangement_samples_selected_references_and_late_sections_with_pa
     sampled_roles = [part["role"] for part in selected_row["parts"]]
     assert sampled_roles[:2] == ["bass", "bass"]
     assert set(sampled_roles) == {"chords", "bass", "drums", "melody"}
+
+
+@pytest.mark.parametrize(("role", "events", "code", "beat"), [
+    ("melody", [note(60 + index % 2, index) for index in range(8)], "narrow_contour", 12),
+    ("melody", [note(pitch, index) for index, pitch in enumerate((60, 72, 75, 74, 72, 71))], "octave_leaps", 13),
+    ("chords", [note(pitch, 2, 2) for pitch in (40, 43, 47)], "tight_low_voicing", 14),
+])
+async def test_project_findings_use_absolute_beats_and_label_musical_preferences(role, events, code, beat):
+    class Reader:
+        async def snapshot(self, _profile):
+            return {
+                "state_digest": "observed", "project": PROJECT, "rows": [{"row_id": 7, "musical_role": role}],
+                "clips": [{"clip_id": "source", "row_id": 7, "start_beat": 12, "length_beats": 8,
+                           "kind": "midi", "note_count": len(events), "midi_notes": [event.model_dump() for event in events]}],
+            }
+
+    result = await evaluate_project_midi(Reader(), {"scope": "clip", "clip_id": "source"}, None)
+    match = next(finding for finding in result["parts"][0]["findings"] if finding["code"] == code)
+    assert (match["clip_id"], match["row_id"], match["beats"]) == ("source", 7, [beat])
+    assert match["confidence"] == "heuristic" and match["severity"] == "preference"
+    assert match["coverage"] == {"scope": "full_clip", "range_beats": [12, 20]}
+    assert match["evidence"] and match["correction"]

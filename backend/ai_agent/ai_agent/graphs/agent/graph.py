@@ -48,6 +48,7 @@ from .tools import (
     PRODUCE,
     PROJECT_CHECKPOINT,
     PROJECT_COMPARE,
+    REFINE_MIDI,
     REFINE_TRUE_PEAK,
     RESUME_PRODUCTION,
     AgentTools,
@@ -83,6 +84,7 @@ class AgentState(TypedDict, total=False):
     receipts: list[dict[str, Any]]
     steering_ids: list[str]
     peak_refinement_attempted: bool
+    midi_refinement_attempted: bool
     production_record: dict[str, Any] | None
     production_outcome: dict[str, Any] | None
     active_run_id: str
@@ -139,6 +141,7 @@ async def prepare(state: AgentState) -> dict[str, Any]:
         "receipts": [],
         "steering_ids": [],
         "peak_refinement_attempted": False,
+        "midi_refinement_attempted": False,
         "active_run_id": ctx.run_id,
         "replan": False,
         "stop": False,
@@ -322,6 +325,15 @@ async def tools(state: AgentState) -> dict[str, Any]:
         if applied.get("snapshot_text") is not None:
             update["snapshot_text"] = applied["snapshot_text"]
         return update
+    if first := next((call for call in calls if call["name"] == REFINE_MIDI), None):
+        if (len(calls) != 1 or state.get("plan_pending") or state.get("midi_refinement_attempted")
+                or operations + 10 > settings.agent_tool_operations
+                or not any(tool.name == REFINE_MIDI for tool in kit.tools)):
+            return {**update, "messages": _answer_calls(calls, {"ok": False, "error": "midi_refinement_unavailable_or_budgeted"})}
+        update["midi_refinement_attempted"] = True
+        update["tool_operations"] = operations + 10
+        timeout = settings.agent_production_timeout_seconds if state.get("productions") else settings.agent_turn_timeout_seconds
+        return {**update, **await _prepare_midi_refinement(ctx, first, rounds, deadline=cfg["started"] + timeout)}
     for name, kind, why in (
         (PRODUCE, "produce", "produce handles the whole request."),
         (DECIDE, "decide", "produce_decide handles the plan."),
@@ -446,6 +458,58 @@ async def _refine_true_peak(ctx: dispatch.JobContext, call: dict[str, Any], roun
                "receipts": command_receipts([{"name": "row.set_gain_db", "command_id": applied["receipts"][0]["command_id"]}],
                                             applied["receipts"])}
     return {**applied, "messages": [_tool_message(call, summary)]}
+
+
+async def _prepare_midi_refinement(ctx: dispatch.JobContext, call: dict[str, Any],
+                                   round_no: int, *, deadline: float) -> dict[str, Any]:
+    from ...composer.midi_refinement import choose_phrase_ending
+
+    clip_id = (call.get("args") or {}).get("clip_id")
+    if not isinstance(clip_id, str) or not 0 < len(clip_id) <= 128:
+        return {"messages": [_tool_message(call, {"ok": False, "error": "invalid_clip_id"})]}
+    try:
+        async with asyncio.timeout(min(85., max(0., deadline - time.monotonic()))):
+            result = await choose_phrase_ending(ctx.bridge, ctx.manifest, clip_id, ctx.meta.get("steering_seen") or [])
+    except TimeoutError:
+        result = {"ok": False, "error": "isolated_render_timeout"}
+    except BridgeError as exc:
+        if await _cancelled(ctx):
+            raise
+        result = {"ok": False, "error": exc.code, "message": exc.message}
+    if "proposal" not in result:
+        return {"messages": [_tool_message(call, result)]}
+    if time.monotonic() >= deadline:
+        return {"messages": [_tool_message(call, {"ok": False, "error": "run_time_limit"})]}
+    # Preserve the existing durable approval for full MIDI-note replacement.
+    # Only the already compared candidate and its exact revision can be applied.
+    return {"pending": {
+        "kind": "confirm", "question_id": stable_id(ctx.run_id, f"midi-refine:{round_no}"),
+        "prompt": "Apply the compared phrase ending? This changes one note's duration and keeps the melody's pitches and timing.",
+        "commands": [{"name": "midi.replace_notes", "args": result["proposal"]}], "digest": result["revision_before"],
+        "label": "Vary the repeated phrase ending", "round": round_no, "calls": [call], "midi_trial": result,
+    }}
+
+
+async def _verify_midi_refinement(ctx: dispatch.JobContext, pending: dict[str, Any], applied: dict[str, Any],
+                                  *, deadline: float) -> dict[str, Any]:
+    from ...composer.midi_refinement import verify_phrase_ending
+
+    if not applied["receipts"]:
+        return applied
+    result = pending["midi_trial"]
+    proof: dict[str, Any] = {}
+    if final_revision := applied.get("revision_after"):
+        try:
+            async with asyncio.timeout(max(0., deadline - time.monotonic())):
+                proof = await verify_phrase_ending(ctx.bridge, result, final_revision)
+        except (BridgeError, TimeoutError):
+            pass
+    summary = {"ok": bool(proof), "applied": True, "verified": bool(proof),
+               "decision": "verified_phrase_ending" if proof else "committed_verification_unavailable",
+               "musical_evidence": result["musical_evidence"], "baseline": result["baseline"],
+               "candidate": result["candidate"], "final": proof or None, "revision_after": final_revision,
+               "receipt_ids": [receipt["command_id"] for receipt in applied["receipts"]]}
+    return {**applied, "messages": [_tool_message(pending["calls"][0], summary)]}
 
 
 async def _project_checkpoint_tool(ctx: dispatch.JobContext, call: dict[str, Any], checkpoints: list[dict[str, Any]]) -> dict[str, Any]:
@@ -627,7 +691,18 @@ async def confirm(state: AgentState) -> dict[str, Any]:
         declined = {"ok": False, "declined": True, "message": "The user said no. Nothing changed."}
         messages = _answer_calls(pending.get("calls") or [], declined) + [AIMessage(content=CANCELLED)]
         return {"messages": messages, "pending": None, "stop": True, "result_text": CANCELLED, "phase": "confirm"}
-    applied = await _apply(ctx, pending, confirmed=True)
+    if pending.get("midi_trial"):
+        cfg = _cfg()
+        settings = get_settings()
+        timeout = settings.agent_production_timeout_seconds if state.get("productions") else settings.agent_turn_timeout_seconds
+        deadline = cfg["started"] + timeout
+        budget_reason = cfg["usage"].limit_reason()
+        if time.monotonic() >= deadline or budget_reason:
+            return {"pending": None, **await limit({**state, "budget_reason": budget_reason or "The run reached its time limit."})}
+        applied = await _apply(ctx, pending, confirmed=True)
+        applied = await _verify_midi_refinement(ctx, pending, applied, deadline=deadline)
+    else:
+        applied = await _apply(ctx, pending, confirmed=True)
     update: dict[str, Any] = {
         "messages": applied["messages"],
         "pending": None,
@@ -744,7 +819,8 @@ async def _after_goal(state: AgentState, ctx: dispatch.JobContext, call: dict[st
     snapshot = await _compact_now(ctx) if outcome.receipts else None
     production_record = state.get("production_record")
     terminal: dict[str, Any] = {}
-    if details.get("kind") == "new_song" and details.get("approved"):
+    approved_build = details.get("kind") == "new_song" and details.get("approved")
+    if approved_build:
         production_record = None
         if details.get("status") == "partial" and details.get("verified_revision") and details.get("arrangement_verification"):
             production_record = {"thread": goal_thread, "args": args, "plan_id": details["plan_id"],
@@ -754,7 +830,7 @@ async def _after_goal(state: AgentState, ctx: dispatch.JobContext, call: dict[st
         if (details.get("status") != "completed" or waveform_verified and not follow_up) and not await ctx.bridge.steering(
             ctx.meta.get("steering_seen") or [], close_if_empty=True
         ):
-            terminal = {"result_text": text, "stop": True, "production_outcome": details}
+            terminal = {"result_text": text, "stop": True}
     return {
         "messages": [_tool_message(call, result), *([AIMessage(content=text)] if terminal else [])],
         "pending": None,
@@ -763,6 +839,7 @@ async def _after_goal(state: AgentState, ctx: dispatch.JobContext, call: dict[st
         "receipts": list(state.get("receipts") or []) + list(outcome.receipts),
         "phase": "produce",
         **terminal,
+        **({"production_outcome": details} if approved_build else {}),
         **({"snapshot_text": json.dumps(snapshot, ensure_ascii=False, sort_keys=True)} if snapshot is not None else {}),
     }
 

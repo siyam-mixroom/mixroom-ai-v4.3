@@ -4258,6 +4258,7 @@ class AudioEditorEvaluationController {
     this.beforePresentAiCompletion,
     this.beforeApplyAiBatch,
     this.beforeVerifyAiBatch,
+    this.onIsolatedMidiRender,
   });
 
   final Future<AiLibraryRootScanResult> Function(String)? libraryRootScanner;
@@ -4265,6 +4266,8 @@ class AudioEditorEvaluationController {
   final void Function(String text)? beforePresentAiCompletion;
   final void Function(Map<String, dynamic> frame)? beforeApplyAiBatch;
   final Future<void> Function()? beforeVerifyAiBatch;
+  final Future<void> Function(File wav, Map<String, dynamic> measurements)?
+      onIsolatedMidiRender;
   Future<Map<String, dynamic>> Function()? _libraryContext;
   Future<bool> Function(String)? _addSampleFolder;
   void Function(String)? _removeSampleFolder;
@@ -36483,7 +36486,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     _clipFadeRowIdByEngineId.remove(clip.engineClipId);
   }
 
-  String _buildNativeExportClipSnapshotJson({Set<int>? audibleClipIds}) {
+  String _buildNativeExportClipSnapshotJson({
+    Set<int>? audibleClipIds,
+    ({int clipId, List<MidiNote> notes})? midiOverride,
+  }) {
     final snapshots = <Map<String, dynamic>>[];
     final fadeByClipId = _resolvedClipFadesByEngineId();
 
@@ -36542,7 +36548,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
           clip.instrumentId,
         );
         snapshot['midiInstrumentName'] = clip.instrumentName;
-        snapshot['midiNotes'] = _midiNotesToEnginePayload(clip.midiNotes);
+        snapshot['midiNotes'] = _midiNotesToEnginePayload(
+          midiOverride?.clipId == engineClipId
+              ? midiOverride!.notes
+              : clip.midiNotes,
+        );
         snapshot['midiParams'] = _normalizedInstrumentParamsForPlayback(
           clip.instrumentId,
           clip.instrumentParams,
@@ -86109,6 +86119,8 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         isolatedPeakTrial: AiAgentWaveformEvaluator.enabled(
           LlmConfig.aiAgentBaseUrl.trim(),
         ),
+        isolatedMidiTrial: _liveMidiEventPlaybackSupported &&
+            AiAgentWaveformEvaluator.enabled(LlmConfig.aiAgentBaseUrl.trim()),
         instruments: instruments.whereType<Map<String, dynamic>>().toList(
           growable: false,
         ),
@@ -86198,6 +86210,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     String name,
     Map<String, dynamic> args,
   ) async {
+    if (name == 'analysis.midi_trial') {
+      return _measureAiAgentMidiTrial(args);
+    }
     if (name == 'analysis.peak_trial') {
       return _measureAiAgentPeakTrial(args);
     }
@@ -86401,6 +86416,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     required String label,
     int? trialRowId,
     double? trialGainDb,
+    ({String clipId, int engineClipId, int rowId, double gainUi, List<MidiNote>? notes})? midiTrial,
   }) async {
     if (audibleEngineClipIds?.isEmpty == true ||
         !startSec.isFinite || !endSec.isFinite || endSec <= startSec) {
@@ -86420,8 +86436,12 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         await getTemporaryDirectory(),
       );
       final output = File(p.join(directory.path, 'render.wav'));
+      final overrideNotes = midiTrial?.notes;
       final snapshot = _buildNativeExportClipSnapshotJson(
         audibleClipIds: audibleEngineClipIds,
+        midiOverride: overrideNotes == null
+            ? null
+            : (clipId: midiTrial!.engineClipId, notes: overrideNotes),
       );
       final rendered = await JuceAudioEngine.exportMix(
         output.path,
@@ -86439,10 +86459,11 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         preserveRealtimePlayback: true,
         timelineStartSeconds: startSec,
         analysisDurationSeconds: localMeter ? duration : null,
-        isolatedRowGainId: trialRowId,
-        isolatedRowGainUi: trialGainDb == null
-            ? null
-            : rowGainDbToUi(trialGainDb),
+        // The existing isolated route captures supported processors without
+        // touching the live graph. A MIDI trial passes the unchanged row gain.
+        isolatedRowGainId: midiTrial?.rowId ?? trialRowId,
+        isolatedRowGainUi: midiTrial?.gainUi ??
+            (trialGainDb == null ? null : rowGainDbToUi(trialGainDb)),
       );
       if (rendered != output.path ||
           !await output.exists() ||
@@ -86468,7 +86489,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         endBeat: range[1],
         durationSeconds: duration,
         sampleRate: sampleRate,
-        configuration: trialRowId != null
+        configuration: midiTrial != null
+            ? 'juce_isolated_midi_pcm16_v1'
+            : trialRowId != null
             ? 'juce_isolated_row_trim_pcm16_v1'
             : master
             ? 'juce_master_pcm16_v1'
@@ -86476,6 +86499,9 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       );
       if (!mounted || revision != _freshAiV3StateFingerprint()) {
         throw const AiAgentQueryException('The project changed while rendering.');
+      }
+      if (midiTrial != null && waveform != null) {
+        await widget.evaluationController?.onIsolatedMidiRender?.call(output, waveform);
       }
       return {
         ...measured,
@@ -86486,6 +86512,10 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
             if (trialRowId != null) ...{
               'trial_row_id': trialRowId,
               'trial_gain_db': trialGainDb,
+            },
+            if (midiTrial != null) ...{
+              'trial_clip_id': midiTrial.clipId,
+              'trial_candidate': midiTrial.notes != null,
             },
           },
       };
@@ -86528,6 +86558,126 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       label: 'master',
     );
     return measured == null ? null : {'analysis': measured};
+  }
+
+  Future<Map<String, dynamic>> _measureAiAgentMidiTrial(
+    Map<String, dynamic> args,
+  ) async {
+    final revision = args['expected_state_digest'];
+    bool canCompare() =>
+        AiAgentWaveformEvaluator.enabled(LlmConfig.aiAgentBaseUrl.trim()) &&
+        _liveMidiEventPlaybackSupported &&
+        _canMutateProject &&
+        !_isPlaying &&
+        !_isRecording &&
+        !_recordStartVisualPending &&
+        revision == _freshAiV3StateFingerprint();
+    if (!canCompare()) {
+      throw const AiAgentQueryException('Isolated MIDI comparison is unavailable for this project state.');
+    }
+    final clipId = args['clip_id'];
+    final end = args['end_beat'];
+    final index = clipId is String ? _clipIndexForPersistentId(clipId) : -1;
+    if (index < 0 || end is! num || !end.isFinite || end <= 0 ||
+        _tempo <= 0 || end * 60 / _tempo > _aiAgentMaxRenderSeconds) {
+      throw const AiAgentQueryException('The isolated MIDI clip or window is unavailable.');
+    }
+    final clip = _audioTracks[index];
+    final rowIndex = _rowIndexForId(clip.rowId);
+    if (!clip.isMidi || clip.offset.abs() > .001 ||
+        (_clipTimelineDurationSec(clip) * _tempo / 60 - end).abs() > .002 ||
+        clip.trimStart != Duration.zero || clip.isReversed ||
+        _effectiveClipPitchSemitones(clip) != 0 ||
+        (_resolvedClipSourceTempoBpm(clip) - _tempo).abs() > .01 ||
+        _findInstrumentSpecById(clip.instrumentId) == null ||
+        !_isValidRowIndex(rowIndex) || _rowMuted[rowIndex] ||
+        clip.midiNotes.isEmpty || clip.midiNotes.length > 128 ||
+        _audioTracks.any((item) =>
+            item.engineClipId < 0 || _clipUsesExternalPluginInstrument(item))) {
+      throw const AiAgentQueryException('The isolated MIDI comparison needs a complete built-in instrument clip at beat zero.');
+    }
+
+    final spec = _instrumentSpecById(clip.instrumentId);
+    if (_isSampledInstrumentSpec(spec) ||
+        _sampledAliasAssetPathForInstrumentId(clip.instrumentId) != null) {
+      final definition = await _sfzDefinitionForInstrument(clip.instrumentId);
+      if (definition == null || definition.regions.isEmpty) {
+        throw const AiAgentQueryException('The sampled instrument definition is unavailable.');
+      }
+      final pitches = clip.midiNotes.map(
+        (note) => _remapSampledMidiPitch(clip.instrumentId, note.pitch),
+      ).toSet();
+      final samplePaths = definition.regions
+          .where((region) => pitches.any(
+                (pitch) => pitch >= region.loKey && pitch <= region.hiKey,
+              ))
+          .map((region) => region.sampleAssetPath)
+          .toSet();
+      try {
+        if (samplePaths.isEmpty) throw StateError('No mapped instrument samples');
+        for (final path in samplePaths) {
+          final sample = await rootBundle.load(path);
+          if (sample.lengthInBytes == 0) throw StateError('Empty instrument sample');
+        }
+      } catch (_) {
+        throw const AiAgentQueryException('The sampled instrument assets are incomplete.');
+      }
+    }
+
+    List<MidiNote>? notes;
+    final payload = args['notes'];
+    if (payload != null) {
+      if (payload is! List || payload.length != clip.midiNotes.length) {
+        throw const AiAgentQueryException('The isolated candidate must preserve the full phrase.');
+      }
+      notes = <MidiNote>[];
+      for (final item in payload) {
+        final pitch = item is Map ? item['pitch'] : null;
+        final start = item is Map ? item['start_beat'] : null;
+        final length = item is Map ? item['length_beats'] : null;
+        final velocity = item is Map ? item['velocity'] : null;
+        if (pitch is! int || pitch < 0 || pitch > 127 ||
+            start is! num || !start.isFinite || start < 0 ||
+            length is! num || !length.isFinite || length < .0625 ||
+            start + length > end + .000001 ||
+            velocity is! num || !velocity.isFinite || velocity < 0 || velocity > 1) {
+          throw const AiAgentQueryException('The isolated MIDI candidate contains an invalid note.');
+        }
+        notes.add(MidiNote(
+          id: 'trial_${notes.length}',
+          pitch: pitch,
+          startBeat: start.toDouble(),
+          lengthBeats: length.toDouble(),
+          velocity: velocity.toDouble(),
+        ));
+      }
+      final pitches = await _playableMidiPitchesForInstrument(
+        clip.instrumentId,
+        clip.instrumentParams,
+      );
+      if (notes.any((note) => !pitches.contains(note.pitch))) {
+        throw const AiAgentQueryException('The candidate contains a pitch outside the instrument range.');
+      }
+    }
+    if (!mounted || !canCompare()) {
+      throw const AiAgentQueryException('The project changed before the isolated MIDI render.');
+    }
+    final measured = await _renderAndMeasureAiAgent(
+      startSec: 0,
+      endSec: end * 60 / _tempo,
+      label: 'midi_trial',
+      midiTrial: (
+        clipId: clipId as String,
+        engineClipId: clip.engineClipId,
+        rowId: clip.rowId,
+        gainUi: _rowGain[rowIndex],
+        notes: notes,
+      ),
+    );
+    if (!mounted || !canCompare() || measured?['waveform'] == null) {
+      throw const AiAgentQueryException('The editor could not verify a complete isolated MIDI render.');
+    }
+    return {'analysis': measured};
   }
 
   Future<Map<String, dynamic>> _measureAiAgentPeakTrial(
