@@ -430,8 +430,9 @@ Object aiAgentQueryResult(
 }
 
 class AiAgentQueryException implements Exception {
-  const AiAgentQueryException(this.message);
+  const AiAgentQueryException(this.message, {this.code = 'query_failed'});
   final String message;
+  final String code;
 
   @override
   String toString() => message;

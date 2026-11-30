@@ -35,6 +35,9 @@ void main() {
         same(owned),
       );
       expect(owned.approved, isFalse);
+      final reopened = AiMidiPreviewStore();
+      expect(reopened.resolve(owned.ref, run: 'run1', scope: 'project1'), isNull);
+      reopened.close();
       expect(await owned.matchesArtifact(), isTrue);
       await owned.wave.writeAsBytes([1, 2, 4]);
       expect(await owned.matchesArtifact(), isFalse);

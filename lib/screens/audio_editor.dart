@@ -83388,6 +83388,14 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     double endBeat, {
     List<MidiNote>? notes,
   }) async {
+    final processing = [
+      ..._masterEffectSnapshot.effects,
+      for (final row in _rowEffectSnapshotsByRowId.values) ...row.effects,
+      for (final group in _trackGroups) ...group.effects,
+    ];
+    if (processing.any((effect) => !{'EQ 3-Band', 'Gain'}.contains(effect.effectId))) {
+      throw const AiAgentQueryException('This processor has no deterministic MIDI comparison profile.');
+    }
     final before = _freshAiV3StateFingerprint();
     final account = context.read<AuthService>().signedInUser?.userId ?? '';
     final sourceJson = _buildNativeExportClipSnapshotJson();
@@ -86346,9 +86354,17 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
       _instrumentParamsFromSpec(spec),
     );
     if (pitches.isEmpty) return null;
+    final definition = await _sfzDefinitionForInstrument(instrumentId);
+    final noteNames = <String, String>{
+      for (final pitch in pitches)
+        if (definition?.keyLabels[_remapSampledMidiPitch(instrumentId, pitch)]
+            case final String label)
+          '$pitch': label,
+    };
     return <String, dynamic>{
       ...item,
       'playable_pitch_ranges': compactMidiPitchRanges(pitches),
+      if (noteNames.isNotEmpty) 'note_names': noteNames,
     };
   }
 
@@ -86726,7 +86742,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
         if (current.source != midiTrial.source ||
             current.candidate != midiTrial.candidate) {
           _invalidateAiMidiRenderFacts();
-          throw const AiAgentQueryException('The render inputs changed.');
+          throw const AiAgentQueryException('The render inputs changed.', code: 'stale_state');
         }
         waveform['source_fingerprint'] = midiTrial.source;
         waveform['render_fingerprint'] = midiTrial.candidate;
@@ -86901,7 +86917,7 @@ class _AudioEditorScreenState2 extends State<AudioEditorScreen>
     if (!mounted || !canCompare() ||
         (args['source_fingerprint'] != null && args['source_fingerprint'] != capture.source)) {
       _invalidateAiMidiRenderFacts();
-      throw const AiAgentQueryException('The render inputs changed.');
+      throw const AiAgentQueryException('The render inputs changed.', code: 'stale_state');
     }
     if (args['operation'] == 'check') {
       return {'source_fingerprint': capture.source, 'render_fingerprint': capture.candidate};

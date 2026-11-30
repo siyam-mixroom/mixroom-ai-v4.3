@@ -250,7 +250,9 @@ async def choose_refinement(bridge: DawBridge, manifest: dict[str, Any], request
     try:
         baseline = await render_midi_trial(bridge, request.clip_id, revision, window[1], start=window[0],
                                           retain=True, seconds=min(35., deadline - monotonic()))
-    except (BridgeError, TimeoutError):
+    except (BridgeError, TimeoutError) as exc:
+        if isinstance(exc, BridgeError) and exc.code in {"cancelled", "stale_state"}:
+            raise
         return refused("unsupported", "baseline_render_unavailable", render_attempts=1)
     if not baseline.get("source_fingerprint") or not baseline.get("preview_ref"):
         return refused("unsupported", "baseline_render_unavailable", render_attempts=1)
@@ -268,7 +270,7 @@ async def choose_refinement(bridge: DawBridge, manifest: dict[str, Any], request
                                            start=window[0], source=baseline["source_fingerprint"],
                                            retain=True, seconds=min(35., remaining))
         except (BridgeError, TimeoutError) as exc:
-            if isinstance(exc, BridgeError) and exc.code == "cancelled":
+            if isinstance(exc, BridgeError) and exc.code in {"cancelled", "stale_state"}:
                 raise
             searches.append({"alternative": number, "decision": "render_unavailable"})
             search_stop = "render_failed"
@@ -321,5 +323,5 @@ def _unwarped(clip: dict[str, Any], tempo: Any) -> bool:
 
 def _kick_pitches(instrument: dict[str, Any]) -> set[int]:
     return {int(pitch) for pitch, name in (instrument.get("note_names") or {}).items()
-            if pitch.isdigit() and int(pitch) <= 127 and isinstance(name, str)
+            if isinstance(pitch, str) and pitch.isascii() and pitch.isdecimal() and int(pitch) <= 127 and isinstance(name, str)
             and ("kick" in name.lower().split() or "bass drum" in name.lower())}

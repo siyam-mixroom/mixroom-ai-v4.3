@@ -115,7 +115,7 @@ class AiAgentOperationExecutor {
         ...response,
         'ok': false,
         'error': <String, Object>{
-          'code': 'query_failed',
+          'code': error is AiAgentQueryException ? error.code : 'query_failed',
           'message': error is AiAgentQueryException
               ? error.message
               : 'The project could not answer that.',

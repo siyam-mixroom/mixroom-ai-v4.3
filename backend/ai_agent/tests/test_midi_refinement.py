@@ -126,3 +126,17 @@ async def test_candidate_search_counts_failed_attempts_reserves_final_and_keeps_
     assert result["decision"] == decision and len(calls) == attempts
     assert ("proposal" in result) is (decision == "candidate_selected")
     bridge.batch.assert_not_awaited()
+
+
+def test_true_peak_policy_caps_but_can_spend_existing_headroom():
+    safer_source = {**_BASELINE, "loudness": {"integrated_lufs": -20., "true_peak_dbtp": -4.}}
+    audible_candidate = {**safer_source, "pcm_sha256": "different", "render_fingerprint": "different",
+                         "loudness": {"integrated_lufs": -20., "true_peak_dbtp": -1.1}}
+    assert midi_refinement.compare_midi_audio(safer_source, audible_candidate) is None
+    loud_source = {**safer_source, "loudness": {"integrated_lufs": -20., "true_peak_dbtp": -.3}}
+    assert midi_refinement.compare_midi_audio(
+        loud_source, {**audible_candidate, "loudness": {"integrated_lufs": -20., "true_peak_dbtp": -.4}},
+    ) is None
+    assert midi_refinement.compare_midi_audio(
+        loud_source, {**audible_candidate, "loudness": {"integrated_lufs": -20., "true_peak_dbtp": -.2}},
+    ) == "candidate_exceeds_true_peak_ceiling"
