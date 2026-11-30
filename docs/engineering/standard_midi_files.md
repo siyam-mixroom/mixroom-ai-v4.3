@@ -1,0 +1,52 @@
+# Standard MIDI File interchange
+
+## Import and export
+
+- In the editor, open **Add → Import MIDI file** and choose a `.mid` or `.midi` file. On macOS, a Finder drop over the arrangement previews the position and opens the same import dialog. Mixroom uses the timeline's snap setting for the drop position. Windows, iOS, and Android use the picker. The editor needs a supported JUCE backend and write access to the project.
+- The import dialog shows the file name, count of source tracks with notes, duration, initial tempo and meter, and the parts that Mixroom can play. Select parts and enter the start in quarter-note beats, with zero at project start. One selected part can go onto an existing supported instrument lane if the clip would fit without overlapping anything. Multiple selected parts create separate lanes. Each lane's playback sound is shown before import.
+- Keeping project tempo is the default. The explicit file-tempo option is available for a single constant tempo within Mixroom's range. It changes the whole project through the existing tempo action and is part of the import's undo step. Mixroom keeps the project time signature and reports changing tempo or meter in the dialog.
+- Open **Project Settings → Export MIDI file** to choose the selected MIDI clip, selected track, or project. The scope choices reflect the current selection. The file retains the chosen material's location relative to project start, including leading silence. Export uses visible clip material, including trim boundaries. The project's current tempo and meter go into a conductor track. Empty MIDI scopes give an error. Desktop replacements require confirmation, and mobile uses the system document picker.
+
+## Musical data and limits
+
+Type 0 and Type 1 PPQ files support running status, velocity-zero Note Off, pitch, velocity, chords, repeated pitches, and overlapping notes. Repeated overlapping notes of the same pitch and channel are paired in first-on, first-off order. Source track names are retained as labels. Parts split by source track, channel, and program at note onset. Channel 10 uses the closest available kit. Other programs map to available Mixroom instrument families, with a built-in synth fallback. Instrument sounds depend on installed assets and subscription availability. Hosted-plugin lanes are excluded from the import destination list.
+
+MIDI channel, program at note onset, and source PPQ travel with imported notes in the existing project JSON and undo payloads. The fields are optional for existing projects. Playback follows the lane's instrument, and export retains note metadata independently of the playback sound. Notes created in Mixroom receive a deterministic melodic channel or the percussion channel for recognized drum-kit rows. An arbitrary Mixroom patch or plugin has no GM program assignment.
+
+Export emits a Type 1 file with one musical track per exported lane. Export PPQ uses a common multiple of the imported divisions where possible within the 32,767 PPQ wire limit. When the common multiple would exceed that limit or the project has no source PPQ, export uses 9,600 PPQ. Each boundary rounds independently to the nearest tick. The maximum rounding error is half an export tick per boundary and one tick in a duration. Source ticks on a shared division remain exact at a beat-aligned position. Mixroom's clip positions and trims use its existing seconds and microseconds representation before export. An export fails if a note collapses to zero ticks or nested same-pitch notes cannot retain their durations under MIDI note-pairing conventions.
+
+The preview reports unsupported events, including controllers, pitch bends, markers, SysEx, and incomplete or zero-length notes. Program events without a corresponding note, cross-track MIDI routing, tempo and meter maps, and original empty conductor tracks do not round-trip. Audio, effects, automation, gain, and plugin audio are outside the interchange format. Type 2, SMPTE timing, malformed data, and files with no complete notes give feedback without touching the project. Input is capped at 8 MiB, 128 tracks and parts, 200,000 events, 50,000 note-ons, and 16,384 notes per clip. Import also enforces the existing project row capacity and an eight-hour arrangement boundary.
+
+## Implementation
+
+Flutter's picker and macOS ingress supply a user-selected path. The editor reads a bounded byte stream and passes bytes to an off-thread JUCE worker. The shared codec validates the SMF framing before constructing JUCE MIDI messages. It serializes exports with JUCE's `MidiFile` writer. Local paths and file contents stay on the device.
+
+The editor validates the plan against the current arrangement, pauses playback for application, and suspends autosave while the existing row and clip actions run in a graph batch. It reads back the native clip durations, checks the authoritative editor notes and placements, and commits one compound undo entry. The existing size limit for persisted undo commands still applies to large imports. A failed action or readback reverses captured actions before autosave resumes. Export takes a copy of the selected note data and leaves the arrangement untouched.
+
+The backend command catalog includes `midi.import_file`, and the fake DAW implements it with fixture notes. The generated production Flutter command adapter has no executor for that command. The local file workflow has no dependency on that catalog entry. Existing AI approval, asset resolution, and command negotiation continue to govern AI actions.
+
+## Verification and rollback
+
+The host-side codec test compiles the shipping codec against the vendored JUCE modules and validates the result independently with the repository's Mido dependency. Run it on Linux with a C++17 compiler.
+
+```sh
+cd backend/ai_agent
+uv sync --extra dev
+cd ../..
+backend/ai_agent/.venv/bin/python -m unittest discover -s tool/test -p standard_midi_file_test.py -v
+flutter test test/standard_midi_file_test.dart test/midi_file_import_dialog_test.dart test/midi_file_undo_test.dart
+flutter test integration_test/midi_file_interchange_macos_test.dart -d macos
+```
+
+For manual QA on a supported native build:
+
+1. Generate the four-part fixture in a temporary folder.
+   ```sh
+   backend/ai_agent/.venv/bin/python -c "from tool.test.standard_midi_file_test import four_track_fixture; four_track_fixture().save('/tmp/mixroom-quartet.mid')"
+   ```
+2. Import it at beat zero into an empty project. Check the four named lanes and note velocities, play through the leading silence, edit a note, and undo and redo both the edit and the import.
+3. Save and reopen. Check playback and the saved channels. Export a clip, a track, and the project. Inspect them in a DAW or Mido. Repeat project export with an existing destination and confirm both cancellation and replacement.
+4. In a project with audio and MIDI, drop the fixture over the arrangement on macOS. Check the insertion position and existing material. Select one part and test both an empty spot and an occupied spot on a compatible track.
+5. Test picker cancellation, malformed input, an inaccessible export destination, a file with changing tempo or meter, and selecting the source tempo in a project with audio. Run the picker and export workflow on Windows, iOS, and Android and confirm the mobile save flow.
+
+Roll back by reverting the MIDI interchange commits in reverse order. Projects keep their imported MIDI clips as ordinary Mixroom tracks and notes. Builds predating this feature ignore the added note metadata and may discard it if they rewrite the project.
